@@ -1364,6 +1364,34 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
             assert!(!host["debian_depends"].as_str().unwrap().contains("webkit"));
             assert_eq!(out.result["signed"], false);
         }
+        let sky = source.replace(
+            "canvas surface=deck(train) width=120 height=80",
+            "canvas surface=deck(train) width=120 height=80\n      canvas surface=sky(delay, train) width=120 height=80:\n        scroll width=120 height=80:\n          text \"Weather\"",
+        );
+        let art = app.replace("\"projector\":", r#""artwork":"sky","projector":"#);
+        let mut wrapped = files.clone();
+        wrapped[0].1 = sky.as_bytes();
+        wrapped[1].1 = art.as_bytes();
+        let (result, dir) = run(command, &wrapped);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(!dir.0.join("target").exists());
+        if command.contains("build") {
+            assert_eq!(
+                result.result["host"]["drawing"]["artwork"],
+                serde_json::json!(["sky", 2])
+            );
+        }
+        let invalid_child =
+            sky.replace("scroll width=120 height=80:", "column width=120 height=80:");
+        let mut invalid = wrapped.clone();
+        invalid[0].1 = invalid_child.as_bytes();
+        assert_ne!(run(command, &invalid).0.exit_code, 0);
+        for invalid in [art.replace("\"sky\"", "\"deck\""), app.clone()] {
+            let mut variant = wrapped.clone();
+            variant[1].1 = invalid.as_bytes();
+            assert_ne!(run(command, &variant).0.exit_code, 0);
+        }
+
         assert_ne!(run(command, &missing).0.exit_code, 0);
         missing = files.clone();
         missing.pop();

@@ -503,6 +503,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["drawing"] = json!({
             "drawers": roles.drawers,
             "projector": roles.projector,
+            "artwork": roles.artwork,
             "bundled_page": page,
             "registration": if r.flag("plan") { "declared" } else { "verified" },
         });

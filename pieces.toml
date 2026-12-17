@@ -489,6 +489,7 @@ grow = [
   [170, "Admit, stamp and verify the opted-in Linux release and export its public bootstrap (LLP 1231.000 D30)."],
   [414, "Plan the drawing roles and link the query worker and presenter from the same Rust sources (LLP 1231.000 D30)."],
   [178, "Record a native drawing release and prepare signed content against it without a compiler (LLP 1231.000 D30)."],
+  [11, "Link the artwork compositor separately from the button projector (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3637,6 +3638,7 @@ grow = [
   [22, "Let the Windows form host set the root font size and scroll position on the shared display (LLP 1197 D2)."],
   [29, "Carry the window allocation and scale together through the GTK input queue (LLP 1231.000 D30)."],
   [260, "Pin a drawing generation through reload and check the query worker and canvas before confirming health (LLP 1231.000 D30)."],
+  [6, "Mount the artwork container with its native canvas (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3671,6 +3673,7 @@ grow = [
   [145, "Share the launcher receipt and the installed profile across build, launch and publication (LLP 1231.000 D30)."],
   [5, "Expose drawing roles and the bundled page selection to the Linux packager (LLP 1231.000 D30)."],
   [231, "Share the signed drawing interface and package validation between publication and launch (LLP 1231.000 D30)."],
+  [37, "Bind artwork roles and native scroll topology to the installed drawing receipt (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

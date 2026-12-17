@@ -258,6 +258,7 @@ fn seeded_linux_drawing_publication_preserves_the_installed_native_interface() {
         let roles = Drawing {
             drawers: vec![("chart".into(), 2)],
             projector: Some(("deck".into(), 1)),
+            artwork: None,
         };
         let app = roles.product(&dir.0, &plan, "sample-logic", None).unwrap();
         linked::build(app, &plan, native).unwrap()

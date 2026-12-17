@@ -148,10 +148,48 @@ fn admit_drawing(
 pub struct Drawing {
     pub drawers: Vec<(String, usize)>,
     pub projector: Option<(String, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork: Option<(String, usize)>,
 }
 
 #[cfg(feature = "drawing-activities")]
 impl Drawing {
+    /// Both kinds of native composition are supplied by the same linked crate.
+    pub fn needs_projector_crate(&self) -> bool {
+        self.projector.is_some() || self.artwork.is_some()
+    }
+
+    fn check_artwork(&self, owner: &Plan) -> Result<(), String> {
+        let Some((name, _)) = &self.artwork else {
+            return Ok(());
+        };
+        let mut children = std::collections::BTreeMap::new();
+        for (index, node) in owner.nodes.iter().enumerate() {
+            if node
+                .surface
+                .is_some_and(|s| owner.str(owner.surfaces[s.0 as usize].name) == name)
+            {
+                children.insert(index as u32, false);
+            }
+        }
+        let invalid = "Linux artwork needs one direct scroll child.";
+        if children.is_empty() {
+            return Err(invalid.into());
+        }
+        for node in owner.nodes.iter() {
+            if let Some(seen) = node.parent.and_then(|id| children.get_mut(&id.0)) {
+                if *seen || node.node_type != NodeType::ScrollView as u8 {
+                    return Err(invalid.into());
+                }
+                *seen = true;
+            }
+        }
+        if children.values().any(|seen| !seen) {
+            return Err(invalid.into());
+        }
+        Ok(())
+    }
+
     fn admit(
         &self,
         owner: &Plan,
@@ -163,10 +201,12 @@ impl Drawing {
         if self.drawers.is_empty() {
             return Err("the drawing presenter needs a Canvas 2D source".into());
         }
+        self.check_artwork(owner)?;
         let roster = self
             .drawers
             .iter()
             .chain(&self.projector)
+            .chain(&self.artwork)
             .cloned()
             .collect::<Vec<_>>();
         admit_drawing(owner, entries, &roster, bundled, push, installed)

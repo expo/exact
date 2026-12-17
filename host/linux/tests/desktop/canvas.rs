@@ -184,7 +184,7 @@ fn seeded_canvas_motion_follows_a_mount_and_rejects_a_bad_tick() {
             (Some(p), *age < 100)
         })
     };
-    let layer = |targets: &[Target]| Layer {
+    let layer = |targets: &[Target]| Buttons {
         parent,
         children: targets.iter().map(|&t| (t, [20., 30.])).collect(),
         motions: targets.iter().map(|_| motion()).collect(),
@@ -524,7 +524,10 @@ fn seeded_canvas_keeps_the_document_when_a_message_follows_a_timer() {
         },
         #[cfg(feature = "activity-queries")]
         activities: None,
-        projector: None,
+        hosts: Hosts {
+            projector: None,
+            artwork: None,
+        },
         providers: Default::default(),
         bindings: Vec::new(),
         clock: None,
