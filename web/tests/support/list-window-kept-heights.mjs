@@ -470,7 +470,7 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
         };
         function windowRows(node,row){`);
       if (seed === 'old-comparison') return once(once(probe,
-        'if(routeShown(node)){const next=windowRestore', 'if(routeShown(node)){const originalY=y;const next=windowRestore'),
+        'const next=windowRestore(windowLists.get(node),entry.key,y);', 'const originalY=y;const next=windowRestore(windowLists.get(node),entry.key,y);'),
         'node.scrollLeft=x;node.scrollTop=y;if(node.scrollLeft!==x||Math.abs(node.scrollTop-y)>=1)',
         'node.scrollLeft=x;node.scrollTop=y;if(node.scrollLeft!==x||Math.abs(node.scrollTop-originalY)>=1)');
       if (seed === 'finish-on-pixel') return once(probe,
@@ -807,28 +807,26 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       .toMatch('at most one keyed offset per matching restore');
   });
 
-  test('kept heights leave the shared list mounted across routes', () =>
+  const staysMounted = (suffix, leave) =>
     withPage('element', 'release', async page => {
       const before = await prepare(page, 'element');
-      await page.getByTestId('list').evaluate(node => { window.previousList = node; });
-      await depart(page, before.key);
-      expect(await page.getByTestId('list').evaluate(node => node === window.previousList)).toBe(true);
+      const list = page.getByTestId('list');
+      await list.evaluate(node => { window.previousList = node; });
+      const sameList = () => list.evaluate(node => node === window.previousList);
+      await leave(page, before.key);
+      expect(await sameList()).toBe(true);
       await back(page);
-      expect(await page.getByTestId('list').evaluate(node => node === window.previousList)).toBe(true);
+      expect(await sameList()).toBe(true);
       await lands(page, 'element', before);
-    }, '-kept-shared'));
+    }, suffix);
 
+  test('kept heights leave the shared list mounted across routes', () =>
+    staysMounted('-kept-shared', depart));
   test('kept heights leave a measured tab list mounted and positioned', () =>
-    withPage('element', 'release', async page => {
-      const before = await prepare(page, 'element');
-      await page.getByTestId('list').evaluate(node => { window.previousList = node; });
+    staysMounted('-kept-tab', async page => {
       await page.evaluate(() => navigation.navigate('/other').finished.then(() => {}));
       await on(page, '/other');
-      expect(await page.getByTestId('list').evaluate(node => node === window.previousList)).toBe(true);
-      await back(page);
-      expect(await page.getByTestId('list').evaluate(node => node === window.previousList)).toBe(true);
-      await lands(page, 'element', before);
-    }, '-kept-tab'));
+    }));
 
   test('kept heights restore a visit with a sensitive field', () =>
     withPage('element', 'release', async page => {
