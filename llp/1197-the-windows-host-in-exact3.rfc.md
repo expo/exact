@@ -395,10 +395,32 @@ Recompute placement, selection and screen hits from the live document.
 keystrokes in one undo group, repeated undo and redo, an oversized edit,
 moving a scrolled window and changing width, scale and fonts.
 
-During a typing group use the second slot for the last painted keystroke
-when it fits beside the start of the group. Keep an earlier undo group
-in preference to a keystroke. Backspace can then recover the preceding
-layout if it restores the full text.
+During a typing group use the second slot for the last painted keystroke.
+The keystroke must come after the start of the group and fit alongside
+the first saved view, if any. Keep an earlier undo group in preference
+to a keystroke. Backspace can then recover the preceding layout if it
+restores the full text.
+
+Typing can start before a paste has a layout. In the
+[mounted form](../host/windows/form/tests/desktop/reflow.rs), paste
+65,536 units of mixed Latin, Hebrew and Arabic. Type W at the end
+before the paste is drawn. Paint W, X and Y separately. Backspace must
+restore the WX caret without waiting for layout and send just the
+deletion to the app.
+
+[Repeat at the start](../host/windows/tests/multiline/reflow/jumps.rs)
+with a saved 4,096-unit view from an earlier edit. Compare selection,
+caret, text service hit and field pixels with WX. Undo the deletion,
+typing, paste and earlier edit. With a paste of 126,974 units, WX
+and the earlier view exactly fill the budget. One more unit requires
+a fresh layout on Backspace.
+
+On Windows 11 x64, start with an empty 406 × 110 field at 96 DPI.
+Paste the mixed paragraph and go to the start before typing. With
+the four-pair method below, median Backspace time through GDI flush
+fell from 89.4 to 1.5 ms. Private commit before Backspace rose from
+10.9 to 13.7 MiB. A new letter still took about 88 ms. If the paste
+was already drawn, its layout counts against the budget.
 
 [Type WXY and press Backspace](../host/windows/tests/multiline/reflow/jumps.rs)
 at offset two in a mixed Latin, Hebrew and Arabic paragraph. Paint each
