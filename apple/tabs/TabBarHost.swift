@@ -194,9 +194,22 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     syncTabBarScope(
       barNode: bar.node, outletNode: bar.outlet, snapshot: snapshot, tbc: tbc, on: session)
     // The selected slot takes the outlet's navigation controller before UIKit shows it.
+    let destination = slotControllers[selectedTabIndex]
+    let previous = adoptedNav?.parent
     let entered = adoptOutletNav(
-      outlet: bar.outlet, into: slotControllers[selectedTabIndex], on: session)
+      outlet: bar.outlet, into: destination, on: session)
     selectTab(tbc: tbc, index: selectedTabIndex, animate: !entered && !hidden && bar.hidden == 0)
+    // The selected slot can still be offscreen when UIKit starts the crossfade.
+    // Keep the last rendered frame on the outgoing slot until UIKit retires it.
+    if let previous, previous !== destination, !entered,
+      let transition = tbc.transitionCoordinator, transition.isAnimated,
+      transition.viewController(forKey: .from) === previous,
+      transition.viewController(forKey: .to) === destination,
+      let source = previous.viewIfLoaded, source.window != nil,
+      let preview = preview(of: source, in: source)
+    {
+      transition.animate(alongsideTransition: nil) { _ in preview.removeFromSuperview() }
+    }
     // On an unfolded iPhone Duo, UIKit needs a visibility refresh when an outside stack enters
     // a visible tab bar. Showing it on a route that hides the bar causes a flash.
     if entered, bar.hidden == 0, #available(iOS 18.0, *), !tbc.isTabBarHidden {
@@ -425,6 +438,15 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return true
   }
 
+  private func preview(of source: UIView, in slot: UIView) -> UIView? {
+    guard let preview = source.snapshotView(afterScreenUpdates: false) else { return nil }
+    preview.frame = source.bounds
+    preview.isUserInteractionEnabled = false
+    preview.accessibilityElementsHidden = true
+    slot.insertSubview(preview, at: 0)
+    return preview
+  }
+
   private func dispatchTabPress(at index: Int, in controller: UITabBarController) -> Bool {
     guard sendTabPress(at: index) else { return false }
     // Vetoing an in-flight glass animation sends the highlight back to the old tab.
@@ -433,13 +455,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       index != selectedTabIndex, slotControllers.indices.contains(index),
       let source = controller.selectedViewController?.viewIfLoaded, source.window != nil
     else { return false }
-    let preview = source.snapshotView(afterScreenUpdates: false)
-    if let preview {
-      preview.frame = source.bounds
-      preview.isUserInteractionEnabled = false
-      preview.accessibilityElementsHidden = true
-      slotControllers[index].view.insertSubview(preview, at: 0)
-    }
+    let preview = preview(of: source, in: slotControllers[index].view)
 
     // A refused press can leave the revision unchanged. Reconcile after the posted input turn.
     DispatchQueue.main.async { [weak self, weak controller] in

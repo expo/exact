@@ -672,8 +672,25 @@ enum Main {
       snap.tabBarItems[42]?.flags = 1
       session.syncTabBarHost()
       selection.invalidate()
-      check(controller.selectedIndex == 1 && nav.view.window === window,
-            "the committed tab must immediately host the navigation stack")
+      guard let target = controller.selectedViewController else { fatalError("missing tab") }
+      check(controller.selectedIndex == 1 && nav.parent === target && nav.view.superview === target.view,
+            "the committed tab must immediately own the navigation stack")
+      if nav.view.window !== window {
+        // UIKit can start the transition before it attaches the destination.
+        guard let transition = controller.transitionCoordinator, transition.isAnimated,
+          transition.viewController(forKey: .to) === target,
+          let source = transition.viewController(forKey: .from)?.viewIfLoaded,
+          source.window === window
+        else { fatalError("detached stack without a native tab transition") }
+        let frames = source.subviews.filter { view in
+          view.frame == source.bounds && !view.isHidden && view.alpha == 1
+            && !view.isUserInteractionEnabled && view.accessibilityElementsHidden
+        }
+        check(frames.count == 1, "the visible tab needs one preview during the handoff")
+        let children = source.subviews
+        session.syncTabBarHost()
+        check(source.subviews == children, "an unchanged sync replaced the outgoing preview")
+      }
       check(animated == !UIAccessibility.isReduceMotionEnabled,
             "a visible tab change must respect the system motion preference")
     }

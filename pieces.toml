@@ -1327,6 +1327,7 @@ grow = [
   [97, "Apply authored content and indicator adjustments in the existing UIKit inset writer (LLP 1263.000 D5)."],
   [10, "Release plain button titles when UIKit takes ownership of the configured caption (LLP 1258.004)."],
   [41, "Follow UIKit overflow selection and expose one Back control at the active stack depth (LLP 1172.007 E7)."],
+  [16, "Keep the outgoing tab visible during a native crossfade of the shared navigation stack (LLP 1172.007 E7)."],
 ]
 
 [[piece]]
