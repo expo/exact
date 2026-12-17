@@ -1,26 +1,33 @@
 # Controls on each host
 
-You write a control once in Contract, with its HTML name, such as `button`, `select` or `input type="range"`, and an ARIA role where it needs one, such as `role="tablist"`. Each host draws its own native control for it, or `exact check <host>` refuses it. This page lists what each host draws, the limits of each control, and the rules for accessible names and roles. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
+You write a control once in Contract, with its HTML name, such as `button`, `select` or `input type="range"`, and an ARIA role where it needs one, such as `role="tablist"`. Each host draws its own native control for it, or `exact check <host>` refuses it. This page lists what the five hosts `exact check` runs on draw (leaving out Windows), the limits of each control, and the rules for accessible names and roles. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
 
 ## Which control each host draws
 
-| Control | Contract | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- | --- |
-| Button | `button` | Yes (`<button>`) | Yes (`UIButton`) | Yes (`NSButtonCell`) | Yes (drawn on canvas) | Yes (`GtkButton`) |
-| Text field | `input` | Yes (`<input>`) | Yes (`UITextField`) | Yes (`NSTextField`) | Yes (`EditText`) | Yes (`GtkEntry`) |
-| Text area | `textarea` | Yes (`<textarea>`) | Yes (`UITextView`) | Yes (`NSTextView`) | Yes (`EditText`) | Yes (`GtkTextView`) |
-| Switch | `input type="checkbox" switch` | Yes (`<input role="switch">`) | Yes (`UISwitch`) | Yes (`NSSwitch`) | Not yet | Yes (`GtkSwitch`) |
-| Checkbox | `input type="checkbox"` | Yes (`<input>`) | Refused | Yes (`NSButton` checkbox) | Not yet | Yes (`GtkCheckButton`) |
-| Radio button | `input type="radio"` | Refused | Refused | Not yet | Not yet | Refused |
-| Picker | `select` | Yes (`<select>`) | Yes (`UIButton` with `UIMenu`) | Yes (`NSPopUpButton`) | Not yet | Yes (`GtkDropDown`) |
-| Slider | `input type="range"` | Yes (`<input>`) | Yes (`UISlider`) | Yes (`NSSlider`) | Not yet | Yes (`GtkScale`) |
-| Date or time | `input type="date"`, `type="time"` | Yes (`<input>`) | Yes (`UIDatePicker`) | Not yet | Not yet | Refused |
-| Date and time | `input type="datetime-local"` | Yes (`<input>`) | Refused | Not yet | Not yet | Refused |
-| File | `input type="file"` | Refused | Yes (`UIDocumentPickerViewController`) | Not yet | Refused | Refused |
-| Progress bar | `progress value=…` | Yes (`<progress>`) | Yes (`UIProgressView`) | Yes (drawn bar) | Not yet | Yes (`GtkProgressBar`) |
-| Spinner | `progress` | Yes (`<progress>`) | Yes (`UIActivityIndicatorView`) | Yes (`NSProgressIndicator`) | Not yet | Yes (`GtkSpinner`) |
+| Control | Web | iOS | macOS | Android | Linux |
+| --- | --- | --- | --- | --- | --- |
+| Button (`button`) | Yes | Yes | Yes | Yes | Yes |
+| Text field (`input`) | Yes | Yes | Yes | Yes | Yes |
+| Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes |
+| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes |
+| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes |
+| Radio button (`input type="radio"`) | Refused | Refused | Not yet | Not yet | Refused |
+| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes |
+| Slider (`input type="range"`) | Yes | Yes | Yes | Not yet | Yes |
+| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Not yet | Not yet | Refused |
+| Date and time (`input type="datetime-local"`) | Yes | Refused | Not yet | Not yet | Refused |
+| Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet |
+| File (`input type="file"`) | Refused | Yes | Not yet | Refused | Refused |
+| Progress bar (`progress value=…`) | Yes | Yes | Yes | Not yet | Yes |
+| Spinner (`progress`) | Yes | Yes | Yes | Not yet | Yes |
 
-"Not yet" means that `exact check` accepts the control, but the host does not draw it yet. On Android, TalkBack still reads the control's role and state.
+"Refused" means `exact check` refuses the control, and "Not yet" means `exact check` accepts it without drawing a native widget yet. Each host draws these controls where the table says "Yes":
+
+- **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
+- **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **Android:** `EditText` for text fields and text areas, and canvas-drawn buttons. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`.
 
 ## Buttons
 
@@ -45,7 +52,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" are native buttons, and "Add five" is a plain box.
 
-`destructive=true` marks a button that deletes or discards. The web draws its text in the system red. An alert's action on macOS and Android, and a menu item on iOS, take the platform's destructive style.
+`destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style.
 
 `buttonStyle` names one of iOS's button configurations: `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`. macOS draws only the glass styles, and Android gives them a fill. Both keep their own button for the other eight. The web accepts `buttonStyle` and ignores it, and Linux refuses it. A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
 

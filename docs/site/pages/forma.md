@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. Host tables on this page cover those five hosts (Windows is not a target of `exact check` yet).
 
 ## Tokens
 
@@ -60,12 +60,13 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Colour that does not reduce to one hex value per scheme | `oklch(…)`, `color-mix(…)`, `color(display-p3 …)`, a relative colour, a role | Web |
 | Length | `12px`, `1rem` | All |
 | Number | `0.6` | Web, when a style reads it |
-| Shadow | `box-shadow`, `text-shadow` | All but Linux |
-| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All but Linux |
+| Box shadow | `box-shadow` | All but Linux |
+| Text shadow | `text-shadow` | Refused |
+| Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |
 | Family | A font stack, such as `"Georgia", serif` | All |
 
-"Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux. A native release build reads a colour only as one hex value or a `light-dark()` pair of hex values. Duration and easing tokens go in a `transition`, as in `transition="opacity duration.fast easing.out"`.
+"Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux, and "Refused" means `contract forma check` parses the token while every host refuses the style today. A native release build reads a colour only as one hex value or a `light-dark()` pair of hex values. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
 Two settings can follow a value, after two spaces:
 
@@ -76,7 +77,7 @@ A token named for a colour role replaces the role in the app, as `AccentColor` d
 
 ## Light and dark
 
-`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. iOS, macOS, Linux and the web apply `setScheme`. Android accepts it and follows the system's setting.
+`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. iOS, macOS, Linux and the web apply `setScheme`. Android accepts it and follows the system's setting.
 
 ## App modes
 
@@ -183,7 +184,7 @@ Each command takes an app directory, an `app.contract` or a `.forma` file.
 | `contract forma gen ts\|rust\|swift\|kotlin <app> [-o dir]` | Writes token names for code in another language, in `.exact/forma/` by default. With an `exports` block, only the tokens it lists. |
 | `contract forma export dtcg <app> [-o file]` | Writes the design as [Design Tokens](https://www.designtokens.org/tr/2025.10/format/) JSON. |
 | `contract forma import css <file> [--app dir]` | Copies a stylesheet's custom properties into the design, between `// forma:import <file>` and `// forma:end`. A second import rewrites that block. |
-| `contract forma import shadcn\|tailwind <file>`, `dtcg <file or dir>`, `pen <file>`, `astryx <file>` | Prints the tokens it would add as JSON, without writing the design. |
+| `contract forma import shadcn\|tailwind <file>`, `dtcg <file or dir>`, `pen <file>`, `astryx <file>` (`[--app dir] [--prefix prefix]`) | Prints the tokens it would add as JSON, without writing the design. |
 | `contract forma serve --stdio <app>` | Serves the design to an editor as JSON lines on standard input and output. |
 
 `eval` prints the folded values:
@@ -208,4 +209,4 @@ exact set-token roundness --value 16px
 exact set-style card --property padding --value 16
 ```
 
-`set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range. `set-style` writes a literal on the element with that test ID in `app.contract`, or adds the property. It refuses a token name: change the token with `set-token` instead. Both take `web` or `ios` to edit the app on that host. To change a token in several states of an app at once, use [Exact Studio](studio.md).
+`set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range; on the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value. `set-style` writes a literal on the element with that test ID in `app.contract` (or the held selection if you omit the test ID), adds the property, or deletes it with `--remove`; `--expect` guards the current spelling. It refuses a token name: change the token with `set-token` instead. Both take `web` or `ios` to edit the app on that host, or no host for the session's engine. To change a token in several states of an app at once, use [Exact Studio](studio.md).

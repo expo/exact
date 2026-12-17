@@ -1,6 +1,6 @@
 # Styles, fonts and icons
 
-An attribute such as `padding=16` styles one element. This page covers the rest: styles you reuse, looks for states such as hover and press, parts of a control such as a placeholder, bundled fonts, icons, and layout around safe areas and folds. `exact check <host>` refuses what a host cannot draw, and the tables below name each host's support. Named colours and lengths are in [Design tokens with Forma](forma.md), and transitions and animations are in [Motion and gestures](motion.md).
+An attribute such as `padding=16` styles one element. This page covers the rest: styles you reuse, looks for states such as hover and press, parts of a control such as a placeholder, bundled fonts, icons, and layout around safe areas and folds. `exact check <host>` refuses what a host cannot draw, and the tables below name each of its five hosts' support (leaving out Windows). Named colours and lengths are in [Design tokens with Forma](forma.md), and transitions and animations are in [Motion and gestures](motion.md).
 
 ## Reusable styles
 
@@ -40,7 +40,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 ### Choose a style from state
 
-`class=(selected ? Selected : Plain)` picks one of two styles from state, and `style=[Badge(urgent)]` passes state to a parameterized style. iOS, Android, macOS and Linux accept both. The web's static publication updates only text, input values, image sources and `aria-invalid` from state, so `exact check web` refuses a style that changes with state (`web.static-required`).
+`class=(selected ? Selected : Plain)` picks one of two styles from state, and `style=[Badge(urgent)]` passes state to a parameterized style. iOS, Android, macOS and Linux accept both. The web's static publication updates text, a control's `value` or `checked`, image sources, `aria-invalid` and supported animatable styles such as `scale` from state, so `exact check web` refuses a style that changes with state (`web.static-required`).
 
 ## States
 
@@ -80,6 +80,7 @@ This app passes `exact check web`. iOS, Android, macOS and Linux refuse it, beca
 | `:hover`, `:focus-visible` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `background-color` | Yes | Yes | Refused | Not yet | Refused |
 | `:active` with `opacity` or `scale` | Refused | Yes | Refused | Not yet | Refused |
+| `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
 | `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
 
@@ -150,7 +151,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-The web loads each face with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Android loads the fonts in `assets/fonts/`, so keep font files there. It takes up to 8 MiB a face and 24 MiB in all.
+The web loads each face with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them; Android takes up to 8 MiB a face and 24 MiB in all. Linux accepts the declaration, but does not load bundled font files yet.
 
 ## Icons and symbols
 
@@ -211,7 +212,7 @@ component App:
         text "Above the keyboard"
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS reports each region. Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 ## Foldables
 

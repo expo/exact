@@ -231,8 +231,8 @@ export const sections: NavSection[] = [
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
-  { title: 'Learn', routes: ['contractForHumans', 'webData', 'modules', 'game'] },
-  { title: 'Reference', routes: ['commands', 'diagnostics', 'elements'] },
+  { title: 'Learn', routes: ['contractForHumans', 'webData', 'forma', 'motion', 'modules', 'game'] },
+  { title: 'Reference', routes: ['commands', 'diagnostics', 'elements', 'controls'] },
 ];
 
 export const headTitles: Record<string, string> = {

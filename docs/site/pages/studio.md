@@ -115,7 +115,7 @@ exact studio edit note.ink '#b91c1c'
 {"edited": {"design": "5a296bb9dd58e688", "copies": [["list", "kept"], ["detail", "kept"]]}}
 ```
 
-The board's `design` is a digest of the app's design and source. A preview read at an earlier design has `current: false`. `tick` starts refreshes for those scenarios, each in a copy that closes once it has been read. Run it until `running` is 0. `--wait` waits up to that many milliseconds for a refresh to finish.
+The board's `design` is a digest of the app's design and source. A preview read at an earlier design has `current: false`. `tick` starts up to `--refreshes` stale scenarios at once, each in a copy that closes once it has been read, and `--wait` waits up to that many milliseconds for a refresh to finish. Repeat `tick` until `exact studio show` has every card `current: true` (or `refused` set): a single `tick` can finish its batch and report `running: 0` while more stale cards are still waiting.
 
 ```sh
 exact studio tick --wait 3000
@@ -139,11 +139,12 @@ Make design changes with `exact studio edit` while a board is open. The board do
 | --- | --- |
 | `session.no-app` | The current directory has no `app.contract`. |
 | `session.not-running` | A command other than `declare` ran with no session. Run `exact studio declare` or `exact open /` first. |
+| `session.conflicting-arguments` | `studio input` received an invalid combination of `press`, `type`, `<id>` and `--text`. |
 | `studio.declared` | A scenario's name is already on the board, or appears twice in the file. |
 | `studio.unknown` | No scenario on the board has that name. |
 | `studio.no-host` | The session cannot launch the scenario's `host`. |
 | `studio.live-bound` | A `select` or `input` would make more copies live than `--live` allows. |
-| `studio.not-reproduced` | The copy did not launch, or an input in the prefix found no element with that test ID. |
-| `studio.edit` | `edit` names a token that `app.forma` does not have, or gives a value of the wrong kind. |
+| `studio.not-reproduced` | The copy did not launch, an input in the prefix found no element with that test ID, or the fixture answered 64 requests without settling. |
+| `studio.edit` | `edit` names a token that `app.forma` does not have, gives a value of the wrong kind or outside a dial's range, or every live copy refused the edit. |
 
 `exact explain <id>` prints the rule for each.
