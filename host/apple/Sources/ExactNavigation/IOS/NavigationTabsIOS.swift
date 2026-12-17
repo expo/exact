@@ -317,7 +317,10 @@ extension NavigationHost {
                 guard let self, presenter != nil else { return }
                 let now = tabs.traitCollection
                 // (Only an iPad's bar changes with the width, between floating and not)
-                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad { refollowTabBarWish() }
+                if previous.horizontalSizeClass != now.horizontalSizeClass, now.userInterfaceIdiom == .pad {
+                    if tabs.hasKnownSizeClassChange(from: previous) { tabBarWishRoute = nil }
+                    refollowTabBarWish()
+                }
                 // Skip the change UIKit reports as the container enters or leaves a window, from or to unspecified
                 if tabs.hasKnownSizeClassChange(from: previous) { syncNextTurn() }
             }
@@ -678,6 +681,8 @@ extension NavigationHost {
     /// `app:/`, read through no link (`AppFiles.open`), else a bundled asset
     /// of the session's resolver.
     private func raster(_ source: String) -> UIImage? {
+        // A guest app reads none of the app's files or assets (LLP 1217 D3)
+        if presenter.session?.isGuest == true { return nil }
         if source.hasPrefix("app:/") { return AppFiles.open(source).flatMap { try? $0.readToEnd() }.flatMap { UIImage(data: $0) } }
         return presenter.session?.app.resolver?.url(source, maximumBytes: 4 << 20).flatMap { UIImage(contentsOfFile: $0.path) }
     }
