@@ -616,6 +616,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [14, "Save the UIKit strip reader before a frame change can clamp it during side band withdrawal (LLP 1245.000 S3)."],
   [6, "Size growing card strips before widening the UIKit pane and share the navigation guard selection (LLP 1245.000 S3)."],
   [9, "Distinguish added content from safe-area padding before restoring the UIKit scroll origin (LLP 1245.000 S3)."],
   [111, "Bind each arrangement visit to its own navigation item and live pane scrollers (LLP 1245.000 S4)."],
@@ -3407,6 +3408,7 @@ grow = [
   [33, "Check initial text in hidden single-line inputs before a Windows draft can be edited (LLP 1197 D2)."],
   [5, "Let the desktop test call a mounted field’s UI Automation provider during a key notification (LLP 1197 D2)."],
   [8, "Match native focus and caret activity in Windows UI Automation when the field’s window is in the background (LLP 1197 D2)."],
+  [68, "Apply live Windows contrast colors to form backgrounds, labels, borders and field text, and reject stale frames (LLP 1197 D2 and D5)."],
 ]
 
 [[piece]]
@@ -3654,6 +3656,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [9, "Avoid temporary vertical travel and unneeded AppKit bounds reports at the scroll origin (LLP 1252 D3)."],
   [3, "Keep the live list position before AppKit clamps a shorter padded document (LLP 1252 D3)."],
   [-3, "Share AppKit document and pane placement across both scroll axes (LLP 1252 D3)."],
   [86, "Match installed development and release archives to the native recipe (LLP 1172.008.002 D5)."],

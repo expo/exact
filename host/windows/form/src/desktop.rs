@@ -9,7 +9,7 @@ mod services;
 use crate::delivery::{Event, Queue, Viewport, TURN};
 use button::PushButton;
 use display::Rect;
-use exact_windows_editor::Edit;
+use exact_windows_editor::{tsf::Contrast, Edit};
 use exact_windows_form::{Button, Face, FormPlan, Page};
 use field::Control;
 use std::{
@@ -30,6 +30,27 @@ use windows_core::{w, Error, Result};
 const READY: u32 = WM_APP + 1;
 const DONE: u32 = WM_APP + 2;
 
+unsafe fn contrast() -> Result<Option<Contrast>> {
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    let mut state = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    SystemParametersInfoW(
+        SPI_GETHIGHCONTRAST,
+        state.cbSize,
+        Some((&raw mut state).cast()),
+        Default::default(),
+    )?;
+    Ok(state
+        .dwFlags
+        .contains(HCF_HIGHCONTRASTON)
+        .then(|| Contrast {
+            paper: COLORREF(GetSysColor(COLOR_WINDOW)),
+            text: COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
+        }))
+}
+
 impl Viewport {
     unsafe fn read(hwnd: HWND) -> Result<Self> {
         let mut r = RECT::default();
@@ -37,6 +58,7 @@ impl Viewport {
         Ok(Self {
             pixels: (r.right, r.bottom),
             dpi: GetDpiForWindow(hwnd).max(1),
+            contrast: contrast()?,
         })
     }
 
@@ -345,6 +367,7 @@ impl Window {
         let children = self.children();
         for (field, face) in children.fields.iter().zip(page.fields) {
             let r = view.physical(face.area);
+            field.line.set_contrast(view.contrast);
             field.set_width(face.area.w)?;
             field.set_limit(face.max_length);
             field.revision.set(page.revision);
@@ -409,6 +432,14 @@ impl Window {
         Ok(next)
     }
 
+    unsafe fn change_colors(&self, colors: Option<Contrast>) -> Result<()> {
+        for field in &self.children().fields {
+            field.line.set_contrast(colors);
+            InvalidateRect(Some(field.hwnd), None, false).ok()?;
+        }
+        self.request_paint()
+    }
+
     unsafe fn handle(&self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Result<LRESULT> {
         if let Some(control) = self.field(hwnd) {
             let result = control.handle(self, msg, w, l)?;
@@ -455,7 +486,15 @@ impl Window {
                     y: r.bottom - r.top,
                 };
             }
-            WM_MOVE | WM_FONTCHANGE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+            WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+                if msg == WM_SYSCOLORCHANGE {
+                    for button in &self.children().buttons {
+                        SendMessageW(button.hwnd, msg, Some(w), Some(l));
+                    }
+                }
+                self.change_colors(contrast()?)?;
+            }
+            WM_MOVE | WM_FONTCHANGE | WM_SETTINGCHANGE => {
                 if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
                     for button in &self.children().buttons {
                         button.set_font(GetDpiForWindow(hwnd))?;
@@ -463,6 +502,9 @@ impl Window {
                 }
                 for field in &self.children().fields {
                     field.invalidate(msg)?;
+                }
+                if msg == WM_SETTINGCHANGE {
+                    self.change_colors(contrast()?)?;
                 }
             }
             WM_DPICHANGED => {

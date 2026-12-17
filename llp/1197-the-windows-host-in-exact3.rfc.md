@@ -2187,6 +2187,31 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
 
+For forms, read the [Windows high contrast setting](https://learn.microsoft.com/en-us/windows/win32/winauto/high-contrast-parameter)
+at startup and on color, theme and settings changes. While active,
+use `COLOR_WINDOW` for the page and fields. Use `COLOR_WINDOWTEXT` for
+labels, hints, text, password bullets, composition marks and borders.
+Keep a double border on the focused field and the system highlight
+pair on selected text. Preserve color emoji and fully transparent
+labels and hints. Leave button painting to Windows and forward
+[system color changes](https://learn.microsoft.com/en-us/windows/win32/sysinfo/wm-syscolorchange).
+
+The [page presenter](../host/windows/form/src/desktop/paint.rs) checks
+the contrast pair alongside size and DPI before copying a frame.
+[Live fields](../host/windows/editor/src/tsf/line.rs) discard ordinary
+and selected pixels on a palette change. A color change alone leaves
+the text, layout, focus and selection in place. Restore the authored
+colors when contrast mode ends.
+
+[Hold a frame](../host/windows/form/tests/desktop/reflow.rs) with the
+right size and scale but a different palette. Require no window copy.
+Switch between two contrast pairs with a selection and a visible hint.
+Shrink, collapse and restore the selection, deliver a system color
+change and compare both fields with their original pixels.
+[Check page colors](../host/windows/form/tests/desktop/labels.rs)
+including a transparent label. Qualify real theme switches and the
+general display separately.
+
 The minimum external-client example uses the guide in step 3. On Windows 11
 x64 the bitmap runner exposes no descendants. A separate
 `accesskit_windows` 0.35.3 prototype exposes six elements at

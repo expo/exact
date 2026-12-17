@@ -326,6 +326,14 @@ words with **Ctrl**. In Notes, undo once to restore the deleted text.
 Selected text uses the Windows highlight colors. Color emoji keep their
 original colors inside the selection.
 
+The form preview follows [Windows contrast themes](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/high-contrast-themes).
+The page, field backgrounds, text, hints and borders use the window
+and window text colors. A double border identifies the focused field.
+To check a live switch, select part of a note, change contrast themes
+and return to the field. Check that the draft and selection survive.
+This support covers forms. The general display still needs separate
+contrast work.
+
 In the name and notes fields, use **Ctrl+Z** to undo and **Ctrl+Y** or
 **Ctrl+Shift+Z** to redo. Consecutive typing and repeated deletions in one
 direction form groups. A committed IME conversion is one change.
@@ -490,6 +498,14 @@ the same edits on painted lines, then checks Undo, Tab and a length limit.
 
 ```powershell
 cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait -- --ignored --nocapture
+```
+
+The contrast test runs on the same kind of isolated desktop. It uses
+two test palettes and restores the live palette through a system color
+notification. It leaves the Windows settings alone.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_contrast_change -- --ignored
 ```
 
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
