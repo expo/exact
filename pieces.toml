@@ -1415,6 +1415,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [11, "Freeze public text at lift and check the live receiver before claiming a local release (LLP 1231.000 D21)."],
   [46, "Match stable list windows with two ordered cursors and size placement buffers from the surviving and rendered children (LLP 1190 C3)."],
   [40, "Measure Markdown labels with the displayed text and line breaks when markup changes (LLP 1186.005 D1)."],
   [125, "Carry local color declarations with a revision and resolve neutral drawing inputs at request and reply (LLP 1231.000 D30)."],
@@ -3618,6 +3619,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [82, "Ship the Linux transfer presenter, recheck stationary previews and expire unclaimed releases (LLP 1231.000 D21)."],
   [114, "Preserve Linux accessible structure and input through GTK group updates (LLP 1231.000 D3)."],
   [19, "Keep Linux editors alive through the surface unmap notification on close (LLP 1231.000 D10, D27)."],
   [117, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
@@ -3796,6 +3798,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [118, "Select the transfer presenter and validate links, types and drop handlers at build and load (LLP 1231.000 D21)."],
   [1, "Accept explicit disclosure state on Linux (LLP 1231.000 D3)."],
   [-4, "Admit guarded window plans with a presenter that checks route resets (LLP 1231.000 D25)."],
   [11, "Validate bundled PNGs one row at a time and expand pixels for display (LLP 1231.000 D3)."],
