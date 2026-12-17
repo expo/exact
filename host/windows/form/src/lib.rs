@@ -17,6 +17,7 @@ pub struct Face {
     pub label: String,
     pub placeholder: Option<(String, u32)>,
     pub read_only: bool,
+    pub spellcheck: bool,
     pub secure: bool,
     pub multiline: bool,
     pub submit: bool,
@@ -43,7 +44,27 @@ pub struct Label {
     pub area: Rect,
     pub text: String,
     pub size: f32,
+    pub weight: u16,
+    pub wrap: bool,
     pub color: u32,
+}
+
+#[cfg(windows)]
+impl Label {
+    pub fn style(&self) -> exact_windows::LabelStyle {
+        use exact_scene::text::WhiteSpace;
+        exact_windows::LabelStyle {
+            size: self.size,
+            weight: self.weight,
+            italic: false,
+            rtl: false,
+            space: if self.wrap {
+                WhiteSpace::PreWrap
+            } else {
+                WhiteSpace::Pre
+            },
+        }
+    }
 }
 
 pub struct Page {
@@ -75,6 +96,8 @@ type FormHost = Host<(), (), false, false, { cfg!(feature = "apps") }>;
 
 pub struct Form {
     host: FormHost,
+    #[cfg(windows)]
+    measure: exact_windows::LabelMeasurer,
     fields: Vec<Mount>,
     buttons: Vec<(ButtonId, usize, u64)>,
     conditional: bool,
@@ -88,6 +111,19 @@ impl FormPlan {
     pub fn open(self, size: (u32, u32)) -> Result<Form, String> {
         let url = self.url.as_deref().unwrap_or("/");
         let conditional = !self.plan.regions.is_empty();
+        #[cfg(windows)]
+        let measure = exact_windows::LabelMeasurer::new().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let host = FormHost::boot_measured(
+            self.plan,
+            url,
+            (),
+            (),
+            size,
+            admit::LINKS,
+            Box::new(measure.clone()),
+        )?;
+        #[cfg(not(windows))]
         let host = FormHost::boot_product(self.plan, url, (), (), size, admit::LINKS)?;
         // The engine has evaluated every root slot, even for fields in hidden branches.
         for name in self.computed_inputs {
@@ -95,6 +131,8 @@ impl FormPlan {
         }
         let mut form = Form {
             host,
+            #[cfg(windows)]
+            measure,
             fields: Vec::new(),
             buttons: Vec::new(),
             conditional,
@@ -337,6 +375,8 @@ impl Form {
     }
 
     pub fn stage(&self) -> Result<Page, String> {
+        #[cfg(windows)]
+        self.measure.check()?;
         let snap = self.host.snapshot();
         let mut fields = Vec::new();
         let mut labels = Vec::new();
@@ -382,6 +422,11 @@ impl Form {
                                 (hint.clone(), color)
                             }),
                         read_only: meta.preferences.as_ref().is_some_and(|p| p.read_only),
+                        spellcheck: !meta.secure
+                            && meta
+                                .preferences
+                                .as_ref()
+                                .is_some_and(|p| !p.read_only && p.spellcheck == Some(true)),
                         secure: meta.secure,
                         submit: meta.has_submit,
                         max_length: meta.preferences.as_ref().and_then(|prefs| prefs.max_length),
@@ -400,7 +445,23 @@ impl Form {
                             .map(|role| role.neutral_light)
                             .or_else(|| snap.row::<TextColour>(node).map(|(c, _)| c.light))
                             .unwrap_or(0x000000ff);
+                        let meta = self.host.companion().nodes.get(&node);
+                        // Only pre-wrap opts into paragraphs. Live summaries keep one line.
+                        let wrap = display::paint::white_space(meta)
+                            == exact_scene::text::WhiteSpace::PreWrap;
+                        let weight = if wrap {
+                            meta.and_then(|m| m.paragraph)
+                                .map(|p| p.weight)
+                                .filter(|w| *w != 0)
+                                .unwrap_or(400)
+                        } else if size >= 18. {
+                            600
+                        } else {
+                            400
+                        };
                         labels.push(Label {
+                            weight,
+                            wrap,
                             area,
                             text: text.clone(),
                             size,

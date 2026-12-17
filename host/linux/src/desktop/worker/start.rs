@@ -44,6 +44,8 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     let (w, h) = loop {
         match channels.events.recv() {
             Ok(Action::Size(w, h)) => break (w, h),
+            // A sibling may finish a submission before this window maps.
+            Ok(Action::Wake) => continue,
             #[cfg(feature = "commands")]
             Ok(Action::Active(value)) => focused = value,
             #[cfg(feature = "commands")]
@@ -52,9 +54,13 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         }
     };
     #[cfg(feature = "commands")]
-    let start = windows::start(channels.port.as_ref(), focused);
+    let start = windows::start(channels.port.as_ref(), focused, channels.entry.url());
     #[cfg(not(feature = "commands"))]
-    let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
+    let start = (
+        1,
+        channels.entry.url(),
+        |_: &mut exact_core_engine::CoreEngine| {},
+    );
     #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
     #[cfg(feature = "facts")]

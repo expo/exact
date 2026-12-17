@@ -17,7 +17,7 @@ use crate::{Document, Edit, Refused};
 pub use binding::{character, Binding};
 #[cfg(feature = "gpu-fields")]
 pub use line::FieldDevice;
-pub use line::{Contrast, Decoration, Line};
+pub use line::{field_offscreen, Contrast, Decoration, Line};
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
@@ -64,6 +64,10 @@ pub enum Motion {
 enum Reveal {
     #[default]
     Pinned,
+    Reading {
+        revision: u64,
+        at: usize,
+    },
     Caret,
     Page(f32),
     Text(usize, bool),
@@ -406,6 +410,11 @@ impl Store {
         };
         self.enable_history();
         self.service_write(|| self.host_edit(0..units, text, Kind::Atomic))
+    }
+
+    pub fn replacement_fits(&self, text: &str) -> bool {
+        let doc = self.document.borrow();
+        doc.fits(doc.selection().len(), text.encode_utf16().count())
     }
 
     pub fn selected_text(&self) -> Result<String> {
@@ -984,7 +993,7 @@ impl ITextStoreACP_Impl for Store_Impl {
         if !self.visible() {
             return Ok(RECT::default());
         }
-        self.with_layout(|l| Ok(l.bounds))
+        self.with_layout(|l| Ok(l.visible))
     }
     fn GetTextExt(
         &self,
