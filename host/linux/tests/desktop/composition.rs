@@ -156,14 +156,31 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
         native.apply(c, 1);
         assert_eq!(value(), "current");
 
+        let lost = Rc::new(Cell::new(false));
+        let watch = lost.clone();
         if let Some(text) = editor.downcast_ref::<gtk4::Text>() {
             text.select_region(6, 1);
+            text.connect_notify_local(Some("cursor-position"), move |text, _| {
+                if text.selection_bounds().is_none() {
+                    watch.set(true);
+                }
+            });
         } else {
             let buffer = editor.downcast_ref::<gtk4::TextView>().unwrap().buffer();
             buffer.select_range(&buffer.iter_at_offset(1), &buffer.iter_at_offset(6));
+            buffer.connect_has_selection_notify(move |b| {
+                if !b.has_selection() {
+                    watch.set(true);
+                }
+            });
         }
         c.title = "a日🍏".into();
         native.apply(c, 1);
+        assert!(
+            !lost.get(),
+            "clearing the primary selection can lose it on X11"
+        );
+        assert_eq!(value(), "a日🍏");
         if let Some(text) = editor.downcast_ref::<gtk4::Text>() {
             assert_eq!(text.selection_bounds(), Some((1, 3)));
             assert_eq!(text.position(), 1);
