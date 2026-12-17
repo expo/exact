@@ -60,6 +60,7 @@ test('world and platform observations stay mounted alongside a declared fetch', 
 
 test('both scope retirement paths release the removed row’s nested viewport cache', async () => {
   for (const labels of [0, 44]) {
+    // This page selects fast cleanup in release with local state and at least 48 nodes.
     const source = fixture('keyed-motion') + '      text "x"\n'.repeat(labels);
     await publications(source, {}, async (page, url, site, development) => {
       const file = resolve(site, 'index.html');
@@ -79,7 +80,9 @@ test('both scope retirement paths release the removed row’s nested viewport ca
       await page.waitForFunction(() => getComputedStyle([...document.querySelectorAll('button')].find(b => b.textContent === 'b')).transitionDuration === '0s');
       await select('b');
       expect(await page.getByTestId('selected').textContent()).toBe('b');
+      await select('Count b 0');
       await select('Remove');
+      expect(await page.getByRole('button',{name:'Count b 1',exact:true}).count()).toBe(1);
       expect(await page.getByRole('button',{name:'a',exact:true}).count()).toBe(0);
       const after = await keys();
       expect(after.length).toBe(before.length - 1);
