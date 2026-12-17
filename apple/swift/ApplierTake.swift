@@ -268,7 +268,10 @@ extension SessionView {
         }
       #endif
       self.acknowledgement = nil
-      if accepted { sampleScrollGeometry(self) }
+      if accepted {
+        sampleScrollGeometry(self)
+        _ = sampleViewGeometry(self)
+      }
       completeModuleCommands(self, accepted)
       self.fieldCompletionAcknowledged(accepted)
       #if DIALOG_COMMANDS
@@ -481,3 +484,5 @@ private func reconcileRefreshHost<T: UIView>(_: T, _: UInt64) {}
 
 @MainActor @inline(__always) private func syncWakelock<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func syncOrientationLock<T: UIView>(_: T) {}
+
+@inline(__always) private func sampleViewGeometry<T: UIView>(_: T) -> Bool { false }
