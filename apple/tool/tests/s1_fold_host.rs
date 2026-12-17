@@ -291,6 +291,8 @@ float probe_min_left(void);
 float probe_min_right(void);
 ExactOwnerSample probe_owner(void);
 ExactLayoutRegions probe_regions(void);
+ExactLayoutRegions probe_view_regions(void);
+ExactSafeAreaInsets probe_guide(void);
 ExactNativeBand probe_band(size_t);
 int probe_insets_calls(void);
 ExactViewportSample probe_last_sample(void);
@@ -412,15 +414,6 @@ struct ProbeEntry {
   var route: UInt32 = 1
   var visit: UInt64 = 42
 }
-struct ProbeSnapshot {
-  var header = ExactSceneHeader()
-  var generation: UInt32 = 2
-  func node(_ id: UInt32) -> ExactSceneNode? {
-    var node = ExactSceneNode()
-    node.generation = generation
-    return node
-  }
-}
 @MainActor func observedKeyboardOverlap(_ host: UIView) -> CGRect? {
   (host.subviews.first { $0 is SessionView } as? SessionView)?.observed
 }
@@ -454,6 +447,7 @@ struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 final class SessionView: UIView {
   var observed: CGRect?
   var scrollInsets = ViewportScrollInsets()
+  var policy: ViewportScrollInsets.Policy?
   var reportsTerms = true
   var reportsPadding = true
   var paddingQueries = 0
@@ -686,7 +680,7 @@ struct FoldHostProbeMain {
 
     // 6. An older SDK builds the continuous fallback even on a newer simulator.
     let divisions = FoldHost.divisions(of: view)
-    let edge = FoldHost.verticalBarEdgeRaw(of: view)
+    let edge = FoldHost.verticalBarEdgeCode(of: view)
     let liveFold = FoldHost.ensure(on: view).sampleFold(of: view)
     if #available(iOS 27.1, *), hasHingeSDK {
       check(divisions != nil, "iOS 27.1 must read live divisions")
@@ -916,6 +910,7 @@ struct FoldHostProbeMain {
     native.layoutIfNeeded()
     check(native.contentSize.height > native.bounds.height && native.safeAreaInsets.right >= 84,
       "grouped list must scroll under a side band")
+    exerciseInsetPolicies(parent.view)
     let initialTop = native.safeAreaInsets.top
     for depth: CGFloat in [8, 16, 24, 8] {
       child.additionalSafeAreaInsets.top = depth
@@ -1334,6 +1329,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
+                &root.join("apple/swift/ViewGeometry.swift"),
+                &root.join("apple/swift/ViewMargins.swift"),
                 &harness_path,
             ],
             out,
