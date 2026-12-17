@@ -138,10 +138,10 @@ package protocol NativeModuleHosting: AnyObject {
 }
 
 extension NativeModuleHosting {
+    package func tabsHatch(_ controller: AnyObject?, event: UInt32) { tabsHatch(controller, event: event, index: 0) }
     #if os(iOS) || os(tvOS)
     package func typeText(_ owner: NodeView, _ text: String) -> [String: Any] { ["error": "no native module"] }
     #endif
-    package func tabsHatch(_ controller: AnyObject?, event: UInt32) { tabsHatch(controller, event: event, index: 0) }
 }
 
 /// No native module: no view, no hatch, nothing in flight.
