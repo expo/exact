@@ -1,7 +1,8 @@
 # Exact SDUI Showcase (`apps/sdui-demo`)
 
 Cross-platform demo app exercising **LLP 1210.000** (FirstParty `X3RS` + Sandboxed `X3WD`) and
-**LLP 1020** (Tier 2b Hardened WebView / iframe sandbox) across **Web**, **iOS**, **Android**, and **TUI**.
+**LLP 1020** (Tier 2b Hardened WebView / iframe sandbox) across **Web**, **iOS** and **Android**.
+The published guide is `docs/site/pages/sdui.md` (`/docs/examples/sdui`).
 
 ## What it demonstrates
 
@@ -30,20 +31,19 @@ Cross-platform demo app exercising **LLP 1210.000** (FirstParty `X3RS` + Sandbox
 cargo run -p exact-sdui-server --example sdui_demo_server
 ```
 
-Then open `http://127.0.0.1:8787/` in your browser (pass `--bind 0.0.0.0 --port 8787` to connect
-physical iOS/Android devices on your local network).
+Then open `http://127.0.0.1:8787/` in your browser. The artifact sandbox listens on the next
+port (8788). Append `-- --bind 0.0.0.0 --port 8787` to connect physical iOS/Android devices on
+your local network.
 
-To build the static web bundle directly:
-
-```sh
-exact --static-web build apps/sdui-demo --out dist
-```
+`exact --static-web build apps/sdui-demo --out dist` also builds the web bundle, but only the
+demo server answers the feed and widget requests, so that bundle has no feed or widgets.
 
 ## Run on iOS Simulator (macOS + Xcode)
 
 `apps/sdui-demo/app.contract` automatically selects the opt-in SDUI Apple bridge via
 `apple/tool/src/selection.rs` (`Links.swift` -> `ExactSduiSessionBridge`, `ExactVectors`,
-`libexact_sdui_host.a`, and `-framework WebKit`), while `apps/hello` pays 0 bytes.
+`libexact_sdui_host.a`, and `-framework WebKit`), while `apps/hello` pays 0 bytes. `run-ios.sh`
+builds a hand-written UIKit app around the library and does not use this path.
 
 1. Start the server: `cargo run -p exact-sdui-server --example sdui_demo_server`
 2. Build and launch the native iOS app on a booted Simulator:
@@ -57,12 +57,4 @@ exact --static-web build apps/sdui-demo --out dist
 2. Build `libsdui_android.so` + signed `SduiDemo.apk`, forward port `8787`, and launch:
    ```sh
    apps/sdui-demo/android/run-android.sh
-   ```
-
-## Run in Terminal (TUI)
-
-1. Start the server: `cargo run -p exact-sdui-server --example sdui_demo_server`
-2. Launch the pure-Rust SDUI terminal client (`exact-sdui-tui`):
-   ```sh
-   cargo run -p exact-sdui-tui --example sdui_demo_tui
    ```
