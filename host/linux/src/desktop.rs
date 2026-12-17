@@ -1413,8 +1413,8 @@ async fn session(
     state.receipt.set(Receipt::default());
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
+    gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
     if drain_on_close {
-        gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
         window.set_sensitive(false);
         // The sender lives until the writer has drained, regardless of display receipts.
         while let Some(page) = frames.next().await {
@@ -1455,7 +1455,7 @@ async fn session(
     if let Some(task) = companion {
         task.abort();
     }
-    window.destroy();
+    native::destroy(&window).await;
     drop(frames);
     #[cfg(feature = "signed-live")]
     if display.as_ref().is_some_and(|d| d.expired()) {
