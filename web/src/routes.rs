@@ -1237,6 +1237,7 @@ pub(crate) fn session(
         private,
         kept_windows,
     )?;
+    source = select_template(&source, "overlay-scroll", overlay);
     if !plan.nodes.iter().any(|node| entry_frame(plan, &node)) {
         source = checked_route_hooks(source, PLAIN_HEADING)?;
         // Preserve the shorter Brotli spelling for each existing pane selection.
