@@ -165,9 +165,15 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
             }
         });
     }
-    // Local packages can relocate every string operand without changing a host feature.
-    // Validate the same code as a release, then resolve it from the current plan on boot.
-    if session && development {
+    const MAX_STATIC_BODIES: usize = 4_096;
+    const MAX_STATIC_WIRE_BYTES: usize = 262_144;
+    let wire_bytes: usize = bodies.iter().map(|b| b.len()).sum();
+    // Local packages can relocate every string operand without changing a host feature, and
+    // very large plans would emit static step tables larger than the resolver itself (LLP 1172 P9,
+    // P13). Validate every body at build time, then lower from the plan on boot.
+    if session
+        && (development || bodies.len() > MAX_STATIC_BODIES || wire_bytes > MAX_STATIC_WIRE_BYTES)
+    {
         for bytes in bodies {
             exact_core_eval::lower(bytes)?;
         }
@@ -377,3 +383,7 @@ pub(super) fn require_presenters(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;
