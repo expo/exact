@@ -36,6 +36,9 @@ impl Setting {
         plan: &exact_plan::Plan,
         release: Option<api::delivery::Release<'_>>,
     ) -> Result<(api::App, Package), String> {
+        if drawing::setting(root)?.is_some() {
+            return Err("Signed Linux updates cannot replace a linked drawing app.".into());
+        }
         if root.join("app.ts").exists()
             || root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
