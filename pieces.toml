@@ -3592,6 +3592,7 @@ grow = [
   [204, "Update Markdown source styles across paragraph breaks and fences in the Windows editor (LLP 1197 D2)."],
   [76, "Bound the parse for local Windows edits in long runs of independent Markdown lines (LLP 1197 D2)."],
   [11, "Keep local edits independent of complete Markdown links on distant Windows lines (LLP 1197 D2)."],
+  [4, "Recognize left-to-right letters across scripts when checking for repeated Windows font requests (LLP 1197 D2)."],
 ]
 
 [[piece]]
