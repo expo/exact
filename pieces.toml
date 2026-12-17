@@ -376,6 +376,7 @@ grow = [
   [23, "Project unavailable native readings in documents and omit native scroll edge effects (LLP 1263.000 D5)."],
   [3, "Keep native view margin bindings out of browser attributes and effects (LLP 1263.000 D5.2)."],
   [19, "Scope local edge reads and requested region aliases to positioned route sheets (LLP 1263.000 D2)."],
+  [10, "Observe the CSS bottom band for selected viewport reads without a window resize (LLP 1263.000 D2)."],
 ]
 
 [[piece]]

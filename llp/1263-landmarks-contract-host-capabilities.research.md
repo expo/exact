@@ -386,6 +386,12 @@ The detail heading requests weight 700. At 28 points the emphasized system role 
 
 Applying a weight trait to the system font matched the native advances for all nine named weights at 17, 28 and 44 points on each host, upright and italic. Between named weights the text engine uses the continuous Core Text trait. AppKit's system font convenience method can round to a named weight. The fallback check mixes the title with an emoji at weight 650 and keeps the title's face through resizing and a cache reset.
 
+### R57. WebKit can change an edge without a resize
+
+In a visible `WKWebView` with `viewport-fit=cover`, open a sheet and vary the bottom of the enclosing controller's `additionalSafeAreaInsets` from zero to 21, then 47 points. Hold the bounds fixed. The Duo simulator reported 34, 55 and 81 points in both UIKit and CSS. The SE simulator reported 0, 21 and 47. Neither delivered a window resize. A reader listening only for resize kept its first answer until a two-point width change. Observing the CSS band followed every change, including restoration (LLP 1263.000 D2).
+
+On the open Duo simulator, a 480-point web view at the left edge reported no right inset. At the right edge the same width reported 84 points. The bottom sheet kept that right inset and the 34-point bottom inset. A centered card at 951 points reported zero local insets while the document retained both bands. On SE the large sheet began at y = 32, clearing the 20-point status area and a 12-point gap. Its local top inset was zero.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
