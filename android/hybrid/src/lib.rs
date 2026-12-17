@@ -311,7 +311,7 @@ impl Session {
         measure: M,
         inputs: BootInputs<'_>,
     ) -> Result<Self, String> {
-        let engine = core_engine::boot(
+        let (engine, _) = core_engine::boot_with_plan(
             plan,
             session_id,
             Box::new(CachedMeasure::new(measure)),

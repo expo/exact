@@ -25,7 +25,7 @@ use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub(crate) mod tier2;
 // A module preview also receives external URLs on launch and on reuse.
-#[cfg(any(exact_core_product, feature = "app-modules"))]
+#[cfg(any(exact_core_product, exact_root_settings, feature = "app-modules"))]
 mod window;
 
 pub use gestures::*;
@@ -705,8 +705,14 @@ unsafe fn create_with_kept_and_ibc_inner(
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
         let vm = measure.vm;
-        Session::boot_tier2_jni(
-            &plan, 1, viewport, insets, measure, inputs, vm, env, measurer,
+        let platform = Box::new(crate::CachedMeasure::new(measure));
+        crate::core_engine::boot_with_plan(&plan, 1, platform, viewport).and_then(
+            |(mut engine, decoded)| {
+                if !crate::tier2_text::install_jni(&mut engine, Some(&decoded), vm, env, measurer) {
+                    return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
+                }
+                Session::finish_boot(engine, viewport, insets, inputs)
+            },
         )
     };
     #[cfg(not(all(feature = "tier2-text", exact_tier2_text)))]

@@ -315,33 +315,6 @@ impl crate::Session {
         )
     }
 
-    /// Boot a compiled plan with optional kept-answers and optional `app.ibc`, installing the
-    /// live JNI `Tier2Shaper` bridge on Android before opening `/`.
-    #[cfg(target_os = "android")]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn boot_tier2_jni<M: crate::AndroidMeasure>(
-        plan: &[u8],
-        session_id: u64,
-        viewport: crate::Viewport,
-        insets: crate::SafeAreaInsets,
-        measure: M,
-        inputs: crate::BootInputs<'_>,
-        vm: *const *const *const std::ffi::c_void,
-        env: *const *const *const std::ffi::c_void,
-        measurer: *mut std::ffi::c_void,
-    ) -> Result<Self, String> {
-        let (mut engine, decoded_plan) = crate::core_engine::boot_with_plan(
-            plan,
-            session_id,
-            Box::new(crate::CachedMeasure::new(measure)),
-            viewport,
-        )?;
-        if !install_jni(&mut engine, Some(&decoded_plan), vm, env, measurer) {
-            return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
-        }
-        Self::finish_boot(engine, viewport, insets, inputs)
-    }
-
     /// Invalidate Tier-2 Android shaping caches and bump `EnvRevision`.
     pub fn invalidate_tier2_env(&mut self) -> u64 {
         invalidate_env(&mut self.engine)

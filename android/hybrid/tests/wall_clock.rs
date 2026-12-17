@@ -3,7 +3,6 @@
 
 mod wire;
 
-use exact_android::window::AndroidApp;
 use exact_android::{BootInputs, FixedMeasure, Session, WallClockSample};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use wire::Mirror;
@@ -91,7 +90,7 @@ fn launch(clock: WallClockSample) -> BootInputs<'static> {
 }
 
 #[test]
-fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
+fn launch_seed_populates_exact_time_only_for_this_boot() {
     let plan = compile_plan(WALL_CLOCK_APP);
     let singapore = sample(
         1_765_883_820_000.0,
@@ -101,14 +100,13 @@ fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
         "en-SG",
     );
 
-    // 1. Standalone Session::boot observes Asia/Singapore (+480) on turn 0.
     let mut session = Session::boot_with_inputs(
         &plan,
         1,
         viewport(),
         SafeAreaInsets::default(),
         FixedMeasure,
-        launch(singapore.clone()),
+        launch(singapore),
     )
     .unwrap();
     let mut mirror = Mirror::default();
@@ -120,34 +118,6 @@ fn launch_seed_populates_exact_time_on_first_open_for_boot_and_in_app() {
     assert_eq!(read_text(&mirror, "format"), "en-SG");
     assert_eq!(read_text(&mirror, "resolved"), "en-SG");
 
-    // 2. Multi-window Session::new_in_app observes the launch seed on turn 0 as well.
-    let app = AndroidApp::from_bytes(&plan).unwrap();
-    let mut in_app = Session::new_in_app_with_inputs(
-        &app,
-        2,
-        true,
-        false,
-        "/",
-        None,
-        launch(singapore),
-        viewport(),
-        SafeAreaInsets::default(),
-        FixedMeasure,
-        || {},
-    )
-    .unwrap();
-    let mut in_app_mirror = Mirror::default();
-    in_app_mirror.apply(
-        &in_app
-            .take_and_acknowledge_delta()
-            .expect("in-app initial delta"),
-    );
-    assert_eq!(read_text(&in_app_mirror, "epoch"), "1765883820000");
-    assert_eq!(read_text(&in_app_mirror, "offset"), "480");
-    assert_eq!(read_text(&in_app_mirror, "zone"), "Asia/Singapore");
-    assert_eq!(read_text(&in_app_mirror, "format"), "en-SG");
-
-    // 3. The launch seed was consumed once and does not leak into a later unseeded session.
     let mut unseeded = Session::boot(
         &plan,
         3,

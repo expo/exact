@@ -38,7 +38,7 @@ object WallClockTest {
         }
         requireMissing("create") {
             createWithWallClock(
-                byteArrayOf(), 0L, 1L, true, false, "", null, null, null,
+                byteArrayOf(), 1L, 1L, true, false, "", null, null, null,
                 window, TextMeasurer(1f), waker,
             )
         }

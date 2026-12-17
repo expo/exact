@@ -25,12 +25,15 @@ internal fun createWithWallClock(
     initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
     window: ExactActivity.WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
 ): Long {
+    if (ROOT_SETTINGS) check(sharedApp != 0L) { "Persisted state requires a shared Android app session" }
     val clock = ExactWallClock.sample()
-    return WallClockNative.create(
+    val created = WallClockNative.create(
         plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
         window.width, window.height, window.font, window.top, window.right, window.bottom, window.left,
         measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, clock.locale, clock.formatLocale,
     )
+    check(created != 0L) { "Could not open the Android clock session" }
+    return created
 }
 
 internal object WallClockNative {
