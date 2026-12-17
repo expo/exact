@@ -492,6 +492,46 @@ fn continuous_mac_list() -> Session {
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn mac_opening_reserve_counts_the_padding_at_both_edges() {
+    let source = r#"component App
+  state offset = 0
+  action moved(x: number, y: number)
+    offset = y
+  view
+    list listStyle="none" virtualized=true estimated-item-height=36 height=728 width=120 box-sizing="border-box" padding-top=4 padding-bottom=8 testId="window"
+      for i in range(170) key=i
+        view height=36 testId=`row-${i}`
+"#;
+    for handler in ["", "scroll=moved"] {
+        for (edge, direction) in [(0., 1.), (5404., -1.)] {
+            let mut s = boot(&source.replace("listStyle", &format!("{handler} listStyle")));
+            let id = s.target("window").unwrap();
+            settle(&mut s, id, edge);
+            let rows = mounted_rows(&s, id);
+            // AppKit can move nine eighths of the clip before the first reply.
+            let start = (edge + direction * 819. - 4.) as usize;
+            for i in start / 36..(start + 728).div_ceil(36) {
+                assert!(rows.contains(&i), "missing row {i} at {edge}");
+            }
+            assert_eq!(rows.len(), 43);
+            if handler.is_empty() {
+                let (lo, hi) = s.window_quiet_interval(id).unwrap();
+                let quiet = if direction > 0. { hi - edge } else { edge - lo };
+                assert!(
+                    (240.0..290.).contains(&quiet),
+                    "quiet for {quiet} at {edge}"
+                );
+            } else {
+                assert!(s.window_quiet_interval(id).is_none());
+            }
+            settle(&mut s, id, edge);
+            assert_eq!(mounted_rows(&s, id), rows);
+        }
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn mac_continuous_scroll_covers_two_more_steps_after_the_first_report() {
     for (edge, direction) in [(0., 1.), (904., -1.)] {
         let mut s = continuous_mac_list();
