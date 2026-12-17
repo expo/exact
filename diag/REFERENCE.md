@@ -257,6 +257,33 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="cli.argument-malformed"></a>
+### `cli.argument-malformed`
+
+A named argument's value is not of its type. usage, error; emitted by cli.
+
+```text
+A row declares each named argument's type: a string, a path (a file that
+exists, read from the current directory) or an integer. A value of another
+type is refused before anything runs. `exact help <verb>` lists the types.
+
+Failing input:
+  $ exact wait list --shows Ideas --within soon
+
+Its record:
+  error[cli.argument-malformed] usage: A named argument's value is not of its type
+    `--within` takes an integer from 0 to 86400000, not `soon`
+    at        command:1:31 (bytes 30..43)
+    expected  an integer from 0 to 86400000
+    actual    `--within soon`
+    lost      Nothing ran.
+    fix       See what `wait` takes: exact help wait [machine-applicable]
+    doc       diag/REFERENCE.md#cli.argument-malformed
+
+Repaired, by its machine-applicable fix:
+  $ exact help wait
+```
+
 <a id="explain.unknown-id"></a>
 ### `explain.unknown-id`
 
@@ -425,33 +452,6 @@ Its record:
     doc       diag/REFERENCE.md#governs.no-record
 
 It has no machine-applicable fix: its fixes are steps to complete.
-```
-
-<a id="cli.argument-malformed"></a>
-### `cli.argument-malformed`
-
-A named argument's value is not of its type. usage, error; emitted by cli.
-
-```text
-A row declares each named argument's type: a string, a path (a file that
-exists, read from the current directory) or an integer. A value of another
-type is refused before anything runs. `exact help <verb>` lists the types.
-
-Failing input:
-  $ exact wait list --shows Ideas --within soon
-
-Its record:
-  error[cli.argument-malformed] usage: A named argument's value is not of its type
-    `--within` takes an integer from 0 to 86400000, not `soon`
-    at        command:1:31 (bytes 30..43)
-    expected  an integer from 0 to 86400000
-    actual    `--within soon`
-    lost      Nothing ran.
-    fix       See what `wait` takes: exact help wait [machine-applicable]
-    doc       diag/REFERENCE.md#cli.argument-malformed
-
-Repaired, by its machine-applicable fix:
-  $ exact help wait
 ```
 
 <a id="feedback.audit-incomplete"></a>
@@ -644,37 +644,6 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
-<a id="forma.inherit-computed"></a>
-### `forma.inherit-computed`
-
-An inherited dial supplies no value to compute with. finding, error; emitted by forma.
-
-```text
-An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly (LLP 1172.020 E3).
-
-Failing input:
-  --- app.forma
-  forma inherited
-  
-  dials
-    accent: color = inherit
-  
-  theme
-    paint = color-mix(in srgb, accent, white)
-
-Its record:
-  error[forma.inherit-computed] finding: An inherited dial supplies no value to compute with
-    `accent` inherits the platform's value, which cannot be computed from: author the dial, or use it directly
-    at        app.forma:7:11 (bytes 66..99)
-    expected  An authored literal dial value or a direct token read.
-    actual    An expression computes from an inherited dial.
-    lost      No plan is emitted.
-    fix       Author the dial, or use it directly: exact explain forma.inherit-computed [a step to complete]
-    doc       diag/REFERENCE.md#forma.inherit-computed
-
-It has no machine-applicable fix: its fixes are steps to complete.
-```
-
 <a id="lower-termination-bound"></a>
 ### `lower-termination-bound`
 
@@ -721,7 +690,148 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="forma.inherit-computed"></a>
+### `forma.inherit-computed`
+
+An inherited dial supplies no value to compute with. finding, error; emitted by forma.
+
+```text
+An inherited dial leaves presentation unsaid. An expression cannot compute with a platform-owned value: author the dial, or use it directly (LLP 1172.020 E3).
+
+Failing input:
+  --- app.forma
+  forma inherited
+  
+  dials
+    accent: color = inherit
+  
+  theme
+    paint = color-mix(in srgb, accent, white)
+
+Its record:
+  error[forma.inherit-computed] finding: An inherited dial supplies no value to compute with
+    `accent` inherits the platform's value, which cannot be computed from: author the dial, or use it directly
+    at        app.forma:7:11 (bytes 66..99)
+    expected  An authored literal dial value or a direct token read.
+    actual    An expression computes from an inherited dial.
+    lost      No plan is emitted.
+    fix       Author the dial, or use it directly: exact explain forma.inherit-computed [a step to complete]
+    doc       diag/REFERENCE.md#forma.inherit-computed
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 ## Checks and fixes
+
+<a id="check.finding"></a>
+### `check.finding`
+
+Contract compiler check reported an error. finding, error; emitted by cli.
+
+```text
+`exact check` runs the full multi-file Contract compiler (`parse`, `types`,
+`analyze`, `assert`, `lower`) and reports every error with its authored range
+and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
+with `exact check app.contract --json | exact fix -`.
+
+Failing input:
+  --- app.contract
+  component App:
+    state n = 0
+    action tap:
+      n = 1
+    view:
+      button("Go", onClick=tap)
+  $ exact check app.contract
+exact build ios --release --plan
+exact release ios
+
+Its record:
+  error[check.finding] finding: Contract compiler check reported an error
+    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
+    at        app.contract:6:18 (bytes 78..85)
+    actual    [lower-unknown-attr]
+    fix       Rename `onClick` to `press` [machine-applicable]
+                edit app.contract at sha256:6bc2b327d25e9aeed465fd4313255ba0518c1435690bef994cb963d19d4446aa
+                  78..85 -> "press"
+    doc       diag/REFERENCE.md#check.finding
+
+Repaired, by its machine-applicable fix:
+  --- app.contract
+  component App:
+    state n = 0
+    action tap:
+      n = 1
+    view:
+      button("Go", press=tap)
+  $ exact check app.contract
+exact build ios --release --plan
+exact release ios
+```
+
+<a id="check.warning"></a>
+### `check.warning`
+
+Contract compiler check reported a warning. finding, warning; emitted by cli.
+
+```text
+`exact check` reported a non-fatal compiler warning that does not block a Plan
+unless `--strict` is set (LLP 1223.003 D2). The message preserves the compiler's
+warning id and authored range.
+
+Failing input:
+  --- app.contract
+  component App:
+    view:
+      text("Title", aria-level=2)
+  $ exact check --strict app.contract
+
+Its record:
+  warning[check.warning] finding: Contract compiler check reported a warning
+    [lower-level-without-heading] `aria-level` on a `text` with no `role="heading"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text "Results" role="heading" aria-level=2`
+    at        app.contract:3:19 (bytes 41..51)
+    actual    [lower-level-without-heading]
+    fix       Mark this element as a heading [possibly wrong: read it first]
+                edit app.contract at sha256:d6bcf1df962b37bdea2f060a2837dc943077b1f6a7dcc512d71c29ae3eff318b
+                  41..41 -> "role=\"heading\", "
+    doc       diag/REFERENCE.md#check.warning
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="fmt.unformatted"></a>
+### `fmt.unformatted`
+
+Contract source file is not formatted. finding, error; emitted by cli.
+
+```text
+`exact fmt --check` found that the source differs from the formatter's output
+(LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
+`exact fix -`.
+
+Failing input:
+  --- app.contract
+  component App:
+      view:
+          text("hi")
+  $ exact fmt --check app.contract
+
+Its record:
+  error[fmt.unformatted] finding: Contract source file is not formatted
+    `app.contract` is not formatted; run `exact fmt app.contract`
+    at        app.contract:1:1 (bytes 0..44)
+    fix       Format `app.contract` [machine-applicable]
+                edit app.contract at sha256:338fa59a5ca76a7c670a6661951ee8fbfd0f037905050bcef72c8405bbdbb3ef
+                  0..44 -> "component App:\n  view:\n    text(\"hi\")\n"
+    doc       diag/REFERENCE.md#fmt.unformatted
+
+Repaired, by its machine-applicable fix:
+  --- app.contract
+  component App:
+    view:
+      text("hi")
+  $ exact fmt --check app.contract
+```
 
 <a id="fix.io-failed"></a>
 ### `fix.io-failed`
@@ -1172,116 +1282,6 @@ Its record:
     doc       diag/REFERENCE.md#verify.incomplete
 
 It has no machine-applicable fix: its fixes are steps to complete.
-```
-
-<a id="check.finding"></a>
-### `check.finding`
-
-Contract compiler check reported an error. finding, error; emitted by cli.
-
-```text
-`exact check` runs the full multi-file Contract compiler (`parse`, `types`,
-`analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
-with `exact check app.contract --json | exact fix -`.
-
-Failing input:
-  --- app.contract
-  component App:
-    state n = 0
-    action tap:
-      n = 1
-    view:
-      button("Go", onClick=tap)
-  $ exact check app.contract
-exact build ios --release --plan
-exact release ios
-
-Its record:
-  error[check.finding] finding: Contract compiler check reported an error
-    [lower-unknown-attr] `button` has no attribute `onClick`; `onClick` is `press` here: a handler is named for its event (LLP 1005 §3)
-    at        app.contract:6:18 (bytes 78..85)
-    actual    [lower-unknown-attr]
-    fix       Rename `onClick` to `press` [machine-applicable]
-                edit app.contract at sha256:6bc2b327d25e9aeed465fd4313255ba0518c1435690bef994cb963d19d4446aa
-                  78..85 -> "press"
-    doc       diag/REFERENCE.md#check.finding
-
-Repaired, by its machine-applicable fix:
-  --- app.contract
-  component App:
-    state n = 0
-    action tap:
-      n = 1
-    view:
-      button("Go", press=tap)
-  $ exact check app.contract
-exact build ios --release --plan
-exact release ios
-```
-
-<a id="check.warning"></a>
-### `check.warning`
-
-Contract compiler check reported a warning. finding, warning; emitted by cli.
-
-```text
-`exact check` reported a non-fatal compiler warning that does not block a Plan
-unless `--strict` is set (LLP 1223.003 D2). The message preserves the compiler's
-warning id and authored range.
-
-Failing input:
-  --- app.contract
-  component App:
-    view:
-      text("Title", aria-level=2)
-  $ exact check --strict app.contract
-
-Its record:
-  warning[check.warning] finding: Contract compiler check reported a warning
-    [lower-level-without-heading] `aria-level` on a `text` with no `role="heading"` does not make a heading: a screen reader is not told it is one on any platform, it gets no heading style, and the iOS navigation bar does not take it for the screen's title. Write the role beside it: `text "Results" role="heading" aria-level=2`
-    at        app.contract:3:19 (bytes 41..51)
-    actual    [lower-level-without-heading]
-    fix       Mark this element as a heading [possibly wrong: read it first]
-                edit app.contract at sha256:d6bcf1df962b37bdea2f060a2837dc943077b1f6a7dcc512d71c29ae3eff318b
-                  41..41 -> "role=\"heading\", "
-    doc       diag/REFERENCE.md#check.warning
-
-It has no machine-applicable fix: its fixes are steps to complete.
-```
-
-<a id="fmt.unformatted"></a>
-### `fmt.unformatted`
-
-Contract source file is not formatted. finding, error; emitted by cli.
-
-```text
-`exact fmt --check` found that the source differs from the formatter's output
-(LLP 1223.003 D2). Run `exact fmt` or apply the machine-applicable edit fix with
-`exact fix -`.
-
-Failing input:
-  --- app.contract
-  component App:
-      view:
-          text("hi")
-  $ exact fmt --check app.contract
-
-Its record:
-  error[fmt.unformatted] finding: Contract source file is not formatted
-    `app.contract` is not formatted; run `exact fmt app.contract`
-    at        app.contract:1:1 (bytes 0..44)
-    fix       Format `app.contract` [machine-applicable]
-                edit app.contract at sha256:338fa59a5ca76a7c670a6661951ee8fbfd0f037905050bcef72c8405bbdbb3ef
-                  0..44 -> "component App:\n  view:\n    text(\"hi\")\n"
-    doc       diag/REFERENCE.md#fmt.unformatted
-
-Repaired, by its machine-applicable fix:
-  --- app.contract
-  component App:
-    view:
-      text("hi")
-  $ exact fmt --check app.contract
 ```
 
 ## Sessions
@@ -2182,6 +2182,34 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="build.producer-unavailable"></a>
+### `build.producer-unavailable`
+
+No package producer is installed. finding, error; emitted by cli.
+
+```text
+A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites (LLP 1209.002.000 D2).
+
+Failing input:
+  --- app.contract
+  component Hello:
+    view:
+      text "Hello"
+  --- app.json
+  {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
+  $ exact build android --release --profile play
+exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
+
+Its record:
+  error[build.producer-unavailable] finding: No package producer is installed
+    Supply a Play module with --store-input and --expect.
+    lost      No package or symbol archive was produced.
+    fix       Inspect the build plan: exact build android --plan --json --release --profile play [a step to complete]
+    doc       diag/REFERENCE.md#build.producer-unavailable
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="push.unavailable"></a>
 ### `push.unavailable`
 
@@ -2225,34 +2253,6 @@ Its record:
     The candidate failed the compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
     fix       Show OTA check options: exact help push [a step to complete]
     doc       diag/REFERENCE.md#push.evolution-refused
-
-It has no machine-applicable fix: its fixes are steps to complete.
-```
-
-<a id="build.producer-unavailable"></a>
-### `build.producer-unavailable`
-
-No package producer is installed. finding, error; emitted by cli.
-
-```text
-A successful plan can have blockers. A build requires the requested platform packager. Run `exact build android --plan` to inspect the prerequisites (LLP 1209.002.000 D2).
-
-Failing input:
-  --- app.contract
-  component Hello:
-    view:
-      text "Hello"
-  --- app.json
-  {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
-  $ exact build android --release --profile play
-exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
-
-Its record:
-  error[build.producer-unavailable] finding: No package producer is installed
-    Supply a Play module with --store-input and --expect.
-    lost      No package or symbol archive was produced.
-    fix       Inspect the build plan: exact build android --plan --json --release --profile play [a step to complete]
-    doc       diag/REFERENCE.md#build.producer-unavailable
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```

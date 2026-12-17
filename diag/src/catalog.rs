@@ -125,17 +125,18 @@ pub fn reference() -> String {
     }
     for (title, prefixes) in SECTIONS {
         out.push_str(&format!("\n## {title}\n"));
-        let taken = |e: &&Entry| prefixes.iter().any(|p| e.id.name.starts_with(p));
-        for entry in ENTRIES.iter().filter(taken) {
-            out.push_str(&format!(
-                "\n<a id=\"{id}\"></a>\n### `{id}`\n\n{title}. {class}, {severity}; emitted by {layer}.\n\n```text\n{body}```\n",
-                id = entry.id.name,
-                title = entry.id.title,
-                class = class_word(entry),
-                severity = severity_word(entry),
-                layer = entry.layer,
-                body = entry.explain().split_once("\n\n").map_or("", |(_, rest)| rest),
-            ));
+        for prefix in *prefixes {
+            for entry in ENTRIES.iter().filter(|e| e.id.name.starts_with(prefix)) {
+                out.push_str(&format!(
+                    "\n<a id=\"{id}\"></a>\n### `{id}`\n\n{title}. {class}, {severity}; emitted by {layer}.\n\n```text\n{body}```\n",
+                    id = entry.id.name,
+                    title = entry.id.title,
+                    class = class_word(entry),
+                    severity = severity_word(entry),
+                    layer = entry.layer,
+                    body = entry.explain().split_once("\n\n").map_or("", |(_, rest)| rest),
+                ));
+            }
         }
     }
     out

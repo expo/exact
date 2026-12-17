@@ -170,7 +170,7 @@ export const sections: NavSection[] = [
         description: 'Find an error by its diagnostic ID and compare failing and corrected examples.',
         split: true,
         sectionDescriptions: {
-          'command-line': 'Refusals from the command parser for every verb, and the IDs that explain, governs and feedback report, each with a failing command and its fix.',
+          'command-line': 'Refusals from the command parser, output and internal CLI errors, and the IDs that explain, governs and feedback report, each with a failing command and its fix.',
           compiler: 'Contract compiler findings: a read after an assignment, controls with no accessible name, press on a non-control, list-step limits and inherited Forma dials.',
           'checks-and-fixes': 'What check, fmt, fix and verify report: compiler errors and warnings, unformatted files, fixes that cannot apply and facts the app does not hold.',
           sessions: 'Refusals from a running session: no app or session, a missing test ID or selection, a stale or refused edit, a missed wait and checkpoint replays.',

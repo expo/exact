@@ -353,6 +353,25 @@ fn verbs_and_help_bytes_are_within_their_budget() {
 
 #[test]
 fn every_verb_is_in_one_section() {
+    let mut anchors = std::collections::BTreeSet::new();
+    for (title, verbs) in exact_cli::table::SECTIONS {
+        assert!(
+            !title.trim().is_empty(),
+            "a `[[section]]` of cli/tables/operations.toml has an empty title"
+        );
+        let anchor = title
+            .replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-', "")
+            .to_lowercase()
+            .replace(' ', "-");
+        assert!(
+            !anchor.is_empty() && anchors.insert(anchor),
+            "section `{title}` of cli/tables/operations.toml shares an anchor with another section"
+        );
+        assert!(
+            !verbs.is_empty(),
+            "section `{title}` of cli/tables/operations.toml names no verb"
+        );
+    }
     let listed: Vec<&str> = exact_cli::table::SECTIONS
         .iter()
         .flat_map(|(_, verbs)| verbs.iter().copied())
@@ -374,6 +393,7 @@ fn every_verb_is_in_one_section() {
 
 #[test]
 fn the_reference_page_is_current() {
+    every_verb_is_in_one_section();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("REFERENCE.md");
     generated(
         &path,

@@ -40,7 +40,11 @@
 ids = 63
 
 # The reference page's sections, in order. A section lists the ids that start
-# with one of its prefixes, in table order. Every id is in exactly one.
+# with each of its prefixes, in prefix order then table order. Every id matches
+# exactly one prefix. Each title becomes a /docs/reference/diagnostics/<slug>
+# route on exact.expo.dev: add a description in
+# docs/site/constants/navigation.ts (and run bun tools/gen.ts) for a new
+# section, and add a redirect in docs/site/constants/redirects.ts if renamed.
 
 [[section]]
 title = "Command line"

@@ -124,7 +124,10 @@ name = "help"
 help = "Print the verb's help; the same as `exact help <verb>`."
 
 # The reference page's sections, in order: a title and its verbs, in the order
-# the page lists them. Every verb is in exactly one.
+# the page lists them. Every verb is in exactly one. Each title becomes a
+# /docs/reference/cli/<slug> route on exact.expo.dev: add a description in
+# docs/site/constants/navigation.ts (and run bun tools/gen.ts) for a new
+# section, and add a redirect in docs/site/constants/redirects.ts if renamed.
 
 [[section]]
 title = "Help and feedback"
