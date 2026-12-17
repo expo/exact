@@ -2152,11 +2152,20 @@ Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
 with two pixels for rasterization. On the first software draw allocate a
 256 KiB color bitmap and a 256 KiB readback buffer for the window. Use
-512 × 128 tiles to keep more of a line in the same draw. Align the columns
+1,024 × 64 tiles to draw a short centered line in an 800-pixel window
+in one pass. Align the columns
 to the window so moving a clip leaves the glyph origin unchanged.
 Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
+
+Keep up to 32 recent DirectWrite layouts per window for labels of at most
+256 UTF-8 bytes each. A scroll can reuse a label when the source text,
+style, logical width and height, button role and alignment all match.
+Set alignment only on creation because a displayed frame can still hold
+that layout. Recompute ink bounds, scale, placement, clip and color for
+each draw. Compare repeated titles against a fresh paint after changing
+the text, size, alignment, width or color.
 
 [Check](../host/windows/tests/labels.rs) the globe, Hebrew label and Arabic
 title, a click after wrapping at 150% scale, a rounded clip, half opacity
