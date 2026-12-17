@@ -615,6 +615,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [111, "Bind each arrangement visit to its own navigation item and live pane scrollers (LLP 1245.000 S4)."],
   [307, "Host retained pane controllers, measure their safe areas and follow their visibility on iOS (LLP 1245.000 S4)."],
   [83, "Check guarded bar menus and present sibling groups with live radio choices (LLP 1245.000 S4)."],
   [20, "Publish native controls beside the selected tab without duplicating the page (LLP 1172.007 E7)."],
@@ -1351,6 +1352,7 @@ interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
   [18, "Admit image error handlers on Android canvas plans and query image listeners for presenter selection."],
+  [2, "Carry bar settings with the selected pane layout (LLP 1245.000 S4)."],
   [47, "Bind a measured scroll pair to the current pane controller and publish its layout (LLP 1245.000 S4)."],
   [26, "Resolve sibling menu groups and their closing actions within one mounted visit (LLP 1245.000 S4)."],
   [35, "Keep typed provider delivery and conditional clipboard admission alongside native list feedback and its checks (LLP 1172.008.003 D4)."],
@@ -3198,6 +3200,7 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
+  [14, "Require a native image presenter, preserve failed symbol sources and reject stale image results in the Android session."],
   [-3, "Consolidate Android window entry points for app-owned previews and products (LLP 1172.008.003 D4)."],
   [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
   [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
@@ -3259,7 +3262,6 @@ grow = [
   [44, "Borrow Android text on measurement hits and retain recent labels in the bounded session table (LLP 1172.001 E13)."],
   [294, "Sample committed layout boxes for painting, touch and accessibility in apps that select Android layout motion (LLP 1172.012 E4)."],
   [181, "Deliver committed clipboard writes in order and discard requests from a previous foreground session."],
-  [14, "Require a native image presenter, preserve failed symbol sources and reject stale image results in the Android session."],
 ]
 
 [[piece]]
@@ -3305,6 +3307,7 @@ grow = [
   [-53, "Move the Android SDK platform resolver into the toolchain API for use by setup and build."],
   [162, "Check unsigned content and stage the same signed pair using the delivery verifier (LLP 1209.002.000)."],
   [53, "Restore the delivery lines deducted for the Android SDK resolver. That move removed no delivery code."],
+  [1, "Expose the shared stability interval to the GTK host (LLP 1172.014 E4)."],
 ]
 
 [[piece]]
@@ -3596,6 +3599,7 @@ grow = [
   [345, "Bake the Vulkan painter and share a readback device across Linux canvases (LLP 1231.000 D30)."],
   [4, "Start the installed page edition after checking its WebKit process (LLP 1231.000 D30)."],
   [10, "Allow software Vulkan to prepare the painter on first use (LLP 1231.000 D30)."],
+  [401, "Verify signed GTK content, pin the selected files and report health for the window that painted (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
