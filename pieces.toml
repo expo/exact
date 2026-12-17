@@ -1369,6 +1369,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [227, "Apply checked presentation edits between drawing frames and retire stale work (LLP 1231.000 D30)."],
   [68, "Resolve a sheet’s scroll binding with native header coverage before publishing the route (LLP 1245.000 S3)."],
   [13, "Apply a mounted sheet’s bar and edge changes before layout using its last controller measurement (LLP 1245.000 S3)."],
   [11, "Let a named scroll view reach under a transparent UIKit sheet bar while retaining the other controller edges (LLP 1245.000 S3)."],
@@ -3664,6 +3665,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [-69, "Share the signed drawing interface with the engine (LLP 1231.000 D30)."],
   [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
   [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
   [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
