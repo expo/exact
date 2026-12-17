@@ -194,8 +194,8 @@ pub struct Session {
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(exact_list_reveals)]
-    reveals: Vec<exact_core_engine::HostCommand>,
+    #[cfg(any(exact_list_reveals, exact_field_commands))]
+    host_commands: Vec<exact_core_engine::HostCommand>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -395,8 +395,8 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(exact_list_reveals)]
-            reveals: Vec::new(),
+            #[cfg(any(exact_list_reveals, exact_field_commands))]
+            host_commands: Vec::new(),
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,

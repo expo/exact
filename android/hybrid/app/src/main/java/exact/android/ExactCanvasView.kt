@@ -479,7 +479,7 @@ class ExactCanvasView(
         flushDeferredScroll()
     }
 
-    internal fun revealRows(buf: java.nio.ByteBuffer) {
+    internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {
         if (LIST_REVEALS) {
             val busy = dragging || gestures.isReorderAutoScrolling()
             val drag = if (busy) activeScrollId else 0
@@ -491,7 +491,7 @@ class ExactCanvasView(
                 if (node.id == deferredScrollNodeId) deferredScrollNodeId = 0
                 pendingScrolls!!.remove(node.id)
                 stopFling(activeScrollId != node.id)
-                if (landing == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                if (landing == null || !finalBatch || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     performAccessibilityScroll(node, ScrollStepResult(x, y))
                 } else {
                     activeScrollId = node.id

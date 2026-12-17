@@ -73,8 +73,8 @@ impl Session {
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;
         }
-        #[cfg(exact_list_reveals)]
-        if !self.reveals.is_empty() {
+        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        if !self.host_commands.is_empty() {
             return true;
         }
         self.flight.is_in_flight() || self.pending_theme_refresh || self.need_whole_delta
@@ -275,17 +275,20 @@ impl Session {
         };
         let hdr = self.snapshot.header;
         let ack = Acknowledgement::new(hdr.session, hdr.revision, hdr.generation);
-        #[cfg(exact_list_reveals)]
+        #[cfg(any(exact_list_reveals, exact_field_commands))]
         {
-            use exact_core_engine::HostCommand::{Reveal, RevealInsets};
-            // Present the addressed row and its window together. A mounted row can
-            // also be requested without any change to the scene.
-            self.reveals = match rev {
+            use exact_core_engine::HostCommand::{Blur, Focus, Reveal, RevealInsets};
+            // A press can move the list and focus a field in one turn, with or
+            // without a scene change. One drain preserves their authored order.
+            self.host_commands = match rev {
                 Some(_) => self.engine.take_acknowledged_host_commands(ack),
                 None => self.engine.take_host_commands(),
             };
-            self.reveals
-                .retain(|c| matches!(c, Reveal(..) | RevealInsets(..)));
+            self.host_commands.retain(|c| match c {
+                Reveal(..) | RevealInsets(..) => cfg!(exact_list_reveals),
+                Focus(_) | Blur => cfg!(exact_field_commands),
+                _ => false,
+            });
         }
         let Some(rev) = rev else {
             if self.roots.is_empty() {

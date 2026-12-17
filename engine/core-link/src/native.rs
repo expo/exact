@@ -345,10 +345,14 @@ pub(super) fn require_presenters(
     }
     let host = native_target.map(|t| t.host);
     let android = host == Some(AdmissionHost::AndroidCanvas);
-    if android
-        && exact_core_plan::any_command(p, |name, argc| name == "scrollIntoView" && argc != 7)
-    {
+    let unsupported = |cmd, arity| {
+        android && exact_core_plan::any_command(p, |name, n| name == cmd && n != arity)
+    };
+    if unsupported("scrollIntoView", 7) {
         return Err("Android supports only keyed scrollIntoView on a virtualized list".into());
+    }
+    if unsupported("focus", 1) || unsupported("blur", 0) {
+        return Err("Android field commands require focus(id) or blur()".into());
     }
     // The metric column alone cannot supply a transform presenter.
     let apple = matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));

@@ -222,6 +222,26 @@ object AndroidHybridRegressionTest {
             for (row in rows) for (value in row) buf.putInt(value)
             return checkNotNull(SceneState().applyDelta(buf.bytes()))
         }
+        val focus = intArrayOf(7, 3, 0, 0, 0, 0)
+        val blur = intArrayOf(0, 4, 0, 0, 0, 0)
+        val margin = intArrayOf(2, 0, 64, 0, 0, 0)
+        val reveal = intArrayOf(2, 1, 0, 3, 1, 0)
+        val mixed = commands(blur, margin, reveal, focus, reveal, blur)
+        val order = mutableListOf<Int>()
+        val finalBatches = mutableListOf<Boolean>()
+        mixed.applyFieldCommands({ batch, finalBatch ->
+            finalBatches.add(finalBatch)
+            while (batch.hasRemaining()) {
+                order.add(batch.int)
+                batch.position(batch.position() + 20)
+            }
+        }, { order.add(it) })
+        requireHybridEquals(listOf(0, 2, 2, 7, 2, 0), order, "field commands around list reveals")
+        requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
+        check(!mixed.hasRemaining())
+        requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
+        requireThrows("targeted blur") { commands(intArrayOf(7, 4, 0, 0, 0, 0)) }
+        requireThrows("invalid field command padding") { commands(intArrayOf(7, 3, 1, 0, 0, 0)) }
         val scene = SceneState()
         val list = SceneNode(1).apply {
             flags = FLAG_SCROLLS

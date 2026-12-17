@@ -1202,7 +1202,32 @@ class SceneState {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
-        val reveals = if (LIST_REVEALS) readListReveals(buf) else null
+        // Validate the entire command batch before changing focus or moving a viewport.
+        val commands = if ((LIST_REVEALS || FIELD_COMMANDS) && buf.remaining() >= 4 &&
+            buf.getInt(buf.position()) == 0x45585256
+        ) {
+            check(buf.remaining() >= 8) { "truncated EXRV header" }
+            buf.int
+            val count = buf.int
+            check(count in 1..buf.remaining() / 24) { "invalid EXRV count" }
+            val rows = buf.slice().order(ByteOrder.LITTLE_ENDIAN)
+            rows.limit(count * 24)
+            repeat(count) {
+                val id = buf.int
+                when (val kind = buf.int) {
+                    0 -> {
+                        check(LIST_REVEALS)
+                        buf.position(buf.position() + 16)
+                    }
+                    1 -> check(LIST_REVEALS && buf.int in 0..3 && buf.int in 0..3 && buf.int in 0..1 && buf.int == 0)
+                    2 -> check(LIST_REVEALS && buf.float.isFinite() && buf.long == 0L && buf.int == 0)
+                    3, 4 -> check(FIELD_COMMANDS && (if (kind == 3) id != 0 else id == 0) &&
+                        buf.long == 0L && buf.long == 0L)
+                    else -> error("unknown EXRV command")
+                }
+            }
+            rows
+        } else null
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {
@@ -1220,7 +1245,7 @@ class SceneState {
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
-        return reveals
+        return commands
     }
 
     internal fun isOverflowAncestor(id: Int): Boolean =

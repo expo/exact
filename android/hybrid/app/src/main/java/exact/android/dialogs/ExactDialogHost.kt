@@ -254,6 +254,8 @@ internal class ExactDialogHost(
         return false
     }
 
+    fun topFields(): ExactFieldHost? = presented[topmostPresentedId()]?.sheetFieldHost
+
     private fun topmostPresentedId(): Int {
         for (i in openOrder.size - 1 downTo 0) {
             val id = openOrder[i]

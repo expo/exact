@@ -1197,9 +1197,9 @@ class ExactActivity : WakeActivity() {
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
-                var reveals: ByteBuffer? = null
+                var commands: ByteBuffer? = null
                 var applied = try {
-                    reveals = scene.applyDelta(delta)
+                    commands = scene.applyDelta(delta)
                     true
                 } catch (e: Throwable) {
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
@@ -1235,7 +1235,7 @@ class ExactActivity : WakeActivity() {
                 }
                 if (applied) {
                     consecutiveDecodeFailures = 0
-                    if (LIST_REVEALS) reveals?.let(canvasView::revealRows)
+                    if (LIST_REVEALS && !FIELD_COMMANDS) commands?.let { canvasView.revealRows(it, true) }
                     syncSceneImages()
                     if (::videoHost.isInitialized) {
                         videoHost.sync()
@@ -1248,6 +1248,10 @@ class ExactActivity : WakeActivity() {
                     }
                     if (scene.editableChanged || scene.editableIds.isNotEmpty()) {
                         syncNativeFields()
+                    }
+                    if (FIELD_COMMANDS) commands?.applyFieldCommands(canvasView::revealRows) { id ->
+                        val fields = if (dialogHost.hasOpenDialog()) dialogHost.topFields() else fieldHost
+                        fields?.applyFieldCommand(id)
                     }
                     if (!windowBgCleared && scene.roots.isNotEmpty()) {
                         windowBgCleared = true

@@ -4,7 +4,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-wakelock --has-app-sources --has-video --has-transforms --has-layout-motion --has-list-reveals --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-tier2 --has-clock --has-wakelock --has-app-sources --has-video --has-transforms --has-layout-motion --has-list-reveals --has-field-commands --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs"
         );
         process::exit(2);
     }
@@ -18,14 +18,12 @@ fn main() {
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
+                "--has-field-commands" => exact_core_link::plan_uses_field_commands(&plan),
                 "--has-list-reveals" => exact_core_plan::list_seek_required(&plan),
                 "--has-layout-motion" => exact_core_plan::presentation::uses_layout_motion(&plan),
                 flag if flag.starts_with("--has-clipboard-writer=") => {
                     let path = std::path::Path::new(flag.split_once('=').unwrap().1);
-                    exact_core_link::app_clipboard_writer(&plan, path).unwrap_or_else(|reason| {
-                        eprintln!("{reason}");
-                        process::exit(1)
-                    })
+                    exact_core_link::app_clipboard_writer(&plan, path).unwrap_or_else(|e| fail(e))
                 }
                 "--has-hrefs" => exact_core_link::plan_uses_hrefs(&plan),
                 "--has-app-sources" => exact_core_plan::has_app_sources(&plan),
@@ -62,10 +60,7 @@ fn main() {
     if args.len() == 4 && args[1] == "--font-stacks" {
         let plan = read_plan(&args[2]);
         if let Some(json) = exact_core_link::serialize_custom_font_stacks(&plan) {
-            fs::write(&args[3], json).unwrap_or_else(|e| {
-                eprintln!("write {}: {e}", args[3]);
-                process::exit(1);
-            });
+            write(&args[3], json);
             println!("1");
         } else {
             println!("0");
@@ -85,27 +80,20 @@ fn main() {
             (false, false) => exact_core_link::emit(&plan),
         }
     };
-    match emitted {
-        Ok(source) => {
-            fs::write(&args[2], source).unwrap_or_else(|e| {
-                eprintln!("write {}: {e}", args[2]);
-                process::exit(1);
-            });
-        }
-        Err(refusal) => {
-            eprintln!("core link refused: {refusal}");
-            process::exit(1);
-        }
-    }
+    let source = emitted.unwrap_or_else(|e| fail(format_args!("core link refused: {e}")));
+    write(&args[2], source);
+}
+
+fn fail(message: impl std::fmt::Display) -> ! {
+    eprintln!("{message}");
+    process::exit(1)
+}
+
+fn write(path: &str, data: impl AsRef<[u8]>) {
+    fs::write(path, data).unwrap_or_else(|e| fail(format_args!("write {path}: {e}")));
 }
 
 fn read_plan(input: &str) -> exact_plan::Plan {
-    let bytes = fs::read(input).unwrap_or_else(|e| {
-        eprintln!("read {}: {e}", input);
-        process::exit(1);
-    });
-    exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| {
-        eprintln!("decode {}: {e}", input);
-        process::exit(1);
-    })
+    let bytes = fs::read(input).unwrap_or_else(|e| fail(format_args!("read {input}: {e}")));
+    exact_plan::Plan::decode(&bytes).unwrap_or_else(|e| fail(format_args!("decode {input}: {e}")))
 }

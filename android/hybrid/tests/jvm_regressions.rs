@@ -273,7 +273,7 @@ object PlainStubParityTest {
     fun main(args: Array<String>) {
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         val s = SceneState()
-        check(!LIST_REVEALS)
+        check(!LIST_REVEALS && !FIELD_COMMANDS)
         val empty = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         check(s.applyDelta(empty.putLong(1L).putInt(1).put(1.toByte()).array()) == null)
         val p = SceneNode(1).apply {
@@ -397,6 +397,7 @@ object PlainStubParityTest {
         "kotlinc PlainStubParityTest against stub_classes",
     );
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_facade.exists() {
         fs::remove_file(&stub_facade).unwrap();
@@ -440,6 +441,7 @@ object PlainStubParityTest {
         "kotlinc plain-video stub variant + VideoCanvasTest",
     );
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let stub_video_facade =
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {

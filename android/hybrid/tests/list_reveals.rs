@@ -1,7 +1,7 @@
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, DEFAULT_VIEWPORT};
 
-#[cfg(exact_list_reveals)]
+#[cfg(any(exact_list_reveals, exact_field_commands))]
 mod wire;
 
 const CHAPTERS: &str = r#"component App:
@@ -31,8 +31,17 @@ const CHAPTERS: &str = r#"component App:
 #[cfg(all(exact_native, exact_android_canvas))]
 #[test]
 fn only_a_keyed_seek_selects_the_android_list_presenter() {
-    for (app, required) in [
-        (CHAPTERS, true),
+    for (app, reveals, fields) in [
+        (CHAPTERS, true, false),
+        (SEARCH, false, true),
+        (
+            r#"component App:
+  view:
+    input id="query" aria-label="Search"
+"#,
+            false,
+            false,
+        ),
         (
             r#"component App:
   view:
@@ -41,11 +50,17 @@ fn only_a_keyed_seek_selects_the_android_list_presenter() {
         text i.toString()
 "#,
             false,
+            false,
         ),
-        ("component App:\n  view:\n    text \"Hello\"\n", false),
+        (
+            "component App:\n  view:\n    text \"Hello\"\n",
+            false,
+            false,
+        ),
     ] {
         let plan = contract::compile(app).unwrap();
-        assert_eq!(exact_core_plan::list_seek_required(&plan), required);
+        assert_eq!(exact_core_plan::list_seek_required(&plan), reveals);
+        assert_eq!(exact_core_link::plan_uses_field_commands(&plan), fields);
         let source = exact_core_link::emit(&plan).unwrap();
         let mask: u32 = source
             .lines()
@@ -57,7 +72,10 @@ fn only_a_keyed_seek_selects_the_android_list_presenter() {
                     .ok()
             })
             .unwrap();
-        assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, required);
+        assert_eq!(
+            mask & exact_core_plan::HOST_COMMANDS != 0,
+            reveals || fields
+        );
     }
 }
 
@@ -111,7 +129,7 @@ fn an_unlinked_host_refuses_a_seek_before_it_can_paint_a_spacer() {
     assert!(message.contains("exact_list_reveals"), "{message}");
 }
 
-#[cfg(exact_list_reveals)]
+#[cfg(any(exact_list_reveals, exact_field_commands))]
 fn press(session: &mut Session, scene: &wire::Mirror, name: &str) {
     let id = scene.by_test_id(name).unwrap();
     assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
@@ -182,4 +200,122 @@ fn a_refused_mounted_row_command_is_not_replayed_on_recovery() {
     assert!(session.refuse_delta(flight_seq, revision, generation));
     let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(frame.whole && scene.reveals.is_empty());
+}
+
+const SEARCH: &str = r#"component App:
+  state query = ""
+  state presses = 0
+  action edit(value: string):
+    query = value
+  action search:
+    presses = presses + 1
+    focus("query")
+  action reset:
+    blur()
+    focus("query")
+  view:
+    column:
+      button "Search" press=search testId="search"
+      button "Reset" press=reset testId="reset"
+      input id="query" testId="field" value=query input=edit aria-label="Search" height=48
+      text presses.toString() testId="count"
+"#;
+
+#[test]
+fn unsupported_field_commands_cannot_target_a_different_editor() {
+    for command in [r#"blur("query")"#, "focus()", r#"focus("query", true)"#] {
+        let source = SEARCH.replace("blur()", command);
+        let error = boot_app(&source).err().expect("unsupported field command");
+        assert!(error.contains("blur()"), "{command}: {error}");
+        #[cfg(all(exact_native, exact_android_canvas))]
+        {
+            let plan = contract::compile(&source).unwrap();
+            let error = exact_core_link::emit(&plan).unwrap_err();
+            assert!(error.contains("blur()"), "{command}: {error}");
+        }
+    }
+}
+
+#[cfg(not(exact_field_commands))]
+#[test]
+fn an_unlinked_host_refuses_field_commands() {
+    let error = boot_app(SEARCH).err().expect("no field presenter");
+    assert!(error.contains("exact_field_commands"), "{error}");
+}
+
+#[cfg(exact_field_commands)]
+#[test]
+fn focus_reaches_the_projected_editor_once_with_or_without_a_scene_change() {
+    let mut session = boot_app(SEARCH).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let editor = scene.by_test_id("field").unwrap();
+    let focus = [editor, 3, 0, 0, 0, 0];
+    press(&mut session, &scene, "search");
+    scene.apply(session.take_delta().unwrap());
+    assert_eq!(scene.nodes[&scene.by_test_id("count").unwrap()].text, "1");
+    assert_eq!(scene.reveals, [focus]);
+    assert!(session.take_delta().is_none());
+    assert!(session.acknowledge_in_flight());
+    assert!(session.take_delta().is_none());
+
+    press(&mut session, &scene, "reset");
+    let frame = scene.apply(session.take_delta().unwrap());
+    assert_eq!(frame.encoded, 0);
+    assert_eq!(scene.reveals, [[0, 4, 0, 0, 0, 0], focus]);
+    let exact_android::flight::FlightState::InFlight {
+        flight_seq,
+        revision,
+        generation,
+        ..
+    } = session.flight_state()
+    else {
+        panic!("missing editor command")
+    };
+    assert!(!session.acknowledge_delta(flight_seq + 1, revision, generation));
+    assert!(session.refuse_delta(flight_seq, revision, generation));
+    let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(frame.whole && scene.reveals.is_empty());
+}
+
+#[cfg(all(exact_list_reveals, exact_field_commands))]
+#[test]
+fn the_new_editor_and_keyed_reveal_share_one_ordered_frame() {
+    let mut session = boot_app(
+        r#"component App:
+  state editing = false
+  action jump:
+    editing = true
+    blur()
+    scrollIntoView("chapters", "five", behavior="smooth")
+    focus("query")
+  view:
+    column width=320 height="100%":
+      button "Jump" press=jump testId="jump"
+      if editing:
+        input id="query" aria-label="Search" testId="field" height=48
+      list id="chapters" virtualized=true estimated-item-height=250 listStyle="none" height=350:
+        for chapter in ["one", "two", "three", "four", "five", "six"] key=chapter:
+          column height=250:
+            text chapter testId=chapter
+"#,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(scene.by_test_id("field").is_none());
+    press(&mut session, &scene, "jump");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let editor = scene.by_test_id("field").unwrap();
+    let [blur, reveal, focus] = scene.reveals.as_slice() else {
+        panic!("lost command order: {:?}", scene.reveals)
+    };
+    assert_eq!(*blur, [0, 4, 0, 0, 0, 0]);
+    assert_eq!(reveal[1..], [1, 0, 3, 1, 0]);
+    assert!(scene
+        .texts_under(reveal[0])
+        .iter()
+        .any(|text| text == "five"));
+    assert_eq!(*focus, [editor, 3, 0, 0, 0, 0]);
+    assert!(session.take_delta().is_none());
 }

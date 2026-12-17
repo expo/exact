@@ -1133,6 +1133,33 @@ internal class ExactFieldHost(
         }
     }
 
+    fun applyFieldCommand(id: Int) {
+        if (!FIELD_COMMANDS || !isSurfaceActive()) return
+        if (id == 0) {
+            val edit = bindings.values.firstOrNull { it.view.isFocused }?.view ?: return
+            edit.clearFocus()
+            context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(edit.windowToken, 0)
+            return
+        }
+        val binding = bindings[id] ?: return
+        val node = scene.nodes[id] ?: return
+        val generation = node.generation
+        val edit = binding.view
+        if (binding.generation != generation || node.inert || node.isCovered || node.isDisabled ||
+            node.isReadonlyField || !edit.isAttachedToWindow || !edit.isShown || !edit.requestFocus()
+        ) return
+        savedFocusByScope.remove(scene.enclosingEntryVisit(id))
+        // Let Android attach the input connection first. A later command in the
+        // same action may already have moved focus or closed this editor.
+        if (edit.showSoftInputOnFocus) edit.post {
+            if (isSurfaceActive() && bindings[id] === binding && binding.generation == generation &&
+                edit.hasWindowFocus() && edit.isFocused && edit.showSoftInputOnFocus
+            ) {
+                context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
+            }
+        }
+    }
+
     fun focusedField(): SavedFieldFocus? {
         for ((id, binding) in bindings) {
             val edit = binding.view

@@ -67,31 +67,28 @@ fn from_plan(
     // Product links handle admission. The dynamic reader also needs the projections compiled into this host.
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     if exact_core_link::plan_uses_images(plan) {
-        return Err(
-            "plan uses node.Image, which requires --cfg exact_canvas_images on android/hybrid"
-                .into(),
-        );
+        return Err("Android node.Image requires --cfg exact_canvas_images".into());
     }
     #[cfg(all(not(exact_core_product), not(exact_video)))]
     if exact_core_link::plan_uses_video(plan) {
-        return Err(
-            "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
-        );
+        return Err("Android node.Video requires --cfg exact_video".into());
     }
     #[cfg(not(exact_core_product))]
-    if exact_core_plan::any_command(plan, |name, n| {
-        name == "scrollIntoView" && (n != 7 || !cfg!(exact_list_reveals))
-    }) {
-        return Err(
-            "Android supports only keyed scrollIntoView with --cfg exact_list_reveals".into(),
-        );
+    {
+        let missing = |command, arity, linked: bool| {
+            exact_core_plan::any_command(plan, |name, n| name == command && (!linked || n != arity))
+        };
+        let fields = cfg!(exact_field_commands);
+        if missing("focus", 1, fields) || missing("blur", 0, fields) {
+            return Err("Use focus(id) and blur() with --cfg exact_field_commands".into());
+        }
+        if missing("scrollIntoView", 7, cfg!(exact_list_reveals)) {
+            return Err("Use only keyed scrollIntoView with --cfg exact_list_reveals".into());
+        }
     }
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     if exact_core_link::plan_uses_dialogs(plan) {
-        return Err(
-            "plan uses native dialogs, which requires --cfg exact_native --cfg exact_dialogs on android/hybrid"
-                .into(),
-        );
+        return Err("Android dialogs require --cfg exact_native --cfg exact_dialogs".into());
     }
     #[cfg(all(not(exact_core_product), not(exact_vectors)))]
     if exact_core_link::plan_uses_vectors(plan) {
@@ -117,10 +114,7 @@ fn from_plan(
     )?;
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_native_views))))]
     if exact_core_link::plan_uses_native_views(plan) {
-        return Err(
-            "plan uses node.NativeView, which requires --cfg exact_native --cfg exact_native_views on android/hybrid"
-                .into(),
-        );
+        return Err("node.NativeView requires --cfg exact_native --cfg exact_native_views".into());
     }
     #[cfg(not(exact_local_calls))]
     if plan
