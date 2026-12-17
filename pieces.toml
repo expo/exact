@@ -386,6 +386,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [3, "Distinguish public activity feeds from local windows in check and build output (LLP 1231.000 D30)."],
   [19, "Package the live drawing presenter and publish its evolution contract (LLP 1231.000 D30)."],
   [10, "Check the same fixed iOS queries as the build and report stale answers before admission (LLP 1245.000 S4)."],
   [81, "Expose signed set comparison and local publication on push (LLP 1265.006 D4)."],
@@ -3550,6 +3551,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [283, "Share a bounded HTTPS subscription across visible activities and commit updates on GTK receipts (LLP 1231.000 D30)."],
   [99, "Inherit the scheme, accent and caret through GTK controls, text and detached views (LLP 1231.000 D30)."],
   [168, "Watch the desktop and resolve the app palette for paint, controls and drawings (LLP 1231.000 D30)."],
   [39, "Start appearance notifications after the first viewport and retire query health reports before reload (LLP 1231.000 D30)."],
@@ -3710,6 +3712,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [103, "Bind public activity publishers to signed drawing releases and validate replacement records (LLP 1231.000 D30)."],
   [3, "Admit local schemes, accents and caret colors in GTK packages (LLP 1231.000 D30)."],
   [8, "Allow a one-argument appearance command in drawing and live GTK releases (LLP 1231.000 D30)."],
   [9, "Carry the validated image catalogue through activity package decoding (LLP 1231.000 D30)."],
