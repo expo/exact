@@ -223,13 +223,25 @@ impl App {
             return Provider::Motion;
         }
         let window = commands || self.workspace.is_some();
+        let mut self_contained =
+            self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
+        let mut viewport = false;
+        for source in plan.sources.iter() {
+            match plan.str(source.name) {
+                "exactViewport" => viewport = true,
+                "exactPage" => {}
+                _ => self_contained = false,
+            }
+        }
+        if self_contained {
+            return if window {
+                Provider::Commands
+            } else {
+                Provider::Plain
+            };
+        }
         let select = |base, interactive| {
-            if window
-                || plan
-                    .sources
-                    .iter()
-                    .any(|s| plan.str(s.name) == "exactViewport")
-            {
+            if window || viewport {
                 interactive
             } else {
                 base
@@ -237,18 +249,6 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, Provider::LocalCommands)
-        } else if !self.images.remote()
-            && plan.fetches.is_empty()
-            && plan
-                .sources
-                .iter()
-                .all(|s| matches!(plan.str(s.name), "exactPage" | "exactViewport"))
-        {
-            if window {
-                Provider::Commands
-            } else {
-                Provider::Plain
-            }
         } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
             select(Provider::Sends, Provider::SendsCommands)
         } else {
