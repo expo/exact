@@ -104,9 +104,7 @@ pub(crate) fn encode_gradient_tail(
     } else {
         let mut dirty: BTreeSet<u32> = BTreeSet::new();
         if let Some(rev) = rev {
-            for row in &rev.gradients {
-                dirty.insert(row.node);
-            }
+            dirty.extend(rev.gradients.iter().map(|row| row.node));
             for r in &rev.removals {
                 if r.table == Table::LinearGradient as u32 || r.table == Table::Node as u32 {
                     let id = r.key as u32;
