@@ -111,6 +111,7 @@ where
         paint_with::<HARDWARE>(
             &self.view(),
             &self.navigation,
+            Default::default(),
             None,
             pixels,
             native,
@@ -173,6 +174,7 @@ where
         paint_with::<HARDWARE>(
             &self.view(),
             &self.navigation,
+            Default::default(),
             None,
             pixels,
             &mut |_, _, _| false,

@@ -196,14 +196,17 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
 
     let source = r##"component App:
   view:
-    column width=120 height=64 background-color="Canvas":
+    column width=120 height=96:
       textarea testId="title" appearance="none" placeholder="Title" aria-label="Title" width=120 height=32 background-color="transparent" border-width=0:
         ::placeholder:
           color="light-dark(#345678,#abcdef)"
       input testId="code" type="password" aria-label="Code" width=120 height=32 color="CanvasText" background-color="light-dark(#fedcba,#112233)" border-width=1 border-style="solid" border-color="#334455"
+      input testId="plain" aria-label="Plain" width=120 height=32
 "##;
-    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 64)).unwrap();
-    let values = std::collections::HashMap::from([(host.find("code").unwrap(), "abc".to_string())]);
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 96)).unwrap();
+    let values = std::collections::HashMap::from(
+        ["code", "plain"].map(|id| (host.find(id).unwrap(), "abc".to_string())),
+    );
     let view = View {
         typed: &values,
         ..host.view()
@@ -222,7 +225,7 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
     assert_eq!(editing.frame.pixel(4, 8), Some(0xffff_ffff));
     assert_eq!(editing.frame.pixel(5, 8), Some(0xff00_0000));
     for (dark, canvas, fill, hint, ink) in [
-        (false, 0xffff_ffff, 0xfffe_dcba, 0x3456_78ff, 0x0000_00ff),
+        (false, 0xffff_ffff, 0xfffe_dcba, 0x3456_78ff, 0x0000_00ffu32),
         (true, 0xff12_1212, 0xff11_2233, 0xabcd_efff, 0xffff_ffff),
     ] {
         let mut labels = Labels::default();
@@ -235,6 +238,15 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
         assert_eq!(painted.frame.pixel(8, 8), Some(canvas));
         assert_eq!(painted.frame.pixel(0, 40), Some(0xff33_4455));
         assert_eq!(painted.frame.pixel(8, 40), Some(fill));
-        assert_eq!(labels.0, [("Title".into(), hint), ("***".into(), ink)]);
+        assert_eq!(painted.frame.pixel(0, 72), Some(ink.rotate_right(8)));
+        assert_eq!(painted.frame.pixel(8, 72), Some(canvas));
+        assert_eq!(
+            labels.0,
+            [
+                ("Title".into(), hint),
+                ("***".into(), ink),
+                ("abc".into(), ink)
+            ]
+        );
     }
 }

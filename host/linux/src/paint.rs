@@ -171,6 +171,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     let mut painted = paint_with::<HARDWARE>(
         view,
         navigation,
+        Palette::default(),
         None,
         pixels,
         &mut |_, _, _| false,
@@ -206,6 +207,7 @@ pub struct View<'a> {
 /// What a subtree inherits from above it.
 #[derive(Clone, Copy)]
 struct Inherited {
+    palette: Palette,
     surface: Option<Surface>,
     moving: bool,
     origin: (f32, f32),
@@ -233,6 +235,10 @@ pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native)
     paint_with::<false>(
         view,
         &Navigation::read(view.snapshot, view.companion, None),
+        Palette {
+            dark: surface.dark,
+            ..Palette::default()
+        },
         None,
         Vec::new(),
         native,
@@ -339,13 +345,13 @@ impl Quad {
     }
 }
 
-fn ground(frame: &mut Frame) {
+fn ground(frame: &mut Frame, color: u32) {
     let count = (frame.width * frame.height) as usize;
     if frame.pixels.capacity() < count {
-        *frame = Frame::new(frame.width, frame.height, GROUND);
+        *frame = Frame::new(frame.width, frame.height, color);
     } else {
         frame.pixels.clear();
-        frame.pixels.resize(count, crate::frame::opaque(GROUND));
+        frame.pixels.resize(count, crate::frame::opaque(color));
     }
 }
 
@@ -359,7 +365,7 @@ pub fn finish<const HARDWARE: bool>(
     if !native.pending() {
         flush::<HARDWARE>(frame, batch);
     } else if let Some(quads) = batch.take() {
-        ground(frame);
+        ground(frame, GROUND);
         native.replay(frame, quads);
         quads.clear();
     }
@@ -367,7 +373,7 @@ pub fn finish<const HARDWARE: bool>(
 
 fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Quad>>) {
     if let Some(quads) = batch.take() {
-        ground(frame);
+        ground(frame, GROUND);
         for quad in quads.drain(..) {
             quad.replay::<HARDWARE>(frame);
         }
@@ -387,6 +393,7 @@ pub struct Effect {
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
     navigation: &Navigation,
+    palette: Palette,
     base: Option<Frame>,
     pixels: Vec<u32>,
     native: &mut impl Native,
@@ -408,10 +415,20 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     };
     if let Some(quads) = &mut batch {
         quads.clear();
+        // A fallback to pixels replays this ground before the other fills.
+        if palette.dark {
+            quads.push(Quad {
+                rect: surface,
+                clip: surface,
+                radius: 0,
+                glyph: None,
+                rgba: palette.canvas(),
+            });
+        }
     } else if let Some(base) = base {
         frame = base;
     } else {
-        ground(&mut frame);
+        ground(&mut frame, palette.canvas());
     }
     let mut out = Painted {
         frame,
@@ -421,11 +438,12 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         rows: None,
     };
     let whole = Inherited {
+        palette,
         surface: presentation,
         moving: false,
         origin: (0.0, 0.0),
         clip: Clip::to(bounds),
-        ink: INK,
+        ink: palette.canvas_text(),
         alpha: 255,
     };
     for &root in view.snapshot.roots() {
@@ -499,7 +517,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             // The device clears its own target. A previous CPU frame can retire.
             out.frame.pixels = Vec::new();
         } else {
-            ground(&mut out.frame);
+            ground(&mut out.frame, palette.canvas());
         }
     }
     out
@@ -559,8 +577,7 @@ fn node<const HARDWARE: bool>(
     let alpha =
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
-    let surface = from.surface.unwrap_or_default();
-    let ink = text_ink(snapshot, id, surface.dark).unwrap_or(from.ink);
+    let ink = from.palette.text_ink(snapshot, id).unwrap_or(from.ink);
     let delegated = native.delegate(id, kind, rect);
     let grid = native.grid();
     // GTK composes the controls over a canvas and moves a gesture subtree.
@@ -572,8 +589,10 @@ fn node<const HARDWARE: bool>(
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut padding) = (SQUARE, (rect, SQUARE));
-    if let Some(mut paint) =
-        box_paint(snapshot, id, surface.dark).filter(|_| !moving && !navigation.transparent(id))
+    if let Some(mut paint) = from
+        .palette
+        .box_paint(snapshot, id)
+        .filter(|_| !moving && !navigation.transparent(id))
     {
         radii = corners(&paint);
         if let Some(background) = sample.background {
@@ -589,7 +608,11 @@ fn node<const HARDWARE: bool>(
             native,
         );
     }
-    if surface.backdrop == Some(id) && kind == Kind::Box && !delegated && alpha != 0 {
+    if from.surface.is_some_and(|s| s.backdrop == Some(id))
+        && kind == Kind::Box
+        && !delegated
+        && alpha != 0
+    {
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
@@ -609,7 +632,7 @@ fn node<const HARDWARE: bool>(
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
         let field = (from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id))
-            .then_some((surface.dark, ink));
+            .then_some((from.palette, ink));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, disabled, field, batch, native,
         );
@@ -723,42 +746,59 @@ fn node<const HARDWARE: bool>(
     }
 }
 
-// Scene role indices are one-based. A literal colour has no role.
-fn neutral(role: exact_scene::ColourRole, dark: bool) -> Option<u32> {
-    let id = (role as u8).checked_sub(1)?;
-    let row = exact_schema::metrics::role_of(id)?;
-    Some(if dark {
-        row.neutral_dark
-    } else {
-        row.neutral_light
-    })
+/// The worker selects colors before handing a frame to the display.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Palette {
+    pub dark: bool,
+    pub styled: bool,
 }
 
-pub(crate) fn text_ink(scene: &Snapshot, id: u32, dark: bool) -> Option<u32> {
-    let role = scene.row::<exact_scene::ColourRoles>(id);
-    role.and_then(|(r, _)| neutral(r.text, dark)).or_else(|| {
-        let (r, _) = scene.row::<TextColour>(id)?;
-        Some(if dark { r.dark } else { r.light })
-    })
-}
+impl Palette {
+    pub fn canvas(self) -> u32 {
+        self.role(exact_scene::ColourRole::Canvas).unwrap()
+    }
 
-pub(crate) fn box_paint(scene: &Snapshot, id: u32, dark: bool) -> Option<Paint> {
-    let mut paint = scene.row::<Paint>(id)?.0;
-    if dark {
-        paint.background_light = paint.background_dark;
-        paint.top_light = paint.top_dark;
-        paint.right_light = paint.right_dark;
-        paint.bottom_light = paint.bottom_dark;
-        paint.left_light = paint.left_dark;
+    fn canvas_text(self) -> u32 {
+        self.role(exact_scene::ColourRole::CanvasText).unwrap()
     }
-    if let Some((roles, _)) = scene.row::<exact_scene::ColourRoles>(id) {
-        paint.background_light = neutral(roles.background, dark).unwrap_or(paint.background_light);
-        paint.top_light = neutral(roles.top, dark).unwrap_or(paint.top_light);
-        paint.right_light = neutral(roles.right, dark).unwrap_or(paint.right_light);
-        paint.bottom_light = neutral(roles.bottom, dark).unwrap_or(paint.bottom_light);
-        paint.left_light = neutral(roles.left, dark).unwrap_or(paint.left_light);
+
+    pub fn pick(self, pair: [u32; 2]) -> u32 {
+        pair[usize::from(self.dark)]
     }
-    Some(paint)
+
+    // Scene role indices are one-based. A literal color has no role.
+    pub fn role(self, role: exact_scene::ColourRole) -> Option<u32> {
+        let id = (role as u8).checked_sub(1)?;
+        let r = exact_schema::metrics::role_of(id)?;
+        Some(self.pick([r.neutral_light, r.neutral_dark]))
+    }
+
+    pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
+        scene
+            .row::<exact_scene::ColourRoles>(id)
+            .and_then(|(r, _)| self.role(r.text))
+            .or_else(|| {
+                scene
+                    .row::<TextColour>(id)
+                    .map(|(r, _)| self.pick([r.light, r.dark]))
+            })
+    }
+
+    pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {
+        let mut p = scene.row::<Paint>(id)?.0;
+        let roles = scene
+            .row::<exact_scene::ColourRoles>(id)
+            .map(|(r, _)| *r)
+            .unwrap_or_default();
+        let color = |light, dark, role| self.role(role).unwrap_or_else(|| self.pick([light, dark]));
+        // The rasterizer and the GTK box both read the light slots of this local copy.
+        p.background_light = color(p.background_light, p.background_dark, roles.background);
+        p.top_light = color(p.top_light, p.top_dark, roles.top);
+        p.right_light = color(p.right_light, p.right_dark, roles.right);
+        p.bottom_light = color(p.bottom_light, p.bottom_dark, roles.bottom);
+        p.left_light = color(p.left_light, p.left_dark, roles.left);
+        Some(p)
+    }
 }
 
 fn corners(paint: &Paint) -> Radii {
@@ -939,13 +979,14 @@ fn face<const HARDWARE: bool>(
     layout_clip: Clip,
     alpha: u32,
     disabled: bool,
-    native_field: Option<(bool, u32)>,
+    native_field: Option<(Palette, u32)>,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Radii {
-    let (ground, ink) = match disabled {
-        true => (DISABLED_GROUND, DISABLED_INK),
-        false => (GROUND, INK),
+    let (ground, ink) = match (disabled, kind, native_field) {
+        (true, _, _) => (DISABLED_GROUND, DISABLED_INK),
+        (_, Kind::Field, Some((palette, _))) => (palette.canvas(), palette.canvas_text()),
+        _ => (GROUND, INK),
     };
     let (ground, ink) = (faded(ground, alpha), faded(ink, alpha));
     let frame = &mut out.frame;
@@ -998,10 +1039,10 @@ fn face<const HARDWARE: bool>(
                 (false, false) => (value.to_string(), ink),
             };
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
-            if let Some((dark, text)) = native_field {
+            if let Some((palette, text)) = native_field {
                 let hint = meta.and_then(|m| m.preferences.as_ref()?.placeholder_colour);
                 let tone = match (value.is_empty(), hint) {
-                    (true, Some(pair)) => faded(pair[dark as usize], alpha),
+                    (true, Some(pair)) => faded(palette.pick(pair), alpha),
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };

@@ -97,7 +97,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
     A CPU presenter can draw an inactive field through its label painter.
-    Draw the platform face before its label. A bare field keeps the
+    Match its default fill and ink to the canvas. A bare field keeps the
     author's box when the presenter takes the label. Preserve the inset,
     clip, placeholder colour, typed spaces and password mask. Keep a focused
     field and its caret with the same editor.
