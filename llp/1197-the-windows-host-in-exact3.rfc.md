@@ -455,7 +455,10 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
   Also try it for [recurring labels](../host/windows/editor/tests/shaping/reference.rs)
   interleaved with Latin text. Distinct names can change scripts just
   as often while providing few repeated font requests.
-  A label is a maximal run of U+3400–4DBF, U+4E00–9FFF or U+AC00–D7A3.
+  For this sample a label is a maximal run drawn from U+0900–0EFF,
+  U+1000–109F, U+3400–4DBF, U+4E00–9FFF and U+AC00–D7A3. This includes
+  Indic, Thai, Lao and Myanmar labels. The worker uses a separate
+  count of switches from ASCII letters or digits to Han or Hangul.
   Consider a run of at most 16 units when the text since the previous
   run or paragraph start contains an ASCII letter. On a miss, remember
   the label and evict the oldest of 16 entries if full. Require at
@@ -612,6 +615,21 @@ time from layout creation through measurement fell from 20.71 to
 from 6.70 to 4.03 ms. Exclude paint and presentation. Check every
 reused answer against system fallback in a separate run. Compare
 length, face and scale before and after a middle insertion.
+
+For [bilingual fields](../host/windows/editor/tests/shaping/reference.rs),
+compare both sides of each UTF-16 position with system layout. Include
+distinct labels and text with only numbers between labels. Neither
+qualifies for reuse through this sample. Place the caret halfway
+through the paragraph in a 406 × 110 field at 96 DPI. Type W and X
+alternately. Discard the first four edits. Time the next 40 from
+character delivery through the local drawing flush. Take the
+38th sorted time. Compare four pairs of optimized builds and reverse
+the order for the middle two. On Windows 11 x64 build 26300 the median
+p95 fell from 11.76 to 8.89 ms with 160 copies of
+`नाम Name पता Address शहर City ईमेल Email ` and from 9.38 to 6.41 ms
+with 200 copies of `A ภูเก็ต B กรุงเทพ C เชียงใหม่ `. With 420 copies
+of `A भारत B दिल्ली C मुंबई ` it fell from 23.12 to 17.44 ms.
+These times exclude keyboard hardware and presentation.
 
 Allow one [worker request](../host/windows/editor/src/tsf/prepare.rs)
 per field. Pass only text and DirectWrite formatting. [Invalidate the
