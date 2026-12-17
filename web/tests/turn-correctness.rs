@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[path = "support/script_bytes.rs"]
 mod script_bytes;
@@ -14,7 +14,15 @@ fn publish_with(
     development: bool,
     inspect: impl FnOnce(&Path),
 ) -> exact_op::Envelope {
-    let temp = tempfile::tempdir().unwrap();
+    let cases = std::env::var_os("EXACT_TURN_CASES").map(PathBuf::from);
+    let temp = if let Some(dest) = &cases {
+        // Keep the site on the same filesystem as the directory we rename it into.
+        std::fs::create_dir_all(dest).unwrap();
+        tempfile::tempdir_in(dest)
+    } else {
+        tempfile::tempdir()
+    }
+    .unwrap();
     std::fs::write(
         temp.path().join("app.json"),
         include_str!("../../apps/hello/app.json"),
@@ -30,17 +38,12 @@ fn publish_with(
     });
     assert_eq!(result.exit_code, 0, "{name}: {:?}", result.findings);
     inspect(&out);
-    if let Some(dest) = std::env::var_os("EXACT_TURN_CASES") {
-        std::fs::create_dir_all(&dest).unwrap();
-        std::fs::copy(
-            out.join("index.html"),
-            Path::new(&dest).join(format!("{name}.html")),
-        )
-        .unwrap();
+    if let Some(dest) = cases {
+        std::fs::copy(out.join("index.html"), dest.join(format!("{name}.html"))).unwrap();
         if name.starts_with("member-request-")
             || (name.starts_with("member-selector-") && out.join("regions").is_dir())
         {
-            std::fs::rename(&out, Path::new(&dest).join(name)).unwrap();
+            std::fs::rename(&out, dest.join(name)).unwrap();
         }
     }
     result
