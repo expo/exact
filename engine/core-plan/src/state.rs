@@ -22,6 +22,7 @@ use support::Field;
 
 mod append;
 mod list;
+use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
@@ -66,6 +67,7 @@ struct MountedRegion {
     links: crate::RegionLinks,
     live: Instances<Value>,
     position: RegionPosition,
+    row_names: core::cell::OnceCell<bool>,
     program: Box<dyn core::any::Any>,
     reads: BTreeSet<usize>,
     /// The kept occurrences, when the region is the root's only content, behind the link
@@ -359,17 +361,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(state) = self.state.as_mut() else {
             return Vec::new();
         };
-        let mut matched = Vec::new();
-        let mut kept = Vec::with_capacity(state.commands.len());
-        for (name, args) in core::mem::take(&mut state.commands) {
-            if pred(&name, args.len()) {
-                matched.push((name, args));
-            } else {
-                kept.push((name, args));
-            }
-        }
-        state.commands = kept;
-        matched
+        state
+            .commands
+            .extract_if(.., |(name, args)| pred(name, args.len()))
+            .collect()
     }
 
     /// Re-prepend previously drained host commands ahead of any commands enqueued later.
@@ -382,20 +377,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Drain only pending host commands matching `target`, preserving all other commands
     /// (such as `close`) for the host to consume.
     pub fn drain_named_commands(&mut self, target: &str) -> Vec<Vec<Value>> {
-        let Some(state) = self.state.as_mut() else {
-            return Vec::new();
-        };
-        let mut matched = Vec::new();
-        let mut kept = Vec::new();
-        for (name, args) in core::mem::take(&mut state.commands) {
-            if name == target {
-                matched.push(args);
-            } else {
-                kept.push((name, args));
-            }
-        }
-        state.commands = kept;
-        matched
+        self.drain_matching_commands(|name| name == target)
+            .into_iter()
+            .map(|(_, args)| args)
+            .collect()
     }
     /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
     pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
@@ -517,7 +502,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             f(id, name);
         }
         if let Some(region) = self.position() {
-            for (id, name, _) in exact_core::keyed::text::named(&self.core, region.parent) {
+            let skip = self.unnamed_windows();
+            let omit = |id| skip.is_some_and(|w| w.total_count(id).is_some());
+            for (id, name, _) in
+                exact_core::keyed::text::named_except(&self.core, region.parent, omit)
+            {
                 f(id, name);
             }
         }
@@ -822,17 +811,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl MountedRegion {
     fn windows(&self) -> Option<&Windows> {
-        Some(
-            &self
-                .program
-                .downcast_ref::<list::forest::Payload>()?
-                .windows,
-        )
+        self.program.downcast_ref::<Payload>().map(|p| &p.windows)
     }
 
     fn program<const SELECT: u32>(&self) -> &dyn core::any::Any {
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(payload) = self.program.downcast_ref::<list::forest::Payload>() {
+            if let Some(payload) = self.program.downcast_ref::<Payload>() {
                 return payload.program.as_ref();
             }
         }
@@ -1096,7 +1080,7 @@ fn install<const DATA: bool, const SELECT: u32>(
                 .as_mut()
                 .unwrap()
                 .program
-                .downcast_mut::<list::forest::Payload>()
+                .downcast_mut::<Payload>()
                 .expect("mounted windows");
             change.install(&mut payload.windows);
             region_reads = outer;
