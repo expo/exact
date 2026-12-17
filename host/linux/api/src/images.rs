@@ -113,11 +113,13 @@ impl Images {
         files: Vec<(String, usize)>,
         mut body: &'a [u8],
     ) -> Result<&'a [u8], String> {
-        if files.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
-            return Err("expected distinct Linux image paths in order".into());
-        }
         let mut remaining = 16 * MIB;
+        let mut previous = None;
         for (name, len) in &files {
+            if previous.is_some_and(|path| path >= name) {
+                return Err("unordered Linux image paths".into());
+            }
+            previous = Some(name);
             charge(&mut remaining, name, *len)?;
         }
         for (name, len) in files {
