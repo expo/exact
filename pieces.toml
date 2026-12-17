@@ -621,7 +621,6 @@ grow = [
   [83, "Check guarded bar menus and present sibling groups with live radio choices (LLP 1245.000 S4)."],
   [20, "Publish native controls beside the selected tab without duplicating the page (LLP 1172.007 E7)."],
   [29, "Load fixed Rust answers for Duo Lab and retain UIKit checks on all potentially active arms (LLP 1245.000 S4)."],
-  [13, "Share the calendar and clock conversion between Apple hosts (LLP 1258.001 D1)."],
   [3, "Use dynamic Core links in the AppKit module preview archive (LLP 1172.008.002 D5)."],
   [3, "Resolve macOS host sources from the installed compiler core (LLP 1172.008.002 D5)."],
   [3, "Keep Swift provider source lines in device dSYMs (LLP 1265.000 D1)."],
@@ -631,6 +630,7 @@ grow = [
   [627, "Use the shared Swift module context for AppKit startup, launch timing, observation and rejection recovery on views (LLP 1172.008.003 D4)."],
   [4, "Compile small AppKit development providers and registration directly while preserving replay of the stable SDK and host (LLP 1172.008.002 D6)."],
   [394, "Separate development registration, host object and linker inputs. Prove compiler replay respects public imports and resolved headers (LLP 1172.008.002 D2-D3)."],
+  [13, "Share the calendar and clock conversion between Apple hosts (LLP 1258.001 D1)."],
   [131, "Bind declared URL schemes to a single scene and keep callback schemes separate (LLP 1172.008.003 D4)."],
   [615, "Validate, embed and sign framework dependencies and recheck the recipient before callback delivery (LLP 1172.008.003 D3–D4)."],
   [7, "Select submission gestures only on hosts that carry native input (LLP 1172.008.003 D4)."],
@@ -3644,13 +3644,13 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
-  [114, "Select native date and time pickers with the scene bounds reader (LLP 1258.001 D1)."],
   [86, "Match installed development and release archives to the native recipe (LLP 1172.008.002 D5)."],
   [5, "Bind delivery to the compiled local providers (LLP 1172.008.003 D6)."],
   [2, "Link the clipboard adapter separately from the reusable host (LLP 1172.008.002 D5)."],
   [28, "Reuse Swift and C host objects for local providers and verify a signed provider edit (LLP 1172.008.002 D2)."],
   [21, "Hand open URLs to one window and stamp approved callback schemes (LLP 1172.008.003 D4)."],
   [12, "Resolve framework paths and sign framework bundles inside the AppKit package (LLP 1172.008.003 D3)."],
+  [114, "Select native date and time pickers with the scene bounds reader (LLP 1258.001 D1)."],
   [9, "Select worker module delivery for AppKit releases (LLP 1172.008.003 D4)."],
   [34, "Pass accepted input to native calls and link selected SDK services (LLP 1172.008.003 D4)."],
   [10, "Write selected permission descriptions into the signed app (LLP 1172.008.003 D3)."],
