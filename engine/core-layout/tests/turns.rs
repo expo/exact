@@ -504,6 +504,35 @@ fn a_wide_refusal_follows_source_order_and_rollback_restores_it() {
 }
 
 #[test]
+fn removing_a_table_yields_while_restoring_its_flattened_rows() {
+    use exact_core::layout_seam::{LayoutDriver, LayoutKind};
+    use exact_core::style_ir::ComputedStyle;
+
+    let mut stage = Stage::new();
+    stage.driver.begin();
+    let style = ComputedStyle::default();
+    let table = stage.mount(None, LayoutKind::Table, &style, "");
+    let body = stage.mount(Some(table), LayoutKind::TableBody, &style, "");
+    for _ in 0..32 {
+        let row = stage.mount(Some(body), LayoutKind::TableRow, &style, "");
+        stage.mount(Some(row), LayoutKind::TableCell, &style, "");
+    }
+    stage.flush(1);
+    while !stage.driver.commit_step(&mut Budget::new(1)) {}
+    let flattened = |stage: &Stage| {
+        let (job, key) = stage.driver.solver_box(body).unwrap();
+        job.tree().children(key).len()
+    };
+    assert_eq!(flattened(&stage), 0);
+    stage.driver.begin();
+    assert!(!stage.driver.unmount(table).unwrap());
+    stage.unmount(table);
+    assert_eq!(flattened(&stage), 32);
+    while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
+    assert_eq!(flattened(&stage), 0);
+}
+
+#[test]
 fn the_driver_restores_wide_child_order() {
     use exact_core::layout_seam::{LayoutDriver, LayoutKind};
     use exact_core::style_ir::ComputedStyle;
