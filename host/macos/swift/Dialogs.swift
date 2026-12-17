@@ -394,7 +394,9 @@ final class MacDialogHost {
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
-        showAppPopover(host, dialogId, content, anchorView) { [weak self] closedId in
+        // A status item's source view stays hidden even when its button is visible.
+        let anchor = invoker.flatMap { macStatusButton(host, $0) } ?? anchorView
+        showAppPopover(host, dialogId, content, anchor) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
