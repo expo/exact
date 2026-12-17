@@ -299,6 +299,7 @@ enum Trial<'a> {
     Contrast,
     TextSize,
     Scroll,
+    Spelling,
     Reflow,
 }
 
@@ -326,7 +327,12 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         Trial::Services(_) => {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
-        Trial::Reflow | Trial::ReadOnly | Trial::Contrast | Trial::TextSize | Trial::Scroll => {
+        Trial::Reflow
+        | Trial::ReadOnly
+        | Trial::Contrast
+        | Trial::TextSize
+        | Trial::Scroll
+        | Trial::Spelling => {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         Trial::Submit => (),
@@ -352,6 +358,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     show(&mut form, page, view, false);
     let scopes = match trial {
         Trial::Submit => return actions::check_submit(&window, &mut form, &events),
+        Trial::Spelling => return reflow::check_spelling(&window, &events),
         Trial::Scroll => return reflow::check_scroll(&window, &mut form, &events, reply),
         Trial::TextSize => return reflow::check_text_size(&window),
         Trial::Contrast => return reflow::check_contrast(&window, form.stage().unwrap()),

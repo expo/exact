@@ -488,6 +488,86 @@ unsafe fn press_key(
     Ok(())
 }
 
+#[test]
+#[ignore = "run alone on Windows with TSF, an English keyboard and its spelling dictionary"]
+fn seeded_spelling_replaces_only_the_menu_selection() -> Result<()> {
+    let source = include_str!("../../letter.contract")
+        .replace("Weekend plans", "speling")
+        .replace("A walk by the river?", "A speling test.");
+    run(&source, Trial::Spelling)
+}
+
+pub(super) unsafe fn check_spelling(window: &Window, events: &Receiver<Event>) -> Result<()> {
+    let fields = &window.children().fields;
+    struct Layout(HKL);
+    impl Drop for Layout {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = ActivateKeyboardLayout(self.0, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
+            }
+        }
+    }
+    let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None) as usize];
+    let count = GetKeyboardLayoutList(Some(&mut layouts));
+    let english = layouts[..count as usize]
+        .iter()
+        .find(|h| h.0 as u16 == 0x0409)
+        .expect("US English keyboard is not loaded");
+    let _restore = Layout(ActivateKeyboardLayout(
+        *english,
+        ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0),
+    )?);
+    let correction = |menu| {
+        (0..GetMenuItemCount(Some(menu))).find_map(|i| {
+            let mut name = [0; 128];
+            let n = GetMenuStringW(menu, i as u32, Some(&mut name), MF_BYPOSITION);
+            (String::from_utf16_lossy(&name[..n as usize]) == "spelling")
+                .then(|| GetMenuItemID(menu, i))
+        })
+    };
+    window.activate(0);
+    fields[0].store().select_span(0..7)?;
+    let no_suggestions = |menu, _| {
+        assert_eq!(correction(menu), None);
+        0
+    };
+    fields[0].menu_with(window, LPARAM(-1), no_suggestions)?;
+    window.activate(1);
+    let note = &fields[1];
+    let store = note.store();
+    store.select_span(0..9)?;
+    note.menu_with(window, LPARAM(-1), no_suggestions)?;
+    store.select_span(2..9)?;
+    store.set_limit("A speling test.".len());
+    note.menu_with(window, LPARAM(-1), no_suggestions)?;
+    store.set_limit("A spelling test.".len());
+    note.menu_with(window, LPARAM(-1), |menu, _| {
+        let id = correction(menu).expect("English spelling suggestion");
+        store.select_span(0..1).unwrap();
+        id
+    })?;
+    assert_eq!(store.selected_text()?, "A");
+    assert!(events.try_iter().all(|e| !matches!(e, Event::Edit(_))));
+    let expect_edit = |range, word| {
+        let mut edits = events.try_iter().filter_map(|event| match event {
+            Event::Edit(edit) => Some(edit),
+            _ => None,
+        });
+        let edit = edits.next().expect("one spelling edit");
+        assert_eq!(edit.replaced, range);
+        assert_eq!(edit.inserted, word);
+        assert!(edits.next().is_none());
+    };
+    store.select_span(2..9)?;
+    note.menu_with(window, LPARAM(-1), |menu, _| correction(menu).unwrap())?;
+    expect_edit(2..9, "spelling");
+    press_key(window, note, VK_Z, true, false, 1)?;
+    expect_edit(2..10, "speling");
+    press_key(window, note, VK_Y, true, false, 1)?;
+    expect_edit(2..9, "spelling");
+    Ok(())
+}
+
 pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) -> Result<()> {
     let fields = &window.children().fields;
     let note = &fields[1];
