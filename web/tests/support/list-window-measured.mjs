@@ -768,7 +768,7 @@ async function wheel(page, port, distance, { engine, pause = 0, step = Math.abs(
       const start = target.scrollTop;
       const owner = port === 'document' ? document : target;
       let previous = start, moved = false, settled = 0, passes = 0;
-      let heldEnds = 0, heldBeforeLastScroll = 0, held = 0;
+      let heldEnds = 0, heldBeforeLastScroll = 0;
       let frame, endTimeout, lastActivity;
       const observe = () => {
         moved ||= target.scrollTop !== start;
@@ -782,10 +782,7 @@ async function wheel(page, port, distance, { engine, pause = 0, step = Math.abs(
         }
       };
       const observeEnd = event => {
-        if (event.target === owner && window.holdScrollEnd) {
-          heldEnds++;
-          held++;
-        }
+        if (event.target === owner && window.holdScrollEnd) heldEnds++;
       };
       const cleanup = window.wheelCleanup = () => {
         cancelAnimationFrame(frame);
@@ -804,7 +801,7 @@ async function wheel(page, port, distance, { engine, pause = 0, step = Math.abs(
         // Capture the native end before the document can stop it.
         window.addEventListener('scrollend', observeEnd, true);
         window.holdScrollEnd = true;
-        window.wheelHeld = () => held;
+        window.wheelHeld = () => moved ? heldEnds : 0;
       }
       window.wheelSettled = () => new Promise(resolve => {
         if (paced) lastActivity = performance.now();
@@ -855,9 +852,10 @@ async function wheel(page, port, distance, { engine, pause = 0, step = Math.abs(
       for (let sent = 0; sent < distance; sent += packet) {
         // Keep absolute packet times so the pause reproduces the delayed send and burst from the 1,082 ms wheel.
         if (pause > 0 && sent >= distance / 2 && sent - packet < distance / 2) {
-          const before = await page.evaluate(() => window.wheelHeld());
+          // WebKit may finish the preceding packet before this task resumes.
           await Bun.sleep(pause);
-          heldInPause = await page.evaluate(() => window.wheelHeld()) - before;
+          if (engine === 'webkit') await page.waitForFunction(() => window.wheelHeld(), null, { timeout: 2500 });
+          heldInPause = await page.evaluate(() => window.wheelHeld());
         }
         const wait = started + (sent / packet) * 50 - performance.now();
         if (wait > 0) await Bun.sleep(wait);
