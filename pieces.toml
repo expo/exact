@@ -370,6 +370,7 @@ grow = [
   [7, "Expose typed preparation alongside the shared app data types (LLP 1231.000)."],
   [28, "Encode the checked tab context directly and test opening and live URLs without query declarations (LLP 1212 D4)."],
   [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
+  [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
 ]
 
 [[piece]]
@@ -1296,6 +1297,7 @@ grow = [
   [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
+  [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
@@ -1367,6 +1369,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [227, "Apply checked presentation edits between drawing frames and retire stale work (LLP 1231.000 D30)."],
   [68, "Resolve a sheet’s scroll binding with native header coverage before publishing the route (LLP 1245.000 S3)."],
   [13, "Apply a mounted sheet’s bar and edge changes before layout using its last controller measurement (LLP 1245.000 S3)."],
   [11, "Let a named scroll view reach under a transparent UIKit sheet bar while retaining the other controller edges (LLP 1245.000 S3)."],
@@ -2019,6 +2022,7 @@ grow = [
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
+  [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
@@ -3024,6 +3028,7 @@ grow = [
   [33, "Release preparation windows after reflow and check edit boundaries across wraps (LLP 1186 E9, LLP 1197 D3)."],
   [11, "Locate each edit window in source bytes for retained Windows font handles (LLP 1186 E9, LLP 1197 D3)."],
   [9, "Bound repeated preparation by edited bytes when line breaks move after a paste (LLP 1186 E9, LLP 1197 D3)."],
+  [3, "Store compact break points and matching edit states as the breaker emits them (LLP 1186 E9, LLP 1197 D3)."],
 ]
 
 [[piece]]
@@ -3662,6 +3667,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [-69, "Share the signed drawing interface with the engine (LLP 1231.000 D30)."],
   [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
   [20, "Validate local and remote sources together and select the transport (LLP 1231.000)."],
   [7, "Admit declared native children in linked presenters (LLP 1231.000)."],
