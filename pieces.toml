@@ -3588,6 +3588,7 @@ grow = [
   [22, "Keep decorated Windows text readable under selection and contrast themes without reshaping it (LLP 1197 D2, D5)."],
   [204, "Update Markdown source styles across paragraph breaks and fences in the Windows editor (LLP 1197 D2)."],
   [76, "Bound the parse for local Windows edits in long runs of independent Markdown lines (LLP 1197 D2)."],
+  [11, "Keep local edits independent of complete Markdown links on distant Windows lines (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -4192,6 +4193,7 @@ grow = [
   [4, "Select resting pointer deferral only with the AppKit scroll host (LLP 1252 D3)."],
   [4, "Preserve covered AppKit edges when negative content margins shorten clip insets (LLP 1263.000 D5.1)."],
   [7, "Read the AppKit clip range on the listener axis through reconfiguration and reuse (LLP 1172.002 E7)."],
+  [7, "Preserve AppKit clip positions when a resized pane reaches a covered edge at unchanged padding (LLP 1252 D3)."],
 ]
 
 [[piece]]
