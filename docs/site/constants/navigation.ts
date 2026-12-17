@@ -104,6 +104,12 @@ export const sections: NavSection[] = [
         description: 'Let a game world on iOS read two contacts in one view, so one thumb steers while the other jumps.',
       },
       {
+        route: 'iosHaptics',
+        path: '/docs/learn/ios-haptics',
+        source: 'site/pages/ios-haptics.md',
+        description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
+      },
+      {
         route: 'typescript',
         path: '/docs/learn/typescript',
         source: 'site/pages/typescript.md',

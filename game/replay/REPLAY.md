@@ -68,9 +68,10 @@ variant renamed, or two of one shape exchanged, keep their tags and change their
 fingerprints. A name is compared only where both sides hold one, so a capsule
 recorded natively opens in a delivery and one recorded there opens natively. A
 contract that differs names its first differing input by name and id where this
-build holds the name (`E0985`, `E0986`), and otherwise by id alone (`E0505`,
-`E0506`); a fingerprint
-that differs names the recorded input by fingerprint and tag, and by name where
+build holds the name (`E0985`), and otherwise by id alone (`E0505`). A variant
+tag that this build lacks names the variant by the capsule's recorded name and
+id when the capsule holds one (`E0986`), and otherwise by id alone (`E0506`). A
+fingerprint that differs names the recorded input by fingerprint and tag, and by name where
 either side holds it (`E0508`, `E0509` where neither does). A capsule written before
 fingerprints opens only where both it and the build hold every name, and is otherwise
 refused naming the re-record (`E0510`). Events are checked through core admission
@@ -211,7 +212,8 @@ is written for it.
 Text starts with `exact3-capsule-4` and has one line per part. A tick part starts
 with its enqueue tick; a frame kind is followed by `#ordinal`; an event starts with `@target:player` and its header name.
 Strings escape non-token bytes with `%hh`; `%` is the empty string. Scalars are
-written as numbers; byte payloads use `0x` hexadecimal. Nested records and fixed
+written as numbers; event byte sequences use `0x` hexadecimal, while top-level
+binary parts use plain hexadecimal. Nested records and fixed
 arrays follow their shapes, sequences carry a count and options use `some` or
 `none`. The end line carries the binary end digest. Binary/text round trips keep
 exact bytes, including unknown optional parts. Earlier versions are refused.

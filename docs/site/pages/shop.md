@@ -10,7 +10,7 @@ expects are files in its `data/` folder.
 | Tab | Route | What it shows |
 | --- | --- | --- |
 | Home | `/` | Collection chips, a featured collection, every collection and the best sellers |
-| Home | `/collection/:handle` | A collection's products with sort chips and **Load more** paging |
+| Home | `/collection/:handle` | A collection's products with sort chips and infinite-scroll paging (plus a **Load more** button if a page adds no new rows) |
 | Home | `/product/:handle` | A product's variants, **Add to cart** and recommendations |
 | Search | `/search` | Paged results for a query or an item code |
 | Cart | `/cart` | The cart's lines with quantity buttons and the subtotal |
@@ -39,7 +39,7 @@ api shopApi:
 The seven sources are `home`, `collection`, `search`, `product`, `createCart`,
 `addLines` and `updateLines`. Their replies are in `data/`: the home page, four
 collection pages, four search pages, three products (one of them missing) and
-five cart replies. The catalogue holds 85 products, 81 of which match "jacket".
+five cart replies. The catalog holds 85 products, 81 of which match "jacket".
 `generate_data.py` writes these files, and `generate_data.py --check` reports
 any that are missing, edited or unexpected.
 
@@ -65,8 +65,8 @@ exact close
 ```
 
 `exact show home-scroll` prints the home page's text, from "Alder & Spindle"
-through the collection names to **Best sellers**. Each later screen releases
-its own request, which you answer the same way.
+through the collection names to **Best sellers** and its ten products. Each
+later screen releases its own request, which you answer the same way.
 
 To build the website, run:
 
@@ -89,4 +89,4 @@ search for `JKT-12`:
 | `local/item-code` | A service whose `normalize(value)` trims the text and upper-cases it |
 
 Each module has an implementation for iOS, macOS, Android, web and Linux. See
-[building an app-owned module](../../../modules/AUTHORING.md).
+[building an app-owned module](../../@main/modules/AUTHORING.md).

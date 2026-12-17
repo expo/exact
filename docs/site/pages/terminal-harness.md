@@ -9,14 +9,16 @@ unsent prompt.
 
 ## Install the terminal runner
 
-Run this once from a checkout of the Exact repository, on macOS or Linux:
+After [building the CLI](start.md), install the terminal runner once from a
+checkout of the Exact repository, on macOS or Linux:
 
 ```sh
 cargo install --locked --path host/tui-stub
 ```
 
 It installs `exact-tui-build`, which `exact tui` runs, and `exact-tui-stub`,
-the runner it packages an app into.
+the runner it packages an app into. Make sure both `exact` and
+`exact-tui-build` are on your `PATH` (or set `EXACT_TUI_BUILD`).
 
 ## Run the harness
 
@@ -52,11 +54,11 @@ Type a command at the prompt and press Enter:
 | Command | What it does |
 | --- | --- |
 | `/help` | Lists the commands |
-| `/theme amber` | Rewrites the colours in `terminal.contract` (`cyan`, `amber`, `emerald`, `rose`, or `next`) and reloads |
+| `/theme amber` | Rewrites the colors in `terminal.contract` (`cyan`, `amber`, `emerald`, `rose`, or `next`) and reloads |
 | `/title <text>` | Rewrites the header title in `terminal.contract` |
 | `/bump-ts` | Rewrites `AGENT_VERSION` in `app.ts` and reloads the TypeScript |
 | `/stream <text>` | Starts a reply that streams, so you can reload partway through |
-| `/pause`, `/apply`, `/resume` | Holds edits until `/apply` (or `Ctrl+Alt+R`), then turns automatic reloads back on |
+| `/pause`, `/apply`, `/resume` | `/pause` holds edits, `/apply` (or `Ctrl+Alt+R`) applies staged edits, and `/resume` turns automatic reloads back on |
 | `/overlay <auto\|errors-only\|off>` | Chooses which reload indicators the host draws. `Ctrl+Alt+D` shows diagnostics |
 | `/rollback` | Returns to the previous working version, from the last eight kept. `Ctrl+Alt+Z` does the same |
 | `/break-ts` | Breaks `app.ts` on purpose. A version that fails in its first 500 ms rolls back to the last working one, and the error shows |

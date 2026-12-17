@@ -23,6 +23,7 @@ routes nav:
   modules "/docs/modules" render=build
   game "/docs/learn/games" render=build
   twoFinger "/docs/learn/two-finger-input" render=build
+  iosHaptics "/docs/learn/ios-haptics" render=build
   typescript "/docs/learn/typescript" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build

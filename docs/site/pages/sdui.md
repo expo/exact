@@ -14,7 +14,7 @@ builds `apps/sdui-demo` from the repository root.
 | Route | What it shows |
 | --- | --- |
 | `/` and `/section/:section` | Screens the server builds and sends as binary `X3RS` frames. The `NoteScratchpad` island keeps its draft and click count across refreshes and section changes. The buttons send the actions `bump_counter`, `refresh_feed` and `toggle_unknown` back to the server, and a component the app does not know (`FutureChartV9`) shows a fallback |
-| `/widgets` | Widgets streamed as binary `X3WD` frames, with no JavaScript: a mortgage calculator with a 30-year amortization chart, a multi-step quiz, and a math and pipeline diagram. A widget sends events of at most 4 KiB |
+| `/widgets` | Widgets streamed as binary `X3WD` frames, with no JavaScript: a mortgage calculator with a 30-year amortization chart and a multi-step quiz. A widget sends events of at most 4 KiB. On the web, the route also renders a server-lowered math and pipeline diagram delivered as JSON |
 | `/artifacts` | A preview card that opens a double pendulum on a separate origin. No web view or iframe exists until the card opens it, and the artifact's policy allows no network connection (`connect-src 'none'`) |
 
 On the web and Android, an open artifact takes at most 60% of the viewport's
@@ -45,8 +45,8 @@ cargo run -p exact-sdui-server --example sdui_demo_server -- --bind 0.0.0.0 --po
 ```
 
 `exact --static-web build apps/sdui-demo --out dist` also builds the web app,
-but that build has no feed or widgets: only the demo server answers their
-requests.
+but that build has no feed, widgets, or interactive artifact sandbox: only the
+demo server answers their requests and attaches the demo client.
 
 ## Run on the iOS Simulator
 
@@ -62,9 +62,10 @@ argument to choose one, and set `EXACT_SDUI_URL` to use another server. The
 script builds a small UIKit app around the server-driven UI library, not the
 app in `app.contract`.
 
-When `exact build` builds an Apple app whose `app.contract` requests `X3RS`
-frames, it links the server-driven UI bridge and WebKit. An app that requests
-none links neither.
+When `exact build ios` builds an iOS app whose `app.contract` requests `X3RS`
+frames or declares a `remote-surface` or `widget-surface` node, it links the
+server-driven UI bridge and WebKit. An iOS app that declares none of those
+links neither.
 
 ## Run on Android
 
@@ -76,6 +77,7 @@ apps/sdui-demo/android/run-android.sh
 
 The script builds `libsdui_android.so` and a signed `SduiDemo.apk` for
 `arm64-v8a`, installs it, and forwards port 8787 with `adb reverse`. It needs
-the Android SDK (`ANDROID_HOME`, `$HOME/Library/Android/sdk` by default) with the
-NDK, a JDK, `python3` and `zip`. Set `EXACT_SDUI_PORT` to use another port.
-Like the iOS script, it builds a small app around the library.
+the Rust target `aarch64-linux-android`, the Android SDK (`ANDROID_HOME`,
+`$HOME/Library/Android/sdk` by default) with an NDK providing API 35 clang, a
+JDK, `python3` and `zip`. Set `EXACT_SDUI_PORT` to use another port. Like the
+iOS script, it builds a small app around the library.

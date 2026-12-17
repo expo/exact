@@ -35,7 +35,7 @@ Contract HUD, and `exact build web` adds the world only when `web_worlds` in
 to build the HUD and the world together. The `app-store` and `play` plans report
 `permits_native_code_ota: false`: a store release takes no compiled Rust
 through an update, so a change to a game's simulation ships as a new store
-build. The initial Android product has no world renderer.
+build. The initial Android Play product has no world renderer.
 
 ## Check one pair of updates
 

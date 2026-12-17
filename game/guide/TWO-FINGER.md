@@ -22,8 +22,10 @@ named `arena`:
 ```
 
 Each entry must name a surface that `worlds` declares, and may appear once.
-`exact build ios` refuses the manifest otherwise. Other surfaces keep their
-single primary pointer.
+JSON Schema validation (`exact check` and `exact build ios`) refuses duplicate
+entries, and the iOS native build (`exact-apple-tool`) refuses any entry that
+does not name a surface in `worlds`. Other surfaces keep their single primary
+pointer.
 
 ## Read the contacts in a tick
 
@@ -33,18 +35,20 @@ In the game's tick, `input.player(player).contacts()` yields this tick's
 `Cancel`) and a `position` in sixty-fourths of a point:
 
 ```rust
+use exact_game_core::{ContactSlot, Input, Player, PointerPhase, World};
+
 fn tick(w: &mut World, input: &Input, _: &()) {
     let mut controls = w.resource_mut::<Controls>();
     for (slot, p) in input.player(Player(0)).contacts() {
-        let held = matches!(p.phase, Down | Move);
+        let held = matches!(p.phase, PointerPhase::Down | PointerPhase::Move);
         match slot {
-            First => {
+            ContactSlot::First => {
                 controls.steering = held;
                 controls.position = p.position[0];
             }
-            Second => {
+            ContactSlot::Second => {
                 controls.jump_held = held;
-                controls.jumps += u32::from(p.phase == Down);
+                controls.jumps += u32::from(p.phase == PointerPhase::Down);
             }
         }
     }
@@ -59,10 +63,11 @@ pointer through `pointers()`, and `contacts()` yields nothing.
 
 ## Record and test without a device
 
-The publisher adds the contact codec to the archive of each opted-in world, so
-recordings of its fixed ticks keep both contacts. To read those recordings, or
-to run a test that calls `contacts()`, in a build with no Apple host, pass the
-same configuration to Cargo:
+The iOS build tool (`exact-apple-tool`) compiles the app's world archive with
+`--cfg=exact_game_two_contacts` whenever any surface opts in, so recordings of
+its fixed ticks keep both contacts. To read those recordings, or to run a test
+that calls `contacts()`, in a build with no Apple host, pass the same
+configuration to Cargo:
 
 ```sh
 RUSTFLAGS=--cfg=exact_game_two_contacts cargo test
