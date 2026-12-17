@@ -2,7 +2,7 @@ import { marked, type Token, type Tokens } from 'marked';
 import { createHighlighter } from 'shiki';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 import * as navigation from '../constants/navigation.ts';
 import type { NavPage, NavSection, NavTab } from '../constants/navigation.ts';
@@ -10,7 +10,7 @@ import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_LABEL, LATEST_VERSION, slugFromPath, versionOfPath, versionPrefix } from '../constants/versions.ts';
 import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
-import { resolveAnchor, routeName, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
+import { repoLinkResolves, repoLinkUrl, resolveAnchor, routeName, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
 import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
 import { siteOverview } from './page-lists.ts';
 import { renderBlocksHtml, type Block } from './render-blocks.ts';
@@ -28,30 +28,6 @@ const git = (...args: string[]) => execFileSync('git', args, { cwd: REPO, encodi
 const mainPath = (path: string) => path.startsWith('@main/') ? path.slice(6) : undefined;
 const mainFile = (path: string) => readFileSync(join(REPO, path), 'utf8');
 const repoAnchors = new Map<string, Set<string>>();
-const repoFileAnchors = (path: string) => {
-  if (!repoAnchors.has(path)) {
-    const text = mainFile(path);
-    const slug = slugger();
-    const declared = [...text.matchAll(/<a\s+(?:id|name)="([^"]+)"/g)].map(m => m[1]);
-    const headings = marked.lexer(text, { gfm: true }).filter((t): t is Tokens.Heading => t.type === 'heading');
-    repoAnchors.set(path, new Set([...declared, ...headings.map(h => slug(plain(h.tokens)))]));
-  }
-  return repoAnchors.get(path)!;
-};
-const repoLinkResolves = (path: string, anchor: string) => {
-  const file = join(REPO, path);
-  if (!existsSync(file)) return false;
-  if (!anchor || !statSync(file).isFile()) return true;
-  const lines = /^L(\d+)(?:-L(\d+))?$/.exec(anchor);
-  if (lines) {
-    const text = mainFile(path);
-    const count = text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0;
-    const start = Number(lines[1]);
-    const end = Number(lines[2] ?? lines[1]);
-    return 1 <= start && start <= end && end <= count;
-  }
-  return !path.endsWith('.md') || repoFileAnchors(path).has(anchor);
-};
 const rootPkgPath = join(REPO, 'package.json');
 if (existsSync(rootPkgPath)) {
   const repoVersion = (JSON.parse(readFileSync(rootPkgPath, 'utf8')) as { name?: unknown }).name;
@@ -347,15 +323,26 @@ for (const declared of versionInputs) {
 
   const target = (href: string, from: string, record = true): string => {
     if (/^[a-z]+:/i.test(href)) return href;
-    const [path, anchor = ''] = href.split('#');
+    const hash = href.indexOf('#');
+    const path = hash < 0 ? href : href.slice(0, hash);
+    const anchor = hash < 0 ? '' : href.slice(hash + 1);
     const source = path ? normalize(join(dirname(from), path)) : from;
     const doc = bySource.get(source);
     const repoPath = mainPath(source);
-    if (!doc && repoPath) {
-      if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: repoLinkResolves(repoPath, anchor) });
-      return `${GITHUB_BLOB}/${SHA}/${repoPath}${anchor ? `#${anchor}` : ''}`;
+    if (!doc && repoPath !== undefined) {
+      if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: repoLinkResolves(REPO, repoPath, anchor, plain, repoAnchors) });
+      return repoLinkUrl(REPO, repoPath, anchor, SHA);
     }
-    if (!doc) return `${input.repoUrl}/${relative(REPO, resolve(DOCS, source))}${anchor ? `#${anchor}` : ''}`;
+    if (!doc) {
+      const rel = relative(REPO, resolve(DOCS, source));
+      if (!input.archived) {
+        const escapedMain = from.startsWith('@main/') && !source.startsWith('@main/');
+        const ok = !escapedMain && repoLinkResolves(REPO, rel, anchor, plain, repoAnchors);
+        if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok });
+        return repoLinkUrl(REPO, rel, anchor, SHA);
+      }
+      return `${input.repoUrl}/${rel}${anchor ? `#${anchor}` : ''}`;
+    }
     const id = mainPath(source) && anchor ? slugger()(anchor) : anchor;
     const resolved = resolveAnchor(doc.nav.path, !!doc.nav.split, doc.anchors, id, SKIPPED_SECTIONS);
     if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });

@@ -307,6 +307,7 @@ export const sections = [
 ];
 `);
     write('pages/home.md', '# Exact Docs\n\nHome landing page for Exact.\n');
+    write('../../contract/README.md', '# Contract\n');
     write('../start-here.md', '# Start here\n\nRead [the guide](guide.md) and [the CLI](../contract/README.md) next.\n\n{{START_PROMPT}}\n');
     write('../guide.md', '# Guide\n\nBack to [start](start-here.md).\n');
     write('prompts/guide.md', '```prompt Latest guide prompt\nUse Exact 3 docs/{{SOURCE}}.\n```\n');
@@ -461,6 +462,7 @@ export const sections = [
 ];
 `);
     write('docs/site/pages/home.md', '# Exact Docs\n\nHome landing page for Exact.\n');
+    write('contract/README.md', '# Contract\n');
     write('docs/start-here.md', '# Start here\n\nExact 2 initial draft.\n');
     write('docs/recipes/website.md', '# Recipe: a website\n\nExact 2 website recipe.\n');
     write('docs/site/prompts/recipes/website.md', '```prompt Exact 2 Website\nUse Exact 2 docs/recipes/website.md.\n```\n');
