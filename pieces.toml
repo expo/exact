@@ -373,6 +373,7 @@ grow = [
   [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
   [2, "Leave window and screen fallback expressions intact in CSS (LLP 1263.000 D2)."],
   [6, "Leave native scroll policies inert in static and reactive HTML (LLP 1263.000 D5)."],
+  [23, "Project unavailable native readings in documents and omit native scroll edge effects (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -1324,6 +1325,8 @@ grow = [
   [9, "Select docked keyboard and region sampling independently for geometry readers (LLP 1263.000 D5)."],
   [123, "Sample mounted UIKit scroll adjustments after layout and on native changes (LLP 1263.000 D5)."],
   [97, "Apply authored content and indicator adjustments in the existing UIKit inset writer (LLP 1263.000 D5)."],
+  [10, "Release plain button titles when UIKit takes ownership of the configured caption (LLP 1258.004)."],
+  [41, "Follow UIKit overflow selection and expose one Back control at the active stack depth (LLP 1172.007 E7)."],
 ]
 
 [[piece]]
@@ -2067,6 +2070,7 @@ grow = [
   [130, "Publish measured keyboard occupancy, local overlap and controller minimum margins with the box (LLP 1263.000 D5)."],
   [117, "Project signed scroll adjustments by requested target and mounted generation (LLP 1263.000 D5)."],
   [47, "Publish the signed scroll policy as a native scene row on reactive changes (LLP 1263.000 D5)."],
+  [15, "Share the validated pre-mount reading across admission, fixed answers and web publication (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
