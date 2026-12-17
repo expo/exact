@@ -461,6 +461,18 @@ fn mac_padded_list_keeps_loaded_rows_for_a_turn_at_either_edge() {
         assert!(rows.iter().all(|i| before.contains(i)));
         assert!(rows.len() <= 62);
     }
+    // A jump to the opposite end can precede a full step back before
+    // the next report. Only spend slots that survived the previous turn.
+    for (edge, direction) in [(limit, -1.), (0., 1.)] {
+        let slots = mounted_rows(&s, id).len();
+        settle(&mut s, id, edge);
+        let rows = mounted_rows(&s, id);
+        assert!(rows.len() <= slots);
+        let start = (edge + direction * 728. - 4.) as usize;
+        for i in start / 36..(start + 728).div_ceil(36) {
+            assert!(rows.contains(&i), "missing row {i} after jumping to {edge}");
+        }
+    }
 }
 
 #[cfg(exact_host_appkit)]

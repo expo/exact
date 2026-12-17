@@ -849,7 +849,13 @@ impl List {
         // Try a jump threshold on each side when both extensions can fit a row.
         let side = height * JUMP_THRESHOLD;
         if side - compact[1] >= self.options.estimate {
-            let mut wider = window(shifted([side; 2]))?;
+            // At the end of a jump, spare slots can cover a full step back.
+            let reach = if head == 0. || tail == 0. {
+                height / 2.
+            } else {
+                side
+            };
+            let mut wider = window(shifted([reach; 2]))?;
             let slots = self.mounted_row_indices().count();
             let needed = wider.segments.iter().map(|r| r.len()).sum::<usize>();
             if needed <= slots {
