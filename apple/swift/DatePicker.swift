@@ -38,9 +38,9 @@ final class SceneDatePicker: UIDatePicker {
     guard !applying, isEnabled, let host, let id = UInt32(exactly: tag),
       host.views[id] === self, let snapshot = host.snapshot, !snapshot.inert(id),
       let input = snapshot.nativeTarget(id),
-      snapshot.acceptsTarget(id, generation: input.target.generation)
+      snapshot.acceptsTarget(id, generation: input.target.generation),
+      let value = PickerValue.display(date, isTime: datePickerMode == .time)
     else { return }
-    let value = PickerValue.display(date, isTime: datePickerMode == .time)
     accessibilityValue = value
     guard host.nativeInput(input, .controlinput, value: value) else { return }
     host.nativeInput(input, .controlchange, value: value)

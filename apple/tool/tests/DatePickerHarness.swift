@@ -137,3 +137,10 @@ scene.day = "2024-02-29"
 view.syncDatePicker(7)
 precondition(picker.datePickerMode == .date && picker.accessibilityValue == scene.day)
 precondition(picker.actions.count == 1 && view.events.count == 2)
+
+// Epoch days use the Gregorian leap rule even before Apple's calendar cutover.
+let historical = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)
+let clamped = PickerValue(isTime: false, text: "1499-12-31", bounds: historical)
+precondition(PickerValue.display(clamped.chosen, isTime: false) == "1500-01-01")
+precondition(!PickerValue(isTime: false, text: "1500-02-29", bounds: nil).valid)
+precondition(PickerValue(isTime: false, text: "1200-02-29", bounds: nil).valid)

@@ -51,9 +51,9 @@ final class MacDatePicker: NSDatePicker {
   @objc private func changed() {
     guard !applying, isEnabled, let host, host.views[nodeId] === self,
       let snapshot = host.snapshot, !snapshot.inert(nodeId),
-      snapshot.acceptsTarget(nodeId, generation: generation)
+      snapshot.acceptsTarget(nodeId, generation: generation),
+      let value = PickerValue.display(dateValue, isTime: datePickerElements == .hourMinute)
     else { return }
-    let value = PickerValue.display(dateValue, isTime: datePickerElements == .hourMinute)
     postMacControlValue(
       host: host, nodeId: nodeId, value: value, emitInput: true, emitChange: true)
   }

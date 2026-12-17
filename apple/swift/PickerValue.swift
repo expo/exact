@@ -1,10 +1,8 @@
 import Foundation
 
-/// Both Apple hosts read calendar days and wall times independently of the device time zone.
+/// Exchange civil days and wall times in UTC on both Apple hosts.
 struct PickerValue {
-  let lower: Date?
-  let upper: Date?
-  let chosen: Date
+  let lower: Date?, upper: Date?, chosen: Date
   let valid: Bool
 
   static let calendar: Calendar = {
@@ -13,51 +11,53 @@ struct PickerValue {
     return calendar
   }()
 
-  private static let iso = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+  private static func formatter(_ format: String, proleptic: Bool = false) -> DateFormatter {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.calendar = calendar
+    f.timeZone = .gmt
+    f.defaultDate = Date(timeIntervalSince1970: 0)
+    f.dateFormat = format
+    if proleptic { f.gregorianStartDate = .distantPast }
+    return f
+  }
+
+  private static let clock = formatter("HH:mm")
+  private static let day = formatter("yyyy-MM-dd")
+  private static let scene = formatter("yyyy-MM-dd", proleptic: true)
 
   init(isTime: Bool, text: String, bounds: ExactSceneFormControl?) {
+    let format = isTime ? Self.clock : Self.day
     func bound(_ bit: UInt32, _ raw: Float?) -> Date? {
       guard let raw, let bounds, bounds.flags & bit != 0 else { return nil }
-      return Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400))
+      let date = Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400))
+      // Native calendars use Julian dates before 1582-10-15. Scene epoch days never do.
+      guard !isTime, raw < -141_427 else { return date }
+      // The calendar omits October 5–14. Keep the first or last representable day in range.
+      if raw >= -141_437 { return format.date(from: bit == 8 ? "1582-10-15" : "1582-10-04") }
+      return format.date(from: Self.scene.string(from: date))
     }
     lower = bound(8, bounds?.min)
-    var upper = bound(16, bounds?.max)
-    if let lower, let end = upper, end < lower { upper = nil }
-    self.upper = upper
-    let parsed = Self.parse(text, isTime: isTime)
-    valid = parsed != nil
-    var date = parsed ?? Self.localNow(isTime)
-    if let lower { date = max(date, lower) }
-    if let upper { date = min(date, upper) }
-    chosen = date
-  }
-
-  private static func localNow(_ isTime: Bool) -> Date {
-    let now = Date()
-    let local = now.addingTimeInterval(Double(TimeZone.current.secondsFromGMT(for: now)))
-    let today = calendar.startOfDay(for: local)
-    guard isTime else { return today }
-    // Anchor wall times on the same UTC day as their bounds, including during DST changes.
-    return Date(timeIntervalSince1970: floor(local.timeIntervalSince(today) / 60) * 60)
-  }
-
-  private static func parse(_ value: String, isTime: Bool) -> Date? {
-    let date: Date
-    if isTime {
-      guard value.utf8.count == 5, let h = Int(value.prefix(2)), let m = Int(value.suffix(2))
-      else { return nil }
-      date = Date(timeIntervalSince1970: Double(h * 60 + m) * 60)
+    let end = bound(16, bounds?.max)
+    upper = if let lower, let end, end < lower { nil } else { end }
+    let value: Date
+    if let date = format.date(from: text), Self.display(date, isTime: isTime) == text {
+      valid = true
+      value = date
     } else {
-      guard value.utf8.count == 10, !value.hasPrefix("0000"), let day = try? iso.parse(value)
-      else { return nil }
-      date = day
+      valid = false
+      let now = Date()
+      let local = now.addingTimeInterval(Double(TimeZone.current.secondsFromGMT(for: now)))
+      // Parsing the local clock again anchors it to the same UTC day as its bounds.
+      value = format.date(from: format.string(from: local)) ?? local
     }
-    return display(date, isTime: isTime) == value ? date : nil
+    let first = max(lower ?? value, value)
+    chosen = min(upper ?? first, first)
   }
 
-  static func display(_ value: Date, isTime: Bool) -> String {
-    guard isTime else { return iso.format(value) }
-    let hour = calendar.component(.hour, from: value)
-    return String(format: "%02d:%02d", hour, calendar.component(.minute, from: value))
+  static func display(_ value: Date, isTime: Bool) -> String? {
+    let text = (isTime ? clock : day).string(from: value)
+    guard text.utf8.count == (isTime ? 5 : 10) else { return nil }
+    return isTime || text >= "1582-10-15" || scene.date(from: text) != nil ? text : nil
   }
 }
