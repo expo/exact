@@ -47,6 +47,7 @@ extension ExactMacAppDelegate {
       until("mount compact toolbar") { search()?.searchField.window === window }
     }
     guard let item = search(), let id = find("search") else { fatalError("search disappeared") }
+    check((window.toolbarStyle == .unifiedCompact) == expectsWorker)
     let field = item.searchField
     check(field.placeholderString == "Find mail" && field.isEnabled)
     check(!window.toolbar!.items.contains { $0.label == "Action" })
