@@ -622,6 +622,7 @@ grow = [
   [16, "Require a linked UIKit controller for system bar declarations (LLP 1105)."],
   [14, "Require a linked host for authored scroll policies (LLP 1263.000 D5)."],
   [14, "Require a linked UIKit writer for authored margins (LLP 1263.000 D5.2)."],
+  [1, "Select the per-app controller margin writer (LLP 1263.000 D5.3)."],
 ]
 
 [[piece]]
@@ -1336,6 +1337,7 @@ grow = [
   [131, "Read requested margin regions and guide frames from mounted UIKit views (LLP 1263.000 D5)."],
   [81, "Apply native view margins on demand and restore original inputs on reuse (LLP 1263.000 D5.2)."],
   [9, "Select UIKit view sampling and mounting for local margin and readable styles (LLP 1263.000 D2)."],
+  [23, "Apply controller minimums on demand and unify fixed-size and resized viewport samples (LLP 1263.000 D2 and D5.3)."],
 ]
 
 [[piece]]
@@ -2085,6 +2087,7 @@ grow = [
   [190, "Share native view measurements across geometry readers and retire stale mounts (LLP 1263.000 D5)."],
   [24, "Publish physical and directional margins together with the two UIKit inheritance settings (LLP 1263.000 D5.2)."],
   [190, "Share mounted view measurements with local style readers and commit changed edges together (LLP 1263.000 D2)."],
+  [5, "Keep controller minimum policy independent of view promotion and layout (LLP 1263.000 D5.3)."],
 ]
 
 [[piece]]
