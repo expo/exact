@@ -370,6 +370,7 @@ grow = [
   [7, "Expose typed preparation alongside the shared app data types (LLP 1231.000)."],
   [28, "Encode the checked tab context directly and test opening and live URLs without query declarations (LLP 1212 D4)."],
   [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
+  [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
 ]
 
 [[piece]]
@@ -1296,6 +1297,7 @@ grow = [
   [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
+  [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
@@ -2018,6 +2020,7 @@ grow = [
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
+  [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
@@ -3333,6 +3336,7 @@ grow = [
   [35, "Inspect an unclaimed release and transfer the retired file pin with the old session (LLP 1231.000 D30)."],
   [74, "Bind selection to the observed activation and admit verified staged data before publication (LLP 1172.014 E3 and E5)."],
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
+  [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
 ]
 
 [[piece]]
@@ -3651,6 +3655,7 @@ grow = [
   [29, "Carry the window allocation and scale together through the GTK input queue (LLP 1231.000 D30)."],
   [260, "Pin a drawing generation through reload and check the query worker and canvas before confirming health (LLP 1231.000 D30)."],
   [6, "Mount the artwork container with its native canvas (LLP 1231.000 D30)."],
+  [203, "Open installed apps at declared URLs and wait for signed drawing evidence across routes (LLP 1231.000 D1)."],
 ]
 
 [[piece]]
@@ -3686,6 +3691,7 @@ grow = [
   [5, "Expose drawing roles and the bundled page selection to the Linux packager (LLP 1231.000 D30)."],
   [231, "Share the signed drawing interface and package validation between publication and launch (LLP 1231.000 D30)."],
   [37, "Bind artwork roles and native scroll topology to the installed drawing receipt (LLP 1231.000 D30)."],
+  [4, "Return the verified account plan to check the requested launch URL (LLP 1231.000 D1)."],
 ]
 
 [[piece]]
