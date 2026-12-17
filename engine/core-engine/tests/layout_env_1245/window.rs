@@ -586,3 +586,111 @@ fn native_chain_checks_the_entry_schema_before_the_first_host_report() {
         assert!(error.contains("resources.geometry-fields"), "{error}");
     }
 }
+
+#[test]
+fn native_chain_document_precedes_open_and_yields_to_the_mounted_owner() {
+    use exact_core_plan::NativeBand;
+    let source = CHAIN.replace(
+        "relationTop(chain, \"presenter\")",
+        "relationTop(chain, \"root\")",
+    );
+    let plan = compile(&source);
+    let mut sample = sample_at(402., 874.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    sample.safe_area = insets(13.);
+    let view = NativeBand {
+        frame: [0., 15., 402., 874.],
+        insets: [13., 0., 0., 0.],
+        available: 1,
+        ..Default::default()
+    };
+    let mut document = [
+        view,
+        NativeBand {
+            relation: 2,
+            ..view
+        },
+        NativeBand {
+            relation: 3,
+            insets: [52., 0., 0., 0.],
+            ..view
+        },
+        NativeBand {
+            relation: 4,
+            insets: [47., 0., 0., 0.],
+            ..view
+        },
+    ];
+    assert_eq!(
+        engine.resize_placed_chain(sample, 0., &document),
+        Verdict::Accepted
+    );
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "answer"), "true 13");
+    assert_eq!(node_text(&mut engine, &scene, "chain"), "15 -1 -2 -2 47 52");
+    let pass = engine.viewport_layout_pass();
+    document[2].insets[0] = 75.;
+    assert_eq!(
+        engine.resize_placed_chain(sample, 0., &document),
+        Verdict::Accepted
+    );
+    assert_eq!(engine.viewport_layout_pass(), pass);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "chain"), "15 -1 -2 -2 47 75");
+    assert_eq!(
+        engine.resize_placed_chain(sample, 0., &document),
+        Verdict::Idle
+    );
+    let mut bad = document;
+    bad[2].frame[2] = f32::NAN;
+    let wider = sample_at(450., 874.);
+    assert_eq!(
+        engine.resize_placed_chain(wider, 0., &bad),
+        Verdict::AppRefused
+    );
+    assert_eq!(engine.viewport_sample().width, 402.);
+    assert!(engine.take_revision().unwrap().is_none());
+    let owner = mounted(&mut engine, &scene, "owner");
+    let allocation = OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        safe_area: insets(27.),
+    };
+    let child = NativeBand {
+        insets: [91., 0., 0., 0.],
+        ..view
+    };
+    assert_eq!(
+        engine.update_controller_chain(
+            owner,
+            allocation,
+            None,
+            [0.; 2],
+            Default::default(),
+            &[child]
+        ),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "answer"), "true 91");
+    let epoch = node_text(&mut engine, &scene, "epoch");
+    document[2].insets[0] = 81.;
+    assert_eq!(
+        engine.resize_placed_chain(sample, 0., &document),
+        Verdict::Accepted
+    );
+    assert!(engine.take_revision().unwrap().is_none());
+    assert_eq!(node_text(&mut engine, &scene, "epoch"), epoch);
+    assert_eq!(engine.update_owner(owner, None), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "chain"), "15 -1 -2 -2 47 81");
+    assert_eq!(
+        engine.resize_placed_chain(sample, 0., &[]),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "answer"), "false -3");
+}

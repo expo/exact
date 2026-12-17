@@ -34,7 +34,57 @@ extension FoldHostProbeMain {
         && probe_band(0).insets.top == Float(child.view.safeAreaInsets.top)
         && probe_band(0).insets.top != parent.insets.top, "controller parent lost")
     check(
-      probe_band(2).relation == 2 && probe_band(3).relation == 3 && probe_band(4).relation == 4,
+      probe_band(2).relation == 2 && probe_band(3).relation == 3 && probe_band(4).relation == 4
+        && probe_band(4).available == 1 && probe_band(4).frame.width == Float(window.bounds.width),
       "related views did not follow parents")
+  }
+}
+
+extension FoldHostProbeMain {
+  static func verifyDocumentChain() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let root = UIViewController()
+    window.rootViewController = root
+    window.isHidden = false
+    let host = SessionView(frame: CGRect(x: 30, y: 210, width: 240, height: 400))
+    root.view.addSubview(host)
+    defer {
+      FoldHost.detach(from: host)
+      window.isHidden = true
+    }
+    func report() {
+      window.layoutIfNeeded()
+      check(host.prepareOpeningViewport() == nil, "document viewport refused")
+    }
+    report()
+    let first = probe_band(0)
+    let frame = host.convert(host.bounds, to: window)
+    check(
+      first.available == 1 && first.relation == 0 && first.frame.x == Float(frame.minX)
+        && first.frame.y == Float(frame.minY) && first.insets.top == Float(host.safeAreaInsets.top),
+      "session view did not supply document chain")
+    check(
+      probe_band(1).relation == 2 && probe_band(2).relation == 3
+        && probe_band(3).relation == 4 && probe_band(3).available == 1
+        && probe_band(3).frame.width == Float(window.bounds.width)
+        && probe_band(3).frame.height == Float(window.bounds.height)
+        && probe_band(3).insets.bottom == Float(window.safeAreaInsets.bottom)
+        && probe_band(3).insets.top == Float(window.safeAreaInsets.top),
+      "wrong document relations")
+    let calls = probe_sample_calls()
+    let top = probe_band(2).insets.top
+    root.additionalSafeAreaInsets.top = 23
+    report()
+    check(
+      probe_sample_calls() == calls + 1 && probe_band(2).insets.top != top
+        && probe_band(2).insets.top == Float(root.view.safeAreaInsets.top)
+        && probe_band(0).insets.top == first.insets.top, "root-only change missed")
+    host.frame.origin.y += 11
+    report()
+    check(
+      probe_sample_calls() == calls + 2 && probe_band(0).frame.y == first.frame.y + 11,
+      "session translation did not move the raw frame")
+    report()
+    check(probe_sample_calls() == calls + 2, "duplicate document report")
   }
 }

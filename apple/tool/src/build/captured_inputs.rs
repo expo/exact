@@ -296,25 +296,24 @@ impl CapturedInputs {
             "bool",
             "void *, ExactSceneNativeDecision *",
         );
-        emit(
-            native,
-            "resize_with_insets",
-            "int32_t",
-            "void *, float, float, float, ExactSafeAreaInsets",
-        );
-        emit(
-            native,
-            "resize_with_sample",
-            "int32_t",
-            "void *, const ExactViewportSample *",
-        );
-        emit(native, "keyboard_settled", "int32_t", "void *, float");
-        emit(
-            native,
-            "resize_placed",
-            "int32_t",
-            "void *, const ExactViewportSample *, float",
-        );
+        for (name, args) in [
+            (
+                "resize_with_insets",
+                "void *, float, float, float, ExactSafeAreaInsets",
+            ),
+            ("resize_with_sample", "void *, const ExactViewportSample *"),
+            ("keyboard_settled", "void *, float"),
+            (
+                "resize_placed",
+                "void *, const ExactViewportSample *, float",
+            ),
+            (
+                "resize_placed_chain",
+                "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t",
+            ),
+        ] {
+            emit(native, name, "int32_t", args);
+        }
         emit(
             native,
             "column_rects",
