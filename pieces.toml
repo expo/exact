@@ -2028,6 +2028,7 @@ grow = [
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
   [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
+  [20, "Resolve controller allocations against the published visit index with a fallback during design replacement (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
@@ -3668,6 +3669,7 @@ grow = [
   [260, "Pin a drawing generation through reload and check the query worker and canvas before confirming health (LLP 1231.000 D30)."],
   [6, "Mount the artwork container with its native canvas (LLP 1231.000 D30)."],
   [203, "Open installed apps at declared URLs and wait for signed drawing evidence across routes (LLP 1231.000 D1)."],
+  [8, "Share keyboard focus styling across bare GTK buttons in a window (LLP 1231.000 D27)."],
 ]
 
 [[piece]]
