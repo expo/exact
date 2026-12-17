@@ -4110,6 +4110,7 @@ grow = [
   [113, "Observe AppKit content layout and display changes only for styles that read them (LLP 1263.000 D2)."],
   [42, "Sample window-relative frames and content view insets for hierarchy readers (LLP 1263.000 D6)."],
   [91, "Observe sheet window, presenter and session measurements for hierarchy readers (LLP 1263.000 D6)."],
+  [78, "Apply authored scroll margins and keep AppKit track endpoints independent of document clearance (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
