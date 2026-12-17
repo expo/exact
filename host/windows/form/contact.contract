@@ -31,6 +31,7 @@ component Contact:
           column gap=10 flex=1:
             text "Budget per guest" color="light-dark(#294350, #ddebeb)" font-size=14 height=20
             input inputmode="decimal" value=amount input=edit aria-label="Budget per guest" placeholder="35.00" height=40
-      row gap=12 padding=10 background-color="light-dark(#d2ebe6, #153c38)" border-radius=8:
-        text "Party size" width=76 color="light-dark(#15534f, #96d7cd)" font-size=15 height=22
-        text (guests == "" ? "Enter the number of guests" : guests) color="light-dark(#153e3a, #d3f5ef)" font-size=16 height=22 flex=1
+      row gap=12 padding=6 background-color="light-dark(#d2ebe6, #153c38)" border-radius=8:
+        text "Party size" width=76 color="light-dark(#15534f, #96d7cd)" font-size=15 height=30
+        text (guests == "" ? "Enter guest count" : guests) color="light-dark(#153e3a, #d3f5ef)" font-size=16 height=30 flex=1
+        button "Review" press=review width="6rem" height=30
