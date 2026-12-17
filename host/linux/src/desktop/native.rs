@@ -49,6 +49,63 @@ fn advance_frame(source: &glib::Source, now: i64, interval: i64) {
     }
 }
 
+glib::wrapper! {
+    struct Pressable(ObjectSubclass<PressableData>)
+        @extends Button, Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget, gtk4::Actionable;
+}
+
+#[derive(Default)]
+struct PressableData {
+    fill: Cell<u32>,
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for PressableData {
+    const NAME: &'static str = "ExactDesktopPressable";
+    type Type = Pressable;
+    type ParentType = Button;
+}
+
+impl ObjectImpl for PressableData {}
+impl ButtonImpl for PressableData {}
+impl WidgetImpl for PressableData {
+    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        let rgba = self.fill.get();
+        if rgba & 255 != 0 {
+            let w = self.obj();
+            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
+            snapshot.append_color(
+                &gdk::RGBA::new(r, g, b, a),
+                &graphene::Rect::new(0., 0., w.width() as f32, w.height() as f32),
+            );
+        }
+        self.parent_snapshot(snapshot);
+    }
+}
+
+impl Pressable {
+    // A solid face needs only a paint invalidation. Keep shaped faces in CSS.
+    fn update_face(&self, c: &Control) -> bool {
+        let fill = c.background.filter(|p| {
+            c.material.is_none()
+                && c.sticky.is_none()
+                && [p.top, p.right, p.bottom, p.left] == [0.; 4]
+                && [
+                    (p.top_left_x, p.top_left_y),
+                    (p.top_right_x, p.top_right_y),
+                    (p.bottom_left_x, p.bottom_left_y),
+                    (p.bottom_right_x, p.bottom_right_y),
+                ] == [(0., 0.); 4]
+        });
+        let rgba = fill.map_or(0, |p| p.background_light);
+        if self.imp().fill.replace(rgba) != rgba {
+            self.queue_draw();
+        }
+        fill.is_some()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
@@ -67,6 +124,11 @@ impl Background {
         });
         if properties != *old {
             css.load_from_string(&format!("* {{{properties}}}"));
+            // Clearing the last declaration can leave a cached background
+            // in the next child snapshot, even after the style is empty.
+            if properties.is_empty() {
+                w.queue_draw();
+            }
             *old = properties;
         }
     }
@@ -504,15 +566,19 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                let builder = Button::builder().has_frame(c.kind == Kind::Button);
                 // The app draws the face. Avoid matching native hover rules on
                 // each pointer crossing, but keep the keyboard focus indicator.
                 let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    let button = builder.css_name("exact-pressable").build();
+                    let button: Button = glib::Object::builder::<Pressable>()
+                        .property("css-name", "exact-pressable")
+                        .property("has-frame", false)
+                        .build()
+                        .upcast();
                     let style = button_focus.get_or_init(|| {
                         let style = gtk4::CssProvider::new();
                         style.load_from_string(
-                            "*:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
+                            "* { padding: 0; min-width: 0; min-height: 0; border-width: 0; }\n\
+                             *:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
                         );
                         style
                     });
@@ -522,7 +588,7 @@ impl Native {
                         .add_provider(style, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
                     button
                 } else {
-                    builder.build()
+                    Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
                 if c.group {
                     let child = Fixed::new();
@@ -609,10 +675,13 @@ impl Native {
             scroll.apply(port);
         }
         let mut properties = String::new();
+        let pressable = w.downcast_ref::<Pressable>();
         if w.is::<Button>() {
             w.set_focus_on_click(!c.meta.retain_focus);
-            // The allocated box includes the authored padding.
-            properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
+            if pressable.is_none() {
+                // The allocated box includes the authored padding.
+                properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
+            }
         }
         if let Some(icon) = w.downcast_ref::<gtk4::Image>() {
             icon.set_pixel_size(c.rect.w.min(c.rect.h));
@@ -639,7 +708,8 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        if let Some(p) = c.background {
+        let solid = pressable.is_some_and(|button| button.update_face(c));
+        if let Some(p) = c.background.filter(|_| !solid) {
             use std::fmt::Write;
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
