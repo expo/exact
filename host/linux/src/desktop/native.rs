@@ -1003,7 +1003,15 @@ impl Native {
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
-        if c.meta.height_owner {
+        if let Some(group) = w.downcast_ref::<Group>() {
+            group.imp().passive.set(c.passive);
+            // Fixed clips by default, including a child's shadow and focus ring.
+            w.set_overflow(if c.passive && !c.meta.height_owner {
+                gtk4::Overflow::Visible
+            } else {
+                gtk4::Overflow::Hidden
+            });
+        } else if c.meta.height_owner {
             w.set_overflow(gtk4::Overflow::Hidden);
         }
         if let (Some(scroll), Some(port)) = (&self.scroll, &c.port) {
@@ -1101,9 +1109,6 @@ impl Native {
             }
         }
         self.background.apply(w, properties);
-        if let Some(group) = w.downcast_ref::<Group>() {
-            group.imp().passive.set(c.passive);
-        }
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);

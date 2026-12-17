@@ -127,9 +127,11 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
         .widget
         .allocate(region.rect.w, region.rect.h, -1, None);
     assert!(!native.widget.contains(1., 1.));
+    assert_eq!(native.widget.overflow(), gtk4::Overflow::Visible);
     region.passive = false;
     native.apply(region, 0, &mut Default::default());
     assert!(native.widget.contains(1., 1.));
+    assert_eq!(native.widget.overflow(), gtk4::Overflow::Hidden);
     region.passive = true;
     let described = gtk4::AccessibleProperty::Description;
     assert!(gtk4::test_accessible_has_property(
@@ -144,6 +146,7 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
         described
     ));
     assert!(!native.widget.contains(1., 1.));
+    assert_eq!(native.widget.overflow(), gtk4::Overflow::Visible);
     window.destroy();
 
     let item = controls.iter_mut().find(|c| c.name == "Express").unwrap();

@@ -3614,7 +3614,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [110, "Preserve Linux accessible structure and input through GTK group updates (LLP 1231.000 D3)."],
+  [114, "Preserve Linux accessible structure and input through GTK group updates (LLP 1231.000 D3)."],
   [19, "Keep Linux editors alive through the surface unmap notification on close (LLP 1231.000 D10, D27)."],
   [117, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
   [73, "Transfer decoded pixels to one shared window surface and retain the session byte charge (LLP 1231.000 D3)."],
