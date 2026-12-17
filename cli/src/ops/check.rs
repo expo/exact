@@ -7,7 +7,7 @@ use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
 
-use super::check_admit::{self as admit, rel_display};
+use super::check_admit::{self as admit, host_finding, rel_display};
 #[path = "check_overlays.rs"]
 mod overlays;
 
@@ -373,14 +373,8 @@ pub(super) fn check_source(
                 return;
             }
             error_count += 1;
-            findings.push(admit::host_finding(
-                &ctx,
-                message,
-                key,
-                hint,
-                ranges,
-                &mut text_lines,
-            ));
+            let diagnostic = host_finding(&ctx, message, key, hint, ranges, &mut text_lines);
+            findings.push(diagnostic);
         };
         if host == "linux" {
             if !is_origin {
@@ -399,6 +393,16 @@ pub(super) fn check_source(
                     Some("command.scrollIntoView".into()),
                     None,
                     Default::default(),
+                );
+            }
+            let paths = admit::bound_path_sites(&plan);
+            if !paths.is_empty() {
+                let fix = "Use literal geometry. You can bind fill, stroke or color to state.";
+                refuse(
+                    format!("Android cannot draw an SVG path with a dynamic d attribute. {fix}"),
+                    Some("host.android.vector".into()),
+                    Some(fix.into()),
+                    paths,
                 );
             }
             let files: std::collections::BTreeSet<_> = exact_core_plan::file_inputs(&plan)
