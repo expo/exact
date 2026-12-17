@@ -91,11 +91,12 @@ where
         let Some(session) = self.session.as_mut() else {
             return;
         };
+        let apple = cfg!(any(exact_host_appkit, target_os = "ios"));
         let drained = session.drain_command_overloads(|name, n| {
             matches!(name, "setScheme" | "focus" | "blur")
-                || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "share")
-                || (cfg!(target_os = "ios") && name == "scrollBy" && n == 3)
-                || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "openURL" && n == 1)
+                || (apple && name == "share")
+                || (apple && Self::HOST_REVEALS && name == "scrollBy" && n == 3)
+                || (apple && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
                 || (cfg!(exact_host_appkit)
                     && (exact_core_plan::appkit_command(name) || name == "selectText"))
@@ -103,7 +104,7 @@ where
         let session_id = self.view.scene.session();
         for (name, args) in drained {
             let command = match (name.as_str(), args.as_slice()) {
-                ("share", args) if cfg!(any(exact_host_appkit, target_os = "ios")) => {
+                ("share", args) if apple => {
                     let node = origin.and_then(|slot| {
                         self.view
                             .numbers
