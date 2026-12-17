@@ -1987,8 +1987,11 @@ dismissal against the picker window itself.
   - The [index](../host/windows/editor/src/markdown.rs) records a restart
     after each empty line outside fenced code. Between restarts, try
     32-line groups when the block exceeds 64 lines. Split only if every
-    group rules out code, escapes, quotes and tables and the parser
-    pairs every emphasis and strikethrough marker within its group.
+    group rules out fences, escapes, quotes and tables and the parser
+    pairs every marker for emphasis, strikethrough or inline code
+    within its group. A code delimiter can include a padding space.
+    Count only the backticks in that case. Two spaces could otherwise
+    hide two unmatched markers and change the style of a later line.
     Each square bracket must belong to a complete link or image. A line
     ending stops a bare URL. Keep embeds with their surrounding text
     because a URL on its own can include different punctuation.
@@ -2006,10 +2009,11 @@ dismissal against the picker window itself.
     UI Automation at each step.
   - On the same desktop, [replace one letter](../host/windows/form/tests/desktop/device.rs)
     in the middle of 1 MiB of emphasized lines with no blank separators.
-    Repeat with a link on the first line. Check that the parse covers
-    at most 64 lines and DirectWrite rebuilds one. Compare restored
-    pixels with a fresh layout. Time 200 edits through the GDI flush
-    after 20 warmups. This excludes display latency.
+    Repeat with a link on the first line, then with inline code there.
+    Check that the parse covers at most 64 lines and DirectWrite
+    rebuilds one. Compare restored pixels with a fresh layout. Time
+    200 edits through the GDI flush after 20 warmups. This excludes
+    display latency.
 - **Word and grapheme segmentation.** [Word movement](../host/windows/editor/src/tsf/word.rs)
   uses the [Windows ICU library](https://learn.microsoft.com/en-us/windows/win32/intl/international-components-for-unicode--icu-)
   on the current hard line. Intersect word boundaries with grapheme starts.
