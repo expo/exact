@@ -37,29 +37,37 @@ pub struct Target {
     /// False for `harness = false`: its own `main` decides what runs.
     pub harness: bool,
     pub by_default: bool,
+    pub required: Vec<String>,
     pub tests: Vec<Test>,
 }
 
-fn manifest(dir: &Path) -> Result<toml::Table, String> {
+pub struct Package {
+    pub targets: Vec<Target>,
+    pub features: BTreeMap<String, Vec<String>>,
+}
+
+pub(super) fn manifest(dir: &Path) -> Result<toml::Table, String> {
     let path = dir.join("Cargo.toml");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("`{}`: {e}", path.display()))?;
     toml::from_str(&text).map_err(|e| format!("`{}`: {}", path.display(), e.message()))
 }
 
 fn flag(table: Option<&toml::Value>, key: &str, default: bool) -> bool {
-    table
-        .and_then(|t| t.get(key))
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(default)
+    table.and_then(|t| t.get(key)?.as_bool()).unwrap_or(default)
 }
 
 /// The package's testable targets, from its manifest and Cargo's layout.
-pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
-    let m = manifest(dir)?;
+pub fn package(dir: &Path) -> Result<Package, String> {
+    let mut m = manifest(dir)?;
+    let features = match m.remove("features") {
+        Some(value) => value
+            .try_into()
+            .map_err(|err| format!("invalid features: {err}"))?,
+        None => BTreeMap::new(),
+    };
     let package = m.get("package");
     let package_name = package
-        .and_then(|p| p.get("name"))
-        .and_then(toml::Value::as_str)
+        .and_then(|p| p.get("name")?.as_str())
         .ok_or("the manifest names no package")?;
     let mut roots = Vec::new();
     let mut targets = Vec::new();
@@ -75,14 +83,20 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
             name,
             harness: flag(table, "harness", true),
             by_default: flag(table, "test", kind != Kind::Example),
+            required: table
+                .and_then(|t| t.get("required-features")?.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(toml::Value::as_str)
+                .map(String::from)
+                .collect(),
             tests,
         });
     };
 
     let lib = m.get("lib");
     let lib_root = lib
-        .and_then(|l| l.get("path"))
-        .and_then(toml::Value::as_str)
+        .and_then(|l| l.get("path")?.as_str())
         .map(|p| dir.join(p))
         .or_else(|| Some(dir.join("src/lib.rs")).filter(|p| p.is_file()));
     if let Some(root) = lib_root {
@@ -103,12 +117,12 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
             let Some(name) = t.get("name").and_then(toml::Value::as_str) else {
                 continue;
             };
-            let root = match t.get("path").and_then(toml::Value::as_str) {
-                Some(p) => dir.join(p),
-                None => inferred
-                    .remove(name)
-                    .ok_or_else(|| format!("no source for {key} target `{name}`"))?,
-            };
+            let root = t
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .map(|p| dir.join(p))
+                .or_else(|| inferred.remove(name))
+                .ok_or_else(|| format!("no source for {key} target `{name}`"))?;
             if kind == Kind::Example {
                 inferred.remove(name);
             }
@@ -120,7 +134,7 @@ pub fn targets(dir: &Path) -> Result<Vec<Target>, String> {
             }
         }
     }
-    Ok(targets)
+    Ok(Package { targets, features })
 }
 
 /// Cargo's automatic targets in `dir`: each `<name>.rs`, and each
@@ -487,7 +501,15 @@ mod tests {
         let dir = scratch(&[
             (
                 "Cargo.toml",
-                r#"example = [{ name = "demo", test = true }, { name = "alt", path = "actual.rs" }]
+                r#"example = [
+  { name = "demo", test = true, required-features = ["base"] },
+  { name = "alt", path = "actual.rs", required-features = ["base", "trial"] },
+]
+[features]
+default = ["entry"]
+entry = ["base"]
+base = []
+trial = []
 [workspace]
 members = ["."]
 [package]
@@ -517,7 +539,7 @@ name = "p"
             ("nested/Cargo.toml", "[package]\nname = \"q\"\n"),
             ("nested/src/lib.rs", "#[test]\nfn belongs_to_q() {}\n"),
         ]);
-        let targets = targets(&dir).unwrap();
+        let targets = package(&dir).unwrap().targets;
         let mut lib = names(&targets, Kind::Lib);
         lib.sort();
         assert_eq!(lib, ["a::b::waits", "a::inline::deep", "tests::root_case"]);
@@ -526,9 +548,16 @@ name = "p"
         assert_eq!(examples, ["scheduled", "actual", "optional"]);
         let workspace = crate::checks::Workspace::read(&dir).unwrap();
         let check = |args: &str| workspace.resolve(&format!("cargo test -p p {args}"));
-        assert!(check("--example alt shadowed").is_err());
-        assert!(check("actual").is_err());
-        check("--example alt actual").unwrap();
+        assert!(check("--all-features --example alt shadowed").is_err());
+        assert!(check("--all-features actual").is_err());
+        assert!(check("--no-default-features scheduled").is_err());
+        assert!(check("--examples actual").is_err());
+        assert!(check("--example alt actual").is_err());
+        assert!(check("--example alt --lib root_case").is_err());
+        assert!(check("--no-default-features -F trial --examples actual").is_err());
+        check("--features trial --example alt actual").unwrap();
+        check("--no-default-features -Fp/entry,trial --examples actual").unwrap();
+        check("--all-features --examples actual").unwrap();
         check("scheduled").unwrap();
         check("--examples optional").unwrap();
         check("--example extra optional").unwrap();

@@ -6,7 +6,57 @@ app host have separate release criteria.
 
 For remote checks, [reuse one SSH connection](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
 for the build, tests and file transfers. Wait on Windows. Interactive
-tests need the signed-in desktop and run one at a time.
+tests need the signed-in desktop and run one at a time. Record
+[private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
+
+## Open a form and a routed app with one executable
+
+Build the private preview with `apps` to open both kinds of plan.
+Use a fresh build of each plan from this checkout.
+
+```powershell
+cargo run -p contract --bin contract -- build host/windows/form/letter.contract --target windows -o target/Letter.plan
+cargo run -p contract --bin contract -- build host/windows/tests/reading-list.contract --target windows -o target/Reading.plan
+cargo run -p contract --bin contract -- build host/windows/form/journal.contract --target windows -o target/Journal.plan
+cargo run -p contract --bin contract -- build host/windows/form/packing.contract --target windows -o target/Packing.plan
+cargo build --release -p exact-windows-form --features apps,exact-windows/directwrite
+.\target\release\exact-windows-form.exe .\target\Letter.plan
+.\target\release\exact-windows-form.exe .\target\Reading.plan /read/navigation
+.\target\release\exact-windows-form.exe .\target\Journal.plan /stop/Bay
+.\target\release\exact-windows-form.exe .\target\Packing.plan
+```
+
+Edit Subject and check the draft heading. Close that window and open
+the reading list at **Navigate by keyboard**. Choose **Bookmark** and
+return to the list. The app keeps each session in memory. With no
+arguments the same executable opens Profile.
+
+[Trip Journal](form/journal.contract) opens at **Bay**. Type a few words
+in **Notes for the whole trip**. In **Next stop**, enter **Lake** and
+press Enter. Try another stop with **Visit**. Press Alt+Left or Browser
+Back to retrace the trip. Only the heading changes. The two fields keep
+their text, selection and undo history.
+
+In [Packing List](form/packing.contract), type a destination and press
+Enter. Tab to **Reminder**, replace **Bring water** with **Bring tea**
+and press Enter again. Focus moves to **Show reminder**. Press Enter to
+reopen it. The reminder keeps your text and starts a new undo history.
+The destination and packing list keep their existing undo histories.
+
+Add `exact-windows/quads` to the feature list to try hardware D3D11
+for the reading list. Forms keep their native fields and DirectWrite
+layouts. A form without routes accepts only the root URL. A plan with any
+field, including an inactive one, must meet the [form requirements](#open-a-compiled-form).
+The preview shows an error if it cannot open a plan.
+
+In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.rs)
+alone on a private desktop. The test edits fields through UI Automation
+from another process and checks the heading after Back. It sends no
+system input.
+
+```powershell
+cargo test -p exact-windows-form --features apps,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
+```
 
 ## Run the tally
 
@@ -23,6 +73,39 @@ to reset it. Resize the window or move it between displays. The controls should
 still respond where they appear. To run Hello, replace the source path with
 `apps/hello/app.contract` and use `target/hello.plan` in both commands.
 
+## Try native labels and button titles
+
+Build the multilingual sample on Windows. The `directwrite` feature selects
+the reference renderer for the command-line runner.
+
+```powershell
+cargo run -p contract --bin contract -- build host/windows/tests/labels.contract --target windows -o target/labels.plan
+cargo run -p exact-windows --features directwrite -- target/labels.plan
+cargo test -p exact-windows --features directwrite --test labels
+```
+
+Look for a color globe and a heading in French, Greek and Hebrew. Narrow the
+window until the heading wraps. Click the Arabic button below the paragraph.
+Its title should change to **Bonjour** and the greeting below it to Arabic.
+
+This preview uses Segoe UI and Windows font fallback for plain paragraphs
+and single-line button titles. To draw them on a D3D11 adapter, run
+
+```powershell
+cargo run -p exact-windows --features directwrite,quads -- target/labels.plan
+cargo test -p exact-windows --features directwrite,quads --test shaders -- --include-ignored
+```
+
+The second command needs a signed-in desktop. It reads the result on both
+hardware and WARP and resizes an offscreen composition buffer. The app
+uses the same layout in both paths. Press Tab to move focus to the button.
+The focus outline switches the frame to the software painter.
+
+Move the window to a display with a different scale.
+Text and buttons should redraw at the new resolution. A change of scale
+alone should preserve the line breaks at the same logical window size.
+The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+
 ## Compare Windows presentation on the tally
 
 Build `target/tally.plan` as above. Run each command on the same Windows
@@ -35,10 +118,21 @@ cargo run --release -p exact-windows --features quads -- target/tally.plan
 ```
 
 The first run uses GDI. The second sends the same pixels to DirectComposition
-on the WARP software adapter. The third requests hardware D3D11. It draws
-eligible opaque fills directly and uploads a CPU frame when a page includes
-bitmap text, as the tally does. Run `cargo test -p exact-windows --test quads`
-to check fill order and transitions between the two paths.
+on the WARP software adapter. The third requests hardware D3D11. It draws the
+tally’s opaque backgrounds, button faces and bitmap labels in one draw.
+Press **Tab** to show keyboard focus. The inverted control needs a CPU
+frame. Click **Admit** to return to hardware drawing. Translucent text
+and text under a rounded clip also use a CPU frame.
+
+Check the commands and compare the shader output with the CPU image.
+The last command needs a hardware D3D11 adapter. The readback checks
+use offscreen textures and leave the desktop alone.
+
+```powershell
+cargo test -p exact-windows --test quads
+cargo test -p exact-windows --features quads --test shaders
+cargo test -p exact-windows --features quads --test shaders seeded_bitmap_labels_match_hardware_readback -- --ignored --nocapture
+```
 
 Repeat the pointer and keyboard steps at each scale. Resize, minimize
 and restore the window. Watch for uncovered edges, stale frames or shifted
@@ -136,12 +230,17 @@ and caret return. While measuring a paragraph, the editor can
 [reuse a font choice](editor/src/tsf/fallback.rs) when Windows asks
 the same question again. It drops the answers after measurement.
 
-Ordinary fields lay out a paragraph in the background from 8,192
+Ordinary fields lay out a paragraph in the background from 4,096
 UTF-16 units. This can start at 1,024 units when Han characters
-or emoji fill most of the paragraph or Latin letters often alternate
-with Han or Hangul. Try a few hundred copies of `A 東京駅 B 新宿駅 C 品川駅 `
-or `GPU 렌더링 CPU 테스트 16 ms `. Type at the end, select across
-languages and check the selection after delete and undo.
+or emoji fill most of the paragraph or ASCII letters or digits often
+alternate with Han or Hangul. Try a few hundred copies of
+`A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
+`1호선 2호선 3호선 4호선 `. Type two letters at the end, select
+across languages and check the selection after delete and undo.
+When you type again, the editor can drop the earlier draft as it
+prepares the text for Windows. For paragraphs that reuse font choices
+or shorten searches, it can also stop at the next font lookup.
+It measures the entire updated paragraph before showing it.
 
 Paste a few hundred copies of
 👍👍🏾👍🏻❤️🎶🤝 into Notes and immediately type two letters.
@@ -175,14 +274,26 @@ immediately type X. The note should end in `DoneX.`. Press Ctrl+Z to
 restore the sentence. Repeat with `v2.0`, `(end)` and `東京。`. Look for
 `v2.X0`, `(endX)` and `東京X。`.
 
+Try the same edit after a long paste ending in `Hello 🦊`, `Call 👩‍🚒`
+or `Flag 🇬🇧`. Left steps over the whole emoji. Typing X should give
+`Hello X🦊`, `Call X👩‍🚒` or `Flag X🇬🇧`. Shift+Left selects the whole
+emoji for replacement, even if it spans two visual rows.
+
 At a paragraph boundary, Left from the end or Right from the start
 can move one character into left-to-right text while the lines wrap.
-This works for simple Latin, Greek, Cyrillic, Han and kana letters,
-digits and common punctuation. A bracket next to right-to-left text,
-a trailing space, a combining sequence or a possible soft wrap can
-make the next character wait for the new position. A click, shortcut
-or focus change can pause briefly to finish that input. If a text service
-moves the selection first, the field beeps and cancels the waiting keys.
+This includes simple Latin, Greek, Cyrillic, Han and kana letters,
+nonspacing accents on those letters, spaces, common emoji, digits
+and punctuation. A bracket beside right-to-left text or a possible
+soft wrap can make the next character wait for the new position.
+A click, shortcut or focus change can pause briefly to finish that
+input. If a text service moves the selection first, the field beeps
+and cancels the waiting keys.
+
+In Notes, paste a long English paragraph. Immediately press Up, Home
+and Delete. The first character on the previous visual line disappears.
+Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
+These keys keep their order while Windows wraps the paragraph. Tab
+finishes the edits before moving focus.
 
 Moving the window keeps a scrolled note in place. In Notes, separate
 two long paragraphs by several screens of short lines. Jump between
@@ -276,6 +387,12 @@ Give an input or textarea a constant `placeholder` and a separate
 to set the color of the subject hint. UI Automation exposes the hint
 as `HelpText`. A cleared field still has an empty document.
 
+Build [Pickup](form/pickup.contract) the same way. Tab to **Pickup code**,
+press **Ctrl+A** and **Ctrl+C**, then tab through **Directions** to
+**Your note** and press **Ctrl+V**. The note should read `FERN-204`.
+You can select and copy the code and directions. Typing, cutting
+and pasting leave both fields unchanged.
+
 To try the [reservation](form/contact.contract), build it with the
 same command using `host/windows/form/contact.contract` as the source
 and `target/Contact.plan` as the output. Open the plan and tab through
@@ -307,14 +424,47 @@ keyboard. Use `text`, `numeric`, `decimal`, `email`, `tel`, `url` or `search`.
 The hint leaves typing and paste unrestricted. The preview rejects
 `none` because it cannot suppress the touch keyboard.
 
-For your own form, use a fixed layout of views, text labels, plain
-text fields and buttons. Give each input or textarea its own string state and
-one input action that assigns the incoming value to that state. Labels
-can show expressions. Keep styles and field settings constant. Leave
+For your own form, use views, text labels, plain
+text fields and buttons. Give each editable input or textarea its own
+string state and one input action that assigns the incoming value to
+that state. For a read-only field, give `value` a string literal or its
+own string state, set `readonly=true` and omit the input and submit
+actions. Use a textarea for a value with line breaks. The host checks
+initial values even in hidden branches. Labels can show expressions.
+Keep styles and field settings constant. Leave
 room for every control at the smallest window size, 420 × 446 logical
 pixels. A layout that clips or overlaps controls will close with an error.
-The preview rejects conditional fields, styled or disabled buttons,
+With `apps`, a submit or press action can navigate. Use `if` and `else`
+to show fields and buttons as the route or a draft changes. Use a
+distinct string state for each field, even in mutually exclusive branches.
+The form preview rejects repeated rows, styled or disabled buttons,
 other controls, services and password fields in supplied plans.
+
+## Compare hardware and software field painting
+
+To try hardware Direct2D for ordinary editable fields, run
+`cargo run -p exact-windows-form --features gpu-fields` on Windows.
+The form still copies the pixels to each child window through GDI.
+Password fields use the software painter. Omit the feature for the
+default software build.
+
+Run each comparison alone in a signed-in session. Each uses a separate
+desktop. The first two compare each edit with a fresh paint on the
+same renderer. They cover the last line and a middle line above text
+that crosses the edited columns. They also check each new row of the
+highlight as the selection grows over color emoji and right-to-left
+text, shrinks, crosses the anchor and switches ends of the paragraph.
+The third compares software and hardware pixels, selection and
+accessibility geometry. The fourth times local editing through the
+window copy in a single line and a five-line note. All except the first
+require hardware rendering.
+
+```powershell
+cargo test --profile host-dev -p exact-windows-form --test mixed device::seeded_tail_repaint_matches_a_fresh_field -- --ignored --nocapture
+cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::seeded_hardware_repaint_matches_a_fresh_field -- --ignored --nocapture
+cargo test -p exact-windows-form --features gpu-fields --test mixed device::seeded_device_field -- --ignored --nocapture
+cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::paired_field_copy_cost -- --ignored --nocapture
+```
 
 ## Check the editor
 
@@ -329,11 +479,27 @@ launch the test in the interactive session.
 cargo test -p exact-windows-form --bin exact-windows-form seeded_hidden_submit -- --ignored
 ```
 
+Run the [editing key test](form/tests/desktop/reflow.rs) alone in the
+same signed-in session. It creates its own desktop, sets modifiers on
+the [test thread](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setkeyboardstate)
+and sends messages to the draft. It compares edits during wrapping with
+the same edits on painted lines, then checks Undo, Tab and a length limit.
+
+```powershell
+cargo test -p exact-windows-form --bin exact-windows-form seeded_edit_keys_wait -- --ignored --nocapture
+```
+
 On a dedicated, unlocked Windows desktop, leave the keyboard and mouse idle
-and run the following test by itself. A separate process opens the draft
-from a Unicode path, edits both fields and checks undo. It tracks text
-and selection events, compares the visible lines with the field bounds
-and checks a held text range after the window closes. In a second draft,
+and run the following test by itself. It sends system input. If it stops
+at `waiting for Subject focus`, check that the draft can reach the
+foreground before investigating UI Automation. The first focus check
+uses Win32 alone. A hosted runner can pass the editing key test above
+and still lack foreground access.
+
+A separate process opens the draft from a Unicode path, edits both
+fields and checks undo. It tracks text and selection events, compares
+the visible lines with the field bounds and checks a held text range
+after the window closes. In a second draft,
 it jumps to the end of a long paragraph, types a letter and undoes the
 edit. At each selection event it checks the system caret before reading
 the visible text. It also verifies the error for a truncated plan.
@@ -439,6 +605,14 @@ cargo test -p exact-windows-editor
 
 On Windows, compare word movement with a native Rich Edit control. The
 test and the apps use the same Windows compatibility and DPI manifest.
+Run with and without Chinese and Japanese language support. With both
+dictionaries present, expect 270 matching movements. When Windows
+reports language-neutral rules for either language, Rich Edit can move
+by character. The test checks those steps and the editor's ICU word
+boundaries independently and reports how many moves differ. It also
+checks Japanese movement after an editor closes and a new thread opens
+another editor.
+
 The second command measures the first Ctrl+Left on a long line and 100
 repeats. A field remembers word positions for one unchanged line, up
 to 65,536 positions. These measurements exclude keyboard delivery,
@@ -560,7 +734,19 @@ It excludes key delivery and desktop composition.
 cargo test --release -p exact-windows --test line -- --ignored --nocapture
 ```
 
-On the same desktop, check wrapped lines, CRLF, range geometry after
+To check [typing during layout](tests/multiline/reflow/dense.rs)
+alone, run this command in a signed-in Windows session. The test
+uses a separate desktop for its own window. It sends a second
+letter both before and after the first goes to the layout worker.
+It compares pixels, caret position, selection and text service hits
+with fresh layout at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+when running over SSH.
+
+```powershell
+cargo test --release -p exact-windows --test multiline seeded_dense_paragraph -- --ignored --nocapture
+```
+
+On an idle desktop, check wrapped lines, CRLF, range geometry after
 scrolling, changes of scale and selection across short lines. Compare
 arrow movement during layout against the painted DirectWrite field.
 Check the caret across Hebrew and Arabic runs. The long paragraph test measures
@@ -638,12 +824,14 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 ## Preview limits
 
-The runner accepts trusted local plans. It checks the plan before creating
-a window, including controls behind conditions and unopened routes. Fields,
-images, application functions, HTTP, host commands, native modules and
-explicit link targets are outside this preview. Compilation alone does not
-check that a plan will run on Windows.
+Use trusted local plans. The preview checks the plan before creating a
+window, including controls behind conditions and unopened routes.
+`exact-windows` omits the editor. The default `exact-windows-form` build
+opens fixed forms. Enable `apps` for routes, conditional fields and
+the general display.
+Images, application functions, HTTP, host commands, native modules and
+explicit link targets remain outside the preview.
 
-The general plan runner uses bitmap text. DirectWrite, text services, UI Automation,
-GPU composition and signed app delivery still need qualification under
+DirectWrite, text services, UI Automation, GPU composition and signed
+app delivery still need qualification under
 [LLP 1197](../../llp/1197-the-windows-host-in-exact3.rfc.md).
