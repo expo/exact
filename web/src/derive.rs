@@ -283,6 +283,15 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         return Ok(format!("{}.value", field_view(flat)));
     }
     let owner = scope.owner(plan, d.owner)?;
+    let functions = &plan.facts.derive_functions;
+    if d.owner.is_none() {
+        if let Some(lit) = plan.facts.tx_constant_derives.get(&id) {
+            functions.borrow_mut().entry(id).or_insert_with(|| {
+                format!("const d{id}_v={lit};function d{id}(){{return d{id}_v;}}")
+            });
+            return Ok(format!("d{id}()"));
+        }
+    }
     let joined = d.owner.is_some() && crate::routes::joined(plan);
     let args = if joined {
         let offset = owner.shift();
@@ -299,17 +308,7 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
     } else {
         owner.values(plan).join(",")
     };
-    if !plan.facts.derive_functions.borrow().contains_key(&id) {
-        if d.owner.is_none() {
-            if let Some(lit) = plan.facts.tx_constant_derives.get(&id) {
-                let definition = format!("const d{id}_v={lit};function d{id}(){{return d{id}_v;}}");
-                plan.facts
-                    .derive_functions
-                    .borrow_mut()
-                    .insert(id, definition);
-                return Ok(format!("d{id}()"));
-            }
-        }
+    if !functions.borrow().contains_key(&id) {
         let mut declared = d.owner.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
         declared.turns = true;
         declared.derive_body = true;
@@ -400,13 +399,7 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
             ));
         }
         definition.push('}');
-        plan.facts
-            .derive_functions
-            .borrow_mut()
-            .insert(id, definition);
-    }
-    if d.owner.is_none() && plan.facts.tx_constant_derives.contains_key(&id) {
-        return Ok(format!("d{id}()"));
+        functions.borrow_mut().insert(id, definition);
     }
     Ok(format!(
         "d{id}({}{}{args})",
