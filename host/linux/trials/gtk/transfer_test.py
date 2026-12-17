@@ -47,7 +47,7 @@ def drive(app):
         while context.pending():
             context.iteration(False)
 
-    def drag(start, end, trail=None, preview=None, cancel=False, revoke=False):
+    def drag(start, end, trail=None, preview=None, cancel=False, revoke=False, escape=False):
         x, y = start
         u, v = end
         send("mousemove", x, y, "mousedown", 1)
@@ -74,6 +74,9 @@ def drive(app):
             elif preview is not None:
                 get("Trace " + preview + "PC")
                 get("Items 0")
+            if escape:
+                send("key", "Escape")
+                get("Events " + trail + "SE")
             if cancel:
                 send("mousemove", u, v + 160)
                 get("Trace " + preview + "PCcp")
@@ -116,6 +119,7 @@ def drive(app):
     lift.set_actions(Gdk.DragAction.COPY)
     lift.set_content(Gdk.ContentProvider.new_for_value("item-41"))
     lift.connect("drag-end", lambda *args: completed.append(True))
+    lift.connect("drag-cancel", lambda *_: True)
     peer.add_controller(lift)
     peer.present()
     try:
@@ -128,16 +132,21 @@ def drive(app):
         get("Events SDESESDESESE")
         drag(outside, target)
         until(app, "foreign drag completion", lambda: pump() or completed)
-        get("Empty")
-        drag(origin, target, "SDESESDESESE", "PCDpPCDpPCcp")
-        get("Events SDESESDESESESDE")
-        get("item-41")
     finally:
         peer.destroy()
+    send("windowfocus", main)
+    get("Empty")
+    drag(origin, target, "SDESESDESESE", "PCDpPCDpPCcp")
+    get("Events SDESESDESESESDE")
+    get("item-41")
     click(get("Clear"))
     get("Empty")
+    trail = "SDESESDESESESDE"
+    trace = "PCDpPCDpPCcpPCDp"
+    drag(origin, target, trail, trace, escape=True)
+    get("Empty")
     click(get("Revoke on entry"))
-    drag(origin, target, "SDESESDESESESDE", "PCDpPCDpPCcpPCDp", revoke=True)
-    get("Events SDESESDESESESDESE")
+    drag(origin, target, trail + "SE", trace + "PCcp", revoke=True)
+    get("Events " + trail + "SESE")
     get("Empty")
     close(app, display.Display(), main)
