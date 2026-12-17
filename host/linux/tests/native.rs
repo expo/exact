@@ -196,16 +196,17 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
 
     let source = r##"component App:
   view:
-    column width=120 height=96:
+    column width=120 height=128:
       textarea testId="title" appearance="none" placeholder="Title" aria-label="Title" width=120 height=32 background-color="transparent" border-width=0:
         ::placeholder:
           color="light-dark(#345678,#abcdef)"
       input testId="code" type="password" aria-label="Code" width=120 height=32 color="CanvasText" background-color="light-dark(#fedcba,#112233)" border-width=1 border-style="solid" border-color="#334455"
       input testId="plain" aria-label="Plain" width=120 height=32
+      input testId="local" aria-label="Local" width=120 height=32 color-scheme="dark"
 "##;
-    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 96)).unwrap();
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (120, 128)).unwrap();
     let values = std::collections::HashMap::from(
-        ["code", "plain"].map(|id| (host.find(id).unwrap(), "abc".to_string())),
+        ["code", "plain", "local"].map(|id| (host.find(id).unwrap(), "abc".to_string())),
     );
     let view = View {
         typed: &values,
@@ -240,12 +241,15 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
         assert_eq!(painted.frame.pixel(8, 40), Some(fill));
         assert_eq!(painted.frame.pixel(0, 72), Some(ink.rotate_right(8)));
         assert_eq!(painted.frame.pixel(8, 72), Some(canvas));
+        assert_eq!(painted.frame.pixel(0, 104), Some(0xffff_ffff));
+        assert_eq!(painted.frame.pixel(8, 104), Some(0xff12_1212));
         assert_eq!(
             labels.0,
             [
                 ("Title".into(), hint),
                 ("***".into(), ink),
-                ("abc".into(), ink)
+                ("abc".into(), ink),
+                ("abc".into(), 0xffff_ffff)
             ]
         );
     }

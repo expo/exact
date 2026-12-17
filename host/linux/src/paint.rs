@@ -212,12 +212,12 @@ struct Inherited {
     moving: bool,
     origin: (f32, f32),
     clip: Clip,
-    ink: u32,
+    ink: Option<u32>,
     alpha: u32,
 }
 
 pub fn paint(view: &View<'_>) -> Painted {
-    paint_native(view, Surface::default(), &mut |_, _, _| false)
+    paint_surface(view, None, &mut |_, _, _| false)
 }
 
 /// Presentation choices for one applied revision.
@@ -232,11 +232,15 @@ pub struct Surface {
 
 /// Paint the current view into a CPU frame with the platform's label painter.
 pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native) -> Painted {
+    paint_surface(view, Some(surface), native)
+}
+
+fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
     paint_with::<false>(
         view,
         &Navigation::read(view.snapshot, view.companion, None),
         Palette {
-            dark: surface.dark,
+            dark: surface.is_some_and(|s| s.dark),
             ..Palette::default()
         },
         None,
@@ -245,7 +249,7 @@ pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native)
         None,
         &|_| Effect::default(),
         None,
-        Some(surface),
+        surface,
     )
 }
 
@@ -449,7 +453,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         moving: false,
         origin: (0.0, 0.0),
         clip: Clip::to(bounds),
-        ink: palette.canvas_text(),
+        ink: None,
         alpha: 255,
     };
     for &root in view.snapshot.roots() {
@@ -566,7 +570,7 @@ fn node<const HARDWARE: bool>(
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let palette = from.palette.enter(view.companion, id);
-    let ink = palette.text_ink(snapshot, id).unwrap_or(from.ink);
+    let ink = palette.text_ink(snapshot, id).or(from.ink);
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
     // GTK composes the controls over a canvas and moves a gesture subtree.
@@ -620,7 +624,7 @@ fn node<const HARDWARE: bool>(
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
         let field = (from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id))
-            .then_some((palette, ink));
+            .then(|| (palette, ink.unwrap_or_else(|| palette.canvas_text())));
         radii = face::<HARDWARE>(
             view, out, id, kind, rect, from.clip, alpha, disabled, field, batch, native,
         );
@@ -631,7 +635,7 @@ fn node<const HARDWARE: bool>(
                 text,
                 rect,
                 clip: from.clip,
-                ink: faded(ink, alpha),
+                ink: faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha),
                 button: false,
                 white_space: white_space(view.companion.nodes.get(&id)),
             };
