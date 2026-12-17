@@ -779,13 +779,8 @@ pub(crate) fn runtime(
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
     let counter = |body| if development { body } else { "" };
-    let pins = |body| {
-        if selection.pins || selection.edge_margin {
-            body
-        } else {
-            ""
-        }
-    };
+    let optional = |enabled, body| if enabled { body } else { "" };
+    let pins = |body| optional(selection.pins || selection.edge_margin, body);
     let focus = |body| if selection.pins { body } else { "" };
     let margin = |body| if selection.edge_margin { body } else { "" };
     let measured = |body| if selection.estimated { body } else { "" };
@@ -797,11 +792,10 @@ pub(crate) fn runtime(
     let cold = |body| if baked { body } else { "" };
     let save_height = selection.reach || selection.measured_element;
     let fragments = |body| if selection.fragments { body } else { "" };
-    let fragment_count = if selection.fragment_children {
-        "node.windowRowWork.fragmentNodes=0;"
-    } else {
-        ""
-    };
+    let fragment_count = optional(
+        selection.fragment_children,
+        "node.windowRowWork.fragmentNodes=0;",
+    );
     let either_port = selection.document && selection.element;
     let mixed_extent = selection.proven && selection.estimated;
     let mixed_pins = selection.pins && selection.unpinned;
@@ -832,14 +826,10 @@ pub(crate) fn runtime(
     } else {
         remove_items.to_owned()
     };
-    let port_part = |element, document, both| {
-        if either_port {
-            both
-        } else if selection.document {
-            document
-        } else {
-            element
-        }
+    let port_part = |element, document, both| match (selection.element, selection.document) {
+        (true, true) => both,
+        (false, true) => document,
+        _ => element,
     };
     let kept_port =
         |element, document, both| match (selection.measured_element, selection.measured_document) {
@@ -873,17 +863,10 @@ pub(crate) fn runtime(
     );
     // Window offsets are relative to the first row. Only DOM reads and writes
     // include the gap between the top of the scrollport and the rail.
-    let inset = if selection.padded {
-        "-(state.inset??0)"
-    } else {
-        ""
-    };
+    let inset = optional(selection.padded, "-(state.inset??0)");
+    let padding = optional(selection.padded, "+(state.inset??0)");
     let samples = counter("node.windowRowWork.endMoves++;");
-    let end_work = if selection.measured_end {
-        "endMoves:0,"
-    } else {
-        ""
-    };
+    let end_work = approach("endMoves:0,");
     let snapshot = if selection.measured_end {
         format!(
             concat!(
@@ -910,26 +893,20 @@ pub(crate) fn runtime(
     } else {
         measured("state.scrolling=true;").to_owned()
     };
-    let scroll_report = if selection.scroll {
-        "if(row.windowScroll)state.scrollPending=true;"
-    } else {
-        ""
+    let scroll_report = optional(
+        selection.scroll,
+        "if(row.windowScroll)state.scrollPending=true;",
+    );
+    let relative = |expr: &str| match selection.padded {
+        true => format!("({expr}){inset}"),
+        false => expr.to_owned(),
     };
-    let read_offset = port_part(
+    let read_offset = relative(port_part(
         "port.scrollTop",
         "-rail.getBoundingClientRect().top",
         "port===node?port.scrollTop:-rail.getBoundingClientRect().top",
-    );
-    let read_offset = if selection.padded {
-        format!("({read_offset}){inset}")
-    } else {
-        read_offset.into()
-    };
-    let raw = if selection.padded {
-        "offset+(state.inset??0)"
-    } else {
-        "offset"
-    };
+    ));
+    let raw = format!("offset{padding}");
     let element = format!("node.scrollTo({{top:{raw},behavior:'instant'}});");
     let document = "window.scrollTo({top:scrollY+rail.getBoundingClientRect().top+offset,behavior:'instant'});";
     let both = format!("{{if(port===node){element}else {document}}}");
@@ -996,10 +973,8 @@ pub(crate) fn runtime(
                 "offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),"
             } else { "" }),
             ("item-selection", if mixed_items { "patchItems:row.windowPatch," } else { "" }),
-            ("padding-selection", if selection.padded { "padded:row.windowPadded," } else { "" }),
-            ("read-padding", if selection.padded {
-                "state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;"
-            } else { "" }),
+            ("padding-selection", optional(selection.padded, "padded:row.windowPadded,")),
+            ("read-padding", optional(selection.padded, "state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;")),
             ("recycle-selection", lazy_parts.recycle_selection),
             ("close-scopes", &lazy_parts.close_scopes),
             ("discover-open", lazy_parts.discover_open),
@@ -1098,11 +1073,7 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
-            ("read-offset", &if selection.padded {
-                format!("({}){inset}", port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))
-            } else {
-                port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop").into()
-            }),
+            ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
             // https://drafts.csswg.org/css-scroll-anchoring/#suppression-triggers
@@ -1242,25 +1213,12 @@ pub(crate) fn runtime(
             "window-kept",
             kept,
         );
+        let next = format!("next{padding}");
+        let mixed = format!("y+({next}-a[3])");
         let parts: &[(&str, &str)] = if kept {
             &[
                 ("recorded-offset", kept_port("a[3]", "a[4]", "(a[4]??a[3])")),
-                (
-                    "restored-offset",
-                    kept_port(
-                        if selection.padded {
-                            "next+(state.inset??0)"
-                        } else {
-                            "next"
-                        },
-                        "y+(next-a[3])",
-                        if selection.padded {
-                            "y+(next+(state.inset??0)-a[3])"
-                        } else {
-                            "y+(next-a[3])"
-                        },
-                    ),
-                ),
+                ("restored-offset", kept_port(&next, "y+(next-a[3])", &mixed)),
             ]
         } else {
             &[("offset-read", &read_offset)]
