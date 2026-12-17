@@ -1081,15 +1081,20 @@ fn seeded_local_scheme_invalidates_the_descendant_drawing_without_moving_it() {
 fn seeded_local_accent_selects_the_drawing_ink_in_its_nearest_scheme() {
     let mut engine = drawing(
         r##"component App:
+  state scheme = "dark"
+  action brighten:
+    scheme = "light"
   view:
     column accent-color="light-dark(#a92d21, #ff9b90)":
-      view color-scheme="dark":
+      button "Day" id="day" press=brighten
+      view color-scheme=scheme:
         canvas surface=chart(1) color="AccentColor" width=160 height=90
 "##,
     );
+    let mut display = TerminalCompanion::default();
     publish(
         &mut engine,
-        &mut TerminalCompanion::default(),
+        &mut display,
         &mut exact_scene::Snapshot::default(),
     );
     engine.draw_queue_room(1);
@@ -1098,4 +1103,10 @@ fn seeded_local_accent_selects_the_drawing_ink_in_its_nearest_scheme() {
         request.environment.current_color,
         Some([255, 155, 144, 255])
     );
+    let node = named(&display, "day");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    run_turns(&mut engine).unwrap();
+    engine.draw_queue_room(1);
+    let request = engine.take_draws().unwrap().pop().unwrap();
+    assert_eq!(request.environment.current_color, Some([169, 45, 33, 255]));
 }

@@ -160,7 +160,13 @@ fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
         (0., 0., 0xaa3366ff, false),
         (0., 0., 0, false),
     ] {
-        c.palette = appearance::resolve(0, rgba == 0xaa3366ff);
+        c.palette = appearance::resolve(
+            0,
+            appearance::System {
+                dark: rgba == 0xaa3366ff,
+                ..Default::default()
+            },
+        );
         c.background = (rgba != 0).then_some(exact_scene::Paint {
             background_light: rgba,
             top_left_x: radius,
@@ -1066,4 +1072,73 @@ fn seeded_local_scheme_and_accent_survive_desktop_packaging() {
     let app = api::describe(root.path(), &plan, false).unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
     api::decode(&bytes).unwrap();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+#[allow(deprecated)]
+fn seeded_local_caret_repaints_the_retained_editor_and_resets() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    c.kind = Kind::Field;
+    for multiline in [false, true] {
+        c.multiline = multiline;
+        let (tx, _rx) = mpsc::channel();
+        let mut field = Native::create(
+            c,
+            tx,
+            Rc::new(Cell::new(0)),
+            &Default::default(),
+            #[cfg(feature = "providers")]
+            &views::Registry::default(),
+        )
+        .unwrap();
+        let window = Window::builder().child(&field.widget).build();
+        window.present();
+        let editor = if multiline {
+            native::editor(&field.widget).unwrap().upcast::<Widget>()
+        } else {
+            field.widget.first_child().unwrap()
+        };
+        let layout = editor.create_pango_layout(Some("a"));
+        let pixels = || {
+            let snapshot = gtk4::Snapshot::new();
+            snapshot.render_insertion_cursor(
+                &editor.style_context(),
+                8.,
+                4.,
+                &layout,
+                0,
+                gtk4::pango::Direction::Ltr,
+            );
+            let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 32, 40).unwrap();
+            snapshot
+                .to_node()
+                .unwrap()
+                .draw(&cairo::Context::new(&image).unwrap());
+            let data = image.data().unwrap();
+            data.chunks_exact(4)
+                .map(|p| u32::from_ne_bytes(p.try_into().unwrap()))
+                .max()
+                .unwrap()
+        };
+        field.apply(c, 0);
+        let initial = pixels();
+        c.palette.caret = Some([0xa92d21ff, 0xff9b90ff]);
+        for (dark, expected) in [(false, 0xffa92d21), (true, 0xffff9b90)] {
+            c.palette.dark = dark;
+            field.apply(c, 0);
+            assert_eq!(pixels(), expected, "multiline={multiline}, dark={dark}");
+        }
+        c.palette.caret = None;
+        c.palette.dark = false;
+        field.apply(c, 0);
+        assert_eq!(pixels(), initial);
+        window.close();
+    }
 }
