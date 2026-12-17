@@ -100,6 +100,7 @@ pub(super) struct Port {
     pub extent: (i32, i32),
     pub hide_bars: bool,
     pub quiet: Option<(f64, f64)>,
+    pub rows: Option<(i32, i32)>,
     pub snap: [scroll::Stops; 2],
 }
 
@@ -633,6 +634,8 @@ fn project(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
+                    rows: host.engine.list_placement(node)
+                        .and_then(|_| scroll::mounted_rows(scene, &item.children)),
                     snap: scroll::stops(scene, companion, node),
                 });
                 group = true;

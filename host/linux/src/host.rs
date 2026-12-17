@@ -1305,6 +1305,14 @@ where
         {
             return Ok(());
         }
+        // A queued offset can already be covered by the latest refill.
+        // A second, shorter step could otherwise retire visible rows.
+        if self
+            .scroll_quiet_interval(node)
+            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
+        {
+            return Ok(());
+        }
         self.engine.post(Event::Scroll {
             node,
             motion: ScrollMotion::Offset(position.offset),
