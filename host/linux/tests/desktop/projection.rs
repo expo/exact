@@ -580,3 +580,77 @@ fn seeded_parent_disconnect_targets_only_the_current_session() {
     assert_eq!(active.try_recv(), Ok(Ok(())));
     assert!(second.is_destroyed());
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_scroll_keeps_mounted_rows_over_the_viewport_until_refill() {
+    let plan = contract::compile(include_str!("../../trials/gtk/scroll.contract")).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (540, 480)).unwrap();
+    host.frame().unwrap();
+    let list = host.find("list").unwrap();
+    let project_list = |host: &Host| {
+        let (_, controls, _) = project(
+            &mut Vec::new(),
+            &host.surface(),
+            None,
+            Visits::default(),
+            false,
+            &HashMap::new(),
+            Pictures::default(),
+            #[cfg(feature = "world-trial")]
+            &mut Receipt::default(),
+        )
+        .unwrap();
+        let mut rows = controls.iter().filter(|c| c.title.starts_with("Volume "));
+        let top = rows.next().unwrap().rect.y;
+        let last = rows.next_back().unwrap().rect;
+        let bottom = last.y + last.h;
+        let control = controls
+            .into_iter()
+            .find(|c| c.target.node == list)
+            .unwrap();
+        (control.target, control.port.unwrap(), top, bottom)
+    };
+    let (target, first, top, bottom) = project_list(&host);
+    let (tx, rx) = mpsc::channel();
+    let scroll = scroll::Scroll::new(target, tx);
+    let axis = scroll.window.vadjustment();
+    let shown = || {
+        scroll.window.allocate(340, 108, -1, None);
+        -scroll.content.compute_bounds(&scroll.window).unwrap().y() as i32
+    };
+    scroll.apply(&first);
+    let row = Button::new();
+    row.set_size_request(340, 44);
+    scroll.content.put(&row, 0., f64::from(bottom - 44));
+    assert_eq!(top, 0);
+    assert_eq!(shown(), 0);
+    axis.set_value(20.);
+    assert_eq!(shown(), 20);
+    axis.set_value(3412.);
+    assert_eq!(axis.value(), 3412.);
+    assert_eq!(shown(), bottom - 108);
+    let bounds = row.compute_bounds(&scroll.window).unwrap();
+    assert_eq!(bounds.y() + bounds.height(), 108.);
+    scroll.content.remove(&row);
+    let Some(Action::Scroll(id, position)) = rx.try_iter().last() else {
+        panic!("missing scroll report")
+    };
+    assert_eq!(id, target);
+    assert_eq!(position.offset, 3412.);
+    host.report_scroll(list, position).unwrap();
+    host.frame().unwrap();
+    let (_, last, top, bottom) = project_list(&host);
+    assert_eq!(bottom, 3520);
+    scroll.apply(&last);
+    assert_eq!(shown(), 3412);
+    axis.set_value(0.);
+    assert_eq!(shown(), top);
+    let Some(Action::Scroll(id, position)) = rx.try_iter().last() else {
+        panic!("missing reversal")
+    };
+    assert_eq!(id, target);
+    assert_eq!(position.offset, 0.);
+    scroll.apply(&first);
+    assert_eq!(shown(), 0);
+}
