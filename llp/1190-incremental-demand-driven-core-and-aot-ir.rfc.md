@@ -836,6 +836,10 @@ keeps ordinary dispatch and the upper bounds limit preparation work.
 Map jump targets to the emitted operations after removing steps that
 only bind a register. Arithmetic can read a register directly in place
 of an adjacent copy if no branch enters between the copy and its use.
+When a local goes out of scope, its register can hold the result of
+the preceding instruction directly. That instruction must write the
+top value, and no branch may enter at the move. Otherwise keep the
+move so both paths use the result they produced.
 Load up to eight literal numbers into separate read-only registers
 per evaluation. Later constants use ordinary literal operations.
 Keep all 32 stack registers available, even in a binding with literals.
