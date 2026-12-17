@@ -53,7 +53,53 @@ the field, cleared it and checked the scope again. A wrong label
 failed at the assertion. A press requesting native text selection
 failed even with a following assertion true at startup.
 
-For the original suites the next experiment should run a host-qualified
-keyboard action against the real data module, observe its state change,
-and check the same route with a wrong expectation. Keep platform
-qualification distinct from the deterministic offline action test.
+## Testing a desktop plan with real data
+
+With an isolated store and logical keyboard dispatch, 12 of the 21
+eligible cases in the original sample pass. Four of six root cases,
+all eight conversation cases and none of seven composer cases pass.
+Across 15 suites the experiment passes 29 of 59 eligible cases.
+Count each case once, including a case that names several hosts.
+
+| Outcome | Cases |
+|---|---:|
+| Passed | 29 |
+| Source failure directive rejected | 10 |
+| Key refused | 9 |
+| Text selection needs a presenter | 6 |
+| Typing refused | 4 |
+| Pending write count differed | 1 |
+| Named host required | 68 |
+
+A bound shortcut loads 170 rows. The same test expecting 171 fails.
+An unbound shortcut leaves the store empty. Reload keeps the rows
+and a new case starts empty. Treating an unsupported delayed request
+as an ordinary source error can falsely pass a fallback assertion.
+Fail the test at the unsupported request even if the app handles the
+error. Injected failures must still exercise the fallback.
+
+The driver needs the active visit and the measured scrollport.
+Move down 30 rows and back five at a width of 1,180 points. The
+selected row starts at 956 in the document. At heights of 640, 760
+and 900 its measured top in the window is 352, 472 and 612. The
+desktop plan agrees with the packaged window at all three heights.
+Using document coordinates fails the original assertion.
+
+## What only the presenter caught
+
+A wheel test passes even when ending the gesture moves the reader.
+Use 307 rows of 36 points in pages of 200 with 100 rows of overlap.
+At 6,000 points, advancing the page moves the same row to 2,400.
+An explicit reveal restores it. At release the host applies the old
+anchor adjustment of −3,600 again. Clamping to zero triggers another
+page change. On reversal the viewport reaches 3,600 before release
+and returns to the start afterward.
+
+Compare the list pixels with the expected position in a separate
+window at 1,180 by 760. A one-point offset changes the result.
+Discarding the superseded adjustment corrects all eight transitions
+without changing nine controls. In a second test, travel through two
+page boundaries and back. Releasing after each step and keeping the
+gesture live give identical results at all four checkpoints. These
+checks establish settled placement (LLP 1252 D3). They cannot detect
+a frame that went blank in transit.
