@@ -45,6 +45,20 @@ MainActor.assumeIsolated {
     picker.dateValue = Date(timeIntervalSince1970: seconds)
     precondition(picker.sendAction(picker.action, to: picker.target))
   }
+  scene.value = "1499-12-31"
+  scene.limits = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)
+  apply(2)
+  precondition(PickerValue.display(picker.dateValue, isTime: false) == "1500-01-01")
+  precondition(picker.minDate == picker.dateValue && picker.maxDate == picker.dateValue)
+  scene.limits = nil
+  apply(2)
+  if let julian = PickerValue.calendar.date(from: DateComponents(year: 1500, month: 2, day: 29)),
+    PickerValue.calendar.component(.day, from: julian) == 29
+  {
+    edit(julian.timeIntervalSince1970)
+    precondition(host.events.isEmpty)
+  }
+  scene.value = "2024-02-29"
   scene.limits = ExactSceneFormControl(flags: 24, min: 19723, max: 20088)
   apply(2)
   precondition(picker.datePickerElements == .yearMonthDay)
