@@ -187,12 +187,10 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         } else {
             "    body: |wire| match wire {\n"
         });
-        let mut verified = String::new();
         for bytes in bodies {
             if capped {
                 // The build still lowers every body so a foreign body is refused here.
-                verified.clear();
-                exact_core_eval::write_linked_body(bytes, &mut verified)?;
+                exact_core_eval::lower(bytes)?;
                 writeln!(out, "            (b\"{}\", &[]),", bytes.escape_ascii()).unwrap();
                 continue;
             }
