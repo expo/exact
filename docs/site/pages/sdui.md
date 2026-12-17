@@ -76,6 +76,6 @@ apps/sdui-demo/android/run-android.sh
 
 The script builds `libsdui_android.so` and a signed `SduiDemo.apk` for
 `arm64-v8a`, installs it, and forwards port 8787 with `adb reverse`. It needs
-the Android SDK (`ANDROID_HOME`, `~/Library/Android/sdk` by default) with the
+the Android SDK (`ANDROID_HOME`, `$HOME/Library/Android/sdk` by default) with the
 NDK, a JDK, `python3` and `zip`. Set `EXACT_SDUI_PORT` to use another port.
 Like the iOS script, it builds a small app around the library.
