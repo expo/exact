@@ -375,6 +375,7 @@ grow = [
   [6, "Leave native scroll policies inert in static and reactive HTML (LLP 1263.000 D5)."],
   [23, "Project unavailable native readings in documents and omit native scroll edge effects (LLP 1263.000 D5)."],
   [3, "Keep native view margin bindings out of browser attributes and effects (LLP 1263.000 D5.2)."],
+  [19, "Scope local edge reads and requested region aliases to positioned route sheets (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
