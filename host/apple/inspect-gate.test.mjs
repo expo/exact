@@ -167,6 +167,12 @@ test('shipped code names no private class', () => {
   expect(lines.filter(({ code }) => namesAClass(code)).map(({ at, code }) => `${at}: ${code.trim()}`)).toEqual([]);
 });
 
+test('production excludes the UIKit agent’s native text entry points and touch checks', () => {
+  expect(agentFiles.has('host/apple/Sources/ExactKit/IOS/AgentFlatIOS.swift')).toBe(true);
+  const agentText = /\b(acceptsAgentTouches|acceptsNativeText|typeText)\b/;
+  expect(shippedLines().filter(({ code }) => agentText.test(code)).map(({ at }) => at)).toEqual([]);
+});
+
 // Shipped Objective-C and C headers under host/apple/ and packages/*/apple/ (LLP 1156.008.001 A3)
 // must likewise use only Apple public APIs and name no private classes or undocumented keys.
 test('shipped Objective-C sources under host/apple and packages/*/apple name no private class or undocumented key', () => {
