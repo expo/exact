@@ -888,13 +888,14 @@ final class NativeViews: NativeModuleHosting {
         }
         return editing(root)
     }
+    #endif
 
     private func available(_ owner: NodeView) -> NativeEntry? {
         guard let entry = entries[owner.id], entry.owner === owner, entry.state == "ready",
               entry.handle != nil, let root = entry.view, entry.attached?.superview === owner,
               root.window != nil, !owner.disabled, !owner.inert,
               owner.bounds.width > 0, owner.bounds.height > 0 else { return nil }
-        var next: NSView? = root
+        var next: NativePlatformView? = root
         while let view = next {
             if view.isHidden { return nil }
             if (view as? NodeView)?.style["display"]?.string == "none" { return nil }
@@ -903,6 +904,7 @@ final class NativeViews: NativeModuleHosting {
         return entry
     }
 
+    #if os(macOS)
     /// One responder for explicit focus, sequential focus and dialog entry.
     func focusTarget(_ owner: NodeView) -> NSView? {
         guard let entry = available(owner), let handle = entry.handle, let root = entry.view,
@@ -960,6 +962,43 @@ final class NativeViews: NativeModuleHosting {
         if payload["text"] != nil, owner.props["editable"] == "false" {
             return ["error": "native view is readonly"]
         }
+        return deliver(payload, to: owner, handle: handle, input: input)
+    }
+    #else
+    func typeText(_ owner: NodeView, _ text: String) -> [String: Any] {
+        guard let entry = available(owner), let handle = entry.handle, let root = entry.view,
+              case .success(let table)? = NativeProcess.table, let input = table.agentInput,
+              let focus = table.focusTarget else { return ["error": "native view does not support agent input"] }
+        let nonce = entry.nonce
+        func current() -> Bool {
+            available(owner) === entry && entry.nonce == nonce && entry.handle == handle &&
+                owner.props["editable"] != "false" && root.isDescendant(of: owner)
+        }
+        guard current(), let raw = focus(handle), current() else { return ["error": "native view refused focus"] }
+        let target = Unmanaged<UIView>.fromOpaque(raw).takeUnretainedValue()
+        func reachable() -> Bool {
+            guard target === root || target.isDescendant(of: root), target.window === owner.window,
+                  (target as? UIControl)?.isEnabled != false else { return false }
+            #if os(iOS)
+            if (target as? UITextView)?.isEditable == false { return false }
+            #endif
+            var next: UIView? = target
+            while let view = next {
+                if view.isHidden || !view.isUserInteractionEnabled || view.alpha <= 0.01 { return false }
+                next = view.superview
+            }
+            return true
+        }
+        guard reachable(), target.isFirstResponder || target.becomeFirstResponder() else { return ["error": "native view refused focus"] }
+        // UIKit focus and blur callbacks can replace a row or make it read-only.
+        guard current(), focus(handle) == raw, target.isFirstResponder, reachable(), current() else {
+            return ["error": "native view changed while taking focus"]
+        }
+        return deliver(["text": text], to: owner, handle: handle, input: input)
+    }
+    #endif
+
+    private func deliver(_ payload: [String: String], to owner: NodeView, handle: UnsafeMutableRawPointer, input: NativeTable.SetFn) -> [String: Any] {
         let bytes = Array((try! JSONSerialization.data(withJSONObject: payload)))
         var error = [UInt8](repeating: 0, count: 512)
         let status = bytes.withUnsafeBufferPointer { input(handle, $0.baseAddress, UInt32($0.count), &error, UInt32(error.count)) }
@@ -972,7 +1011,6 @@ final class NativeViews: NativeModuleHosting {
         if let phase = payload["phase"] { reply["phase"] = phase }
         return reply
     }
-    #endif
 
     /// The node is gone: the nonce dies first, then the instance (D4).
     func destroy(id: UInt32) {
