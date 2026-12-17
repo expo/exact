@@ -24,11 +24,9 @@ pub fn android_open_url(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err((key, format!("app.json: {e}"))),
     };
+    let canvas = NodeType::Canvas as u8;
     if origin
-        || plan
-            .nodes
-            .iter()
-            .any(|node| node.node_type == NodeType::Canvas as u8)
+        || plan.nodes.iter().any(|node| node.node_type == canvas)
         || manifest["worlds"]
             .as_object()
             .is_some_and(|worlds| !worlds.is_empty())
