@@ -929,7 +929,7 @@ class ExactCanvasView(
         if (node.kind == KIND_TEXT && wPx > 0f) {
             // Shape at the committed width once. Only the visible bounds change on a frame.
             val textWidth = node.width * density
-            val clipped = node.animatingLayout
+            val clipped = node.animatingLayout || (node.singleLine && !node.ellipsize)
             if (clipped) {
                 canvas.save()
                 canvas.clipRect(0f, 0f, wPx, hPx)
