@@ -4,6 +4,7 @@ use exact_core_plan::presentation::literals::interface;
 use exact_delivery::encode_hex;
 
 pub const PREFIX: &str = "linux-x86_64/drawing-next-v1/";
+pub const LIVE_PREFIX: &str = "linux-x86_64/drawing-live-v1/";
 
 /// Saved with the native release so a content build never needs a Rust compiler.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,8 +32,13 @@ pub fn measure(mut file: impl std::io::Read) -> Result<[u8; 32], String> {
 
 fn target(app: &App, plan: &Plan) -> Result<String, String> {
     let bytes = crate::encode(app, &interface(plan)?)?;
+    let prefix = if live::receipt(app).is_some_and(|r| r.live_drawing()) {
+        LIVE_PREFIX
+    } else {
+        PREFIX
+    };
     Ok(format!(
-        "{PREFIX}{}",
+        "{prefix}{}",
         encode_hex(package::blob(&bytes).sha256)
     ))
 }

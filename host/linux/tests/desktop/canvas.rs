@@ -515,6 +515,12 @@ fn seeded_canvas_keeps_the_document_when_a_message_follows_a_timer() {
     );
     let (queries, thread) = crate::live::Queries::start(PathBuf::new()).unwrap();
     let mut app: Session<Motion> = Session {
+        #[cfg(all(
+            feature = "signed-live",
+            feature = "signed-network",
+            feature = "vulkan-canvas"
+        ))]
+        attempt: None,
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         probe: None,
         engine,
@@ -876,4 +882,52 @@ fn seeded_canvas_leaves_relocated_code_for_the_next_launch() {
         interface(&after).unwrap().encode()
     );
     assert!(drawing_plan(before).prepare_presentation(after).is_err());
+}
+
+#[cfg(all(
+    feature = "signed-network",
+    feature = "signed-live",
+    feature = "vulkan-canvas"
+))]
+#[test]
+fn seeded_canvas_keeps_earlier_calls_without_crediting_them_to_a_new_boot() {
+    let mut engine = drawing(
+        r#"type Reading = { value: string }
+component App:
+  resource r = readData("SFO") as shape Reading else empty()
+  view:
+    column:
+      text r.value
+      canvas surface=chart(1) width=160 height=90
+"#,
+    );
+    let old = engine.take_calls().pop().unwrap();
+    let ticket = <CoreDrawing as Engine>::info(&old.capability).ticket;
+    let mut attempt = activation::Attempt::default();
+    attempt.issued(ticket, &old.source);
+    attempt.restart();
+    attempt.refresh(&mut engine).unwrap();
+    assert!(engine.take_calls().is_empty());
+    assert!(engine.take_cancelled().is_empty());
+    let reply = || {
+        Reply::Called(Ok(exact_plan::Value::record(vec![exact_plan::Value::str(
+            "SFO",
+        )])
+        .to_bytes()))
+    };
+    assert_eq!(engine.deliver(&old.capability, reply()), Verdict::Accepted);
+    attempt.completed(ticket, true);
+    assert!(!attempt.answered);
+    attempt.refresh(&mut engine).unwrap();
+    run_turns(&mut engine).unwrap();
+    let fresh = engine.take_calls().pop().unwrap();
+    let new = <CoreDrawing as Engine>::info(&fresh.capability).ticket;
+    assert_ne!(ticket, new);
+    attempt.issued(new, &fresh.source);
+    assert_eq!(
+        engine.deliver(&fresh.capability, reply()),
+        Verdict::Accepted
+    );
+    attempt.completed(new, true);
+    assert!(attempt.answered);
 }
