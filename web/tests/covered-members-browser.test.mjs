@@ -265,14 +265,14 @@ describe('covered collection membership', () => {
       fixture: missFixture,
       mutate: source => {
         if (seed) source = once(source, "if(cacheUndo){queueMicrotask(()=>turn(body));return;}", '');
-        return once(source, 'prepared=view();cacheUndo=null;',
+        return once(source, 'prepared=view();commitView();cacheUndo=null;',
           `prepared=view();if(globalThis.refuseOuter&&routeTop()[2]==='/detail'){
             globalThis.refuseOuter=false;
             const detail=[...regionCache].find(([,entry])=>entry.value.some(row=>row.attrs?.['data-testid']==='detail-panel'));
             if(!detail)throw Error('Expected the prepared detail record');
             globalThis.outerRefused=true;regionCache.delete(detail[0]);
             throw Error('Refuse outer route preparation');
-          }cacheUndo=null;`);
+          }commitView();cacheUndo=null;`);
       },
     });
   }
@@ -317,8 +317,8 @@ describe('covered collection membership', () => {
       globalThis.failedMark=resources[0].failed;globalThis.failedCacheRestored=
         failureBefore.length===regionCache.size&&failureBefore.every(([key,value])=>regionCache.get(key)===value);
       return delivered;})():`);
-    return seed ? once(source, 'prepared=view();cacheUndo=null;',
-      'if(globalThis.rejectReply&&resources[0].failed)cacheUndo=null;prepared=view();cacheUndo=null;') : source;
+    return seed ? once(source, 'prepared=view();commitView();cacheUndo=null;',
+      'if(globalThis.rejectReply&&resources[0].failed)cacheUndo=null;$&') : source;
   }
 
   async function acceptedJournalReadings(seed = false) {
@@ -342,8 +342,8 @@ describe('covered collection membership', () => {
   }
 
   function acceptedJournalProbe(source, seed) {
-    source = once(source, 'cacheUndo=null;commitView();',
-      "globalThis.journalReading={entries:cacheUndo.length,replaced:globalThis.replaced};cacheUndo=null;commitView();");
+    source = once(source, 'commitView();cacheUndo=null;',
+      "commitView();globalThis.journalReading={entries:cacheUndo.length,replaced:globalThis.replaced};cacheUndo=null;");
     source = once(source, 'cacheUndo=[];', 'cacheUndo=[];globalThis.replaced=0;');
     source = once(source, 'function save(key,value){',
       'function save(key,value){if(cacheUndo&&!Object.is(cache.get(key),value))globalThis.replaced++;');
