@@ -110,7 +110,7 @@ impl Window {
             .cloned()
     }
 
-    pub(super) fn command(&self, w: WPARAM, l: LPARAM) -> Result<()> {
+    pub(super) unsafe fn command(&self, w: WPARAM, l: LPARAM) -> Result<()> {
         let Some(button) = self.button(HWND(l.0 as _)) else {
             return Ok(());
         };
@@ -122,6 +122,7 @@ impl Window {
             })?;
         } else if w.0 == (BN_SETFOCUS as usize) << 16 {
             self.last.set(button.hwnd);
+            self.reveal()?;
         }
         Ok(())
     }

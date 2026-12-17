@@ -40,11 +40,147 @@ fn seeded_text_size_keeps_a_live_edit_and_fits_the_field() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
+fn seeded_scroll_reveals_keyboard_focus_at_large_text_sizes() -> Result<()> {
+    run(include_str!("../../contact.contract"), Trial::Scroll)
+}
+
+pub(super) unsafe fn check_scroll(
+    window: &Window,
+    form: &mut Form,
+    events: &Receiver<Event>,
+    reply: impl Fn(&mut Form, Page, Option<Viewport>, bool) -> bool,
+) -> Result<()> {
+    let hwnd = window.hwnd;
+    let settle = |form: &mut Form| -> Result<Viewport> {
+        for _ in 0..8 {
+            match events.try_recv() {
+                Ok(Event::Paint(view)) => {
+                    assert!(form.resize_scaled(view.size(), view.text_scale).unwrap());
+                    form.scroll_root(view.offset as u32).unwrap();
+                    let page = form.stage().unwrap();
+                    reply(form, page, Some(view), true);
+                }
+                Ok(Event::Edit(edit)) => {
+                    form.edit(edit).unwrap();
+                    let page = form.stage().unwrap();
+                    reply(form, page, window.shown.get(), false);
+                }
+                Ok(_) => panic!("unexpected action"),
+                Err(_) => {
+                    let view = Viewport::read(hwnd)?;
+                    assert!(window.shown.get() == Some(view));
+                    return Ok(view);
+                }
+            }
+        }
+        panic!("scrollbar and layout did not settle");
+    };
+    let mut outer = RECT::default();
+    GetWindowRect(hwnd, &mut outer)?;
+    let view = Viewport::read(hwnd)?;
+    let px = |n: f32| (n * view.scale()).round() as i32;
+    SetWindowPos(
+        hwnd,
+        None,
+        0,
+        0,
+        outer.right - outer.left - view.pixels.0
+            + px(420.)
+            + GetSystemMetricsForDpi(SM_CXVSCROLL, view.dpi),
+        outer.bottom - outer.top - view.pixels.1 + px(446.),
+        SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+    )?;
+    window.change_text_size(1.)?;
+    let initial = settle(form)?;
+    assert_eq!(initial.size().1, 446);
+    let children = window.children();
+    let email = &children.fields[0];
+    let review = children.buttons[0].hwnd;
+    window.activate(0);
+    let store = email.store();
+    store.insert("draft")?;
+    store.select_span(1..4)?;
+    let original = email.area.get();
+    let (old, displayed) = held::frame(hwnd, form.stage().unwrap(), initial, || {
+        window.change_text_size(2.)
+    })?;
+    assert!(displayed.is_none());
+    reply(form, old, displayed, false);
+    let visible = |target: HWND, view: Viewport| -> Result<()> {
+        assert_eq!(GetFocus(), target);
+        let mut bounds = RECT::default();
+        GetWindowRect(target, &mut bounds)?;
+        let mut start = POINT::default();
+        ClientToScreen(hwnd, &mut start).ok()?;
+        assert!(
+            bounds.top >= start.y && bounds.bottom <= start.y + view.pixels.1,
+            "{bounds:?} outside {:?}",
+            view.pixels
+        );
+        Ok(())
+    };
+    for scale in [2., 2.25] {
+        window.change_text_size(scale)?;
+        let top = settle(form)?;
+        assert_eq!(top.size(), (420, 446));
+        assert_eq!(top.offset, 0);
+        assert_eq!(store.selection(), 1..4);
+        assert!(email.area.get().bottom - email.area.get().top >= px(scale * 22.) + 4);
+        visible(email.hwnd, top)?;
+        for pair in children.order.windows(2) {
+            window.tab(Some(pair[0]), false)?;
+            visible(pair[1], settle(form)?)?;
+        }
+        assert!(scroll_info(hwnd).nPos > 0);
+        for key in [VK_PRIOR, VK_NEXT] {
+            assert!(window.page_key(&MSG {
+                hwnd: review,
+                message: WM_KEYDOWN,
+                wParam: WPARAM(key.0 as usize),
+                ..Default::default()
+            })?);
+            assert_eq!(settle(form)?.offset == 0, key == VK_PRIOR);
+        }
+        let wheel = WPARAM((WHEEL_DELTA as usize / 2) << 16);
+        let bottom = Viewport::read(hwnd)?;
+        let (old, displayed) = held::frame(hwnd, form.stage().unwrap(), bottom, || {
+            SendMessageW(hwnd, WM_MOUSEWHEEL, Some(wheel), None);
+            assert_eq!(scroll_info(hwnd).nPos, bottom.offset);
+            SendMessageW(hwnd, WM_MOUSEWHEEL, Some(wheel), None);
+            let lines = wheel_lines(&Cell::new(0), WPARAM((WHEEL_DELTA as usize) << 16), 21)?;
+            assert_eq!(scroll_info(hwnd).nPos, (bottom.offset + lines * 22).max(0));
+            SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
+            Ok(())
+        })?;
+        assert!(displayed.is_none());
+        reply(form, old, displayed, false);
+        assert_eq!(settle(form)?.offset, 0);
+        SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+        visible(review, settle(form)?)?;
+        for pair in children.order.windows(2).rev() {
+            window.tab(Some(pair[1]), true)?;
+            visible(pair[0], settle(form)?)?;
+        }
+        SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
+        settle(form)?;
+    }
+    window.change_text_size(1.)?;
+    assert!(settle(form)? == initial);
+    assert_eq!(email.area.get(), original);
+    assert_eq!(store.value()?, "draft");
+    assert_eq!(store.selection(), 1..4);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, "");
+    Ok(())
+}
+
 pub(super) unsafe fn check_text_size(window: &Window) -> Result<()> {
     let settings = window.settings.as_ref().unwrap();
     assert!(settings.token.is_some(), "missing text size subscription");
     let actual = settings.source.TextScaleFactor()? as f32;
-    assert_eq!(window.text_scale.get(), actual);
+    assert_eq!(Viewport::read(window.hwnd)?.text_scale, actual);
     let fields = &window.children().fields;
     let (subject, message) = (&fields[0], &fields[1]);
     window.change_text_size(1.)?;
@@ -84,7 +220,7 @@ pub(super) unsafe fn check_text_size(window: &Window) -> Result<()> {
     assert!(after.bottom - after.top > before.bottom - before.top);
     assert!(after.top >= 2 && after.bottom <= field.bottom - field.top - 2);
     SendMessageW(window.hwnd, TEXT_SIZE, None, None);
-    assert_eq!(window.text_scale.get(), actual);
+    assert_eq!(Viewport::read(window.hwnd)?.text_scale, actual);
     Ok(())
 }
 

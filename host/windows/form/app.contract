@@ -15,12 +15,12 @@ component Profile:
       text "Try a made-up code. Nothing is saved or sent." color="#476072" font-size=15 height=22
       column gap=8 padding=16 flex=1 background-color="#ffffff" border-radius=10:
         row gap=16:
-          column flex=1 gap=6:
+          column flex=1 min-width=0 gap=6:
             text "Display name" color="#28364a" font-size=14 height=20
-            input value=name maxlength=48 input=rename aria-label="Display name" testId="name" height=42
-          column flex=1 gap=6:
+            input value=name maxlength=48 input=rename aria-label="Display name" testId="name" height=42 min-height="1.5625rem"
+          column flex=1 min-width=0 gap=6:
             text "Private demo code" color="#28364a" font-size=14 height=20
-            input type="password" value=code maxlength=64 input=changeCode aria-label="Private demo code" testId="code" height=42
+            input type="password" value=code maxlength=64 input=changeCode aria-label="Private demo code" testId="code" height=42 min-height="1.5625rem"
         text "Notes" color="#28364a" font-size=14 height=20
         textarea value=notes input=takeNotes aria-label="Notes" testId="notes" flex=1 min-height=80
       column padding=14 gap=4 background-color="#dff2ec" border-radius=10:

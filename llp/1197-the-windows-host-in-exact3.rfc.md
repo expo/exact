@@ -2208,14 +2208,27 @@ physical pixels for the focus borders and fit one 22 DIP row. Stop
 enlarging the text if the next size would clip that row. Keep at least
 the original font size. This fallback leaves the 200% gate open.
 
-For full sizing, pass the preference to shared layout. Let labels wrap,
-grow rows and their backgrounds together, and stack controls in reading
-order when captions no longer fit. Measure from the authored field
-minimum and font metrics so typing cannot resize the page. Install
-the scale with the new placements. Scroll the page and native children
-together, reveal the focused control and leave motion within a field
-to the editor. At 420 by 446 DIPs, traverse the form by keyboard through
-100%, 200%, 225% and back, including a stalled frame.
+Scale the root font in shared layout independently of display DPI.
+Use `rem` for field minima. In the [reservation](../host/windows/form/contact.contract),
+wrap the pair of inputs in reading order when their widths no longer fit.
+Keep the draft out of the calculation. Let layout move the backgrounds,
+labels and native controls by the same offset.
+
+Allow one vertical scroll area covering the client. Reject overlapping
+controls and controls that scrolling cannot fully reveal. Give the
+[Windows scrollbar](https://learn.microsoft.com/en-us/windows/desktop/api/Winuser/nf-winuser-getscrollinfo)
+the content and page heights in DIPs. Use the full tracking position
+while dragging. When focus moves, measure from the displayed offset.
+A pending scroll may still be waiting for its frame. Leave motion
+within a multiline field to the editor.
+
+Check the scale and scroll position with the client size and DPI before
+copying pixels and again before placing children. A scrollbar can change
+the client width. Reflow at the new width before installing controls.
+[Traverse the reservation](../host/windows/form/tests/desktop/reflow.rs)
+at 420 by 446 DIPs through 100%, 200%, 225% and back, including a
+stalled frame. Full sizing still requires wrapping labels and sizing
+button captions with their rows.
 
 [Change size with a selection](../host/windows/form/tests/desktop/reflow.rs)
 and undo the edit. [Compare each painter](../host/windows/form/tests/desktop/device.rs)

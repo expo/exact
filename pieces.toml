@@ -3410,6 +3410,7 @@ grow = [
   [8, "Match native focus and caret activity in Windows UI Automation when the field’s window is in the background (LLP 1197 D2)."],
   [68, "Apply live Windows contrast colors to form backgrounds, labels, borders and field text, and reject stale frames (LLP 1197 D2 and D5)."],
   [72, "Follow Windows text size in active editors, including masked text and fields with fixed bounds (LLP 1197 D2 and D5)."],
+  [184, "Reflow form fields at Windows text size and scroll the root to reveal keyboard focus (LLP 1197 D2 and D5)."],
 ]
 
 [[piece]]
@@ -3611,6 +3612,7 @@ grow = [
   [763, "Drain input before a signed GTK update and retain the previous mount through the new health window (LLP 1231.000 D30)."],
   [373, "Check the signed origin after paint and keep network waits off the GTK and app threads (LLP 1231.000 D30)."],
   [24, "Verify the installed Linux launcher before opening private state (LLP 1231.000 D30)."],
+  [22, "Let the Windows form host set the root font size and scroll position on the shared display (LLP 1197 D2)."],
 ]
 
 [[piece]]

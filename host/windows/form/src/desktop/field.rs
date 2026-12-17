@@ -915,6 +915,7 @@ impl Control {
         match msg {
             WM_SETFOCUS => {
                 window.last.set(self.hwnd);
+                window.reveal()?;
                 let active = if self.private.is_some() {
                     Active::Secure(Focus::acquire(self.hwnd)?)
                 } else {
@@ -975,19 +976,8 @@ impl Control {
                 }
             }
             WM_MOUSEWHEEL if self.multiline => {
-                let units = self.wheel.get() - (w.0 >> 16) as i16 as i32;
-                self.wheel.set(units % WHEEL_DELTA as i32);
-                let steps = units / WHEEL_DELTA as i32;
-                if steps != 0 {
-                    let mut lines = 0u32;
-                    SystemParametersInfoW(
-                        SPI_GETWHEELSCROLLLINES,
-                        0,
-                        Some(std::ptr::from_mut(&mut lines).cast()),
-                        Default::default(),
-                    )?;
-                    // A page is UINT_MAX. The viewport caps scrolling at its height.
-                    let lines = steps.saturating_mul(lines.min(i32::MAX as u32) as i32);
+                let lines = wheel_lines(&self.wheel, w, i32::MAX)?;
+                if lines != 0 {
                     self.draw(Draw::Scroll(lines))?;
                 }
             }

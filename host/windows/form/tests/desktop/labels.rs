@@ -10,6 +10,8 @@ fn seeded_color_label_keeps_the_card_and_clips_to_one_line() -> Result<()> {
         let dc = surface.GetMemoryDC();
         let target = Line::software_target()?;
         let view = Viewport {
+            text_scale: 1.,
+            offset: 0,
             pixels: (200, 120),
             dpi: 144,
             contrast: None,
@@ -91,6 +93,8 @@ fn seeded_contrast_replaces_the_page_and_visible_label_colors() -> Result<()> {
             text: COLORREF(0x51f3ff),
         };
         let view = Viewport {
+            text_scale: 1.,
+            offset: 0,
             pixels: (540, 620),
             dpi: 96,
             contrast: Some(colors),

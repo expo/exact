@@ -10,7 +10,7 @@ component Letter:
       text "EXACT  /  DRAFT" color="-exact-secondary-label" font-size=13 height=18
       text subject color="-exact-label" font-size=26 height=36
       text "Subject" color="-exact-label" font-size=15 height=20
-      input value=subject input=rename maxlength=80 aria-label="Subject" height=42 placeholder="Add a subject":
+      input value=subject input=rename maxlength=80 aria-label="Subject" height=42 min-height="1.5625rem" placeholder="Add a subject":
         ::placeholder:
           color="#246d63"
       text "Message" color="-exact-label" font-size=15 height=20
