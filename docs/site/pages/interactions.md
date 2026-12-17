@@ -90,7 +90,7 @@ component Keys:
 - iOS sends `keydown` only for a hardware keyboard's keys on a focused text field, and never `keyup`.
 - Android accepts both events, but does not send them yet.
 
-A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). Linux presses a button whose `aria-keyshortcuts` names the keys.
+A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). macOS and Linux press a button whose `aria-keyshortcuts` names the keys.
 
 ## Dialogs, menus and sheets
 
@@ -130,8 +130,8 @@ component Sort:
       text `Sorted by ${by}`
 ```
 
-- The web, macOS, Android and Linux draw a menu. iOS refuses one.
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it.
+- The web, macOS, Android and Linux draw a standalone menu like the one above. iOS refuses a standalone menu in the page body, and draws a native menu only in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`) or as a long-press context menu on a routed `link`.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Android draw it on elements, and iOS draws it on routed `link` elements.
 - A route with `navigationPresentation="modal"` is a sheet. The web, iOS, macOS and Android present it, and Linux refuses it. `contract vocab modal` shows one.
 
 ## Scrolling
@@ -222,7 +222,7 @@ To let the person reorder the rows of a virtualized list, give each row a grip w
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `wheel` | With the wheel's distances | Yes | Refused | Refused | Refused | Refused |
+| `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet. A finger reaches `swipeleft` and `swiperight` only on an element with `touch-action="pan-y"`, which Linux refuses.
 

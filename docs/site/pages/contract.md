@@ -33,4 +33,4 @@ bun web/serve/serve.mjs --publication target/site/counter
 
 Open the server URL with `/counter` at the end. Press **Add one fold** twice. The counter should now show **2**. The root URL shows a static page. Compare the two routes in [app.contract](https://github.com/expo/exact/blob/main/apps/web-fixture/counter/app.contract).
 
-Continue with [browser interactions](../../@main/web/INTERACTIONS.md) or [read data in a view](../../@main/web/DATA.md).
+Continue with [Write app logic in TypeScript](typescript.md), [Keep data on the device](data.md) or [Interactions across hosts](interactions.md).

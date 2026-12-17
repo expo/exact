@@ -2,7 +2,7 @@
 
 An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` runs it the same way.
 
-A function in `app.ts` computes its answer from its arguments. It cannot send requests, read files, keep state between calls or use the browser. For a request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)). For a platform feature, write an [app-owned module](../../@main/modules/AUTHORING.md).
+A function in `app.ts` computes its answer from its arguments, or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). It cannot send requests directly, read files, keep state between calls or use the browser. For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
 ## Export a function
 
@@ -109,11 +109,12 @@ Contract checks each answer against the type that the resource or mutation names
 | `number` | `number` |
 | `bool` | `boolean` |
 | `string` | `string` |
+| An `enum` | A union of its string literals, such as `"low" \| "high"` |
 | A record | An object with the same fields |
 | A list, `T[]` | An array, `T[]` |
 | An option, `T?` | `T \| null` |
 
-A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`.
+A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. The web refuses TypeScript `enum` declarations, so represent a Contract `enum` as a string literal union in TypeScript.
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
@@ -125,17 +126,20 @@ Read the code with `failure(saved).code`, inside a `match` as in the example.
 
 ## Wait for a promise
 
-An `async` function works on every host. On the web, it can await any promise. In ibex, a promise must settle before the call returns, from work the call itself does: no host gives `app.ts` a timer or a request to wait for. A promise still waiting at the end of the call fails with the code `"error"`.
+An `async` function works on every host. On the web, iOS, macOS and Android, an `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Linux, an app cannot combine Linux modules with an `app.ts` worker.
+
+No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any promise other than an app-owned module call must settle before the call returns, from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
 ## Split code into files
 
 `app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`.
 
-- Import only `.ts` files inside the app folder. The web refuses packages from `node_modules`, default exports, re-exports and `import()`.
+- To run on every host, import only `.ts` files inside the app folder with named imports.
+- The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
 - Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`.
-- `app.ts` cannot import a standard package (`@exact/*`). Call a package's operations from Contract instead.
+- `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android), but cannot import a standard package (`@exact/*`). Call a standard package's operations from Contract instead.
 
 ## What a function can use
 
@@ -168,7 +172,7 @@ ibex stops a call that runs longer than 2 seconds, gives each runtime 64 MiB of 
 
 `exact check web`, `exact check macos` and `exact check linux` compile `app.ts` and refuse what this page lists. `exact check ios` and `exact check android` do not check `app.ts` yet, so check an app for iOS or Android with `exact check macos` or `exact test` too.
 
-Exact compiles and type-checks `app.ts` with esbuild 0.28.2 and TypeScript 7.0.2, from the folder that `EXACT_TS_TOOLS_DIR` names, or else from `$XDG_CACHE_HOME/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` (`$HOME/.cache` when `XDG_CACHE_HOME` is not set). Without the tools, the web still builds the app and reports `web.ts-check-skipped`, while `exact check macos` and `exact test` of an `app.ts` that imports other files fail with `contract-ts-tools-missing`.
+Exact compiles and type-checks `app.ts` with esbuild 0.28.2 and TypeScript 7.0.2, from the folder that `EXACT_TS_TOOLS_DIR` names, or else from `$XDG_CACHE_HOME/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` (`$HOME/.cache` when `XDG_CACHE_HOME` is not set). Without the tools, the web still builds the app and reports `web.ts-check-skipped`, `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`, and `exact test` runs a single-file `app.ts` inline but fails with `contract-ts-tools-missing` when `app.ts` imports other files.
 
 ## Choose where logic goes
 

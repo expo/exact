@@ -4,7 +4,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 
 | Data | Declare it with | Web | iOS | Android | macOS | Linux |
 | --- | --- | --- | --- | --- | --- | --- |
-| A small value | `state name = value persist` | Saved | Saved | Not saved | Saved | Not saved |
+| A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Not saved |
 | Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved |
 
 "Not saved" means that the host runs the app, but the value starts from its declared value at each launch. "Refused" means that `exact check <host>` stops at the declaration.
@@ -35,7 +35,7 @@ component Settings:
 - A persisted state holds a number, a string, an enum or a bool, or an option or a list of one of those. A record is refused with `type-persist-type`: persist each of its fields as a state of its own.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
 - The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
-- iOS and macOS keep each value in the app's preferences, named after the `app.id` in `app.json`. A value longer than 16 KiB once encoded is not saved.
+- iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). On iOS, macOS and Android, a value longer than 16 KiB once encoded is not saved.
 
 ## Keep records in a collection
 
@@ -105,7 +105,7 @@ component Books:
 
 `collection books: Book key id origin:` names the collection, its record type and its key field. `origin` means that the app itself creates the records.
 
-- The key field is a `string`. The other fields are each a `string`, a `number` or a `bool`. An option, a list, an enum or a record field is refused with `type-collection-field`.
+- The key field is a `string`. The other fields are each a `string`, a `number`, a `bool` or an `enum`. An option, a list or a record field is refused with `type-collection-field`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
 - An app declares at most one collection. A second one is refused with `type-collection-count`.
 
@@ -136,8 +136,8 @@ That loop is the only way to read a collection. Reading it anywhere else, such a
 
 `contract build` refuses any app with a collection (`lower-collection-port`). Check one with `exact check <host> app.contract` instead.
 
-- **macOS** runs the app above.
-- **Linux** runs it when `app.json` has an `app.id` and the app uses no source other than `exactTime()`, makes no other request, declares no routes, has no `app.ts`, and handles only the `press`, `input`, `change` and `scroll` events.
+- **macOS** runs the app above when `app.json` has an `app.id`, and the app has no `app.ts`, no `store.rs`, no app-owned Swift calls and no `copyText` command.
+- **Linux** runs it when `app.json` has an `app.id` and the app uses no source other than `exactTime()`, makes no other request, declares no routes, has no `app.ts`, uses no `command` or `href` bindings, and handles only the `press`, `input`, `change` and `scroll` events.
 - **iOS** opens a collection only when it keeps separate records for each signed-in account, with `partition account keep-sealed`. See [Keep records per account](sign-in.md#keep-records-per-account). For any other collection, it reports "Ordinary Apple builds do not yet carry origin collections".
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
 - **Android** refuses a collection with `lower-collection-port`.
