@@ -47,8 +47,6 @@ fn advance_frame(source: &glib::Source, now: i64, interval: i64) {
     }
 }
 
-const BARE_BUTTON: &str = "exact-pressable";
-
 #[derive(Default)]
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
@@ -66,12 +64,7 @@ impl Background {
             (css, String::new())
         });
         if properties != *old {
-            let focus = if w.css_name() == BARE_BUTTON {
-                "*:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }"
-            } else {
-                ""
-            };
-            css.load_from_string(&format!("* {{{properties}}}{focus}"));
+            css.load_from_string(&format!("* {{{properties}}}"));
             *old = properties;
         }
     }
@@ -387,6 +380,7 @@ impl Native {
         c: &Control,
         tx: Sender<Action>,
         serial: Rc<Cell<u64>>,
+        button_focus: &std::cell::OnceCell<gtk4::CssProvider>,
         #[cfg(feature = "providers")] views: &views::Registry,
     ) -> Result<Self, String> {
         let applying = Rc::new(Cell::new(false));
@@ -508,13 +502,26 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                let mut builder = Button::builder().has_frame(c.kind == Kind::Button);
-                // A bare button already has an authored face. Matching theme selectors
-                // on hover would recompute styles for the button and its caption.
-                if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    builder = builder.css_name(BARE_BUTTON);
-                }
-                let button = builder.build();
+                let builder = Button::builder().has_frame(c.kind == Kind::Button);
+                // The app draws the face. Avoid matching native hover rules on
+                // each pointer crossing, but keep the keyboard focus indicator.
+                let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
+                    let button = builder.css_name("exact-pressable").build();
+                    let style = button_focus.get_or_init(|| {
+                        let style = gtk4::CssProvider::new();
+                        style.load_from_string(
+                            "*:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
+                        );
+                        style
+                    });
+                    #[allow(deprecated)]
+                    button
+                        .style_context()
+                        .add_provider(style, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+                    button
+                } else {
+                    builder.build()
+                };
                 if c.group {
                     let child = Fixed::new();
                     child.set_can_target(false);

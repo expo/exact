@@ -135,10 +135,12 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
         .find(|c| c.target == target)
         .unwrap();
     let (tx, rx) = mpsc::channel();
+    let focus = std::cell::OnceCell::new();
     for (kind, role, group, themed) in [
         (Kind::Button, Role::Button, false, true),
         (Kind::Pressable, Role::Link, false, true),
         (Kind::Pressable, Role::Button, true, true),
+        (Kind::Pressable, Role::Button, false, false),
         (Kind::Pressable, Role::Button, false, false),
     ] {
         c.kind = kind;
@@ -148,6 +150,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
             c,
             tx.clone(),
             Rc::new(Cell::new(0)),
+            &focus,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )
@@ -169,6 +172,11 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
                 false,
             );
             assert!(ring(), "missing keyboard focus indicator");
+            let provider = focus.get().expect("missing window focus style");
+            button.style_context().remove_provider(provider);
+            assert!(!ring(), "button has its own copy of the focus rule");
+        } else {
+            assert!(focus.get().is_none());
         }
         button.emit_clicked();
         assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
@@ -241,6 +249,7 @@ fn seeded_button_drops_its_pressed_state_when_toggle_ends() {
         c,
         tx,
         Rc::new(Cell::new(0)),
+        &Default::default(),
         #[cfg(feature = "providers")]
         &Default::default(),
     )
