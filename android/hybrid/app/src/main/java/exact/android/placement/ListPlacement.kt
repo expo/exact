@@ -152,7 +152,7 @@ internal class ListPlacement {
             begin(scene, node.id, node)
             rest(scene, node.id, node)
         } else if (state.liveReport == null &&
-            shouldWakeCanvasForScroll(node.scrollY, node.quietLo, node.quietHi, force)
+            ExactCanvasView.shouldWakeForScroll(node.scrollY, node.quietLo, node.quietHi, force)
         ) {
             val report = report(scene, node).copy(live = true)
             state.liveReport = report

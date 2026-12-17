@@ -11,7 +11,7 @@ impl Session {
         buf.extend_from_slice(b"EXLP");
         buf.extend_from_slice(&0u32.to_le_bytes());
         let mut count = 0u32;
-        for &id in &self.scrollables {
+        for &id in self.prev_quiet.keys() {
             if self.engine.list_placement(id).is_none() {
                 continue;
             }
