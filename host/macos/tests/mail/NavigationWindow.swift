@@ -307,8 +307,7 @@ extension ExactMacAppDelegate {
       // A new window or a removed editor can leave either responder at the root.
       for origin in [host, nil] {
         precondition(window.makeFirstResponder(origin))
-        let key = ranked ? "\t" : "\u{19}"
-        sendKey(key, code: 48, to: window, modifiers: ranked ? [] : .shift)
+        sendKey(ranked ? "\t" : "\u{19}", code: 48, to: window, modifiers: ranked ? [] : .shift)
         let target = ranked ? first : last
         precondition(window.firstResponder === target, "wrong Tab destination from the root")
         precondition(window.makeFirstResponder(origin))
@@ -848,9 +847,7 @@ extension ExactMacAppDelegate {
       sendKey("\t", code: 48, to: paneWindow)
       precondition(paneWindow.firstResponder === head, "Tab did not enter the sheet in order")
       sendKey("\t", code: 48, to: paneWindow)
-      guard paneWindow.firstResponder === middle else {
-        fatalError("Tab reached \(String(describing: paneWindow.firstResponder)) with ranked=\(ranked)")
-      }
+      precondition(paneWindow.firstResponder === middle, "wrong second Tab (ranked=\(ranked))")
       sendKey("\u{19}", code: 48, to: paneWindow, modifiers: .shift)
       precondition(paneWindow.firstResponder === head)
       precondition(paneWindow.makeFirstResponder(nil))

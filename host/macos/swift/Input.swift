@@ -25,13 +25,15 @@ extension SessionView {
   func traverseContent(from view: NSView, forward: Bool) -> Bool {
     rebuildKeyViewLoopIfNeeded()
     guard let owner = macInputWindow(self) else { return false }
-    let wrap = view === self || view === routeSheets.front?.contentView
+    let wrap =
+      view === self || view === routeSheets.front?.contentView
       || view === (forward ? lastContentStop : firstContentStop)
     if wrap || (view is SceneControlView && view.nextKeyView != nil) {
       let next = wrap ? firstContentStop : view.nextKeyView
       let previous = wrap ? lastContentStop : view.previousKeyView
       guard let target = forward ? next : previous,
-        target.window === owner, target.canBecomeKeyView else { return false }
+        target.window === owner, target.canBecomeKeyView
+      else { return false }
       return owner.makeFirstResponder(target)
     }
     // Explicitly focused negative ranks are outside the cycle.
@@ -465,7 +467,8 @@ extension NSWindow {
   func handleContentTab(_ event: NSEvent, _ host: SessionView, from root: NSView) -> Bool {
     guard event.type == .keyDown, event.keyCode == 48,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-      macInputWindow(host) === self else { return false }
+      macInputWindow(host) === self
+    else { return false }
     let atRoot = firstResponder === self || firstResponder === root
     guard let origin = atRoot ? root : firstResponder as? SceneControlView else { return false }
     if atRoot && host.dispatchMacKeyEvent(event) { return true }
