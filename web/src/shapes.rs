@@ -59,13 +59,15 @@ impl ViewFunctions {
     }
 
     pub fn compute(&mut self, plan: &Plan, scope: &crate::expr::Scope, body: &str) -> String {
-        let env = environment(plan, scope);
         if scope.root_text {
             return self.declare("_,k", body);
         }
+        let env = environment(plan, scope);
         let locals = env
             .iter()
             .enumerate()
+            // A substring match can keep an extra local but never drops a reference.
+            .filter(|(_, name)| body.contains(name.as_str()))
             .map(|(at, name)| format!("const {name}=env.at(-{});", env.len() - at))
             .collect::<String>();
         self.declare("_,k,env", &format!("{locals}{body}"))
