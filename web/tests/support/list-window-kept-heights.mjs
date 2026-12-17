@@ -487,16 +487,16 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       await back(page);
       await frames(page);
       expect(await waiting(), 'the abbreviated list waits for the translated offset').toBe(true);
-      const clamped = await page.getByTestId('list').evaluate(node => ({
-        y: node.scrollTop, max: node.scrollHeight - node.clientHeight,
-      }));
-      expect(clamped.y, 'the abbreviated list stops at its current end').toBe(clamped.max);
+      const [y, max] = await page.getByTestId('list').evaluate(node => [node.scrollTop, node.scrollHeight - node.clientHeight]);
+      expect(y, 'the abbreviated list stops at its current end').toBe(max);
       if (order === 'wheel') {
         await page.mouse.move(200, 220);
+        await page.evaluate(() => addEventListener('wheel', () => { window.wheeled = true; }, { once: true }));
         await page.mouse.wheel(0, -320);
-        await page.waitForFunction(y => document.querySelector('[data-testid=list]').scrollTop < y, clamped.y);
+        await page.waitForFunction(() => window.wheeled);
         await frames(page);
         expect(await waiting(), 'a wheel cancels the pending placement').toBe(false);
+        await page.waitForFunction(y => document.querySelector('[data-testid=list]').scrollTop < y, y);
         await click(page, 'fill-84');
         for (const row of await samples(page, 'element')) expect(row.key).not.toBe(before.key);
         return;
