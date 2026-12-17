@@ -347,6 +347,23 @@ impl Built {
         }
     }
 
+    // A replacement carries a removal on the wire, so the validated
+    // revision also installs the staged navigation facts (LLP 1270.007).
+    #[cfg(exact_native)]
+    pub(crate) fn keeps_bar_rows(&self, last: &Projection) -> bool {
+        !self.removed.is_empty()
+            && !self.fresh.is_empty()
+            && self.backs.is_empty()
+            && self.entries == last.tables.sides.entries
+            && last.nav.as_ref().is_some_and(|nav| {
+                nav.keeps_hidden_bars(
+                    &last.keyed.backs,
+                    self.removed.iter().map(|r| r.1),
+                    &self.nav_updates,
+                )
+            })
+    }
+
     /// Every changed parent is rebuilt, so checking the held paths covers
     /// inserts inside a dialog as well as edits and removals.
     #[cfg(exact_native)]

@@ -52,6 +52,7 @@ pub(super) struct NavUpdate {
 #[derive(Clone, Default)]
 pub(super) struct Navigation {
     column_routes: Box<[u32]>,
+    tabbed: bool,
     nodes: BTreeMap<u32, NavNode>,
     routes: BTreeMap<u32, NavRoute>,
     names: BTreeMap<String, BTreeSet<u32>>,
@@ -77,6 +78,7 @@ impl Tree for RouteTree<'_> {
 impl Navigation {
     pub fn new(plan: &exact_plan::Plan) -> Self {
         Self {
+            tabbed: exact_core_plan::tabs(plan) != 0,
             column_routes: plan
                 .route_splits
                 .iter()
@@ -85,6 +87,35 @@ impl Navigation {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    // header_bar stops at NO_BAR, or at a first child that is neither
+    // metadata nor a header. A changed child order rebuilds the owner.
+    // Selectors and column chrome can read beyond that prefix.
+    pub(crate) fn keeps_hidden_bars(
+        &self,
+        backs: &BTreeSet<u32>,
+        mut removed: impl Iterator<Item = u32>,
+        updates: &[(u32, NavUpdate)],
+    ) -> bool {
+        !self.tabbed
+            && self.column_routes.is_empty()
+            // An empty Back name marks an outlet, without selecting a control.
+            && backs.iter().all(|n| self.routes.contains_key(n))
+            && self.routes.values().all(|route| {
+                let owner = &self.nodes[&route.node];
+                route.scroll_selector.is_none()
+                    && route.back.as_deref().is_none_or(str::is_empty)
+                    && (owner.facts & fact::NO_BAR != 0
+                        || owner.children.first().is_some_and(|first| {
+                            self.nodes[first].facts & (fact::METADATA | fact::HEADER) == 0
+                                && !updates.iter().any(|(node, _)| node == first)
+                        }))
+            })
+            && removed.all(|node| !self.routes.contains_key(&node))
+            && updates
+                .iter()
+                .all(|(node, row)| row.route.is_none() && !self.routes.contains_key(node))
     }
 
     pub fn extract(

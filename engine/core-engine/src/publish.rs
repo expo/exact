@@ -171,10 +171,10 @@ where
         let (change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
-        let direct = based
-            && self.view.scene.based()
+        let synchronized =
+            based && self.view.scene.based() && !self.receiver.needs_text_comparison();
+        let direct = synchronized
             && !self.view.sites.navigation
-            && !self.receiver.needs_text_comparison()
             && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
         if direct && !structural {
             if let (Some(change), Some(last)) = (change.as_ref(), &self.view.last) {
@@ -219,7 +219,11 @@ where
                     &self.view.entries.rows,
                 )? {
                     Some(mut built) => {
-                        if direct
+                        let hidden = synchronized
+                            && self.view.sites.navigation
+                            && !self.view.status.routed()
+                            && built.keeps_bar_rows(last);
+                        if (direct || hidden)
                             && (!self.view.sites.dialogs
                                 || built.stage_menus(last, self.view.scene.snapshot()))
                         {
