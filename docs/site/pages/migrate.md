@@ -61,8 +61,14 @@ type Note = {
 }
 ```
 
-Then check the file with `cargo run --locked -p exact-cli --bin exact -- check ../my-app/app.contract`. It reports what the migration left, such as an import from a package that Exact 3 does not have. Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
+Then check the file. It reports what the migration left, such as an import from a package that Exact 3 does not have.
+
+```sh
+cargo run --locked -p exact-cli --bin exact -- check ../my-app/app.contract
+```
+
+Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
 
 ## Move app logic and data
 
-Exact 3 gives each Contract source its own named export in `app.ts`, in place of the single `answer` dispatcher. Declare HTTP reads and writes as Contract `source` blocks and durable local rows as Contract `collection`s. On mobile, `app.ts` compiles to `.ibc` for ibex3, not Hermes bytecode. See [Data on the web](../../@main/web/DATA.md) for the TypeScript exports and where each host keeps rows.
+Exact 3 gives each Contract source its own named export in `app.ts`, in place of the single `answer` dispatcher. Declare HTTP reads and writes as Contract `source` blocks, and keep durable local rows in a Contract `collection`. On mobile, `app.ts` compiles to `.ibc` for ibex3, not Hermes bytecode. See [Data on the web](../../@main/web/DATA.md) for the TypeScript exports and where each host keeps rows.
