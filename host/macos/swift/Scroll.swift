@@ -567,24 +567,15 @@ final class SceneScrollView: NSScrollView {
 
   private func installScrollObservers() {
     let nc = NotificationCenter.default
-    observers.append(
-      nc.addObserver(
-        forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main
-      ) { [weak self] _ in
-        self?.handleBoundsDidChange()
-      })
-    observers.append(
+    observers = [
+      nc.addObserver(forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main)
+      { [weak self] _ in self?.handleBoundsDidChange() },
       nc.addObserver(
         forName: NSScrollView.willStartLiveScrollNotification, object: self, queue: .main
-      ) { [weak self] _ in
-        self?.handleWillStartLiveScroll()
-      })
-    observers.append(
-      nc.addObserver(
-        forName: NSScrollView.didEndLiveScrollNotification, object: self, queue: .main
-      ) { [weak self] _ in
-        self?.handleDidEndLiveScroll()
-      })
+      ) { [weak self] _ in self?.handleWillStartLiveScroll() },
+      nc.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: self, queue: .main)
+      { [weak self] _ in self?.handleDidEndLiveScroll() },
+    ]
   }
 
   private func handleWillStartLiveScroll() {
