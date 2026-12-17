@@ -18,6 +18,7 @@ routes nav:
     arrangement-next "/arrangement/:depth"
 
 type Viewport = {
+  arrangementAvailable: bool,
   width: number,
   height: number,
   devicePosture: string,
@@ -384,9 +385,9 @@ component DuoLab:
                     routeName=entry.name,
                     prefix="panes",
                     title="Panes",
-                    nextTitle="Next",
+                    isBack=false,
                     openNext=openPanesNext,
-                    nativeArrangement=paneSupport.available
+                    nativeArrangement=viewport.arrangementAvailable
                   )
                 else:
                   ArrangementScreen(
@@ -394,9 +395,9 @@ component DuoLab:
                     routeName=entry.name,
                     prefix="pushed",
                     title="Pushed panes",
-                    nextTitle="Back",
+                    isBack=true,
                     openNext=back,
-                    nativeArrangement=paneSupport.available
+                    nativeArrangement=viewport.arrangementAvailable
                   )
               if t.name == "arrangement":
                 ArrangementView(
