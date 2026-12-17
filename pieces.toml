@@ -3752,6 +3752,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [45, "Index local images by path and byte count and check the binary section before opening a Linux package (LLP 1231.000 D2)."],
   [40, "Match data window protocols and reserve host facts before binding transport operations (LLP 1231.000 D15)."],
   [22, "Select distinct command protocols for local data, reads and submissions (LLP 1231.000 D15)."],
   [103, "Bind public activity publishers to signed drawing releases and validate replacement records (LLP 1231.000 D30)."],
