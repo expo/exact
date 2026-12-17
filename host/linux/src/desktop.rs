@@ -11,6 +11,7 @@ pub use documents::run as run_documents;
 pub use script::run as run_script;
 #[cfg(feature = "activities")]
 pub mod activity;
+mod appearance;
 mod backend;
 #[cfg(feature = "camera")]
 pub mod camera;
@@ -1233,7 +1234,9 @@ async fn session(
     let companion =
         activities.map(|display| glib::spawn_future_local(display.serve(input.clone())));
     let (send, mut frames) = unbounded();
+    let (system_dark, _appearance) = appearance::Watch::start(window.settings(), &input);
     let channels = worker::Channels {
+        system_dark,
         entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),

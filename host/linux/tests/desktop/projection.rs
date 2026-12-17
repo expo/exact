@@ -397,6 +397,7 @@ fn replies(host: Host<(), impl Http>, actions: impl IntoIterator<Item = Action>)
         16.,
         Instant::now(),
         Channels {
+            system_dark: false,
             entry: Default::default(),
             #[cfg(feature = "commands")]
             commands: false,
@@ -765,4 +766,73 @@ fn seeded_scroll_keeps_mounted_rows_over_the_viewport_until_refill() {
     assert_eq!(position.offset, 0.);
     scroll.apply(&first);
     assert_eq!(shown(), 0);
+}
+
+#[test]
+fn seeded_scheme_command_alone_repaints_the_retained_controls() {
+    let plan = contract::compile(
+        r##"component App:
+  action night:
+    setScheme("dark")
+  action day:
+    setScheme("light")
+  action auto:
+    setScheme("system")
+  view:
+    column:
+      button testId="night" appearance="none" background-color="light-dark(#ffffff, #223344)" press=night:
+        text "Night" color="light-dark(#102030, #fedcba)"
+      button "Day" testId="day" press=day
+      button "System" testId="auto" press=auto
+"##,
+    ).unwrap();
+    #[cfg(feature = "reader-trial")]
+    let provider = reader::Documents::default();
+    #[cfg(not(feature = "reader-trial"))]
+    let provider = ();
+    let host: Host<(), _> = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
+    let target = |name| {
+        let node = host.find(name).unwrap();
+        Target {
+            visit: 1,
+            node,
+            generation: host
+                .surface()
+                .view
+                .snapshot
+                .item(node)
+                .unwrap()
+                .node
+                .generation,
+        }
+    };
+    let night = target("night");
+    let day = target("day");
+    let auto = target("auto");
+    let frames = replies(
+        host,
+        [
+            Action::Presented(1),
+            Action::Press(night),
+            Action::Press(day),
+            Action::Presented(1),
+            Action::Presented(2),
+            Action::SystemDark(true),
+            Action::Presented(3),
+            Action::Press(auto),
+            Action::Presented(4),
+            Action::SystemDark(false),
+            Action::End,
+        ],
+    );
+    let colors: Vec<_> = frames
+        .iter()
+        .map(|f| {
+            let button = f.controls.iter().find(|c| c.target == night).unwrap();
+            (button.background.unwrap().background_light, button.ink)
+        })
+        .collect();
+    let light = (0xffffffff, Some(0x102030ff));
+    let dark = (0x223344ff, Some(0xfedcbaff));
+    assert_eq!(colors, [light, dark, light, dark, light]);
 }
