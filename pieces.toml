@@ -1303,6 +1303,7 @@ grow = [
   [38, "Send visit titles to native Back items on metadata changes while preserving the chevron (LLP 1172.007 E7)."],
   [45, "Keep authored header groups on native horizontal and vertical toolbars (LLP 1172.007 E7)."],
   [-3, "Limit navigation ordering to parents of outlets and split columns (LLP 1172.007 E7)."],
+  [17, "Compress standalone iOS icons and check the asset compiler arguments for both device families (LLP 1242 D3)."],
 ]
 
 [[piece]]
