@@ -271,6 +271,26 @@ fn ios_deployment_target_agrees_with_the_bundle_minimum() {
 }
 
 #[test]
+fn status_bar_declarations_select_only_the_optional_controller_source() {
+    for (attr, reloadable, selected) in [
+        ("", false, false),
+        (r#"status-bar-animation="fade""#, false, false),
+        (r#"status-bar-style="auto""#, false, true),
+        ("system-bars-hidden=false", false, true),
+        ("", true, true),
+    ] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    column {attr}\n")).unwrap();
+        let mut sources = Vec::new();
+        super::select_system_bars(&mut sources, &plan, reloadable);
+        assert_eq!(sources.len(), usize::from(selected), "{attr}");
+        if let Some(path) = sources.first() {
+            assert!(path.ends_with("system-bars/SystemBars.swift") && path.is_file());
+        }
+    }
+}
+
+#[test]
 fn blur_links_only_the_renderers_the_product_can_use() {
     for (filter, tier2, label, glyph) in [
         ("none", false, false, false),
