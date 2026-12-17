@@ -279,7 +279,7 @@ extension TabHandoffEdge2IOSTests {
             stub.makeContainer = nil
         }
         stub.activate()
-        XCTAssertTrue(started)
+        waitFor("selected tab unpinned", giveUp: { !stub.offeredTabNodes.isEmpty }) { started }
         XCTAssertTrue(stub.offeredTabNodes.isEmpty)
         XCTAssertTrue(nav.tabOwner === tabs)
         XCTAssertEqual(nav.routerTab, selection)
