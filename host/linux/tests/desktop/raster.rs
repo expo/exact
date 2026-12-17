@@ -188,3 +188,58 @@ fn seeded_canvas_backings_keep_their_own_identity_and_pixels() {
     assert_eq!(*target.data().unwrap(), 0x80640032u32.to_ne_bytes());
     assert!(drawn.changed(&Photo::canvas(None)));
 }
+
+#[test]
+fn seeded_equal_files_share_pixels_but_keep_their_sources() {
+    let plan = contract::compile(
+        r#"component App:
+  state ready = false
+  action loaded:
+    ready = true
+  view:
+    column:
+      image "assets/a.png" width=20 height=20 load=loaded
+      image "assets/b.png" width=30 height=30 load=loaded
+      image "assets/c.png" width=40 height=40 load=loaded
+"#,
+    )
+    .unwrap();
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (360, 240), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let rows = host.engine.image_and_vector_rows().unwrap().0;
+    let scene = host.snapshot();
+    let mut inputs = api::Images::default();
+    for row in &rows {
+        let mut bytes = Vec::new();
+        let mut writer = png::Encoder::new(&mut bytes, 1, 1).write_header().unwrap();
+        writer
+            .write_image_data(&[u8::from(row.source == "assets/c.png")])
+            .unwrap();
+        writer.finish().unwrap();
+        inputs.files.insert(row.source.clone(), bytes);
+    }
+    let mut cache = Cache::new(inputs, mpsc::channel().0);
+    let (photos, sizes) = cache.resolve(&(), scene, &rows, 16.);
+    let pixels = |i: usize| {
+        let Some(Asset::Pixels(image)) = &photos[&rows[i].node].asset else {
+            panic!("missing image")
+        };
+        image
+    };
+    assert!(Arc::ptr_eq(pixels(0), pixels(1)));
+    assert!(!Arc::ptr_eq(pixels(0), pixels(2)));
+    let changes = cache.outcomes(scene, &rows, &HashMap::new());
+    assert_eq!(changes.len(), 3);
+    assert_eq!(sizes.len(), 3);
+    for ((change, size), row) in changes.iter().zip(sizes).zip(&rows) {
+        assert!(change.loaded);
+        assert_eq!(change.row.source, row.source);
+        assert_eq!(size.source, row.source);
+    }
+    let (next, _) = cache.resolve(&(), scene, &rows[1..2], 16.);
+    let Some(Asset::Pixels(remaining)) = &next[&rows[1].node].asset else {
+        panic!("missing alias")
+    };
+    assert!(Arc::ptr_eq(pixels(0), remaining));
+}

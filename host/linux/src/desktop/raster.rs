@@ -50,6 +50,7 @@ pub(super) fn deliver(
 pub(super) struct Cache {
     notified: HashMap<u32, Outcome>,
     inputs: api::Images,
+    aliases: HashMap<String, String>,
     current: HashMap<String, State>,
     displayed: HashMap<(u32, u32), String>,
     events: Sender<Action>,
@@ -63,9 +64,31 @@ pub(super) struct Photo {
     fit: u32,
 }
 
+// Alias only the stored pixels. Nodes and results keep the source from the plan.
+fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a str {
+    aliases.get(source).map_or(source, String::as_str)
+}
+
 impl Cache {
-    pub fn new(inputs: api::Images, events: Sender<Action>) -> Self {
+    pub fn new(mut inputs: api::Images, events: Sender<Action>) -> Self {
+        let mut aliases = HashMap::new();
+        if inputs.files.len() > 1 {
+            let mut originals = std::collections::BTreeMap::new();
+            for (path, bytes) in &inputs.files {
+                if path.starts_with("symbol:") || path.ends_with(".svg") {
+                    continue;
+                }
+                let first = originals.entry((bytes.len(), bytes)).or_insert(path);
+                if *first != path {
+                    aliases.insert(path.clone(), (*first).clone());
+                }
+            }
+            for path in aliases.keys() {
+                inputs.files.remove(path);
+            }
+        }
         Self {
+            aliases,
             inputs,
             notified: HashMap::new(),
             current: HashMap::new(),
@@ -100,7 +123,7 @@ impl Cache {
             let loaded = if row.kind == 2 {
                 drawings.contains_key(&row.node)
             } else {
-                match self.current.get(&row.source) {
+                match self.current.get(raster_key(&self.aliases, &row.source)) {
                     Some(State::Ready(_)) => true,
                     Some(State::Failed) => false,
                     _ => continue,
@@ -152,6 +175,7 @@ impl Cache {
     }
 
     fn start(&mut self, http: &impl Http, url: &str) {
+        let url = raster_key(&self.aliases, url);
         if self.current.contains_key(url) {
             return;
         }
@@ -201,7 +225,7 @@ impl Cache {
     ) -> (HashMap<u32, Photo>, Vec<ImageSize>) {
         let mut held = rows
             .iter()
-            .map(|r| r.source.as_str())
+            .map(|r| raster_key(&self.aliases, &r.source))
             .collect::<std::collections::HashSet<_>>();
         self.displayed.retain(|&(node, generation), _| {
             scene
@@ -221,18 +245,19 @@ impl Cache {
                 (symbol, symbol)
             } else {
                 self.start(http, &row.source);
-                let state = self.current.get(&row.source);
+                let source = raster_key(&self.aliases, &row.source);
+                let state = self.current.get(source);
                 let key = (row.node, item.node.generation);
                 // Keep the last good picture while its replacement is pending
                 // or failed. Never report its dimensions for a different URL.
                 let painted = if matches!(state, Some(State::Ready(_))) {
-                    Some(&row.source)
+                    Some(source)
                 } else {
-                    self.displayed.get(&key)
+                    self.displayed.get(&key).map(String::as_str)
                 };
                 let asset = painted.and_then(|url| match self.current.get(url) {
                     Some(State::Ready(image)) => {
-                        displayed.insert(key, url.clone());
+                        displayed.insert(key, url.to_owned());
                         Some(image.clone())
                     }
                     _ => None,
