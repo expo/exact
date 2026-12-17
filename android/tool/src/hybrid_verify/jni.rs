@@ -6,24 +6,25 @@ pub(super) fn verify(
     classes: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
+    let settings = plan.root_settings_required();
     let placement = exact_core_plan::lists::places(plan);
     let wake = exact_core_plan::wakelock_required(plan);
     for (name, required) in [
         ("exact.android.PlacementNative", placement),
+        ("exact.android.SettingsNative", settings),
         ("exact.android.LocalCalls", calls),
         ("exact.android.app.GeneratedLocalCalls", calls),
         ("exact.android.power.WakeNative", wake),
     ] {
         if classes.contains(name) != required {
-            return Err(format!(
-                "Android class {name} disagrees with the packaged plan (required={required})"
-            ));
+            return Err(format!("DEX class {name} mismatch (required={required})"));
         }
     }
     for (name, required) in [
         ("Java_exact_android_PlacementNative_scale", placement),
         ("Java_exact_android_PlacementNative_answer", placement),
         ("Java_exact_android_PlacementNative_scroll", placement),
+        ("Java_exact_android_SettingsNative_createApp", settings),
         ("Java_exact_android_LocalCalls_take", calls),
         ("Java_exact_android_LocalCalls_complete", calls),
         ("Java_exact_android_LocalCalls_sample", calls),
@@ -34,9 +35,7 @@ pub(super) fn verify(
             .filter_map(parse_nm_symbol_line)
             .any(|(ty, symbol)| matches!(ty, 'T' | 'W') && symbol == name);
         if exported != required {
-            return Err(format!(
-                "Android JNI export {name} disagrees with the packaged plan (required={required})"
-            ));
+            return Err(format!("JNI export {name} mismatch (required={required})"));
         }
     }
     Ok(())
