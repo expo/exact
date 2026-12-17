@@ -3250,6 +3250,7 @@ grow = [
   [13, "Share local WebKit configuration and match prepared views to document policy (LLP 1253.002 D5)."],
   [10, "Apply the compiled local rules to each fresh Mac reader configuration (LLP 1253.002 D5)."],
   [12, "Wait for the local reader viewport to match the requested width before publishing height (LLP 1253.002 D3)."],
+  [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
 ]
 
 [[piece]]
@@ -3782,6 +3783,7 @@ grow = [
   [66, "Reuse intrinsic label measurements on the worker across virtual list rows (LLP 1231.000 D3)."],
   [23, "Keep one copy of identical installed raster files and preserve each node’s source (LLP 1231.000 D3)."],
   [28, "Use the default GTK title bar for fixed plans without routes or dialogs and keep Back for other windows (LLP 1231.000 D3)."],
+  [52, "Reuse a bounded reduction of a shared raster for identical allocations at unit scale (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

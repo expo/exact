@@ -1208,7 +1208,7 @@ impl Native {
         } else if let Some(photo) = &c.photo {
             // A button can replace its child. Only a direct drawing area keeps its callback.
             if !w.is::<DrawingArea>() || self.drawing.changed(photo) {
-                photo.apply(w, c.palette.dark, sources);
+                photo.apply(w, c, sources);
             }
         } else if let Some(graphic) = &c.graphic {
             self.drawing = raster::Drawing::default();
