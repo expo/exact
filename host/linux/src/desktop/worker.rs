@@ -595,7 +595,7 @@ fn project(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
-                    rows: host.engine.list_placement(node)
+                    rows: host.engine.list_rows(node)
                         .and_then(|_| scroll::mounted_rows(scene, &item.children)),
                     snap: scroll::stops(scene, companion, node),
                 });
