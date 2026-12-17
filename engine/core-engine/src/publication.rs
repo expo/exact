@@ -1,4 +1,3 @@
-use super::viewport::publish_overflow;
 use super::*;
 use crate::carried::remove_rows;
 #[cfg(exact_core_no_std)]
@@ -875,6 +874,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
                 );
             }
+            if kind == Kind::Box && SELECT & exact_core_plan::STYLED != 0 {
+                helpers::mount_view_reader(core, row.id, node, sides);
+            }
             if let Some(tables) = linked {
                 if let Some(viewport) = tables.viewport {
                     viewport(&row.properties, node, sides)?;
@@ -930,6 +932,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             )? {
                 side(sides, paint);
             }
+        }
+        #[cfg(any(exact_apple_world, test))]
+        if kind == Kind::Canvas {
+            side(sides, exact_scene::Site::new(node, site.declaration));
         }
         #[cfg(exact_native)]
         let presentation = self
@@ -1148,7 +1154,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         crate::native::press_feedback(sides, node, flags, paint.as_ref());
         let item = Node::new(node, generation, kind as u32, flags, x, y, width, height);
         if site.clips || flags & exact_scene::flag::SCROLLS != 0 {
-            publish_overflow::<SELECT>(
+            super::viewport::publish_overflow::<SELECT>(
+                core,
                 sides,
                 &host,
                 site.clips,
