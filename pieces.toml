@@ -3451,6 +3451,7 @@ grow = [
   [3, "Report ordinary field visibility to Windows UI Automation (LLP 1197 D2)."],
   [116, "Offer Windows spelling suggestions for one selected word in an editable field (LLP 1197 D2)."],
   [47, "Finish pending Windows edits before close and wait on the engine thread while draining frame replies (LLP 1197 D2)."],
+  [2, "Pass the full Windows UI Automation word count to the editor (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3487,6 +3488,7 @@ grow = [
   [12, "Keep the last painted keystroke for Windows Backspace in a spare history slot (LLP 1197 D2)."],
   [8, "Collapse selections across hard breaks before Windows layout completes (LLP 1197 D2)."],
   [20, "Seek nearby Windows word stops for keyboard and accessibility navigation and word deletion (LLP 1197 D2)."],
+  [12, "Return signed Windows word movement and keep a nonempty range on the last word (LLP 1197 D2)."],
 ]
 
 [[piece]]
