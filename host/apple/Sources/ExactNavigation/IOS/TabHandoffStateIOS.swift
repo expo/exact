@@ -681,11 +681,13 @@ extension NavigationHost {
         if tabOwner === owner, tabHandoff.activatingOwnerTerm == tabOwnerTerm { syncNextTurn() }
     }
 
-    func beginTabContainerOffer() {
+    func offerMountedTabs(_ tabs: NavigationTabs, selected: Int) -> UIViewController? {
+        // Unpinning a retained UITab or releasing its clearance can start another appearance.
+        // A deferred offer uses the same stack restoration as a decline, but remains pending.
+        guard !tabAppearancePending else { return nil }
         tabContainerAsked = true
         tabHandoff.activatingOwnerTerm = nil
-        // The stacks must leave Exact's row clearance behind, even for a synchronous transfer.
-        releaseRowStacks()
+        return askTabContainer(tabs, selected: selected)
     }
 
     /// At a cold launch the module connects after first pixel: Exact's tab

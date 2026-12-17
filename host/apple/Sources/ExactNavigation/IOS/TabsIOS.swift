@@ -1117,7 +1117,8 @@ extension NavigationHost {
             Self.mergeTabBarItems(pinnedReplacements.compactMap { $0.replacement.tabBarItem }, into: &priorItems)
             tabHandoff.priorItems = priorItems
         }
-        beginTabContainerOffer()
+        // Exact's row clearance belongs to its owner, not the transferred stacks (LLP 1083.000 D4).
+        releaseRowStacks()
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
             let replaced = tabHandoff.replacedPinnedStacks
@@ -1141,7 +1142,7 @@ extension NavigationHost {
             in: retiring as? TabController
         ) {
             autoreleasepool {
-                owned = askTabContainer(tabs, selected: offeredSelected)
+                owned = offerMountedTabs(tabs, selected: offeredSelected)
             }
         }
         func mergeOfferedItems() -> [UITabBarItem] {

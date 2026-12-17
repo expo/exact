@@ -357,7 +357,7 @@ extension NavigationHost {
         let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
         var priorItems = offeredNavs.compactMap(\.tabBarItem)
         tabHandoff.priorItems = priorItems
-        beginTabContainerOffer()
+        releaseRowStacks()
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
             tabHandoff.priorItems = []
@@ -369,7 +369,7 @@ extension NavigationHost {
         let preAskSceneResponder = Self.findFirstResponderInScene(of: retiring.viewIfLoaded?.window)
         var owned: UIViewController?
         autoreleasepool {
-            owned = askTabContainer(tabs, selected: offeredSelected)
+            owned = offerMountedTabs(tabs, selected: offeredSelected)
         }
         func mergeOfferedItems() -> [UITabBarItem] {
             var all = priorItems

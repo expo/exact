@@ -244,6 +244,60 @@ extension TabHandoffEdge2IOSTests {
         XCTAssertEqual(stub.offeredTabNodes.count, 1)
     }
 
+    @available(iOS 18.0, *)
+    func testColdOfferWaitsForDisappearanceStartedWhileUnpinningTheSelectedTab() throws {
+        try checkUnpinDuringActivation(accept: false)
+    }
+
+    @available(iOS 18.0, *)
+    func testColdAdoptionWaitsForDisappearanceStartedWhileUnpinningTheSelectedTab() throws {
+        try checkUnpinDuringActivation(accept: true)
+    }
+
+    @available(iOS 18.0, *)
+    private func checkUnpinDuringActivation(accept: Bool) throws {
+        let stub = TabContainerStub()
+        let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "unpin-appearance", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        settleTabs(nav)
+        let destination = accept ? adoptingTabs(stub) : tabs
+        let selection = nav.routerTab
+        var retained: UITab?
+        var started = false
+        stub.onTabs = { controller, event in
+            if event == 0 { retained = (controller as? UITabBarController)?.selectedTab }
+        }
+        stub.onNavigation = { _, built in
+            guard built, retained != nil, !started else { return }
+            started = true
+            tabs.beginAppearanceTransition(false, animated: false)
+        }
+        defer {
+            stub.onNavigation = nil
+            stub.onTabs = nil
+            stub.makeContainer = nil
+        }
+        stub.activate()
+        XCTAssertTrue(started)
+        XCTAssertTrue(stub.offeredTabNodes.isEmpty)
+        XCTAssertTrue(nav.tabOwner === tabs)
+        XCTAssertEqual(nav.routerTab, selection)
+        XCTAssertTrue(tabs.selectedViewController === nav.tabStack(selection))
+        XCTAssertTrue(nav.syncOwed)
+        if started { tabs.endAppearanceTransition() }
+        settleTabs(nav)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
+        XCTAssertTrue(nav.tabOwner === destination)
+        let selected = try XCTUnwrap(nav.tabStack(selection))
+        XCTAssertTrue(destination.selectedViewController === selected)
+        XCTAssertTrue(selected.parent === destination)
+        nav.replayHatches()
+        settleTabs(nav)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
+        withExtendedLifetime(retained) {}
+    }
+
     func testRetiringAColdTabOwnerCancelsItsAppearanceRetry() throws {
         let stub = TabContainerStub()
         let (session, _) = try bootLaunch("EXACT_SEARCH_TAB_FORMS_PLAN", label: "retiring-tabs", natives: stub)
