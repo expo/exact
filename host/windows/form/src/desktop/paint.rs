@@ -92,7 +92,7 @@ unsafe fn compose(
     surface: &IDWriteBitmapRenderTarget,
     factory: &IDWriteFactory,
     target: &ID2D1DCRenderTarget,
-) -> Result<()> {
+) -> Result<HDC> {
     let (w, h) = view.pixels;
     let size = surface.GetSize()?;
     if (size.cx, size.cy) != (w, h) {
@@ -140,19 +140,11 @@ unsafe fn compose(
     for item in &page.labels {
         label(dc, item, view, factory, target)?;
     }
-    Ok(())
+    Ok(dc)
 }
 
-unsafe fn draw(
-    hwnd: HWND,
-    page: &Page,
-    view: Viewport,
-    surface: &IDWriteBitmapRenderTarget,
-    factory: &IDWriteFactory,
-    target: &ID2D1DCRenderTarget,
-) -> Result<bool> {
+unsafe fn copy(hwnd: HWND, view: Viewport, dc: HDC) -> Result<bool> {
     let (w, h) = view.pixels;
-    compose(page, view, surface, factory, target)?;
     // The window or its contrast theme can change during the offscreen draw.
     if Viewport::read(hwnd)? != view {
         return Ok(false);
@@ -161,17 +153,7 @@ unsafe fn draw(
     if window.is_invalid() {
         return Err(E_FAIL.into());
     }
-    let result = BitBlt(
-        window,
-        0,
-        0,
-        w,
-        h,
-        Some(surface.GetMemoryDC()),
-        0,
-        0,
-        SRCCOPY,
-    );
+    let result = BitBlt(window, 0, 0, w, h, Some(dc), 0, 0, SRCCOPY);
     ReleaseDC(Some(hwnd), window);
     result.map(|_| true)
 }
@@ -191,7 +173,8 @@ pub(super) fn present(
             .CreateBitmapRenderTarget(None, 1, 1)?;
         let target = Line::software_target()?;
         for (page, view) in pages {
-            let copied = draw(HWND(handle as _), &page, view, &surface, &factory, &target)?;
+            let dc = compose(&page, view, &surface, &factory, &target)?;
+            let copied = copy(HWND(handle as _), view, dc)?;
             if done.send((page, copied.then_some(view))).is_err() {
                 break;
             }

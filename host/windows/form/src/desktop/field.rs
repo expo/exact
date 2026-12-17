@@ -449,16 +449,8 @@ impl Control {
             SetDCBrushColor(dc, colors.map_or(COLORREF(0xffffff), |c| c.paper));
             FillRect(dc, &rect, brush);
             let focused = GetFocus() == self.hwnd;
-            SetDCBrushColor(
-                dc,
-                if let Some(colors) = colors {
-                    colors.text
-                } else if focused {
-                    COLORREF(0x765f16)
-                } else {
-                    COLORREF(0xd6cbc2)
-                },
-            );
+            let border = COLORREF(if focused { 0x765f16 } else { 0xd6cbc2 });
+            SetDCBrushColor(dc, colors.map_or(border, |c| c.text));
             FrameRect(dc, &rect, brush);
             if focused {
                 let _ = InflateRect(&mut rect, -1, -1);

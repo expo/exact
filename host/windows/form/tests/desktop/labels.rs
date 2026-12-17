@@ -118,8 +118,7 @@ fn seeded_contrast_replaces_the_page_and_visible_label_colors() -> Result<()> {
             if !visible {
                 page.labels[0].color = 0;
             }
-            compose(&page, view, &surface, &factory, &target)?;
-            let dc = surface.GetMemoryDC();
+            let dc = compose(&page, view, &surface, &factory, &target)?;
             assert_eq!(GetPixel(dc, 0, 0), colors.paper);
             assert_eq!(
                 GetPixel(dc, 12, 23),
