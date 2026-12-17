@@ -3601,6 +3601,7 @@ interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
   [520, "Retire sibling windows, pending frames and waiting submissions when a guarded route resets (LLP 1231.000 D25)."],
+  [13, "Keep a Cairo source for the life of a mounted raster drawing (LLP 1231.000 D3)."],
   [157, "Run gestures in command and data windows and reject contacts across worker replies (LLP 1231.000 D9)."],
   [25, "Keep the installed GTK drawing for an unchanged raster and fit (LLP 1231.000 D3)."],
   [9, "Consume the Linux package buffer at decode so windows retain only decoded inputs (LLP 1231.000 D2)."],
