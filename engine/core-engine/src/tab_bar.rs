@@ -258,22 +258,14 @@ fn collect_tabs(
             return None;
         }
         let carried = row.properties.carried();
-        let selected = carried
-            .as_ref()
-            .and_then(|c| c.get(PropId::AccessibilitySelected as u16))
-            .is_some_and(|v| matches!(v, Value::Bool(true)));
-        let disabled = carried
-            .as_ref()
-            .and_then(|c| c.get(PropId::Disabled as u16))
-            .is_some_and(|v| matches!(v, Value::Bool(true)));
-        let is_search = carried
-            .as_ref()
-            .and_then(|c| c.get(PropId::Rel as u16))
-            .is_some_and(|v| {
-                matches!(v, Value::Str(s) if s.with_str(|w| {
-                    w.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("search"))
-                }))
-            });
+        let prop = |id: PropId| carried.as_ref().and_then(|c| c.get(id as u16));
+        let selected = matches!(prop(PropId::AccessibilitySelected), Some(Value::Bool(true)));
+        let disabled = matches!(prop(PropId::Disabled), Some(Value::Bool(true)));
+        let is_search = prop(PropId::Rel).is_some_and(|v| {
+            matches!(v, Value::Str(s) if s.with_str(|w| {
+                w.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("search"))
+            }))
+        });
 
         let (title, symbol, badge) = extract_tab_parts(cid, reader, numbers, item_index, tables);
         out.push(TabSpec {
