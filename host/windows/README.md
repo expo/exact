@@ -445,8 +445,10 @@ other controls, services and password fields in supplied plans.
 To try hardware Direct2D for ordinary editable fields, run
 `cargo run -p exact-windows-form --features gpu-fields` on Windows.
 The form still copies the pixels to each child window through GDI.
-Password fields use the software painter. Omit the feature for the
-default software build.
+For a focused plain field, both painters can save up to 1 MiB each
+of ordinary and highlighted pixels. Moving a selection within the
+painted area only copies pixels. Password fields use software.
+Omit the feature for the default software build.
 
 Run each comparison alone in a signed-in session. Each uses a separate
 desktop. The first two compare each edit with a fresh paint on the
