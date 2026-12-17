@@ -70,13 +70,13 @@ pub(in crate::desktop) fn installed(
         origin: boot.origin,
         presenter,
         installed: embedded
-            .local
+            .session
             .installed
             .as_ref()
             .map(|i| i.facts())
             .unwrap_or_default(),
         #[cfg(feature = "signed-live")]
-        name: embedded.local.name,
+        name: embedded.session.name,
         config,
     };
     app.private()?.observed(

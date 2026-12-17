@@ -18,7 +18,7 @@ pub struct Native {
 pub struct Content {
     pub native: Native,
     pub drawing: activity::Drawing,
-    pub local: activity::Local,
+    pub session: activity::Local,
 }
 
 pub fn measure(mut file: impl std::io::Read) -> Result<[u8; 32], String> {
@@ -148,6 +148,6 @@ pub fn open(bytes: &[u8], domain: &str, profile: &str) -> Result<Content, String
     Ok(Content {
         native,
         drawing,
-        local: activity::local(app, plan)?,
+        session: activity::local(app, plan)?,
     })
 }

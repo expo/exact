@@ -507,7 +507,8 @@ pub fn updated_vulkan<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
     let check = |content: &api::delivery::linked::Content,
                  data: &D,
                  projector: &Option<Box<dyn Projector<P>>>| {
-        if content.drawing != roster(data, projector) || content.local.plan.app_id != data.app_id()
+        if content.drawing != roster(data, projector)
+            || content.session.plan.app_id != data.app_id()
         {
             return Err("The installed drawing providers do not match the release.".to_owned());
         }
@@ -524,7 +525,7 @@ pub fn updated_vulkan<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         |launch, mut content, mut witness| loop {
             let (data, projector) = make();
             check(&content, &data, &projector)?;
-            let mut ready = installed_ready(content.local, content.drawing, file.clone(), false)?;
+            let mut ready = installed_ready(content.session, content.drawing, file.clone(), false)?;
             ready.installed = Some(launch.facts.clone());
             ready.witness = witness.take();
             if present(ready, data, scale, vulkan::factory, projector)? == Exit::Closed {
