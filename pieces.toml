@@ -3251,6 +3251,7 @@ grow = [
   [10, "Apply the compiled local rules to each fresh Mac reader configuration (LLP 1253.002 D5)."],
   [12, "Wait for the local reader viewport to match the requested width before publishing height (LLP 1253.002 D3)."],
   [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
+  [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
 ]
 
 [[piece]]

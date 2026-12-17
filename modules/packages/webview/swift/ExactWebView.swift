@@ -59,6 +59,9 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private var detached = false
   private var local = false
   fileprivate var terminated: (() -> Void)?
+  #if os(iOS)
+    weak var reader: ExactWebViewReader?
+  #endif
   private var initialRequest = true
   private var finished = false
   private var probe: UInt64 = 0
@@ -93,6 +96,10 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   }
 
   public func detach() {
+    #if os(iOS)
+      if reader?.scrollView.delegate === self { reader?.scrollView.delegate = nil }
+      reader = nil
+    #endif
     detached = true
     probe &+= 1
     onLoadCommit = nil
@@ -140,6 +147,9 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    #if os(iOS)
+      reader?.resetViewport()
+    #endif
     if let url = webView.url?.absoluteString {
       onLoadCommit?(url)
     }
@@ -216,6 +226,79 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
         self.onContentHeight?(height)
       }
     }
+  }
+}
+
+#if os(iOS)
+  extension ExactWebViewNavigationGate: UIScrollViewDelegate {
+    // A page can switch viewport-fit without changing the frame or safe area.
+    public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+      reader?.setNeedsLayout()
+    }
+  }
+
+  final class ExactWebViewReader: WKWebView {
+    private var viewportSize: CGSize?
+
+    func resetViewport() {
+      viewportSize = nil
+      setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      resetViewport()
+    }
+
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard window != nil, !bounds.isEmpty else { return }
+      updateViewport(safeAreaInsets)
+    }
+
+    func updateViewport(_ local: UIEdgeInsets) {
+      // WebKit opts out of scroll adjustment for viewport-fit=cover.
+      // Leave those edges to the page's CSS safe-area environment.
+      let cover = scrollView.contentInsetAdjustmentBehavior == .never
+      let current = cover ? .zero : local
+      if #available(iOS 26.0, *), obscuredContentInsets != current {
+        obscuredContentInsets = current
+      }
+      if #available(iOS 15.5, *) {
+        updateViewportRange(current, reset: cover || viewportSize != bounds.size)
+        viewportSize = cover ? nil : bounds.size
+      }
+    }
+  }
+#endif
+
+#if canImport(UIKit)
+  private typealias ViewportInsets = UIEdgeInsets
+#else
+  private typealias ViewportInsets = NSEdgeInsets
+#endif
+
+@available(macOS 13.0, iOS 15.5, *)
+extension WKWebView {
+  fileprivate func updateViewportRange(_ current: ViewportInsets, reset: Bool) {
+    func extend(_ prior: ViewportInsets, _ pick: (CGFloat, CGFloat) -> CGFloat) -> ViewportInsets {
+      guard !reset else { return current }
+      return ViewportInsets(
+        top: pick(prior.top, current.top), left: pick(prior.left, current.left),
+        bottom: pick(prior.bottom, current.bottom), right: pick(prior.right, current.right))
+    }
+    let low = extend(minimumViewportInset, min)
+    let high = extend(maximumViewportInset, max)
+    #if canImport(UIKit)
+      if low == minimumViewportInset && high == maximumViewportInset { return }
+    #else
+      if NSEdgeInsetsEqual(low, minimumViewportInset)
+        && NSEdgeInsetsEqual(high, maximumViewportInset)
+      {
+        return
+      }
+    #endif
+    setMinimumViewportInset(low, maximumViewportInset: high)
   }
 }
 
@@ -455,20 +538,8 @@ public final class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       // WebKit owns the range used by large and small CSS viewport units.
       // A new document, window or allocation starts at its own current edges.
       if #available(macOS 13.0, *) {
-        func extend(_ prior: NSEdgeInsets, _ pick: (CGFloat, CGFloat) -> CGFloat) -> NSEdgeInsets {
-          guard viewportSize == bounds.size else { return current }
-          return NSEdgeInsets(
-            top: pick(prior.top, current.top), left: pick(prior.left, current.left),
-            bottom: pick(prior.bottom, current.bottom), right: pick(prior.right, current.right))
-        }
-        let low = extend(web.minimumViewportInset, min)
-        let high = extend(web.maximumViewportInset, max)
+        web.updateViewportRange(current, reset: viewportSize != bounds.size)
         viewportSize = bounds.size
-        if !NSEdgeInsetsEqual(low, web.minimumViewportInset)
-          || !NSEdgeInsetsEqual(high, web.maximumViewportInset)
-        {
-          web.setMinimumViewportInset(low, maximumViewportInset: high)
-        }
       }
     }
 
