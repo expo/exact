@@ -11,7 +11,7 @@ import { site } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_LABEL, LATEST_VERSION, slugFromPath, versionOfPath, versionPrefix } from '../constants/versions.ts';
 import { decode, descriptionOf, plain, repeatedDescriptionProblems, sectionDescriptionProblems } from './descriptions.ts';
 import { resolveAnchor, routeName, routeNamer, slugger, splitDocHeadings, type AnchorTarget, type DocSection } from './headings.ts';
-import { markdownHeadings, pageMarkdown } from './markdown-headings.ts';
+import { markdownHeadings, pageMarkdown, stripPublishedBanner } from './markdown-headings.ts';
 import { siteOverview } from './page-lists.ts';
 import { renderBlocksHtml, type Block } from './render-blocks.ts';
 import { promptOf } from './prompts.ts';
@@ -288,7 +288,7 @@ for (const declared of versionInputs) {
   const read = (nav: NavPage): Doc => {
     const path = mainPath(nav.source);
     // The CLI reference links to explicit diagnostic IDs. Publish those headings with the site's slugs.
-    const raw = path ? mainFile(path).replace(/^<a id="[^"]+"><\/a>\n/gm, '') : readFileSync(join(input.docsRoot, nav.source), 'utf8');
+    const raw = stripPublishedBanner(path ? mainFile(path).replace(/^<a id="[^"]+"><\/a>\n/gm, '') : readFileSync(join(input.docsRoot, nav.source), 'utf8'));
     const text = rewriteGithubDocsUrls(raw)
       .replaceAll('{{START_PROMPT}}', versionStartPrompt);
     const tokens = marked.lexer(text, { gfm: true });
