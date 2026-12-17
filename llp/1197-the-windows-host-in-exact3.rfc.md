@@ -1809,8 +1809,38 @@ dismissal against the picker window itself.
     Release both on the calling thread before
     [OLE shutdown](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-oleuninitialize).
     A factory cached across apartments could outlive the first window.
+    Within one navigation, deletion, selection or UI Automation request,
+    open the segmenter on the first kana lookup. Reuse it for subsequent
+    lines. Give it each line separately. After a failed call, discard the
+    segmenter and retry on the next lookup. Never save it in the store.
+    Recheck the document and selection after the last release as well
+    as after each lookup. Reject stale results even if a callback restored
+    the selection after changing the text.
+  - [Compare grouped Japanese moves](../host/windows/editor/tests/words.rs)
+    in both directions with individual key presses. Check the word
+    count, deletion and Undo across blank lines and mixed scripts.
+    Simulate failure to open, failure during use, selection movement
+    during lookup and an edit during final release.
     Start a second editor on a new thread after the first exits. Require
     Ctrl+Right in `東京です` to stop after `東京` in both sessions.
+    Cross two such lines separated by CRLF in five word steps each way.
+    On the optimized Japanese test note with 120 nonempty lines, require
+    a grouped request to take less than half the time of separate steps
+    in either direction. Use the fourth of eight sorted times after
+    one warmup.
+  - On Windows 11 x64 with the Japanese dictionary, compare one
+    segmenter per line with one per request in four optimized pairs.
+    Reverse the order in the middle two. On fresh stores, request the
+    largest signed movement in each direction and check the count and
+    destination. Exclude paint. Take the median of four runs after a
+    warmup, then the median across pairs. On 512 copies of eight short
+    Japanese and mixed lines with CRLF, 18,944 steps fell from 652.38
+    to 112.14 ms forward and from 649.25 to 110.64 ms backward. On
+    1,024 distinct numbered lines, 11,264 steps fell from 172.60 to
+    37.57 ms forward and from 172.08 to 37.89 ms backward.
+    The first word step in `国際空港に到着` took 154.5 and 154.7 µs
+    respectively. Use the median of 200 fresh stores after ten warmups
+    per build in each pair.
   - Treat a password as one unit. Never send its value to either segmenter.
     Compare ordinary word stops against [Rich Edit](https://learn.microsoft.com/en-us/windows/win32/controls/em-findwordbreak)
     at every grapheme boundary in the [test corpus](../host/windows/editor/tests/words.rs).
