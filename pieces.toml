@@ -4003,6 +4003,7 @@ grow = [
   [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
   [6, "Accept the development handshake in debug drawing presenters (LLP 1231.000 D30)."],
   [-6, "Remove the Linux development handshake allowance from AppKit because the GTK trial has its own exception (LLP 1231.000 D30)."],
+  [23, "Preserve native segment identifiers across selection, replacement and accessibility changes (LLP 1252 D3)."],
 ]
 
 [[piece]]

@@ -252,6 +252,16 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      windows check both radio states, direct selection and reuse as a
      plain button. Painting and applying an unchanged choice read and
      write neither native property.
+     For a single-choice strip keep the group identifier on the control
+     and its cell. Give each native segment its button’s identifier. AppKit
+     can retain identifiers by position when the buttons change. Replace
+     or clear them by index. Skip the native child query when the sequence
+     is unchanged. Let AppKit enumerate the control’s children. Overriding
+     that lookup prevents identifiers from sticking to individual segments.
+     Stop traversal at a hidden cell so hiding a group from accessibility
+     keeps the same control, focus and selection. Check assignment and
+     removal in Product Tabs, selection in Fieldbook and hiding and showing
+     the focused Period strip in the keyboard window.
      A default row can then reuse those values without another write.
      Compare identifiers and box and image labels by their exact UTF-8.
      Two canonically equivalent spellings can have different glyphs.
