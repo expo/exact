@@ -1117,11 +1117,7 @@ extension NavigationHost {
             Self.mergeTabBarItems(pinnedReplacements.compactMap { $0.replacement.tabBarItem }, into: &priorItems)
             tabHandoff.priorItems = priorItems
         }
-        tabContainerAsked = true
-        tabHandoff.activatingOwnerTerm = nil
-        // The stacks go without Exact's clearance for the rows above the tablist's room (LLP 1083.000 D4), and get none until
-        // they have moved; when Exact's container keeps them, the next pass gives it back
-        releaseRowStacks()
+        beginTabContainerOffer()
         guard isStillRetiring(retiring, root: root), tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
             let replaced = tabHandoff.replacedPinnedStacks

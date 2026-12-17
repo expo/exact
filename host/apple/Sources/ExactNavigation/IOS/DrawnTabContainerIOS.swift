@@ -357,9 +357,7 @@ extension NavigationHost {
         let offeredNavs = tabPanels.compactMap { tabStacks[$0] }
         var priorItems = offeredNavs.compactMap(\.tabBarItem)
         tabHandoff.priorItems = priorItems
-        tabContainerAsked = true
-        tabHandoff.activatingOwnerTerm = nil
-        releaseRowStacks()
+        beginTabContainerOffer()
         guard tabOwner === retiring, self.container === root, tabHandoff.generation == installGen else {
             siblings.rowStacksHeld = false
             tabHandoff.priorItems = []
