@@ -148,18 +148,8 @@ includes more examples.
 
 ## Two-finger game input
 
-To steer with one thumb and jump with the other in the same UIKit view, list the world
-surface in `app.json`. For a surface named `arena`, set
-`"apple": { "twoFingerWorlds": ["arena"] }`. Each entry must also appear in `worlds`.
-
-In the game tick, iterate over `input.player(player).contacts()` to read
-`(ContactSlot, &Pointer)` pairs. Choose a control by position on `Down` and keep that
-assignment until the same slot reports `Up` or `Cancel`. Focus loss cancels each held
-slot. Other surfaces keep their primary pointer, available through `pointers()`.
-
-The publisher includes the contact codec in the selected world archive. To read
-these fixed-tick recordings in a hostless build, pass
-`RUSTFLAGS=--cfg=exact_game_two_contacts` to Cargo.
+A world surface can read two independent contacts in one UIKit view. See
+[Two-finger input on iOS](../game/guide/TWO-FINGER.md).
 
 ## Build and checks
 
