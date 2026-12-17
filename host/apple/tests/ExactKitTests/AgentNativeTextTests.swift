@@ -115,6 +115,42 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertEqual(editor.received, ["forwarded"])
     }
 
+    func testACanvasOverlayKeepsItsEditorReachableWhileComposited() throws {
+        let p = session.presenter
+        let canvas = NodeView(id: 11, kind: "canvas", presenter: p)
+        p.views[11] = canvas
+        canvas.frame = p.viewport.bounds
+        p.viewport.addSubview(canvas)
+        canvas.container.addSubview(owner)
+        window.layoutIfNeeded()
+        let overlay = try XCTUnwrap(canvas.overlay)
+        XCTAssertTrue(overlay.canvasOverlayOwner === canvas)
+        overlay.alpha = 0
+        XCTAssertTrue(Agent(session: session).visibility(of: owner, region: owner.bounds, box: owner.frame).canvas === canvas)
+        overlay.isHidden = true
+        XCTAssertNotNil(type("hidden")["error"])
+        overlay.isHidden = false
+        overlay.isUserInteractionEnabled = false
+        XCTAssertNotNil(type("disabled")["error"])
+        overlay.isUserInteractionEnabled = true
+        editor.alpha = 0
+        XCTAssertNotNil(type("transparent")["error"])
+        editor.alpha = 1
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertNil(type("composited")["error"])
+        XCTAssertEqual(editor.received, ["composited"])
+    }
+
+    func testNativeEditorAlphaFollowsUIKitHitTesting() {
+        let point = CGPoint(x: editor.bounds.midX, y: editor.bounds.midY)
+        XCTAssertNotNil(editor.hitTest(point, with: nil))
+        for alpha: CGFloat in [0, 0.005, 0.01, 0.02] {
+            editor.alpha = alpha
+            let hits = editor.hitTest(point, with: nil) != nil
+            XCTAssertEqual(type("edge")["error"] == nil, hits, "alpha \(alpha) stored as \(editor.alpha)")
+        }
+    }
+
     func testAnEditorOutsideItsSessionCannotTakeFocusOrInput() throws {
         let root = try XCTUnwrap(editor.superview as? ProbeRoot)
         window.rootViewController!.view.addSubview(owner)

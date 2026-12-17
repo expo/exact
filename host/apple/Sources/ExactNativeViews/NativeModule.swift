@@ -902,7 +902,7 @@ final class NativeViews: NativeModuleHosting {
         while let view = next {
             if view.isHidden { return nil }
             #if os(iOS) || os(tvOS)
-            if !view.acceptsAgentTouches || view.alpha <= 0.01 { return nil }
+            if !view.acceptsAgentTouches || (view.alpha <= 0.01 && view.canvasOverlayOwner == nil) { return nil }
             #endif
             if (view as? NodeView)?.style["display"]?.string == "none" { return nil }
             next = view.superview
