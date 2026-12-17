@@ -21,10 +21,10 @@ routes nav:
   webData "/docs/learn/data" render=build
   webInteractions "/docs/learn/interactions" render=build
   modules "/docs/modules" render=build
+  typescript "/docs/learn/typescript" render=build
   game "/docs/learn/games" render=build
   gamesSpatial "/docs/learn/games-3d" render=build
   aseprite "/docs/learn/aseprite" render=build
-  typescript "/docs/learn/typescript" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
   updates "/docs/updates" render=build
