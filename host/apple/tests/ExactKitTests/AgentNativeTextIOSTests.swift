@@ -1,9 +1,12 @@
-#if os(iOS)
-import UIKit
+#if os(iOS) || os(macOS)
 import XCTest
 @testable import ExactKit
-@testable import ExactDialogs
 @testable import ExactNativeViews
+
+#if os(iOS)
+import UIKit
+@testable import ExactDialogs
+private typealias ProbeView = UIView
 
 final class AgentNativeTextIOSTests: XCTestCase {
     private var session: ExactSession!
@@ -14,7 +17,7 @@ final class AgentNativeTextIOSTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         ExactDialogs.install()
-        TextProbe.table.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
+        try TextProbe.install()
         session = ExactApp.shared.makeSession(label: "native-text")
         let p = session.presenter
         let scene = hostedWindowScene()
@@ -32,7 +35,7 @@ final class AgentNativeTextIOSTests: XCTestCase {
         owner.props = ["nativeViewModuleName": "probe-editor", "nativeViewProps": "{}"]
         session.natives.update(owner)
         window.layoutIfNeeded()
-        editor = try XCTUnwrap(TextProbe.mounted)
+        editor = try mountedEditor()
     }
 
     override func tearDown() {
@@ -46,6 +49,11 @@ final class AgentNativeTextIOSTests: XCTestCase {
         window = nil
         NativeViews.uninstallTable()
         super.tearDown()
+    }
+
+    private func mountedEditor() throws -> ProbeEditor {
+        let root = try XCTUnwrap(session.nativeViews?.entries[owner.id]?.view as? ProbeRoot)
+        return try XCTUnwrap(root.subviews.first as? ProbeEditor)
     }
 
     private func type(_ text: String) -> [String: Any] {
@@ -182,15 +190,17 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertEqual(root.attempts, 0)
     }
 
-    func testMissingHooksRefuseBeforeFocus() {
-        for offset in [64, 112] {
-            var bytes = TextProbe.table
-            bytes.replaceSubrange(offset..<(offset + 8), with: [UInt8](repeating: 0, count: 8))
-            bytes.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
-            XCTAssertNotNil(type("unavailable")["error"])
-            XCTAssertFalse(editor.isFirstResponder)
-            XCTAssertTrue(editor.received.isEmpty)
-        }
+    func testMissingHooksRefuseBeforeFocus() throws {
+        let table = try XCTUnwrap(NativeProcess.table).get()
+        let input = table.agentInput
+        table.agentInput = nil
+        XCTAssertEqual(type("no input")["error"] as? String, "native view does not support agent input")
+        XCTAssertFalse(editor.isFirstResponder)
+        table.agentInput = input
+        table.focusTarget = nil
+        XCTAssertEqual(type("no target")["error"] as? String, "native view does not support agent input")
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertTrue(editor.received.isEmpty)
     }
 
     func testAModuleRefusalDoesNotFallBackToTypingInTheField() throws {
@@ -211,16 +221,11 @@ final class AgentNativeTextIOSTests: XCTestCase {
             session.natives.update(owner)
         }
         XCTAssertNotNil(type("stale")["error"])
-        let replacement = try XCTUnwrap(TextProbe.mounted)
+        let replacement = try mountedEditor()
         XCTAssertFalse(editor === replacement)
         XCTAssertTrue(editor.received.isEmpty)
         XCTAssertTrue(replacement.received.isEmpty)
     }
-}
-
-private final class ProbeRoot: UIView {
-    var attempts = 0
-    var reject = false
 }
 
 private final class ProbeEditor: UITextField {
@@ -233,24 +238,74 @@ private final class ProbeEditor: UITextField {
     }
 }
 
+#elseif os(macOS)
+import AppKit
+private typealias ProbeView = NSView
+
+final class AgentNativeTextMacTests: XCTestCase {
+    func testAppKitStillDeliversTheModulesTextAndKeyPayloads() throws {
+        _ = NSApplication.shared
+        try TextProbe.install()
+        defer { NativeViews.uninstallTable() }
+        let p = Presenter()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 140),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let owner = NodeView(id: 10, kind: "native", presenter: p)
+        owner.frame = CGRect(x: 12, y: 20, width: 290, height: 52)
+        try XCTUnwrap(window.contentView).addSubview(owner)
+        let natives = NativeViews()
+        natives.install(module: UnsafeMutableRawPointer(bitPattern: 1)!)
+        natives.firstFrameTags = ["probe-editor"]
+        natives.create(owner: owner)
+        defer { natives.destroy(id: owner.id) }
+        owner.props = ["nativeViewModuleName": "probe-editor", "nativeViewProps": "{}"]
+        natives.update(owner)
+        let root = try XCTUnwrap(natives.entries[owner.id]?.view as? ProbeRoot)
+        let editor = try XCTUnwrap(root.subviews.first as? ProbeEditor)
+        let token = try XCTUnwrap(natives.inputToken(owner))
+        for payload in [["text": "Café ☕️"], ["key": "Enter", "phase": "down"], ["key": "Enter", "phase": "up"]] {
+            let reply = natives.input(owner, request: payload, token: payload["phase"] == "up" ? token : nil)
+            XCTAssertEqual(reply["delivery"] as? String, "native-module", "\(reply)")
+            XCTAssertTrue(editor.isFirstResponder)
+        }
+        XCTAssertEqual(editor.received, ["Café ☕️"])
+        XCTAssertEqual(root.keys, ["Enter down", "Enter up"])
+        owner.isHidden = true
+        XCTAssertNotNil(natives.input(owner, request: ["text": "hidden"])["error"])
+        XCTAssertEqual(root.attempts, 3)
+    }
+}
+
+private final class ProbeEditor: NSView {
+    var received: [String] = []
+    override var acceptsFirstResponder: Bool { true }
+    var isFirstResponder: Bool { window?.firstResponder === self }
+}
+#endif
+
+private final class ProbeRoot: ProbeView {
+    var attempts = 0
+    var reject = false
+    var keys: [String] = []
+}
+
 private enum TextProbe {
-    nonisolated(unsafe) static weak var mounted: ProbeEditor?
-    private static let roster = strdup(#"{"probe-editor":{"snapshot":false}}"#)!
-    static let table: [UInt8] = {
-        var bytes = [UInt8](repeating: 0, count: 120)
+    static func install() throws {
+        var bytes = [UInt8](repeating: 0, count: Int(NativeTable.size))
         func put<T>(_ value: T, _ offset: Int) {
             withUnsafeBytes(of: value) { for (i, byte) in $0.enumerated() { bytes[offset + i] = byte } }
         }
         let create: NativeTable.CreateFn = { _, _, _, _, _, _, _, _, _, _, _ in
             let root = ProbeRoot()
             let editor = ProbeEditor(frame: CGRect(x: 0, y: 0, width: 290, height: 52))
-            mounted = editor
             root.addSubview(editor)
             return Unmanaged.passRetained(root).toOpaque()
         }
         let view: NativeTable.ViewFn = { $0 }
         let focus: NativeTable.ViewFn = { raw in
-            let root = Unmanaged<UIView>.fromOpaque(raw!).takeUnretainedValue()
+            let root = Unmanaged<ProbeRoot>.fromOpaque(raw!).takeUnretainedValue()
             return root.subviews.first.map { Unmanaged.passUnretained($0).toOpaque() }
         }
         let set: NativeTable.SetFn = { _, _, _, _, _ in 0 }
@@ -258,24 +313,33 @@ private enum TextProbe {
             let root = Unmanaged<ProbeRoot>.fromOpaque(raw!).takeUnretainedValue()
             root.attempts += 1
             guard !root.reject, let field = root.subviews.first as? ProbeEditor, field.isFirstResponder,
-                  let json, let values = try? JSONDecoder().decode([String: String].self, from: Data(bytes: json, count: Int(length))),
-                  let text = values["text"] else { return 1 }
-            field.received.append(text)
+                  let json, let values = try? JSONDecoder().decode([String: String].self, from: Data(bytes: json, count: Int(length))) else { return 1 }
+            if let text = values["text"] { field.received.append(text) }
+            else if let key = values["key"], let phase = values["phase"] { root.keys.append("\(key) \(phase)") }
+            else { return 1 }
             return 0
         }
-        let destroy: NativeTable.DestroyFn = { Unmanaged<UIView>.fromOpaque($0!).release() }
-        let none: NativeTable.DestroyFn = { _ in }
+        let destroy: NativeTable.DestroyFn = { Unmanaged<ProbeRoot>.fromOpaque($0!).release() }
+        let module: NativeTable.ModuleCreateFn = { _, _, _, _, _, _, _ in nil }
+        let none: NativeTable.ModuleDestroyFn = { _ in }
+        let call: NativeTable.ModuleLaterFn = { _, _, _, _, _ in }
         put(NativeViews.tableMajor, 0)
         put(UInt32(bytes.count), 4)
-        put(UnsafeRawPointer(roster), 8)
-        put(unsafeBitCast(create, to: UnsafeRawPointer.self), 16)
-        put(unsafeBitCast(view, to: UnsafeRawPointer.self), 24)
-        put(unsafeBitCast(set, to: UnsafeRawPointer.self), 32)
-        put(unsafeBitCast(destroy, to: UnsafeRawPointer.self), 48)
-        put(unsafeBitCast(input, to: UnsafeRawPointer.self), 64)
-        for offset in [72, 80, 88, 96] { put(unsafeBitCast(none, to: UnsafeRawPointer.self), offset) }
-        put(unsafeBitCast(focus, to: UnsafeRawPointer.self), 112)
-        return bytes
-    }()
+        put(create, 16)
+        put(view, 24)
+        put(set, 32)
+        put(destroy, 48)
+        put(module, 72)
+        put(none, 80)
+        put(call, 88)
+        put(call, 96)
+        #"{"probe-editor":{"snapshot":false}}"#.withCString { roster in
+            put(UnsafeRawPointer(roster), 8)
+            bytes.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
+        }
+        let table = try XCTUnwrap(NativeProcess.table).get()
+        table.agentInput = input
+        table.focusTarget = focus
+    }
 }
 #endif
