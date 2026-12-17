@@ -3700,6 +3700,7 @@ ceiling = 3084
 grow = [
   [8, "Allow a one-argument appearance command in drawing and live GTK releases (LLP 1231.000 D30)."],
   [9, "Carry the validated image catalogue through activity package decoding (LLP 1231.000 D30)."],
+  [1, "Accept tvOS focus guides without changing desktop focus order (LLP 1231.000 D3)."],
   [95, "Bind live drawing commands and the update mode to the signed native installation (LLP 1231.000 D30)."],
   [-69, "Share the signed drawing interface with the engine (LLP 1231.000 D30)."],
   [61, "Bind a Linux service presenter to its compiled package and plan (LLP 1231.000 D29)."],
