@@ -1292,6 +1292,7 @@ grow = [
   [48, "Keep an idle UIKit strip reader across an interim width clamp during a split change (LLP 1245.000 S3)."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
   [43, "Separate zero-fill from executable bytes and weak system runtime links from required framework peers (LLP 1172.006 E9 and LLP 1172.008.003)."],
+  [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
 ]
 
 [[piece]]
