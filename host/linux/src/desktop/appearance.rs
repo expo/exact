@@ -44,8 +44,12 @@ pub(super) struct Watch {
     desktop: Option<(gio::Settings, glib::SignalHandlerId)>,
 }
 
+pub(super) fn current(gtk: &Settings) -> bool {
+    read(gtk, desktop().as_ref())
+}
+
 impl Watch {
-    pub fn start(gtk: Settings, send: &Sender<Action>) -> (bool, Self) {
+    pub fn start(gtk: Settings, send: &Sender<Action>, initial: bool) -> Self {
         let desktop = desktop();
         let update = {
             let tx = send.clone();
@@ -56,7 +60,6 @@ impl Watch {
         };
         let theme = gtk.connect_gtk_theme_name_notify(update.clone());
         let prefer = gtk.connect_gtk_application_prefer_dark_theme_notify(update);
-        let dark = read(&gtk, desktop.as_ref());
         let desktop = desktop.map(|os| {
             let gtk = gtk.clone();
             let tx = send.clone();
@@ -65,14 +68,15 @@ impl Watch {
             });
             (os, id)
         });
-        (
-            dark,
-            Self {
-                gtk,
-                signals: Some([theme, prefer]),
-                desktop,
-            },
-        )
+        let dark = read(&gtk, desktop.as_ref().map(|(os, _)| os));
+        if dark != initial {
+            let _ = send.send(Action::SystemDark(dark));
+        }
+        Self {
+            gtk,
+            signals: Some([theme, prefer]),
+            desktop,
+        }
     }
 }
 
