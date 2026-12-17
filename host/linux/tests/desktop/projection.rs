@@ -256,6 +256,101 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_bare_caption_changes_keep_one_button() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    c.kind = Kind::Pressable;
+    c.role = Role::Button;
+    c.group = false;
+    c.runs.clear();
+    c.name.clear();
+    let (tx, rx) = mpsc::channel();
+    let mut control = Native::create(
+        c,
+        tx,
+        Rc::new(Cell::new(0)),
+        &Default::default(),
+        #[cfg(feature = "providers")]
+        &views::Registry::default(),
+    )
+    .unwrap();
+    for (title, icon, child) in [
+        ("First", None, false),
+        ("First\nSecond", None, true),
+        ("שלום", None, false),
+        ("", Some("edit-copy-symbolic"), true),
+        ("Café", None, false),
+    ] {
+        c.title = title.into();
+        c.symbol = icon;
+        assert!(control.reusable(c));
+        control.apply(c, 0);
+        let button = control.widget.downcast_ref::<Button>().unwrap();
+        assert_eq!(button.child().is_some(), child, "{title}");
+        assert_eq!(button.accessible_role(), gtk4::AccessibleRole::Button);
+        assert!(button.is_focusable());
+        button.emit_clicked();
+        assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+    }
+    c.title = "Open ticket".into();
+    c.name = "Open     ticket".into();
+    control.apply(c, 0);
+    assert!(control
+        .widget
+        .downcast_ref::<Button>()
+        .unwrap()
+        .child()
+        .is_none());
+    c.title = "Café".into();
+    c.name = "Advance".into();
+    control.apply(c, 0);
+    let button = control.widget.downcast_ref::<Button>().unwrap();
+    let label = button.child().and_downcast::<Label>().unwrap();
+    assert_eq!(label.text().as_str(), "Café");
+
+    // An independent accessible name retains the GTK label. Compare its pixels
+    // with the direct path on the same button, including an ellipsized line.
+    let window = Window::builder().child(&control.widget).build();
+    window.present();
+    c.background = None;
+    for (width, height, title) in [
+        (260, 48, "Café"),
+        (261, 41, "שלום"),
+        (260, 48, "مرحبا"),
+        (55, 29, "Text that must be shortened"),
+    ] {
+        c.title = title.into();
+        c.rect.w = width;
+        c.rect.h = height;
+        let mut pixels = |name: &str| {
+            c.name = name.into();
+            control.apply(c, 0);
+            control.widget.allocate(width, height, -1, None);
+            let snapshot = gtk4::Snapshot::new();
+            window.snapshot_child(&control.widget, &snapshot);
+            let mut image =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
+            snapshot
+                .to_node()
+                .unwrap()
+                .draw(&cairo::Context::new(&image).unwrap());
+            let data = image.data().unwrap();
+            assert!(data.iter().any(|&b| b != 0));
+            data.to_vec()
+        };
+        let reference = pixels("Advance");
+        assert!(reference == pixels(""), "caption changed for {title}");
+    }
+    window.close();
+}
+
 fn retained_label_and_position() {
     let (host, target) = counter();
     let mut frames = replies(host, [Action::End]);
