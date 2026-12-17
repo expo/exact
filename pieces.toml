@@ -3530,6 +3530,7 @@ grow = [
   [1, "Keep a Windows keystroke for Backspace when typing starts before the paste is drawn (LLP 1197 D2)."],
   [9, "Reuse a long paragraph after a jump or resize while preserving a saved Windows undo view (LLP 1197 D2)."],
   [21, "Recognize a return to the displayed paragraph and stop distant Windows layout work after a jump (LLP 1197 D2)."],
+  [17, "Reuse whole Windows font requests for repeated labels beside other scripts or tabs (LLP 1197 D2)."],
 ]
 
 [[piece]]
