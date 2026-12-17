@@ -33,7 +33,8 @@ const repoFileAnchors = (path: string) => {
     const text = mainFile(path);
     const slug = slugger();
     const declared = [...text.matchAll(/<a\s+(?:id|name)="([^"]+)"/g)].map(m => m[1]);
-    repoAnchors.set(path, new Set([...declared, ...markdownHeadings(text).map(h => slug(h.text))]));
+    const headings = marked.lexer(text, { gfm: true }).filter((t): t is Tokens.Heading => t.type === 'heading');
+    repoAnchors.set(path, new Set([...declared, ...headings.map(h => slug(plain(h.tokens)))]));
   }
   return repoAnchors.get(path)!;
 };
