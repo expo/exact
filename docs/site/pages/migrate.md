@@ -38,13 +38,13 @@ app.contract: ready for `contract migrate`.
 
 ## Update Contract files
 
-`contract migrate` rewrites the file in place, so run it on a copy or a committed file. From `exact3`, run the following command.
+`contract migrate` rewrites one file in place, so run it on a copy or a committed file for each `.contract` file the checklist marks ready. From `exact3`, run the following command.
 
 ```sh
 cargo run --locked -p contract -- migrate ../my-app/app.contract
 ```
 
-In a file marked ready, it ends each block's first line with a colon and turns a `shape` into a `type`. This Exact 2 declaration:
+For an Exact 2 file, it updates retired syntax, such as ending each block's first line with a colon and turning a `shape` into a `type`. This Exact 2 declaration:
 
 ```contract
 shape Note
@@ -61,7 +61,7 @@ type Note = {
 }
 ```
 
-Then check the file. It reports what the migration left, such as an import from a package that Exact 3 does not have.
+Then check the file. It reports what the migration left, such as an import from a package that Exact 3 does not have. Pass a host (such as `check web` or `check ios`) to also check target support.
 
 ```sh
 cargo run --locked -p exact-cli --bin exact -- check ../my-app/app.contract
@@ -71,4 +71,4 @@ Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `
 
 ## Move app logic and data
 
-Exact 3 gives each Contract source its own named export in `app.ts`, in place of the single `answer` dispatcher. Declare HTTP reads and writes as Contract `source` blocks, and keep durable local rows in a Contract `collection`. On mobile, `app.ts` compiles to `.ibc` for ibex3, not Hermes bytecode. See [Data on the web](../../@main/web/DATA.md) for the TypeScript exports and where each host keeps rows.
+Exact 3 gives each Contract source its own named export in `app.ts`, in place of the single `answer` dispatcher. Declare HTTP reads and writes as Contract `source` blocks, declare persisted settings explicitly with `state ... persist`, and keep durable local rows in a Contract `collection`. On mobile, `app.ts` compiles to `.ibc` for ibex3, not Hermes bytecode. See [Data on the web](../../@main/web/DATA.md) for the TypeScript exports, which hosts admit collections and the web storage alternatives. Before moving over-the-air updates, follow [Build an app and check a mobile update](../../@main/toolchain/guides/app.md) and ship a store binary built with Exact 3's update trust root.
