@@ -25,20 +25,6 @@ pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), S
         .map_err(|failure| failure.message())
 }
 
-/// Structured macOS refusal for plans declaring pull-to-refresh (`refresh=` / `refreshing=`),
-/// since macOS has no `UIRefreshControl` presenter (`P11`).
-fn pull_to_refresh_refusal(plan: &Plan) -> Option<MacosAdmissionRefusal> {
-    let sites: BTreeSet<_> = exact_core_link::refresh_sites(plan).collect();
-    (!sites.is_empty()).then(|| MacosAdmissionRefusal {
-        sites,
-        key: Some("host.macos.pull-to-refresh".into()),
-        message:
-            "macOS native host does not yet present pull-to-refresh (`refresh=` / `refreshing=`)"
-                .into(),
-        guidance: Some("remove `refresh=`/`refreshing=` on macOS or target iOS".into()),
-    })
-}
-
 fn opacity_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
     use exact_core_plan::Declaration;
     let supported = |d: &Declaration| match d {
@@ -61,75 +47,81 @@ fn opacity_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-/// Returns structured refusals for motion features not yet presented by the macOS AppKit host.
-fn motion_refusals(plan: &Plan) -> Vec<MacosAdmissionRefusal> {
-    let mut out = Vec::new();
-    let sites: BTreeSet<_> = exact_core_link::press_feedback_bindings(plan)
-        .map(AdmissionSite::Binding)
-        .collect();
-    if !sites.is_empty() {
-        out.push(MacosAdmissionRefusal {
-            sites,
-            key: Some("host.macos.press-feedback".into()),
-            message:
-                "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)"
-                    .into(),
-            guidance: Some(
-                "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS"
-                    .into(),
-            ),
-        });
-    }
-    let sites: BTreeSet<_> = exact_core_link::animation_bindings(plan)
-        .filter(|id| !opacity_keyframes(plan, &plan.binding(*id)))
-        .map(AdmissionSite::Binding)
-        .collect();
-    if !sites.is_empty() {
-        out.push(MacosAdmissionRefusal {
-            sites,
-            key: Some("host.macos.keyframe-animations".into()),
-            message:
-                "macOS native host supports only opacity tracks in CSS keyframe animations (`Table::KeyframeAnim`)"
-                    .into(),
-            guidance: Some(
-                "use opacity keyframes with fixed timing choices or target iOS".into(),
-            ),
-        });
-    }
-    out
-}
-
 pub(super) fn presentation_refusals(
     plan: &Plan,
     app_dir: &Path,
     is_origin: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
-    let motion = motion_refusals(plan);
-    let has_motion = !motion.is_empty();
-    let refusals = pull_to_refresh_refusal(plan)
-        .into_iter()
-        .chain(motion)
-        .chain(check_clipboard(plan, app_dir, is_origin).err())
-        .chain(wakelock_refusal(plan, app_dir, is_origin))
-        .collect();
-    (refusals, has_motion)
-}
-
-fn wakelock_refusal(plan: &Plan, app_dir: &Path, is_origin: bool) -> Option<MacosAdmissionRefusal> {
-    if !exact_core_plan::wakelock_required(plan) {
-        return None;
-    }
-    let message = match crate::build::app_has_worlds(app_dir) {
-        Ok(false) if !is_origin => return None,
-        Ok(_) => "This macOS host has no screen wake reader".into(),
-        Err(error) => error,
+    let mut refusals = Vec::new();
+    let mut refuse = |sites, key: &str, message, guidance| {
+        refusals.push(MacosAdmissionRefusal {
+            key: Some(key.into()),
+            sites,
+            message,
+            guidance,
+        });
     };
-    Some(MacosAdmissionRefusal {
-        key: Some("prop.wakelock".into()),
-        sites: BTreeSet::new(),
-        message,
-        guidance: Some("Omit `wakelock` or build a standalone AppKit app without a world.".into()),
-    })
+    let mut reject_sites = |sites: BTreeSet<_>, key: &str, message: &str, guidance: &str| {
+        if sites.is_empty() {
+            return false;
+        }
+        refuse(sites, key, message.into(), Some(guidance.into()));
+        true
+    };
+    // AppKit has no UIRefreshControl presenter (P11).
+    reject_sites(
+        exact_core_link::refresh_sites(plan).collect(),
+        "host.macos.pull-to-refresh",
+        "macOS native host does not yet present pull-to-refresh (`refresh=` / `refreshing=`)",
+        "remove `refresh=`/`refreshing=` on macOS or target iOS",
+    );
+    // Only motion refusals affect the native hints used for the link check.
+    let press = reject_sites(
+        exact_core_link::press_feedback_bindings(plan).map(AdmissionSite::Binding).collect(),
+        "host.macos.press-feedback",
+        "macOS native host does not yet present tactile press feedback (`Table::PressFeedback`)",
+        "remove press-feedback styles (`-exact-press-opacity` / `:active` scale/opacity/background) or target iOS",
+    );
+    let animation = reject_sites(
+        exact_core_link::animation_bindings(plan)
+            .filter(|id| !opacity_keyframes(plan, &plan.binding(*id)))
+            .map(AdmissionSite::Binding)
+            .collect(),
+        "host.macos.keyframe-animations",
+        "macOS native host supports only opacity tracks in CSS keyframe animations (`Table::KeyframeAnim`)",
+        "use opacity keyframes with fixed timing choices or target iOS",
+    );
+    let has_motion = press || animation;
+    if exact_core_plan::clipboard_writer_required(plan) {
+        let result = if is_origin {
+            Err(
+                "copyText requires a standalone AppKit product with the clipboard writer linked"
+                    .into(),
+            )
+        } else {
+            contract::Manifest::read(app_dir).and_then(|manifest| {
+                exact_apple_tool::build::clipboard::clipboard_writer(plan, &manifest.json)
+                    .map(|_| ())
+            })
+        };
+        if let Err(message) = result {
+            refuse(BTreeSet::new(), "command.copyText", message, None);
+        }
+    }
+    if exact_core_plan::wakelock_required(plan) {
+        let message = match crate::build::app_has_worlds(app_dir) {
+            Ok(false) if !is_origin => return (refusals, has_motion),
+            Ok(_) => "This macOS host has no screen wake reader".into(),
+            Err(error) => error,
+        };
+        refuse(
+            BTreeSet::new(),
+            "prop.wakelock",
+            message,
+            Some("Omit `wakelock` or build a standalone AppKit app without a world.".into()),
+        );
+    }
+    (refusals, has_motion)
 }
 
 /// Checks whether `plan` at `app_dir` is admitted for native macOS without invoking Cargo or Swift.
@@ -139,29 +131,6 @@ pub fn admit_plan(
     is_origin: bool,
 ) -> Result<(), Vec<MacosAdmissionRefusal>> {
     check_macos_plan(plan, app_dir, is_origin, true)
-}
-
-pub(crate) fn check_clipboard(
-    plan: &Plan,
-    app_dir: &Path,
-    is_origin: bool,
-) -> Result<(), MacosAdmissionRefusal> {
-    if !exact_core_plan::clipboard_writer_required(plan) {
-        return Ok(());
-    }
-    let result = if is_origin {
-        Err("copyText requires a standalone AppKit product with the clipboard writer linked".into())
-    } else {
-        contract::Manifest::read(app_dir).and_then(|manifest| {
-            exact_apple_tool::build::clipboard::clipboard_writer(plan, &manifest.json).map(|_| ())
-        })
-    };
-    result.map_err(|message| MacosAdmissionRefusal {
-        key: Some("command.copyText".into()),
-        sites: BTreeSet::new(),
-        message,
-        guidance: None,
-    })
 }
 
 /// Check AppKit presentation even when shared engine diagnostics already explain a link refusal.

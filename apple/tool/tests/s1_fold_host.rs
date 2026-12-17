@@ -439,6 +439,7 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   view.paddingQueries += 1
   guard revision == 9 && (node == 11 || node == 12) else { return nil }
+  if node == 12, let paid = view.sideCredit { return ExactScrollClearance(padding: paid, credit: paid) }
   return ExactScrollClearance(padding: view.used ?? view.padding, credit: view.padding)
 }
 @MainActor func usesScrollTerms(_ view: SessionView) -> Bool { view.reportsTerms }
@@ -447,6 +448,7 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
   return revision == 9 && (node == 11 || node == 12) ? view.terms : nil
 }
 
+typealias ViewportScrollBase = UIScrollView
 struct ReorderClearance: Equatable { let edges: UIEdgeInsets }
 final class SessionView: UIView {
   var observed: CGRect?
@@ -456,6 +458,7 @@ final class SessionView: UIView {
   var paddingQueries = 0
   var terms = ExactScrollTerms()
   var padding = ExactSafeAreaInsets()
+  var sideCredit: ExactSafeAreaInsets?
   var used: ExactSafeAreaInsets?
   var views: [UInt32: UIView] = [:]
   var snapshot: ProbeSnapshot? = ProbeSnapshot()
@@ -1114,13 +1117,17 @@ struct FoldHostProbeMain {
     content.host = nil
     // Controller clearance paid by the document scrolls away with the rows.
     let cards = SessionView(frame: CGRect(x:0,y:0,width:360,height:400))
-    let list = UIScrollView(frame: cards.bounds)
+    cards.frame.origin = CGPoint(x: 12, y: 132)
+    nativeWindow.addSubview(cards)
+    let list = ViewportScroll(frame: cards.bounds)
+    list.tag = 11
     list.contentSize = CGSize(width:500,height:900)
     list.contentInsetAdjustmentBehavior = .never
     list.automaticallyAdjustsScrollIndicatorInsets = false
     cards.addSubview(list)
     cards.views[11] = list
     cards.snapshot?.header.revision = 9
+    let whole = list.accessibilityFrame
     cards.locateScrollInset(11, under: cards)
     cards.terms.overlap.top = 64
     cards.terms.overlap.left = 24
@@ -1138,7 +1145,11 @@ struct FoldHostProbeMain {
       let queries = cards.queries.count
       let credit = cards.scrollInsets.applied[11]?.reorder.edges ?? .zero
       check(reorderViewport(list, in: cards, &g, credit: credit), "missing reorder list")
-      check(cards.queries.count == queries, "drag re-read scroll terms")
+      let area = CGRect(x:24, y:top, width:320, height:260-top)
+      let screen = UIAccessibility.convertToScreenCoordinates(cards.convert(area, to: nativeWindow), in: nativeWindow)
+      check(list.accessibilityFrame == screen,
+        "accessibility entered covered space: \(list.accessibilityFrame) expected \(screen)")
+      check(cards.queries.count == queries, "drag or accessibility re-read scroll terms")
       check(g[0] == 24 && g[1] == top && g[2] == 320 && g[3] == 260 - top,
         "drag entered controller or keyboard coverage: \(g)")
       check(g[1] - g[8] - g[4] == -90 && g[7] == -40, "document moved with the drag edge")
@@ -1159,6 +1170,27 @@ struct FoldHostProbeMain {
     cards.applyReportedInsets()
     sampleList()
     check(g[4] == 154 && g[5] == 704 && g[8] == 0, "lost native travel after padding switched")
+    // The nested port owns its own clearance, even under the scrolled list.
+    let inner = SessionView(frame: CGRect(x: 80, y: 180, width: 180, height: 120))
+    list.addSubview(inner)
+    let strip = ViewportScroll(frame: inner.bounds)
+    strip.tag = 11
+    strip.contentInsetAdjustmentBehavior = .never
+    strip.contentInset.top = 8
+    strip.verticalScrollIndicatorInsets.bottom = 9
+    inner.addSubview(strip)
+    inner.views[11] = strip
+    inner.snapshot?.header.revision = 9
+    inner.locateScrollInset(11, under: inner)
+    inner.terms.overlap.right = 18
+    inner.terms.keyboard.bottom = 20
+    inner.applyReportedInsets()
+    let usable = CGRect(x: 0, y: 0, width: 162, height: 100)
+    let placed = inner.convert(usable, to: nativeWindow)
+    let expected = UIAccessibility.convertToScreenCoordinates(placed, in: nativeWindow)
+    check(strip.accessibilityFrame == expected,
+      "nested accessibility used outer clearance or unrelated margins: \(strip.accessibilityFrame) expected \(expected)")
+    inner.removeFromSuperview()
     cards.terms.keyboard.bottom = 360
     cards.padding.bottom = 360
     cards.used?.bottom = 360
@@ -1166,8 +1198,11 @@ struct FoldHostProbeMain {
     let covered = cards.scrollInsets.applied[11]?.reorder.edges ?? .zero
     check(reorderViewport(list, in: cards, &g, credit: covered) && g[3] == 0,
       "a keyboard covering the last row left an active target")
+    check(list.accessibilityFrame == .zero, "a fully covered list still had an accessibility frame")
     cards.retireScrollInset(11, list, keepingDisplay: false)
     check(cards.scrollInsets.applied[11] == nil, "reused list retained reorder clearance")
+    check(list.accessibilityFrame == whole, "retired scroll kept its owner's coverage")
+    cards.removeFromSuperview()
     let embedded = SessionView(frame: CGRect(x:0, y:59, width:390, height:751))
     kbHost.addSubview(embedded)
     embedded.snapshot?.header.revision = 9
@@ -1245,6 +1280,17 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         .0;
     let probe = include_str!("navigation/HeaderSearchOrigin.swift");
     let strips = include_str!("navigation/InsetStrips.swift");
+    let reports = include_str!("../../swift/Reports.swift");
+    let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
+        ..reports
+            .find("extension SessionView: UIScrollViewDelegate")
+            .unwrap()];
+    let hooks = include_str!("../src/build/window_hooks.rs");
+    let clip = &hooks[hooks.find("@MainActor func stripClipWidth").unwrap()
+        ..hooks.find("@MainActor func scrollPaddingHook").unwrap()];
+    let axis = format!("{clip}\n{axis}");
+    let backing = axis.replace("stripClipWidth(s as UIView, port.width)", "port.width");
+    assert_ne!(backing, axis);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
     let (geometry, _) = include_str!("../../swift/GestureBridge.swift")
@@ -1269,7 +1315,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let hinge = source.ends_with("FoldHinge.swift");
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{strips}\n{sheets}\n{title}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\n{strips}\n{sheets}\n{title}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let compile = |fold: &Path, out: &Path| {
@@ -1288,6 +1334,58 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         );
     };
     compile(&fold_path, &bin);
+
+    let harness = fs::read_to_string(&harness_path).unwrap();
+    fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();
+    let backing_bin = tmp.path().join("backing_axis");
+    compile(&fold_path, &backing_bin);
+    fs::write(&harness_path, harness).unwrap();
+
+    // Credited content can have zero insets underneath an obstructing keyboard.
+    let paid = vp_src.replacen(
+        "owner.scrollInsets.applied[id]?.indicators",
+        "owner.scrollInsets.applied[id]?.content",
+        1,
+    );
+    assert_ne!(paid, vp_src);
+    fs::write(&vp_path, paid).unwrap();
+    let paid_bin = tmp.path().join("credited_accessibility");
+    compile(&fold_path, &paid_bin);
+    let clipped = vp_src.replace(
+        "let sides = stripSides(port, revision, paid)",
+        "let sides = UIEdgeInsets.zero",
+    );
+    assert_ne!(clipped, vp_src);
+    fs::write(&vp_path, clipped).unwrap();
+    let clipped_bin = tmp.path().join("clipped_strip");
+    compile(&fold_path, &clipped_bin);
+    let lost = vp_src.replace("port.stripPosition(sides, &returning)", "");
+    assert_ne!(lost, vp_src);
+    fs::write(&vp_path, lost).unwrap();
+    let lost_bin = tmp.path().join("clamped_strip");
+    compile(&fold_path, &lost_bin);
+    let replay = vp_src.replace(
+        "abs(contentOffset.x + inset.left - saved.expected) <= 0.5",
+        "true",
+    );
+    assert_ne!(replay, vp_src);
+    fs::write(&vp_path, replay).unwrap();
+    let replay_bin = tmp.path().join("replayed_strip");
+    compile(&fold_path, &replay_bin);
+    let stale = vp_src.replace("shift.y = position.leading.y - before.top", "shift.y = 0");
+    assert_ne!(stale, vp_src);
+    fs::write(&vp_path, stale).unwrap();
+    let stale_bin = tmp.path().join("stale_origin");
+    compile(&fold_path, &stale_bin);
+    let band = vp_src.replace(
+        "prior == next || (paid == 0 && prior >= 0 && next >= 0)",
+        "prior == next",
+    );
+    assert_ne!(band, vp_src);
+    fs::write(&vp_path, band).unwrap();
+    let band_bin = tmp.path().join("interim_band");
+    compile(&fold_path, &band_bin);
+    fs::write(&vp_path, &vp_src).unwrap();
 
     // W1 negative control 1: forgetting `out.present = true` MUST fail the iOS 26+ regions check.
     let seeded_regions = fold_src.replacen("out.present = true", "out.present = false", 1);
@@ -1353,6 +1451,16 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
 
     for (seed, expected) in [
+        (stale_bin, "trailing clearance undid the native adjustment"),
+        (band_bin, "an interim owner band undid UIKit's move"),
+        (paid_bin, "accessibility entered covered space"),
+        (clipped_bin, "the safe-width strip clipped the next card"),
+        (
+            lost_bin,
+            "the interim strip width became the reading position",
+        ),
+        (replay_bin, "a new scroll lost to an earlier position"),
+        (backing_bin, "the wider backing hid horizontal travel"),
         (window_bin, "wrong controller regions"),
         (depth_bin, "keyboard depth outside sheet coordinates"),
         (seed_reg_bin, "ExactLayoutRegions.present = true"),
