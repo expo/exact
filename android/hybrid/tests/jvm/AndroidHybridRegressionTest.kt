@@ -69,6 +69,7 @@ object AndroidHybridRegressionTest {
         testCanvasMotion()
         testTranslationHitTargets()
         testParagraphRuns()
+        testSingleLineStyleChanges()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, true, true), "retain the larger run's descent")
@@ -384,6 +385,35 @@ object AndroidHybridRegressionTest {
             }) { _, _ -> error("ineligible line") }
             check(calls == 1 && width == 9f)
         }
+    }
+
+    private fun testSingleLineStyleChanges() {
+        val scene = SceneState()
+        val label = SceneNode(1).apply {
+            kind = KIND_TEXT
+            text = "A line\nwith several words"
+        }
+        scene.nodes[1] = label
+        fun style(flags: Int) {
+            label.singleLineState = 2
+            val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(1L).putInt(1).put(0.toByte())
+            buf.putInt(1).putInt(1).putInt(0).putInt(0)
+            buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
+            buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
+            buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            repeat(4) { buf.putInt(0) }
+            scene.applyDelta(buf.bytes())
+            requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
+        }
+        style(0xcf)
+        check(label.singleLine && label.ellipsize && label.italic && label.tabularNums)
+        requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
+        style(0x4f)
+        check(label.singleLine && !label.ellipsize)
+        style(0x0f)
+        check(!label.singleLine && !label.ellipsize)
+        requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")
     }
 
     private fun testParagraphRuns() {
