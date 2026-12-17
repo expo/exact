@@ -967,12 +967,20 @@ final class NativeViews: NativeModuleHosting {
     #else
     func typeText(_ owner: NodeView, _ text: String) -> [String: Any] {
         guard let entry = available(owner), let handle = entry.handle, let root = entry.view,
-              case .success(let table)? = NativeProcess.table, let input = table.agentInput,
-              let focus = table.focusTarget else { return ["error": "native view does not support agent input"] }
+              let presenter = owner.presenter, case .success(let table)? = NativeProcess.table else {
+            return ["error": "native view is unavailable, hidden, inert, disabled or replaced"]
+        }
+        guard let input = table.agentInput, let focus = table.focusTarget else {
+            return ["error": "native view does not support agent input"]
+        }
         let nonce = entry.nonce
         func current() -> Bool {
-            available(owner) === entry && entry.nonce == nonce && entry.handle == handle &&
-                owner.props["editable"] != "false" && root.isDescendant(of: owner)
+            owner.presenter === presenter && presenter.views[owner.id] === owner &&
+                !presenter.navigation.holdsAgentTargets &&
+                !presenter.inertUnderModalDialog(owner) && !presenter.navigation.isInactiveRoute(containing: owner) &&
+                !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
+                available(owner) === entry && entry.nonce == nonce && entry.handle == handle &&
+                entry.view === root && root.isDescendant(of: owner)
         }
         guard current(), let raw = focus(handle), current() else { return ["error": "native view refused focus"] }
         let target = Unmanaged<UIView>.fromOpaque(raw).takeUnretainedValue()

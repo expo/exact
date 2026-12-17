@@ -2,6 +2,7 @@
 import UIKit
 import XCTest
 @testable import ExactKit
+@testable import ExactDialogs
 @testable import ExactNativeViews
 
 final class AgentNativeTextIOSTests: XCTestCase {
@@ -12,10 +13,11 @@ final class AgentNativeTextIOSTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        ExactDialogs.install()
         TextProbe.table.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
         session = ExactApp.shared.makeSession(label: "native-text")
         let p = session.presenter
-        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let scene = hostedWindowScene()
         window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
@@ -68,7 +70,7 @@ final class AgentNativeTextIOSTests: XCTestCase {
             owner.props[key] = nil
         }
         owner.isHidden = true
-        XCTAssertNotNil(type("hidden owner")["error"])
+        XCTAssertEqual(type("hidden owner")["error"] as? String, "native view is unavailable, hidden, inert, disabled or replaced")
         owner.isHidden = false
         editor.isHidden = true
         XCTAssertNotNil(type("hidden field")["error"])
@@ -79,6 +81,69 @@ final class AgentNativeTextIOSTests: XCTestCase {
         editor.removeFromSuperview()
         window.rootViewController!.view.addSubview(editor)
         XCTAssertNotNil(type("outside the module")["error"])
+        XCTAssertTrue(editor.received.isEmpty)
+    }
+
+    func testHiddenOwnerDoesNotReceiveTextOrTakeFocus() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        for visibility in ["hidden", "collapse"] {
+            owner.style["visibility"] = .string(visibility)
+            XCTAssertNotNil(type("hidden")["error"])
+            XCTAssertFalse(editor.isFirstResponder)
+            XCTAssertEqual(root.attempts, 0)
+        }
+        owner.style["visibility"] = .string("visible")
+        XCTAssertNil(type("visible")["error"])
+        XCTAssertEqual(editor.received, ["visible"])
+    }
+
+    func testHidingTheOwnerDuringFocusPreventsInput() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        editor.onFocus = { [weak self] in self?.owner.style["visibility"] = .string("hidden") }
+        XCTAssertNotNil(type("stale")["error"])
+        XCTAssertTrue(owner.cssVisibilityHidden)
+        XCTAssertEqual(root.attempts, 0)
+    }
+
+    func testModalKeepsItsFocusAndBlocksInputToTheBackgroundEditor() throws {
+        guard window.windowScene != nil else { throw missing("scene", "presenting a modal dialog with a focused text field") }
+        let p = session.presenter
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        let painted: [String: Any] = ["background_color": [255, 255, 255, 255], "written": ["background_color"]]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view"],
+            ["op": "create", "id": 20, "kind": "view", "props": ["id": "prompt", "semanticTag": "dialog"], "style": painted],
+            ["op": "create", "id": 21, "kind": "input", "props": ["id": "answer"], "handlers": ["input"]],
+            ["op": "create", "id": 22, "kind": "view", "style": painted],
+            ["op": "children", "id": 22, "ids": [21]],
+            ["op": "children", "id": 20, "ids": [22]],
+            ["op": "children", "id": 1, "ids": [10, 20]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 320, "h": 560],
+            ["op": "frame", "id": 22, "x": 0, "y": 0, "w": 320, "h": 240],
+            ["op": "frame", "id": 10, "x": 12, "y": 80, "w": 290, "h": 52],
+            ["op": "frame", "id": 20, "x": 0, "y": 0, "w": 320, "h": 240],
+            ["op": "frame", "id": 21, "x": 20, "y": 80, "w": 260, "h": 52]
+        ]))
+        p.viewport.layoutIfNeeded()
+        let dialog = try XCTUnwrap(p.views[20])
+        XCTAssertTrue(dialog.wrote("background_color"))
+        p.dialogCommand("showModal", "prompt")
+        waitFor("modal presented") { p.dialogs.topDialog === dialog && !p.menus.inTransition }
+        defer {
+            p.dialogCommand("close", "prompt")
+            waitFor("modal closed") { p.dialogs.topDialog == nil && !p.menus.inTransition }
+        }
+        XCTAssertTrue(p.dialogs.topDialog === dialog)
+        let field = try XCTUnwrap(p.views[21]?.field)
+        XCTAssertNotNil(field.window)
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertTrue(p.inertUnderModalDialog(owner))
+        XCTAssertNotNil(owner.window)
+        XCTAssertNotNil(type("background")["error"])
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertEqual(root.attempts, 0)
         XCTAssertTrue(editor.received.isEmpty)
     }
 
