@@ -2177,6 +2177,50 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      paragraph 220 needed 757 calls against 634. All four schedules
      incurred that increase. The result for every line and sampled
      view must agree with fresh layout regardless of retry size.
+   - **Sustained typing.** [Insert 24 letters](../host/windows/editor/tests/shaping/retained.rs)
+     by cycling through `Windows` inside the first word. Use Segoe UI
+     at 16 px, a 22 px line height, 196 px width, left-to-right text,
+     preserved spaces and `overflow-wrap: anywhere`. For each insertion
+     compare every line and glyph with fresh shared layout. Compare
+     [UTF-16 line starts](../host/windows/editor/tests/shaping/typing.txt)
+     with the first character on each row in Chrome 159 at 96 DPI.
+     Each row of the file describes one edit in test order.
+
+     On Windows 11 x64 all 96 shared layouts matched Chrome. Native
+     DirectWrite with emergency wrapping matched 58. With 140 copies
+     of `Latin עברית كتب ` between `( ` and ` ) xyz`, insert at offset
+     four. Scale the font size, line height and width by 1, 1.25, 1.5
+     and 2, rounding the latter two to whole pixels. Against Chrome,
+     the shared engine matched all 96 states and DirectWrite matched 44. A switch of
+     engines during an edit can move the caret to another row.
+
+   - **Time to the first visible rows.** In the isolated trial use
+     4,096 copies of the same mixed phrase at 406 px and 96 DPI.
+     Insert 44 letters as above, starting at offset two. Keep full
+     paragraph analysis. When [reflow needs another attempt](1186-css-layoutng-and-unified-text-engine.rfc.md#56-edit-receipts-and-streamed-text-e9),
+     try drawing the viewport and neighboring rows before the last
+     restart point reached. Finish reflow and compare the rows and
+     pixels. Across five sequences including English and Japanese,
+     all 52 early draws matched. In a separate pass discard unfinished
+     edits when another letter arrives. Reapply all pending changes
+     against the last complete revision. All 160 interrupted views
+     matched fresh layout and the final documents agreed.
+
+     In one optimized x64 run discard four edits and take observation
+     38 of the remaining 40 sorted times. From the known edit position
+     through software paint, p95 near the start was 54.8 ms for full
+     completion and 14.4 ms for the first draw. The latter leaves
+     little time for input, locating the edit and presentation. Measure
+     the age of the last complete geometry during continuous typing.
+
+     Keep early draws offscreen. A restart point permits another
+     attempt. It does not prove that later input to the breaker cannot
+     change earlier rows. Require agreement with fresh layout on ink
+     bounds, bidirectional order, glyph positions, caret and hit tests
+     before publication. Check brackets and isolates spanning the
+     window and marks reaching it from outside. Paint, selection,
+     text services and UI Automation must use one revision and the
+     same geometry. Keep native layout in the app during this trial.
    - **Retained memory.** At 572 DIPs and 96 DPI use 1,024 copies of
      the mixed phrase between `東京` and `W`. Change L to Z every
      24 phrases, moving forward 40 times. Read process

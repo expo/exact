@@ -5,11 +5,7 @@
 use crate::build::SelectedPlan;
 
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    let prefix = if selected.worker_engine {
-        "exact_worker_"
-    } else {
-        selected.captured.map_or("exact_session_", |c| c.prefix())
-    };
+    let prefix = selected.session_prefix();
     if selected.archive_plan.wakelock {
         exact_apple_tool::build::wakelock::register(prefix, header, swift);
         swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));

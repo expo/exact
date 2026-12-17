@@ -185,7 +185,9 @@ impl std::fmt::Display for BuildError {
                     }
                     f.write_str(&refusal.message)?;
                     if let Some(hint) = &refusal.guidance {
-                        write!(f, "; fix: {hint}")?;
+                        if !refusal.message.ends_with(hint) {
+                            write!(f, "; fix: {hint}")?;
+                        }
                     }
                 }
                 Ok(())
@@ -208,7 +210,7 @@ fn compile_presented_app(
 ) -> Result<PresentedApp, BuildError> {
     let (plan, map, envelope) =
         compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
-    let (refusals, _) = crate::admit::presentation_refusals(&plan, app_dir, envelope.is_some());
+    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
             plan,
@@ -262,7 +264,7 @@ pub fn build_artifacts(
     let app_dir = app_dir
         .canonicalize()
         .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
-    let mut config = MacosAppConfig::load(&app_dir)?;
+    let mut config = MacosAppConfig::load(&app_dir).map_err(BuildError::Admission)?;
     if let Some(id) = &options.bundle_id_override {
         config.bundle_id = id.clone();
     }

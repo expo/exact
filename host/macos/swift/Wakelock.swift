@@ -33,12 +33,11 @@ import IOKit.pwr_mgt
   func sync(_ view: SessionView) {
     let id = ObjectIdentifier(view)
     if views.isEmpty {
-      let names = [
+      for name in [
         NSApplication.didHideNotification, NSApplication.didUnhideNotification,
         NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
         NSWindow.didChangeOcclusionStateNotification,
-      ]
-      for name in names {
+      ] {
         NotificationCenter.default.addObserver(
           self, selector: #selector(resample), name: name, object: nil)
       }
@@ -59,12 +58,12 @@ import IOKit.pwr_mgt
   /// already hold a newer request than the one the main queue last delivered.
   @objc private func resample(_ note: Notification) {
     for (id, weak) in views {
-      guard let view = weak.view else {
+      if let view = weak.view {
+        sample(view, id)
+      } else {
         views[id] = nil
         combiner.detach(id)
-        continue
       }
-      sample(view, id)
     }
     apply()
   }
@@ -80,13 +79,11 @@ import IOKit.pwr_mgt
     var record = ExactWakeRecord()
     let ready = readWakelock(session, &record)
     combiner.setForeground(id, ready)
-    if ready {
-      combiner.deliver(
-        id,
-        .init(
-          session: view.sessionId, incarnation: record.incarnation, revision: record.revision,
-          held: record.held))
-    }
+    guard ready else { return }
+    let delivery = WakeCombiner.Delivery(
+      session: view.sessionId, incarnation: record.incarnation, revision: record.revision,
+      held: record.held)
+    combiner.deliver(id, delivery)
   }
 
   private func apply() {
@@ -100,11 +97,10 @@ import IOKit.pwr_mgt
         IOPMAssertionLevel(kIOPMAssertionLevelOn),
         "Keep the display awake for visible content" as CFString, &id)
       if result == kIOReturnSuccess { assertion = id }
-    } else if let id = assertion {
+    } else {
+      guard let id = assertion else { return }
       result = IOPMAssertionRelease(id)
       if result == kIOReturnSuccess { assertion = nil }
-    } else {
-      return
     }
     combiner.confirm(assertion != nil)
     if combiner.refused {
