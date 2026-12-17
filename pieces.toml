@@ -370,6 +370,7 @@ grow = [
   [7, "Expose typed preparation alongside the shared app data types (LLP 1231.000)."],
   [28, "Encode the checked tab context directly and test opening and live URLs without query declarations (LLP 1212 D4)."],
   [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
+  [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
 ]
 
 [[piece]]
@@ -1296,6 +1297,7 @@ grow = [
   [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
+  [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
@@ -2018,6 +2020,7 @@ grow = [
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
+  [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
 ]
 
 [[piece]]
