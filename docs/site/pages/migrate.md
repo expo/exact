@@ -14,12 +14,55 @@ Keep the app pointed at its Exact 2 checkout. The development branch for that hi
 
 ## Try Exact 3 alongside it
 
-Choose a new directory for Exact 3. From the same parent directory, run the following commands.
+Choose a new directory for Exact 3. From the same parent directory, run the following commands. Replace `../my-app` with the path from `exact3` to your Exact 2 app.
 
 ```sh
 git clone https://github.com/expo/exact.git exact3
 cd exact3
-cargo run --locked -p exact-cli --bin exact -- migrate --from-exact2
+cargo run --locked -p exact-cli --bin exact -- migrate ../my-app --from-exact2
 ```
 
-This prints a migration checklist and leaves your app unchanged. [Run Hello](start.md) in the new checkout, then try a small part of your app with a copy of its data. Check the [CLI reference](../../@main/cli/REFERENCE.md#migrate) before moving your build or update process.
+This prints a migration checklist and leaves your app unchanged. Without a path, the command checks the current directory, which is the `exact3` checkout. [Run Hello](start.md) in the new checkout, then try a small part of your app with a copy of its data. Check the [CLI reference](../../@main/cli/REFERENCE.md#migrate) before moving your build or update process.
+
+## Read the checklist
+
+The first lines apply to every app. The lines after them name files in your app, as in this output for an Exact 2 app.
+
+```text
+app.json#/rust: Use a value allowed by the manifest schema.
+app.contract: ready for `contract migrate`.
+```
+
+- **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
+- **Contract files.** A file marked `ready for contract migrate` uses spellings that Exact 3 retired. A line that gives a line and column needs a manual edit.
+
+## Update Contract files
+
+`contract migrate` rewrites the file in place, so run it on a copy or a committed file. From `exact3`, run the following command.
+
+```sh
+cargo run --locked -p contract -- migrate ../my-app/app.contract
+```
+
+In a file marked ready, it ends each block's first line with a colon and turns a `shape` into a `type`. This Exact 2 declaration:
+
+```contract
+shape Note
+  id: string
+  title: string
+```
+
+becomes:
+
+```contract
+type Note = {
+  id: string,
+  title: string,
+}
+```
+
+Then check the file with `cargo run --locked -p exact-cli --bin exact -- check ../my-app/app.contract`. It reports what the migration left, such as an import from a package that Exact 3 does not have. Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
+
+## Move app logic and data
+
+Exact 3 gives each Contract source its own named export in `app.ts`, in place of the single `answer` dispatcher. Declare HTTP reads and writes as Contract `source` blocks and durable local rows as Contract `collection`s. On mobile, `app.ts` compiles to `.ibc` for ibex3, not Hermes bytecode. See [Data on the web](../../@main/web/DATA.md) for the TypeScript exports and where each host keeps rows.
