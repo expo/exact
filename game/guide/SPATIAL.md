@@ -389,6 +389,50 @@ EXACT_MODEL_CORPUS=/path/to/assets cargo test --locked --manifest-path game/Carg
 
 `CORPUS_PACKING` counts each distinct baked model once and reports raw and packed bytes before compression. The test checks every restored record against its bake after timing the import. Pictures and the archive index are outside both totals.
 
+## Layer a gesture over a run
+
+To reach over one shoulder without breaking stride, export only root and leg curves in `run` and only upper-body curves in `reach`. Keep the distance into the current stride and the number of ticks since the reach began in the game’s own state. In this example a stride covers two metres, so the distance wraps at two. In `present`, emit the returned `Animate` beside `ModelLook`.
+
+`seek` sets the position in units of `ONE` per clip tick. `set_rate` tells the renderer how far to advance the run between game ticks. The reach keeps the default rate of one clip tick per game tick.
+
+```rust
+use exact_game_3d::Animate;
+use exact_game_clips::{Clip, Fading, FrameClips, Library, Mode, Playback, Playing, ONE};
+use exact_game_core::Curve;
+
+fn gesture(lib: &Library, metres: f32, metres_per_tick: f32, age: u32) -> Animate {
+    let mut run = Playing::new(lib.id("run").unwrap(), Mode::Loop);
+    let units_per_metre = lib.clip(run.clip()).length() as f32 * ONE as f32 / 2.0;
+    run.seek((metres * units_per_metre) as u32);
+    run.set_rate((metres_per_tick * units_per_metre) as i32);
+
+    let mut reach = Playing::new(lib.id("reach").unwrap(), Mode::Once);
+    reach.seek(age.min(lib.clip(reach.clip()).length()) * ONE as u32);
+    let mix = Fading { from: run, elapsed: 32_768, ticks: 65_536, ease: Curve::Linear };
+    Animate(FrameClips::read(lib, Playback::Fading(&reach, &mix)))
+}
+
+let run = Clip::build("run", 32).finish().unwrap();
+let reach = Clip::build("reach", 12).finish().unwrap();
+let lib = Library::new(vec![run, reach], vec![]).unwrap();
+let Animate(clips) = gesture(&lib, 0.5, 0.125, 3);
+let tick = ONE as u64;
+for part in [0, tick - 1] {
+    let mut pair = clips.at(part as f32 / tick as f32);
+    let legs = pair.next().unwrap();
+    let arms = pair.next().unwrap();
+    assert_eq!(legs.position, 8 * tick + 2 * part);
+    assert_eq!(arms.position, 3 * tick + part);
+    for weight in [legs.weight, arms.weight] {
+        assert!((weight - 0.5).abs() <= 1.0 / 65_536.0);
+    }
+}
+```
+
+The example uses a fade so the clips can run at different speeds. Each tick starts halfway through a long fade. The weights move by at most 1/65,536 between ticks and reset to 0.5 at the next tick. Keep the curves separate so this small change cannot move a joint.
+
+`Animate` samples each node’s translation, rotation and scale separately. If only one clip with positive weight supplies a curve, it has full influence. If none does, that channel keeps its rest value. For a transition where both clips should affect the same joint, let the fade advance normally. For example, to fade from a run to a stop, key the legs at rest in `idle`. If you omit those curves, the legs keep running until the run weight reaches zero.
+
 ## Make a 3D scene look great
 
 Every lit-3D feature is opt-in so a game pays only for what it enables:
