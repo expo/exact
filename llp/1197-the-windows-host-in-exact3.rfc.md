@@ -2242,6 +2242,17 @@ display scaling. Keep live summaries on one line so typing cannot
 move the active control. When the form spans more than two screens,
 Page Up and Page Down move by one client height within the scroll range.
 
+Apply the same sizing to the other five [form previews](../host/windows/form/).
+At 100% keep all fields on one page at 420 by 446 DIPs. At 200% and
+225% check the initial label widths with DirectWrite. Include both
+states of Packing and repeat at 225% with only 403 DIPs available.
+In Profile, move the code field below the name before the longer
+label runs out of room. Keep the password mount through reflow.
+In Letter, start the subject preview at 1.375 `rem` so the example
+fits at 225%. Keep both editors in place through an 80-character
+subject edit. [Restore the original size](../host/windows/form/tests/plans.rs)
+and require the same control identities and rectangles.
+
 Use the [system message font](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfofordpi)
 for native buttons. For larger text, target a nine-point caption scaled
 by the preference and DPI. Keep the system size as a minimum so a font
