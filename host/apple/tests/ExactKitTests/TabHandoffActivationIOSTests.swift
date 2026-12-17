@@ -166,6 +166,11 @@ extension TabHandoffEdge2IOSTests {
         let (nav, drawn) = try drawnOwner(stub)
         let child = DisappearReenteringController()
         drawn.setViewControllers(drawn.controllers + [child], selected: drawn.controllers.count)
+        stub.makeContainer = { _ in
+            XCTAssertEqual(child.willAppear, child.didAppear)
+            XCTAssertEqual(child.willDisappear, child.didDisappear)
+            return nil
+        }
         if appearing {
             beginReappearance(drawn)
             child.onDidAppear = { [weak drawn] in drawn?.beginAppearanceTransition(false, animated: false) }
@@ -178,13 +183,17 @@ extension TabHandoffEdge2IOSTests {
         drawn.endAppearanceTransition()
         XCTAssertNil(child.onDidAppear)
         XCTAssertNil(child.onDidDisappear)
+        XCTAssertEqual(child.willAppear - child.didAppear, appearing ? 0 : 1)
+        XCTAssertEqual(child.willDisappear - child.didDisappear, appearing ? 1 : 0)
         nav.replayHatches()
-        waitForMainQueue()
         XCTAssertTrue(stub.offeredTabNodes.isEmpty)
         XCTAssertTrue(nav.syncOwed)
+        waitForMainQueue()
         drawn.endAppearanceTransition()
         settleTabs(nav)
         XCTAssertEqual(stub.offeredTabNodes.count, 1)
+        XCTAssertEqual(child.willAppear, child.didAppear)
+        XCTAssertEqual(child.willDisappear, child.didDisappear)
     }
 
     func testColdActivationWaitsForAppearanceAfterTheSheetDefersTheOffer() throws {
