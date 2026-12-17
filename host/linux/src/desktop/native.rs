@@ -5,6 +5,7 @@ use gtk4::{
     accessible::State, AccessibleRole as Ar, AccessibleTristate as Tri, InputHints, InputPurpose,
     ProgressBar, ScrolledWindow, Spinner, TextView,
 };
+use std::fmt::Write;
 
 // An empty GTK cycle can finish between native activation and the reply.
 // Advance only the pending clock source. GTK still runs layout and paint.
@@ -139,7 +140,6 @@ impl Background {
 mod tests;
 
 fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
-    use std::fmt::Write;
     write!(css, "background: #{rgba:08x};").unwrap();
     if kind == Kind::Pressable {
         // The scene owns the fill, including any intermediate colors.
@@ -222,7 +222,7 @@ fn captioned_symbol(button: &Button, c: &Control) {
             .unwrap()
             .set_icon_name(Some(name));
     } else if let Some(graphic) = &c.graphic {
-        graphic.apply(&icon);
+        graphic.apply(&icon, c.palette.dark);
     }
     icon.set_size_request(16, 16);
     let text = row.last_child().and_downcast::<Label>().unwrap();
@@ -689,9 +689,23 @@ impl Native {
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
         }
+        if c.palette.styled {
+            use exact_scene::ColourRole;
+            let (face, label) = match c.kind {
+                Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
+                Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
+                _ => (None, ColourRole::CanvasText),
+            };
+            if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
+                write!(properties, "background: #{fill:08x};").unwrap();
+            }
+            if let Some(ink) = c.ink.or_else(|| c.palette.role(label)) {
+                write!(properties, "color: #{ink:08x};").unwrap();
+            }
+        }
         if c.symbol.is_some() {
-            if let Some(light) = c.meta.tint.map(|pair| pair[0]).or(c.ink) {
-                properties.push_str(&format!("color: #{light:08x};"));
+            if let Some(ink) = c.meta.tint.map(|pair| c.palette.pick(pair)).or(c.ink) {
+                write!(properties, "color: #{ink:08x};").unwrap();
             }
         }
         if c.menu.as_ref().is_some_and(|m| m.opens()) {
@@ -710,7 +724,6 @@ impl Native {
         }
         let solid = pressable.is_some_and(|button| button.update_face(c));
         if let Some(p) = c.background.filter(|_| !solid) {
-            use std::fmt::Write;
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
@@ -803,9 +816,9 @@ impl Native {
         {
             captioned_symbol(w.downcast_ref::<Button>().unwrap(), c);
         } else if let Some(photo) = &c.photo {
-            photo.apply(w);
+            photo.apply(w, c.palette.dark);
         } else if let Some(graphic) = &c.graphic {
-            graphic.apply(w);
+            graphic.apply(w, c.palette.dark);
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
@@ -833,11 +846,12 @@ impl Native {
                 if let Some(old) = self.tint.take() {
                     text.style_context().remove_provider(&old);
                 }
-                if let Some([colour, _]) = c
+                if let Some(colour) = c
                     .meta
                     .preferences
                     .as_ref()
                     .and_then(|p| p.placeholder_colour)
+                    .map(|pair| c.palette.pick(pair))
                 {
                     let css = gtk4::CssProvider::new();
                     css.load_from_string(&format!("* {{color: #{colour:08x};}}"));
