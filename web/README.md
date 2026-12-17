@@ -5,7 +5,7 @@ See the [website guide](AUTHORING.md) to build an app with the installed `exact`
 `exact-static-web` compiles Contract with the compiler library, boots each
 literal build route in the runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
-routes ship no script except for the focus helper on applicable tab lists
+routes ship no script except for the focus helper on applicable tab lists.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
@@ -227,7 +227,8 @@ The native root's identity and empty Back metadata need no HTML attribute.
 ## Committed input and action parameters
 
 `engine/api::Event::Text` carries committed text. The platform owns marked text:
-compositionstart takes ownership, composing input does not invoke an action, and compositionend invokes it with the final value. A trailing
+compositionstart takes ownership, composing input does not invoke an action,
+and compositionend invokes it with the final value. A trailing
 input reconciles bindings without invoking the action again. The next beforeinput
 or compositionstart begins a new edit. Value projections preserve marked text.
 After every action the field reconciles with its binding, including bindings whose
