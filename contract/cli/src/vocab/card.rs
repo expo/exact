@@ -1,6 +1,6 @@
 //! The vocabulary card, printed by `contract vocab` with no name (LLP 1116.010 D1),
 //! generated from the function roster, grammar tables, component calls, test-step
-//! table, operation help and symbols. `card.md` supplies only the prose those tables do
+//! table, session commands and symbols. `card.md` supplies only the prose those tables do
 //! not carry. Tests hold its examples and the generated card to those declarations and
 //! a 12 KB cap.
 
@@ -111,11 +111,11 @@ pub fn steps() -> Vec<String> {
         .collect()
 }
 
-/// The agent's operations: `agent --help`'s `Ops` block, from its source.
+/// The session's commands: the `Ops` block of `contract/reference/operations.txt`.
 pub fn operations() -> String {
     let start = HELP
         .find("Ops      ")
-        .expect("scripts/help.mjs has the agent's operations");
+        .expect("operations.txt has the session's commands");
     let block = &HELP[start..];
     let end = block.find("`,").expect("the operations end the text");
     block[..end].replacen("Ops      ", "ops: ", 1)
@@ -253,6 +253,65 @@ mod tests {
     use crate::vocab::concepts::Concept;
     use contract_lower::{tags, vocab};
 
+    /// The `exact` CLI's operation table, the source of the verbs and flags the card names.
+    fn operation_table() -> Vec<toml::Value> {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../cli/tables/operations.toml"
+        );
+        let table: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
+        table["operation"].as_array().unwrap().clone()
+    }
+
+    fn exact_verbs() -> Vec<String> {
+        operation_table()
+            .iter()
+            .map(|op| op["verb"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn verify_arguments() -> Vec<String> {
+        let table = operation_table();
+        let verify = table
+            .iter()
+            .find(|op| op["verb"].as_str() == Some("verify"));
+        let verify = verify.expect("the operation table has `verify`");
+        ["args", "flags"]
+            .iter()
+            .filter_map(|key| verify.get(key).and_then(toml::Value::as_array))
+            .flatten()
+            .map(|entry| entry["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The card's page on the docs site: what `contract vocab` prints, checked in.
+    fn card_page() -> String {
+        format!(
+            "# Contract lookup card\n\n\
+             `contract vocab` prints this card: the functions, tags, parts, test steps, \
+             session commands and short how-tos of Contract. Run `contract vocab <name>` \
+             for one entry and `contract vocab --all` for every table. Generated from the \
+             compiler's tables; do not edit.\n\n````text\n{}````\n",
+            card()
+        )
+    }
+
+    #[test]
+    fn the_card_page_is_current() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../reference/CARD.md");
+        let page = card_page();
+        if std::env::var_os("EXACT_BLESS").is_some() {
+            std::fs::write(path, &page).unwrap();
+            return;
+        }
+        let committed = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            committed == page,
+            "contract/reference/CARD.md is not what `contract vocab` prints; regenerate it \
+             with `EXACT_BLESS=1 cargo test -p contract --bin contract vocab::card`"
+        );
+    }
+
     /// The card's size, in bytes: a builder's context is re-sent at every step
     /// (12 KB since LLP 1116.011 D1 added the how-to).
     const LIMIT: usize = 12 * 1024;
@@ -332,14 +391,19 @@ mod tests {
             );
         }
         let ops = operations();
-        for op in [
-            "tree",
-            "tap <target>",
-            "type <target>",
-            "clock data",
-            "screenshot",
-        ] {
-            assert!(ops.contains(op), "no operation `{op}`: {ops}");
+        let verbs = exact_verbs();
+        let named: Vec<&str> = ops
+            .lines()
+            .skip(1)
+            .flat_map(|line| line.split(" · "))
+            .filter_map(|item| item.split_whitespace().next())
+            .collect();
+        assert!(named.len() >= 15, "{ops}");
+        for verb in named {
+            assert!(
+                verbs.iter().any(|v| v == verb),
+                "the card names `exact {verb}`, which cli/tables/operations.toml does not: {ops}"
+            );
         }
         let card = card();
         for c in super::super::concepts::concepts() {
@@ -551,16 +615,25 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("usage: '").nth(1))
             .and_then(|s| s.split('\'').next())
-            .expect("scripts/help.mjs gives verify's usage");
+            .expect("operations.txt gives verify's usage");
         let rule = hows
             .iter()
             .find(|h| h.title.contains("verify"))
             .map(|h| h.rule.as_str());
         let rule = rule.expect("a how-to for verify");
-        for flag in ["verify ios", "--shots <dir>"] {
-            let usage = flag.replace("verify ios", "[web|ios");
+        for flag in ["--depth", "--states"] {
             assert!(rule.contains(flag), "the verify how-to names `{flag}`");
-            assert!(verify.contains(&usage), "`{flag}` is not in `{verify}`");
+            assert!(verify.contains(flag), "`{flag}` is not in `{verify}`");
+        }
+        let table = verify_arguments();
+        for flag in verify
+            .split(['[', ']', ' '])
+            .filter(|w| w.starts_with("--"))
+        {
+            assert!(
+                table.iter().any(|a| *a == flag[2..]),
+                "`{flag}` is not an argument of `exact verify` in cli/tables/operations.toml"
+            );
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
         // The how-tos the lookups ask for, by title.
