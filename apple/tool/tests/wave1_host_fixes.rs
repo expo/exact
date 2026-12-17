@@ -190,9 +190,13 @@ final class Snapshot {
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { parents.keys.filter { parents[$0] == Int64(id) } }
 }
+@MainActor func outerShadowLayers(_ host: SessionView, _ id: UInt32) -> [CALayer] {
+  host.shadows[id] ?? []
+}
 final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  var shadows: [UInt32: [CALayer]] = [:]
   var layers: [UInt32: CALayer] = [:]
   var paintCache: [ObjectIdentifier: LayerPaint] = [:]
   var inkCache: [UInt64: UIColor] = [:]
@@ -307,13 +311,16 @@ struct StyleHitTestMain {
       scroll.host = host
       scroll.tag = 5
       scroll.layer.insertSublayer(backing, below: lower.layer)
+      let shadows = [CALayer(), CALayer()]
+      host.shadows[2] = shadows
+      for shadow in shadows { scroll.layer.insertSublayer(shadow, below: backing) }
       let edge = CALayer()
       scroll.layer.insertSublayer(edge, at: 0)
       let views = scroll.subviews
       let offset = scroll.contentOffset
       scroll.lowerBarContent()
-      let stack = scroll.layer.sublayers!.filter { [edge, backing, lower.layer, elevated.layer].contains($0) }
-      check(stack == [backing, lower.layer, elevated.layer, edge], "retained content covers the edge")
+      let expected = shadows + [backing, lower.layer, elevated.layer, edge]
+      check(scroll.layer.sublayers!.filter(expected.contains) == expected, "shadow or edge order changed")
       check(scroll.subviews == views && scroll.contentOffset == offset, "bar layout moved content")
       check(scroll.hitTest(CGPoint(x: 60, y: 60), with: nil) === lower, "scroll content lost its tap")
       scene.ranks[1] = .init(node: 1, rank: -2)
@@ -406,31 +413,20 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         res.status.success() && stdout.contains("STYLE_ZPOSITION_HITTEST_PASSED"),
         "style hitTest failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
+    let expect_failure = |bin: &Path, message: &str| {
+        let failure = run_on_sim(&sim, bin);
+        let stderr = String::from_utf8_lossy(&failure.stderr);
+        assert!(!failure.status.success(), "accepted fault: {message}");
+        assert!(stderr.contains(message), "{message}: {stderr}");
+    };
     if stdout.contains("STYLE_SCROLL_EDGE_CHECKED") {
-        let failure = run_on_sim(&sim, &over_edge);
-        assert!(
-            !failure.status.success()
-                && String::from_utf8_lossy(&failure.stderr)
-                    .contains("positioned content obscures the native scroll edge")
+        expect_failure(
+            &over_edge,
+            "positioned content obscures the native scroll edge",
         );
     }
-    let failure = run_on_sim(&sim, &flattened);
-    assert!(
-        !failure.status.success()
-            && String::from_utf8_lossy(&failure.stderr)
-                .contains("positioned wrapper lost its paint rank")
-    );
-    let seeded_res = run_on_sim(&sim, &seeded_bin);
-    assert!(
-        !seeded_res.status.success(),
-        "W1 seeded Style.swift ignoring zPosition MUST fail"
-    );
-    assert!(
-        String::from_utf8_lossy(&seeded_res.stderr)
-            .contains("higher zPosition child must win hitTest"),
-        "unexpected seeded stderr: {}",
-        String::from_utf8_lossy(&seeded_res.stderr)
-    );
+    expect_failure(&flattened, "positioned wrapper lost its paint rank");
+    expect_failure(&seeded_bin, "higher zPosition child must win hitTest");
 }
 
 const VIEWPORT_KB_HARNESS_SWIFT: &str = r#"
