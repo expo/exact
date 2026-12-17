@@ -40,6 +40,24 @@ pub fn parse_literal_colours(
     parse_with_roles(plan, binding, value, false)
 }
 
+pub(super) fn parse_ios_literal_colours(
+    plan: &Plan,
+    binding: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
+    // A disabled grouped button chooses between two colours at run time.
+    // Its computed alternatives bypass the literal metric reader.
+    if !binding.written
+        && matches!(
+            value.as_str(),
+            Some("-exact-grouped-action-color" | "-exact-grouped-symbol-tint")
+        )
+    {
+        return metric_literal_colours(plan, binding, value, Column::Ios);
+    }
+    parse_literal_colours(plan, binding, value)
+}
+
 pub(crate) fn parse_with_roles_and_themes(
     plan: &Plan,
     binding: &BindingsRow,
