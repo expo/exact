@@ -160,6 +160,14 @@ impl Session {
         self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 
+    fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
+        if let Some((lo, hi)) = self.quiet_interval(id) {
+            return (lo, hi, false);
+        }
+        let across = self.engine().reports_scroll_x(id);
+        (f32::INFINITY, f32::NEG_INFINITY, across)
+    }
+
     pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
         let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
@@ -178,16 +186,9 @@ impl Session {
             self.sent_scopes.clear();
             #[cfg(exact_dynamic_colours)]
             self.dynamic_colours.clear_accent_text();
-            self.scrollables.clear();
             self.rebuild_sent_inert();
+            #[cfg(any(all(exact_native, exact_scene_admission), exact_dynamic_colours))]
             for id in self.snapshot.all_reading_order() {
-                if self
-                    .snapshot
-                    .item(id)
-                    .is_some_and(|i| i.node.flags & flag::SCROLLS != 0)
-                {
-                    self.scrollables.insert(id);
-                }
                 #[cfg(all(exact_native, exact_scene_admission))]
                 material::record_whole_scope(&self.snapshot, id, &mut self.sent_scopes);
                 #[cfg(exact_dynamic_colours)]
@@ -211,13 +212,13 @@ impl Session {
                     #[cfg(all(exact_native, exact_scene_admission))]
                     self.sent_scopes.remove(&id);
                 }
-                self.scrollables.remove(&id);
+                self.prev_quiet.remove(&id);
             }
             for n in &rev.nodes {
                 if n.flags & flag::SCROLLS != 0 {
-                    self.scrollables.insert(n.node);
+                    self.prev_quiet.entry(n.node).or_default();
                 } else {
-                    self.scrollables.remove(&n.node);
+                    self.prev_quiet.remove(&n.node);
                 }
             }
             let inert_active = self.snapshot.has_authored_inert() || was_inert;
@@ -339,19 +340,18 @@ impl Session {
                     }
                 }
             }
-            let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
-            for id in scrollable_ids {
-                if snapshot.item(id).is_some() {
-                    let q = self
-                        .quiet_interval(id)
-                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
-                    let qbits = (q.0.to_bits(), q.1.to_bits());
-                    let quiet_changed = self.prev_quiet.insert(id, qbits) != Some(qbits);
-                    if !removed.is_empty() || quiet_changed || touched_scrolls.contains(&id) {
-                        add_mask(id, MASK_SCROLL);
-                    }
+            let mut feedback = std::mem::take(&mut self.prev_quiet);
+            for (&id, previous) in &mut feedback {
+                let current = self.scroll_feedback(id);
+                if previous.2 != current.2 {
+                    add_mask(id, MASK_GEOM);
                 }
+                if !removed.is_empty() || *previous != current || touched_scrolls.contains(&id) {
+                    add_mask(id, MASK_SCROLL);
+                }
+                *previous = current;
             }
+            self.prev_quiet = feedback;
             for n in &rev.nodes {
                 add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
             }
@@ -733,6 +733,9 @@ impl Session {
             push_u32(&mut buf, id);
         }
 
+        if whole {
+            self.prev_quiet.clear();
+        }
         push_u32(&mut buf, node_entries.len() as u32);
         let mut valued_entries: Vec<(u32, u32)> = Vec::new();
         for &(id, mask) in node_entries {
@@ -745,6 +748,13 @@ impl Session {
                 self.sent_children.insert(id, item.children.clone());
             }
 
+            if whole && n.flags & flag::SCROLLS != 0 {
+                self.prev_quiet.insert(id, self.scroll_feedback(id));
+            }
+            let feedback = (n.flags & flag::SCROLLS != 0).then(|| {
+                let prior = self.prev_quiet.get(&id).copied();
+                prior.unwrap_or_else(|| self.scroll_feedback(id))
+            });
             push_u32(&mut buf, id);
             buf.push(mask);
             let dark = if mask & (MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR) != 0 {
@@ -838,7 +848,9 @@ impl Session {
                 push_f32(&mut buf, n.height);
                 let authored_inert = self.sent_inert.contains(&id);
                 debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
-                buf.push(u8::from(covered || authored_inert));
+                // Geometry byte, bit 0 inert and bit 1 horizontal scroll reports.
+                let across = feedback.is_some_and(|(_, _, across)| across);
+                buf.push(u8::from(covered || authored_inert) | (u8::from(across) << 1));
                 if valued {
                     valued_entries.push((id, ax_value.min(AX_VALUE_MAX)));
                 }
@@ -1071,11 +1083,9 @@ impl Session {
             }
 
             if mask & MASK_SCROLL != 0 {
-                let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
+                let (content_w, content_h, quiet_lo, quiet_hi) = if let Some((lo, hi, _)) = feedback
+                {
                     let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
-                    let (lo, hi) = self
-                        .quiet_interval(id)
-                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
                     (ew.max(n.width), eh.max(n.height), lo, hi)
                 } else {
                     (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)

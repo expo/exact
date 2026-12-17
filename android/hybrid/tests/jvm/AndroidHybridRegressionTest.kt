@@ -80,6 +80,7 @@ object AndroidHybridRegressionTest {
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
+        testScrollReportAxis()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
@@ -746,6 +747,40 @@ object AndroidHybridRegressionTest {
             ExactFieldHost.clampSelectionUtf16(withEmoji, 8),
             "post-surrogate code point boundary preserved",
         )
+    }
+
+    private fun testScrollReportAxis() {
+        val scene = SceneState()
+        fun publish(revision: Long, geometry: Int): SceneNode {
+            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision).putInt(1).put(if (revision == 1L) 1.toByte() else 0.toByte())
+            buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
+            buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
+            buf.putInt(1).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
+            buf.putInt(FLAG_SCROLLS).putInt(0)
+            buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
+            // Both axes have travel, but the action receives just the authored axis.
+            buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+            repeat(4) { buf.putInt(0) }
+            scene.applyDelta(buf.bytes())
+            return checkNotNull(scene.nodes[1])
+        }
+        val rail = publish(1, 2)
+        check(!rail.inert && rail.canScrollX && rail.canScrollY)
+        check(!rail.moveScroll(0f, 20f))
+        for (x in listOf(240f, 479.75f, 480f, 0f)) {
+            check(rail.moveScroll(x, 20f))
+            requireHybridEquals(x, rail.reportOffset, "horizontal scroll reports the displayed left offset")
+            check(!rail.moveScroll(x, 20f))
+        }
+        val column = publish(2, 0)
+        check(!column.moveScroll(50f, column.scrollY))
+        check(column.moveScroll(50f, 64f))
+        requireHybridEquals(64f, column.reportOffset, "vertical scroll ignores horizontal travel")
+        val inert = publish(3, 3)
+        check(inert.inert && inert.reportsScrollX)
+        inert.reset(2)
+        check(!inert.inert && !inert.reportsScrollX)
     }
 
     private fun testQuietScrollWakeSuppression() {
