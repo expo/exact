@@ -1427,6 +1427,7 @@ grow = [
   [100, "Carry a local drag only to the visit opened by a live spring link and read that visit without cloning the router (LLP 1263.003)."],
   [33, "Keep overlapping mounted rows after a jump to either list edge and check slot and render counts through a source change (LLP 1270.002)."],
   [20, "Retain the loaded rows through AppKit bottom padding and check geometry and replacement (LLP 1270.003)."],
+  [41, "Cover two AppKit clip movements before a list can report velocity and bound the extra rows at both edges (LLP 1270.005)."],
   [33, "Project the public card or ordered files separately from a frozen private drag item (LLP 1231.000 D21)."],
   [11, "Freeze public text at lift and check the live receiver before claiming a local release (LLP 1231.000 D21)."],
   [46, "Match stable list windows with two ordered cursors and size placement buffers from the surviving and rendered children (LLP 1190 C3)."],
