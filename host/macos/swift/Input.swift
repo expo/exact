@@ -111,7 +111,7 @@ extension SessionView {
   func updatePointerTarget(windowPoint: NSPoint, motion: NSEvent? = nil, resting: Bool = false) {
     let hit = contentHit(at: windowPoint)
     // A list moving under a resting pointer hands hover to its row once it settles.
-    if resting, (hit?.enclosingScrollView as? SceneScrollView)?.isLiveScrolling == true { return }
+    if resting, appDefersRestingPointer(hit) { return }
     if let motion { pointerInput.moved(self, motion, hit) }
     // A nested action owns the click and cursor. Its row can still own hover.
     updateHover(appHoverTarget(hit, self))
