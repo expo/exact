@@ -9,6 +9,7 @@ use exact_delivery::{
     PriorTermination, ReleaseId, SignedUpdate,
 };
 use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::{
     fs,
     os::unix::fs::MetadataExt,

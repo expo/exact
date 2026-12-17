@@ -487,6 +487,7 @@ grow = [
   [5, "Select and verify the GTK presenter for installed status (LLP 1231.000 D30)."],
   [2, "Verify and reload the timed GTK presenter (LLP 1231.000 D30)."],
   [170, "Admit, stamp and verify the opted-in Linux release and export its public bootstrap (LLP 1231.000 D30)."],
+  [414, "Plan the drawing roles and link the query worker and presenter from the same Rust sources (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3611,6 +3612,7 @@ grow = [
   [763, "Drain input before a signed GTK update and retain the previous mount through the new health window (LLP 1231.000 D30)."],
   [373, "Check the signed origin after paint and keep network waits off the GTK and app threads (LLP 1231.000 D30)."],
   [24, "Verify the installed Linux launcher before opening private state (LLP 1231.000 D30)."],
+  [18, "Retire the development pipe watch with its window on in-process reload (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3643,6 +3645,7 @@ grow = [
   [270, "Check and seal selected web files for the installed drawing presenter (LLP 1231.000 D30)."],
   [159, "Bind state meanings to the signed GTK package and check compatibility in both directions (LLP 1231.000 D30)."],
   [145, "Share the launcher receipt and the installed profile across build, launch and publication (LLP 1231.000 D30)."],
+  [5, "Expose drawing roles and the bundled page selection to the Linux packager (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3965,6 +3968,7 @@ grow = [
   [2, "Preserve the reading position when a primary AppKit scroll moves between windows (LLP 1252 D3)."],
   [44, "Route local and text drops through the active AppKit window and its field editor (LLPs 1252 D3 and 1263.003 D2)."],
   [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
+  [6, "Accept the development handshake in debug drawing presenters (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
