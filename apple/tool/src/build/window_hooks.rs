@@ -468,6 +468,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str("@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
     }
     if hooks.owner.arrangement && hooks.window_host && hooks.scroll {
+        out.push_str(include_str!("../../../swift/ArrangementBar.swift"));
         out.push_str(include_str!("../../../swift/ArrangementHost.swift"));
     }
     let owner = hooks.owner.enabled;
@@ -687,6 +688,12 @@ impl super::SwiftHooks {
         if self.grouped_rows {
             let end = exact_core_plan::presentation::UIKIT_GROUPED_ROW_INSET;
             let _ = writeln!(out, "let groupedSeparatorEnd: CGFloat = {end}");
+            // Only a scene with image records can name a leading symbol.
+            out.push_str(if self.images {
+                include_str!("../../../image-pipeline/GroupedSymbol.swift")
+            } else {
+                "@inline(__always) func groupedLeadingSymbol(_ snapshot: Snapshot, _ child: ExactSceneNode) -> Bool { false }\n"
+            });
             if !self.sidebar_lists() {
                 out.push_str("struct SidebarLists {}\n");
             } else if !self.images {
