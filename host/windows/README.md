@@ -390,8 +390,11 @@ and track the selection through edits and Undo. Ask for the visible
 text or scroll a range into view without moving the caret. In the
 reservation at 225% text size, focus **Review** and ask UI Automation
 to show the email range. The page should reveal the email field
-while focus stays on **Review**. On a wrapped
-line, compare the text from the caret to the start of the line with
+while focus stays on **Review**. Check that `IsOffscreen` changes
+to false when the field appears. It should stay false while any part
+of the field is visible, including just the border.
+
+On a wrapped line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
 has laid out, line navigation follows paragraph breaks. The private
 code offers no text ranges. Narrator qualification remains open.
