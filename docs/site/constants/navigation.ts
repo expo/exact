@@ -103,6 +103,30 @@ export const sections: NavSection[] = [
         source: 'site/pages/typescript.md',
         description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
       },
+      {
+        route: 'forma',
+        path: '/docs/learn/forma',
+        source: 'site/pages/forma.md',
+        description: 'Name colours, lengths and app modes in app.forma, check them on each host and edit them while the app runs.',
+      },
+      {
+        route: 'styles',
+        path: '/docs/learn/styles',
+        source: 'site/pages/styles.md',
+        description: 'Reuse styles, style states and parts, bundle fonts, draw symbols and lay out around safe areas and folds.',
+      },
+      {
+        route: 'motion',
+        path: '/docs/learn/motion',
+        source: 'site/pages/motion.md',
+        description: 'Animate changes with transitions and keyframes, respect reduced motion, and add drag, swipe and photo gestures.',
+      },
+      {
+        route: 'studio',
+        path: '/docs/learn/studio',
+        source: 'site/pages/studio.md',
+        description: 'Declare app states in a scenarios file, open them side by side and change a design token on all of them.',
+      },
     ],
   },
   {
@@ -162,6 +186,12 @@ export const sections: NavSection[] = [
         path: '/docs/reference/elements',
         source: '@main/web/ELEMENTS-AND-STYLES.md',
         description: 'Check the elements, attributes and styles the web compiler accepts.',
+      },
+      {
+        route: 'controls',
+        path: '/docs/reference/controls',
+        source: 'site/pages/controls.md',
+        description: 'See which native control each host draws for a button, switch, select or slider, and how to name it.',
       },
       {
         route: 'webBuild',

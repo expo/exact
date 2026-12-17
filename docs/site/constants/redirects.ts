@@ -188,7 +188,6 @@ export const redirects: Record<string, string> = {
   '/docs/reference/contract-grammar/standard-functions-and-intrinsics': '/docs/exact2/reference/contract-grammar/standard-functions-and-intrinsics',
   '/docs/reference/contract-grammar/test-sessions-fixtures-and-answers': '/docs/exact2/reference/contract-grammar/test-sessions-fixtures-and-answers',
   '/docs/reference/contract-grammar/views': '/docs/exact2/reference/contract-grammar/views',
-  '/docs/reference/controls': '/docs/exact2/reference/controls',
   '/docs/reference/developer': '/docs/exact2/reference/developer',
   '/docs/reference/developer/a-camera-tracks-calibration': '/docs/exact2/reference/developer/a-camera-tracks-calibration',
   '/docs/reference/developer/a-portal-element-on-each-host': '/docs/exact2/reference/developer/a-portal-element-on-each-host',
