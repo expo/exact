@@ -499,6 +499,50 @@ Each script path gets its own host. Shots without a script share another. Each `
 
 For a pixel comparison, use the same set of capture ticks on both runs. Earlier draws can affect later pixels even when the world hashes match. Reusing GPU resources can also change command digests. Omit `--grouped` to isolate each shot from earlier draws.
 
+## Check a boot between ticks
+
+After `renderer.advance`, sample a point on the sole at the start, middle and end of a tick. This test follows one world instance with a `Place` that moves continuously and keeps a positive scale. Pass the loaded catalogue and records, the character’s `Model`, a node name such as `"Boot.R"` and the sole’s offset in that node’s local coordinates.
+
+```rust
+use exact_game_3d::{AnimationState, ModelLook};
+use exact_game_asset::{animation::AnimatedModel, Catalogue, Model};
+use exact_game_core::{math::{Lerp, Vec3}, Sim};
+use exact_game_render_core::Place;
+
+fn unique<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
+fn sample_boot(
+    sim: &Sim, animation: &AnimationState, catalogue: &Catalogue<'_>,
+    records: &[(u64, &[u8])], model: Model, name: &str, offset: Vec3,
+) -> [Vec3; 3] {
+    let looks = sim.looks();
+    let (owner, _) = unique(looks.instances::<ModelLook>().filter(|(_, l)| l.model == model))
+        .expect("expected one instance of the character model");
+    let digest = catalogue.find(model.0).unwrap().digest;
+    let (_, bytes) = records.iter().find(|(d, _)| *d == digest).unwrap();
+    let rig = AnimatedModel::read(bytes).unwrap();
+    let node = unique((0..rig.node_count()).filter(|&i| rig.node(i).unwrap().name == name))
+        .expect("expected one node with that name on the character");
+
+    let (now, before) = looks.row::<Place>(owner).unwrap();
+    let start = before.unwrap_or(now).0.admitted();
+    [0.0, 0.5, 1.0].map(|phase| {
+        let boot = animation.node(None, owner, (sim.tick(), phase), node).unwrap();
+        start.lerp(now.0.admitted(), phase).transform(boot.point(offset))
+    })
+}
+
+assert_eq!(unique([3].into_iter()), Some(3));
+assert_eq!(unique([3, 5].into_iter()), None);
+```
+
+`AnimationState::node` takes the baked node index. A skin’s joint index, the source glTF index or a different model’s node of the same name can all point elsewhere. If several characters share a model, use a game-specific look to select the character before calling `unique`. For a view instance, pair `view.looks()` with `Some(view.id())`.
+
+Check the sole’s height above ground midway through a swing. Seeking each tick with `Playing::set_rate(0)` holds the previous animation pose until phase one even as the owner moves. Keep gameplay contact checks in the simulation.
+
 ## Check the delivered pixels
 
 A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in chapter 13. To check actual pixels as well, pass a normal held command to the native runner.

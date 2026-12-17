@@ -742,7 +742,7 @@ What goes wrong: restoring past output that already left is refused as “a chec
 
 ## 13. Testing a game
 
-The one thing to know is that a scenario is data: a frozen start, ordered drives, and read-only observations.
+The one thing to know is that a scenario is data: a frozen start, ordered drives, and read-only observations. For a test of the displayed animation, see [Check a boot between ticks](guide/SPATIAL.md#check-a-boot-between-ticks).
 
 Start from arguments, a save, or a capsule. The example presses and releases an action, points into view 0, saves and loads, rolls back and resimulates, and records and replays. Run a scenario with `scenario().run::<G>()`, which returns a `Report`: call `report.assert()` in tests or check `report.passed()` for a boolean verdict (`report.summary.passed` is the passed-line count). Expectations inspect world conditions and what left ticks: cues, messages, looks (`Expect::look(Look::entity(entity, view).inside_view())`, which requires attaching render producers via `.renderer(|| { let mut r = Renderer::new(Default::default(), 0, 1); <G as WebGame>::producers(&mut r); r })`), budgets, or pinned world/output digests. A wait is bounded and reports the last observed value. `press` presses, releases and runs one tick; `release` releases and runs one; `hold` presses, runs its ticks and releases; `message` sends and runs one; `axis` sets an axis, which holds until another sets it, and runs one; `advance` runs its ticks. Retain seeded failures and show the scenario rejects each. `scenario.drive()` encodes a new-world start, fixed input steps and pin ticks; `drive::<G>` is the common native and wasm entry. State cost laws as counted ceilings and test at sizes at least eightfold apart.
 
