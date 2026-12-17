@@ -418,7 +418,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     OwnerPolicy {
         chain,
         vertical_bar,
-        view_geometry: exact_core_plan::geometry_view(plan),
+        view_geometry: exact_core_plan::geometry_view(plan)
+            || crate::selection::view_region_styles(plan),
         arrangement,
         scroll_policy,
         view_margins: crate::selection::native_property(

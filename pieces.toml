@@ -1335,6 +1335,7 @@ grow = [
   [79, "Read the preferred vertical bar edge with its UIKit owner and omit the hierarchy walk for edge-only readers (LLP 1263.000 D5)."],
   [131, "Read requested margin regions and guide frames from mounted UIKit views (LLP 1263.000 D5)."],
   [81, "Apply native view margins on demand and restore original inputs on reuse (LLP 1263.000 D5.2)."],
+  [9, "Select UIKit view sampling and mounting for local margin and readable styles (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -2083,6 +2084,7 @@ grow = [
   [39, "Keep the measured controller edge separate from document preference and physical layout (LLP 1263.000 D5)."],
   [190, "Share native view measurements across geometry readers and retire stale mounts (LLP 1263.000 D5)."],
   [24, "Publish physical and directional margins together with the two UIKit inheritance settings (LLP 1263.000 D5.2)."],
+  [190, "Share mounted view measurements with local style readers and commit changed edges together (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
@@ -3157,6 +3159,7 @@ grow = [
   [-2, "Keep the resolved label colour and stop inheritance at the native control in one step (LLP 1190 C10)."],
   [12, "Validate the two optional window and screen edge reports in the layout environment (LLP 1263.000 D2)."],
   [5, "Inspect pending scene work without discarding unobserved geometry changes (LLP 1263.000 D6)."],
+  [37, "Carry the view reader edge mask and generation through the layout driver (LLP 1263.000 D2)."],
 ]
 
 [[piece]]
