@@ -1,0 +1,55 @@
+# Develop and build for macOS
+
+Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` runs it while you edit, and `exact build macos` writes an app bundle.
+
+## Install the tools
+
+On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. `exact setup` reports `macos ready` once it finds Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
+
+## Run the app
+
+```sh
+exact dev macos
+```
+
+The first run compiles the macOS host, which takes a few minutes. The app then opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too: press `w` to also serve the web build, or `i` to add the iOS Simulator.
+
+The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
+
+## Window and system version
+
+Set the window's opening size, in points, and its smallest size in `host.macos.window` in `app.json`. Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
+
+```json
+{
+  "host": {
+    "macos": {
+      "minimumOS": "14.0",
+      "window": { "width": 402, "height": 700, "minWidth": 320, "minHeight": 420 }
+    }
+  }
+}
+```
+
+## Build the app
+
+```sh
+exact build macos
+```
+
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it.
+
+To share the app, build a release signed with a Developer ID and notarize it:
+
+```sh
+exact build macos --release --profile direct --dmg \
+  --sign-identity "Developer ID Application: Example (TEAMID)" \
+  --notary-profile example-notary
+```
+
+`--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
+
+## Known limits
+
+- Only Macs with Apple silicon. There is no Intel build.
+- A CSS keyframe animation can only change `opacity`. `exact check macos` refuses one that changes anything else.

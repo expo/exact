@@ -23,6 +23,13 @@ routes nav:
   modules "/docs/modules" render=build
   game "/docs/learn/games" render=build
   typescript "/docs/learn/typescript" render=build
+  platforms "/docs/platforms" render=build
+  platformIos "/docs/platforms/ios" render=build
+  platformAndroid "/docs/platforms/android" render=build
+  platformMacos "/docs/platforms/macos" render=build
+  platformLinux "/docs/platforms/linux" render=build
+  platformWindows "/docs/platforms/windows" render=build
+  platformTerminal "/docs/platforms/terminal" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
   updates "/docs/updates" render=build

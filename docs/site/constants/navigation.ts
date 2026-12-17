@@ -47,7 +47,7 @@ export const sections: NavSection[] = [
         route: 'startHere',
         path: '/docs/start',
         source: 'site/pages/start.md',
-        description: 'Build the Hello example from a fresh checkout and open the result in your browser.',
+        description: 'Install the exact command, create an app from Hello and run it on each platform your computer can build for.',
       },
       {
         route: 'startHereSite',
@@ -102,6 +102,54 @@ export const sections: NavSection[] = [
         path: '/docs/learn/typescript',
         source: 'site/pages/typescript.md',
         description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
+      },
+    ],
+  },
+  {
+    title: 'Platforms',
+    tab: 'learn',
+    pages: [
+      {
+        route: 'platforms',
+        path: '/docs/platforms',
+        source: 'site/pages/platforms/index.md',
+        description: 'Compare the platforms Exact builds for, what each one needs and what waits until after the beta.',
+      },
+      {
+        route: 'platformIos',
+        path: '/docs/platforms/ios',
+        source: 'site/pages/platforms/ios.md',
+        description: 'Run an app in the iOS Simulator with live reload, and set its bundle identity and oldest iOS version.',
+      },
+      {
+        route: 'platformAndroid',
+        path: '/docs/platforms/android',
+        source: 'site/pages/platforms/android.md',
+        description: 'Build an Android APK, install it on an emulator or phone and see what Android shows today.',
+      },
+      {
+        route: 'platformMacos',
+        path: '/docs/platforms/macos',
+        source: 'site/pages/platforms/macos.md',
+        description: 'Run a native macOS app while you edit, then build it, sign it and notarize it for sharing.',
+      },
+      {
+        route: 'platformLinux',
+        path: '/docs/platforms/linux',
+        source: 'site/pages/platforms/linux.md',
+        description: 'Check an app against the Linux alpha, then run it in a GTK 4 window and package it for Debian.',
+      },
+      {
+        route: 'platformWindows',
+        path: '/docs/platforms/windows',
+        source: 'site/pages/platforms/windows.md',
+        description: 'Compile an app to a plan and open it in the Windows preview, a Win32 window drawn by the CPU painter.',
+      },
+      {
+        route: 'platformTerminal',
+        path: '/docs/platforms/terminal',
+        source: 'site/pages/platforms/terminal.md',
+        description: 'Write a view in character cells, run it in a terminal with live reload and build one executable.',
       },
     ],
   },
@@ -221,7 +269,7 @@ export const homeCards: { route: string; path: string; title: string; descriptio
     route: 'startHere',
     path: '/docs/start',
     title: 'Run your first app',
-    description: 'Build the Hello example from a fresh checkout and open the result in your browser.',
+    description: 'Install the exact command, create an app from Hello and run it on each platform your computer can build for.',
     icon: 'symbol:icon.home',
   },
   {
