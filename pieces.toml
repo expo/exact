@@ -3595,6 +3595,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [520, "Retire sibling windows, pending frames and waiting submissions when a guarded route resets (LLP 1231.000 D25)."],
   [157, "Run gestures in command and data windows and reject contacts across worker replies (LLP 1231.000 D9)."],
   [25, "Keep the installed GTK drawing for an unchanged raster and fit (LLP 1231.000 D3)."],
   [9, "Consume the Linux package buffer at decode so windows retain only decoded inputs (LLP 1231.000 D2)."],
@@ -3763,6 +3764,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [-4, "Admit guarded window plans with a presenter that checks route resets (LLP 1231.000 D25)."],
   [47, "Index local images by path and byte count and check the binary section before opening a Linux package (LLP 1231.000 D2)."],
   [79, "Match each gesture protocol to its window service before admission (LLP 1231.000 D9)."],
   [40, "Match data window protocols and reserve host facts before binding transport operations (LLP 1231.000 D15)."],

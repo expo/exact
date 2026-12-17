@@ -71,6 +71,14 @@ impl Cache {
         }
     }
 
+    #[cfg(feature = "commands")]
+    pub fn revoke(&mut self) {
+        // Keep serials and the in-flight count until old callbacks retire.
+        self.current.clear();
+        self.notified.clear();
+        self.displayed.clear();
+    }
+
     pub fn outcomes(
         &mut self,
         scene: &exact_scene::Snapshot,

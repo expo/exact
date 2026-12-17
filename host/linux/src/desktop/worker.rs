@@ -893,6 +893,7 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     changed = true;
                     resume_input = false;
                     live = LiveRegions::default();
+                    cache.revoke();
                     host.revoke()?;
                 }
                 host.report(port);
@@ -1016,7 +1017,18 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     .media
                     .map(|(r, v)| (r.as_slice(), v.as_slice()))
                     .unwrap_or_default();
-                let (photos, sizes) = cache.resolve(host.provider(), scene, rows, symbol_size);
+                let (photos, sizes) = {
+                    #[cfg(feature = "commands")]
+                    let _images = if rows.is_empty() {
+                        None
+                    } else {
+                        let Some(turn) = ticket.enter()? else {
+                            return Ok(());
+                        };
+                        Some(turn)
+                    };
+                    cache.resolve(host.provider(), scene, rows, symbol_size)
+                };
                 #[cfg(feature = "canvas-trial")]
                 let photos = {
                     let mut photos = photos;
