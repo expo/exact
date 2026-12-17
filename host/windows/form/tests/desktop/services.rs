@@ -296,6 +296,7 @@ enum Trial<'a> {
     Services(&'a [InputScope]),
     Submit,
     ReadOnly,
+    Contrast,
     Reflow,
 }
 
@@ -320,7 +321,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         Trial::Services(_) => {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
-        Trial::Reflow | Trial::ReadOnly => {
+        Trial::Reflow | Trial::ReadOnly | Trial::Contrast => {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
         Trial::Submit => (),
@@ -345,6 +346,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     show(&mut form, page, view, false);
     let scopes = match trial {
         Trial::Submit => return actions::check_submit(&window, &mut form, &events),
+        Trial::Contrast => return reflow::check_contrast(&window, form.stage().unwrap()),
         Trial::ReadOnly => return reflow::check_read_only(&window, &events),
         Trial::Reflow => return reflow::check(&window, &mut form, &events),
         Trial::Services(scopes) => scopes,
