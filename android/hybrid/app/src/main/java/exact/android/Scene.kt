@@ -154,6 +154,12 @@ class SceneNode(var id: Int) {
     var textFlags: Int = 0
     val isPointerNone: Boolean get() = (textFlags and 32) != 0
     val italic: Boolean get() = (textFlags and 2) != 0
+    val singleLine: Boolean get() = (textFlags and 64) != 0
+    val ellipsize: Boolean get() = (textFlags and 128) != 0
+
+    fun layoutText(source: String): String =
+        if (singleLine) source.replace('\n', ' ').replace('\r', ' ') else source
+
     var lineHeight: Float = 0f
     var textAlign: Int = 0
     val tabularNums: Boolean get() = (textFlags and 1) != 0

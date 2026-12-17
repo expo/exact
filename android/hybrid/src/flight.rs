@@ -23,7 +23,7 @@ pub enum FlightState {
 }
 
 impl FlightState {
-    fn matching(self, seq: u64, rev: u64, gen: u32) -> Option<(u64, bool)> {
+    fn matching(self, key: (u64, u64, u32)) -> Option<(u64, bool)> {
         match self {
             Self::InFlight {
                 flight_seq,
@@ -32,9 +32,7 @@ impl FlightState {
                 generation,
                 theme_only,
                 ..
-            } if (flight_seq, revision, generation) == (seq, rev, gen) => {
-                Some((session, theme_only))
-            }
+            } if (flight_seq, revision, generation) == key => Some((session, theme_only)),
             _ => None,
         }
     }
@@ -115,7 +113,7 @@ impl Session {
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).
     pub fn acknowledge_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
-        let Some((session, theme_only)) = self.flight.matching(flight_seq, revision, generation)
+        let Some((session, theme_only)) = self.flight.matching((flight_seq, revision, generation))
         else {
             return false;
         };
@@ -155,7 +153,7 @@ impl Session {
     /// Refuse the currently in-flight delta after a UI decode/apply failure, invalidating
     /// incremental encoder caches and requesting a whole snapshot from `CoreEngine` (`LLP 1247.000` D2).
     pub fn refuse_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
-        let Some((session, theme_only)) = self.flight.matching(flight_seq, revision, generation)
+        let Some((session, theme_only)) = self.flight.matching((flight_seq, revision, generation))
         else {
             return false;
         };
