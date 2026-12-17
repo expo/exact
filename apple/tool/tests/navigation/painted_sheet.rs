@@ -70,18 +70,15 @@ fn a_painted_stack_stays_inside_its_sheet() -> Result<()> {
             }
         }
     }
+    transparent_fullscreen_keeps_the_presenting_page_visible(&mut device)?;
     device.delete()
 }
 
-#[test]
-#[ignore = "checks fullscreen compositing on an owned simulator"]
-fn transparent_fullscreen_keeps_the_presenting_page_visible() -> Result<()> {
-    prepare_native()?;
+fn transparent_fullscreen_keeps_the_presenting_page_visible(device: &mut Simulator) -> Result<()> {
     let source = fixture(
         "painted-fullscreen",
         include_str!("painted_fullscreen.contract"),
     );
-    let mut device = Simulator::create()?;
     let product = build::build_app_from(
         Options {
             simulator: true,
@@ -92,7 +89,7 @@ fn transparent_fullscreen_keeps_the_presenting_page_visible() -> Result<()> {
         &source,
     )?;
     let record = walk(
-        &mut device,
+        device,
         &product,
         "/",
         &[json!({"press":"Show overlay"})],
@@ -113,5 +110,5 @@ fn transparent_fullscreen_keeps_the_presenting_page_visible() -> Result<()> {
         near(pixel, [20, 101, 187]),
         "expected blue behind overlay, saw {pixel:?}"
     );
-    device.delete()
+    Ok(())
 }
