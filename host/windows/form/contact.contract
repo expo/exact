@@ -25,10 +25,10 @@ component Contact:
         text "Phone number" color="light-dark(#294350, #ddebeb)" font-size="0.875rem" height=20 min-height="1.25rem"
         input inputmode="tel" value=phone input=call aria-label="Phone number" placeholder="(202) 555-0142" height=40 min-height="1.5625rem"
         row gap=16 flex-wrap="wrap":
-          column gap=10 flex=1:
+          column gap=10 flex=1 min-width="8rem":
             text "Guests" color="light-dark(#294350, #ddebeb)" font-size="0.875rem" height=20 min-height="1.25rem"
             input inputmode="numeric" value=guests input=count submit=review aria-label="Guests" placeholder="2" height=40 min-height="1.5625rem"
-          column gap=10 flex=1:
+          column gap=10 flex=1 min-width="8rem":
             text "Budget per guest" color="light-dark(#294350, #ddebeb)" font-size="0.875rem" height=20 min-height="1.25rem"
             input inputmode="decimal" value=amount input=edit aria-label="Budget per guest" placeholder="35.00" height=40 min-height="1.5625rem"
       row gap=12 flex-wrap="wrap" padding=6 background-color="light-dark(#d2ebe6, #153c38)" border-radius=8:

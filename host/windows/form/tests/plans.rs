@@ -74,6 +74,18 @@ fn seeded_root_scroll_keeps_the_review_button_reachable() {
     let reset = form.stage().unwrap();
     assert_eq!(reset.fields[2].area, first.fields[2].area);
     assert_eq!(reset.fields[2].field, guests);
+    form.present(reset.painted).unwrap();
+
+    // A vertical scrollbar can take 17 DIPs from the minimum window.
+    assert!(form.resize_scaled((403, 446), 1.45).unwrap());
+    let narrow = form.stage().unwrap();
+    let budget = narrow
+        .labels
+        .iter()
+        .find(|l| l.text == "Budget per guest")
+        .unwrap();
+    assert!(budget.area.w >= 160);
+    assert!(narrow.fields[2].area.y < narrow.fields[3].area.y);
 
     assert!(load(&src.replace(
         "column gap=10 padding=",

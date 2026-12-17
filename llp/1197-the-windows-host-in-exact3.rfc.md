@@ -2210,8 +2210,10 @@ the original font size. This fallback leaves the 200% gate open.
 
 Scale the root font in shared layout independently of display DPI.
 Use `rem` for field minima. In the [reservation](../host/windows/form/contact.contract),
-wrap the pair of inputs in reading order when their widths no longer fit.
-Keep the draft out of the calculation. Let layout move the backgrounds,
+give each paired column a minimum of eight `rem` so the longer label fits.
+Wrap the columns in reading order when they no longer fit side by side.
+Check the [layout](../host/windows/form/tests/plans.rs) at 145% with 403
+DIPs left after the scrollbar appears. Keep the draft out of the calculation. Let layout move the backgrounds,
 labels and native controls by the same offset.
 
 Allow one vertical scroll area covering the client. Reject overlapping
