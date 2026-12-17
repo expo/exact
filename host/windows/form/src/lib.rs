@@ -48,6 +48,24 @@ pub struct Label {
     pub color: u32,
 }
 
+#[cfg(windows)]
+impl Label {
+    pub fn style(&self) -> exact_windows::LabelStyle {
+        use exact_scene::text::WhiteSpace;
+        exact_windows::LabelStyle {
+            size: self.size,
+            weight: self.weight,
+            italic: false,
+            rtl: false,
+            space: if self.wrap {
+                WhiteSpace::PreWrap
+            } else {
+                WhiteSpace::Pre
+            },
+        }
+    }
+}
+
 pub struct Page {
     pub painted: Painted,
     pub content_height: i32,

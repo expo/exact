@@ -267,7 +267,7 @@ unsafe fn check_resize(
     form.edit(undo).unwrap();
     widen(0)?;
     assert!(next_size() == initial);
-    settle(form, latest, initial, "Your name will appear here");
+    settle(form, latest, initial, "Name preview");
     assert_eq!(caret(name.hwnd)?, start);
     let old_scale = Viewport {
         dpi: initial.dpi + 24,

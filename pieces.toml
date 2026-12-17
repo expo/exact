@@ -3416,6 +3416,7 @@ grow = [
   [184, "Reflow form fields at Windows text size and scroll the root to reveal keyboard focus (LLP 1197 D2 and D5)."],
   [55, "Fit the system font to native Windows buttons as text size and space change (LLP 1197 D5)."],
   [39, "Measure and wrap Windows form paragraphs at the selected text size (LLP 1197 D3 and D5)."],
+  [5, "Use the Windows form presenter’s text style in checks of the preview labels (LLP 1197 D5)."],
 ]
 
 [[piece]]

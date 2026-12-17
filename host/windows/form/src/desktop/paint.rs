@@ -1,7 +1,6 @@
 //! Composite the Contract background and noneditable labels on the
 //! presenter thread. WS_CLIPCHILDREN keeps local field ink independent.
 use super::*;
-use exact_scene::text::WhiteSpace;
 use exact_windows_editor::tsf::Line;
 use exact_windows_form::Label;
 use windows::Win32::Graphics::{
@@ -29,18 +28,7 @@ unsafe fn label(
     {
         return Ok(());
     }
-    let style = exact_windows::LabelStyle {
-        size: label.size,
-        weight: label.weight,
-        italic: false,
-        rtl: false,
-        space: if label.wrap {
-            WhiteSpace::PreWrap
-        } else {
-            WhiteSpace::Pre
-        },
-    };
-    let format = style.format(factory)?;
+    let format = label.style().format(factory)?;
     format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
     if !label.wrap {
         let trim = DWRITE_TRIMMING {
