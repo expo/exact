@@ -3480,6 +3480,7 @@ grow = [
   [21, "Measure field visibility in the Windows client and withhold visible text when minimized (LLP 1197 D2)."],
   [4, "Check the Windows editor length limit before offering a replacement (LLP 1197 D2)."],
   [12, "Keep the last painted keystroke for Windows Backspace in a spare history slot (LLP 1197 D2)."],
+  [8, "Collapse selections across hard breaks before Windows layout completes (LLP 1197 D2)."],
 ]
 
 [[piece]]

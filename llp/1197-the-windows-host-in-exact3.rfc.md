@@ -953,10 +953,36 @@ before the last character while layout is pending. Compare the caret
 after undo and retyping with a painted movement. In a single line,
 compare a trailing bracket with a run of 65 exclamation marks.
 
-Exclude U+2028, U+2029 and explicit embeddings, overrides and isolates.
+When a selection spans a hard break, Left collapses to its start and
+Right to its end. The endpoints must be on different rows, whatever the
+reading direction of their runs. While layout is pending, compare the
+two paragraph numbers in the [live document](../host/windows/editor/src/tsf/viewport.rs)
+before waiting for the rows. Keep the same wrap side as a painted
+collapse. Keep geometry unavailable until paint. A break outside the
+selection gives no information about which endpoint is farther right.
+
+[In the mounted form](../host/windows/form/tests/desktop/reflow.rs),
+paste two long paragraphs with mixed directions. Select all with
+Ctrl+A or extend back to the start with Ctrl+Shift+Home. Press Left or
+Right and type X before the first layout reply. Check the edit, Undo
+and the caret against the same keys on painted rows. Select only the
+last paragraph and require the arrow to wait.
+
+On Windows 11 x64 run four pairs of optimized builds, reversing the
+middle two. Paste a short line followed by 4,096 copies of
+`Latin עברית كتب ` and a digit. Press Ctrl+A, Right and X. Measure
+from paste through GDI flush. Discard two cycles, take the median of
+six, then the median across runs. This fell from 177.3 to 91.4 ms.
+With the long paragraph first and Left instead of Right, the short
+last paragraph already supplied the active row. That case went from
+90.3 to 91.1 ms. These intervals exclude physical input and display
+presentation.
+
+For an arrow moving by one grapheme before layout, exclude U+2028,
+U+2029 and explicit embeddings, overrides and isolates.
 Remember a successful check only for that text revision. Wait on a
-direction change, selection collapse, possible soft wrap, open composition
-or uncertain cluster. Withhold geometry until paint.
+direction change, selection collapse within one paragraph, possible
+soft wrap, open composition or uncertain cluster. Withhold geometry until paint.
 [Compare selection, active end and side](../host/windows/tests/multiline/reflow.rs)
 with a painted reference.
 
