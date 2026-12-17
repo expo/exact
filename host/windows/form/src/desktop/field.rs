@@ -104,7 +104,7 @@ pub(super) struct Control {
     drag_point: Cell<Option<LPARAM>>,
     drag_timer: Cell<usize>,
     word_drag: Cell<Option<([usize; 2], EditTarget)>>,
-    line: Line,
+    pub(super) line: Line,
 }
 
 impl Control {
@@ -445,17 +445,12 @@ impl Control {
                 ExcludeClipRect(dc, content.left, content.top, content.right, content.bottom);
             }
             let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-            SetDCBrushColor(dc, COLORREF(0xffffff));
+            let colors = self.line.contrast();
+            SetDCBrushColor(dc, colors.map_or(COLORREF(0xffffff), |c| c.paper));
             FillRect(dc, &rect, brush);
             let focused = GetFocus() == self.hwnd;
-            SetDCBrushColor(
-                dc,
-                if focused {
-                    COLORREF(0x765f16)
-                } else {
-                    COLORREF(0xd6cbc2)
-                },
-            );
+            let border = COLORREF(if focused { 0x765f16 } else { 0xd6cbc2 });
+            SetDCBrushColor(dc, colors.map_or(border, |c| c.text));
             FrameRect(dc, &rect, brush);
             if focused {
                 let _ = InflateRect(&mut rect, -1, -1);

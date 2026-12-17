@@ -300,20 +300,24 @@ preserves its ink, line breaks and surrounding text.
 While the field has focus, a change of selection alone can reuse the
 ordinary and highlighted pixels. Require the same positioned layouts,
 size, DPI and drawing target. Exclude composition and decorated fields.
-Keep at most two 1 MiB layers. On the first selection, try to [copy the
-previous plain pixels](https://github.com/microsoft/WindowsAppSDK/blob/main/specs/dwritecore/DWriteCore.md)
-before painting. Otherwise draw the text and [copy the result](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1bitmap-copyfromrendertarget)
-before applying the highlight. Redraw if neither copy succeeds. Keep
-both layers when Shift crosses the anchor. Check the two system colors
-before reusing the highlight. Recompute the rectangles every time.
+Keep at most two 1 MiB [memory bitmaps](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritebitmaprendertarget-getmemorydc).
+On the first visible selection, save the plain field before copying
+any highlight rectangles. On each change, [restore the plain pixels](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-bitblt)
+and copy the new rectangles from the highlight. Keep both layers when
+Shift crosses the anchor. Check both system colors before reusing the
+highlight. Redraw the plain field if the saved copy is unavailable.
 
 [Compare each selection](../host/windows/form/tests/desktop/device.rs)
 with a fresh field on the same painter at 96, 120, 144 and 192 DPI.
-Check the caret, bounds and every pixel through both ends of the
-paragraph. Repeat with both copies forced to fail.
+Check the caret, bounds and every pixel through a reversal in a short
+mixed-direction line and at both ends of a wrapped paragraph. Repeat
+with the save and restore operations forced to fail in turn.
 
-When the original pixels are available, [paint the missing parts](../host/windows/editor/src/tsf/line/bounds.rs)
-of the highlight in [one clip](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1rendertarget-pushaxisalignedclip%28constd2d1_rect_f__d2d1_antialias_mode%29).
+[Bind Direct2D](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1dcrendertarget-binddc)
+only to the [missing strip](../host/windows/editor/src/tsf/line/bounds.rs).
+Use [grayscale text smoothing](https://learn.microsoft.com/en-us/windows/win32/direct2d/supported-pixel-formats-and-alpha-modes#cleartype-and-alpha-modes)
+for the highlight. Restore the shared target's text mode even on failure.
+When both layers cover the selection, skip Direct2D and its readback.
 Use the whole field if the run visitor ruled out color glyphs. For
 color or unknown ink, start with 24 extra pixels on each side of a
 selected box. On a row that already has a touching or overlapping
@@ -347,6 +351,27 @@ The slowest of 384 presses in the first row took 12.28 ms with partial
 painting. The joined emoji still miss 16 ms on first use. Repeated
 walks can cost more in total for a single repeated glyph. Prefer
 the shorter wait for the first selection.
+
+Measure the same 32 presses with Direct2D composition and with memory
+copies. Alternate software and hardware for four sequences each per
+build. Reverse build order in the middle two of four pairs. Report the
+median total per build, then the median across pairs, in milliseconds
+through the local window copy. Use 406 × 38 for the single line and
+406 × 110 otherwise.
+
+| Windows 11 x64 at 96 DPI | Software, draw → copy | Hardware, draw → copy |
+|---|---:|---:|
+| Single line | 9.06 → 1.46 | 37.41 → 3.10 |
+| Wrapped note | 9.78 → 1.72 | 36.12 → 3.77 |
+| Latin, Hebrew and Arabic | 10.50 → 1.80 | 37.52 → 2.83 |
+| Scientist emoji with combining marks | 15.34 → 7.10 | 43.95 → 11.12 |
+| Korean and emoji | 29.32 → 20.83 | 56.14 → 26.02 |
+| Firefighter and family emoji | 36.43 → 29.13 | 60.58 → 35.50 |
+
+Each total improved in every pair. A missing strip still costs a draw.
+For Korean and emoji on hardware the median slowest press after the
+first took 8.05 ms, up from 7.65 ms. For the scientist emoji in software,
+the median first press took 1.59 ms, up from 1.42 ms.
 
 A font or system setting change retires every cached layout. Advance
 the font generation to reject outstanding worker replies.
@@ -2161,6 +2186,31 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
    - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, declared menu bar row, and Fluent date/time picker zoom animations.
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
+
+For forms, read the [Windows high contrast setting](https://learn.microsoft.com/en-us/windows/win32/winauto/high-contrast-parameter)
+at startup and on color, theme and settings changes. While active,
+use `COLOR_WINDOW` for the page and fields. Use `COLOR_WINDOWTEXT` for
+labels, hints, text, password bullets, composition marks and borders.
+Keep a double border on the focused field and the system highlight
+pair on selected text. Preserve color emoji and fully transparent
+labels and hints. Leave button painting to Windows and forward
+[system color changes](https://learn.microsoft.com/en-us/windows/win32/sysinfo/wm-syscolorchange).
+
+The [page presenter](../host/windows/form/src/desktop/paint.rs) checks
+the contrast pair alongside size and DPI before copying a frame.
+[Live fields](../host/windows/editor/src/tsf/line.rs) discard ordinary
+and selected pixels on a palette change. A color change alone leaves
+the text, layout, focus and selection in place. Restore the authored
+colors when contrast mode ends.
+
+[Hold a frame](../host/windows/form/tests/desktop/reflow.rs) with the
+right size and scale but a different palette. Require no window copy.
+Switch between two contrast pairs with a selection and a visible hint.
+Shrink, collapse and restore the selection, deliver a system color
+change and compare both fields with their original pixels.
+[Check page colors](../host/windows/form/tests/desktop/labels.rs)
+including a transparent label. Qualify real theme switches and the
+general display separately.
 
 The minimum external-client example uses the guide in step 3. On Windows 11
 x64 the bitmap runner exposes no descendants. A separate
