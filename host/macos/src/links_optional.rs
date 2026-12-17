@@ -476,9 +476,6 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 @MainActor func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {
   (host.scrollReportsStorage as? MacScrollReports)?.revisitOrder(&parents)
 }
-func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {
-  (view as? SceneScrollView)?.updateExtent(extent())
-}
 func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
   scroll.host = host
@@ -569,7 +566,10 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool { false }
 @inline(__always) func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {}
-@inline(__always) func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {}
+@inline(__always) func updateAppScrollExtent(
+  _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
+  place: () -> Void = {}
+) { place() }
 @inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool { false }
 @inline(__always) func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {}
 @inline(__always) func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool { false }
@@ -625,11 +625,13 @@ fn emit_router_and_href_links(selected: &SelectedPlan, swift: &mut String) {
   @inline(__always) func deferTake() -> Bool { false }
   @MainActor @inline(__always) func settle(_ host: SessionView) { host.routeRoots.restoreFocus(host) }
   @inline(__always) func changedChrome() {}
+  @inline(__always) func fitChanged() {}
   @inline(__always) func retire() {}
 }
 struct AppRouteOwners {
   @inline(__always) var hasMounts: Bool { false }
   @inline(__always) func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { nil }
+  @inline(__always) func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint { .zero }
   @inline(__always) func retainMounted(_ snapshot: Snapshot) {}
   @inline(__always) func retry(_ host: SessionView) {}
 }

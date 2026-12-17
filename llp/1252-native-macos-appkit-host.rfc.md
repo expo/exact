@@ -252,6 +252,16 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      windows check both radio states, direct selection and reuse as a
      plain button. Painting and applying an unchanged choice read and
      write neither native property.
+     For a single-choice strip keep the group identifier on the control
+     and its cell. Give each native segment its button’s identifier. AppKit
+     can retain identifiers by position when the buttons change. Replace
+     or clear them by index. Skip the native child query when the sequence
+     is unchanged. Let AppKit enumerate the control’s children. Overriding
+     that lookup prevents identifiers from sticking to individual segments.
+     Stop traversal at a hidden cell so hiding a group from accessibility
+     keeps the same control, focus and selection. Check assignment and
+     removal in Product Tabs, selection in Fieldbook and hiding and showing
+     the focused Period strip in the keyboard window.
      A default row can then reuse those values without another write.
      Compare identifiers and box and image labels by their exact UTF-8.
      Two canonically equivalent spellings can have different glyphs.
@@ -369,9 +379,11 @@ pending change. A push cancels the covered page’s measurement and
 preserves an outstanding clear. Drop retired generations. The engine checks
 generation again on delivery (LLP 1250.001 D2).
 
-While a page is attached, place its root at the sheet content origin.
-Stop accumulating ancestor offsets there when snapping descendants to
-pixels. When attaching or detaching changes the alignment, snap the
+Before the first accepted measurement, place the page at the sheet
+content origin. The scene can still contain a document offset. Once
+measured, use the scene’s local origin, including the edges reserved
+inside the pane. Include this origin when snapping descendants to
+pixels and stop there. When attaching or detaching changes the alignment, snap the
 mounted descendants again, even without a new measurement. A move by
 whole pixels carries them together. Keep a weak reference to the pane
 by node and generation. A push shares the pane and hides the previous
@@ -379,6 +391,40 @@ page. A nested sheet has its own pane. Only the matching pane and
 generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
+
+A change of the document’s viewport fit can leave every sheet’s native
+geometry unchanged. Schedule the usual coalesced measurement for the
+current page of each attached sheet when the fit changes. In
+`mail::list_navigation_on_main` and `mail::list_navigation_on_appkit`,
+switch from cover to automatic fit and back. A 312-point pane with
+35 points above the safe rectangle places its page at 35 with height 277
+under automatic fit. Check a nested sheet against its own safe rectangle
+while the parent retains a different top inset. Cover restores both full
+rectangles without replacing either window. Inside the 412-point nested
+sheet with 17 and 13 points of side clearance, keep the vertical reader
+at 160 with zero horizontal travel in both modes. Check the scroll
+indicators, the button’s accessibility frame and its native hit target.
+
+When only the pane changes size, AppKit can constrain the clip before
+it receives the new insets. For a primary scroll view that supplies
+clearance through padding, sample its position and attached edges
+before placing the pane, just as for a document resize. Leave live
+scrolling and automatic inset adjustment to AppKit.
+
+Repeat the nested fit change with only 31 points of top clearance and
+nine at the bottom. The document stays the same size. A reader at
+1000 stays there throughout. A reader at the end follows it from
+1004 to 1035 and back. The temporary limit of 995 on return must
+not turn the first reader into one following the end.
+
+In the same nested sheet, take the top inset above and below the
+96-point padding minimum while resizing the window. Check the resting
+clip, a reader at 160, another four points before the end and one at the
+end. Keep the first at rest. Move the two interior readers by the change
+in padding. Only the last follows the new end. The indicator clears the
+full local inset. Hide and restore the document toolbar with the sheet
+still open. The sheet’s `env(safe-area-inset-top)` must follow the
+document window while the local inset and reader stay fixed.
 
 #### Presentation and return
 
@@ -625,6 +671,34 @@ clip even while its origin is negative inside the leading inset.
 Settle the drag when the gesture ends. Growing the document below
 a stationary row preserves its hover target.
 
+When the document and pane resize together, sample the reader and any
+list follow decision against the old clip. Away from the resting origin,
+apply growth on each axis before placing the pane and shrinkage afterward.
+Otherwise AppKit can clamp a valid position against a temporary range.
+At the origin, place the pane first. Growing a strip’s document first
+can introduce vertical travel while AppKit aligns its clip to a pixel
+in a fractionally scrolled parent.
+
+Ignore a bounds notification during geometry adjustment when the clip
+has no reported range, stays at the logical origin and has no live
+gesture. Measure the new viewport after placement. A listener or list
+that needs a report still gets one through the viewport check. Once
+the engine has received a range, report changes to the final position
+and range together without ending a gesture.
+
+In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`,
+grow a strip from 140 to 192 points high under a fractional offset.
+Check that a bounds notification at rest sends no report for a quiet
+strip and one for a listener. A reader 91 points into an 868-point
+strip keeps that position as the pane grows from 580 to 930 and the
+document grows to 1159.
+At a document width of 986 only 56 points remain. Also check a page
+that narrows while growing taller. Preserve 91 points on both axes
+through the round trip. In a sheet growing from 200 to 340 points,
+append rows while introducing 32 points of bottom clearance. Keep
+ordinary readers at the position just before the append. Follow the
+new end only within the list’s requested tolerance.
+
 Apply `scrollIntoView` after the scene that contains the target. Walk the
 scene from the target out through each enclosing scroll view, including
 layout-only rows. Translate the rectangle by the inner scroll movement
@@ -731,6 +805,15 @@ Apply the displayed list’s end tolerance to both inset changes and
 document growth. Preserve the actual offset within that tolerance.
 With four points of tolerance, a reader at 914 of 916 returns to 914
 after the same temporary clamp if no row changed.
+Use the same rule when the document pays for bottom clearance.
+Its padded height can shrink before the navigation update while
+the native clip inset stays zero. For the same list and row count,
+sample the position before contraction. Keep AppKit in control
+until release. Removing and restoring 36 points of padding clamps
+a live reader at 900 to 880. On release return to 900, or to 880
+if an edit moved the row up 20 points. A new scroll to 840 wins.
+Exercise these cases at 900, 912, 914 and 916 in
+`appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`.
 On scrollbar release, resolve a pending end once, without first
 restoring the thumb.
 A bounds jump during mouse-up is part of the release. Dragging away
@@ -746,6 +829,14 @@ away or a new node generation cancels that pending move. The AppKit
 placement bridge owns this until the scene cutover in LLP 1172.002.001.
 Exercise both policies in the navigation inset test and both link paths
 in the worker selection test.
+
+When an append changes safe-area padding, use the same end decision
+for document growth and the final inset adjustment. A short list
+touches both edges. Follow its first overflow only when opted in.
+An ordinary list keeps the position it had just before the append,
+even if a separate layout already moved its last row above a new
+bottom inset. Check both orders with 32 points of bottom clearance
+and readers inside and at the four-point follow threshold.
 
 The two Mac scroll action tests swap 24 points of padding between the
 ends, reveal a distant key and remove the padding. Check the position

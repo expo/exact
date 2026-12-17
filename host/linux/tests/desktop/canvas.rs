@@ -1,9 +1,8 @@
 use super::*;
 use exact_engine_api::{DrawBox, DrawIdentity, DrawList};
 
-#[test]
-fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
-    let mut drawing = CanvasDrawing {
+fn canvas_frame() -> CanvasDrawing {
+    CanvasDrawing {
         identity: DrawIdentity {
             session: 1,
             incarnation: DrawSession::new(1).advance().stamp().clone(),
@@ -24,7 +23,12 @@ fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
             lists: vec![vec![]],
             wants_frame: false,
         },
-    };
+    }
+}
+
+#[test]
+fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
+    let mut drawing = canvas_frame();
     let mut layers = Backings::default();
     let mut painter = |[width, height]: [u32; 2]| -> Result<Render, String> {
         assert_eq!([width, height], [15, 9]);
@@ -41,17 +45,17 @@ fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
     for (generation, reset, expected) in [(1, true, 1), (1, false, 2), (1, true, 1), (2, true, 1)] {
         drawing.identity.generation = generation;
         drawing.reset = reset;
-        update(&mut layers, &mut painter, &drawing).unwrap();
+        update(&mut layers, &mut painter, std::slice::from_ref(&drawing)).unwrap();
         assert_eq!(layers[&(7, generation)].1.rgba[0], expected);
         drawing.revision += 1;
     }
     drawing.list.lists.clear();
-    update(&mut layers, &mut painter, &drawing).unwrap();
+    update(&mut layers, &mut painter, std::slice::from_ref(&drawing)).unwrap();
     assert!(!layers.contains_key(&(7, 2)));
     assert!(layers.contains_key(&(7, 1)));
     drawing.list.lists.push(vec![]);
     drawing.scale = f64::MAX;
-    assert!(update(&mut layers, &mut painter, &drawing).is_err());
+    assert!(update(&mut layers, &mut painter, std::slice::from_ref(&drawing)).is_err());
     drawing.scale = 1.5;
     let mut short = |_| -> Result<Render, String> {
         Ok(Box::new(|_| {
@@ -62,7 +66,42 @@ fn seeded_canvas_reuses_the_painter_only_within_one_recorder() {
             })
         }))
     };
-    assert!(update(&mut layers, &mut short, &drawing).is_err());
+    assert!(update(&mut layers, &mut short, std::slice::from_ref(&drawing)).is_err());
+}
+
+#[test]
+fn seeded_canvas_rescale_releases_the_batch_before_allocating() {
+    let mut drawings = [canvas_frame(), canvas_frame()];
+    drawings[1].identity.node = 8;
+    let mut layers = Backings::default();
+    let device = Rc::new(());
+    let mut batch = |scale: f64, expected: [u32; 2]| {
+        for drawing in &mut drawings {
+            drawing.scale = scale;
+        }
+        let mut created = 0;
+        let mut painter = |[width, height]: [u32; 2]| -> Result<Render, String> {
+            assert_eq!(Rc::strong_count(&device), 1 + created);
+            assert_eq!([width, height], expected);
+            created += 1;
+            let target = device.clone();
+            Ok(Box::new(move |_| {
+                let _live = &target;
+                Ok(api::Raster {
+                    width,
+                    height,
+                    rgba: vec![0; (width * height * 4) as usize],
+                })
+            }))
+        };
+        update(&mut layers, &mut painter, &drawings).unwrap();
+        assert_eq!(created, 2);
+        layers[&(7, 1)].1.clone()
+    };
+    let original = batch(1., [10, 6]);
+    batch(1.5, [15, 9]);
+    batch(2., [20, 12]);
+    assert_eq!(original.rgba.len(), 10 * 6 * 4);
 }
 
 #[test]
@@ -145,7 +184,7 @@ fn seeded_canvas_motion_follows_a_mount_and_rejects_a_bad_tick() {
             (Some(p), *age < 100)
         })
     };
-    let layer = |targets: &[Target]| Layer {
+    let layer = |targets: &[Target]| Buttons {
         parent,
         children: targets.iter().map(|&t| (t, [20., 30.])).collect(),
         motions: targets.iter().map(|_| motion()).collect(),
@@ -475,11 +514,20 @@ fn seeded_canvas_keeps_the_document_when_a_message_follows_a_timer() {
 "#,
     );
     let (queries, thread) = crate::live::Queries::start(PathBuf::new()).unwrap();
-    let mut app: Session<Motion, _> = Session {
+    let mut app: Session<Motion> = Session {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        probe: None,
         engine,
         queries,
-        pages: reader::Documents::default(),
-        projector: None,
+        pages: Pages {
+            documents: Some(reader::Documents::default()),
+        },
+        #[cfg(feature = "activity-queries")]
+        activities: None,
+        hosts: Hosts {
+            projector: None,
+            artwork: None,
+        },
         providers: Default::default(),
         bindings: Vec::new(),
         clock: None,
@@ -516,11 +564,73 @@ fn seeded_canvas_keeps_the_document_when_a_message_follows_a_timer() {
         .unwrap();
     app.settle().unwrap();
     app.picture(at).unwrap();
-    assert!(app.pages.packet(&app.surface(), 1, page, 300).is_some());
+    assert!(app
+        .pages
+        .documents()
+        .unwrap()
+        .packet(&app.surface(), 1, page, 300)
+        .is_some());
     assert_eq!(
         crate::paint::label(&app.scene, named(&app.display, "status")),
         "1 ready"
     );
     drop(app);
     thread.join().unwrap();
+}
+
+#[cfg(feature = "vulkan-canvas")]
+#[test]
+#[ignore = "requires Vulkan"]
+fn seeded_canvas_vulkan_keeps_pixels_and_state_only_until_reset() {
+    use exact_canvas::list::{Op, Writer};
+    let mut drawing = canvas_frame();
+    let mut layers = Backings::default();
+    let mut factory = vulkan::factory().unwrap();
+    let mut draw = |node, reset, list: Writer| {
+        drawing.identity.node = node;
+        drawing.reset = reset;
+        drawing.list.lists = vec![list.finish()];
+        update(&mut layers, &mut factory, std::slice::from_ref(&drawing)).unwrap();
+        let image = layers[&(node, 1)].1.clone();
+        assert_eq!((image.width, image.height, image.rgba.len()), (15, 9, 540));
+        image
+    };
+    let mut first = Writer::new();
+    first.op(Op::FillColor, &[255., 0., 0., 0.5]);
+    first.op(Op::FillRect, &[0., 0., 4., 6.]);
+    let pixel = |x: usize, y: usize| (y * 15 + x) * 4..(y * 15 + x + 1) * 4;
+    let red = draw(7, true, first);
+    assert_eq!(red.rgba[pixel(5, 8)], [255, 0, 0, 128]);
+    assert_eq!(red.rgba[pixel(6, 8)], [0; 4]);
+
+    let mut second = Writer::new();
+    second.op(Op::FillRect, &[0., 0., 10., 6.]);
+    let black = draw(8, true, second);
+    assert_eq!(black.rgba[pixel(14, 8)], [0, 0, 0, 255]);
+
+    let mut more = Writer::new();
+    more.op(Op::FillRect, &[2., 0., 8., 6.]);
+    let mixed = draw(7, false, more);
+    assert_eq!(mixed.rgba[pixel(2, 8)], [255, 0, 0, 128]);
+    // Source-over can round before or after combining the two half-alpha layers.
+    assert!(matches!(mixed.rgba[pixel(3, 8)], [255, 0, 0, 191..=192]));
+    assert_eq!(mixed.rgba[pixel(14, 8)], [255, 0, 0, 128]);
+
+    let multiply = exact_canvas::COMPOSITE
+        .iter()
+        .position(|&s| s == "multiply")
+        .unwrap();
+    let mut overlay = Writer::new();
+    overlay.op(Op::Composite, &[multiply as f64]);
+    overlay.op(Op::FillColor, &[0., 0., 255., 1.]);
+    overlay.op(Op::FillRect, &[0., 0., 10., 6.]);
+    let multiplied = draw(7, false, overlay);
+    assert_eq!(multiplied.rgba[pixel(0, 0)], [0, 0, 127, 255]);
+
+    let mut reset = Writer::new();
+    reset.op(Op::FillRect, &[0., 0., 2., 6.]);
+    let cleared = draw(7, true, reset);
+    assert_eq!(cleared.rgba[pixel(2, 8)], [0, 0, 0, 255]);
+    assert_eq!(cleared.rgba[pixel(3, 8)], [0; 4]);
+    assert_eq!(red.rgba[pixel(3, 8)], [255, 0, 0, 128]);
 }

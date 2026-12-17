@@ -51,6 +51,35 @@ component App:
 }
 
 #[test]
+fn arrangement_availability_follows_the_linked_host_across_preference_changes() {
+    let plan = compile(
+        r#"
+type Viewport = { arrangementAvailable: bool, prefersReducedMotion: bool }
+component App:
+  resource p = exactViewport() as shape Viewport
+  view:
+    text `${p.arrangementAvailable}:${p.prefersReducedMotion}` testId="available"
+"#,
+    );
+    let mut sample = sample_at(951., 669.);
+    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for (bits, expected) in [
+        (0, "false:false"),
+        (1 << 31, "true:false"),
+        (1 << 31 | 1, "true:true"),
+        (1, "false:true"),
+    ] {
+        sample.preferences = bits;
+        let _ = engine.resize_with_sample(sample);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(node_text(&mut engine, &scene, "available"), expected);
+        assert_eq!(engine.resize_with_sample(sample), Verdict::Idle);
+    }
+}
+
+#[test]
 fn screen_reader_tracks_host_changes_without_a_resize() {
     let plan = compile(
         r#"
