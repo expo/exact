@@ -268,6 +268,9 @@ extension SessionView {
       requestCloseTopmostAppDialog(self)
       return true
     }
+    if !event.modifierFlags.contains(.command), dispatchAppMenuKeyEquivalent(self, event) {
+      return true
+    }
     if let node = keyListener(in: snapshot, modalOpen: modalOpen) {
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: node.node, generation: node.generation)
