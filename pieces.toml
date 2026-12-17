@@ -3603,6 +3603,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [101, "Protect Linux composition and selection through field updates and acknowledge refused edits (LLP 1231.000 D27)."],
   [7, "Prepare native premultiplied pixels directly for the Linux image surface (LLP 1231.000 D3)."],
   [520, "Retire sibling windows, pending frames and waiting submissions when a guarded route resets (LLP 1231.000 D25)."],
   [13, "Keep a Cairo source for the life of a mounted raster drawing (LLP 1231.000 D3)."],

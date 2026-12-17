@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "composition.rs"]
+mod composition;
+
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {
     let mut visits = Visits::default();
