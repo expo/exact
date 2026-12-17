@@ -349,7 +349,7 @@ MainActor.assumeIsolated {
           if layOutFirst { pane.layoutSubtreeIfNeeded() }
           precondition(list.mainAxis().offset == beforeAppend)
           host.rowCount = rows + 16
-          // Core requests the end from the distance before the append.
+          // Model an end request with the fixture’s four-point tolerance.
           if distance < slack { host.publish(8, kind: 0) }
           list.updateExtent(CGSize(width: 320, height: host.rowCount * 20 + 32))
           list.setNavigationInsets(

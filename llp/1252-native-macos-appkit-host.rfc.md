@@ -737,8 +737,8 @@ A temporary clamp alone does not make a reader follow the end.
 A reader at 900 out of 916 returns to 900, or to 880 with the same
 edit, unless they scroll away.
 Use the old legal range to exclude elastic travel from that offset.
-Apply the displayed list’s end tolerance to both inset changes and
-document growth. Preserve the actual offset within that tolerance.
+Apply the displayed list’s end tolerance to inset changes and to
+document growth at the same row count. Preserve the actual offset within that tolerance.
 With four points of tolerance, a reader at 914 of 916 returns to 914
 after the same temporary clamp if no row changed.
 On scrollbar release, resolve a pending end once, without first
@@ -746,14 +746,12 @@ restoring the thumb.
 A bounds jump during mouse-up is part of the release. Dragging away
 before mouse-up cancels the pending end.
 
-For a list with `scrollFollowEnd=true`, carry the index’s end tolerance
-with the count and keyed displacement in the displayed frame. Zero
-disables following. Compare the native clip against its old measured
-end before increasing the document height. This includes a short or
-empty list that first overflows. Keep following through consecutive
-appends during a stationary gesture and move once on release. A movement
-away or a new node generation cancels that pending move. The AppKit
-placement bridge owns this until the scene cutover in LLP 1172.002.001.
+When the row count changes, follow an append only on an `End` row
+from Core (LLP 1172.002.001). With `scrollFollowEnd=true`, Core uses
+the pin from before the edit. This includes a short or empty list
+that first overflows. Keep the end pending through consecutive appends
+during a stationary gesture and move once on release. A movement away
+or a new node generation cancels that pending move.
 Exercise both policies in the navigation inset test and both link paths
 in the worker selection test.
 
@@ -763,7 +761,8 @@ touches both edges. Follow its first overflow only when opted in.
 An ordinary list keeps the position it had just before the append,
 even if a separate layout already moved its last row above a new
 bottom inset. Check both orders with 32 points of bottom clearance
-and readers inside and at the four-point follow threshold.
+and with and without an `End` row. Use four points of tolerance in
+the test to distinguish readers two and four points from the end.
 
 The two Mac scroll action tests swap 24 points of padding between the
 ends, reveal a distant key and remove the padding. Check the position
