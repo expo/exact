@@ -1260,8 +1260,25 @@ pub fn spring_links(plan: &exact_plan::Plan) -> bool {
 pub fn hrefs(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::Href])
 }
+pub(crate) fn geometry_observations(plan: &exact_plan::Plan, regions_only: bool) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == "exactGeometry"
+            && plan.type_(row.ty).fields.iter().any(|field| {
+                let field = plan.field(field);
+                plan.str(field.name) == "observations"
+                    && (!regions_only
+                        || plan.type_(field.ty).elem.is_some_and(|ty| {
+                            plan.type_(ty)
+                                .fields
+                                .iter()
+                                .any(|id| plan.str(plan.field(id).name) != "safeArea")
+                        }))
+            })
+    })
+}
+
 pub fn viewport(plan: &exact_plan::Plan) -> bool {
-    native_property(plan, &[PropId::ViewportFit])
+    native_property(plan, &[PropId::ViewportFit]) || geometry_observations(plan, false)
 }
 
 pub(crate) fn reads_local_safe_area(text: &str) -> bool {

@@ -459,13 +459,21 @@ where
         }
         let dark = scheme.unwrap_or_else(|| engine.platform_dark());
         let colour = if role {
-            let accent = match accent {
-                ScopeColor::Pair(pair) => Some(pair[usize::from(dark)]),
-                ScopeColor::Auto => system_accent,
-                ScopeColor::Inherit => None,
-            };
-            let role = exact_scene::ColourRole::of(layout.color)?;
-            TerminalCompanion::neutral_role(role, dark, accent).map(u32::to_be_bytes)
+            #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+            {
+                let _ = system_accent;
+                None
+            }
+            #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
+            {
+                let accent = match accent {
+                    ScopeColor::Pair(pair) => Some(pair[usize::from(dark)]),
+                    ScopeColor::Auto => system_accent,
+                    ScopeColor::Inherit => None,
+                };
+                let role = exact_scene::ColourRole::of(layout.color)?;
+                TerminalCompanion::neutral_role(role, dark, accent).map(u32::to_be_bytes)
+            }
         } else if layout.text.paired_ink() {
             let rgba = if dark { layout.dark } else { layout.color };
             Some(rgba.to_be_bytes())

@@ -16,10 +16,12 @@ extension ExactMacAppDelegate {
           0, content.convert(content.bounds, to: nil).maxY - window.contentLayoutRect.maxY)
         let screen = window.screen?.safeAreaInsets.top ?? 1
         let safe = host.safeAreaInsets.top
+        let readout = find("readout").flatMap { host.snapshot?.text($0) } ?? ""
+        let expectedReadout = "\(Int(top.rounded())),\(Int(screen.rounded()))"
         if window.styleMask.contains(.fullSizeContentView) == cover,
           cover ? top > 0 : top == 0,
           height("content") == Float(top), height("screen") == Float(screen),
-          height("view") == Float(safe), find("toggle") != nil
+          readout == expectedReadout, height("view") == Float(safe), find("toggle") != nil
         {
           guard let badge = find("badge").flatMap({ host.views[$0] }),
             let sample = find("sample"), host.performAccessiblePress(sample)
@@ -36,7 +38,7 @@ extension ExactMacAppDelegate {
         }
         if Date() > deadline {
           fatalError(
-            "cover \(cover), expected \(top), \(screen), \(safe), got \(height("content")), \(height("screen")), \(height("view"))"
+            "cover \(cover), readout \(readout), expected \(top), \(screen), \(safe), got \(height("content")), \(height("screen")), \(height("view"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))

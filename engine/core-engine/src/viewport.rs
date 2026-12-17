@@ -313,7 +313,7 @@ where
         #[cfg(not(exact_native))]
         let sheet_bar = None;
         match session.update_owner(slot, next, modal_route, resize_content, sheet_bar) {
-            Ok(true) if session.reader().epoch() != epoch => {
+            Ok(true) if session.reader().epoch() != epoch || session.reads_geometry() => {
                 self.view.status.changed(false);
                 Verdict::Accepted
             }
@@ -606,7 +606,8 @@ where
                 }
                 return (Verdict::CommitRefused, None);
             }
-            published = epoch != session.reader().epoch();
+            published = epoch != session.reader().epoch()
+                || (insets.is_some() && session.reads_safe_geometry());
             let width_changed = ROUTES
                 && (routing::width_class(next) != routing::width_class(self.window.viewport)
                     || routing::split_thresholds_crossed(&self.plan, self.window.viewport, next));
@@ -798,7 +799,10 @@ where
                 }
                 return Verdict::CommitRefused;
             }
-            published = epoch != session.reader().epoch();
+            published = epoch != session.reader().epoch()
+                || ((core_env.safe_area != prev_env.safe_area
+                    || core_env.regions != prev_env.regions)
+                    && session.reads_safe_geometry());
             if split_changed {
                 routing::reproject::<DATA, ROUTES, SELECT>(
                     &self.plan,

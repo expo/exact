@@ -432,7 +432,12 @@ fn exercise_search(worker: bool) {
 #[ignore = "compares view, window and screen edges with AppKit"]
 fn window_content_and_screen_insets() {
     let source = r#"
+type Rect = { x: number, y: number, width: number, height: number }
+type Box = { available: bool, generation: number, frame: Rect? }
+fn heightOf(b: Box) -> number = match b.frame { case some(r) => r.height, case none => -1 }
 component App
+  resource content = exactGeometry("sa-mac-content") as shape Box
+  resource screen = exactGeometry("sa-mac-screen") as shape Box
   state covered = false
   state rows = range(80)
   state answer = ""
@@ -443,8 +448,9 @@ component App
     covered = !covered
   view
     main viewport-fit=(covered ? "cover" : "auto") width="100%" height="100%"
-      column height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="content"
-      column height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
+      column id="sa-mac-content" height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="content"
+      column id="sa-mac-screen" height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
+      text `${round(heightOf(content))},${round(heightOf(screen))}` testId="readout"
       column height="env(safe-area-inset-top)" testId="view"
       column width=100 height=80 scale=0.5 translate="10% 25%"
         column id="badge" width=40 height=20 translate="6px 4px" rotate="90deg" testId="badge"
