@@ -3407,6 +3407,7 @@ grow = [
   [5, "Let the desktop test call a mounted field’s UI Automation provider during a key notification (LLP 1197 D2)."],
   [8, "Match native focus and caret activity in Windows UI Automation when the field’s window is in the background (LLP 1197 D2)."],
   [68, "Apply live Windows contrast colors to form backgrounds, labels, borders and field text, and reject stale frames (LLP 1197 D2 and D5)."],
+  [72, "Follow Windows text size in active editors, including masked text and fields with fixed bounds (LLP 1197 D2 and D5)."],
 ]
 
 [[piece]]

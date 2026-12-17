@@ -38,6 +38,7 @@ exact-windows = { path = ".." }
 exact-windows-password = { path = "../password" }
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
+    "UI_ViewManagement",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",

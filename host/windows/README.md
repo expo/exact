@@ -326,6 +326,13 @@ words with **Ctrl**. In Notes, undo once to restore the deleted text.
 Selected text uses the Windows highlight colors. Color emoji keep their
 original colors inside the selection.
 
+To try larger text, select a few words in **Notes** and change **Text
+size** in Windows accessibility settings. Check that the lines wrap
+earlier and the same words stay selected. Return to the original size
+and undo your edit. The preview scales field text, hints and password
+bullets. Short fields limit growth to keep a line visible. Labels,
+buttons and the page layout still use their original sizing.
+
 The form preview follows [Windows contrast themes](https://learn.microsoft.com/en-us/windows/apps/design/accessibility/high-contrast-themes).
 The page, field backgrounds, text, hints and borders use the window
 and window text colors. A double border identifies the focused field.

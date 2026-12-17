@@ -214,6 +214,13 @@ rows. In the middle, time 21 requests for visible spans, document
 rectangles and selection bounds. Report observations 11 and 20 in
 ascending order.
 
+Give the [live store](../host/windows/editor/src/tsf.rs) a text scale
+independent of monitor DPI. Scale the DirectWrite font, baseline and
+line spacing together. Changing scale retires screen coordinates,
+saved layouts and pending paragraph measurements. Preserve the
+document, selection, composition and undo groups. Use the same scale
+for hints and for each new password mask.
+
 In a multiline form, subtract the two 10 DIP insets from the field's
 logical width. Add the [line fit allowance](../layout/unit/src/lib.rs)
 before scaling the result for DirectWrite. Use that width for both the
@@ -2186,6 +2193,31 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
    - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, declared menu bar row, and Fluent date/time picker zoom animations.
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
+
+Use [TextScaleFactor](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactor)
+for form editors. Subscribe to [size changes](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.textscalefactorchanged)
+per window. Read the latest value on the window thread. Keep it
+through page stalls and use it when installing a delayed field.
+
+In the fixed layouts, reduce vertical padding first. Reserve four
+physical pixels for the focus borders and fit one 22 DIP row. Stop
+enlarging the text if the next size would clip that row. Keep at least
+the original font size. This fallback leaves the 200% gate open.
+
+For full sizing, pass the preference to shared layout. Let labels wrap,
+grow rows and their backgrounds together, and stack controls in reading
+order when captions no longer fit. Measure from the authored field
+minimum and font metrics so typing cannot resize the page. Install
+the scale with the new placements. Scroll the page and native children
+together, reveal the focused control and leave motion within a field
+to the editor. At 420 by 446 DIPs, traverse the form by keyboard through
+100%, 200%, 225% and back, including a stalled frame.
+
+[Change size with a selection](../host/windows/form/tests/desktop/reflow.rs)
+and undo the edit. [Compare each painter](../host/windows/form/tests/desktop/device.rs)
+with a fresh field at the same effective font size. Match the pixels,
+system caret, selection, range bounds and pointer hits while keeping
+the original physical wrap width.
 
 For forms, read the [Windows high contrast setting](https://learn.microsoft.com/en-us/windows/win32/winauto/high-contrast-parameter)
 at startup and on color, theme and settings changes. While active,
