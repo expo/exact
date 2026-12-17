@@ -103,6 +103,12 @@ export const sections: NavSection[] = [
         source: 'site/pages/typescript.md',
         description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
       },
+      {
+        route: 'testing',
+        path: '/docs/learn/testing',
+        source: 'site/pages/testing.md',
+        description: 'Write Contract tests, run them without a device, and let exact verify walk every screen and request.',
+      },
     ],
   },
   {
@@ -193,7 +199,13 @@ export const sections: NavSection[] = [
         route: 'agents',
         path: '/docs/agents',
         source: 'site/pages/agents.md',
-        description: 'Give your coding agent the Exact guides, examples and command reference.',
+        description: 'Choose where code goes, drive a running app from the terminal, and check Contract from an MCP client.',
+      },
+      {
+        route: 'contractCard',
+        path: '/docs/agents/contract-card',
+        source: '@main/contract/reference/CARD.md',
+        description: 'Every Contract function, tag, part and test step on one page, as contract vocab prints it.',
       },
     ],
   },

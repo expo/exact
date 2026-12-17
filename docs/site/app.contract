@@ -23,6 +23,7 @@ routes nav:
   modules "/docs/modules" render=build
   game "/docs/learn/games" render=build
   typescript "/docs/learn/typescript" render=build
+  testing "/docs/learn/testing" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
   updates "/docs/updates" render=build
@@ -33,6 +34,7 @@ routes nav:
   webBuild "/docs/reference/web" render=build
   components "/dev-components" render=build
   agents "/docs/agents" render=build
+  contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build
   exact2StartHereSite "/docs/exact2/start-site" render=build
   exact2ContractForHumans "/docs/exact2/learn/contract-for-humans" render=build
