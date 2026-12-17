@@ -177,10 +177,12 @@ internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, 
 }
 
 // An immediate send for another owner leaves the quiet drag deferred until it settles.
-internal fun MutableMap<Int, Int>.nextDeferred(current: Int, generation: Int, incoming: Int, defer: Boolean): Int {
+internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
+    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
+): Int {
     remove(incoming)
     if (!defer) return if (current == incoming) 0 else current
-    if (current != incoming && current != 0) put(current, generation)
+    if (current != incoming && current != 0) put(current, generation to across)
     return incoming
 }
 
@@ -191,13 +193,15 @@ internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean =
 internal fun SceneState.glideOwner(hit: CanvasHitResult?, id: Int, root: Int): SceneNode? =
     nodes[id]?.takeIf { hit?.live(this, id) == true && canReplayScroll(it, root) }
 
-internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Int>, root: Int): SceneNode? {
+internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? {
     val entries = pending.entries.iterator()
     while (entries.hasNext()) {
-        val (id, generation) = entries.next()
+        val (id, report) = entries.next()
         entries.remove()
         val node = nodes[id] ?: continue
-        if (node.generation == generation && !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
+        val (generation, across) = report
+        if (node.generation == generation && node.reportsScrollX == across &&
+            !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
             canReplayScroll(node, root)
         ) return node
     }
