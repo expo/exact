@@ -752,9 +752,7 @@ fn build_at(
         typography |= canvas;
         text_styles = field || typography || crate::selection::text_styles(&plan);
         swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
-        if paragraphs {
-            registry += include_str!("../../swift/InlineParagraph.swift");
-        }
+        swift_link::view_hooks(&mut registry, &plan, paragraphs, reloadable && native_hints);
         request_catalogue = resident.is_some() || {
             let links = crate::selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
@@ -926,7 +924,7 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/images/ProductChecks.swift"));
         }
         if companion {
-            let (image_header, image_swift) = images::image_api()?;
+            let (image_header, image_swift) = images::image_api(scene_admission)?;
             header += &image_header;
             registry += &image_swift;
         }
