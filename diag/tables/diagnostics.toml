@@ -39,6 +39,33 @@
 # Mobile producer and signed update refusals (LLP 1209.002.000).
 ids = 63
 
+# The reference page's sections, in order. A section lists the ids that start
+# with one of its prefixes, in table order. Every id is in exactly one.
+
+[[section]]
+title = "Command line"
+prefixes = ["cli.", "explain.", "governs.", "feedback."]
+
+[[section]]
+title = "Compiler"
+prefixes = ["analyze-", "lower-", "forma."]
+
+[[section]]
+title = "Checks and fixes"
+prefixes = ["check.", "fmt.", "fix.", "verify."]
+
+[[section]]
+title = "Sessions"
+prefixes = ["session."]
+
+[[section]]
+title = "Studio boards"
+prefixes = ["studio."]
+
+[[section]]
+title = "Development and delivery"
+prefixes = ["dev.", "build.", "push."]
+
 [[diagnostic]]
 id = "cli.missing-verb"
 layer = "cli"

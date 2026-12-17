@@ -116,18 +116,32 @@ pub fn reference() -> String {
     let mut out = String::from(
         "# Diagnostic reference\n\n\
          Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. \
-         `exact explain <id>` prints the same entry.\n",
+         `exact explain <id>` prints the same entry.\n\nThe ids, by section:\n\n",
     );
-    for entry in ENTRIES {
-        out.push_str(&format!(
-            "\n<a id=\"{id}\"></a>\n## `{id}`\n\n{title}. {class}, {severity}; emitted by {layer}.\n\n```text\n{body}```\n",
-            id = entry.id.name,
-            title = entry.id.title,
-            class = class_word(entry),
-            severity = severity_word(entry),
-            layer = entry.layer,
-            body = entry.explain().split_once("\n\n").map_or("", |(_, rest)| rest),
-        ));
+    for (title, prefixes) in SECTIONS {
+        let patterns: Vec<_> = prefixes.iter().map(|p| format!("`{p}*`")).collect();
+        let line = format!("- [{title}](#{}): {}\n", anchor(title), patterns.join(", "));
+        out.push_str(&line);
+    }
+    for (title, prefixes) in SECTIONS {
+        out.push_str(&format!("\n## {title}\n"));
+        let taken = |e: &&Entry| prefixes.iter().any(|p| e.id.name.starts_with(p));
+        for entry in ENTRIES.iter().filter(taken) {
+            out.push_str(&format!(
+                "\n<a id=\"{id}\"></a>\n### `{id}`\n\n{title}. {class}, {severity}; emitted by {layer}.\n\n```text\n{body}```\n",
+                id = entry.id.name,
+                title = entry.id.title,
+                class = class_word(entry),
+                severity = severity_word(entry),
+                layer = entry.layer,
+                body = entry.explain().split_once("\n\n").map_or("", |(_, rest)| rest),
+            ));
+        }
     }
     out
+}
+
+fn anchor(heading: &str) -> String {
+    let kept = heading.replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-', "");
+    kept.to_lowercase().replace(' ', "-")
 }

@@ -352,6 +352,27 @@ fn verbs_and_help_bytes_are_within_their_budget() {
 }
 
 #[test]
+fn every_verb_is_in_one_section() {
+    let listed: Vec<&str> = exact_cli::table::SECTIONS
+        .iter()
+        .flat_map(|(_, verbs)| verbs.iter().copied())
+        .collect();
+    for op in OPERATIONS {
+        let sections = listed.iter().filter(|verb| **verb == op.verb).count();
+        assert_eq!(
+            sections, 1,
+            "`{}` is in {sections} `[[section]]`s of cli/tables/operations.toml; list it in exactly one",
+            op.verb
+        );
+    }
+    assert_eq!(
+        listed.len(),
+        OPERATIONS.len(),
+        "a `[[section]]` of cli/tables/operations.toml lists a verb that is no operation"
+    );
+}
+
+#[test]
 fn the_reference_page_is_current() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("REFERENCE.md");
     generated(
