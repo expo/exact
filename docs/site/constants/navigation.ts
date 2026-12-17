@@ -86,6 +86,18 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
+        route: 'packages',
+        path: '/docs/packages',
+        source: '@main/modules/PACKAGES.md',
+        description: 'Add a standard @exact package to an app and call its operations from Contract.',
+      },
+      {
+        route: 'builtins',
+        path: '/docs/builtins',
+        source: '@main/modules/BUILTINS.md',
+        description: 'Read the time and screen size, open links, copy text and keep the screen on without a package.',
+      },
+      {
         route: 'modules',
         path: '/docs/modules',
         source: '@main/modules/AUTHORING.md',
@@ -201,7 +213,7 @@ export const sections: NavSection[] = [
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
-  { title: 'Learn', routes: ['contractForHumans', 'webData', 'modules', 'game'] },
+  { title: 'Learn', routes: ['contractForHumans', 'webData', 'packages', 'modules', 'game'] },
   { title: 'Reference', routes: ['commands', 'diagnostics', 'elements'] },
 ];
 

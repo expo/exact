@@ -20,6 +20,8 @@ routes nav:
   contractForHumans "/docs/learn/contract-for-humans" render=build
   webData "/docs/learn/data" render=build
   webInteractions "/docs/learn/interactions" render=build
+  packages "/docs/packages" render=build
+  builtins "/docs/builtins" render=build
   modules "/docs/modules" render=build
   game "/docs/learn/games" render=build
   typescript "/docs/learn/typescript" render=build
