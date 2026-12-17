@@ -1352,6 +1352,7 @@ grow = [
   [18, "Carry a context gesture through the authored test and its replay record (LLP 1172.025.000 §1.5)."],
   [17, "Record and replay keyboard height and release in authored tests (LLP 1172.025.000 §1.6)."],
   [130, "Check drag formats and bundled file metadata in authored sessions (LLP 1172.025.000 §1.7)."],
+  [40, "Distinguish shared nested callers at selection and refuse ambiguous edits after a rebuild (LLP 1172.020 E7)."],
 ]
 
 [[piece]]
