@@ -810,6 +810,13 @@ operands and jump targets. Every forward join must agree on stack
 depth, local count and the types of all values. Bindings of 16 to 512
 steps can use up to 32 number or boolean registers. A smaller body
 keeps ordinary dispatch and the upper bounds limit preparation work.
+Map jump targets to the emitted operations after removing steps that
+only bind a register. Arithmetic can read a register directly in place
+of an adjacent copy if no branch enters between the copy and its use.
+Load up to eight literal numbers into separate read-only registers
+per evaluation. Later constants use ordinary literal operations.
+Keep all 32 stack registers available, even in a binding with literals.
+Keep the order of arithmetic operations and their original precision.
 A nonnumeric input or a missing field resumes the selected steps
 immediately after the slot read with its original value. Keep the
 read, trap site, evaluation order and numeric results of the ordinary
@@ -1022,6 +1029,8 @@ On dense AppKit lists, a report can combine the first two movements of an accele
 A dense AppKit list with a scroll handler has no quiet interval. The first reports can cover only a fraction of the next movement. At a turn, subtract only the distance moved from the previous forward reserve. Grow the reserve by the smaller of that distance and a quarter of a viewport per report. Allow at least two more steps at the reported speed, counting at most one viewport per step. On the first report this can exceed the gradual increase. For a 96-point viewport and five-point rows, `mac_continuous_scroll_covers_two_more_steps_after_the_first_report` checks that the first 83-point step from either end leaves the next two covered within 69 rows. Aim for two viewports or four current steps, whichever is larger, up to 3.2 viewports. Three movements after the last report at three quarters speed can cover that distance. Take the larger of this lead and the ordinary fast refill before dividing the window between the two directions.
 
 A pending report can release rows after the clip reverses. For steps up to one viewport, keep up to two steps of already mounted rows behind the clip before assigning the forward lead. This leaves at least 2.2 viewports of the 4.2-viewport buffer available ahead. A step larger than the viewport retains priority for the forward burst. Count only the forward lead that fits before the document edge. In the last viewport, retain rows already mounted behind the clip with the unused part of the 4.2-viewport buffer. This saves remounting them on a reversal. A new forward refill still targets at most 3.2 viewports. Limit the sum of the two saved leads to 4.2 as well, since a keyed edit can move the anchor away from the edge before the next report. The opening budget and the minimum compact band stay fixed. `mac_continuous_scroll_keeps_a_bounded_return_window` checks opening count, refill growth, retention at either edge, the budget after an anchor move and travel in both directions. After an 86-point movement in a 96-point viewport, two more such movements in either direction fit within the same 101 rows of five points each, including partial rows.
+
+When a dense AppKit list reports a fine movement, account for the part of a newly mounted row beyond the two-viewport forward target before retaining rows behind the clip (LLP 1270.001). Charge at most one eighth of a viewport against the rear limit and keep two viewports behind when available. The check `mac_fine_scroll_releases_rows_as_new_ones_arrive` requires a single range change when both ends cross a row on successive reports.
 
 The first movement stays within the ordinary lead limit. Once the previous buffer reaches at least one and a half viewports on either side and a step exceeds one viewport, a burst of callbacks can carry the clip beyond the mounted rows before the next worker reply. Allow three such steps ahead, up to the existing limit of 3.2 viewports. Leave the final viewport to the normal refill so the quiet interval continues to report the approach. Spend unused lead only on rows already mounted behind the clip. Keep at least one viewport behind, subject to document bounds. The combined window spans at most 5.2 viewports before rounding to whole rows. Each movement recalculates the lead. `mac_fast_turn_covers_three_clip_steps_before_the_worker_catches_up` checks coverage in both directions, window size at the edges and the return to normal overscan.
 
