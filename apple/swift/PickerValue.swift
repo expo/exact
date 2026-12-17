@@ -51,13 +51,13 @@ struct PickerValue {
       // Parsing the local clock again anchors it to the same UTC day as its bounds.
       value = format.date(from: format.string(from: local)) ?? local
     }
-    let first = max(lower ?? value, value)
-    chosen = min(upper ?? first, first)
+    chosen = max(lower ?? .distantPast, min(upper ?? value, value))
   }
 
   static func display(_ value: Date, isTime: Bool) -> String? {
     let text = (isTime ? clock : day).string(from: value)
     guard text.utf8.count == (isTime ? 5 : 10) else { return nil }
-    return isTime || text >= "1582-10-15" || scene.date(from: text) != nil ? text : nil
+    if text.hasSuffix("00-02-29"), calendar.component(.year, from: value) % 400 != 0 { return nil }
+    return text
   }
 }
