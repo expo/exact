@@ -243,9 +243,11 @@ impl LiveRegions {
     }
 }
 
+pub(super) const PIXEL_LIMIT: i32 = 16_777_216;
+
 pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
     match w.checked_mul(h) {
-        Some(1..=16_777_216) if w > 0 => Ok((w as u32, h as u32)),
+        Some(1..=PIXEL_LIMIT) if w > 0 => Ok((w as u32, h as u32)),
         _ => Err("Linux window exceeds the 16 megapixel limit".into()),
     }
 }
@@ -855,7 +857,7 @@ pub(super) fn work<const MOTION: bool, H: Http>(
         images,
         font,
         channels,
-        #[cfg(feature = "queries")]
+        #[cfg(feature = "facts")]
         None,
         #[cfg(feature = "activities")]
         None,
@@ -870,7 +872,7 @@ pub(super) fn work_session<const MOTION: bool, H: Http>(
     images: api::Images,
     font: text::Font,
     channels: Channels,
-    #[cfg(feature = "queries")] installed: Option<&api::delivery::Identity>,
+    #[cfg(feature = "facts")] installed: Option<&api::delivery::Identity>,
     #[cfg(feature = "activities")] activities: Option<Box<activity::Service>>,
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
@@ -893,9 +895,9 @@ pub(super) fn work_session<const MOTION: bool, H: Http>(
     let start = windows::start(channels.port.as_ref(), focused);
     #[cfg(not(feature = "commands"))]
     let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
-    #[cfg(feature = "query-clock")]
+    #[cfg(feature = "wall-clock")]
     let wall = wall::Clock::new(&plan)?;
-    #[cfg(feature = "queries")]
+    #[cfg(feature = "facts")]
     let start = (
         start.0,
         start.1,
@@ -904,7 +906,7 @@ pub(super) fn work_session<const MOTION: bool, H: Http>(
             if let Some(identity) = installed {
                 engine.set_delivery(identity.facts());
             }
-            #[cfg(feature = "query-clock")]
+            #[cfg(feature = "wall-clock")]
             if let Some(clock) = &wall {
                 clock.boot(engine);
             }
@@ -938,14 +940,14 @@ pub(super) fn work_session<const MOTION: bool, H: Http>(
     for url in early {
         host.input(Action::Open(url))?;
     }
-    #[cfg(feature = "query-clock")]
+    #[cfg(feature = "wall-clock")]
     let origin = {
         host.wall = wall;
         host.wall
             .as_ref()
             .map_or_else(Instant::now, |clock| clock.origin)
     };
-    #[cfg(not(feature = "query-clock"))]
+    #[cfg(not(feature = "wall-clock"))]
     let origin = Instant::now();
     #[cfg(feature = "activities")]
     if let Some(service) = host.activities.as_mut() {

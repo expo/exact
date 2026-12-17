@@ -313,6 +313,7 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct OwnerPolicy {
+    pub arrangement: bool,
     pub enabled: bool,
     pub keep_height: bool,
     pub owner_keyboard: bool,
@@ -395,6 +396,12 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let scroll_credit = clear_scroll || safe_padding;
     let reorder_credit = scroll_credit
         && crate::selection::native_property(plan, &[exact_schema::PropId::ReorderFor]);
+    let arrangement = routed
+        && plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_schema::PropId::Hatch as u16
+                && crate::selection::literal_string(plan, b.expr) == Some("arranged-panes")
+        });
     let inspector = !plan.route_inspectors.is_empty();
     let owner_keyboard = inspector
         || routed
@@ -406,7 +413,13 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     // A fitted sheet needs its controller's safe area before its content changes size.
     let fitted = fitted_routes(&route_detent_specs(plan)).next().is_some();
     OwnerPolicy {
-        enabled: widget.is_some() || local || owner_keyboard || clear_scroll || fitted,
+        arrangement,
+        enabled: arrangement
+            || widget.is_some()
+            || local
+            || owner_keyboard
+            || clear_scroll
+            || fitted,
         regions,
         routed,
         owner_keyboard,
@@ -467,6 +480,9 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str(include_str!("../../../swift/SpringLinks.swift"));
     } else {
         out.push_str("@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
+    }
+    if hooks.owner.arrangement && hooks.window_host && hooks.scroll {
+        out.push_str(include_str!("../../../swift/ArrangementHost.swift"));
     }
     let owner = hooks.owner.enabled;
     if !(hooks.header_search && hooks.owner.search_detail) {
@@ -591,7 +607,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
                 out,
                 r#"@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {{
   guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
-    entry.modal_group != 0, ({fit:?} as [UInt32]).contains(entry.route),
+    entry.modal_group != 0, entry.presentation != ScenePresentation.fullscreen.rawValue, ({fit:?} as [UInt32]).contains(entry.route),
     let content = host.controllers[entry.visit]?.viewIfLoaded,
     let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
