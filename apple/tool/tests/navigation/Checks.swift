@@ -326,7 +326,8 @@ final class NavigationChecks {
     if let sample = argument("--scroll-inset-limit") {
       switch sample {
       case "yes": insetLimit(h)
-      case "sheet-reader", "sheet-end", "sheet-clear", "sheet-covered": sheetReading(h, sample)
+      case "sheet-reader", "sheet-end", "sheet-clear", "sheet-covered", "sheet-late":
+        sheetReading(h, sample)
       default: barReading(h, sample)
       }
       return
@@ -604,8 +605,17 @@ final class NavigationChecks {
       guard
         let nav = host.window?.rootViewController?.presentedViewController
           as? UINavigationController,
-        let sheet = nav.sheetPresentationController, let page = nav.topViewController,
-        let list = page.contentScrollView(for: .top), let toggle = button("Sheet cover")
+        let sheet = nav.sheetPresentationController, let page = nav.topViewController
+      else {
+        check(false, "missing presented sheet")
+        finish()
+        return
+      }
+      if sample == "sheet-late" {
+        sheetBinding(page)
+        break
+      }
+      guard let list = page.contentScrollView(for: .top), let toggle = button("Sheet cover")
       else {
         check(false, "missing presented sheet or named list")
         finish()
@@ -671,6 +681,44 @@ final class NavigationChecks {
     if finished { return }
     stage += 1
     DispatchQueue.main.asyncAfter(deadline: .now() + (stage == 2 ? 0.7 : 0.3)) { self.next() }
+  }
+  private func sheetBinding(_ page: UIViewController) {
+    if stage == 2 {
+      press("Sheet bar")
+      return
+    }
+    let safe = page.view.safeAreaLayoutGuide.layoutFrame
+    let list = page.contentScrollView(for: .top)
+    check(
+      page.navigationItem.scrollEdgeAppearance != nil && safe.minY > 0, "missing transparent bar")
+    if stage == 4 || stage == 6 {
+      guard let loading = button("Show list") else {
+        check(false, "missing loading control")
+        finish()
+        return
+      }
+      let frame = loading.convert(loading.bounds, to: page.view)
+      check(
+        list == nil && insetScroll?.window == nil && abs(frame.minY - safe.minY) < 0.5,
+        "loading control at \(frame) with safe area \(safe)")
+      loading.sendActions(for: .touchUpInside)
+      return
+    }
+    guard let list, let first = button("Sheet cover"), let reload = button("Hide list") else {
+      check(false, "missing remounted list")
+      finish()
+      return
+    }
+    let frame = list.convert(list.bounds, to: page.view)
+    let row = first.convert(first.bounds, to: page.view)
+    check(
+      list.window != nil && first.isDescendant(of: list) && abs(frame.minY) < 0.5
+        && abs(frame.maxY - safe.maxY) < 0.5 && abs(row.minY - safe.minY) < 0.5
+        && list.contentInsetAdjustmentBehavior == .automatic
+        && list.automaticallyAdjustsScrollIndicatorInsets,
+      "list at \(frame), first row \(row), safe area \(safe)")
+    insetScroll = list
+    if stage == 7 { finish() } else { reload.sendActions(for: .touchUpInside) }
   }
   private func sheetBar(
     _ page: UIViewController, _ sheet: UISheetPresentationController,

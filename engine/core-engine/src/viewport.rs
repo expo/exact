@@ -309,7 +309,7 @@ where
         #[cfg(exact_native)]
         let sheet_bar = minimum.zip(modal_route).and_then(|_| {
             let (bar, _) = snapshot.row::<exact_scene::Chrome>(owner.node)?;
-            (bar.bar != 2 && bar.scroll != 0).then_some(bar.mode == 2)
+            crate::native::sheet_scroll_bar(bar)
         });
         #[cfg(not(exact_native))]
         let sheet_bar = None;
