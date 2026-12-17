@@ -486,6 +486,7 @@ grow = [
   [21, "Pass the Linux package version and requested build number to the query presenter (LLP 1231.000 D30)."],
   [5, "Select and verify the GTK presenter for installed status (LLP 1231.000 D30)."],
   [2, "Verify and reload the timed GTK presenter (LLP 1231.000 D30)."],
+  [170, "Admit, stamp and verify the opted-in Linux release and export its public bootstrap (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3311,6 +3312,7 @@ grow = [
   [1, "Expose the shared stability interval to the GTK host (LLP 1172.014 E4)."],
   [35, "Inspect an unclaimed release and transfer the retired file pin with the old session (LLP 1231.000 D30)."],
   [74, "Bind selection to the observed activation and admit verified staged data before publication (LLP 1172.014 E3 and E5)."],
+  [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
 ]
 
 [[piece]]
@@ -3605,6 +3607,7 @@ grow = [
   [401, "Verify signed GTK content, pin the selected files and report health for the window that painted (LLP 1231.000 D30)."],
   [763, "Drain input before a signed GTK update and retain the previous mount through the new health window (LLP 1231.000 D30)."],
   [373, "Check the signed origin after paint and keep network waits off the GTK and app threads (LLP 1231.000 D30)."],
+  [24, "Verify the installed Linux launcher before opening private state (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
@@ -3636,6 +3639,7 @@ grow = [
   [136, "Bind drawer and projector roles to the installed activity and query package (LLP 1231.000 D30)."],
   [270, "Check and seal selected web files for the installed drawing presenter (LLP 1231.000 D30)."],
   [159, "Bind state meanings to the signed GTK package and check compatibility in both directions (LLP 1231.000 D30)."],
+  [145, "Share the launcher receipt and the installed profile across build, launch and publication (LLP 1231.000 D30)."],
 ]
 
 [[piece]]
