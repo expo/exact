@@ -169,11 +169,9 @@ Use an unconditional `exactPage()` resource for `platform`, `navigationType`, `c
 
 ## When a page ships script
 
-A static page can ship without script in a release build. A tab list can add script for keyboard focus. Links and browser controls can work without app script. Measure delivered bytes with a release build. A build with `--dev` can add script for inspection.
-
-A region can display a value in text or a field and update it in response to a press. Exact puts the starting value in the HTML and updates the existing DOM after activation. The [counter example](../apps/web-fixture/counter) does this on `/counter` and leaves `/` static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after it. The script alone is 260 bytes before compression and 150 bytes after it.
-
-Routes with parameters, live URL bindings and actions that handle navigation use a browser session that tracks the route. Supported visit state, live resources and controls can also use that session. The app's bindings and actions determine which code Exact ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip).
+- **Static pages.** Links and browser controls can work without app script. A tab list can still need script for keyboard focus. Measure a release build because `--dev` can add inspection code.
+- **Interactive regions.** Exact puts the initial text or field value in the HTML and updates the existing DOM after activation. In the [counter example](../apps/web-fixture/counter), a press updates `/counter` while `/` stays static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after. Its script accounts for 260 and 150 bytes respectively.
+- **Browser sessions.** Parameterized routes, live URL bindings and navigation actions use a session to track the route. Supported visit state, live resources and controls can share it. Bindings and actions determine which code ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip).
 
 ## Elements and styles
 
