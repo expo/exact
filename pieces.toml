@@ -1420,7 +1420,6 @@ interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
   [100, "Carry a local drag only to the visit opened by a live spring link and read that visit without cloning the router (LLP 1263.003)."],
-  [82, "Count front row overhang against rear retention and check fine scroll exchanges in both directions (LLP 1270.001)."],
   [33, "Project the public card or ordered files separately from a frozen private drag item (LLP 1231.000 D21)."],
   [11, "Freeze public text at lift and check the live receiver before claiming a local release (LLP 1231.000 D21)."],
   [46, "Match stable list windows with two ordered cursors and size placement buffers from the surviving and rendered children (LLP 1190 C3)."],
