@@ -1,3 +1,5 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Standard packages
 
 Exact includes 13 standard packages, named `@exact/<name>`, for device
