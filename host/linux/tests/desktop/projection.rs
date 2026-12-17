@@ -176,6 +176,56 @@ fn retained_label_and_position() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_button_drops_its_pressed_state_when_toggle_ends() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut button = Native::create(
+        c,
+        tx,
+        Rc::new(Cell::new(0)),
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    let has_pressed =
+        |w: &Widget| gtk4::test_accessible_has_state(w, gtk4::AccessibleState::Pressed);
+    c.meta.toggle = true;
+    c.state = exact_scene::state::PRESSED;
+    button.apply(c, 0);
+    assert!(has_pressed(&button.widget));
+    assert!(button.widget.has_css_class("suggested-action"));
+    c.state = 0;
+    button.apply(c, 0);
+    assert!(has_pressed(&button.widget));
+    assert!(!button.widget.has_css_class("suggested-action"));
+    c.meta.toggle = false;
+    button.apply(c, 0);
+    assert!(
+        !has_pressed(&button.widget),
+        "ordinary button still exposes pressed"
+    );
+    c.state = exact_scene::state::PRESSED;
+    button.apply(c, 0);
+    assert!(has_pressed(&button.widget));
+    c.state = 0;
+    button.apply(c, 0);
+    assert!(!has_pressed(&button.widget));
+    button
+        .widget
+        .downcast_ref::<Button>()
+        .unwrap()
+        .emit_clicked();
+    assert!(matches!(rx.try_recv(), Ok(Action::Press(t)) if t == target));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_ground_keeps_the_snapshot_node_and_paints_only_its_viewport() {
     moving_shapes();
     retained_label_and_position();
