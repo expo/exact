@@ -188,6 +188,43 @@ fn items(app: &Path, _: &str, _: &[String]) -> Result<Vec<u8>, String> {
 }
 
 #[test]
+fn an_arranged_failure_cannot_mask_a_decode_error_after_reload() {
+    let rows = reported(
+        APP,
+        r#"test "a different reply after reload":
+  fail fetch "https://fixture.example/item" times 1
+  expect tree has "failure"
+  answer fetch "https://fixture.example/item" with 200 {"title":false}
+  reload
+  expect tree has "failure"
+  expect no failures
+"#,
+    );
+    assert!(
+        one(&rows[0]).starts_with("resource item failed: "),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn a_reload_keeps_pending_failures_and_observes_new_turns_from_launch() {
+    let rows = reported(
+        include_str!("../../tests/refused-reply.contract"),
+        r#"test "a refusal on each launch":
+  fail fetch "https://fixture.example/" as decode times 2
+  expect tree has "status"
+  reload
+  expect tree has "status"
+  expect no failures
+  expect no failures
+"#,
+    );
+    let refusals = each(&rows[0]);
+    assert_eq!(refusals.len(), 2, "{rows:?}");
+    assert!(refusals.iter().all(|why| why.contains("NonFiniteValue")));
+}
+
+#[test]
 fn a_refused_turn_fails_the_assertion() {
     let rows = reported(
         include_str!("../../tests/refused-reply.contract"),

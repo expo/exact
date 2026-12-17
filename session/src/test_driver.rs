@@ -389,10 +389,12 @@ fn run_lines(
     });
     let mut observed_hits = 0;
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
-    let watches = (steps.iter()).any(|step| matches!(step, Step::ExpectNoFailures { .. }));
+    let last_failure_check = steps
+        .iter()
+        .rposition(|step| matches!(step, Step::ExpectNoFailures { .. }));
     let mut watch = unarranged::Unarranged::default();
-    for step in steps {
-        if watches {
+    for (index, step) in steps.iter().enumerate() {
+        if last_failure_check.is_some_and(|last| index <= last) {
             watch.observe(client, faults)?;
         }
         if faults.lock().arm(step) {
@@ -402,6 +404,7 @@ fn run_lines(
             |client: &mut Client| take_work_requests(client, faults, &mut observed_hits);
         match step {
             Step::Reload { .. } => {
+                watch.reload(faults.lock().hits.len());
                 *client = restart()?;
                 observed_hits = faults.lock().hits.len();
                 open_at_size(client, viewport)?;
@@ -584,8 +587,7 @@ fn run_lines(
                 }
             }
             Step::ExpectNoFailures { .. } => {
-                let arrived = watch.take().into_iter();
-                assertions.extend(arrived.map(|what| format!("expected no failures, but {what}")));
+                watch.report(assertions);
             }
             Step::ExpectNoRequests { .. } => {
                 let issued = take_requests(client)?;
