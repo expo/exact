@@ -1635,7 +1635,8 @@ moves and scale changes (LLP 1253.000 D1).
 A virtualized inbox can display local HTML messages in a WebKit reader.
 The worker selects the document for the displayed frame and receives
 height observations. AppKit retains the guest across unrelated list
-updates and window resizes (LLP 1253.002 D2, D3).
+updates and window resizes. The reader supplies its own AppKit safe area to
+WebKit and measures the page at the resulting width (LLP 1253.002 D2, D3, D6).
 
 Native checkboxes, switches, pop-up buttons and sliders use the same
 worker input path (LLP 1258.001 D1). After the timing samples the hidden
