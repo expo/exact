@@ -322,14 +322,3 @@ internal fun drawBoxBorders(
         canvas.drawRect(wPx - br, 0f, wPx, hPx, fillPaint)
     }
 }
-
-internal fun shouldWakeCanvasForScroll(
-    y: Float,
-    quietLo: Float,
-    quietHi: Float,
-    force: Boolean,
-): Boolean {
-    if (quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY) return false
-    if (force) return true
-    return y < quietLo || y > quietHi
-}

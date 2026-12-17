@@ -422,7 +422,7 @@ class SceneState {
         if (hardReset) layoutMotion.clear()
     }
 
-    fun applyDelta(bytes: ByteArray) {
+    fun applyDelta(bytes: ByteArray): ByteBuffer? {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         revision = buf.long
         val incomingGeneration = buf.int
@@ -1202,6 +1202,7 @@ class SceneState {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
+        val reveals = if (LIST_REVEALS) readListReveals(buf) else null
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {
@@ -1219,6 +1220,7 @@ class SceneState {
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
+        return reveals
     }
 
     internal fun isOverflowAncestor(id: Int): Boolean =

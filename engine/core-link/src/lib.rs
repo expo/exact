@@ -524,13 +524,11 @@ fn emit_for_with_sites(
     if with_images {
         base_links.property_mask |= exact_core_plan::IMAGES;
     }
-    let clipboard_writer = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) && exact_core_plan::clipboard_writer_required(p);
+    let mobile = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas);
+    let clipboard_writer =
+        (mobile || host == AdmissionHost::AppKit) && exact_core_plan::clipboard_writer_required(p);
     base_links = base_links.with_clipboard_writer(clipboard_writer);
-    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
-        && exact_core_plan::wakelock_required(p);
+    let wakelock = mobile && exact_core_plan::wakelock_required(p);
     base_links = base_links.with_wakelock(wakelock);
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
@@ -816,6 +814,7 @@ fn emit_for_with_sites(
     }
     if plan_uses_host_commands(p)
         || (host == AdmissionHost::UIKit && plan_uses_element_scroll(p))
+        || (host == AdmissionHost::AndroidCanvas && exact_core_plan::list_seek_required(p))
         || (host == AdmissionHost::AppKit && admission.used.contains_key("command.scrollIntoView"))
         || (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
             && (admission.used.contains_key("command.share")

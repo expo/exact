@@ -78,6 +78,14 @@ fn from_plan(
             "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
         );
     }
+    #[cfg(not(exact_core_product))]
+    if exact_core_plan::any_command(plan, |name, n| {
+        name == "scrollIntoView" && (n != 7 || !cfg!(exact_list_reveals))
+    }) {
+        return Err(
+            "Android supports only keyed scrollIntoView with --cfg exact_list_reveals".into(),
+        );
+    }
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     if exact_core_link::plan_uses_dialogs(plan) {
         return Err(

@@ -147,7 +147,8 @@ class ExactCanvasView(
     private var dragging: Boolean = false
     private var flinging: Boolean = false
     private var deferredScrollNodeId: Int = 0
-    private var deferredScrollY: Float = -1f
+    private var deferredGeneration = 0
+    private val pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, Int>() else null
     private var lastReportedScrollNodeId: Int = 0
     private var lastReportedScrollY: Float = -1f
     private var lastGesturesVersion: Int = -1
@@ -177,6 +178,7 @@ class ExactCanvasView(
 
     fun onSceneUpdated() {
         syncGesturesFromScene()
+        if (LIST_REVEALS && downHit?.landing?.let { it() == null } == true) stopFling()
         if (activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false) {
             activeScrollId = 0
             activeScrollAxis = SCROLL_AXIS_NONE
@@ -209,13 +211,8 @@ class ExactCanvasView(
 
     internal fun cancelActiveInteractionForPredictiveBack() {
         cancelActivePress()
-        if (flinging) {
-            flinging = false
-            scroller.abortAnimation()
-            removeCallbacks(flingRunnable)
-            reportVelocity(0f)
-            flushDeferredScroll()
-        }
+        releaseVelocityTracker()
+        stopFling()
         dragging = false
         activeScrollAxis = SCROLL_AXIS_NONE
         downHit = null
@@ -467,12 +464,49 @@ class ExactCanvasView(
         }
     }
 
-    private fun performAccessibilityScroll(node: SceneNode, step: ScrollStepResult) {
-        if (flinging) {
-            flinging = false
-            scroller.abortAnimation()
-            removeCallbacks(flingRunnable)
+    private fun stopFling(report: Boolean = true) {
+        if (!flinging) return
+        flinging = false
+        if (LIST_REVEALS && downHit?.landing != null) {
+            val owner = scene.glideOwner(downHit, activeScrollId, renderRootOverride)
+            if (report && owner != null) maybeReportScroll(owner, true)
+            else if (activeScrollId == deferredScrollNodeId) deferredScrollNodeId = 0
+            downHit = null
         }
+        scroller.abortAnimation()
+        removeCallbacks(flingRunnable)
+        reportVelocity(0f)
+        flushDeferredScroll()
+    }
+
+    internal fun revealRows(buf: java.nio.ByteBuffer) {
+        if (LIST_REVEALS) {
+            val busy = dragging || gestures.isReorderAutoScrolling()
+            val drag = if (busy) activeScrollId else 0
+            val glide = if (downHit?.landing != null) activeScrollId else 0
+            scene.revealRows(
+                buf, velocityTracker != null || busy, drag, { maybeReportScroll(it, true) }, glide, { stopFling() },
+            ) { node, x, y, landing ->
+                // A replacement for the same owner supersedes its pending offset.
+                if (node.id == deferredScrollNodeId) deferredScrollNodeId = 0
+                pendingScrolls!!.remove(node.id)
+                stopFling(activeScrollId != node.id)
+                if (landing == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    performAccessibilityScroll(node, ScrollStepResult(x, y))
+                } else {
+                    activeScrollId = node.id
+                    downHit = CanvasHitResult().apply { trackScroll(node, landing) }
+                    startListScroll(scroller, node, x, y, density)
+                    flinging = true
+                    scrolledLocally(node)
+                    postOnAnimation(flingRunnable)
+                }
+            }
+        }
+    }
+
+    private fun performAccessibilityScroll(node: SceneNode, step: ScrollStepResult) {
+        stopFling()
         val movedY = step.nextY != node.scrollY
         node.scrollX = step.nextX
         node.scrollY = step.nextY
@@ -498,21 +532,19 @@ class ExactCanvasView(
                 node.quietHi = quietHi
             }
         }
-        val deferredId = deferredScrollNodeId
-        if (deferredId != 0) {
-            val node = scene.nodes[deferredId]
-            if (node == null || isUnboundedQuiet(node.quietLo, node.quietHi)) {
-                deferredScrollNodeId = 0
-                deferredScrollY = -1f
-            } else {
-                val y = node.scrollY
-                val outside = y < node.quietLo || y > node.quietHi
-                val settled = !dragging && !flinging && !gestures.isReorderAutoScrolling()
-                if (outside || settled) {
-                    maybeReportScroll(node, force = settled)
-                }
-            }
+        if (LIST_REVEALS) scene.takePendingScroll(pendingScrolls!!, renderRootOverride)?.let {
+            sendScrollReport(it)
+            return
         }
+        val node = scene.nodes[deferredScrollNodeId]
+        if (node == null || node.generation != deferredGeneration || isUnboundedQuiet(node.quietLo, node.quietHi) ||
+            (LIST_REVEALS && !scene.canReplayScroll(node, renderRootOverride))
+        ) {
+            deferredScrollNodeId = 0
+            return
+        }
+        val settled = !dragging && !flinging && !gestures.isReorderAutoScrolling()
+        if (settled || node.scrollY < node.quietLo || node.scrollY > node.quietHi) maybeReportScroll(node, settled)
     }
 
     private fun reportVelocity(pxPerSec: Float) {
@@ -525,71 +557,53 @@ class ExactCanvasView(
     }
 
     private fun maybeReportScroll(node: SceneNode, force: Boolean) {
-        val y = node.scrollY
         if (isUnboundedQuiet(node.quietLo, node.quietHi)) {
-            if (deferredScrollNodeId == node.id) {
-                deferredScrollNodeId = 0
-                deferredScrollY = -1f
-            }
+            if (deferredScrollNodeId == node.id) deferredScrollNodeId = 0
             return
         }
-        if (!shouldWakeForScroll(y, node.quietLo, node.quietHi, force)) {
-            deferredScrollNodeId = node.id
-            deferredScrollY = y
+        if (scrollReportInFlight || !shouldWakeForScroll(node.scrollY, node.quietLo, node.quietHi, force)) {
+            deferredScrollNodeId = if (LIST_REVEALS) {
+                pendingScrolls!!.nextDeferred(deferredScrollNodeId, deferredGeneration, node.id, defer = true)
+            } else node.id
+            deferredGeneration = node.generation
             return
         }
-        if (scrollReportInFlight) {
-            deferredScrollNodeId = node.id
-            deferredScrollY = y
-            return
-        }
-        if (lastReportedScrollNodeId == node.id && abs(y - lastReportedScrollY) < 0.5f && !force) return
-        deferredScrollNodeId = 0
-        deferredScrollY = -1f
+        if (lastReportedScrollNodeId == node.id && abs(node.scrollY - lastReportedScrollY) < 0.5f && !force) return
+        deferredScrollNodeId = if (LIST_REVEALS) {
+            pendingScrolls!!.nextDeferred(deferredScrollNodeId, deferredGeneration, node.id, defer = false)
+        } else 0
+        sendScrollReport(node)
+    }
+
+    private fun sendScrollReport(node: SceneNode) {
         lastReportedScrollNodeId = node.id
-        lastReportedScrollY = y
+        lastReportedScrollY = node.scrollY
         scrollReportInFlight = true
-        onScrollReport(node.id, y)
+        onScrollReport(node.id, node.scrollY)
     }
 
     private fun flushDeferredScroll() {
-        val id = deferredScrollNodeId
-        val y = deferredScrollY
-        if (id != 0 && y >= 0f) {
-            val node = scene.nodes[id] ?: run {
-                deferredScrollNodeId = 0
-                deferredScrollY = -1f
-                return
-            }
-            if (isUnboundedQuiet(node.quietLo, node.quietHi)) {
-                deferredScrollNodeId = 0
-                deferredScrollY = -1f
-                return
-            }
-            if (scrollReportInFlight) return
-            deferredScrollNodeId = 0
-            deferredScrollY = -1f
-            if (lastReportedScrollNodeId == id && abs(node.scrollY - lastReportedScrollY) < 0.5f) return
-            lastReportedScrollNodeId = id
-            lastReportedScrollY = node.scrollY
-            scrollReportInFlight = true
-            onScrollReport(id, node.scrollY)
-        }
+        if (deferredScrollNodeId == 0 || scrollReportInFlight) return
+        val node = scene.nodes[deferredScrollNodeId]
+        deferredScrollNodeId = 0
+        if (node == null || node.generation != deferredGeneration) return
+        if (LIST_REVEALS && !scene.canReplayScroll(node, renderRootOverride)) return
+        if (lastReportedScrollNodeId != node.id || node.scrollY != lastReportedScrollY) maybeReportScroll(node, true)
     }
 
-    private val flingRunnable = object : Runnable {
+    private val flingRunnable: Runnable = object : Runnable {
         override fun run() {
             if (!flinging) return
             val node = scene.nodes[activeScrollId]
             if (node == null || !scroller.computeScrollOffset()) {
-                flinging = false
-                reportVelocity(0f)
-                flushDeferredScroll()
+                stopFling()
                 invalidate()
                 return
             }
-            val newX = (scroller.currX / density).coerceIn(0f, node.maxScrollX)
-            val newY = (scroller.currY / density).coerceIn(0f, node.maxScrollY)
+            val landing = if (LIST_REVEALS) downHit?.landing else null
+            val end = if (scroller.isFinished && landing != null) landing() ?: return stopFling() else null
+            val newX = end?.first ?: (scroller.currX / density).coerceIn(0f, node.maxScrollX)
+            val newY = end?.second ?: (scroller.currY / density).coerceIn(0f, node.maxScrollY)
             val movedX = newX != node.scrollX
             val movedY = newY != node.scrollY
             val moved = movedX || movedY
@@ -598,15 +612,11 @@ class ExactCanvasView(
                 node.scrollY = newY
                 scrolledLocally(node)
                 reportVelocity(scroller.currVelocity)
-                if (movedY) maybeReportScroll(node, force = false)
+                if (movedY && landing == null) maybeReportScroll(node, false)
             }
             if (!scroller.isFinished) {
                 postOnAnimation(this)
-            } else {
-                flinging = false
-                reportVelocity(0f)
-                flushDeferredScroll()
-            }
+            } else stopFling()
             if (moved || !topEdge.isFinished || !bottomEdge.isFinished || !leftEdge.isFinished || !rightEdge.isFinished) {
                 invalidate()
             }
@@ -1107,6 +1117,11 @@ class ExactCanvasView(
         return isPointOverContractOverlay(event)
     }
 
+    private fun releaseVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (ExactPredictiveBack.ENABLED) {
             val action = event.actionMasked
@@ -1136,15 +1151,7 @@ class ExactCanvasView(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (flinging) {
-                    flinging = false
-                    scroller.abortAnimation()
-                    removeCallbacks(flingRunnable)
-                    val cur = scene.nodes[activeScrollId]
-                    if (cur != null && (cur.scrollY < cur.quietLo || cur.scrollY > cur.quietHi)) {
-                        maybeReportScroll(cur, force = false)
-                    }
-                }
+                stopFling()
                 downX = event.x
                 downY = event.y
                 lastX = event.x
@@ -1159,6 +1166,7 @@ class ExactCanvasView(
                     downTargetGen = 0
                     activeScrollId = 0
                     downHit = null
+                    releaseVelocityTracker()
                     return false
                 }
                 downTargetId = hits.pressableId
@@ -1169,6 +1177,7 @@ class ExactCanvasView(
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty() &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
+                    releaseVelocityTracker()
                     return false
                 }
                 if (gestures.hasGestures()) {
@@ -1282,8 +1291,7 @@ class ExactCanvasView(
                     if (decision == GestureController.TouchDecision.CLAIMED) {
                         dragging = false
                         cancelActivePress()
-                        velocityTracker?.recycle()
-                        velocityTracker = null
+                        releaseVelocityTracker()
                         return true
                     }
                 }
@@ -1347,8 +1355,7 @@ class ExactCanvasView(
                 downHit = null
                 downTargetId = 0
                 downTargetGen = 0
-                velocityTracker?.recycle()
-                velocityTracker = null
+                releaseVelocityTracker()
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -1365,8 +1372,7 @@ class ExactCanvasView(
                 rightEdge.onRelease()
                 reportVelocity(0f)
                 flushDeferredScroll()
-                velocityTracker?.recycle()
-                velocityTracker = null
+                releaseVelocityTracker()
                 return true
             }
         }
@@ -1458,7 +1464,7 @@ class ExactCanvasView(
             quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
 
         fun shouldWakeForScroll(y: Float, quietLo: Float, quietHi: Float, force: Boolean): Boolean =
-            shouldWakeCanvasForScroll(y, quietLo, quietHi, force)
+            !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
 
         fun isRippleTargetLive(scene: SceneState, nodeId: Int, generation: Int, rootOverride: Int = 0): Boolean =
             isRippleTargetLiveInScene(scene, nodeId, generation, rootOverride)

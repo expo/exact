@@ -1197,8 +1197,9 @@ class ExactActivity : WakeActivity() {
                 canvasView.syncAccessibilityTrackingBeforeDelta()
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
+                var reveals: ByteBuffer? = null
                 var applied = try {
-                    scene.applyDelta(delta)
+                    reveals = scene.applyDelta(delta)
                     true
                 } catch (e: Throwable) {
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
@@ -1234,6 +1235,7 @@ class ExactActivity : WakeActivity() {
                 }
                 if (applied) {
                     consecutiveDecodeFailures = 0
+                    if (LIST_REVEALS) reveals?.let(canvasView::revealRows)
                     syncSceneImages()
                     if (::videoHost.isInitialized) {
                         videoHost.sync()

@@ -46,7 +46,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
         smooth: behavior.as_str() == Some("smooth"),
     };
     let (target, position) = match args {
-        [name, block, inline, behavior] => (
+        [name, block, inline, behavior] if !cfg!(exact_list_reveals) => (
             RevealTarget::Element(name.as_str()?.to_owned()),
             options(block, inline, behavior),
         ),

@@ -155,8 +155,7 @@ impl Session {
         );
     }
 
-    #[cfg(all(exact_native, exact_dialogs))]
-    pub(crate) fn encode_dialog_tail_only(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
         self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 
@@ -168,6 +167,7 @@ impl Session {
             .filter(|r| r.table == Table::Node as u32)
             .map(|r| r.key as u32)
             .collect();
+        let mut node_entries = Vec::with_capacity(rev.nodes.len());
         let mut inert_toggled: BTreeMap<u32, bool> = BTreeMap::new();
         #[cfg(all(exact_native, exact_scene_admission))]
         let had_sent_scopes = !whole && !self.sent_scopes.is_empty();
@@ -181,6 +181,7 @@ impl Session {
             self.scrollables.clear();
             self.rebuild_sent_inert();
             for id in self.snapshot.all_reading_order() {
+                node_entries.push((id, MASK_ALL));
                 if self
                     .snapshot
                     .item(id)
@@ -581,21 +582,8 @@ impl Session {
         let root_count = (rev.header.roots as usize).min(rev.children.len());
         self.roots.extend_from_slice(&rev.children[..root_count]);
 
-        let mut node_entries: Vec<(u32, u8)> = Vec::with_capacity(order.len().max(rev.nodes.len()));
-        if whole {
-            let mut seen: BTreeSet<u32> = BTreeSet::new();
-            let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
-            while let Some(id) = stack.pop() {
-                if seen.insert(id) {
-                    node_entries.push((id, MASK_ALL));
-                    if let Some(item) = self.snapshot.item(id) {
-                        for &c in item.children.iter().rev() {
-                            stack.push(c);
-                        }
-                    }
-                }
-            }
-        } else {
+        if !whole {
+            node_entries.reserve(order.len());
             #[cfg(test)]
             let force_full = self.seed_force_full_delta;
             #[cfg(not(test))]
@@ -1268,6 +1256,33 @@ impl Session {
                 &self.test_ids,
                 &mut self.dialogs,
             );
+        }
+        #[cfg(exact_list_reveals)]
+        if !self.reveals.is_empty() {
+            use exact_core_engine::{HostCommand as Command, RevealPosition::*};
+            push_u32(&mut buf, 0x4558_5256); // EXRV
+            push_u32(&mut buf, self.reveals.len() as u32);
+            for command in self.reveals.drain(..) {
+                let words = match command {
+                    Command::RevealInsets(id, edges) => {
+                        let [t, r, b, l] = edges.map(|v| v as u32);
+                        [id, 0, t, r, b, l]
+                    }
+                    Command::Reveal(
+                        id,
+                        Align {
+                            block,
+                            inline,
+                            smooth,
+                        },
+                    ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
+                    Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
+                    _ => unreachable!("only list reveals enter this tail"),
+                };
+                for word in words {
+                    push_u32(&mut buf, word);
+                }
+            }
         }
         #[cfg(all(exact_native, exact_native_views))]
         {
