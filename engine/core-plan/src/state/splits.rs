@@ -234,6 +234,61 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             .is_some_and(|pane| pane.owner.is_some())
     }
 
+    /// A named scroll can mount or retire without a new controller measurement.
+    /// Stage the sheet changes with native headers so a refusal leaves both intact.
+    pub fn set_navigation_coverage(
+        &mut self,
+        leaving: &[SlotId],
+        entering: &[SlotId],
+        bars: impl Iterator<Item = (SlotId, Option<bool>)>,
+    ) -> Result<bool, exact_core::CoreVerdict> {
+        let mut updates = Vec::new();
+        let mut changed = !leaving.is_empty() || !entering.is_empty();
+        if let Some(state) = self.state.as_ref() {
+            for (slot, bar) in bars {
+                let Some(pane) = state.split_saved_styles.saved.get(&slot) else {
+                    continue;
+                };
+                if pane.policy.sheet_bar == bar
+                    || !pane.owner.is_some_and(|o| o.minimum_margins.is_some())
+                {
+                    continue;
+                }
+                let mut next = pane.clone();
+                let policy = OwnerPolicy {
+                    sheet_bar: bar,
+                    ..pane.policy
+                };
+                let resize = next.set_owner(pane.owner, policy);
+                changed |= resize;
+                updates.push((slot, next, resize, pane.overrides()));
+            }
+        }
+        if changed {
+            self.core.turn(|turn| {
+                for &id in leaving {
+                    turn.set_covered(id, false)?;
+                }
+                for &id in entering {
+                    turn.set_covered(id, true)?;
+                }
+                for (slot, pane, resize, previous) in &mut updates {
+                    if *resize {
+                        pane.apply(turn, *slot, *previous)?;
+                        turn.set_owner(*slot, pane.owner, pane.container())?;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if let Some(state) = self.state.as_mut() {
+            for (slot, pane, _, _) in updates {
+                state.split_saved_styles.saved.insert(slot, pane);
+            }
+        }
+        Ok(changed)
+    }
+
     /// Stage one mounted route's allocation in the same transaction as layout.
     pub fn update_owner(
         &mut self,

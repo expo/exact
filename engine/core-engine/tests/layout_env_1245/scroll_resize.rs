@@ -221,3 +221,91 @@ component App
         (17., 0., 372., 280.)
     );
 }
+
+#[cfg(exact_native)]
+#[test]
+fn sheet_top_tracks_a_late_scroll_binding_without_another_measurement() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+    sheet "/sheet" modal
+component App
+  state ready = false
+  action toggle
+    ready = !ready
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" viewport-fit="cover"
+      for e in stack(nav) key=e.id
+        if e.name == "sheet"
+          column testId="sheet" navigationKey=`${e.id}` navigationBar="transparent" navigationScroll="body" position="absolute" inset=0
+            header
+              h1 "Sheet"
+            if ready
+              scroll id="body" testId="body" width="100%" height="100%" padding-top="var(--exact-safe-area-inset-top, 0px)"
+                text "First row" testId="first"
+                column height=1100
+            else
+              text "Loading" testId="loading"
+            button testId="toggle" press=toggle position="absolute" bottom=0
+              text "Toggle"
+        else
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            scroll id="body" height=300
+              text "Presenter"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(951., 669.).viewport())).unwrap();
+    engine.open("/sheet").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let report = OwnerSample {
+        width: 402.,
+        height: 470.,
+        cover: 0,
+        safe_area: SafeAreaInsets {
+            top: 70.,
+            left: 17.,
+            right: 13.,
+            bottom: 34.,
+        },
+    };
+    assert_eq!(
+        engine.update_controller(sheet, report, None, [16., 16.]),
+        Verdict::Accepted
+    );
+    sync_snapshot(&mut engine, &mut scene);
+    for step in 0..5 {
+        if step != 0 {
+            let node = node_id(&mut engine, "toggle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        let bound = step % 2 == 1;
+        let top = if bound { 0. } else { 70. };
+        let (chrome, _) = scene.row::<exact_scene::Chrome>(sheet.node).unwrap();
+        assert_eq!(chrome.scroll != 0, bound);
+        assert_eq!(
+            node_frame(&mut engine, &scene, "sheet"),
+            (17., top, 372., 436. - top),
+            "step {step}"
+        );
+        if bound {
+            let body = mounted(&mut engine, &scene, "body");
+            assert_eq!(chrome.scroll, body.node);
+            assert_eq!(engine.local_safe_area(body).unwrap().top, 70.);
+            assert_eq!(node_frame(&mut engine, &scene, "first").1, 70.);
+        } else {
+            assert_eq!(node_frame(&mut engine, &scene, "loading").1, 0.);
+        }
+    }
+    assert_eq!(
+        engine.update_controller(sheet, report, None, [16., 16.]),
+        Verdict::Idle
+    );
+}
