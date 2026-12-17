@@ -236,10 +236,12 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      other views without their own reset use the shared path. Boxes, text
      and images remember identifier assignments, including direct writes.
      Compare the assigned bytes without querying AppKit on every update.
-   - **Accessibility updates.** Install the initial role, label, identifier
-     and enabled state of a box. Write only the properties that change.
-     When recycling, immediately restore the native group role, empty
-     name and identifier and enabled state. Reset hidden state too.
+   - **Accessibility updates.** Install the initial role, subrole, label,
+     identifier and enabled state of a box. Use the subrole to distinguish
+     landmarks that share the group role. Only a named region gets the
+     region landmark subrole. Write only the properties that change.
+     When recycling, restore the native group role and clear the subrole,
+     name and identifier. Restore the enabled state and reset hidden state.
      Every button remembers native selection assignments and clears
      selection on reuse. Draw the bezel and restore focus when a strip
      wraps using that selection. In plans with choices, remember native
