@@ -30,43 +30,41 @@ impl Rows {
             values: Vec::with_capacity(self.kept.len() * plan.bindings().len()),
             changed_reads: Vec::new(),
         };
-        let numbers = self
-            .projection
-            .as_ref()
-            .map_or(&[][..], |x| x.numbers.as_slice());
-        // Each prepared binding reads the one subscribed slot before any branch.
-        let fixed = !numbers.is_empty() && numbers.len() == updates.bindings.len();
-        let mut empty = BTreeSet::new();
-        for (index, kept) in self.kept.iter().enumerate() {
-            let ([slot], []) = (kept.slots.as_slice(), kept.nested.as_slice()) else {
-                return Ok(None);
-            };
-            let mut refresh = |scope: &mut dyn Scope| {
-                plan.refresh(
-                    p,
-                    scope,
-                    &kept.item,
-                    index,
-                    (!fixed).then(|| previous.fields(*slot)),
-                    &mut updates.values,
-                    numbers,
-                )
-            };
-            let (ready, mut reads) = if fixed {
-                refresh(scope).map(|ready| (ready, BTreeSet::new()))
-            } else {
-                reading_with(scope, core::mem::take(&mut empty), refresh)
-            }
-            .map_err(|e| e.at(exact_core_eval::ReadSite::Region(self.region)))?;
-            if !ready {
+        let projection = self.projection.as_deref();
+        let numbers = projection.map_or(&[][..], |p| &p.numbers);
+        let values = &mut updates.values;
+        let at_region = |e: Trap| e.at(exact_core_eval::ReadSite::Region(self.region));
+        // Projection setup checked each row has a single leaf and one shared slot.
+        if plan.prepared(numbers) {
+            let items = self.kept.iter().map(|k| &k.item);
+            if !plan
+                .refresh_numbers(p, scope, items, numbers, values)
+                .map_err(at_region)?
+            {
                 return Ok(None);
             }
-            if !fixed && reads != kept.reads {
-                updates.changed_reads.push((index, reads));
-            } else if reads.len() <= 1 {
-                // Removing the single shared input keeps the root allocation.
-                reads.pop_first();
-                empty = reads;
+        } else {
+            let mut empty = BTreeSet::new();
+            for (index, kept) in self.kept.iter().enumerate() {
+                let ([slot], []) = (kept.slots.as_slice(), kept.nested.as_slice()) else {
+                    return Ok(None);
+                };
+                let fields = Some(previous.fields(*slot));
+                let refresh = |scope: &mut dyn Scope| {
+                    plan.refresh(p, scope, &kept.item, index, fields, values, numbers)
+                };
+                let (ready, mut reads) =
+                    reading_with(scope, core::mem::take(&mut empty), refresh).map_err(at_region)?;
+                if !ready {
+                    return Ok(None);
+                }
+                if reads != kept.reads {
+                    updates.changed_reads.push((index, reads));
+                } else if reads.len() <= 1 {
+                    // Removing the single shared input keeps the root allocation.
+                    reads.pop_first();
+                    empty = reads;
+                }
             }
         }
         turn.table_work().count(|c| {
