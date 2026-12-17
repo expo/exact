@@ -16,7 +16,7 @@ sdkmanager 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.1.12297006'
 rustup target add aarch64-linux-android
 ```
 
-`exact setup` reports `android ready` once it finds the SDK and platform 36. It does not check the JDK, the NDK, the build tools or Kotlin. A build that cannot find one of them stops and prints the `sdkmanager` command or setting it needs.
+`exact setup` reports `android ready` once it finds the SDK and platform 36 or newer. It does not check the JDK, the NDK, the build tools or Kotlin. A build that cannot find one of them stops and prints the `sdkmanager` command or setting it needs.
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
 
@@ -61,7 +61,9 @@ Checkboxes, switches, radio buttons, sliders, selects, date and time inputs and 
 
 - `scrollIntoView` with an element ID.
 - `input type="file"`: Android has no document picker for it yet.
-- A `rotate` whose angle changes with state, or one on an element with children. Use a literal angle on a view, text, image or button with no children.
+- A `rotate` whose angle changes with state, rotates outside the z axis, or sits on an element with children. Use a literal z-axis angle on a painted leaf (`view`, `text`, `image` or `button` with no children).
+- `layout-transition` on a container or control: Android only animates layout moves on painted leaves with no children.
+- `copyText` unless clipboard write access is granted in `app.json`.
 - An SVG `path` whose `d` changes with state. Bind its fill, stroke or color instead.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.

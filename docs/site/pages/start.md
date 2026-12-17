@@ -43,7 +43,7 @@ The web needs nothing more. Each other platform needs its own tools, which its g
 | [Android](platforms/android.md) | A Mac or Linux computer | JDK 17 or later, the Android SDK and NDK, Kotlin and the Rust target `aarch64-linux-android` |
 | [Linux](platforms/linux.md) | Linux x86-64 | GTK 4.14 development files, and the Linux presenters from the clone |
 | [Windows](platforms/windows.md) | Windows x64 | The Visual Studio C++ build tools, and `contract` and `exact-windows` from the clone |
-| [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` from the clone |
+| [Terminal](platforms/terminal.md) | A Mac or Linux computer | `exact-tui-build` and `exact-tui-stub` from the clone |
 
 Add the Rust targets for iOS and Android from the clone, so that they match its pinned Rust version:
 
@@ -53,7 +53,7 @@ rustup target add aarch64-apple-ios-sim aarch64-linux-android
 
 ### TypeScript tools
 
-An app with an `app.ts` needs TypeScript tools on macOS, Android and Linux: pinned builds of esbuild and the TypeScript compiler, and for Android the `exact-ts-build` program from the clone. The web and the terminal need none. Install them once from the clone, with `platform` set to `darwin-arm64` on a Mac or `linux-x64` on Linux:
+An app with an `app.ts` needs TypeScript tools on macOS, Android and Linux, and on the web or in `exact test` when `app.ts` imports a `local/*` or companion module: pinned builds of esbuild and the TypeScript compiler, and for Android the `exact-ts-build` program from the clone. Terminal apps and a standalone single-file `app.ts` on the web or in `exact test` need none. Install them once from the clone, with `platform` set to `darwin-arm64` on a Mac or `linux-x64` on Linux:
 
 ```sh
 platform=darwin-arm64

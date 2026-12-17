@@ -8,8 +8,7 @@ Write `app.json`. The top-level `name` supplies the document title, and `lang` s
 
 ```json
 {
-  "name": "Field Notes",
-  "lang": "en",
+  "name": "Field Notes", "lang": "en",
   "app": { "id": "com.example.fieldnotes", "name": "Field Notes" }
 }
 ```
@@ -74,7 +73,9 @@ component App:
         text "First entry"
 ```
 
-For plain client routes, `web_routes.reserved_literals` lets a literal declared before a capture reserve its exact path. If `/items/new` precedes `/items/:id`, the literal opens at `/items/new`. Both `exact check web` and the web build reject `path("item", "new")`. They also reject `path("item", code)` because a dynamic value could spell `new`. The compiler diagnostic `route-unknown` names the route that would open on reload. Use a distinct path such as `/items/by-id/:id` for dynamic IDs. A non-reserved literal such as `path("item", "newer")` works, and a longer path such as `/items/new/edit` can still match a separate route. To prerender a finite set of pages with 0 B script (compatible with `"web_host": "exact-path"`), load typed static `.json`/`.md`/`.txt` files via top-level `data items: Item[] from "./items.json"` and declare `render=build pages=<expr>` (`string[]`) on a single-parameter route. Unenumerated slugs fall through to `404.html`, and `--previous` builds require a `redirect` before removing a published slug. External `pages=source(...)` calls and open parameterized routes under `"web_host": "exact-path"` are refused. For build-time data, declare a finite list of URLs in `web.url_states` and map request URLs to response files in `web.snapshots`. See the [snapshot example](../apps/web-fixture/products) and the [URL snapshots guide](README.md#url-snapshots).
+- **Reserved literals.** For plain client routes, `web_routes.reserved_literals` lets a literal declared before a capture reserve its exact path. If `/items/new` precedes `/items/:id`, the literal opens at `/items/new`. Both `exact check web` and the web build reject `path("item", "new")` and `path("item", code)` (a dynamic value could spell `new`), reporting `route-unknown` for the route that would open on reload. Use a distinct path such as `/items/by-id/:id` for dynamic IDs. Non-reserved literals such as `path("item", "newer")` and longer paths such as `/items/new/edit` still work.
+- **Static page sets.** To prerender a finite set of pages with 0 B script (compatible with `"web_host": "exact-path"`), load typed static `.json`/`.md`/`.txt` files via top-level `data items: Item[] from "./items.json"` and declare `render=build pages=<expr>` (`string[]`) on a single-parameter route. Unenumerated slugs fall through to `404.html`, and `--previous` builds require a `redirect` before removing a published slug. External `pages=source(...)` calls and open parameterized routes under `"web_host": "exact-path"` are refused.
+- **Build-time data.** Declare a finite list of URLs in `web.url_states` and map request URLs to response files in `web.snapshots`. See the [snapshot example](../apps/web-fixture/products) and the [URL snapshots guide](README.md#url-snapshots).
 
 ## When a page ships script
 
@@ -88,9 +89,9 @@ The [web data guide](DATA.md) covers declared sources, porting TypeScript logic,
 
 ## Read the browser clock and color scheme
 
-Declare `resource clock = exactTime()` in a standalone page. In an action, `clock.epochAtZero + performanceNow()` gives the current Unix time in milliseconds. Each action reads one elapsed sample. The clock also provides the current UTC offset in minutes east of UTC, the language and time zone, and a random seed shared by the page’s clock declarations.
-
-Read the browser’s color preference with `exactViewport()`. Declare `prefersColorScheme: string` in its shape. It answers `"light"` or `"dark"` and updates when the preference changes. Declare `devicePixelRatio: number` to read the current display density. It can be fractional and can change while the viewport keeps the same CSS width. The viewport also reports `displayMode`, `prefersReducedTransparency` and `keyboardHeight`. Keyboard height uses CSS pixels. Without keyboard geometry, the browser estimates the covered area from the visual viewport at normal zoom. Declare `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft` as `number` fields of `exactViewport()` to read the document’s safe area in CSS pixels. Each field follows its CSS `env()` value even if the window size stays fixed. Inside a sheet, use `var(--exact-safe-area-inset-top)` and the corresponding variables for the other edges when you need the sheet’s own clearance. Use an unconditional `exactPage()` resource for `platform`, `navigationType`, `canShare`, `visibilityState`, `hasFocus` and `onLine`. The last three follow browser events. `onLine` cannot tell whether your service is reachable. Gate a read on `current(page)` to wait for the first browser sample. The same check works for the viewport and clock.
+- **Clock (`exactTime()`).** Declare `resource clock = exactTime()` in a standalone page. In an action, `clock.epochAtZero + performanceNow()` gives the current Unix time in milliseconds (one elapsed sample per action). The clock also provides the UTC offset in minutes east of UTC, language, time zone and a random seed shared by the page’s clock declarations.
+- **Viewport (`exactViewport()`).** Declare `prefersColorScheme: string` (`"light"` or `"dark"`, updating on change) and `devicePixelRatio: number` (which can be fractional and can change at the same CSS width). The viewport also reports `displayMode`, `prefersReducedTransparency` and `keyboardHeight` (in CSS pixels, estimated from the visual viewport at normal zoom when keyboard geometry is absent). Declare `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft` as `number` fields to read the document’s safe area in CSS pixels (each follows its CSS `env()` value even if the window size stays fixed); inside a sheet, use `var(--exact-safe-area-inset-top)` and the matching edge variables for the sheet’s own clearance.
+- **Page (`exactPage()`).** Use an unconditional `exactPage()` resource for `platform`, `navigationType`, `canShare`, `visibilityState`, `hasFocus` and `onLine`. The last three follow browser events, and `onLine` cannot tell whether your service is reachable. Gate a read on `current(page)` to wait for the first browser sample; the same check works for the viewport and clock.
 
 ## Elements and styles
 
@@ -98,8 +99,7 @@ The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS
 
 ### Text, lists and images
 
-- For a static list, use `column role="list"` and give each row `role="listitem"`.
-- For a heading with a related link, place the `link` beside the heading.
+- For a static list, use `column role="list"` with `role="listitem"` on each row. For a heading with a related link, place the `link` beside the heading.
 - Use `markup="markdown"` on constant text (or baked static `data` fields). Write numeric `line-height` without quotes.
 - To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add `format="relative"` for a live age. The browser sets the UTC `datetime` and updates the label. For a page without script, use formatted `text`.
 - Local `assets/*` `image` tags emit intrinsic `width`/`height` (PNG/JPEG/WebP/GIF) with responsive `auto` CSS when one axis is set; pass `loading="eager"` for above-the-fold hero images.
@@ -122,9 +122,8 @@ The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS
 
 ### Animation and gestures
 
-Use a Contract `keyframes` declaration and the `animation` shorthand on a standalone page. For example, `animation="appear 200ms ease-out both"` plays the rule named `appear`. A state binding can switch between that shorthand and `"none"`. The browser runs the animation, so a page with only a constant animation can ship zero JavaScript. See the [two-animation example](../contract/corpus/keyframes.contract).
-
-Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap. Each mounted control tracks its own taps, including in `if` branches and keyed rows. Gesture builds include `exact-motion.mjs` and `motion.wasm`. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. The publisher builds missing WebAssembly offline. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout.
+- Use a Contract `keyframes` declaration and the `animation` shorthand on a standalone page (for example `animation="appear 200ms ease-out both"`). A state binding can switch between that shorthand and `"none"`, and a constant animation can ship zero JavaScript. See the [two-animation example](../contract/corpus/keyframes.contract).
+- Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). Gesture builds include `exact-motion.mjs` and `motion.wasm`; from a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first, or set `EXACT_WEB_MOTION_WASM` to `exact_web_motion.wasm` for a standalone publisher.
 
 ## Serve and deploy
 
@@ -132,9 +131,7 @@ For links with literal paths, serve `dist` over HTTP and return `404.html` with 
 
 ## Embed a game
 
-### Package a game and its Contract HUD
-
-Run the shared builder from a checkout with the [game toolchain](../game/GUIDE.md) installed. The command builds a release by default. Add `--check` to enforce the page's recorded size and tier, `--development` for a debug build, or `--serve --port 8088` to play locally. Choose a new directory or the previous game publication. A failed build leaves the publication in place.
+Package a game and its Contract HUD from a checkout with the [game toolchain](../game/GUIDE.md) installed. The command builds a release by default; add `--check` to enforce the page's recorded size and tier, `--development` for a debug build, or `--serve --port 8088` to play locally. Choose a new directory or the previous game publication; a failed build leaves the publication in place.
 
 ```sh
 bun install --frozen-lockfile
@@ -152,9 +149,9 @@ Put the game’s built directory inside the app and declare the name used by the
 {"web_worlds":{"world":{"dir":"worlds/preview"}}}
 ```
 
-If you serve the publication under `/games/vfx/`, set `"url_prefix": "/games/vfx"` beside `dir`. The canvas loads its module and readiness file from `/games/vfx/worlds/` even on nested routes. The output directory still contains `worlds/`. Omit the prefix for origin-root hosting. Use a leading slash and path segments made of ASCII letters, digits, `-`, `_`, `.` or `~`. A trailing slash is optional. Empty segments, `.` and `..` are invalid. To open an editor during a game build, add `"wait_for_bundle": true` beside `dir`. Put the game’s declared `bridge.json` in that directory before publishing the editor. When the game finishes, publish the app again to a fresh output directory and serve that publication at the same origin. An open editor picks up the completed game without a reload. Deploy the content-addressed files before their `worlds/ready/` entry. Changing the manifest’s input shapes or file list requires reloading the editor.
-
-A whole-game page may combine `devices: true` and `embed` in `page.mjs`. The game receives its device bindings while the Contract page retains its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the backing canvas to read a supported game’s frame report in `event.detail`.
+- **Subpath hosting (`url_prefix`).** If you serve the publication under `/games/vfx/`, set `"url_prefix": "/games/vfx"` beside `dir`. The canvas loads its module and readiness file from `/games/vfx/worlds/` even on nested routes while the output directory still contains `worlds/`. Omit the prefix for origin-root hosting. Use a leading slash and ASCII segments (`a-z`, `A-Z`, `0-9`, `-`, `_`, `.`, `~`); a trailing slash is optional, while empty segments, `.` and `..` are invalid.
+- **Waiting for a build (`wait_for_bundle`).** To open an editor during a game build, add `"wait_for_bundle": true` beside `dir` and put the declared `bridge.json` there first. When the game finishes, republish to a fresh directory at the same origin (deploying content-addressed files before `worlds/ready/`): an open editor picks up the bundle without a reload unless the manifest’s input shapes or file list changed.
+- **Whole-game pages.** A whole-game page may combine `devices: true` and `embed` in `page.mjs` so the game gets device bindings while Contract keeps its shortcuts and HUD. In a development build, listen for the bubbling `exactgameframe` event on the canvas to read `event.detail`.
 
 ```contract
 type Count = {
@@ -195,6 +192,6 @@ component App:
       button "Add both" press=addBoth
 ```
 
-An accepted action sends its captured values in statement order. Game-side value refusals, including a number outside the game’s integer range, reach the canvas’s `error=` handler. Use `message=` on the same canvas to receive game edits as JSON with `topic` and `payload`. An edit with a nonfinite float or a 64-bit integer outside the safe integer range raises a canvas error. Subsequent edits still arrive. An older bundle can still receive text through `postMessage`. Rebuild it with input declarations to use named sends. For [app-controlled retries](GAME-INPUT.md), pass a fourth string argument such as `sendGameMessage("world", "edit", patch, revision.toString())`. The canvas reports a blocked send by topic and ID, then sends `inputReady` when space returns. The app chooses which values to retry.
-
-To resize the game's backing buffer from a control, bind `canvas surface=world(renderScale=scale)` to a numeric Contract state such as `state scale = 1`. Set `scale = 0.5` in an action to halve the pixel ratio. The same worker keeps running and the canvas keeps its CSS dimensions. A new mount starts at the current scale. The game accepts a finite scale greater than zero and at most four. Its canvas `error=` action receives a resize refusal. Read the backing dimensions with `resource pixels = exactCanvasPerformance("world") as shape Size`, declaring `pixelWidth: number?` and `pixelHeight: number?` in `Size`. Both fields are absent until the game is ready and after it retires. A resize updates them when the canvas takes on its new buffer size. Other optional performance fields have no samples in this publisher.
+- **Delivery and errors.** An accepted action sends captured values in statement order. Game-side value refusals (such as an integer outside range) reach the canvas’s `error=` handler; `message=` receives game edits as JSON with `topic` and `payload` (nonfinite floats or 64-bit integers outside the safe range raise a canvas error, and later edits still arrive). Older bundles still accept text through `postMessage`; rebuild with input declarations for named sends.
+- **Retries.** For [app-controlled retries](GAME-INPUT.md), pass a fourth string argument such as `sendGameMessage("world", "edit", patch, revision.toString())`. The canvas reports a blocked send by topic and ID, then sends `inputReady` when space returns so the app can choose what to retry.
+- **Backing buffer scale.** Bind `canvas surface=world(renderScale=scale)` to numeric state such as `state scale = 1` (finite, `> 0` and `<= 4`; invalid values trigger `error=`). Changing `scale` resizes the backing buffer without restarting the worker or changing CSS size, and new mounts start at the current scale. Read the buffer size with `resource pixels = exactCanvasPerformance("world") as shape Size` (`pixelWidth: number?`, `pixelHeight: number?`), which are absent until ready and after retirement; other optional performance fields have no samples in this publisher.
