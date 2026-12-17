@@ -45,8 +45,10 @@ const repoLinkResolves = (path: string, anchor: string) => {
   const lines = /^L(\d+)(?:-L(\d+))?$/.exec(anchor);
   if (lines) {
     const text = mainFile(path);
-    const count = text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
-    return Math.max(Number(lines[1]), Number(lines[2] ?? 0)) <= count;
+    const count = text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0;
+    const start = Number(lines[1]);
+    const end = Number(lines[2] ?? lines[1]);
+    return 1 <= start && start <= end && end <= count;
   }
   return !path.endsWith('.md') || repoFileAnchors(path).has(anchor);
 };
