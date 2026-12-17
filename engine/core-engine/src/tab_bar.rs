@@ -78,7 +78,6 @@ fn publish(
         return;
     }
 
-    // Quick lookup from scene node id -> item index.
     let item_index: BTreeMap<u32, usize> = tables
         .items
         .iter()
@@ -94,9 +93,10 @@ fn publish(
         .rev()
         .map(|&r| (r, None, false))
         .collect();
-    let mut found = None;
-
-    while let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() {
+    let (tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, minimize) = loop {
+        let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() else {
+            return;
+        };
         if route_nodes.contains(&node_id) {
             continue;
         }
@@ -153,8 +153,7 @@ fn publish(
                             }),
                             _ => 0,
                         };
-                        found = Some((node_id, parent_id, ancestor_hidden, hidden, tabs, minimize));
-                        break;
+                        break (node_id, parent_id, ancestor_hidden, hidden, tabs, minimize);
                     }
                 }
             }
@@ -163,12 +162,6 @@ fn publish(
         for &child in tables.items[idx].children.iter().rev() {
             stack.push((child, Some(node_id), hidden));
         }
-    }
-
-    let Some((tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, minimize)) =
-        found
-    else {
-        return;
     };
 
     let accessory = find_accessory(
@@ -221,13 +214,10 @@ fn publish(
 /// `encode_chrome_spec` so arbitrary authored text (including `U+0000`) round-trips intact.
 fn encode_tab_spec(title: &str, symbol: &str, badge: &str) -> String {
     format!(
-        "{}:{}{}:{}{}:{}",
+        "{}:{title}{}:{symbol}{}:{badge}",
         title.len(),
-        title,
         symbol.len(),
-        symbol,
-        badge.len(),
-        badge
+        badge.len()
     )
 }
 
@@ -252,12 +242,7 @@ fn collect_tabs(
 ) -> Option<Vec<TabSpec>> {
     let mut out = Vec::new();
     for &cid in children {
-        let Some(slot) = numbers.resolve(reader, cid) else {
-            return None;
-        };
-        let Some(row) = reader.get(slot) else {
-            return None;
-        };
+        let row = reader.get(numbers.resolve(reader, cid)?)?;
         if row.layout.is_some_and(|l| l.display == Display::None) {
             continue;
         }
@@ -388,9 +373,7 @@ fn first_descendant_text(
             }
         }
         if let Some(&idx) = item_index.get(&id) {
-            for &cid in tables.items[idx].children.iter().rev() {
-                stack.push(cid);
-            }
+            stack.extend(tables.items[idx].children.iter().rev().copied());
         }
     }
     None
