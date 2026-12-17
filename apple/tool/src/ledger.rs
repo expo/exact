@@ -79,6 +79,9 @@ pub fn of_link_map(bytes: &[u8], total: u64) -> Result<Ledger> {
     let map = String::from_utf8_lossy(bytes);
     let mut objects: BTreeMap<u32, String> = BTreeMap::new();
     let mut ledger = Ledger::new();
+    // Mach-O zero-fill sections occupy virtual memory but no bytes in the file.
+    let mut zero_fill = Vec::new();
+    let hex = |value: &str| u64::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok();
     let mut section = "";
     for line in map.lines() {
         if let Some(header) = line.strip_prefix("# ") {
@@ -95,15 +98,33 @@ pub fn of_link_map(bytes: &[u8], total: u64) -> Result<Ledger> {
             }
             continue;
         }
+        if section == "Sections:" {
+            let mut fields = line.split_whitespace();
+            let start = fields.next().and_then(hex);
+            let size = fields.next().and_then(hex);
+            if let (
+                Some(start),
+                Some(size),
+                Some("__DATA"),
+                Some("__bss" | "__common" | "__thread_bss"),
+            ) = (start, size, fields.next(), fields.next())
+            {
+                zero_fill.push(start..start.saturating_add(size));
+            }
+            continue;
+        }
         if section != "Symbols:" {
             continue;
         }
         let mut fields = line.splitn(3, '\t');
-        let (Some(_), Some(size), Some(rest)) = (fields.next(), fields.next(), fields.next())
+        let (Some(address), Some(size), Some(rest)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
-        let Ok(size) = u64::from_str_radix(size.trim().trim_start_matches("0x"), 16) else {
+        if hex(address).is_some_and(|addr| zero_fill.iter().any(|range| range.contains(&addr))) {
+            continue;
+        }
+        let Some(size) = hex(size) else {
             continue;
         };
         let Some((index, name)) = rest.strip_prefix('[').and_then(|l| l.split_once(']')) else {
