@@ -22,6 +22,9 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         "final class SceneScrollView: NSScrollView",
         "final class SceneScrollView: RecordingScrollView",
     );
+    let input = include_str!("../swift/Input.swift");
+    assert!(input.contains("OutsideOfEventStream, resting: true)"));
+    assert!(input.contains("if resting, (hit?.enclosingScrollView as? SceneScrollView)?.isLiveScrolling == true { return }"));
     run_appkit(&[
         &scroll,
         include_str!("../swift/SectionHeaders.swift"),
