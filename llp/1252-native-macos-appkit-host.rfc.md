@@ -876,11 +876,17 @@ document, even if the total height stays the same.
 While a gesture runs, accumulate the change and apply it to the final
 native position on release. Keep a reader at the start there to show
 the new first row. Discard pending movement on replacement or reuse.
+A valid row reveal uses the current layout and supersedes prior deferred
+placement even when the clip is already at its destination. Keep the last
+cumulative reading so a later edit contributes only its own movement.
+Relative motion leaves the pending adjustment in place.
 
 Both Mac scroll action tests insert 15 rows above a partially visible
 message, load another page from `reachstart` and check the first
 reported key and offset. The navigation inset test moves the live clip
-between updates and trims rows at constant height.
+between updates and trims rows at constant height. It also restores a row
+at 360 after an 80-point trim during a gesture. Release must leave the
+clip at 360.
 
 #### Jumping to the end of a list
 
