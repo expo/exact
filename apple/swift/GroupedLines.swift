@@ -92,8 +92,9 @@ import UIKit
   // the current text size, the row's gap and any padding the author supplied.
   private func contentEdge(_ row: ExactSceneNode, _ snapshot: Snapshot, _ rtl: Bool) -> CGFloat {
     for id in snapshot.children(row.node) {
-      guard let child = snapshot.node(id), !child.frame.isEmpty else { continue }
-      if isSymbolSource(snapshot, id) { continue }
+      guard let child = snapshot.node(id), !child.frame.isEmpty,
+        !groupedSymbol(snapshot, child)
+      else { continue }
       return rtl ? row.frame.width - child.frame.maxX : child.frame.minX
     }
     return groupedSeparatorEnd

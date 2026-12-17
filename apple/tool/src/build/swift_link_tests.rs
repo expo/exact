@@ -336,7 +336,8 @@ fn grouped_rows_and_images_get_only_their_missing_counterpart() {
                 out.contains("func listSymbolConfiguration"),
                 images && !grouped_rows
             );
-            assert_eq!(out.contains("func isSymbolSource"), grouped_rows && !images);
+            assert_eq!(out.contains("func groupedSymbol"), grouped_rows);
+            assert_eq!(out.contains("ExactSceneImageSource"), grouped_rows && images);
             assert!(!out.contains("UIListContentConfiguration"));
         }
     }

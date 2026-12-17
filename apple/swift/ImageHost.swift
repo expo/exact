@@ -1,10 +1,5 @@
 import UIKit
 
-func isSymbolSource(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
-  let source: ExactSceneImageSource? = snapshot.row(id, .imagesource)
-  return source?.kind == 2
-}
-
 extension SessionView {
   #if CANVAS
     func imageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
@@ -88,8 +83,11 @@ extension SessionView {
   }
 
   func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
-    for index in ids.indices.dropFirst() where isSymbolSource(snapshot, ids[index]) {
+    for index in ids.indices.dropFirst() {
       let id = ids[index]
+      guard let row: ExactSceneImageSource = snapshot.row(id, .imagesource), row.kind == 2 else {
+        continue
+      }
       // An unavailable symbol still owns its font. Keep it out of the title.
       ids.remove(at: index)
       guard
