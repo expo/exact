@@ -81,22 +81,12 @@ Fix what an audit (Lighthouse, afdocs, an agent-readiness score) finds when the 
 
 Latest guides live at `docs/site/pages/*.md` and `@main/...` entries in `constants/navigation.ts`, building to `/docs/...` (`/docs` is the docs home page, `/` is a minimal placeholder linking to it, and `/docs/latest` plus `/docs/latest/*` 301 redirect to `/docs` and `/docs/:splat`). Archived versions live under `docs/versions/<id>/` and are registered in `constants/versions.ts`, which also records `CURRENT_DOCS_VERSION` (Exact 2 is frozen under `docs/versions/exact2/` and `CURRENT_DOCS_VERSION` is `"exact3"`). `tools/gen.ts` fails whenever root `package.json`'s `"name"` differs from `CURRENT_DOCS_VERSION`, whether or not earlier versions are archived, so a major version bump cannot land before the outgoing version is archived and `CURRENT_DOCS_VERSION` names the new one. A version id starts with a lowercase letter, and no two ids may give the same route prefix (`exact2` and `exact-2` both give `exact2`). There is no manual feature flag: the version switcher dropdown renders only when `archivedVersions` is non-empty.
 
-Before (or right after) replacing Latest docs for a major version:
+The build emits `/docs/<id>/...` pages, `/docs/<id>/llms.txt`, `version` and `archived` frontmatter on archived `.md` mirrors, `<meta name="robots" content="noindex, follow">`, and one wildcard `X-Robots-Tag: noindex` rule for `/docs/<id>/*` in `_headers` (`/assets/markdown/*` is `noindex` for every version), while keeping `sitemap.xml`, `sitemap.md`, and `/llms.txt` scoped to Latest (with one footnote line in `/llms.txt` linking to `/docs/<id>/llms.txt`).
 
-1. Snapshot the outgoing docs from `docs/site/`:
-   ```bash
-   # Before replacing docs and root package.json (pass --next <newVersion> in the same cutover commit that updates package.json):
-   bun run snapshot-version <id> --label "<Label>"
+When cutting over to a new major Exact version, snapshot the outgoing docs and then read and follow [`CUTOVER.md`](CUTOVER.md) (`docs/site/CUTOVER.md`) from start to finish:
 
-   # Or after docs and root package.json have already been overwritten:
-   bun --cwd docs/site run snapshot-version <id> --from-git --next <newVersion>
-   ```
-   `--from-git` finds the last git commit whose root `package.json` `"name"` matched `<id>` (or pass `--from-ref <ref>` explicitly). This copies top-level `docs/*.md` (excluding `diary.md` and `issues.md`), `docs/recipes/`, `docs/site/prompts/` (when present), and a stripped, frozen `navigation.ts` into `docs/versions/<id>/`, registers `<id>` in `constants/versions.ts` with the commit it copied from, and updates `CURRENT_DOCS_VERSION` to `<newVersion>`. An archived page's link to a file that is not one of its pages opens that file on GitHub at the recorded commit.
-2. Update the Latest guides and `constants/navigation.ts`, and add any moved-page redirects in `constants/redirects.ts`.
-3. Rebuild and commit the updated routes block in `app.contract`:
-   ```bash
-   bun run build
-   ```
-   The build emits `/docs/<id>/...` pages, `/docs/<id>/llms.txt`, `version`/`archived` frontmatter on archived `.md` mirrors, `<meta name="robots" content="noindex, follow">`, and one wildcard `X-Robots-Tag: noindex` rule for `/docs/<id>/*` in `_headers` (`/assets/markdown/*`, the copies the app reads, is `noindex` for every version), while keeping `sitemap.xml`, `sitemap.md`, and `/llms.txt` scoped to Latest (with a single footnote line in `/llms.txt` linking to `/docs/<id>/llms.txt`).
-4. Update the Algolia Crawler configuration in the Algolia dashboard to exclude archived paths: add `"!https://exact.expo.dev/docs/<id>/**"` so Cmd+K, `/ask`, and `/mcp` `search_docs` stay Latest-only.
-5. Pause `exact-docs-watcher` during the cutover, then reset its cursor once the new Latest docs land on `main`.
+```bash
+bun run --cwd docs/site snapshot-version <old> --from-git --next <new>
+```
+
+[`CUTOVER.md`](CUTOVER.md) holds the full cutover checklist: single-branch `main` rules, brand naming, SEO/AEO/CWV invariants, redirects, navigation and agent metadata, public-doc hygiene and 3-way path sync, CI caching and `scripts/gate`, content and command parity audits, local verification, and post-deploy Algolia, GA4, and `exact-docs-watcher` steps.

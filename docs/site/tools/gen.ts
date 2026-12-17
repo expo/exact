@@ -34,7 +34,7 @@ if (existsSync(rootPkgPath)) {
     const fix = archivedVersions.some(v => v.id === CURRENT_DOCS_VERSION)
       ? `"${CURRENT_DOCS_VERSION}" is archived. Once top-level docs/ holds the "${repoVersion}" docs, set CURRENT_DOCS_VERSION = "${repoVersion}" there.`
       : `Snapshot "${CURRENT_DOCS_VERSION}" before building "${repoVersion}" docs:\n  bun --cwd docs/site run snapshot-version ${CURRENT_DOCS_VERSION} --from-git --next ${repoVersion}`;
-    console.error(`Root package.json "name" is "${repoVersion}", but docs/site/constants/versions.ts has CURRENT_DOCS_VERSION = "${CURRENT_DOCS_VERSION}".\n${fix}`);
+    console.error(`Root package.json "name" is "${repoVersion}", but docs/site/constants/versions.ts has CURRENT_DOCS_VERSION = "${CURRENT_DOCS_VERSION}".\n${fix}\nFull cutover checklist: docs/site/CUTOVER.md`);
     process.exit(1);
   }
 }
