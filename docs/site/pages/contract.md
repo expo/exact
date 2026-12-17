@@ -15,7 +15,7 @@ This guide teaches the current syntax, Contract Slate v1, one topic at a time. E
 - [Resources and mutations](#resources-and-mutations): HTTP sources, replies, build-time data and collections.
 - [Time and localization](#time-and-localization): timers, the date and translated text.
 
-The archived Exact 2 guide uses an older syntax, which the compiler refuses. For example, it refuses `shape` (`syntax-legacy-shape`) and `and` (`syntax-legacy-boolean-op`).
+The archived Exact 2 guide uses an older syntax, which the compiler refuses. For example, it refuses top-level `shape` declarations (`syntax-legacy-shape`, use `type` instead) and `and` (`syntax-legacy-boolean-op`, use `&&`).
 
 ## Your first component
 
@@ -59,21 +59,31 @@ cargo build --locked -p contract
 target/debug/contract build app.contract --json
 ```
 
-An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id`, which [the diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` describe. `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal`.
+An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix; [the diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
 
 ### Check which hosts run a file
 
-`exact check <host> app.contract` checks a file for one host: `web`, `ios`, `android`, `macos` or `linux`. A file can compile and still use something that a host does not run, and `exact check` names each part that the host refuses. For example:
+`exact check <host> app.contract` checks a file for one host: `web`, `ios`, `android`, `macos` or `linux`. For `web`, `exact check` also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something that a host does not run, and `exact check` names each part that the host refuses. For example:
 
-- The web build refuses some expressions that read state, such as calls to `floor` and `formatDay` (`web.static-required`).
-- iOS refuses a checkbox (`input type="checkbox"`).
+- The web build refuses some expressions that read mutable state or resources, such as record updates and field reads in active state and calls like `floor` or `formatDay` (`web.static-required`).
+- iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - No host runs translated text yet (see [Translated text](#translated-text)).
 
 Check each host that you ship to.
 
 ## Files, indentation and literals
 
-An app is a folder with an `app.json` manifest and an `app.contract` entry file. The first `component` in `app.contract` is the root of the app. Other files hold more declarations, and the entry file imports them with `use`.
+An app is a folder with an `app.json` manifest and an `app.contract` entry file. The first `component` in `app.contract` is the root of the app. Other files hold more declarations, and the entry file imports them with `use`. A minimal `app.json` for checking or building an app looks like this:
+
+```json app.json
+{
+  "name": "Demo",
+  "app": {
+    "id": "dev.exact.demo",
+    "name": "Demo"
+  }
+}
+```
 
 ### Blocks and indentation
 
@@ -89,7 +99,7 @@ component Greeting:
 ```
 
 - Indent with spaces. A tab is refused (`syntax-tab-indent`).
-- Inside `( )`, `[ ]` and `{ }`, line breaks and indentation do not matter, so a long attribute list can continue on the next lines.
+- Inside `( )`, `[ ]` and `{ }`, indentation does not matter, so a long attribute list, record or `match` can span multiple lines.
 - A line that ends with `+`, `-`, `*`, `/`, `&&`, `||`, `??`, `==`, `!=`, `<=` or `>=` continues on the next line.
 - `exact fmt --canonical app.contract` rewrites a file in the canonical spelling: two-space indentation and a `:` after every block header.
 
@@ -160,7 +170,7 @@ component App:
         StationRow(station=s)
 ```
 
-`use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `contract fmt --uses app.contract` writes the missing names into the `use` line.
+`use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
 
 ## Values and types
 
@@ -188,7 +198,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Two records are equal when every field is equal. A trailing comma after the last field is optional.
+Two records are equal when every field is equal. A trailing comma after the last field is optional. On the web, `exact check web` currently refuses state that holds a record value (`web.static-required`).
 
 ### Enums
 
@@ -252,17 +262,18 @@ component App:
 
 | Kind | Operators |
 | --- | --- |
-| Arithmetic | `+`, `-`, `*`, `/`, `%` |
+| Arithmetic | `+`, `-`, `*`, `/`, `%`, unary `-` |
 | Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` |
 | Logic | `&&`, `\|\|`, `!` |
 | Choice | `cond ? a : b` |
 | Option | `x ?? fallback`, `x?.field` |
+| Resource or mutation status | `x is Ok`, `x is Pending`, `x is Failed`, `x is Idle` |
 
 `+` also joins strings. Strings compare in UTF-16 code-unit order, as on the web.
 
 ### match
 
-`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, the cases are in braces.
+`match` chooses by the case of an enum or an option, or by the state of a resource. As a statement or a view node, each case is a block. As an expression, cases can be written in braces (`match s { case Small => "S", ... }`) or as an indented block (`match s:`).
 
 ```contract
 enum Size = Small | Medium | Large
@@ -278,6 +289,8 @@ component App:
   view:
     text(label(size))
 ```
+
+On the web, `exact check web` currently refuses this example because `size` holds a non-scalar state value (`web.static-required`).
 
 ### Functions
 
@@ -299,9 +312,11 @@ component App:
       text(price(twice(cents)))
 ```
 
+On the web, `exact check web` currently refuses calling `floor` on state (`web.static-required`).
+
 ### Lists and strings
 
-The list and string methods have the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `length`, `toLowerCase`, `toUpperCase`, `startsWith` and `endsWith`. A callback is written `x => expr`.
+Lists and strings have a `length` property (`xs.length`) and methods with the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `trim`, `split` and `replaceAll`. A callback is written `x => expr`.
 
 ```contract
 type Item = {
@@ -431,6 +446,8 @@ component App:
       empty:
         text("No tasks yet")
 ```
+
+On iOS, `exact check ios` refuses a plain checkbox (`input(type="checkbox", ...)`); use a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)` when shipping to iOS.
 
 ### Events
 
@@ -570,13 +587,13 @@ component Section(title: string):
 
 ## Routes and overlays
 
-A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, and give iOS its navigation bar, Back button and edge swipe.
+A screen that a person moves to is a route. `routes` gives each screen a name and a path, and the router value it declares (`nav` here) is the app's navigation state. Routes give the web its Back button and a URL for each screen, iOS its navigation bar, Back button and edge swipe, macOS its toolbar Back navigation, and Android predictive Back.
 
 ```contract
 routes nav:
   recipes "/" Recipes:
     recipe "/recipes/:name" Recipe
-  redirect "/r/:name" -> recipe status=301
+  redirect "/r/:name" -> recipe status = 301
   notfound render=build
 
 component App:
@@ -603,8 +620,8 @@ component Recipe(name: string):
 
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - `outlet` in the root's view draws the current stack of screens.
-- `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status=301`.
-- `notfound` is the screen for a path that no route matches. Without it, the compiler adds a "Page not found" screen. On the web, a `notfound` line needs `render=build`.
+- `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
+- `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
 
 ### Move between screens
@@ -625,8 +642,8 @@ A router is a value. An action moves to another screen by assigning a new router
 
 ### Sheets, alerts and menus
 
-- A form over the screen, with Save and Cancel, is a route with `navigationPresentation="modal"`. It is a sheet on iOS. Run `contract vocab modal` for a complete sheet.
-- A question with buttons is a `dialog role="alertdialog"`. Open it with `showModal(id)` in an action, or with `command="show-modal"` on a button. A button with `command="close"` closes it.
+- A form over the screen, with Save and Cancel, is a route with `navigationPresentation="modal"`. It opens as a native sheet on iOS, macOS and Android, and as a modal overlay on the web where Escape closes it and the screen behind it is inert. Run `contract vocab modal` for a complete sheet.
+- A question with buttons is a `dialog role="alertdialog"`. Open it with `showModal(id)` in an action, or with `commandfor="id"` and `command="show-modal"` on a button. A button with `commandfor="id"` and `command="close"` closes it.
 - A menu is a `column popover="auto" role="menu"` of buttons, which a button opens with `popovertarget`. Run `contract vocab menu` for menus and long-press menus.
 
 ```contract
@@ -656,7 +673,7 @@ An app reads data with a `resource` and writes data with a `mutation`. Both call
 
 ### Declare HTTP sources
 
-`source name(params) -> Type:` declares one HTTP request. `api` groups sources that share a base URL and other lines. Inside an `api`, `get "/path"` and `post "/path"` add the path to the base URL and set the method.
+`source name(params) -> Type:` declares one HTTP request. `api` groups sources that share a base URL and other lines. Inside an `api`, `get`, `post`, `put`, `patch` and `delete` with a quoted path add that path to the base URL and set the method.
 
 ```contract
 type Item = {
@@ -706,22 +723,24 @@ component App:
 
 ### Read a resource
 
-`resource name = source(args)` asks the source when the app starts and again when an argument changes. `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`).
+`resource name = source(args)` asks the source when the app starts and again when an argument changes. Add `when cond` (for example `resource detail = store.item(id) when id != ""`) to skip asking while the condition is false. A `resource` calling a declared `source` or a built-in host source (`exactTime()`, `exactAccount()`) infers its type; an external source (such as one from `app.ts`) needs `as shape Type`.
 
-`pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
+`match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
+
+`Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. `refresh items` in an action asks again.
 
 ### Send a mutation
 
-`mutation name as shape Type` holds the reply of a write. An action sends it with `send name = source(args)`.
+`mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
 - `refreshes items` asks the named resources again after a reply.
 - `then act` calls an action after a reply.
-- A second `send` replaces the request that is in flight. `mutation saved as shape Reply queue` sends one at a time, and `parallel` in the same place keeps every reply. A path through an action can send one mutation only once (`analyze-send-twice`).
+- By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
 
 ### Data from a file at build time
 
-`data name: Type from "./file.json"` reads a `.json`, `.md` or `.txt` file in the app's folder when the app compiles, and checks a JSON file against the type. Together with `render=build` and `pages=`, it prerenders one static page for each item.
+`data name: Type from "./file.json"` reads a `.json`, `.md` or `.txt` file in the app's folder when the app compiles. A `.json` file is checked against `Type`, while `.md` and `.txt` files must have type `string`. Together with `render=build` and `pages=`, it prerenders one static page for each item.
 
 ```json articles.json
 [
@@ -769,13 +788,13 @@ component ArticlePage(slug: string):
 
 ### Collections
 
-`collection notes: Note key id origin:` declares a set of records, keyed by one field, that the app keeps. `write notes.add(...)`, `write notes.put(...)` and `write notes.remove(key)` change them in an action. A `for` reads the collection directly. `exact check` accepts a collection with no host and for `macos` and `linux`, and refuses one for `web`, `ios` and `android`. The [Notes example](../../@main/apps/notes/README.md) uses one.
+`collection notes: Note key id origin:` declares a set of records, keyed by one field, that the app keeps (a collection can also be backed by a source with `from source()`). `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` and `write notes.remove(key)` change records in an action, and `write result = notes.add(...)` lets you inspect `pending(result)`, `failed(result)` and `failure(result)`. Read a collection inside a single `list virtualized=true` with literal `height` and `estimated-item-height`, writing `for row in notes:` without `key=` (`type-collection-window`). With `exact check`, an unpartitioned `origin` collection passes with no host and on `macos` and `linux` (refused on `web`, `ios` and `android`), while an account-partitioned `origin` collection (`partition account keep-sealed`, as in the [Notes example](../../@main/apps/notes/README.md)) passes with no host and on `ios` and `linux` (refused on `macos`, `web` and `android`).
 
 ## Time and localization
 
 ### Timers
 
-A `task` is the only timer. `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A task that says `mount` starts when its component appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
+A `task` is the only timer, and only the root component (the first component in `app.contract`) may declare one (`type-child-resource`). `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A task that says `mount` starts when the app launches. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
 
 ```contract
 component App:
@@ -803,17 +822,12 @@ component App:
 
 ### The date
 
-`exactTime()` is a source that the host answers: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. The current time is `epochAtZero + performanceNow()`.
+`exactTime()` is a built-in host fact filled at launch: `epochAtZero` is the time of the launch in milliseconds since 1970, and `utcOffset` is the offset of the person's time zone in minutes. Because it is built in and synchronous, `resource time = exactTime()` infers its type without `as shape`, and you can read `time.epochAtZero` and `time.utcOffset` directly without `match`. The current time is `epochAtZero + performanceNow()`.
 
 ```contract
-type Time = {
-  epochAtZero: number,
-  utcOffset: number,
-}
-
 component App:
   state now = 0
-  resource time = exactTime() as shape Time
+  resource time = exactTime()
   derive shown = time.epochAtZero + now
   task tick mount:
     every(60000, step)
@@ -826,10 +840,12 @@ component App:
       text(formatDate(shown, time.utcOffset, "iso"))
 ```
 
+On the web, `exact check web` currently refuses calling `formatDay` on state (`web.static-required`).
+
 | Function | Result |
 | --- | --- |
 | `formatDate(ms, offset, style)` | The date. Styles: `"medium"`, `"month-year"`, `"month-day"` and `"iso"` (`2026-03-14`, a key for the day). |
-| `formatDay(then, now, offset, style)` | "Today", "Yesterday" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
+| `formatDay(then, now, offset, style)` | "Today", "Yesterday", "Tomorrow" or the date. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offset, style)` | The time of day. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. |
 
