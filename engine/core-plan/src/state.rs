@@ -6,6 +6,7 @@ use crate::vocab::no_std_prelude::*;
 use crate::{support, translate};
 use exact_core::demand::bindings::{Binding, Bindings, Candidate, Source};
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
+use exact_core::keyed::text::named_except;
 use exact_core::scene_names::RegionPosition;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -504,9 +505,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if let Some(region) = self.position() {
             let skip = self.unnamed_windows();
             let omit = |id| skip.is_some_and(|w| w.total_count(id).is_some());
-            for (id, name, _) in
-                exact_core::keyed::text::named_except(&self.core, region.parent, omit)
-            {
+            for (id, name, _) in named_except(&self.core, region.parent, omit) {
                 f(id, name);
             }
         }
