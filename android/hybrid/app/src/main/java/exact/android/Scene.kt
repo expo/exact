@@ -168,6 +168,8 @@ class SceneNode(var id: Int) {
 
     var contentWidth: Float = 0f
     var contentHeight: Float = 0f
+    var reportsScrollX: Boolean = false
+    val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
     var quietLo: Float = Float.POSITIVE_INFINITY
     var quietHi: Float = Float.NEGATIVE_INFINITY
     var inert: Boolean = false
@@ -262,6 +264,7 @@ class SceneNode(var id: Int) {
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
+        reportsScrollX = false
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
@@ -630,7 +633,9 @@ class SceneState : ExactPickerHost() {
                 node.y = buf.float
                 node.width = buf.float
                 node.height = buf.float
-                node.inert = buf.get().toInt() != 0
+                val geometry = buf.get().toInt()
+                node.inert = geometry and 1 != 0
+                node.reportsScrollX = geometry and 2 != 0
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
                     if (trackAx && !isNew && oldGen == node.generation) {
