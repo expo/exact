@@ -20,16 +20,14 @@ extension ExactMacAppDelegate {
       let content = host.views[find("panel")],
       let dialogs = host.dialogHostStorage as? MacDialogHost
     else { fatalError("missing status popover") }
-    // AppKit parks the button offscreen, then at the left edge, before assigning its menu bar slot.
+    // AppKit may park a visible status window one row below the menu bar
+    // or at the screen's left edge before assigning its slot.
     until("status button layout") {
-      guard let owner = button.window, owner.isVisible, !button.visibleRect.isEmpty else {
+      guard let owner = button.window, owner.isVisible, let screen = owner.screen else {
         return false
       }
-      let center = NSPoint(x: owner.frame.midX, y: owner.frame.midY)
-      return NSScreen.screens.contains {
-        $0.frame.contains(center) && owner.frame.minX > $0.frame.minX
-          && owner.frame.maxY >= $0.visibleFrame.maxY
-      }
+      return owner.frame.minX > screen.frame.minX && owner.frame.maxY == screen.frame.maxY
+        && !button.visibleRect.isEmpty
     }
     guard !window.isVisible else { fatalError("unexpected visible primary window") }
     button.performClick(nil)
