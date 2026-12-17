@@ -175,7 +175,6 @@ pub struct TerminalNodeMeta {
     pub semantic_tag: Option<String>,
     pub aria_keyshortcuts: Option<String>,
     pub secure: bool,
-    pub bare_field: bool,
     pub role_log: bool,
     pub aria_busy: bool,
     pub markup_markdown: bool,
@@ -472,13 +471,12 @@ where
             {
                 return true;
             }
-            let Some((kind, site)) = self.view.sites.site(session.core(), row.id) else {
+            let Some((_, site)) = self.view.sites.site(session.core(), row.id) else {
                 continue;
             };
             let frame = reader.host_frame(row);
             let paint = reader.paint(site.declaration, row, [frame[2], frame[3]]);
-            if (kind == Kind::Field && row.appearance_none()) != prev.bare_field
-                || preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
+            if preferences(row, paint.as_ref().and_then(|p| p.placeholder)) != prev.preferences
                 || carried_str(row, PropId::Markup).is_some_and(|m| m.eq_ignore_ascii_case("markdown")) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || carried_str(row, PropId::HeadTitle) != prev.head_title
@@ -1019,8 +1017,7 @@ where
                 || role_tokens
                     .as_deref()
                     .is_some_and(|r| r.split_ascii_whitespace().any(|t| t == "log"));
-            if let Some((kind, site)) = site_info {
-                meta.bare_field = kind == Kind::Field && row.appearance_none();
+            if let Some((_, site)) = site_info {
                 let ctrl = self.view.sites.control(site);
                 meta.secure = ctrl.is_some_and(|t| t.eq_ignore_ascii_case("password"));
                 if site.declaration != exact_core_plan::lists::VIEW {

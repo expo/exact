@@ -569,6 +569,7 @@ fn node<const HARDWARE: bool>(
     let alpha =
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
+    let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
     let ink = palette.text_ink(snapshot, id).or(from.ink);
     let delegated = native.delegate_scoped(id, kind, rect, palette);
@@ -622,11 +623,10 @@ fn node<const HARDWARE: bool>(
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     if kind.drawn_by_role() && !delegated {
-        let disabled = record.flags & flag::DISABLED != 0;
         let field = (from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id))
             .then(|| (palette, ink.unwrap_or_else(|| palette.canvas_text())));
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, disabled, field, batch, native,
+            view, out, id, kind, rect, from.clip, alpha, flags, field, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
@@ -645,7 +645,7 @@ fn node<const HARDWARE: bool>(
         }
     }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
-    if record.flags & reachable != 0 && !snapshot.authored_inert(id) {
+    if flags & reachable != 0 && !snapshot.authored_inert(id) {
         out.controls.push(Control {
             node: id,
             rect,
@@ -674,7 +674,7 @@ fn node<const HARDWARE: bool>(
                 below.clip.round = Some(padding);
             }
         }
-        if record.flags & flag::SCROLLS != 0 {
+        if flags & flag::SCROLLS != 0 {
             let content = meta.and_then(|m| m.content_bottom).unwrap_or(record.height);
             let most = (content - record.height).max(0.0);
             let offset = view
@@ -1004,11 +1004,12 @@ fn face<const HARDWARE: bool>(
     bounds: Rect,
     layout_clip: Clip,
     alpha: u32,
-    disabled: bool,
+    flags: u32,
     native_field: Option<(Palette, u32)>,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Radii {
+    let disabled = flags & flag::DISABLED != 0;
     let (ground, ink) = match (disabled, kind, native_field) {
         (true, _, _) => (DISABLED_GROUND, DISABLED_INK),
         (_, Kind::Field, Some((palette, _))) => (palette.canvas(), palette.canvas_text()),
@@ -1053,7 +1054,7 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
             let meta = view.companion.nodes.get(&id);
-            let bare = meta.is_some_and(|m| m.bare_field);
+            let bare = flags & flag::FIELDBARE != 0;
             if !bare {
                 draw_face(frame, SQUARE);
             }
