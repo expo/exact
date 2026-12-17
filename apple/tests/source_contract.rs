@@ -470,6 +470,7 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "LinkOffer.swift",
         "SessionChain.swift",
         "NativeChain.swift",
+        "ViewGeometry.swift",
     ] {
         assert!(
             host.join(reader).is_file(),

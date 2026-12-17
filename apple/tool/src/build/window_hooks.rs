@@ -319,6 +319,7 @@ pub(crate) struct OwnerPolicy {
     pub owner_keyboard: bool,
     pub chain: bool,
     pub vertical_bar: bool,
+    pub view_geometry: bool,
     pub regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
@@ -416,6 +417,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     OwnerPolicy {
         chain,
         vertical_bar,
+        view_geometry: exact_core_plan::geometry_view(plan),
         arrangement,
         scroll_policy,
         enabled: chain
@@ -455,6 +457,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.owner.view_geometry && !hooks.canvas {
+        out.push_str(include_str!("../../../swift/ViewGeometry.swift"));
+    }
     if hooks.owner.chain || hooks.owner.vertical_bar {
         out.push_str(&format!(
             "let readsNativeHierarchy = {}\nlet readsVerticalBarEdge = {}\n",
