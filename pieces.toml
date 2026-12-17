@@ -3760,6 +3760,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [11, "Validate bundled PNGs one row at a time and expand pixels for display (LLP 1231.000 D3)."],
   [47, "Index local images by path and byte count and check the binary section before opening a Linux package (LLP 1231.000 D2)."],
   [79, "Match each gesture protocol to its window service before admission (LLP 1231.000 D9)."],
   [40, "Match data window protocols and reserve host facts before binding transport operations (LLP 1231.000 D15)."],
