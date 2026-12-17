@@ -3500,6 +3500,7 @@ grow = [
   [47, "Finish pending Windows edits before close and wait on the engine thread while draining frame replies (LLP 1197 D2)."],
   [2, "Pass the full Windows UI Automation word count to the editor (LLP 1197 D2)."],
   [2, "Redraw the Windows field when a key changes the destination during layout (LLP 1197 D2)."],
+  [40, "Repaint Windows fields on display changes and session transitions (LLP 1197 D2 and D4)."],
 ]
 
 [[piece]]
@@ -3545,6 +3546,7 @@ grow = [
   [17, "Reuse whole Windows font requests for repeated labels beside other scripts or tabs (LLP 1197 D2)."],
   [26, "Reuse native layouts for moved and copied paragraphs and keep two recent views within the Windows history limits (LLP 1197 D2)."],
   [41, "Keep the Windows reading position and pending wheel movement through text reflow (LLP 1197 D2)."],
+  [70, "Retire a shared Windows target and retry failed field draws without reusing its pixels (LLP 1197 D2 and D4)."],
 ]
 
 [[piece]]
