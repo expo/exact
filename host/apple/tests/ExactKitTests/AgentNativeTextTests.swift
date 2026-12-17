@@ -256,6 +256,22 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertTrue(editor.text?.isEmpty != false)
     }
 
+    func testReplacingTheModuleWhileResolvingItsTargetRefusesBeforeFocus() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        root.onLookup = { [unowned self] in
+            session.natives.destroy(id: 10)
+            session.natives.create(owner: owner)
+            session.natives.update(owner)
+        }
+        XCTAssertNotNil(type("stale")["error"])
+        let replacement = try mountedEditor()
+        XCTAssertFalse(editor === replacement)
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertFalse(replacement.isFirstResponder)
+        XCTAssertEqual(root.attempts, 0)
+        XCTAssertTrue(replacement.received.isEmpty)
+    }
+
     func testReplacingAModuleDuringFocusDoesNotDeliverToEitherEditor() throws {
         editor.onFocus = { [unowned self] in
             session.natives.destroy(id: 10)
@@ -329,13 +345,16 @@ private final class ProbeEditor: NSView {
 
 private final class ProbeRoot: ProbeView {
     var attempts = 0
+    var onLookup: (() -> Void)?
     var reject = false
     var keys: [String] = []
 }
 
 private enum TextProbe {
     static func install() throws {
-        var bytes = [UInt8](repeating: 0, count: Int(NativeTable.size))
+        // Version 5 modules expose agentInput at byte 64 and focusTarget at byte 112.
+        let focusOffset = 112
+        var bytes = [UInt8](repeating: 0, count: max(Int(NativeTable.size), focusOffset + MemoryLayout<NativeTable.ViewFn>.size))
         func put<T>(_ value: T, _ offset: Int) {
             withUnsafeBytes(of: value) { for (i, byte) in $0.enumerated() { bytes[offset + i] = byte } }
         }
@@ -348,7 +367,9 @@ private enum TextProbe {
         let view: NativeTable.ViewFn = { $0 }
         let focus: NativeTable.ViewFn = { raw in
             let root = Unmanaged<ProbeRoot>.fromOpaque(raw!).takeUnretainedValue()
-            return root.subviews.first.map { Unmanaged.passUnretained($0).toOpaque() }
+            let target = root.subviews.first
+            root.onLookup?()
+            return target.map { Unmanaged.passUnretained($0).toOpaque() }
         }
         let set: NativeTable.SetFn = { _, _, _, _, _ in 0 }
         let input: NativeTable.SetFn = { raw, json, length, _, _ in
@@ -371,17 +392,19 @@ private enum TextProbe {
         put(view, 24)
         put(set, 32)
         put(destroy, 48)
+        put(input, 64)
         put(module, 72)
         put(none, 80)
         put(call, 88)
         put(call, 96)
+        put(focus, focusOffset)
         #"{"probe-editor":{"snapshot":false}}"#.withCString { roster in
             put(UnsafeRawPointer(roster), 8)
             bytes.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
         }
         let table = try XCTUnwrap(NativeProcess.table).get()
-        table.agentInput = input
-        table.focusTarget = focus
+        XCTAssertNotNil(table.agentInput)
+        XCTAssertNotNil(table.focusTarget)
     }
 }
 #endif
