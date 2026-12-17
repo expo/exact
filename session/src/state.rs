@@ -475,6 +475,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
+            Op::TestFailures => return Ok(Answer::TestFailures(self.test_failures())),
             Op::Screen => Answer::Screen(self.engine.screen()),
             Op::Layout(measures) => Answer::Layout(self.layout(&measures)),
             Op::Named(name) => Answer::Named(self.engine.named(&name)),
