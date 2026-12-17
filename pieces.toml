@@ -1303,6 +1303,7 @@ grow = [
   [38, "Send visit titles to native Back items on metadata changes while preserving the chevron (LLP 1172.007 E7)."],
   [45, "Keep authored header groups on native horizontal and vertical toolbars (LLP 1172.007 E7)."],
   [-3, "Limit navigation ordering to parents of outlets and split columns (LLP 1172.007 E7)."],
+  [17, "Compress standalone iOS icons and check the asset compiler arguments for both device families (LLP 1242 D3)."],
 ]
 
 [[piece]]
@@ -3035,6 +3036,7 @@ grow = [
   [9, "Bound repeated preparation by edited bytes when line breaks move after a paste (LLP 1186 E9, LLP 1197 D3)."],
   [3, "Store compact break points and matching edit states as the breaker emits them (LLP 1186 E9, LLP 1197 D3)."],
   [-19, "Separate edit tests from source while bounding retries and resuming after numbered words (LLP 1186 E9, LLP 1197 D3)."],
+  [19, "Resolve each system weight and slant through Core Text (LLP 1186.003)."],
 ]
 
 [[piece]]
@@ -3484,6 +3486,7 @@ grow = [
   [4, "Check the Windows editor length limit before offering a replacement (LLP 1197 D2)."],
   [12, "Keep the last painted keystroke for Windows Backspace in a spare history slot (LLP 1197 D2)."],
   [8, "Collapse selections across hard breaks before Windows layout completes (LLP 1197 D2)."],
+  [20, "Seek nearby Windows word stops for keyboard and accessibility navigation and word deletion (LLP 1197 D2)."],
 ]
 
 [[piece]]

@@ -1723,6 +1723,35 @@ dismissal against the picker window itself.
     deletion and crossing CRLF. On a long unchanged line, compare the
     first Ctrl+Left with 100 repeats, excluding paint. Require p95 of
     the repeats below a quarter of the median first move.
+  - On a line longer than 4,096 UTF-16 units, give ICU the full
+    line but [seek](https://unicode-org.github.io/icu-docs/apidoc/released/icu4c/ubrk_8h.html)
+    to the boundary before the 2,048 units preceding the caret.
+    Start at zero if closer. Restart grapheme segmentation independently.
+    A punctuation run can start before this search. Accept a new group
+    only after seeing its predecessor or the line start. Walk until the
+    first stop at least 2,048 units past the caret or the line end.
+    Repeat from the start if the search missed the preceding stop.
+    Keep interior limits as destinations. Refill there before the next
+    step because the next word might lie outside the saved stops.
+    Use a full walk for kana dictionary joins and on a miss with over
+    256 steps left in one request.
+  - [Compare both directions](../host/windows/editor/tests/words.rs)
+    at each grapheme in a repeated mixed passage with the short version.
+    Check the middle of 8,192 exclamation marks. Cross both limits
+    while extending or moving a selection and delete through CRLF.
+    Include 32,768 copies of `red a x ` in the repeat timing so that
+    even a line with more than 65,536 stops can reuse nearby offsets.
+  - On Windows 11 x64, start at the end of 65,536 copies of
+    `Do the next job ` followed by `oak ash`. Time the first Ctrl+Left,
+    eight more, one request for 65,535 leftward word steps, then five
+    Ctrl+Backspaces from the end. Exclude paint. Discard one cycle and
+    take the median of 13 cycles in each of four optimized pairs.
+    Reverse build order in the middle two. At the median across runs,
+    the first move fell from 18.54 to 1.52 ms and deletion from 18.37
+    to 1.53 ms. The 95th percentile of the 104 further moves fell from
+    18.66 ms to 0.4 µs. With 4,096 copies of `Latin עברית كتب ` and
+    the same suffix, a request for 65,535 steps went from 0.3 µs to
+    1.62 ms because the first move no longer saved the entire line.
   - A language-neutral tokenizer can split Chinese and Thai text into
     individual characters. ICU supplies dictionary boundaries. On lines
     with kana, merge stops inside kana-bearing tokens returned by the
