@@ -296,3 +296,51 @@ fn expect_refusal_preserves_checkpoint_and_reopen_state() {
     )
     .unwrap();
 }
+
+#[test]
+fn expecting_a_refusal_does_not_consume_the_turn_record() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state n = 0.5
+  state value = ""
+  action refuse:
+    value = range(n).join(",")
+  view:
+    column:
+      button "Disabled" disabled=true press=refuse testId="disabled"
+      button "Refuse" press=refuse testId="refuse"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "a dropped input has no refused turn":
+  tap "disabled" expect refusal
+  expect no failures
+
+test "each refused turn is reported once, even across reload":
+  tap "refuse" expect refusal
+  expect no failures
+  expect no failures
+  tap "refuse" expect refusal
+  reload
+  tap "refuse" expect refusal
+  expect no failures
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let result = exact_test(&dir.0, "app.test.contract");
+    let rows = failures(&result);
+    assert_eq!(rows.len(), 2, "{:?}", result.findings);
+    assert!(rows[0].1.is_empty(), "{rows:?}");
+    assert_eq!(rows[1].1.len(), 3, "{rows:?}");
+    for (message, turn) in rows[1].1.iter().zip([1, 2, 1]) {
+        assert!(
+            message.starts_with(&format!("expected no failures, but turn {turn} ")),
+            "{rows:?}"
+        );
+    }
+}

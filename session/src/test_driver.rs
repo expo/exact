@@ -623,26 +623,18 @@ fn run_lines(
                 }
             }
             _ => {
-                if has_request_assertions
-                    && matches!(
-                        step,
-                        Step::Tap { .. }
-                            | Step::TapRefusal { .. }
-                            | Step::Type { .. }
-                            | Step::TypeRefusal { .. }
-                            | Step::Back { .. }
-                    )
+                let target = match step {
+                    Step::Tap { target, .. }
+                    | Step::TapRefusal { target, .. }
+                    | Step::Type { target, .. }
+                    | Step::TypeRefusal { target, .. } => Some(target.as_str()),
+                    _ => None,
+                };
+                if has_request_assertions && (target.is_some() || matches!(step, Step::Back { .. }))
                 {
                     let _ = take_requests(client)?;
                 }
                 if let Err(err) = run_step(client, step) {
-                    let target = match step {
-                        Step::Tap { target, .. }
-                        | Step::TapRefusal { target, .. }
-                        | Step::Type { target, .. }
-                        | Step::TypeRefusal { target, .. } => Some(target.as_str()),
-                        _ => None,
-                    };
                     let hint = target
                         .filter(|_| {
                             err.contains("found no control") || err.contains("found no field")
