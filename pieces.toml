@@ -1309,6 +1309,7 @@ grow = [
   [211, "Resolve status style and visibility on the window and presented UIKit stacks (LLP 1105)."],
   [12, "Refresh system bar preferences once UIKit attaches a revealed page (LLP 1105)."],
   [21, "Limit image snapshot exports to the linked scene interface and check both configurations (LLP 1172.023.000)."],
+  [1, "Select the AppKit safe-area observer for layout region reads (LLP 1252 D3)."],
 ]
 
 [[piece]]
@@ -3499,6 +3500,7 @@ grow = [
   [12, "Return signed Windows word movement and keep a nonempty range on the last word (LLP 1197 D2)."],
   [48, "Walk complete Windows lines together for long word requests while keeping kana lookup on one line (LLP 1197 D2)."],
   [59, "Reuse Japanese segmentation within a Windows word request and reject edits during lookup or release (LLP 1197 D2)."],
+  [1, "Keep a Windows keystroke for Backspace when typing starts before the paste is drawn (LLP 1197 D2)."],
 ]
 
 [[piece]]
