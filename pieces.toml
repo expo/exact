@@ -1345,6 +1345,7 @@ grow = [
   [10, "Protect covered UIKit edges from signed scroll margins without changing travel (LLP 1263.000 D5.1)."],
   [20, "Read UIKit travel on the axis of the authored scroll listener (LLP 1172.002 E7)."],
   [4, "Restore a clamped strip as UIKit regains travel without side insets (LLP 1245.000 S3)."],
+  [22, "Use the mounted search editor’s keyboard and correction defaults when the app leaves them open (LLP 1263.002 D1)."],
 ]
 
 [[piece]]
@@ -2098,6 +2099,7 @@ grow = [
   [190, "Share mounted view measurements with local style readers and commit changed edges together (LLP 1263.000 D2)."],
   [5, "Keep controller minimum policy independent of view promotion and layout (LLP 1263.000 D5.3)."],
   [13, "Publish listener axes with native scroll extents including short documents (LLP 1172.002 E7)."],
+  [10, "Keep explicit keyboard and autocorrection requests distinct from implicit search field hints (LLP 1263.002 D1)."],
 ]
 
 [[piece]]
