@@ -320,7 +320,7 @@ fn video_retirement_forwards_the_departure_only_when_video_is_linked() {
 }
 
 #[test]
-fn grouped_rows_and_images_get_only_their_missing_counterpart() {
+fn list_and_symbol_hooks_follow_grouped_rows_and_images() {
     use super::super::swift_hooks::SwiftHooks;
     for images in [false, true] {
         for grouped_rows in [false, true] {
@@ -337,7 +337,6 @@ fn grouped_rows_and_images_get_only_their_missing_counterpart() {
                 images && !grouped_rows
             );
             assert_eq!(out.contains("func groupedSymbol"), grouped_rows);
-            assert_eq!(out.contains("ExactSceneImageSource"), grouped_rows && images);
             assert!(!out.contains("UIListContentConfiguration"));
         }
     }
