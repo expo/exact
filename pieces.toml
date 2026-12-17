@@ -613,6 +613,7 @@ grow = [
   [15, "Require a per-app link for initial list end placement on both prebuilt iOS templates (LLP 1242 D4 and LLP 1172.002.001)."],
   [7, "Require a per-app archive for measured UIKit buttons (LLP 1258.004)."],
   [9, "Require a linked host for nonroot entries in routed apps. LLP 1242 D3."],
+  [16, "Require a linked UIKit controller for system bar declarations (LLP 1105)."],
 ]
 
 [[piece]]
@@ -1304,6 +1305,9 @@ grow = [
   [45, "Keep authored header groups on native horizontal and vertical toolbars (LLP 1172.007 E7)."],
   [-3, "Limit navigation ordering to parents of outlets and split columns (LLP 1172.007 E7)."],
   [17, "Compress standalone iOS icons and check the asset compiler arguments for both device families (LLP 1242 D3)."],
+  [211, "Resolve status style and visibility on the window and presented UIKit stacks (LLP 1105)."],
+  [12, "Refresh system bar preferences once UIKit attaches a revealed page (LLP 1105)."],
+  [21, "Limit image snapshot exports to the linked scene interface and check both configurations (LLP 1172.023.000)."],
 ]
 
 [[piece]]
@@ -2030,6 +2034,7 @@ grow = [
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
   [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
   [20, "Resolve controller allocations against the published visit index with a fallback during design replacement (LLP 1245.000 S3)."],
+  [27, "Publish system bar preferences with the native viewport (LLP 1105)."],
 ]
 
 [[piece]]

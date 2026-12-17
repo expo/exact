@@ -24,6 +24,20 @@ impl swift_hooks::SwiftHooks {
     }
 }
 
+pub(super) fn view_hooks(
+    registry: &mut String,
+    plan: &exact_plan::Plan,
+    paragraphs: bool,
+    reloadable: bool,
+) {
+    if paragraphs {
+        *registry += include_str!("../../../swift/InlineParagraph.swift");
+    }
+    if reloadable || exact_apple_stamp::classify::system_bars(plan) {
+        *registry += include_str!("../../../swift/SystemBars.swift");
+    }
+}
+
 pub(super) fn text_sources(
     sources: &mut Vec<PathBuf>,
     text_styles: bool,
