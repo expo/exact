@@ -640,7 +640,7 @@ pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) 
 pub(super) unsafe fn check(
     window: &Window,
     form: &mut Form,
-    events: &Receiver<Event>,
+    events: Receiver<Event>,
 ) -> Result<()> {
     // A pending paint anywhere on this thread would keep the wait for
     // the editor's next layout awake.
@@ -893,7 +893,8 @@ pub(super) unsafe fn check(
     note.set_limit(None);
     let manager: ITfThreadMgr = CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
     manager.Activate()?;
-    let replay = |field: &Control, reply, mask| -> Result<()> {
+    type Drain<'a> = Option<&'a dyn Fn() -> Result<()>>;
+    let replay = |field: &Control, reply, mask, run_pump: Drain| -> Result<()> {
         let document = manager.GetFocus()?;
         let context = document.GetTop()?;
         let text = field.store().to_interface::<ITextStoreACP>();
@@ -907,6 +908,9 @@ pub(super) unsafe fn check(
         let sink = service.to_interface::<ITextStoreACPSink>();
         text.AdviseSink(&ITextStoreACPSink::IID, &sink, mask)?;
         let wait = || -> Result<()> {
+            if let Some(run) = run_pump {
+                return run();
+            }
             if !matches!(reply, Reply::SelectAll) {
                 return settle(field.hwnd).map(|_| ());
             }
@@ -954,7 +958,7 @@ pub(super) unsafe fn check(
             note.handle(window, WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1))?;
         }
         assert!(edits().next().is_none());
-        replay(note, reply, mask)?;
+        replay(note, reply, mask, None)?;
         let delivered = drain(form, None);
         assert_eq!(delivered.len(), expected.len(), "splices for {sample}");
         let typed: String = delivered.iter().map(|(_, s)| s.as_str()).collect();
@@ -987,7 +991,7 @@ pub(super) unsafe fn check(
             subject.handle(window, WM_CHAR, WPARAM(*unit as usize), LPARAM(1))?;
         }
         assert!(edits().next().is_none());
-        replay(subject, reply, TS_AS_TEXT_CHANGE)?;
+        replay(subject, reply, TS_AS_TEXT_CHANGE, None)?;
         let expected = if matches!(reply, Reply::Replace) {
             (0..end + 1, "Trip".to_owned())
         } else {
@@ -998,11 +1002,70 @@ pub(super) unsafe fn check(
             [(end - 1..end - 1, "X".to_owned()), expected]
         );
     }
-    manager.Deactivate()
+
+    // Home needs the last wrapped row. The following surrogate pair
+    // belongs in the draft even if the window closes before that paint.
+    window.activate(1);
+    paste(form, &"Q".repeat(16384))?;
+    press(VK_HOME, false, 1)?;
+    let character = |unit: u16| MSG {
+        hwnd,
+        message: WM_CHAR,
+        wParam: WPARAM(unit as usize),
+        lParam: LPARAM(1),
+        ..Default::default()
+    };
+    let mut fox = "🦊".encode_utf16().map(character);
+    note.characters(window, fox.next().unwrap(), || None)?;
+    let mut late = Some(character(b'!' as u16));
+    let following = note.characters(window, fox.next().unwrap(), || {
+        SendMessageW(window.hwnd, WM_CLOSE, None, None);
+        late.take()
+    })?;
+    assert_eq!(
+        following.expect("read beyond close").wParam.0,
+        b'!' as usize
+    );
+    assert!(edits().next().is_none());
+
+    // Exit without posting a final message to the window.
+    let worker = thread::spawn(move || {
+        let mut inserted = None;
+        loop {
+            match events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+            {
+                Event::Paint(_) => (),
+                Event::Edit(edit) => {
+                    assert!(inserted.replace(edit).is_none());
+                }
+                Event::Close => break,
+                _ => panic!("unexpected form action"),
+            }
+        }
+        (inserted, events)
+    });
+    let close = || pump(window, &worker);
+    replay(
+        note,
+        Reply::Close(window.hwnd),
+        TS_AS_TEXT_CHANGE,
+        Some(&close),
+    )?;
+    manager.Deactivate()?;
+    let (edit, events) = worker.join().unwrap();
+    let edit = edit.expect("close overtook the queued character");
+    assert_eq!(edit.inserted, "🦊");
+    assert!(edit.replaced.is_empty() && edit.replaced.start < 16384);
+    form.edit(edit).unwrap();
+    assert!(events.try_recv().is_err());
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
 enum Reply {
+    Close(HWND),
     Read,
     Repeat,
     Move,
@@ -1053,6 +1116,10 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         // is notifying its sink, outside a TSF write lock.
         unsafe {
             match self.reply {
+                Reply::Close(root) => {
+                    SendMessageW(root, WM_CLOSE, None, None);
+                    Ok(())
+                }
                 Reply::SelectAll | Reply::SelectCaret => {
                     let text: ITextProvider2 = self
                         .provider

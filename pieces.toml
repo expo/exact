@@ -3425,6 +3425,7 @@ grow = [
   [25, "Reveal a Windows edit or automation range after scrolling the form and update the visible field area (LLP 1197 D2 and D5)."],
   [3, "Report ordinary field visibility to Windows UI Automation (LLP 1197 D2)."],
   [116, "Offer Windows spelling suggestions for one selected word in an editable field (LLP 1197 D2)."],
+  [47, "Finish pending Windows edits before close and wait on the engine thread while draining frame replies (LLP 1197 D2)."],
 ]
 
 [[piece]]

@@ -319,7 +319,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         #[cfg(feature = "gpu-fields")]
         device: Default::default(),
         last: Cell::default(),
-        closing: Cell::new(false),
+        shutdown: Cell::new(Shutdown::Open),
         redraw: Cell::new(Redraw::Idle),
     };
     mount(&window)?;
@@ -363,7 +363,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         Trial::TextSize => return reflow::check_text_size(&window),
         Trial::Contrast => return reflow::check_contrast(&window, form.stage().unwrap()),
         Trial::ReadOnly => return reflow::check_read_only(&window, &events),
-        Trial::Reflow => return reflow::check(&window, &mut form, &events),
+        Trial::Reflow => return reflow::check(&window, &mut form, events),
         Trial::Services(scopes) => scopes,
     };
     if !scopes.is_empty() {
