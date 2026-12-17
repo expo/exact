@@ -9,7 +9,7 @@ component App:
       button popovertarget="panel" testId="ordinary":
         text "Details"
       column id="panel" popover="auto" width=240 height=(expanded ? 180 : 100) testId="panel":
-        button press=toggle testId="resize":
+        button appearance="none" press=toggle testId="resize":
           text (expanded ? "Less" : "More")
         button commandfor="panel" command="hide-popover" testId="close":
           text "Close"

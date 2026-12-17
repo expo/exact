@@ -393,10 +393,8 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         init_body.push_str("  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n");
     }
     if selected.dialogs {
-        init_body.push_str(
-            "  let ph = MacPopoverHost(); host.popoverHostStorage = ph\n\
-             \x20 let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n",
-        );
+        init_body
+            .push_str("  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n");
     }
     if !selected.field {
         swift.push_str(
@@ -980,18 +978,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
             );
         }
         swift.push_str(
-            r#"func showAppPopover(
-  _ host: SessionView, _ dialogId: UInt32, _ content: NSView, _ anchor: NSView,
-  onClose: @escaping (UInt32) -> Void
-) {
-  (host.popoverHostStorage as? MacPopoverHost)?.show(
-    nodeId: dialogId, contentView: content,
-    relativeTo: anchor.bounds, of: anchor, onClose: onClose)
-}
-func closeAppPopover(_ host: SessionView, _ dialogId: UInt32) {
-  (host.popoverHostStorage as? MacPopoverHost)?.close(dialogId)
-}
-func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool {
+            r#"func isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool {
   (host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false
 }
 func macInputWindow(_ host: SessionView) -> NSWindow? {

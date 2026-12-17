@@ -20,31 +20,69 @@ extension ExactMacAppDelegate {
       let content = host.views[find("panel")],
       let dialogs = host.dialogHostStorage as? MacDialogHost
     else { fatalError("missing status popover") }
-    // AppKit can report a visible status window before giving it a frame.
+    // AppKit parks the button offscreen, then at the left edge, before assigning its menu bar slot.
     until("status button layout") {
-      guard let frame = button.window?.frame else { return false }
-      return button.window?.isVisible == true && !frame.isEmpty && !button.visibleRect.isEmpty
+      guard let owner = button.window, owner.isVisible, !button.visibleRect.isEmpty else {
+        return false
+      }
+      let center = NSPoint(x: owner.frame.midX, y: owner.frame.midY)
+      return NSScreen.screens.contains {
+        $0.frame.contains(center) && owner.frame.minX > $0.frame.minX
+          && owner.frame.maxY >= $0.visibleFrame.maxY
+      }
     }
-    precondition(!window.isVisible)
+    guard !window.isVisible else { fatalError("unexpected visible primary window") }
     button.performClick(nil)
-    precondition(dialogs.openDialogIds.contains(find("panel")), "popover command failed")
-    until("popover on the status button") { content.window?.isVisible == true }
-    guard let panel = content.window, let anchor = button.window, panel !== window,
-      !window.isVisible, panel.frame.minX <= anchor.frame.midX,
-      panel.frame.maxX >= anchor.frame.midX
-    else { fatalError("popover missed the status button") }
+    guard dialogs.openDialogIds.contains(find("panel")) else {
+      fatalError("popover command failed")
+    }
+    func anchored(to view: NSView) -> Bool {
+      guard let owner = view.window, let panel = content.window, panel !== window,
+        panel.isVisible
+      else { return false }
+      let rect = owner.convertToScreen(view.convert(view.bounds, to: nil))
+      return panel.frame.minX <= rect.midX && panel.frame.maxX >= rect.midX
+    }
+    until("popover on the status button") { anchored(to: button) }
+    guard let panel = content.window, !window.isVisible else { fatalError("primary window opened") }
+    let presentations = dialogs.presentedCount
+    func checkSize(_ height: CGFloat) {
+      let size = NSSize(width: 240, height: height)
+      until("popover size \(size)") {
+        host.snapshot?.node(find("panel"))?.frame.size == size && content.bounds.size == size
+      }
+      guard content.window === panel && panel.isVisible && !window.isVisible else {
+        fatalError("resizing replaced or closed the popover")
+      }
+      guard dialogs.presentedCount == presentations else {
+        fatalError("resize presented another popover")
+      }
+    }
+    checkSize(100)
+    for height: CGFloat in [180, 100, 180] {
+      guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
+      checkSize(height)
+    }
+    guard host.performAccessiblePress(find("close")) else { fatalError("close press refused") }
+    guard content.window === window && content.isHidden else {
+      fatalError("popover content did not return to the primary window")
+    }
+    // The detached view can retain an earlier size. Reopen from the scene.
+    content.setFrameSize(NSSize(width: 240, height: 100))
+    button.performClick(nil)
+    until("reopened popover") {
+      anchored(to: button) && content.bounds.size == NSSize(width: 240, height: 180)
+    }
+    guard dialogs.presentedCount == presentations + 1 && !window.isVisible else {
+      fatalError("reopening changed the primary window or presentation count")
+    }
     dialogs.dismissDialog(find("panel"), notifyClose: true)
-    precondition(content.window === window && content.isHidden)
     showMacWindow(window)
     until("visible primary window") { window.isVisible }
     let ordinary = find("ordinary")
-    precondition(host.performAccessiblePress(ordinary))
-    until("ordinary popover") { content.window?.isVisible == true && content.window !== window }
-    guard let view = host.views[ordinary], let frame = content.window?.frame else {
-      fatalError("missing ordinary anchor")
-    }
-    let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-    precondition(frame.minX <= rect.midX && frame.maxX >= rect.midX)
+    guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
+    guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }
+    until("ordinary popover") { anchored(to: view) }
     dialogs.dismissDialog(find("panel"), notifyClose: true)
   }
 }

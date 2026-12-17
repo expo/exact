@@ -121,6 +121,7 @@ final class MacDialogHost {
     let invoker: UInt32?
     let invokerGeneration: UInt32?
   }
+  private let nativePopovers = MacPopoverHost()
   private var openPopovers: [UInt32: Popover] = [:]
   private var lastDismissal: (popover: Popover, time: TimeInterval)?
   private var stack: [MacDialogOpening] = []
@@ -205,8 +206,13 @@ final class MacDialogHost {
 
   /// Release the old container before the applier configures or reuses its view.
   func syncDialogs(in snapshot: Snapshot) {
-    for opening in stack where !opening.matches(snapshot) {
-      dismissDialog(opening.node, notifyClose: false, retiring: true)
+    for opening in stack {
+      if !opening.matches(snapshot) {
+        dismissDialog(opening.node, notifyClose: false, retiring: true)
+      } else if opening.kind == 3, let node = snapshot.node(opening.node) {
+        // The scene applier skips externally hosted views.
+        nativePopovers.resize(opening.node, to: node.frame.size)
+      }
     }
   }
 
@@ -396,7 +402,8 @@ final class MacDialogHost {
       } else {
         // A status item's source view stays hidden even when its button is visible.
         let anchor = invoker.flatMap { macStatusButton(host, $0) } ?? anchorView
-        showAppPopover(host, dialogId, content, anchor) { [weak self] closedId in
+        content.setFrameSize(dNode.frame.size)
+        nativePopovers.show(dialogId, content: content, anchor: anchor) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
@@ -559,9 +566,7 @@ final class MacDialogHost {
         }
       }
     }
-    if hadPopover, !background, let host {
-      closeAppPopover(host, dialogId)
-    }
+    if hadPopover { nativePopovers.close(dialogId) }
     if retiring {
       // The new scene decides visibility and placement, even for a former alert.
       host?.views[dialogId]?.isHidden = false
