@@ -89,4 +89,4 @@ When cutting over to a new major Exact version, snapshot the outgoing docs and t
 bun run --cwd docs/site snapshot-version <old> --from-git --next <new>
 ```
 
-[`CUTOVER.md`](CUTOVER.md) holds the full cutover checklist: single-branch `main` rules, brand naming, SEO/AEO/CWV invariants, redirects, navigation and agent metadata, public-doc hygiene and 3-way path sync, CI caching and `scripts/gate`, content and command parity audits, local verification, and post-deploy Algolia, GA4, and `exact-docs-watcher` steps.
+[`CUTOVER.md`](CUTOVER.md) holds the full cutover checklist: single-branch `main` rules, brand naming, SEO/AEO/CWV invariants, redirects, version UI, navigation and agent metadata, public-doc hygiene and path sync, CI caching and `scripts/gate`, content and command parity audits, local verification, and post-deploy Algolia, GA4, and `exact-docs-watcher` steps.

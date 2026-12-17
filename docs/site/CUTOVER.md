@@ -36,38 +36,39 @@ When updating or porting `docs/site/` to a new major compiler, keep every static
 - **Fonts without layout shift:** emit content-hashed `.woff2` files with `font-display: optional`, `<link rel="preload" as="font" type="font/woff2" crossorigin>`, and `Cache-Control: public, max-age=31536000, immutable` in `_headers`.
 - **Minimal client JavaScript:** static `render=build` routes ship zero framework runtime JavaScript beyond the deferred `site.js`, `analytics.js`, and content-hashed `webmcp-<hash>.js` scripts. Keep static `mc.registerTool` literals in `webmcp-<hash>.js` and the inline `<head>` prepaint script that wires `window.exact.webmcpReady` into `document.modelContext.waitForToolsUntil`.
 - **Search and agent discovery:** preserve JSON-LD `@graph` (`TechArticle`, `BreadcrumbList`, `WebSite`, `Organization`), `robots.txt` `Content-Signal` directives, Latest-only `/llms.txt` (with a single footnote linking to archived `/docs/<old>/llms.txt`), Latest-only `/sitemap.xml` and `/sitemap.md`, archived `/docs/<old>/llms.txt` plus `<meta name="robots" content="noindex, follow">` and wildcard `X-Robots-Tag: noindex` for `/docs/<old>/*`, `/.well-known/ard.json`, `/.well-known/ai-catalog.json`, `/mcp` (and `/mcp/server-card`), `/ask`, `.md` mirrors (with `version` and `archived: true` frontmatter on archived pages), and `Accept: text/markdown` plus `AI_USER_AGENTS` content negotiation.
-- **Mobile layout and accessibility:** verify inline code (`.ex-ic`) wraps cleanly (`overflow-wrap: anywhere`) on 390 px viewports, native `<select>` elements do not carry a redundant `role="combobox"` attribute, and the version switcher has an accessible label.
+- **Mobile layout and accessibility:** verify inline code (`.ex-ic`) and tables do not cause horizontal overflow on 390 px mobile viewports, native `<select>` elements do not carry a redundant `role="combobox"` attribute, and the version switcher has an accessible label.
 
-## 5. Reconcile redirects, navigation, and agent metadata
+## 5. Reconcile redirects, version UI, navigation, and agent metadata
 
 1. **Redirects (`docs/site/constants/redirects.ts`):**
-   - Run `bun run --cwd docs/site gen`. `tools/gen.ts` checks `movedWithoutRedirect`, `archivedWithoutRedirect` (catching post-cutover renames inside `docs/versions/<old>/`), and `@main/` repository link targets (verifying linked files, `#L` line ranges, and heading anchors exist).
+   - Run `bun run --cwd docs/site gen`. `docs/site/tools/gen.ts` checks `movedWithoutRedirect` (routes removed from `app.contract` without a redirect), invalid redirect sources or targets, colliding paths, and broken internal doc links and anchors. Manually audit renamed paths inside `docs/versions/<old>/` and repository link targets outside published docs (along with any additional checks `tools/gen.ts` enforces).
    - Redirect renamed pages that have a `<new>` equivalent to the new `/docs/...` path (never to the archive), and redirect removed pages to `/docs/<old>/...`.
-   - Confirm `/docs/<old>.md` 301-redirects to `/docs/<old>/start.md` and `Accept: text/markdown` on `/docs/<old>` resolves to `/docs/<old>/start.md`.
-   - Confirm generated `dist/_redirects` stays under Cloudflare Pages' 2,000-rule limit and `dist/_headers` stays under Cloudflare Pages' 100-rule limit.
-2. **Navigation and sitemap metadata:**
+   - Confirm `/docs/<old>` and `/docs/<old>/` 301-redirect to `/docs/<old>/start` (emitted by `docs/site/tools/postbuild.ts`). If a `/docs/<old>.md` redirect rule is configured in `docs/site/tools/postbuild.ts`, confirm `/docs/<old>.md` 301-redirects to `/docs/<old>/start.md` as well.
+   - Confirm generated `dist.pages/_redirects` stays under Cloudflare Pages' 2,000-rule limit and `dist.pages/_headers` stays under Cloudflare Pages' 100-rule limit (enforced by `docs/site/tools/pages.ts`).
+2. **Version switcher UI, chunking, WebMCP version list, and archived feedback CLI:**
+   - Update `docs/site/components/version.contract` to replace the hardcoded Latest version label (for example `"Exact 3"`) and archived banner link text (`"Switch to Exact 3"`) with the new version label.
+   - Update archived chunk-splitting prefixes in `docs/site/tools/gen.ts` (which currently match `docsExact2Learn`, `docsExact2Recipes`/`exact2Recipe`, and `docsExact2Reference` when writing `pages-archived-*.json`) so archived chunks stay balanced for additional archived versions.
+   - Update `ARCHIVED_VERSIONS` in `docs/site/assets/webmcp.source.js` (or read archived versions from `site-data.json`) so browser WebMCP tools recognize the newly archived version prefix and banner callout.
+   - Check `agentInstructions()` in `docs/site/tools/postbuild.ts` and the CLI check in `docs/site/tools/markdown-check.ts`: both currently emit and require `bun exact.mjs feedback` for all archived versions, so update them if archived versions newer than Exact 2 use `exact feedback` instead.
+3. **Navigation and sitemap metadata:**
    - Organize `Learn` and `Reference` into scannable sections instead of flat lists.
-   - Register every Latest section title in `SITEMAP_SECTION_TYPES` in `docs/site/tools/page-lists.ts` (or `TYPES` in `docs/site/tools/postbuild.ts` if defined inline) so `sitemap.md` classifies every section accurately.
+   - Register every Latest section title in `TYPES` in `docs/site/tools/postbuild.ts` (or `SITEMAP_SECTION_TYPES` in `docs/site/tools/page-lists.ts` if extracted there) so `sitemap.md` classifies every section accurately.
    - Refresh `homeCards`, `searchSuggestions`, and `headTitles` in `docs/site/constants/navigation.ts` to point at `<new>`'s primary pages.
-3. **Agent metadata and examples:**
-   - Update `prerequisites()` (including `WEB_GUIDE_PAGES`) and the `/.well-known/ard.json` and `/.well-known/ai-catalog.json` representative queries in `docs/site/tools/postbuild.ts`.
+4. **Agent metadata and examples:**
+   - Update `prerequisites()` (and any website guide path list it checks) plus the `/.well-known/ard.json` and `/.well-known/ai-catalog.json` representative queries in `docs/site/tools/postbuild.ts`.
    - Update `get_page_markdown` example paths, `INSTRUCTIONS`, and error messages in `docs/site/worker/mcp.ts` so agents never see retired `<old>` paths or titles.
-4. **Docs guide, browser tests, and routes:**
-   - Update `docs/site/AGENTS.md`, `docs/site/tests/browser.test.mjs`, and `docs/site/tests/article-layout.mjs` (in particular, the lone Previous/Next card check if the last page of the `Home` tab changes).
+5. **Docs guide, browser tests, and routes:**
+   - Update `docs/site/AGENTS.md`, `docs/site/tests/browser.test.mjs`, `docs/site/tests/article-layout.mjs` (in particular, the lone Previous/Next card check if the last page of the `Home` tab changes), and `docs/site/tests/versioning.mjs` (which asserts the switcher label and `"Switch to ..."` banner link).
    - Commit the regenerated routes block in `docs/site/app.contract`.
 
-## 6. Enforce public-doc hygiene and 3-way path sync
+## 6. Enforce public-doc hygiene and path sync
 
 - Never wire internal crate `README.md` files (such as `web/README.md` or internal host and app crate READMEs that hold contributor workflows, `EXACT_BLESS=1`, ratchets, LLPs, or `- [ ]` checklists) into `docs/site/constants/navigation.ts` outside explicitly approved clean example READMEs. Keep public documentation in dedicated user guides or `docs/site/pages/`.
-- Start every hand-authored `@main/` guide on line 1 with the notice comment:
-  ```html
-  <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
-  ```
-  The build strips this banner automatically and checks that it does not leak into rendered HTML or `.md` mirrors.
-- Keep every `@main/` guide path synchronized across all three locations:
+- Keep contributor notes, LLPs, and `- [ ]` checklists out of published guides (keep them in `README.md` or `issues/`). Only place a top `<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->` HTML notice comment on line 1 of a `@main/` guide when `docs/site/tools/markdown-headings.ts` strips it; otherwise a leading HTML comment breaks `<AgentInstructions>` injection after the H1 in `docs/site/tools/postbuild.ts` and fails `docs/site/tools/markdown-check.ts`.
+- Keep every `@main/` guide path synchronized across:
   1. `docs/site/constants/navigation.ts`
   2. Both `on.push.paths` and `on.pull_request.paths` in `.github/workflows/docs.yml`
-  3. `loop/tables/units/docs-public-hygiene.toml` (`paths`) so `scripts/gate` runs on edits.
+  3. Any docs gate unit files under `loop/tables/units/` when present so `scripts/gate` runs on edits.
 
 ## 7. Verify CI workflows, CLI caching, and repo gate registration
 
@@ -85,7 +86,7 @@ Do not treat a green build as a complete cutover. Audit for silent gaps:
 
 ## 9. Local verification
 
-Run these checks from the repository root (pass `EXACT_BIN=/path/to/exact` if `exact` is not on `PATH`):
+Run these checks from the repository root (set `EXACT_BIN=/path/to/exact` when reusing a prebuilt binary such as `target/host-dev/exact`; `docs/site/tools/build-web.ts` checks `EXACT_BIN`, `target/release/exact`, and `target/debug/exact` before falling back to `cargo run`):
 
 ```bash
 bun run --cwd docs/site gen && git diff --exit-code -- docs/site/app.contract
@@ -99,7 +100,7 @@ scripts/gate
 
 Inspect the built site in Chrome across desktop and mobile viewports in both light and dark themes:
 
-- Version switcher (`Latest` and `<old> (archived)`), slug preservation when switching versions, and fallback to `/docs/start` or `/docs/<old>/start` when a slug does not exist in the target version.
+- Version switcher (new Latest label and `<old> (archived)`), slug preservation when switching versions, and fallback to `/docs/start` or `/docs/<old>/start` when a slug does not exist in the target version.
 - Archived top banner, `<meta name="robots" content="noindex, follow">`, and `/docs/<old>/llms.txt`, while `/sitemap.xml` and `/llms.txt` remain Latest-only.
 - Mobile menu drawer and `Cmd+K` / `Ctrl+K` search dialog.
 
@@ -112,7 +113,7 @@ After the cutover merges to `main`:
    - `/llms.txt` (Latest-only, all listed URLs return `200`, single archived footnote)
    - `/docs/<old>/llms.txt` (`200` and `X-Robots-Tag: noindex`)
    - `/docs/<old>/start` (`200`, archived banner, `<meta name="robots" content="noindex, follow">`, and `X-Robots-Tag: noindex`)
-   - `/docs/<old>.md` (`301` to `/docs/<old>/start.md`)
+   - `/docs/<old>` and `/docs/<old>/` (`301` to `/docs/<old>/start`; also verify `/docs/<old>.md` redirects to `/docs/<old>/start.md` if that redirect rule is configured in `docs/site/tools/postbuild.ts`)
    - `/sitemap.xml` (zero `/docs/<old>/` URLs)
    - `Accept: text/markdown` content negotiation on Latest and archived routes
    - `POST /mcp` (`tools/list`, `search_docs`, `get_page_markdown`, `get_site_overview`) and `POST /ask`
