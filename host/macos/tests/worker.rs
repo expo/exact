@@ -1318,7 +1318,7 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
     assert!(Command::new("xcrun")
         .args([
             "swiftc",
-            "../../apple/swift/PickerValue.swift",
+            "../../apple/scene/PickerValue.swift",
             "swift/MacDatePicker.swift"
         ])
         .arg(main)

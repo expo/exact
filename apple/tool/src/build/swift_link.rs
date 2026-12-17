@@ -162,7 +162,7 @@ pub(super) fn select_opt_in_hosts(
         sources.push(root().join("apple/swift/FilePicker.swift"));
     }
     if date_picker {
-        sources.push(root().join("apple/swift/PickerValue.swift"));
+        sources.push(root().join("apple/scene/PickerValue.swift"));
         sources.push(root().join("apple/swift/DatePicker.swift"));
     }
     let uses_material = exact_core_link::plan_uses_material(plan);

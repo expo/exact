@@ -4,7 +4,7 @@
 
 use crate::build::SelectedPlan;
 
-pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/swift/PickerValue.swift");
+pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
 
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     if selected.archive_plan.clipboard_writer {
