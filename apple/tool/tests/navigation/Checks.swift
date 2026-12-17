@@ -214,6 +214,13 @@ final class NavigationChecks {
     check(
       h.viewportCover == covered && h.frame == owner.bounds && fillsPage,
       "viewport frame \(h.frame) scroll \(String(describing: actual)) expected \(wanted)")
+    if mode == 0 {
+      // Restoring the same title at the scroll origin gives the same
+      // clearance as a fresh navigation controller on this display.
+      let top = c.view.safeAreaLayoutGuide.layoutFrame.minY
+      let initial = reference.view.safeAreaLayoutGuide.layoutFrame.minY
+      check(top == initial, "expanded title clearance \(top) expected \(initial)")
+    }
     if mode == 2 {
       // Both sides are read in their windows' coordinates: the header's frame, and where
       // the scroll's content starts. Project only the independent UIKit measurements onto
@@ -342,6 +349,9 @@ final class NavigationChecks {
       press("Toggle cover")
     case 2:
       compare(1, true)
+      if argument("--applier-seed") == "collapse-before-hide" {
+        h.navigation.values.first?.navigationBar.prefersLargeTitles = false
+      }
       press("Change chrome")
     case 3:
       // One sequence restores the bar and uncovers the window in one turn; the other
