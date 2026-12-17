@@ -508,7 +508,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         if b.kind == BindingKind::Style
             && b.id == exact_schema::StyleId::SafeArea as u16
-            && !matches!(scan.literal(p.code(b.expr)), Ok(code::Value::Str(id)) if exact_schema::safe_area::Ignore::from_plan(p.str(id)).is_some())
+            && code::binding_values::<SELECT>(p, &b, true, false, |value| {
+                exact_schema::safe_area::Ignore::from_plan(value.as_str()?).map(|_| ())
+            })
+            .is_none()
         {
             mapped("value.style.safe_area".into(), 1);
         }
@@ -967,20 +970,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         #[cfg(exact_native)]
         if SELECT & PROPERTY_WORDS != 0 && name == Some("TextInput") {
             for id in n.bindings.iter() {
-                let b = p.binding(id);
-                if b.kind == BindingKind::Prop
-                    && b.id == crate::vocab::PropId::Type as u16
-                    && direct(p.code(b.expr), Opcode::Str).is_some_and(|s| {
-                        let word = p.str(exact_plan::StrId(s));
-                        !word.eq_ignore_ascii_case("password")
-                            && !catalog::KEYBOARDS
-                                .iter()
-                                .any(|k| k.eq_ignore_ascii_case(word))
-                    })
+                if bindings[id.0 as usize].literal.is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
                 {
-                    if bindings[id.0 as usize].literal.is_some() {
-                        mapped("value.prop.type".into(), 1);
-                    }
+                    mapped("value.prop.type".into(), 1);
                 }
             }
         }
