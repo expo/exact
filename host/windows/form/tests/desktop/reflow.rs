@@ -538,9 +538,17 @@ pub(super) unsafe fn check_markdown(window: &Window) -> Result<()> {
         assert_eq!(rows.len(), 1);
         let mut area = RECT::default();
         GetClientRect(note.hwnd, &mut area)?;
-        area.top = rows[0].top;
-        area.bottom = rows[0].bottom;
-        readback::pixels_across(note.hwnd, area, area.right)
+        let mut origin = POINT::default();
+        ClientToScreen(note.hwnd, &mut origin).ok()?;
+        area.top = rows[0].top - origin.y;
+        area.bottom = rows[0].bottom - origin.y;
+        assert!(area.top >= 0 && area.bottom > area.top);
+        let pixels = readback::pixels_across(note.hwnd, area, area.right)?;
+        let width = area.right as usize;
+        assert!(pixels
+            .chunks_exact(width)
+            .any(|row| row[3..width - 3].iter().any(|&p| p != row[3])));
+        Ok(pixels)
     };
     store.select_span(2..2)?;
     let before = row("``")?;
