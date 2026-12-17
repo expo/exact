@@ -137,6 +137,10 @@ final class Panel: ExactNativeInstance {
     precondition(owner.live.remove(ObjectIdentifier(self)) != nil)
     let fixed: CGSize
     switch phase {
+    // A sibling can refuse this revision between factory creation and attachment.
+    // Only the restored panel can satisfy the module's size check in that case.
+    case "scaled" where owner.refused && !owner.updated && box.firstSize == nil:
+      fixed = .zero
     case "scaled":
       fixed = CGSize(width: 120, height: 60)
       owner.scaled = true

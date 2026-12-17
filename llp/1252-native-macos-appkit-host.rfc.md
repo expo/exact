@@ -121,7 +121,16 @@ a 120 by 60 point child displayed at half scale.
 The host checks the mounted instance and node generation again when it delivers a
 queued event. A removal invalidates the instance before calling its destructor.
 If `setProps` throws, AppKit refuses the revision. Queued callbacks from that revision
-expire before a whole scene can restore the views.
+expire before a whole scene can restore the views. An instance created during
+a refused update may be destroyed before it enters a window. The restored
+instance must still observe its logical size on attachment.
+
+Before a probe advances or captures its final scene, wait for queued native
+view callbacks as well as the local worker. Count deferred mounts, size
+reports and input deliveries per session until each main queue turn returns.
+An acknowledged event can enqueue another delivery. Keep both turns covered
+by the same five second limit. The module fixture checks the label sent by
+a factory and refuses events from removed views without adding a delay.
 
 Launch parts belong to the application delegate. They start once on the main actor
 before any window, session or store opens. A thrown error unwinds earlier parts in reverse

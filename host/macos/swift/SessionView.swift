@@ -162,7 +162,7 @@ final class SessionView: NSView {
     if let s = session {
       closeMacVideos(self)
       closeMacReaders(self)
-      closeMacNativeViews(self)
+      disposeAllNativeViews()
       MacImageResults.detach(from: self)
       closeMacWorldViews(self)
       exact_session_free(s)
@@ -698,7 +698,9 @@ final class SessionView: NSView {
       }
     }
     let script = probeArgument("--exact-script")
-    if script != nil || routeSheets.front != nil || routeSheets.transitioning {
+    if script != nil || routeSheets.front != nil || routeSheets.transitioning
+      || nativeViewWorkPending
+    {
       runProbeScriptAsync(script ?? "") { [weak self] scriptMetrics in
         self?.finishProbeEmission(
           report: report, png: png, scriptMetrics: script == nil ? [:] : scriptMetrics)
@@ -887,7 +889,7 @@ final class SessionView: NSView {
       while true {
         // Both the next target and the final report depend on the last local turn.
         // Worker wakes and app replies need the main queue to make progress.
-        if routeSheets.probePending || !macLocalTurnsSettled(self) {
+        if routeSheets.probePending || nativeViewWorkPending || !macLocalTurnsSettled(self) {
           let limit = (i == index ? deadline : nil) ?? (.now() + 5)
           guard !retired, DispatchTime.now() < limit else {
             return presentRefusal("probe could not finish local work after step \(i)")

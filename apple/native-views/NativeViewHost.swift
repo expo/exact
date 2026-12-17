@@ -159,7 +159,7 @@ final class SceneNativeViewContainer: ExactNativeView {
     pendingSize = size
     guard !scheduled else { return }
     let mine = nonce
-    DispatchQueue.main.async { [weak self, weak owner] in
+    queueNativeViewTurn(AppModuleHost.attached(to: owner)) { [weak self, weak owner] in
       guard let self, self.nonce == mine, let latest = self.pendingSize else { return }
       self.pendingSize = nil
       guard latest != self.lastIntrinsicSize, let owner, owner.views[id] === self else { return }
@@ -243,6 +243,12 @@ extension SessionView {
     #endif
     try container.configure(nodeId: id, payload: payload, sessionView: self, accepted: accepted)
   }
+
+  #if os(macOS)
+    var nativeViewWorkPending: Bool {
+      (AppModuleHost.attached(to: self)?.queuedViewTurns ?? 0) > 0
+    }
+  #endif
 
   #if canImport(UIKit)
     func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {
