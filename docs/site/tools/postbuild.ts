@@ -5,7 +5,7 @@ import { nonPageRules, redirects } from '../constants/redirects.ts';
 import { ogSiteName, ogTitle, site } from '../constants/site.ts';
 import { archivedVersions, LATEST_VERSION, type ArchivedVersion } from '../constants/versions.ts';
 import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
-import { bySection, siteOverview, versionOverview } from './page-lists.ts';
+import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES, siteOverview, versionOverview } from './page-lists.ts';
 
 const SITE = resolve(import.meta.dir, '..');
 const DIST = resolve(SITE, process.argv[2] ?? 'dist');
@@ -337,16 +337,15 @@ writeFileSync(
   ].join('\n'),
 );
 
-const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Examples: 'Example', Delivery: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
-const untyped = [...new Set(latestPages.map(p => p.section))].filter(section => !Object.hasOwn(TYPES, section));
-if (untyped.length) throw new Error(`sitemap.md gives each page its section's type, and TYPES in tools/postbuild.ts has none for ${untyped.join(', ')}`);
+checkSitemapSectionTypes(latestPages.map(p => p.section));
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
 const startSite = latestPages.find(p => p.path === '/docs/start-site');
+const WEB_GUIDE_PAGES = new Set(['/docs/learn/data', '/docs/learn/interactions', '/docs/reference/elements', '/docs/reference/web']);
 function prerequisites(p: Page): string {
   const parent = parentOf(p);
   if (parent) return `[${parent.title}](${mdUrl(parent)})`;
-  if (startSite && p.path === '/docs/reference/web') return `[${startSite.title}](${mdUrl(startSite)})`;
+  if (startSite && WEB_GUIDE_PAGES.has(p.path)) return `[${startSite.title}](${mdUrl(startSite)})`;
   if (!start || ['Home', 'Get started', 'For AI agents'].includes(p.section)) return 'None';
   return `[${start.title}](${mdUrl(start)})`;
 }
@@ -362,7 +361,7 @@ for (const archived of archivedVersions) {
 const SITEMAP_SUMMARY = "A page index for agents: each page's Markdown URL, its type, the date it last changed, a summary, and what to read before it.";
 writeFileSync(
   join(DIST, 'sitemap.md'),
-  `# ${site.name} sitemap\n\n${SITEMAP_SUMMARY} [llms.txt](${ORIGIN}/llms.txt) lists the same pages without the extra fields.\n\n${bySection(latestPages, mdUrl, p => ` | Type: ${TYPES[p.section]} | Lastmod: ${p.updated || 'unknown'} | Summary: ${p.description} | Prerequisites: ${prerequisites(p)}`)}\n`
+  `# ${site.name} sitemap\n\n${SITEMAP_SUMMARY} [llms.txt](${ORIGIN}/llms.txt) lists the same pages without the extra fields.\n\n${bySection(latestPages, mdUrl, p => ` | Type: ${SITEMAP_SECTION_TYPES[p.section]} | Lastmod: ${p.updated || 'unknown'} | Summary: ${p.description} | Prerequisites: ${prerequisites(p)}`)}\n`
 );
 
 writeFileSync(

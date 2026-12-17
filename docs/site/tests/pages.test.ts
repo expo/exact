@@ -7,7 +7,7 @@ import { marked } from 'marked';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
-import { bySection } from '../tools/page-lists.ts';
+import { bySection, checkSitemapSectionTypes } from '../tools/page-lists.ts';
 import { promptOf } from '../tools/prompts.ts';
 
 const latestPages = pages.filter(page => (page.version ?? LATEST_VERSION) === LATEST_VERSION);
@@ -96,6 +96,8 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/recipes/game', '/docs/learn/games'],
     ['/docs/recipes/over-the-air-updates', '/docs/updates'],
     ['/recipes/over-the-air-updates', '/docs/updates'],
+    ['/docs/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
+    ['/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
   ]) {
     expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
   }
@@ -271,12 +273,13 @@ test('Markdown, the worker and the files it does not see', async () => {
   const response = await fetch(`${origin}/docs/start`, { headers: { Accept: 'text/markdown' } });
   // The build writes sitemap.xml only with an origin, and names it only then.
   const link = existsSync(resolve(site, 'dist.pages/sitemap.xml')) ? '</llms.txt>; rel="llms-txt", </sitemap.xml>; rel="sitemap"' : '</llms.txt>; rel="llms-txt"';
+  const startLink = siteConfig.origin ? `${link}, <${siteConfig.origin}/docs/start>; rel="canonical"` : link;
   expect([response.status, response.headers.get('Content-Type'), response.headers.get('Vary'), response.headers.get('Link'), response.headers.get('X-Llms-Txt'), response.headers.get('X-Robots-Tag')])
-    .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', link, '/llms.txt', 'noindex']);
+    .toEqual([200, 'text/markdown; charset=utf-8', 'Accept, User-Agent', startLink, '/llms.txt', 'noindex']);
   expect((await response.text()).startsWith('---\ntitle: ')).toBe(true);
   expect(await get('/docs/start.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
   const copy = await fetch(`${origin}/docs/start.md`);
-  expect(copy.headers.get('Link')).toBe(siteConfig.origin ? `${link}, <${siteConfig.origin}/docs/start>; rel="canonical"` : link);
+  expect(copy.headers.get('Link')).toBe(startLink);
   expect(await get('/nope.md')).toEqual({ status: 404, type: 'text/markdown', location: null });
 
   const file = await fetch(`${origin}/assets/content/site-data.json`);
@@ -393,7 +396,13 @@ test("sitemap.md gives each page its section's type and names what to read first
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
   expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
-  expect(entry('/docs/reference/web')).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
+  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/reference/elements', '/docs/reference/web']) {
+    expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
+  }
+  expect(() => checkSitemapSectionTypes(['Learn', 'Unknown'])).toThrow('Unknown');
+  const missingHtml = await (await fetch(`${origin}/nope`)).text();
+  expect(missingHtml).toContain('Build a website');
+  expect(missingHtml).not.toContain('Website recipe');
 });
 
 test.if(archivedVersions.length > 0)('archived versions serve noindex HTML, archived Markdown frontmatter, per-version llms.txt, and stay out of sitemap.xml', async () => {
