@@ -25,6 +25,8 @@ routes nav:
   typescript "/docs/learn/typescript" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
+  sentry "/docs/examples/sentry" render=build
+  sentryDiagnostics "/docs/examples/sentry/diagnostics" render=build
   updates "/docs/updates" render=build
   store "/docs/store" render=build
   commands "/docs/reference/cli" render=build

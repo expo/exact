@@ -43,9 +43,14 @@ mod entry;
 pub mod i18n;
 pub mod page;
 pub mod pool;
+mod sources;
 pub mod units;
 mod unsettled;
 pub use entry::entry_identifier;
+pub use sources::{
+    account_source, host_owned_source, is_account_source, reads_wall_clock, runner_owned_source,
+    TIME_SOURCE,
+};
 pub use units::Units;
 pub use unsettled::is_literal;
 /// Sentinel stored in `routes.pages` for build-time statically enumerated routes (`LLP 1235` D2).
@@ -1191,7 +1196,7 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "exactPage",
     "exactSurface",
     "exactCanvasPerformance",
-    "exactTime",
+    TIME_SOURCE,
     "exactTransport",
     "exactMIDI",
     "exactActivities",
@@ -1199,23 +1204,6 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "updateActivity",
     "endActivity",
 ];
-
-/// Whether the source is supplied by the host's account subsystem.
-pub fn is_account_source(name: &str) -> bool {
-    matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut")
-}
-
-pub use is_account_source as account_source;
-
-/// Whether the runner answers `name` ([`RUNNER_OWNED_SOURCES`]).
-pub fn runner_owned_source(name: &str) -> bool {
-    RUNNER_OWNED_SOURCES.contains(&name)
-}
-
-/// Whether a host supplies this source outside the app's data module.
-pub fn host_owned_source(name: &str) -> bool {
-    runner_owned_source(name) || is_account_source(name)
-}
 
 /// An admitted resource's answer boundary.
 #[derive(Clone, Copy, Debug)]

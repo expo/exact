@@ -16,6 +16,25 @@ cargo run -p exact-cli --bin exact -- --static-web build apps/web-fixture/counte
 cargo run -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/left --fragment left --json
 ```
 
+## Serve a publication
+
+From an Exact checkout, run `exact --static-web build APP --out dist --json > dist.json`
+and then `bun web/serve/serve.mjs --publication dist`. The server reads the
+build record in `dist.json` and sends each document’s Content Security Policy.
+Only this device can connect by default. Pass `--lan` to listen on all IPv4
+interfaces. On your own server, return `404.html` with status 404 for unknown paths.
+
+## Private TypeScript source maps
+
+Run `exact --static-web build APP --out dist --map --json > dist.json`.
+Keep the build report private. Its `result.app_source_maps` keys are the paths of
+the emitted app modules. Each entry includes the asset's `sha256` and a version 3
+`map` to the original TypeScript. Check the hash before looking up a frame.
+The maps omit source contents and stay outside `dist`. Apps with no emitted
+TypeScript modules return an empty object.
+
+## Build output
+
 The output destination must be new. A build stages all its files beside that
 destination and renames the complete directory into place. An existing path
 is refused, so a failed build cannot erase a served site or unrelated files.
@@ -131,6 +150,11 @@ same files with the `brotli` dev dependency.
 
 `receipt.input.inputs_sha256` hashes length-delimited source names and
 contents, the manifest, encoded plan and content-affecting build options.
+For a local module, the receipt covers the shared declaration and web
+provider. The compiler can watch other platforms for edits. Their SDK
+files, framework aliases and Swift package lock stay out of the web
+input hash. Adding or removing support for a platform can still change
+the declaration recorded in the plan.
 An unresolved graph or an input outside the app directory is refused.
 The output directory does not affect this hash.
 

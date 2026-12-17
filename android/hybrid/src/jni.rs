@@ -24,8 +24,6 @@ use raw::{find_class, new_byte_array, read_byte_array, throw_refusal};
 pub(crate) mod tier2;
 mod window;
 
-pub use gestures::*;
-
 type JBoolean = u8;
 type JByte = i8;
 type JInt = i32;

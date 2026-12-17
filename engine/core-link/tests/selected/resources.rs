@@ -1,4 +1,55 @@
 #[test]
+fn android_selects_clocks_fetches_and_settings_independently() {
+    let path = std::env::temp_dir().join(format!("exact-selection-{}.plan", std::process::id()));
+    let persisted_clock = r#"type Clock = { epochAtZero: number }
+component App:
+  state count = 0 persist
+  resource clock = exactTime() as shape Clock
+  view:
+    text `Time: ${clock.epochAtZero}, Count: ${count}`
+"#;
+    let timer = r#"component App:
+  state count = 0
+  action tick:
+    count = count + 1
+  task start mount:
+    after(100, tick)
+  view:
+    text count.toString()
+"#;
+    let clock = persisted_clock.replace(" persist", "");
+    for (source, wake, wall, settings) in [
+        (include_str!("../fixtures/state.contract"), 0, 0, 0),
+        (include_str!("../fixtures/products/fetch.contract"), 0, 0, 0),
+        (&clock, 0, 1, 0),
+        (persisted_clock, 0, 1, 1),
+        (timer, 1, 0, 0),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let links = exact_core_link::emit(&plan).unwrap();
+        std::fs::write(&path, plan.encode()).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args([
+                "--has-clock",
+                "--has-wall-clock",
+                "--has-fetches",
+                "--has-root-settings",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let selected = u8::from(links.contains("exact_core_fetch::"));
+        assert_eq!(
+            result.stdout,
+            format!("{wake} {wall} {selected} {settings}\n").as_bytes(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_reader_of_a_mutation_failure_selects_its_reply_diagnostic() {
     assert_failure_reader(include_str!(
         "../../../../apps/web-fixture/requests/app.contract"

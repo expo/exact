@@ -7,6 +7,7 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
     let recording = web::build_record::Recording {
         toolchain: &revision,
         previous: options.previous.as_deref(),
+        app_source_maps: options.app_source_maps,
     };
     let recording = Some(&recording);
     Ok(if let Some(embed) = &options.embed {
@@ -28,7 +29,21 @@ pub fn main() {
     let args = given.as_deref().unwrap_or_default();
     let json = args.iter().any(|s| s == "--json");
     let mut envelope = match &given {
-        Ok(args) => build(args, json).unwrap_or_else(web::usage),
+        Ok(args) => build(args, json).unwrap_or_else(|message| {
+            let mut result = web::usage(message);
+            if !json && args.iter().any(|s| s == "--map") {
+                for finding in &mut result.findings {
+                    finding.doc = "web/README.md#private-typescript-source-maps".into();
+                    for fix in &mut finding.fixes {
+                        if let exact_diag::Action::Command { argv } = &mut fix.action {
+                            argv.extend(["--map".into(), "--json".into()]);
+                            fix.title = "Keep the JSON report with source maps outside the published directory".into();
+                        }
+                    }
+                }
+            }
+            result
+        }),
         Err(_) => web::usage("Arguments must be UTF-8"),
     };
     let include_closure = args.iter().any(|s| s == "--closure");
@@ -58,6 +73,7 @@ pub fn main() {
 pub(super) struct Options {
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
+    app_source_maps: bool,
     agent_manifest: bool,
     embed: Option<exact_static_web::EmbedBuild>,
 }
@@ -76,6 +92,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
     let mut development = false;
     let mut json = false;
     let mut closure = false;
+    let mut app_source_maps = false;
     let mut agent_manifest = false;
     let mut embed_flag = false;
     let mut history: Option<String> = None;
@@ -86,6 +103,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             "--dev" if !development => development = true,
             "--json" if !json => json = true,
             "--closure" if !closure => closure = true,
+            "--map" if !app_source_maps => app_source_maps = true,
             "--agent-manifest" if !agent_manifest => agent_manifest = true,
             "--embed" if !embed_flag => embed_flag = true,
             flag @ ("--out" | "--fragment" | "--previous" | "--history" | "--element") => {
@@ -108,6 +126,9 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             flag => return Err(format!("Unexpected argument {flag}")),
         }
         i += 1;
+    }
+    if app_source_maps && !json {
+        return Err("--map needs --json for the private app source maps".into());
     }
     if agent_manifest && fragment.is_some() {
         return Err("--agent-manifest cannot be combined with --fragment".into());
@@ -160,6 +181,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             fragment,
         },
         previous: previous.map(PathBuf::from),
+        app_source_maps,
         agent_manifest,
         embed,
     })
@@ -171,6 +193,19 @@ mod tests {
 
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    fn flags(extra: &[&str]) -> Result<Options, String> {
+        let mut args = s(&["build", "app", "--out", "dist"]);
+        args.extend(s(extra));
+        parse(&args)
+    }
+
+    #[test]
+    fn private_maps_require_a_json_build_result() {
+        assert!(flags(&["--map"]).is_err());
+        assert!(flags(&["--json", "--map"]).unwrap().app_source_maps);
+        assert!(flags(&["--json", "--map", "--map"]).is_err());
     }
 
     #[test]
@@ -186,7 +221,7 @@ mod tests {
 
     #[test]
     fn embed_history_and_element_cli_flags_validate_cleanly_1212_002() {
-        let mem = parse(&s(&["build", "app", "--out", "dist", "--embed"])).unwrap();
+        let mem = flags(&["--embed"]).unwrap();
         assert_eq!(
             mem.embed,
             Some(exact_static_web::EmbedBuild {
@@ -194,18 +229,7 @@ mod tests {
                 custom_element: None,
             })
         );
-        let hash = parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--history",
-            "hash",
-            "--element",
-            "x-notes",
-        ]))
-        .unwrap();
+        let hash = flags(&["--embed", "--history", "hash", "--element", "x-notes"]).unwrap();
         assert_eq!(
             hash.embed,
             Some(exact_static_web::EmbedBuild {
@@ -213,53 +237,10 @@ mod tests {
                 custom_element: Some("x-notes".into()),
             })
         );
-        // W1: --history memory without --embed is refused!
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--history",
-            "memory"
-        ]))
-        .is_err());
-        // Mutual exclusions:
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--fragment",
-            "root"
-        ]))
-        .is_err());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--embed",
-            "--agent-manifest"
-        ]))
-        .is_err());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--json",
-            "--closure"
-        ]))
-        .is_ok());
-        assert!(parse(&s(&[
-            "build",
-            "app",
-            "--out",
-            "dist",
-            "--element",
-            "x-notes"
-        ]))
-        .is_err());
+        assert!(flags(&["--history", "memory"]).is_err());
+        assert!(flags(&["--embed", "--fragment", "root"]).is_err());
+        assert!(flags(&["--embed", "--agent-manifest"]).is_err());
+        assert!(flags(&["--json", "--closure"]).is_ok());
+        assert!(flags(&["--element", "x-notes"]).is_err());
     }
 }

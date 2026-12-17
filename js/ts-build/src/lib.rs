@@ -8,10 +8,10 @@ mod collected;
 mod define;
 mod local;
 mod snapshot;
-pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
+pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause, SourceMap};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
-pub use local::bundle_local_esm;
+pub use local::{bundle_local_esm, bundle_mapped_local_esm};
 pub use snapshot::watch_hoisted_inputs;
 
 use exact_js_admit::GrantedCapabilities;
@@ -182,6 +182,27 @@ pub struct BuiltBundle {
     pub counts: AdmitCounts,
 }
 
+impl BuiltBundle {
+    /// bind private symbols to the emitted bundle and bytecode without changing either file.
+    pub fn symbol_manifest(&self, bytecode: &[u8], map: &str) -> Result<String, BuildError> {
+        #[derive(Serialize)]
+        struct Symbols<'a> {
+            #[serde(flatten)]
+            bundle: &'a BundleManifest,
+            bytecode_sha256: String,
+            source_map_sha256: String,
+        }
+        let symbols = Symbols {
+            bundle: &self.manifest,
+            bytecode_sha256: sha256_hex(bytecode),
+            source_map_sha256: sha256_hex(map.as_bytes()),
+        };
+        serde_json::to_string_pretty(&symbols)
+            .map(|json| format!("{json}\n"))
+            .map_err(|e| bundle_error(e.to_string()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Location {
     pub file: PathBuf,
@@ -260,7 +281,7 @@ pub fn build_with_public_env(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    build_snapshot(tools, req, public_env, output, None)
+    build_snapshot(tools, req, public_env, output, None).map(|output| output.built)
 }
 
 /// Build the app module used by native products and hostless tests with dependencies.
@@ -295,6 +316,13 @@ pub fn build_with_hoisted_packages(req: &BuildRequest<'_>) -> Result<BuiltBundle
         &|command| command.output(),
         Some(snapshot::PackageRoots::default()),
     )
+    .map(|output| output.built)
+}
+
+struct BundleOutput {
+    built: BuiltBundle,
+    raw: String,
+    map: String,
 }
 
 fn build_snapshot(
@@ -303,7 +331,7 @@ fn build_snapshot(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
     mut roots: Option<snapshot::PackageRoots>,
-) -> Result<BuiltBundle, BuildError> {
+) -> Result<BundleOutput, BuildError> {
     let snapshot = match &mut roots {
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
@@ -339,6 +367,21 @@ fn build_snapshot(
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
     build(&Tools::resolve()?, req)
+}
+
+/// Keep the external map from the same admission run that produced the bytecode input.
+pub fn build_with_source_map(
+    req: &BuildRequest<'_>,
+) -> Result<(BuiltBundle, Option<String>), BuildError> {
+    let output = build_snapshot(
+        &Tools::resolve()?,
+        req,
+        &PublicEnv::default(),
+        &|command| command.output(),
+        None,
+    )?;
+    let sidecar = admit::source_map(&output.raw, &output.built.bundle_mjs, &output.map)?;
+    Ok((output.built, sidecar))
 }
 
 /// Compile an admitted [`BuiltBundle`] into verified `ibex3` `.ibc` bytecode (`LLP 1208` S1).
@@ -455,7 +498,7 @@ fn bundle(
     grants: GrantedCapabilities,
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
-) -> Result<BuiltBundle, BuildError> {
+) -> Result<BundleOutput, BuildError> {
     const MAP: &str = "app.bundle.mjs.map";
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);
@@ -535,12 +578,13 @@ fn bundle(
         },
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| bundle_error(e.to_string()))?;
-    Ok(BuiltBundle {
+    let built = BuiltBundle {
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),
         counts,
-    })
+    };
+    Ok(BundleOutput { built, raw, map })
 }
 
 fn bundle_error(message: impl Into<String>) -> BuildError {

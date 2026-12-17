@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 clipboard-writer = ["dep:exact-pkg-clipboard"]
+fetches = ["dep:exact-core-fetch"]
 inline-text = []
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
@@ -24,7 +25,7 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
 exact-core-eval = { path = "../../engine/core-eval" }
-exact-core-fetch = { path = "../../engine/core-fetch" }
+exact-core-fetch = { path = "../../engine/core-fetch", optional = true }
 exact-core-layout = { path = "../../engine/core-layout" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-engine-api = { path = "../../engine/api" }
@@ -36,6 +37,9 @@ exact-scene = { path = "../../scene" }
 
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
+
+[target.'cfg(exact_wall_clock)'.dependencies]
+libc = { version = "0.2", default-features = false }
 
 [target.'cfg(any(exact_canvas_images, exact_dynamic_colours))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
@@ -65,6 +69,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_core_product)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
+  'cfg(exact_wall_clock)',
   'cfg(exact_root_settings)',
   'cfg(exact_wakelock)',
   'cfg(exact_video)',

@@ -399,7 +399,7 @@ where
 
     fn take_companion<const SPARSE: bool>(
         &mut self,
-        previous: Option<&TerminalCompanion>,
+        _previous: Option<&TerminalCompanion>,
     ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
         #[cfg(not(exact_native))]
         let was_ready = self
@@ -412,7 +412,7 @@ where
         }
         #[cfg(not(exact_native))]
         if was_ready
-            && previous.is_some_and(|prev| self.has_terminal_metadata_change::<SPARSE>(prev))
+            && _previous.is_some_and(|prev| self.has_terminal_metadata_change::<SPARSE>(prev))
         {
             let roots = self
                 .view
