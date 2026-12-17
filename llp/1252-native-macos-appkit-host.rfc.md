@@ -701,6 +701,17 @@ append rows while introducing 32 points of bottom clearance. Keep
 ordinary readers at the position just before the append. Follow the
 new end only within the list’s requested tolerance.
 
+Apply `scrollBy(id, x, y)` to the named scroll view in the active window
+after accepting the scene (LLP 1258.001 D3). Read its live clip position
+for each command. Clamp against the clip’s range, which already includes
+the content insets. Adding the indicator insets would count clearance paid
+by document padding twice. Leave enclosing scroll views alone.
+
+In both `mail::scroll_actions` tests, start at 368 in a strip with 480
+points of travel. Move forward 200, move a second list back 16 and move
+the strip back 48 in one action. The strip ends at 432 and the list moves
+from 1248 to 1232. Check the strip’s scroll event as well as its position.
+
 Apply `scrollIntoView` after the scene that contains the target. Walk the
 scene from the target out through each enclosing scroll view, including
 layout-only rows. Translate the rectangle by the inner scroll movement
