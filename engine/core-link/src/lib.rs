@@ -805,10 +805,10 @@ fn emit_for_with_sites(
     let used = &admission.used;
     let bit = |on, flag| if on { flag } else { 0 };
     let host_commands = plan_uses_host_commands(p)
-        || (host == AdmissionHost::UIKit && plan_uses_element_scroll(p))
-        || (host == AdmissionHost::AppKit && used.contains_key("command.scrollIntoView"))
         || (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
-            && (used.contains_key("command.share") || used.contains_key("command.openURL")));
+            && (plan_uses_element_scroll(p)
+                || used.contains_key("command.share")
+                || used.contains_key("command.openURL")));
     property_mask |= bit(cp::needs_paint_order(used), cp::PAINT_ORDER)
         | bit(
             used.contains_key(cp::POSITIONED_VIEWPORT_GEOMETRY),
