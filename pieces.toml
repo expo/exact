@@ -3539,6 +3539,7 @@ grow = [
   [21, "Recognize a return to the displayed paragraph and stop distant Windows layout work after a jump (LLP 1197 D2)."],
   [17, "Reuse whole Windows font requests for repeated labels beside other scripts or tabs (LLP 1197 D2)."],
   [26, "Reuse native layouts for moved and copied paragraphs and keep two recent views within the Windows history limits (LLP 1197 D2)."],
+  [41, "Keep the Windows reading position and pending wheel movement through text reflow (LLP 1197 D2)."],
 ]
 
 [[piece]]
