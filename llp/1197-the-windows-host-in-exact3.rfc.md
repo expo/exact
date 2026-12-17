@@ -395,6 +395,27 @@ Recompute placement, selection and screen hits from the live document.
 keystrokes in one undo group, repeated undo and redo, an oversized edit,
 moving a scrolled window and changing width, scale and fonts.
 
+During a typing group use the second slot for the last painted keystroke
+when it fits beside the start of the group. Keep an earlier undo group
+in preference to a keystroke. Backspace can then recover the preceding
+layout if it restores the full text.
+
+[Type WXY and press Backspace](../host/windows/tests/multiline/reflow/jumps.rs)
+at offset two in a mixed Latin, Hebrew and Arabic paragraph. Paint each
+letter. Match selection, caret, text service hit and every field pixel
+with WX. At 65,535 initial units require zero new layouts. At 65,536
+require a fresh layout. At 65,533 replay both edits in both directions
+without reshaping. In a separate run insert P before the typing group
+and undo twice. Both original views must survive.
+
+On Windows 11 x64 at 96 DPI, run four pairs of optimized builds in a
+406 × 110 field with 65,535 initial units. Reverse the middle two pairs.
+Discard two cycles per process and take the median of ten, then the
+median across runs. Backspace through GDI flush fell from 90.2 to 1.9 ms.
+Private commit just before Backspace rose from 14.1 to 17.3 MiB. After
+Backspace both used 13.9 MiB. Typing a new letter still took about 89 ms.
+These timings exclude physical input and display refresh.
+
 [Undo twice and redo twice](../host/windows/tests/multiline/reflow/jumps.rs)
 in 65,534 UTF-16 units of Latin, Hebrew and Arabic. Starting at offset
 two, insert W then 🦊 in separate groups. The two edited views fill the
