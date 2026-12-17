@@ -470,14 +470,13 @@ extension SessionView {
         var positions: [UInt32: ViewportScrollInsets.Position] = [:]
       #endif
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
-        if scroll.contentSize != size {
-          #if VIEWPORT && SCROLL
-            if positions[id] == nil {
-              if scrollInsets.cover || usesScrollPadding(self) { positions[id] = .init(scroll) }
-            }
-          #endif
-          scroll.contentSize = size
-        }
+        guard scroll.contentSize != size else { return }
+        #if VIEWPORT && SCROLL
+          if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
+            positions[id] = .init(scroll)
+          }
+        #endif
+        scroll.contentSize = size
       }
       for extent in revision.scroll_extents {
         let id = extent.node
@@ -486,10 +485,9 @@ extension SessionView {
         guard frameSet.contains(id), let scroll = views[id] as? UIScrollView,
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
-        let old = scroll.contentSize
-        let size = CGSize(
-          width: max(old.width, CGFloat(extent.width)),
-          height: max(old.height, CGFloat(extent.height)))
+        var size = scroll.contentSize
+        size.width = max(size.width, CGFloat(extent.width))
+        size.height = max(size.height, CGFloat(extent.height))
         resizeScroll(scroll, id, size)
       }
     #endif
@@ -546,20 +544,22 @@ extension SessionView {
         scrolls.insert(UInt32(truncatingIfNeeded: removal.key))
       }
       for id in scrolls {
-        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
-          let scrollRow: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
-          let dismissal =
-            UIScrollView.KeyboardDismissMode(
-              rawValue: Int(scrollRow?.keyboard_dismissal ?? 0)) ?? .none
-          if scroll.keyboardDismissMode != dismissal { scroll.keyboardDismissMode = dismissal }
-          let size = snapshot.scrollExtent(id)
-          resizeScroll(scroll, id, size)
-          #if APPEARANCE
-            if let sceneScroll = scroll as? SceneScroll {
-              sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
-            }
-          #endif
+        guard let scroll = views[id] as? UIScrollView, !(scroll is UITextView) else { continue }
+        let scrollRow: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
+        let mode = Int(scrollRow?.keyboard_dismissal ?? 0)
+        let dismissal = UIScrollView.KeyboardDismissMode(rawValue: mode) ?? .none
+        if scroll.keyboardDismissMode != dismissal { scroll.keyboardDismissMode = dismissal }
+        var size = snapshot.scrollExtent(id)
+        // A nonoverflowing axis uses the span of the children. Its fractional
+        // edge can exceed UIKit'scroll pixel-aligned bounds and enable rubber banding.
+        if scroll.maximumZoomScale == 1, (scrollRow?.width ?? 0) == 0 {
+          let inset = scroll.adjustedContentInset
+          size.width = min(size.width, max(0, scroll.bounds.width - inset.left - inset.right))
         }
+        resizeScroll(scroll, id, size)
+        #if APPEARANCE
+          (scroll as? SceneScroll)?.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
+        #endif
       }
     #endif
     let movedSubtrees = snapshot.subtree(movedChildren)
