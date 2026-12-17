@@ -1024,9 +1024,7 @@ extension NavigationHost {
     }
 
     func prepareTabContainerHandoff(natives: any NativeModuleHosting) -> TabContainerHandoff? {
-        if !tabContainerAsked, natives.hasTabContainerHatch, natives.tabContainerActivating {
-            tabHandoff.activatingOwnerTerm = tabOwnerTerm
-        }
+        noteTabActivation(natives)
         if tabController == nil, let drawn = tabOwner as? DrawnTabContainer {
             return prepareDrawnTabContainerHandoff(drawn, natives: natives)
         }

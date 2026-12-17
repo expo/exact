@@ -670,6 +670,12 @@ extension NavigationHost {
         }
     }
 
+    func noteTabActivation(_ natives: any NativeModuleHosting) {
+        if !tabContainerAsked, natives.hasTabContainerHatch, natives.tabContainerActivating {
+            tabHandoff.activatingOwnerTerm = tabOwnerTerm
+        }
+    }
+
     // Moving a stack during UIKit appearance can lose the next push's safe area.
     // Direct offers stay synchronous unless this owner already has a cold offer pending.
     var tabAppearancePending: Bool {
