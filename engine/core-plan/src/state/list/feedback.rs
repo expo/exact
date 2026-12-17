@@ -954,7 +954,10 @@ impl List {
             // through a turn and grow gradually. Three movements can follow
             // a report at three quarters of final speed before a reply.
             let target = (4. * distance).clamp(2., 3.2);
-            let reserve = (previous + distance.min(0.25)).min(target);
+            // Two more steps can arrive before the first refill catches up.
+            let reserve = (previous + distance.min(0.25))
+                .max(2. * distance.min(1.))
+                .min(target);
             lead[ahead] = lead[ahead].max(previous - distance).max(reserve);
             let behind = loaded(back) / h;
             // A report already in flight can land after a reversal. Keep

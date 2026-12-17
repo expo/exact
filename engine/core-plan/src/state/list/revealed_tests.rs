@@ -464,9 +464,8 @@ fn mac_padded_list_keeps_loaded_rows_for_a_turn_at_either_edge() {
 }
 
 #[cfg(exact_host_appkit)]
-#[test]
-fn mac_continuous_scroll_keeps_a_bounded_return_window() {
-    let mut s = boot(
+fn continuous_mac_list() -> Session {
+    boot(
         r#"component App
   state offset = 0
   action moved(x: number, y: number)
@@ -476,7 +475,32 @@ fn mac_continuous_scroll_keeps_a_bounded_return_window() {
       for i in range(200) key=i
         view height=5 testId=`row-${i}`
 "#,
-    );
+    )
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn mac_continuous_scroll_covers_two_more_steps_after_the_first_report() {
+    for (edge, direction) in [(0., 1.), (904., -1.)] {
+        let mut s = continuous_mac_list();
+        let id = s.target("window").unwrap();
+        settle(&mut s, id, edge);
+        assert_eq!(mounted_rows(&s, id).len(), 41);
+        // A second and third movement can arrive before the next reply.
+        settle(&mut s, id, edge + direction * 83.);
+        let rows = mounted_rows(&s, id);
+        let start = (edge + direction * 249.) as usize;
+        for i in start / 5..(start + 96).div_ceil(5) {
+            assert!(rows.contains(&i), "missing row {i} after leaving {edge}");
+        }
+        assert!(rows.len() <= 69);
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn mac_continuous_scroll_keeps_a_bounded_return_window() {
+    let mut s = continuous_mac_list();
     let id = s.target("window").unwrap();
     settle(&mut s, id, 0.);
     assert_eq!(mounted_rows(&s, id).len(), 41);
