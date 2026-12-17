@@ -3663,7 +3663,7 @@ grow = [
   [159, "Bind state meanings to the signed GTK package and check compatibility in both directions (LLP 1231.000 D30)."],
   [145, "Share the launcher receipt and the installed profile across build, launch and publication (LLP 1231.000 D30)."],
   [5, "Expose drawing roles and the bundled page selection to the Linux packager (LLP 1231.000 D30)."],
-  [218, "Share the signed drawing interface and package validation between publication and launch (LLP 1231.000 D30)."],
+  [231, "Share the signed drawing interface and package validation between publication and launch (LLP 1231.000 D30)."],
 ]
 
 [[piece]]

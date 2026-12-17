@@ -217,7 +217,14 @@ impl Drawing {
         receipt.drawing = Some(Box::new(self.clone()));
         #[cfg(feature = "page-activities")]
         if let Some(names) = names {
-            receipt.page = Some(Box::new(super::page::Files::read(owner, root, names)?));
+            let signed = cfg!(feature = "signed-updates")
+                && super::manifest(root)?
+                    .pointer("/host/linux/updates/mode")
+                    .and_then(|mode| mode.as_str())
+                    == Some("nextLaunch");
+            receipt.page = Some(Box::new(super::page::Files::read(
+                owner, root, names, signed,
+            )?));
         }
         super::describe_inner(root, owner, false, Some(bundle(entries, Some(receipt))))
     }

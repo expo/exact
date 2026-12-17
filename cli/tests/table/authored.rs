@@ -1428,5 +1428,18 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
                 .unwrap()
                 .contains("libwebkitgtk-6.0"));
         }
+        if !command.contains("build") || command.contains("--release") {
+            let boot =
+                super::updates::bootstrap(&mut super::mobile::common::Fixture::new()).to_string();
+            web.push(("delivery.json", boot.as_bytes()));
+            assert_ne!(run(command, &web).0.exit_code, 0);
+            let signed = page.replace("org.example.departure", "test.app").replace(
+                "\"drawing\":",
+                r#""updates":{"mode":"nextLaunch"},"drawing":"#,
+            );
+            web[1].1 = signed.as_bytes();
+            let (out, _) = run(command, &web);
+            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        }
     }
 }
