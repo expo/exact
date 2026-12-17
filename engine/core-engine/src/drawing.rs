@@ -797,6 +797,15 @@ where
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
         self.update_viewport(|core| core.resize_with_insets(viewport, insets))
     }
+
+    fn resize_with_window_insets(
+        &mut self,
+        viewport: Viewport,
+        insets: SafeAreaInsets,
+        window: exact_engine_api::WindowInsets,
+    ) -> Verdict {
+        self.update_viewport(|core| core.resize_with_window_insets(viewport, insets, window))
+    }
 }
 
 #[cfg(exact_native)]
