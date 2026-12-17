@@ -313,7 +313,7 @@ pub(super) fn emit_for(
     )
 }
 
-pub const UIKIT_PAINT_REPAIR: &str = "Choose supported literal values in every branch. For example, use accent-color=(selected ? \"#146428\" : \"#243855\").";
+pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
 
 pub(super) fn paint_refusal(p: &Plan, gaps: &[BindingsId]) -> String {
     let fields: std::collections::BTreeSet<_> = gaps
@@ -356,8 +356,7 @@ pub(super) fn require_presenters(
     }
     // The metric column alone cannot supply a transform presenter.
     let apple = matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let presents_rotation = android || (apple && scene.is_some());
-    if !presents_rotation && p.bindings.iter().any(|b| rotates(&b)) {
+    if !(android || (apple && scene.is_some())) && p.bindings.iter().any(|b| rotates(&b)) {
         return Err("Select the native UIKit transform presenter, use a literal z rotation on AppKit or an Android canvas leaf, or remove `rotate`.".into());
     }
     if scene.is_none() && host != Some(AdmissionHost::UIKit) {

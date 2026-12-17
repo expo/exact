@@ -77,12 +77,15 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(60f, paragraphHeight(48, 2, 30f, true, true), "retain extra leading")
         requireHybridEquals(20f, paragraphHeight(24, 1, 20f, true, false), "plain text uses explicit height")
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
+        testShortLineHeightBaselineMetrics()
         testFontStackGenericBeforeBundledDoesNotInvert()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
+        testScrollReportAxis()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
+        testFieldBackgroundResolutionAndWireTransitions()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testNativeViewAndVideoGeometryProjectionParity()
@@ -242,168 +245,8 @@ object AndroidHybridRegressionTest {
         requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
         requireThrows("targeted blur") { commands(intArrayOf(7, 4, 0, 0, 0, 0)) }
         requireThrows("invalid field command padding") { commands(intArrayOf(7, 3, 1, 0, 0, 0)) }
-        val scene = SceneState()
-        val list = SceneNode(1).apply {
-            flags = FLAG_SCROLLS
-            width = 300f
-            height = 350f
-            contentHeight = 1500f
-            children = intArrayOf(2)
-        }
-        scene.nodes[1] = list
-        scene.roots = intArrayOf(1)
-        val row = SceneNode(2).apply {
-            parentId = 1
-            y = 1000f
-            height = 250f
-            width = 300f
-        }
-        scene.nodes[2] = row
-        val moves = mutableListOf<Pair<Float, Boolean>>()
-        val owners = mutableListOf<Int>()
-        var landing: ListLanding? = null
-        val reports = mutableListOf<Int>()
-        var stops = 0
-        fun run(vararg rows: IntArray, finger: Boolean = false, drag: Int = 0, glide: Int = 0) {
-            scene.revealRows(commands(*rows), finger, drag, { reports.add(it.id) }, glide, { stops++ }) { owner, x, y, end ->
-                check(x == 0f)
-                moves.add(y to (end != null))
-                owners.add(owner.id)
-                landing = end
-                owner.scrollY = y
-            }
-        }
-        fun align(block: Int, smooth: Int = 0) = intArrayOf(2, 1, block, 3, smooth, 0)
-        run(align(0, 1))
-        requireHybridEquals(1000f to true, moves.single(), "smooth chapter five")
-        val firstEnd = checkNotNull(landing)
-        row.y = 750.125f
-        requireHybridEquals(0f to 750.125f, firstEnd(), "settle at the measured row, without pixel rounding")
-        row.y = 750f
-        run(align(0))
-        requireHybridEquals(750f to false, moves.last(), "instant chapter four")
-        run(align(3))
-        run(align(0), glide = 3)
-        requireHybridEquals(0, stops, "stationary row leaves another glide alone")
-        run(align(0, 1), glide = 1)
-        requireHybridEquals(1, stops, "a replacement at the current position stops the previous glide")
-        requireHybridEquals(2, moves.size, "aligned rows need no new move")
-        run(align(1, 1), align(2))
-        requireHybridEquals(listOf(700f to false, 650f to false), moves.takeLast(2), "ordered alignment")
-        run(intArrayOf(2, 2, (-7f).toBits(), 0, 0, 0))
-        requireHybridEquals(743f to false, moves.last(), "signed offset")
-        run(intArrayOf(1, 0, 20 * 64, 0, 0, 0), intArrayOf(2, 0, 5 * 64, 0, 0, 0), align(0))
-        requireHybridEquals(725f to false, moves.last(), "scroll padding and row margin")
-        row.y = 1250f
-        run(align(0))
-        requireHybridEquals(1150f to false, moves.last(), "last chapter clamps to the extent")
-        val count = moves.size
-        row.y = 0f
-        list.flags = FLAG_SCROLLS or FLAG_COVERED
-        run(align(0))
-        list.flags = FLAG_SCROLLS
-        row.inert = true
-        run(align(0))
-        scene.nodes.remove(row.id)
-        run(align(0))
-        requireHybridEquals(count, moves.size, "no reveal of covered, inert or removed rows")
-        scene.nodes[2] = row
-        row.inert = false
-        row.y = 1000f
-        list.scrollY = 0f
-        list.y = 500f
-        list.parentId = 3
-        val outer = SceneNode(3).apply {
-            flags = FLAG_SCROLLS
-            width = 300f
-            height = 400f
-            contentHeight = 2000f
-            children = intArrayOf(1)
-        }
-        scene.roots = intArrayOf(3)
-        run(align(0, 1))
-        scene.nodes[3] = outer
-        for (flag in listOf(FLAG_DIALOG_ROOT, FLAG_COVERED)) {
-            outer.flags = FLAG_SCROLLS or flag
-            run(align(0, 1))
-        }
-        outer.flags = FLAG_SCROLLS
-        outer.inert = true
-        run(align(0, 1))
-        outer.inert = false
-        outer.opacity = 0f
-        run(align(0, 1))
-        outer.opacity = 1f
-        requireHybridEquals(count, moves.size, "an unavailable ancestor prevents even the inner move")
-        run(align(0, 1), finger = true, drag = 1)
-        requireHybridEquals(listOf(1), reports, "drag restores its own virtual window")
-        requireHybridEquals(count, moves.size, "no reveal fights the drag")
-        run(align(0, 1), finger = true)
-        requireHybridEquals(listOf(1000f to false, 500f to false), moves.takeLast(2), "touch keeps the scroller")
-        list.scrollY = 0f
-        outer.scrollY = 0f
-        run(align(0, 1))
-        requireHybridEquals(listOf(1, 3), owners.takeLast(2), "inner scroll precedes outer")
-        requireHybridEquals(listOf(1000f to false, 500f to true), moves.takeLast(2), "only outer scroll glides")
-        val end = checkNotNull(landing)
-        list.y = 525.25f
-        requireHybridEquals(0f to 525.25f, end(), "landing follows the measured list")
-        row.y += 15f
-        requireHybridEquals(0f to 540.25f, end(), "landing uses the settled inner offset")
-        outer.flags = FLAG_SCROLLS or FLAG_COVERED
-        check(end() == null)
-        outer.flags = FLAG_SCROLLS
-        outer.opacity = 0f
-        check(end() == null)
-        outer.opacity = 1f
-        outer.generation++
-        check(end() == null)
-        outer.generation--
-        row.generation++
-        check(end() == null)
-        val pending = linkedMapOf(4 to 0, 2 to row.generation, 1 to list.generation, 3 to outer.generation)
-        check(scene.takePendingScroll(pending, 0) === list)
-        check(scene.takePendingScroll(pending, 0) === outer)
-        check(pending.isEmpty())
-        // The row changed, but its visible owner still owes the offset it reached.
-        val hit = CanvasHitResult().apply { trackScroll(outer, end) }
-        check(scene.glideOwner(hit, outer.id, 0) === outer)
-        outer.generation++
-        check(scene.glideOwner(hit, outer.id, 0) == null)
-        outer.generation--
-        pending[3] = outer.generation
-        val deferred = pending.nextDeferred(1, list.generation, 3, defer = false)
-        requireHybridEquals(1, deferred, "an immediate report preserves the other owner's quiet drag")
-        check(pending.isEmpty())
-        requireHybridEquals(0, pending.nextDeferred(deferred, list.generation, 1, defer = false), "settle clears its own drag")
-        requireHybridEquals(3, pending.nextDeferred(1, list.generation, 3, defer = true), "another deferred report queues the old owner")
-        check(scene.takePendingScroll(pending, 0) === list)
-        fun checkHiddenOwner() {
-            pending[1] = list.generation
-            check(!scene.canReplayScroll(list, 0))
-            check(scene.takePendingScroll(pending, 0) == null && pending.isEmpty())
-        }
-        outer.flags = FLAG_SCROLLS or FLAG_COVERED
-        checkHiddenOwner()
-        outer.flags = FLAG_SCROLLS or FLAG_DIALOG_ROOT
-        checkHiddenOwner()
-        check(scene.canReplayScroll(list, outer.id))
-        outer.flags = FLAG_SCROLLS
-        outer.opacity = 0f
-        checkHiddenOwner()
-        outer.opacity = 1f
-        outer.inert = true
-        checkHiddenOwner()
-        outer.inert = false
-        scene.roots = intArrayOf()
-        checkHiddenOwner()
-        scene.roots = intArrayOf(3)
-        check(scene.canReplayScroll(list, 0))
-        pending[1] = list.generation
-        list.generation++
-        check(scene.takePendingScroll(pending, 0) == null && pending.isEmpty())
+        testListRevealMoves { commands(*it) }
         requireThrows("truncated reveal") { commands(intArrayOf(2, 1, 0)) }
-        requireThrows("invalid alignment") { commands(align(4)) }
         requireThrows("invalid offset") { commands(intArrayOf(2, 2, Float.NaN.toBits(), 0, 0, 0)) }
     }
 
@@ -940,6 +783,181 @@ object AndroidHybridRegressionTest {
         )
     }
 
+    private fun testFieldBackgroundResolutionAndWireTransitions() {
+        fun fieldDelta(
+            revision: Long,
+            whole: Boolean,
+            includeGeom: Boolean,
+            flags: Int,
+            bgColor: Int,
+        ): ByteArray {
+            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision)
+            buf.putInt(1) // scene generation
+            buf.put(if (whole) 1.toByte() else 0.toByte())
+            buf.putInt(1); buf.putInt(10) // roots = [10]
+            buf.putInt(0) // removed
+            buf.putInt(0) // renewed
+            buf.putInt(1) // 1 node
+            buf.putInt(10) // id
+            val mask = (if (includeGeom) MASK_GEOM else 0) or MASK_PAINT
+            buf.put(mask.toByte())
+            if (includeGeom) {
+                buf.putInt(1) // generation
+                buf.put(KIND_FIELD.toByte())
+                buf.put(ROLE_TEXTBOX.toByte())
+                buf.putInt(flags)
+                buf.putInt(0) // parent
+                buf.putFloat(0f); buf.putFloat(0f); buf.putFloat(200f); buf.putFloat(44f)
+                buf.put(0.toByte()) // inert
+            }
+            // MASK_PAINT
+            buf.putInt(bgColor)
+            repeat(4) { buf.putFloat(0f) } // border widths
+            repeat(4) { buf.putInt(0) } // border colours
+            repeat(4) { buf.putFloat(0f) } // corner radii
+            repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+            return buf.bytes()
+        }
+
+        val scene = SceneState()
+
+        // 1. Plain default <input> (no FLAG_FIELD_BARE) keeps default light/dark surface fill.
+        scene.applyDelta(fieldDelta(1L, whole = true, includeGeom = true, flags = FLAG_EDITABLE, bgColor = 0))
+        val plain = scene.nodes[10]!!
+        requireHybridEquals(false, plain.isFieldBare, "plain input must not be bare")
+        requireHybridEquals(
+            0xFFF1F5F9.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = false),
+            "plain input light fallback fill",
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = true),
+            "plain input dark fallback fill",
+        )
+
+        // 2. Explicit transparent, rgba(255,255,255,0), appearance="none", and bare <textarea> stay alpha 0.
+        scene.applyDelta(
+            fieldDelta(2L, whole = true, includeGeom = true, flags = FLAG_EDITABLE or FLAG_FIELD_BARE, bgColor = 0),
+        )
+        val bare = scene.nodes[10]!!
+        requireHybridEquals(true, bare.isFieldBare, "bare input carries FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = false),
+            "transparent bare input light fill must be Color.TRANSPARENT",
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = true),
+            "transparent bare input dark fill must be Color.TRANSPARENT",
+        )
+
+        // Zero-alpha non-zero RGB (rgba(255,255,255,0) with border) still resolves to Color.TRANSPARENT.
+        scene.applyDelta(
+            fieldDelta(3L, whole = false, includeGeom = false, flags = 0, bgColor = 0x00FFFFFF),
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "rgba(255,255,255,0) bare input resolves to alpha 0",
+        )
+
+        // Bare multiline <textarea> preserves both FLAG_FIELD_MULTILINE and FLAG_FIELD_BARE.
+        scene.applyDelta(
+            fieldDelta(
+                4L,
+                whole = true,
+                includeGeom = true,
+                flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE or FLAG_FIELD_BARE,
+                bgColor = 0,
+            ),
+        )
+        val bareArea = scene.nodes[10]!!
+        requireHybridEquals(true, bareArea.isFieldMultiline && bareArea.isFieldBare, "bare textarea flags")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bareArea, darkMode = false),
+            "bare transparent textarea resolves to Color.TRANSPARENT",
+        )
+
+        // 3. light-dark(transparent, #1e293b): alpha 0 in light mode, #1e293b in dark mode.
+        scene.applyDelta(fieldDelta(5L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "light-dark(transparent, #1e293b) in light mode",
+        )
+        scene.applyDelta(
+            fieldDelta(6L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFF1E293B.toInt()),
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = true),
+            "light-dark(transparent, #1e293b) in dark mode",
+        )
+
+        // 4. Dynamic incremental MASK_PAINT-only transitions #e0f2fe -> transparent -> #e0f2fe.
+        scene.applyDelta(
+            fieldDelta(7L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic solid fill #e0f2fe",
+        )
+        scene.applyDelta(fieldDelta(8L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(true, scene.nodes[10]!!.isFieldBare, "MASK_PAINT delta preserves FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition to transparent",
+        )
+        scene.applyDelta(
+            fieldDelta(9L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition back to #e0f2fe",
+        )
+    }
+
+    private fun testScrollReportAxis() {
+        val scene = SceneState()
+        fun publish(revision: Long, geometry: Int): SceneNode {
+            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision).putInt(1).put(if (revision == 1L) 1.toByte() else 0.toByte())
+            buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
+            buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
+            buf.putInt(1).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
+            buf.putInt(FLAG_SCROLLS).putInt(0)
+            buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
+            // Both axes have travel, but the action receives just the authored axis.
+            buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+            repeat(4) { buf.putInt(0) }
+            scene.applyDelta(buf.bytes())
+            return checkNotNull(scene.nodes[1])
+        }
+        val rail = publish(1, 2)
+        check(!rail.inert && rail.canScrollX && rail.canScrollY)
+        check(!rail.moveScroll(0f, 20f))
+        for (x in listOf(240f, 479.75f, 480f, 0f)) {
+            check(rail.moveScroll(x, 20f))
+            requireHybridEquals(x, rail.reportOffset, "horizontal scroll reports the displayed left offset")
+            check(!rail.moveScroll(x, 20f))
+        }
+        val column = publish(2, 0)
+        check(!column.moveScroll(50f, column.scrollY))
+        check(column.moveScroll(50f, 64f))
+        requireHybridEquals(64f, column.reportOffset, "vertical scroll ignores horizontal travel")
+        val inert = publish(3, 3)
+        check(inert.inert && inert.reportsScrollX)
+        inert.reset(2)
+        check(!inert.inert && !inert.reportsScrollX)
+    }
+
     private fun testQuietScrollWakeSuppression() {
         val negInf = Float.NEGATIVE_INFINITY
         val posInf = Float.POSITIVE_INFINITY
@@ -1321,5 +1339,113 @@ object AndroidHybridRegressionTest {
             occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
             "opaque pointer-events:auto child inside pointer-events:none parent still occludes",
         )
+    }
+
+    private fun testShortLineHeightBaselineMetrics() {
+        fun requireClose(expected: Float, actual: Float, label: String) {
+            val diff = kotlin.math.abs(expected - actual)
+            requireHybridTrue(actual.isFinite() && diff <= 1e-4f) {
+                "$label: expected <$expected>, got <$actual>"
+            }
+        }
+
+        // Core invariant bounds: finite, non-negative, +0.0f on zero/negative/non-finite inputs, <= height.
+        requireHybridEquals(0, clampBaseline(Float.NaN, 10f).toRawBits(), "NaN baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.NaN).toRawBits(), "NaN height clamps to +0")
+        requireHybridEquals(0, clampBaseline(Float.POSITIVE_INFINITY, 10f).toRawBits(), "+Inf baseline clamps to +0")
+        requireHybridEquals(0, clampBaseline(10f, Float.POSITIVE_INFINITY).toRawBits(), "+Inf height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -1f).toRawBits(), "negative height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, 0f).toRawBits(), "zero height clamps to +0")
+        requireHybridEquals(0, clampBaseline(12f, -0.0f).toRawBits(), "-0 height clamps to +0")
+        requireHybridEquals(0, clampBaseline(-0.0f, 10f).toRawBits(), "-0 baseline normalizes to +0")
+        requireHybridEquals(0, clampBaseline(-3f, 10f).toRawBits(), "negative baseline clamps to +0")
+        requireHybridEquals(9f, clampBaseline(11.13f, 9f), "baseline above height clamps to height")
+        requireHybridEquals(8.6f, clampBaseline(8.6f, 9f), "in-bounds baseline preserved")
+
+        // Half-leading shift matches CSS 2.1 for positive, negative, zero, and degenerate inputs.
+        val density = 3f
+        val ascPx = -33.39f // Roboto 12dp @ 3x (-11.13dp)
+        val descPx = 8.79f // Roboto 12dp @ 3x (+2.93dp)
+        requireClose(-7.59f, lineLeadingShiftPx(ascPx, descPx, 9f * density), "short line-height negative half-leading")
+        requireClose(14.91f, lineLeadingShiftPx(ascPx, descPx, 24f * density), "tall line-height positive half-leading")
+        requireHybridEquals(0f, lineLeadingShiftPx(0f, 0f, 9f * density), "zero natural line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, 0f), "zero target line height gives zero shift")
+        requireHybridEquals(0f, lineLeadingShiftPx(ascPx, descPx, Float.NaN), "NaN target gives zero shift")
+
+        val out = FloatArray(3)
+        // Normal single-line (lineHeight == 0): natural height and unshifted ascent.
+        singleLineMetrics(24f, ascPx, descPx, 0f, density, out)
+        requireHybridEquals(8f, out[0], "normal width")
+        requireHybridEquals(15f, out[1], "normal height")
+        requireClose(11.13f, out[2], "normal baseline")
+
+        // Tight (font-size=12, line-height=1 -> 12dp) and Short (line-height=9px -> 9dp).
+        singleLineMetrics(24f, ascPx, descPx, 12f, density, out)
+        requireHybridEquals(12f, out[1], "tight height")
+        requireClose(10.10f, out[2], "tight baseline stays inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "tight invariant" }
+
+        singleLineMetrics(24f, ascPx, descPx, 9f, density, out)
+        requireHybridEquals(9f, out[1], "short 9px height")
+        requireClose(8.60f, out[2], "short 9px half-leading baseline inside box")
+        requireHybridTrue(out[2] in 0f..out[1]) { "short 9px invariant" }
+
+        // Extreme short line-height where half-leading still exceeds box height clamps cleanly to out[1].
+        singleLineMetrics(24f, ascPx, descPx, 4f, density, out)
+        requireHybridEquals(4f, out[1], "4px height")
+        requireHybridEquals(4f, out[2], "4px baseline clamps to box height")
+
+        singleLineMetrics(24f, ascPx, descPx, 0.5f, density, out)
+        requireHybridEquals(1f, out[1], "0.5px ceils to 1dp")
+        requireHybridEquals(1f, out[2], "0.5px baseline clamps to 1dp")
+
+        // Tall explicit line-height centers baseline with positive half-leading.
+        singleLineMetrics(24f, ascPx, descPx, 24f, density, out)
+        requireHybridEquals(24f, out[1], "24px height")
+        requireClose(16.10f, out[2], "24px baseline centered")
+
+        // Scaled font (e.g. fontScale=2.0 -> 24dp font) with fixed 18px line-height stays valid.
+        singleLineMetrics(48f, ascPx * 2f, descPx * 2f, 18f, density, out)
+        requireHybridEquals(18f, out[1], "scaled font fixed 18px height")
+        requireClose(17.20f, out[2], "scaled font fixed 18px baseline inside box")
+
+        // Float round-trip density (2.8x) must not inflate exact 14dp explicit line-height to 15dp.
+        singleLineMetrics(28f, -31.164f, 8.204f, 14f, 2.8f, out)
+        requireHybridEquals(14f, out[1], "density round-trip preserves exact 14dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "density round-trip invariant" }
+
+        // Negative or non-finite lineHeight falls back to natural height without NaN/Inf.
+        for (bad in floatArrayOf(-4f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            singleLineMetrics(24f, ascPx, descPx, bad, density, out)
+            requireHybridEquals(15f, out[1], "invalid lineHeight=$bad falls back to natural height")
+            requireClose(11.13f, out[2], "invalid lineHeight=$bad baseline")
+        }
+
+        // Multi-line / min-content StaticLayout fallback with short line-height must also satisfy 0 <= baseline <= height.
+        multilineMetrics(24f, 43, 1, 34, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(9f, out[1], "min-content single line uses explicit 9dp height")
+        requireHybridTrue(out[2] in 0f..out[1]) { "min-content 9dp baseline (${out[2]}) must stay within ${out[1]}" }
+
+        multilineMetrics(24f, 55, 2, 34, ascPx, descPx, 4f, styled = false, density = density, out = out)
+        requireHybridEquals(8f, out[1], "two lines at 4dp height")
+        requireClose((34f - 15.09f) / density, out[2], "two lines at 4dp half-leading baseline")
+        requireHybridTrue(out[2] in 0f..out[1]) { "two-line 4dp invariant" }
+
+        multilineMetrics(24f, 46, 2, 34, ascPx, descPx, 1f, styled = false, density = density, out = out)
+        requireHybridEquals(2f, out[1], "two lines at 1dp height")
+        requireHybridEquals(2f, out[2], "two lines at 1dp baseline clamps to box height")
+
+        // Styled multi-run paragraph retains larger span height without applying strut shift, and still clamps.
+        multilineMetrics(90f, 144, 1, 114, ascPx, descPx, 20f, styled = true, density = density, out = out)
+        requireHybridEquals(48f, out[1], "styled paragraph retains 48dp span height")
+        requireClose(38f, out[2], "styled paragraph keeps unshifted span baseline")
+
+        multilineMetrics(90f, 30, 1, 45, ascPx, descPx, 0f, styled = true, density = density, out = out)
+        requireHybridEquals(10f, out[1], "styled degenerate layout height")
+        requireHybridEquals(10f, out[2], "styled degenerate baseline still clamps to height")
+
+        multilineMetrics(0f, 0, 0, 0, ascPx, descPx, 9f, styled = false, density = density, out = out)
+        requireHybridEquals(0f, out[1], "zero lines height")
+        requireHybridEquals(0f, out[2], "zero lines baseline")
     }
 }
