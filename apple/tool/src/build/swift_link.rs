@@ -27,17 +27,13 @@ impl swift_hooks::SwiftHooks {
     }
 }
 
-pub(super) fn view_hooks(
-    registry: &mut String,
+pub(super) fn select_system_bars(
+    sources: &mut Vec<PathBuf>,
     plan: &exact_plan::Plan,
-    paragraphs: bool,
     reloadable: bool,
 ) {
-    if paragraphs {
-        *registry += include_str!("../../../swift/InlineParagraph.swift");
-    }
     if reloadable || exact_apple_stamp::classify::system_bars(plan) {
-        *registry += include_str!("../../../swift/SystemBars.swift");
+        sources.push(root().join("apple/system-bars/SystemBars.swift"));
     }
 }
 
