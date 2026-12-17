@@ -372,6 +372,7 @@ grow = [
   [27, "Check that local turns omit request snapshots and retain slot rollback while delivery turns keep request state (LLP 1172.011 E16)."],
   [11, "Resolve automatic split thresholds consistently in markup, style and navigation (LLP 1212.000 D2)."],
   [2, "Leave window and screen fallback expressions intact in CSS (LLP 1263.000 D2)."],
+  [6, "Leave native scroll policies inert in static and reactive HTML (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -616,6 +617,7 @@ grow = [
   [7, "Require a per-app archive for measured UIKit buttons (LLP 1258.004)."],
   [9, "Require a linked host for nonroot entries in routed apps. LLP 1242 D3."],
   [16, "Require a linked UIKit controller for system bar declarations (LLP 1105)."],
+  [14, "Require a linked host for authored scroll policies (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -1321,6 +1323,7 @@ grow = [
   [38, "Deliver the sheet hierarchy and allocation in the same direct or queued call (LLP 1263.000 D6)."],
   [9, "Select docked keyboard and region sampling independently for geometry readers (LLP 1263.000 D5)."],
   [123, "Sample mounted UIKit scroll adjustments after layout and on native changes (LLP 1263.000 D5)."],
+  [97, "Apply authored content and indicator adjustments in the existing UIKit inset writer (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
@@ -2062,6 +2065,7 @@ grow = [
   [55, "Validate the mounted sheet hierarchy and publish it with the live owner (LLP 1263.000 D6)."],
   [130, "Publish measured keyboard occupancy, local overlap and controller minimum margins with the box (LLP 1263.000 D5)."],
   [117, "Project signed scroll adjustments by requested target and mounted generation (LLP 1263.000 D5)."],
+  [47, "Publish the signed scroll policy as a native scene row on reactive changes (LLP 1263.000 D5)."],
 ]
 
 [[piece]]
