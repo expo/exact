@@ -1,3 +1,5 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Build a website
 
 Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. Use a new output directory. After the build succeeds, open `dist/index.html`. For links with literal paths, serve `dist` over HTTP and return `404.html` with status 404 for unknown paths.

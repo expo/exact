@@ -1,3 +1,5 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Build an app-owned module
 
 Start in an app directory with an `app.json` and an `app.contract`. Run
