@@ -1326,6 +1326,25 @@ dismissal against the picker window itself.
     leaves both endpoints intact. Report the field’s read-only setting.
     Report hidden and italic as false. Return the unsupported value for
     other attributes.
+  - For a character move, [walk the requested distance](../host/windows/editor/src/lib.rs)
+    in graphemes and return the signed count reached. An endpoint or
+    collapsed range can reach the document end. A nonempty range needs
+    a character at its destination. [Check both limits](../host/windows/form/tests/desktop/runner.rs)
+    with the largest and smallest signed 32-bit counts in a field
+    ending in 🦊. [Check](../host/windows/editor/tests/tsf.rs) partial
+    steps from inside an accent or CRLF and a jump over two flags at
+    the end of 2,048 pairs of regional indicators.
+
+    On Windows 11 x64 build 26300 use a separate UI Automation client
+    on a private desktop. Follow 4,095 copies of `Latin עברית كتب `
+    with 14 copies of `a`. Collapse the range to the start. Time
+    `MoveEndpointByUnit` for the end of the range 65,534 characters
+    forward, then back. Check the count and text after each call.
+    Compare four pairs of optimized builds, reversing the order for
+    the middle two. Discard two warmups and take the 19th of 20 sorted
+    times per direction. The median p95 fell from 62.18 to 0.92 ms
+    forward and from 58.92 to 0.98 ms back. The interval covers the
+    provider call from the client. It excludes painting and speech.
   - [Check from another process](../host/windows/form/tests/desktop/ranges.rs)
     that scrolling a range leaves the caret in place. At 96 DPI the
     draft's 212-pixel field has 196 pixels between its insets. For 17
@@ -1551,9 +1570,11 @@ dismissal against the picker window itself.
     as a single word. Keep Shift+Delete on a selection as a cut.
   - [Resolve the range](../host/windows/editor/src/lib.rs) before
     changing text. For Backspace, restart the grapheme iterator at a
-    safe boundary before a block of preceding characters. Retain only
-    as many trailing starts as the request still needs. This avoids
-    rescanning a run of regional indicators for every flag.
+    safe boundary before a block of preceding scalars. Count the starts
+    up to the original position. If there are too few, keep counting
+    from the preceding block. If there are too many, replay the final
+    block to the requested start. This avoids storing the individual
+    offsets or rescanning a run of regional indicators for every flag.
     [Check](../host/windows/editor/tests/document.rs) every selection
     in a mixed string in both directions and remove 32,767 of 32,768
     flags. [Compare Ctrl deletion](../host/windows/editor/tests/words.rs)
