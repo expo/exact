@@ -82,6 +82,7 @@ object AndroidHybridRegressionTest {
         testFocusScopeAndCoverDetection()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
+        testFieldBackgroundResolutionAndWireTransitions()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testNativeViewAndVideoGeometryProjectionParity()
@@ -745,6 +746,147 @@ object AndroidHybridRegressionTest {
             8,
             ExactFieldHost.clampSelectionUtf16(withEmoji, 8),
             "post-surrogate code point boundary preserved",
+        )
+    }
+
+    private fun testFieldBackgroundResolutionAndWireTransitions() {
+        fun fieldDelta(
+            revision: Long,
+            whole: Boolean,
+            includeGeom: Boolean,
+            flags: Int,
+            bgColor: Int,
+        ): ByteArray {
+            val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(revision)
+            buf.putInt(1) // scene generation
+            buf.put(if (whole) 1.toByte() else 0.toByte())
+            buf.putInt(1); buf.putInt(10) // roots = [10]
+            buf.putInt(0) // removed
+            buf.putInt(0) // renewed
+            buf.putInt(1) // 1 node
+            buf.putInt(10) // id
+            val mask = (if (includeGeom) MASK_GEOM else 0) or MASK_PAINT
+            buf.put(mask.toByte())
+            if (includeGeom) {
+                buf.putInt(1) // generation
+                buf.put(KIND_FIELD.toByte())
+                buf.put(ROLE_TEXTBOX.toByte())
+                buf.putInt(flags)
+                buf.putInt(0) // parent
+                buf.putFloat(0f); buf.putFloat(0f); buf.putFloat(200f); buf.putFloat(44f)
+                buf.put(0.toByte()) // inert
+            }
+            // MASK_PAINT
+            buf.putInt(bgColor)
+            repeat(4) { buf.putFloat(0f) } // border widths
+            repeat(4) { buf.putInt(0) } // border colours
+            repeat(4) { buf.putFloat(0f) } // corner radii
+            repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+            return buf.bytes()
+        }
+
+        val scene = SceneState()
+
+        // 1. Plain default <input> (no FLAG_FIELD_BARE) keeps default light/dark surface fill.
+        scene.applyDelta(fieldDelta(1L, whole = true, includeGeom = true, flags = FLAG_EDITABLE, bgColor = 0))
+        val plain = scene.nodes[10]!!
+        requireHybridEquals(false, plain.isFieldBare, "plain input must not be bare")
+        requireHybridEquals(
+            0xFFF1F5F9.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = false),
+            "plain input light fallback fill",
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(plain, darkMode = true),
+            "plain input dark fallback fill",
+        )
+
+        // 2. Explicit transparent, rgba(255,255,255,0), appearance="none", and bare <textarea> stay alpha 0.
+        scene.applyDelta(
+            fieldDelta(2L, whole = true, includeGeom = true, flags = FLAG_EDITABLE or FLAG_FIELD_BARE, bgColor = 0),
+        )
+        val bare = scene.nodes[10]!!
+        requireHybridEquals(true, bare.isFieldBare, "bare input carries FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = false),
+            "transparent bare input light fill must be Color.TRANSPARENT",
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bare, darkMode = true),
+            "transparent bare input dark fill must be Color.TRANSPARENT",
+        )
+
+        // Zero-alpha non-zero RGB (rgba(255,255,255,0) with border) still resolves to Color.TRANSPARENT.
+        scene.applyDelta(
+            fieldDelta(3L, whole = false, includeGeom = false, flags = 0, bgColor = 0x00FFFFFF),
+        )
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "rgba(255,255,255,0) bare input resolves to alpha 0",
+        )
+
+        // Bare multiline <textarea> preserves both FLAG_FIELD_MULTILINE and FLAG_FIELD_BARE.
+        scene.applyDelta(
+            fieldDelta(
+                4L,
+                whole = true,
+                includeGeom = true,
+                flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE or FLAG_FIELD_BARE,
+                bgColor = 0,
+            ),
+        )
+        val bareArea = scene.nodes[10]!!
+        requireHybridEquals(true, bareArea.isFieldMultiline && bareArea.isFieldBare, "bare textarea flags")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(bareArea, darkMode = false),
+            "bare transparent textarea resolves to Color.TRANSPARENT",
+        )
+
+        // 3. light-dark(transparent, #1e293b): alpha 0 in light mode, #1e293b in dark mode.
+        scene.applyDelta(fieldDelta(5L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "light-dark(transparent, #1e293b) in light mode",
+        )
+        scene.applyDelta(
+            fieldDelta(6L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFF1E293B.toInt()),
+        )
+        requireHybridEquals(
+            0xFF1E293B.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = true),
+            "light-dark(transparent, #1e293b) in dark mode",
+        )
+
+        // 4. Dynamic incremental MASK_PAINT-only transitions #e0f2fe -> transparent -> #e0f2fe.
+        scene.applyDelta(
+            fieldDelta(7L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic solid fill #e0f2fe",
+        )
+        scene.applyDelta(fieldDelta(8L, whole = false, includeGeom = false, flags = 0, bgColor = 0))
+        requireHybridEquals(true, scene.nodes[10]!!.isFieldBare, "MASK_PAINT delta preserves FLAG_FIELD_BARE")
+        requireHybridEquals(
+            0,
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition to transparent",
+        )
+        scene.applyDelta(
+            fieldDelta(9L, whole = false, includeGeom = false, flags = 0, bgColor = 0xFFE0F2FE.toInt()),
+        )
+        requireHybridEquals(
+            0xFFE0F2FE.toInt(),
+            ExactFieldHost.resolveFieldBackground(scene.nodes[10]!!, darkMode = false),
+            "dynamic transition back to #e0f2fe",
         )
     }
 
