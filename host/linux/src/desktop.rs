@@ -184,6 +184,7 @@ struct WindowState {
     visit: Rc<Cell<Option<u64>>>,
     serial: Rc<Cell<u64>>,
     widgets: HashMap<Target, Native>,
+    sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
     input: Sender<Action>,
@@ -463,7 +464,7 @@ impl WindowState {
                 }
                 new
             };
-            native.apply(&c, frame.edit);
+            native.apply(&c, frame.edit, &mut self.sources);
             #[cfg(feature = "providers")]
             if let Some(child) = &mut native.child {
                 child.apply(c.child_data()?.1)?;
@@ -594,6 +595,8 @@ impl WindowState {
             &self.layers.root,
             &self.editors,
         );
+        drop(old);
+        self.sources.retire();
         for header in headers {
             if let Some(parent) = header.parent() {
                 header.insert_before(&parent, None::<&Widget>);
@@ -1271,6 +1274,7 @@ async fn session(
         visit,
         serial: Rc::default(),
         widgets: HashMap::new(),
+        sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views,
         input,

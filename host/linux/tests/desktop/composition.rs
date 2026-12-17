@@ -91,7 +91,8 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
             &views::Registry::default(),
         )
         .unwrap();
-        native.apply(c, 0);
+        let mut sources = Default::default();
+        native.apply(c, 0, &mut sources);
         let editor = if c.multiline {
             native::editor(&native.widget).unwrap().upcast::<Widget>()
         } else {
@@ -116,12 +117,12 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
         assert!(editors.composing(&window));
         for update in ["one", "two"] {
             c.title = update.into();
-            native.apply(c, 0);
+            native.apply(c, 0, &mut sources);
             assert_eq!(value(), "draft");
         }
         assert!(rx.try_recv().is_err());
         editor.emit_by_name::<()>("preedit-changed", &[&""]);
-        native.apply(c, 0);
+        native.apply(c, 0, &mut sources);
         assert_eq!(value(), "draft");
         editor.emit_by_name::<()>("preedit-changed", &[&"月"]);
         settle_composition();
@@ -131,13 +132,13 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
         settle_composition();
         assert!(!editors.composing(&window));
         assert!(matches!(rx.try_recv(), Ok(Action::RefreshField(t)) if t == c.target));
-        native.apply(c, 0);
+        native.apply(c, 0, &mut sources);
         assert_eq!(value(), "two");
         assert!(rx.try_recv().is_err());
 
         editor.emit_by_name::<()>("preedit-changed", &[&"日"]);
         c.title = "stale".into();
-        native.apply(c, 0);
+        native.apply(c, 0, &mut sources);
         editor.emit_by_name::<()>("preedit-changed", &[&""]);
         if let Some(text) = editor.downcast_ref::<gtk4::Text>() {
             text.insert_text("日", &mut 3);
@@ -150,10 +151,10 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
             matches!(rx.try_recv(), Ok(Action::Edit(t, 1, s)) if t == c.target && s == "two日")
         );
         assert!(rx.try_recv().is_err());
-        native.apply(c, 0);
+        native.apply(c, 0, &mut sources);
         assert_eq!(value(), "two日");
         c.title = "current".into();
-        native.apply(c, 1);
+        native.apply(c, 1, &mut sources);
         assert_eq!(value(), "current");
 
         let lost = Rc::new(Cell::new(false));
@@ -175,7 +176,7 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
             });
         }
         c.title = "a日🍏".into();
-        native.apply(c, 1);
+        native.apply(c, 1, &mut sources);
         assert!(
             !lost.get(),
             "clearing the primary selection can lose it on X11"
@@ -192,7 +193,7 @@ fn seeded_composition_protects_the_native_editor_across_app_writes() {
 
         editor.emit_by_name::<()>("preedit-changed", &[&"木"]);
         c.title = "retired".into();
-        native.apply(c, 1);
+        native.apply(c, 1, &mut sources);
         editor.emit_by_name::<()>("preedit-changed", &[&""]);
         drop(native);
         settle_composition();

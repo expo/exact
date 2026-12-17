@@ -887,7 +887,7 @@ impl Native {
     }
 
     #[allow(deprecated)]
-    pub fn apply(&mut self, c: &Control, ack: u64) {
+    pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
@@ -1057,7 +1057,7 @@ impl Native {
         } else if let Some(photo) = &c.photo {
             // A button can replace its child. Only a direct drawing area keeps its callback.
             if !w.is::<DrawingArea>() || self.drawing.changed(photo) {
-                photo.apply(w, c.palette.dark);
+                photo.apply(w, c.palette.dark, sources);
             }
         } else if let Some(graphic) = &c.graphic {
             self.drawing = raster::Drawing::default();
