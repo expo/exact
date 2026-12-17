@@ -45,10 +45,17 @@ MainActor.assumeIsolated {
     picker.dateValue = Date(timeIntervalSince1970: seconds)
     precondition(picker.sendAction(picker.action, to: picker.target))
   }
+  scene.value = "1582-10-10"
+  scene.limits = ExactSceneFormControl(flags: 24, min: -141437, max: -141428)
+  apply(2)
+  precondition(!picker.isEnabled && picker.minDate == picker.maxDate)
+  edit(picker.dateValue.timeIntervalSince1970)
+  precondition(host.events.isEmpty)
   scene.value = "1499-12-31"
   scene.limits = ExactSceneFormControl(flags: 24, min: -171664, max: -171664)
   apply(2)
-  precondition(PickerValue.display(picker.dateValue, isTime: false) == "1500-01-01")
+  precondition(
+    picker.isEnabled && PickerValue.display(picker.dateValue, isTime: false) == "1500-01-01")
   precondition(picker.minDate == picker.dateValue && picker.maxDate == picker.dateValue)
   scene.limits = nil
   apply(2)

@@ -35,11 +35,11 @@ final class MacDatePicker: NSDatePicker {
     host = view
     nodeId = id
     generation = node.generation
-    isEnabled = !disabled
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(testId ?? "")
     let value = PickerValue(
       isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+    isEnabled = !disabled && !value.emptyRange
     if minDate != value.lower || maxDate != value.upper {
       minDate = nil
       maxDate = value.upper

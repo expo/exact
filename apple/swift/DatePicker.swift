@@ -1,18 +1,13 @@
 import UIKit
 
 final class SceneDatePicker: UIDatePicker {
-  private var applying = false
+  private var acceptsEdits = false
   private weak var host: SessionView?
 
   func apply(_ view: SessionView, _ id: UInt32, _ snapshot: Snapshot) {
-    applying = true
-    defer { applying = false }
+    acceptsEdits = false
     let isTime = snapshot.node(id)?.kind == SceneKind.time.rawValue
-    if host == nil || (datePickerMode == .time) != isTime {
-      minimumDate = nil
-      maximumDate = nil
-      datePickerMode = isTime ? .time : .date
-    }
+    let mode: UIDatePicker.Mode = isTime ? .time : .date
     if host == nil {
       host = view
       preferredDatePickerStyle = .compact
@@ -21,21 +16,23 @@ final class SceneDatePicker: UIDatePicker {
       addAction(UIAction { [weak self] _ in self?.changed() }, for: .valueChanged)
     }
 
-    // ColourScopes applies accent-color to tintColor, including inherited and dynamic colours.
     accessibilityLabel = snapshot.name(id)
     let value = PickerValue(
       isTime: isTime, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
-    if minimumDate != value.lower || maximumDate != value.upper {
+    if datePickerMode != mode || minimumDate != value.lower || maximumDate != value.upper {
       minimumDate = nil
+      maximumDate = nil
+      if datePickerMode != mode { datePickerMode = mode }
       maximumDate = value.upper
       minimumDate = value.lower
     }
     if date != value.chosen { setDate(value.chosen, animated: false) }
     accessibilityValue = value.valid ? PickerValue.display(value.chosen, isTime: isTime) : nil
+    acceptsEdits = !value.emptyRange
   }
 
   private func changed() {
-    guard !applying, isEnabled, let host, let id = UInt32(exactly: tag),
+    guard acceptsEdits, isEnabled, let host, let id = UInt32(exactly: tag),
       host.views[id] === self, let snapshot = host.snapshot, !snapshot.inert(id),
       let input = snapshot.nativeTarget(id),
       snapshot.acceptsTarget(id, generation: input.target.generation),

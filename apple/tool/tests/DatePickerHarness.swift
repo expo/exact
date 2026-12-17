@@ -144,3 +144,17 @@ let clamped = PickerValue(isTime: false, text: "1499-12-31", bounds: historical)
 precondition(PickerValue.display(clamped.chosen, isTime: false) == "1500-01-01")
 precondition(!PickerValue(isTime: false, text: "1500-02-29", bounds: nil).valid)
 precondition(PickerValue(isTime: false, text: "1200-02-29", bounds: nil).valid)
+
+// A range containing only skipped days cannot send an edit, even on a stray action.
+scene.limits = ExactSceneFormControl(flags: 24, min: -141437, max: -141428)
+scene.day = "1582-10-10"
+view.events.removeAll()
+view.syncDatePicker(7)
+precondition(picker.minimumDate == picker.date && picker.maximumDate == picker.date)
+picker.setDate(picker.date, animated: false)
+precondition(view.events.isEmpty)
+scene.limits = nil
+view.syncDatePicker(7)
+precondition(PickerValue.display(picker.date, isTime: false) == "1582-10-15")
+picker.setDate(picker.date, animated: false)
+precondition(view.events == ["controlinput 1582-10-15", "controlchange 1582-10-15"])

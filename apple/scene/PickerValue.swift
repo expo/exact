@@ -3,18 +3,13 @@ import Foundation
 /// Exchange civil days and wall times in UTC on both Apple hosts.
 struct PickerValue {
   let lower: Date?, upper: Date?, chosen: Date
-  let valid: Bool
-
-  static let calendar: Calendar = {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .gmt
-    return calendar
-  }()
+  let valid: Bool, emptyRange: Bool
 
   private static func formatter(_ format: String, proleptic: Bool = false) -> DateFormatter {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
-    f.calendar = calendar
+    f.calendar = Calendar(identifier: .gregorian)
+    f.calendar.timeZone = .gmt
     f.timeZone = .gmt
     f.defaultDate = Date(timeIntervalSince1970: 0)
     f.dateFormat = format
@@ -25,30 +20,37 @@ struct PickerValue {
   private static let clock = formatter("HH:mm")
   private static let day = formatter("yyyy-MM-dd")
   private static let scene = formatter("yyyy-MM-dd", proleptic: true)
+  static let calendar: Calendar = day.calendar
+  private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
   init(isTime: Bool, text: String, bounds: ExactSceneFormControl?) {
-    let format = isTime ? Self.clock : Self.day
+    let format = isTime ? Self.clock : Self.scene
+    // Epoch days are proleptic. Native calendars switch from Julian October 4 to Gregorian 15.
+    func native(_ date: Date, last: Bool = false) -> Date {
+      guard !isTime, date < Self.cutover else { return date }
+      if date.timeIntervalSince(Self.cutover) < -10 * 86_400 {
+        return Self.day.date(from: format.string(from: date)) ?? date
+      }
+      return last ? Self.cutover.addingTimeInterval(-86_400) : Self.cutover
+    }
     func bound(_ bit: UInt32, _ raw: Float?) -> Date? {
       guard let raw, let bounds, bounds.flags & bit != 0 else { return nil }
-      let date = Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400))
-      // Native calendars use Julian dates before 1582-10-15. Scene epoch days never do.
-      guard !isTime, raw < -141_427 else { return date }
-      // The calendar omits October 5–14. Keep the first or last representable day in range.
-      if raw >= -141_437 { return format.date(from: bit == 8 ? "1582-10-15" : "1582-10-04") }
-      return format.date(from: Self.scene.string(from: date))
+      return native(
+        Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400)), last: bit == 16)
     }
     lower = bound(8, bounds?.min)
     let end = bound(16, bounds?.max)
-    upper = if let lower, let end, end < lower { nil } else { end }
+    let reversed = if let lower, let end { lower > end } else { false }
+    emptyRange = reversed && bounds.map { $0.min <= $0.max } == true
+    upper = emptyRange ? lower : (reversed ? nil : end)
     let value: Date
-    if let date = format.date(from: text), Self.display(date, isTime: isTime) == text {
-      valid = true
-      value = date
+    let parsed = text.utf8.count == (isTime ? 5 : 10) ? format.date(from: text) : nil
+    if let date = parsed, format.string(from: date) == text {
+      value = native(date)
+      valid = !emptyRange && Self.display(value, isTime: isTime) == text
     } else {
       valid = false
-      let now = Date()
-      let local = now.addingTimeInterval(Double(TimeZone.current.secondsFromGMT(for: now)))
-      // Parsing the local clock again anchors it to the same UTC day as its bounds.
+      let local = Date(timeIntervalSinceNow: Double(TimeZone.current.secondsFromGMT()))
       value = format.date(from: format.string(from: local)) ?? local
     }
     chosen = max(lower ?? .distantPast, min(upper ?? value, value))
