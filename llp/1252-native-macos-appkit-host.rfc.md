@@ -684,7 +684,9 @@ a stationary row preserves its hover target. When the nearest
 enclosing scene scroll view is live, a revision leaves hover
 and cursor alone under a resting pointer. A moving row can
 still send a leave before reuse. Pointer motion updates the
-target immediately. Scroll settlement checks it again.
+target immediately. Scroll settlement checks it again. Select this
+deferral with the scroll host. A window without scene scroll views
+updates the pointer immediately, including over a local web reader.
 
 When the document and pane resize together, sample the reader and any
 list follow decision against the old clip. Away from the resting origin,
