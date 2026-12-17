@@ -608,7 +608,7 @@ What goes wrong: an invalid arrival radius says “arrive: `slow_radius` (…) m
 
 ## 10. Clips and tracks
 
-The one thing to know is to put animation in saved time only when a tick needs its result.
+The one thing to know is to put animation in saved time only when a tick needs its result. See [Layer a gesture over a run](guide/SPATIAL.md#layer-a-gesture-over-a-run) for two clips with separate clocks.
 
 A tick-known clip lives in the content resource `Library`, is identified by name hash, and advances through saved `Playing`; its library digest belongs in each save's content identity. `advance` groups crossed markers by entity and then by run, with travel order only within a run. In a crossfade the source run's markers precede the destination's, and an entity's ordinary runs precede its blend-space run. Resolve `clip` through the library and index `clip.markers()` with `marker`; sample a run and call `Sampled::get::<T>(channel)` for a channel value, as `advance_animation` does. An optional root channel moves the entity. A presentation-only clip is art: keep it outside `Library` and sample it with `sample` or `Cursor`. `Track` and `Spring` evaluate in closed form without per-tick integration, and `Track::retarget` starts exactly between ticks.
 
