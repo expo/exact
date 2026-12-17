@@ -666,3 +666,43 @@ fn set_text_runs_rolls_back_and_commits_whole() {
     while !driver.commit_step(&mut Budget::new(1)) {}
     assert_ne!(driver.state_text(), before);
 }
+
+#[test]
+fn isolated_rows_reuse_question_storage_after_rollback() {
+    let mut page = Page::new();
+    let rows = page.leaves.len();
+    // Each row has one (solver, answer) pair, sized in incremental/observe.rs.
+    let bytes = if cfg!(target_pointer_width = "64") {
+        24
+    } else {
+        16
+    };
+    let mut previous = None;
+    for units in [1, u32::MAX] {
+        page.job.begin_txn();
+        for &node in &page.leaves {
+            page.job.txn_set_leaf(node, Some(leaf(13)));
+        }
+        let (result, allocations) =
+            heap::allocations_of_size(bytes, || page.flush(units, usize::MAX).unwrap().unwrap());
+        assert_eq!((result.full_roots, result.short_circuits), (0, rows as u32));
+        // Only rollback needs one list per row. The flush reuses two more.
+        println!("{allocations} question-sized allocations for {rows} rows");
+        assert!(
+            allocations <= rows + 2,
+            "{allocations} allocations for {rows} rows"
+        );
+        // Each attempt mints fresh fragment ids for the same geometry.
+        let changes: Vec<_> = result
+            .receipts
+            .into_iter()
+            .map(|(node, root, r)| (node, root, r.base_root, r.ops))
+            .collect();
+        assert_eq!(changes.len(), rows);
+        if let Some(prior) = &previous {
+            assert_eq!(&changes, prior);
+        }
+        previous = Some(changes);
+        rolled_back(&mut page.job, units);
+    }
+}
