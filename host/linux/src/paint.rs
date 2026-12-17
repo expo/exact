@@ -361,12 +361,8 @@ impl Quad {
 
 fn ground(frame: &mut Frame, color: u32) {
     let count = (frame.width * frame.height) as usize;
-    if frame.pixels.capacity() < count {
-        *frame = Frame::new(frame.width, frame.height, color);
-    } else {
-        frame.pixels.clear();
-        frame.pixels.resize(count, crate::frame::opaque(color));
-    }
+    frame.pixels.clear();
+    frame.pixels.resize(count, crate::frame::opaque(color));
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
@@ -416,11 +412,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     previous: Option<&Painted>,
     presentation: Option<Surface>,
 ) -> Painted {
-    let bounds = Rect {
-        w: view.size.0 as i32,
-        h: view.size.1 as i32,
-        ..Rect::default()
-    };
+    let bounds = Rect::new(0, 0, view.size.0 as i32, view.size.1 as i32);
     let surface = native.grid().rect(bounds);
     let mut frame = Frame {
         width: surface.w as u32,
@@ -465,73 +457,47 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             view, &mut out, root, whole, false, navigation, native, &mut batch, effect, previous,
         );
     }
-    for dialog in open_dialogs(view) {
-        let Some(record) = view.snapshot.item(dialog).map(|item| item.node) else {
+    let dialogs = open_dialogs(view).into_iter().map(|id| (id, None));
+    let menus = view
+        .menus
+        .into_iter()
+        .flat_map(|m| &m.stack)
+        .map(|m| (m.root.node, Some(m)));
+    for (id, menu) in dialogs.chain(menus) {
+        let Some(item) = view.snapshot.item(id) else {
+            if menu.is_some() {
+                break;
+            }
             continue;
         };
-        // What is behind an open dialog takes no input while it is open.
-        out.controls.clear();
-        out.scrollers.clear();
-        finish::<HARDWARE>(&mut out.frame, &mut batch, native);
-        out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
-        // The dialog is centred on the display, wherever layout left its box.
-        let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
-        let origin = (
-            centre(view.size.0, record.width) - record.x,
-            centre(view.size.1, record.height) - record.y,
-        );
-        node::<HARDWARE>(
-            view,
-            &mut out,
-            dialog,
-            Inherited {
-                palette: palette.ancestors(view, dialog),
-                origin,
-                ..whole
-            },
-            true,
-            navigation,
-            native,
-            &mut batch,
-            effect,
-            None,
-        );
-    }
-    for binding in view.menus.into_iter().flat_map(|m| &m.stack) {
-        let Some(anchor) = out
-            .controls
-            .iter()
-            .find(|c| c.node == binding.opener.node)
-            .map(|c| c.rect)
-        else {
-            break;
-        };
-        let id = binding.root.node;
-        let Some(item) = view.snapshot.item(id) else {
-            break;
-        };
         let record = item.node;
-        let (x, y) = binding.place(
-            [anchor.x, anchor.y, anchor.w, anchor.h],
-            [record.width.round() as i32, record.height.round() as i32],
-            view.size,
-        );
-        let origin = (x as f32 - record.x, y as f32 - record.y);
+        let (x, y) = if let Some(menu) = menu {
+            let Some(anchor) = out.controls.iter().find(|c| c.node == menu.opener.node) else {
+                break;
+            };
+            let r = anchor.rect;
+            let size = [record.width.round() as i32, record.height.round() as i32];
+            let (x, y) = menu.place([r.x, r.y, r.w, r.h], size, view.size);
+            (x as f32, y as f32)
+        } else {
+            // An open dialog takes input, dims the frame and centres its box.
+            out.controls.clear();
+            out.scrollers.clear();
+            finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+            out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
+            let centre = |side: u32, length: f32| ((side as f32 - length) / 2.0).max(0.0).round();
+            (
+                centre(view.size.0, record.width),
+                centre(view.size.1, record.height),
+            )
+        };
+        let from = Inherited {
+            palette: palette.ancestors(view, id),
+            origin: (x - record.x, y - record.y),
+            ..whole
+        };
         node::<HARDWARE>(
-            view,
-            &mut out,
-            id,
-            Inherited {
-                palette: palette.ancestors(view, id),
-                origin,
-                ..whole
-            },
-            true,
-            navigation,
-            native,
-            &mut batch,
-            effect,
-            None,
+            view, &mut out, id, from, true, navigation, native, &mut batch, effect, None,
         );
     }
     if let Some(quads) = batch {
@@ -973,12 +939,7 @@ fn control_inset(quads: &mut Vec<Quad>, rect: Rect, radii: Radii, clip: Clip, rg
         } else {
             1
         };
-        let row = Rect {
-            x,
-            y,
-            w: end - x,
-            h,
-        };
+        let row = Rect::new(x, y, end - x, h);
         if !solid(quads, row, SQUARE, clip, rgba) {
             return false;
         }
@@ -1127,12 +1088,7 @@ fn face<const HARDWARE: bool>(
             let left = within.x - (end + 1 - within.w).max(0) * i32::from(caret);
             frame.text(&shown, left, middle, 1, inside, colour);
             if caret {
-                let bar = Rect {
-                    x: left + end,
-                    y: middle + 1,
-                    w: 1,
-                    h: font::LINE as i32 - 2,
-                };
+                let bar = Rect::new(left + end, middle + 1, 1, font::LINE as i32 - 2);
                 frame.fill(bar, SQUARE, inside, ink);
             }
             SQUARE
@@ -1236,29 +1192,21 @@ fn lines<const HARDWARE: bool>(
     label: Label<'_>,
     batch: &mut Option<&mut Vec<Quad>>,
 ) {
-    let Label {
-        id,
-        text,
-        rect,
-        clip,
-        ink,
-        white_space,
-        ..
-    } = label;
+    let (rect, clip) = (label.rect, label.clip);
     // Wrapped text may extend below its box, but never above its first line.
     if rect.y >= clip.rect.y + clip.rect.h {
         return;
     }
-    let scale = text_scale(snapshot, id);
+    let scale = text_scale(snapshot, label.id);
     let alignment = snapshot
-        .row::<TextStyle>(id)
+        .row::<TextStyle>(label.id)
         .map_or(0, |(style, _)| style.alignment);
     let limit = rect.w.max(0) as u32 / scale;
     let mut index = 0;
     wrapped_for_paint(
-        text,
+        label.text,
         limit,
-        white_space,
+        label.white_space,
         scale,
         rect.y,
         clip.rect.y,
@@ -1266,7 +1214,7 @@ fn lines<const HARDWARE: bool>(
             let spare = rect.w - (width * scale) as i32;
             let left = rect.x + (spare.max(0) as f32 * font::xalign(alignment, false)) as i32;
             let top = rect.y + (index * font::LINE * scale) as i32;
-            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, ink);
+            caption::<HARDWARE>(frame, batch, line, (left, top), scale, clip, label.ink);
             index += 1;
         },
     );

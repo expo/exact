@@ -14,6 +14,10 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub(crate) fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
     /// A layout rectangle with each edge moved to the nearest pixel boundary, so that
     /// boxes that share an edge in layout share it on the display.
     pub fn snap(x: f32, y: f32, w: f32, h: f32) -> Self {
@@ -31,12 +35,7 @@ impl Rect {
         let (left, top) = (self.x.max(other.x), self.y.max(other.y));
         let right = (self.x + self.w).min(other.x + other.w);
         let bottom = (self.y + self.h).min(other.y + other.h);
-        Self {
-            x: left,
-            y: top,
-            w: (right - left).max(0),
-            h: (bottom - top).max(0),
-        }
+        Self::new(left, top, (right - left).max(0), (bottom - top).max(0))
     }
 
     pub fn is_empty(self) -> bool {
@@ -111,12 +110,7 @@ impl Grid {
         }
         let x = self.x(r.x);
         let y = self.y(r.y);
-        Rect {
-            x,
-            y,
-            w: self.x(r.x + r.w) - x,
-            h: self.y(r.y + r.h) - y,
-        }
+        Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y)
     }
 
     pub(crate) fn radii(self, radii: Radii) -> Radii {
@@ -331,12 +325,7 @@ impl Frame {
     }
 
     pub fn bounds(&self) -> Rect {
-        Rect {
-            x: 0,
-            y: 0,
-            w: self.width as i32,
-            h: self.height as i32,
-        }
+        Rect::new(0, 0, self.width as i32, self.height as i32)
     }
 
     pub fn pixel(&self, x: i32, y: i32) -> Option<u32> {
@@ -509,12 +498,8 @@ impl Frame {
             }
             for (line, bits) in rows.iter().enumerate().filter(|(_, bits)| **bits != 0) {
                 for column in (0..16).filter(|column| bits & 0x8000 >> column != 0) {
-                    let dot = Rect {
-                        x: pen + column * scale,
-                        y: y + line as i32 * scale,
-                        w: scale,
-                        h: scale,
-                    };
+                    let dot =
+                        Rect::new(pen + column * scale, y + line as i32 * scale, scale, scale);
                     self.fill(dot, SQUARE, clip, rgba);
                 }
             }
@@ -548,27 +533,25 @@ impl Frame {
     /// each way, so that a pixel stays a square with hard edges.
     pub fn scaled(&self, scale: u32) -> Self {
         let scale = scale.max(1);
+        let (width, height) = (self.width * scale, self.height * scale);
+        let mut pixels = Vec::with_capacity((width * height) as usize);
         if let Some(ink) = self.solid() {
-            let (width, height) = (self.width * scale, self.height * scale);
-            return Self {
-                width,
-                height,
-                pixels: vec![ink; (width * height) as usize],
-            };
-        }
-        let mut pixels = Vec::with_capacity(self.pixels.len() * (scale * scale) as usize);
-        for row in self.pixels.chunks(self.width.max(1) as usize) {
-            let wide: Vec<u32> = row
-                .iter()
-                .flat_map(|&pixel| std::iter::repeat_n(pixel, scale as usize))
-                .collect();
-            for _ in 0..scale {
-                pixels.extend_from_slice(&wide);
+            pixels.resize((width * height) as usize, ink);
+        } else {
+            for row in self.pixels.chunks(self.width.max(1) as usize) {
+                let start = pixels.len();
+                for &pixel in row {
+                    pixels.extend(std::iter::repeat_n(pixel, scale as usize));
+                }
+                let end = pixels.len();
+                for _ in 1..scale {
+                    pixels.extend_from_within(start..end);
+                }
             }
         }
         Self {
-            width: self.width * scale,
-            height: self.height * scale,
+            width,
+            height,
             pixels,
         }
     }
