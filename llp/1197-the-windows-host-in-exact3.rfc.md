@@ -351,22 +351,49 @@ the shorter wait for the first selection.
 A font or system setting change retires every cached layout. Advance
 the font generation to reject outstanding worker replies.
 
-A plain field keeps one extra layout in [history](../host/windows/editor/src/tsf/history.rs).
-Save the start of an undo group. On undo or redo save the view being left.
-Keep only views with a long paragraph, at most 64 paragraphs and at most
-131,072 UTF-16 units in total. Count DirectWrite storage separately.
+A plain field keeps up to two views in [history](../host/windows/editor/src/tsf/history.rs).
+Save the start of an undo group. On Undo or Redo save the view being left.
+Give it priority over the older views. Keep the most recent other view
+that fits and differs from the one just drawn. Save only views with a long
+paragraph. Together they may hold at most 64 paragraphs and 131,072 UTF-16
+units. Count DirectWrite storage separately.
 Match renderer, scale, wrap width, complete paragraph text and decorations.
 Recompute placement, selection and screen hits from the live document.
 [Check](../host/windows/tests/multiline/reflow.rs) two separately painted
 keystrokes in one undo group, repeated undo and redo, an oversized edit,
 moving a scrolled window and changing width, scale and fonts.
 
-If history needs no layout for undo or redo, save the start of a resize
-in that slot under the same limits. Keep it through intermediate widths
+[Undo twice and redo twice](../host/windows/tests/multiline/reflow/jumps.rs)
+in 65,534 UTF-16 units of Latin, Hebrew and Arabic. Starting at offset
+two, insert W then 🦊 in separate groups. The two edited views fill the
+budget. Require no new layout during replay. Match selection, system
+caret, text service hit and every field pixel at each step. With one
+extra unit in the original, require a new layout on the second Undo
+and second Redo. Invalidate fonts and require fresh layouts for both
+Undo steps.
+
+[Check the paragraph limit](../host/windows/tests/multiline/reflow/jumps.rs)
+with 50 short lines before a long paragraph. Place the caret two units
+into that paragraph. Show 31 rows at 96 DPI. Count the extra paragraph
+above the clip. Insert W and X as separate edits. Undo twice without
+new layout. Repeat with one extra row in the initial view only. At
+65 paragraphs the second Undo must measure the long paragraph again.
+
+On Windows 11 x64, run four pairs of optimized builds at 96 DPI,
+reversing order in the middle two. In each process discard two cycles
+and time ten more from each history command through GDI flush. For
+the 65,534-unit case the median p95 (38th of 40 commands per run) fell
+from 91.0 to 3.2 ms. After replay, median process
+[private commit](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)
+rose from 23.2 to 29.4 MiB. The new insertions still took about 90
+and 98 ms. These times exclude physical input and display refresh.
+
+If history needs no layout for Undo or Redo, save the start of a resize
+in one slot under the same limits. Keep it through intermediate widths
 and scales. Swap views on return and reuse only matching paragraphs.
 Editing gives undo priority again.
 
-At a fixed width and scale, use the same slot for a long paragraph
+At a fixed width and scale, use that slot for a long paragraph
 that leaves the view. Keep it through moves within the current
 paragraph and through short rows. Swap on a jump between distant
 paragraphs. A resize can replace this saved location. During a drag
@@ -446,20 +473,27 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
 [Compare](../host/windows/editor/tests/shaping/reference.rs) face, length, scale and carets
 with full requests. Check pixels at four scales and after font changes.
 
-For plain paragraphs taller than twice the field or scrolled sideways
+For plain paragraphs taller than the field or scrolled sideways
 by more than its width, [draw runs](../host/windows/editor/src/tsf/line/visible.rs)
 from the full layout with [color](https://learn.microsoft.com/en-us/windows/win32/api/d2d1_3/nf-d2d1_3-id2d1devicecontext7-drawglyphrunwithcolorsupport) on both layers.
 Expand the [font box](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_1/ns-dwrite_1-dwrite_font_metrics1) by glyph offsets and two pixels.
 Sum leftward and rightward advances separately using the [run direction](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_glyph_run).
 Skip runs wholly outside the clip. On error clear and retry with `DrawTextLayout`.
 
-After editing a wrapped color paragraph, [compare visible runs](../host/windows/editor/src/tsf/line/visible.rs) in paint order.
+If a wrapped color paragraph exceeds the field height both before
+and after an edit, [compare visible runs](../host/windows/editor/src/tsf/line/visible.rs) in paint order.
 Match font, size, origin, direction, measuring mode, glyphs, advances and offsets.
 For a whole-pixel upward scroll, translate old baselines after snapping, compare
-the overlap and [move the bitmap](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-scrolldc). [Redraw](../host/windows/editor/src/tsf/line/bounds.rs) the exposed strip and both changed tails,
-including earlier ink that overlaps them. Sample at most 256 runs and 2,048 glyphs
-per layout. Drop samples immediately. Repaint on error, incomplete samples,
-selection, composition, new fonts, other movement, resize or scale change.
+the overlap and [move the bitmap](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-scrolldc).
+Remove the matching prefix of runs from both samples, then the matching
+suffix. This keeps a repeated run from matching twice.
+[Redraw](../host/windows/editor/src/tsf/line/bounds.rs) one rectangle enclosing
+the exposed strip and every remaining run in both samples. Round the
+expanded font bounds outward on all sides. Repaint all ink that reaches
+the rectangle in the original draw order, including runs that matched.
+Sample at most 256 runs and 2,048 glyphs per layout. Drop samples
+immediately. Repaint on error, incomplete samples, selection,
+composition, new fonts, other movement, resize or scale change.
 [Compare pixels](../host/windows/tests/multiline.rs) at four scales with and without wrapping, scroll, undo, stacked
 marks, joined emoji and selections. Time local flush and presentation separately.
 
@@ -470,9 +504,38 @@ place. For each partial repaint, use the same run bounds on every row.
 An earlier paragraph can reach down into the damaged area. A later
 one can start outside the damaged columns and still cross both edges.
 [Check every pixel](../host/windows/form/tests/desktop/device.rs) against
-a fresh paint on the same renderer after each of 65 edits. Cover both
-the last and middle paragraphs, wrapping, mixed scripts, combining
-marks and scale changes on software and hardware.
+a fresh paint on the same renderer after each of 115 edits. Cover the
+last and middle paragraphs, wrapping, mixed scripts, combining marks
+and scale changes on software and hardware. Change a digit near the
+start of a wrapped paragraph with joined emoji. Check insertions,
+deletions and [repeated runs on either side](../host/windows/editor/tests/shaping.rs)
+of a change. Verify that marks below the baseline enlarge the clip.
+
+In a 406 × 110 field at 96 DPI put 52 copies of `🦊a אב 12 z`
+after `Paris` and a space. Add one space before and after each copy
+in both samples. At the boundary after the first space, cycle through
+1, 2, 東 and 🦊, replacing the previous entry. Time character delivery through the local
+window copy, excluding selection setup and presentation. Perform
+four passes, alternating painter order. Per pass discard two cycles
+and measure five. Take the 76th of 80 sorted times per painter.
+On Windows 11 x64 build 26300, compare four pairs of optimized builds,
+reversing order in the middle two. On a paragraph taller than twice
+the field, matching both ends and clipping below the changed ink
+reduced the median p95 from 15.56 to 6.26 ms on
+software and from 14.47 to 7.13 ms on hardware.
+
+Repeat with 45 copies of `👩🏾‍🔬 é 12 z`. The paragraph measures
+198 pixels. A cutoff of twice the field height made the editor
+repaint all 110 rows of pixels on every edit. At 96 DPI
+replacing 1 with 2 left 71 of 72 visible runs unchanged. Only the
+first 85 columns of the top 26 rows needed repainting. In four pairs
+with the same method, comparing runs as soon as the paragraph
+outgrows the field reduced the median p95 from 21.39 to 6.13 ms on
+software and from 23.62 to 8.99 ms on hardware. With eleven copies
+of ` A paragraph with words and spaces.` the paired differences
+included both gains and losses on both painters. The measurements
+exclude initial paint and presentation. The 16 ms echo target
+remains open.
 
 On one Windows 11 x64 host, the median of four 95th percentiles for
 editing the last line of a five-line note fell from 4.87 to 1.21 ms

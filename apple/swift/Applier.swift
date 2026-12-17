@@ -725,6 +725,7 @@ final class SessionView: UIView {
     closeScrollEdgeHost(self)
     closeRefreshHost(self)
     closeMotionHost(self)
+    closeArrangements(self)
     closeTabBarHost(self)
     closeCustomFontsHook(self)
     closeIbexCarrierHost(self)
@@ -829,6 +830,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func enableListPlacement<T>(_: T) {}
 @inline(__always) private func closeRefreshHost<T: UIView>(_: T) {}
 @inline(__always) private func closeMotionHost<T: UIView>(_: T) {}
+@inline(__always) private func closeArrangements<T: UIView>(_: T) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
 @inline(__always) private func attachTabBarControllerHook<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func prepareCustomFontsHook<T: UIView>(_: T) {}

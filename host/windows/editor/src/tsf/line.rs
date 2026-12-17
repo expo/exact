@@ -402,9 +402,7 @@ impl Line {
                     }
                     // Ink can cross a narrow edit from either side or the row above.
                     if visible_only
-                        && (local != field
-                            || row.height > 2. * height as f32
-                            || row.x < -(width as f32))
+                        && (local != field || row.height > height as f32 || row.x < -(width as f32))
                     {
                         match visible::draw(target, brush, row, local) {
                             Ok(color) => colored |= color,
@@ -792,7 +790,7 @@ impl Store {
     pub fn invalidate_layout(&self) {
         self.font_epoch.set(self.font_epoch.get().wrapping_add(1));
         if let Some(history) = self.history.borrow_mut().as_mut() {
-            history.saved.take();
+            history.saved = [None, None];
         }
         self.waiting.take();
         self.ready_rows.take();
