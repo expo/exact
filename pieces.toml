@@ -1358,6 +1358,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [13, "Apply a mounted sheet’s bar and edge changes before layout using its last controller measurement (LLP 1245.000 S3)."],
   [11, "Let a named scroll view reach under a transparent UIKit sheet bar while retaining the other controller edges (LLP 1245.000 S3)."],
   [2, "Carry bar settings with the selected pane layout (LLP 1245.000 S4)."],
   [47, "Bind a measured scroll pair to the current pane controller and publish its layout (LLP 1245.000 S4)."],
