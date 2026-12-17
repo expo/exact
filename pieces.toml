@@ -3579,6 +3579,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [9, "Consume the Linux package buffer at decode so windows retain only decoded inputs (LLP 1231.000 D2)."],
   [28, "Serve native commands with the selected GTK transport and finish queued edits on close (LLP 1231.000 D15)."],
   [283, "Share a bounded HTTPS subscription across visible activities and commit updates on GTK receipts (LLP 1231.000 D30)."],
   [99, "Inherit the scheme, accent and caret through GTK controls, text and detached views (LLP 1231.000 D30)."],
