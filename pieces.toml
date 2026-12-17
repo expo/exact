@@ -2028,6 +2028,7 @@ grow = [
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
   [6, "Carry compact split placement through viewport samples and resizes (LLP 1212.003 D1)."],
+  [20, "Resolve controller allocations against the published visit index with a fallback during design replacement (LLP 1245.000 S3)."],
 ]
 
 [[piece]]
