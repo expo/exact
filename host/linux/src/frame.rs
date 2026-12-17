@@ -307,7 +307,7 @@ pub(crate) fn image_box(fit: u32, w: i32, h: i32, iw: f64, ih: f64) -> [f64; 4] 
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    /// Each pixel as `0xFFRRGGBB`. With hardware commands, an empty
+    /// Premultiplied `0xAARRGGBB`, opaque by default. With hardware commands, an empty
     /// buffer represents the uniform ground below the commands. A single
     /// word in a desktop viewport fills the surface until a partial draw.
     pub pixels: Vec<u32>,
@@ -369,7 +369,8 @@ impl Frame {
                     let (over, under) = (rgba >> (shift + 8) & 0xff, *pixel >> shift & 0xff);
                     ((over * alpha + under * (255 - alpha) + 127) / 255) << shift
                 };
-                0xff00_0000 | channel(16) | channel(8) | channel(0)
+                let coverage = alpha + ((*pixel >> 24) * (255 - alpha) + 127) / 255;
+                coverage << 24 | channel(16) | channel(8) | channel(0)
             };
         }
     }
@@ -445,6 +446,17 @@ impl Frame {
     /// Swap ink and ground in `rect`'s rounded shape: how the display shows the control
     /// the keys are on.
     pub fn invert(&mut self, rect: Rect, radii: Radii, clip: Clip) {
+        // Invert each premultiplied channel against its coverage.
+        self.transform(rect, radii, clip, |pixel| {
+            (pixel >> 24) * 0x0101_0101 - (pixel & 0x00ff_ffff)
+        });
+    }
+
+    pub(crate) fn clear(&mut self, rect: Rect, radii: Radii, clip: Clip) {
+        self.transform(rect, radii, clip, |_| 0);
+    }
+
+    fn transform(&mut self, rect: Rect, radii: Radii, clip: Clip, apply: impl Fn(u32) -> u32) {
         self.materialize();
         let seen = rect.intersect(clip.rect).intersect(self.bounds());
         for y in seen.y..seen.y + seen.h {
@@ -453,7 +465,7 @@ impl Frame {
             if from < to {
                 let start = (y as u32 * self.width) as usize;
                 for pixel in &mut self.pixels[start + from as usize..start + to as usize] {
-                    *pixel ^= 0x00ff_ffff;
+                    *pixel = apply(*pixel);
                 }
             }
         }
@@ -537,7 +549,12 @@ impl Frame {
     pub fn scaled(&self, scale: u32) -> Self {
         let scale = scale.max(1);
         if let Some(ink) = self.solid() {
-            return Self::new(self.width * scale, self.height * scale, ink.rotate_left(8));
+            let (width, height) = (self.width * scale, self.height * scale);
+            return Self {
+                width,
+                height,
+                pixels: vec![ink; (width * height) as usize],
+            };
         }
         let mut pixels = Vec::with_capacity(self.pixels.len() * (scale * scale) as usize);
         for row in self.pixels.chunks(self.width.max(1) as usize) {

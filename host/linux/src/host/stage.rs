@@ -117,6 +117,7 @@ where
             batch,
             &effect,
             None,
+            Default::default(),
         )
     }
 
@@ -178,6 +179,7 @@ where
             Some(quads),
             &effect,
             None,
+            Default::default(),
         )
     }
 
@@ -188,7 +190,8 @@ where
         self.stale = false;
     }
 
-    pub(crate) fn view(&self) -> View<'_> {
+    /// Borrow the applied revision and its current input and scroll state for painting.
+    pub fn view(&self) -> View<'_> {
         let (focus, caret) = self.painted_focus();
         View {
             snapshot: &self.snapshot,

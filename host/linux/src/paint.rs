@@ -177,6 +177,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         Some(quads),
         &|_| Effect::default(),
         reuse,
+        None,
     );
     if eligible && painted.rows.is_none() {
         painted.rows = RowRun::check(view, &painted);
@@ -205,6 +206,7 @@ pub struct View<'a> {
 /// What a subtree inherits from above it.
 #[derive(Clone, Copy)]
 struct Inherited {
+    surface: Option<Surface>,
     moving: bool,
     origin: (f32, f32),
     clip: Clip,
@@ -213,15 +215,31 @@ struct Inherited {
 }
 
 pub fn paint(view: &View<'_>) -> Painted {
+    paint_native(view, Surface::default(), &mut |_, _, _| false)
+}
+
+/// Presentation choices for one applied revision.
+#[derive(Clone, Copy, Default)]
+pub struct Surface {
+    /// A visible box that clears its clipped bounds before its children and
+    /// later siblings paint. Resolve the node in the current snapshot.
+    pub backdrop: Option<u32>,
+    /// Select the dark values of authored colours and neutral roles.
+    pub dark: bool,
+}
+
+/// Paint the current view into a CPU frame with the platform's label painter.
+pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native) -> Painted {
     paint_with::<false>(
         view,
         &Navigation::read(view.snapshot, view.companion, None),
         None,
         Vec::new(),
-        &mut |_, _, _| false,
+        native,
         None,
         &|_| Effect::default(),
         None,
+        Some(surface),
     )
 }
 
@@ -236,6 +254,15 @@ pub struct Label<'a> {
     pub ink: u32,
     pub button: bool,
     pub white_space: WhiteSpace,
+}
+
+impl Label<'_> {
+    pub fn field(&self, view: &View<'_>) -> bool {
+        view.snapshot
+            .item(self.id)
+            .and_then(|item| Kind::of(item.node.kind))
+            == Some(Kind::Field)
+    }
 }
 
 pub trait Native {
@@ -366,6 +393,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     mut batch: Option<&mut Vec<Quad>>,
     effect: &impl Fn(u32) -> Effect,
     previous: Option<&Painted>,
+    presentation: Option<Surface>,
 ) -> Painted {
     let bounds = Rect {
         w: view.size.0 as i32,
@@ -393,6 +421,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         rows: None,
     };
     let whole = Inherited {
+        surface: presentation,
         moving: false,
         origin: (0.0, 0.0),
         clip: Clip::to(bounds),
@@ -530,7 +559,8 @@ fn node<const HARDWARE: bool>(
     let alpha =
         (from.alpha as f32 * meta.map_or(1.0, |m| m.opacity.clamp(0.0, 1.0))).round() as u32;
     let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
-    let own_ink = text_ink(snapshot, id);
+    let surface = from.surface.unwrap_or_default();
+    let own_ink = text_ink(snapshot, id, surface.dark);
     let ink = own_ink.unwrap_or(from.ink);
     let delegated = native.delegate(id, kind, rect);
     let grid = native.grid();
@@ -544,7 +574,7 @@ fn node<const HARDWARE: bool>(
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut padding) = (SQUARE, (rect, SQUARE));
     if let Some(mut paint) =
-        box_paint(snapshot, id).filter(|_| !moving && !navigation.transparent(id))
+        box_paint(snapshot, id, surface.dark).filter(|_| !moving && !navigation.transparent(id))
     {
         radii = corners(&paint);
         if let Some(background) = sample.background {
@@ -559,6 +589,10 @@ fn node<const HARDWARE: bool>(
             batch,
             native,
         );
+    }
+    if surface.backdrop == Some(id) && kind == Kind::Box && !delegated && alpha != 0 {
+        out.frame
+            .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
     if let Some(picture) = source.and_then(|source| view.pictures.get(source)) {
@@ -575,8 +609,9 @@ fn node<const HARDWARE: bool>(
     }
     if kind.drawn_by_role() && !delegated {
         let disabled = record.flags & flag::DISABLED != 0;
+        let field = from.surface.is_some() && view.focus != Some(id) && view.caret != Some(id);
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, disabled, batch, native,
+            view, out, id, kind, rect, from.clip, alpha, disabled, field, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
@@ -689,26 +724,42 @@ fn node<const HARDWARE: bool>(
 }
 
 // Scene role indices are one-based. A literal colour has no role.
-fn neutral(role: exact_scene::ColourRole) -> Option<u32> {
+fn neutral(role: exact_scene::ColourRole, dark: bool) -> Option<u32> {
     let id = (role as u8).checked_sub(1)?;
-    Some(exact_schema::metrics::role_of(id)?.neutral_light)
+    let row = exact_schema::metrics::role_of(id)?;
+    Some(if dark {
+        row.neutral_dark
+    } else {
+        row.neutral_light
+    })
 }
 
-pub(crate) fn text_ink(scene: &Snapshot, id: u32) -> Option<u32> {
+pub(crate) fn text_ink(scene: &Snapshot, id: u32, dark: bool) -> Option<u32> {
     scene
         .row::<exact_scene::ColourRoles>(id)
-        .and_then(|(r, _)| neutral(r.text))
-        .or_else(|| scene.row::<TextColour>(id).map(|(r, _)| r.light))
+        .and_then(|(r, _)| neutral(r.text, dark))
+        .or_else(|| {
+            scene
+                .row::<TextColour>(id)
+                .map(|(r, _)| if dark { r.dark } else { r.light })
+        })
 }
 
-pub(crate) fn box_paint(scene: &Snapshot, id: u32) -> Option<Paint> {
+pub(crate) fn box_paint(scene: &Snapshot, id: u32, dark: bool) -> Option<Paint> {
     let mut paint = scene.row::<Paint>(id)?.0;
+    if dark {
+        paint.background_light = paint.background_dark;
+        paint.top_light = paint.top_dark;
+        paint.right_light = paint.right_dark;
+        paint.bottom_light = paint.bottom_dark;
+        paint.left_light = paint.left_dark;
+    }
     if let Some((roles, _)) = scene.row::<exact_scene::ColourRoles>(id) {
-        paint.background_light = neutral(roles.background).unwrap_or(paint.background_light);
-        paint.top_light = neutral(roles.top).unwrap_or(paint.top_light);
-        paint.right_light = neutral(roles.right).unwrap_or(paint.right_light);
-        paint.bottom_light = neutral(roles.bottom).unwrap_or(paint.bottom_light);
-        paint.left_light = neutral(roles.left).unwrap_or(paint.left_light);
+        paint.background_light = neutral(roles.background, dark).unwrap_or(paint.background_light);
+        paint.top_light = neutral(roles.top, dark).unwrap_or(paint.top_light);
+        paint.right_light = neutral(roles.right, dark).unwrap_or(paint.right_light);
+        paint.bottom_light = neutral(roles.bottom, dark).unwrap_or(paint.bottom_light);
+        paint.left_light = neutral(roles.left, dark).unwrap_or(paint.left_light);
     }
     Some(paint)
 }
@@ -891,6 +942,7 @@ fn face<const HARDWARE: bool>(
     layout_clip: Clip,
     alpha: u32,
     disabled: bool,
+    native_field: bool,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Radii {
@@ -905,6 +957,19 @@ fn face<const HARDWARE: bool>(
     let clip = grid.clip(layout_clip);
     let border = grid.widths(bounds, [1; 4]);
     let middle = rect.y + (rect.h - font::LINE as i32) / 2;
+    let title = |text, rect, ink, button| Label {
+        id,
+        text,
+        rect,
+        clip: layout_clip.within(rect),
+        ink,
+        button,
+        white_space: if button {
+            WhiteSpace::Nowrap
+        } else {
+            WhiteSpace::Pre
+        },
+    };
     match kind {
         Kind::Progress => {
             finish::<HARDWARE>(frame, batch, native);
@@ -934,7 +999,18 @@ fn face<const HARDWARE: bool>(
                 (false, true) => ("*".repeat(value.chars().count()), ink),
                 (false, false) => (value.to_string(), ink),
             };
-            let within = rect.inset([1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD]);
+            let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
+            if native_field
+                && native.label(
+                    view,
+                    frame,
+                    title(&shown, bounds.inset(padding), colour, false),
+                    batch,
+                )
+            {
+                return SQUARE;
+            }
+            let within = rect.inset(padding);
             let inside = clip.within(within);
             // The caret is at the text's end, which a text too long for the field is
             // moved left to show.
@@ -972,20 +1048,7 @@ fn face<const HARDWARE: bool>(
             }
             let label = label(view.snapshot, id);
             let clip = clip.within(rect);
-            if native.label(
-                view,
-                frame,
-                Label {
-                    id,
-                    text: &label,
-                    rect: bounds,
-                    clip: layout_clip.within(bounds),
-                    ink,
-                    button: true,
-                    white_space: WhiteSpace::Nowrap,
-                },
-                batch,
-            ) {
+            if native.label(view, frame, title(&label, bounds, ink, true), batch) {
                 return CONTROL_RADII;
             }
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;

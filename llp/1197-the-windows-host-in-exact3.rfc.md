@@ -1718,6 +1718,12 @@ Apply opacity to the premultiplied color and coverage together, inside the
 inherited clip and before the next sibling. Refuse a failed measurement or draw
 before publishing the frame or its targets.
 
+For a host that owns its scene, create one `Labels` on the window thread.
+Give its `platform()` to layout and its grid to the shared CPU painter
+(LLP 1231 D3). Blend coverage as well as color over a system backdrop.
+Check a half-opaque red glyph on clear pixels and an opaque sibling over
+that glyph. Call `check()` before presenting the frame.
+
 [Check](../host/windows/tests/labels.rs) the globe, Hebrew label and Arabic
 title, a click after wrapping at 150% scale, a rounded clip, half opacity
 and an opaque sibling over the text. The preview uses DirectWrite's own

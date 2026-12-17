@@ -78,6 +78,14 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - Each edge of a box is moved to the nearest pixel boundary, so boxes that share an edge in layout share it on the display. A pixel is in a shape when its centre is. Nothing is antialiased.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
+  - A CPU presenter can select the dark values of authored colours and neutral
+    roles. For a compositor backdrop, it names a box in the current revision.
+    Clear only the visible pixels of that box in paint order. Its children
+    and later siblings blend over transparent black. Store premultiplied
+    channels and preserve coverage through focus inversion and scaling.
+    The ordinary display stays opaque. Compare a single walk against black
+    and white grounds to within one level per channel, for both schemes
+    (`seeded_backdrop_matches_two_opaque_mattes_for_text_and_translucent_layers`).
   - A window can pair its own measurer with a [native label painter](../host/linux/src/paint.rs).
     Hand it the inherited clip and ink at the label's place in paint order.
     A button title follows the border and precedes focus inversion. The
@@ -88,6 +96,9 @@ These are the system interface's own rules, from its guide to writing an app (`d
     each input pixel to the last edge that rounded to it or earlier.
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
+    A CPU presenter can draw an inactive field through its label painter.
+    Preserve the inset, clip, placeholder colour, typed spaces and password
+    mask. Keep a focused field and its caret with the same editor.
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with

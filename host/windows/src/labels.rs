@@ -184,8 +184,11 @@ impl Drop for Apartment {
 // Bound scratch space even for a paragraph much larger than the viewport.
 const TILE_WIDTH: i32 = 512;
 const TILE_HEIGHT: i32 = 128;
-pub(super) struct Labels {
-    pub(super) grid: Grid,
+
+/// Per-window DirectWrite metrics and drawing on the window's STA thread.
+pub struct Labels {
+    /// Map layout units to the client pixels of the next frame.
+    pub grid: Grid,
     pub(super) shown: Grid,
     measure: Measurer,
     software: Option<Software>,
@@ -194,7 +197,7 @@ pub(super) struct Labels {
 }
 
 impl Labels {
-    pub(super) fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let apartment = Apartment;
@@ -209,11 +212,13 @@ impl Labels {
         }
     }
 
-    pub(super) fn platform(&self) -> Box<dyn StyledPlatform> {
+    /// Use these metrics when creating the engine for this window.
+    pub fn platform(&self) -> Box<dyn StyledPlatform> {
         Box::new(self.measure.clone())
     }
 
-    pub(super) fn check(&self) -> std::result::Result<(), String> {
+    /// Check both measurement and drawing before presenting the frame.
+    pub fn check(&self) -> std::result::Result<(), String> {
         self.measure.check()
     }
 
@@ -222,12 +227,8 @@ impl Labels {
         if clip.rect.is_empty() || label.text.is_empty() || label.ink & 255 == 0 {
             return Ok(None);
         }
-        let id = match view
-            .snapshot
-            .item(label.id)
-            .map(|item| item.children.as_slice())
-        {
-            Some([child]) if label.button => *child,
+        let id = match view.snapshot.item(label.id) {
+            Some(item) if label.button && item.children.len() == 1 => item.children[0],
             _ => label.id,
         };
         let meta = view.companion.nodes.get(&id);
@@ -260,7 +261,7 @@ impl Labels {
             } else if matches!(alignment, 1 | 3) && (alignment == 3) != style.rtl {
                 layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
             }
-            if label.button {
+            if label.button || label.field(view) {
                 layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             }
             let edges = layout.GetOverhangMetrics()?;
@@ -449,7 +450,7 @@ fn blend(pixel: &mut u32, bgra: &[u8], opacity: u32) {
         let sum = u32::from(bgra[i]) * opacity * 255 + (*pixel >> shift & 255) * (65025 - alpha);
         ((sum + 32512) / 65025).min(255) << shift
     };
-    *pixel = 0xff000000 | channel(0) | channel(1) | channel(2);
+    *pixel = channel(3) | channel(2) | channel(1) | channel(0);
 }
 
 impl Native for Labels {

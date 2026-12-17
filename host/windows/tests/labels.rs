@@ -2,7 +2,7 @@ use exact_windows::Program;
 
 const BLOCKS: &str = r##"component App:
   view:
-    column(width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
+    column(testId="base", width=360, height=48, position="relative", overflow="hidden", background-color="#ffffff", border-radius=0):
       text("██████████████████", position="absolute", left=-3, top=-20, width=900, font-size=72, opacity=0.5, color="#ff0000")
       box(position="absolute", left=92, top=0, width=22, height=48, background-color="#0000ff")
 "##;
@@ -106,6 +106,30 @@ mod native {
             )
             .unwrap();
         shown.unwrap()
+    }
+
+    #[test]
+    fn seeded_native_ink_preserves_coverage_over_a_backdrop() {
+        use display::paint::{paint_native, Surface};
+        use exact_windows::{Host, Labels};
+
+        let mut labels = Labels::new().unwrap();
+        let plan = contract::compile(BLOCKS).unwrap();
+        let size = (372, 320);
+        let links = exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral);
+        let host: Host =
+            Host::boot_measured(plan, "/", (), (), size, links, labels.platform()).unwrap();
+        let surface = Surface {
+            backdrop: Some(host.find("base").unwrap()),
+            dark: false,
+        };
+        let frame = paint_native(&host.view(), surface, &mut labels).frame;
+        labels.check().unwrap();
+        let [a, r, g, b] = frame.pixel(8, 24).unwrap().to_be_bytes();
+        assert_eq!((a, g, b), (r, 0, 0));
+        assert!((126..=130).contains(&a));
+        assert_eq!(frame.pixel(100, 24), Some(0xff0000ff));
+        assert_eq!(frame.pixel(365, 24), Some(0xffffffff));
     }
 
     #[test]

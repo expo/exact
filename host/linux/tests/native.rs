@@ -101,3 +101,70 @@ fn seeded_double_drawing_leaves_ink_in_a_native_button() {
     assert!(blank(rect.x - 1));
     assert!(!blank(rect.x + 6));
 }
+
+#[test]
+fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_the_host() {
+    use exact_linux::frame::Frame;
+    use exact_linux::paint::{paint_native, Label, Native, Quad, Surface, View};
+    use exact_scene::text::WhiteSpace;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Labels(Vec<String>);
+    impl Native for Labels {
+        fn label(
+            &mut self,
+            view: &View<'_>,
+            _: &mut Frame,
+            label: Label<'_>,
+            _: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            assert!(label.field(view) && !label.button);
+            assert_eq!(
+                label.ink,
+                if label.text == "Title" {
+                    0x9999_99ff
+                } else {
+                    0x0000_00ff
+                }
+            );
+            assert_eq!(label.white_space, WhiteSpace::Pre);
+            assert_eq!(label.rect, label.clip.rect);
+            assert_eq!((label.rect.x, label.rect.w), (4, 112));
+            self.0.push(label.text.to_owned());
+            true
+        }
+    }
+
+    let source = r#"component App:
+  view:
+    column:
+      input testId="title" placeholder="Title" aria-label="Title" width=120 height=32
+      input testId="code" type="password" aria-label="Code" width=120 height=32
+"#;
+    let size = (160, 80);
+    let host = Host::boot(contract::compile(source).unwrap(), "/", (), (), size).unwrap();
+    let title = host.find("title").unwrap();
+    let code = host.find("code").unwrap();
+    let mut labels = Labels::default();
+    let ordinary = host.stage_native(Vec::new(), &mut labels, |_| Default::default());
+    assert!(labels.0.is_empty());
+    let mut view = View {
+        typed: &HashMap::from([(code, "abc".into())]),
+        ..host.view()
+    };
+    let painted = paint_native(&view, Surface::default(), &mut labels);
+    assert_eq!(painted.controls, ordinary.controls);
+    assert_eq!(labels.0, ["Title", "***"]);
+    labels.0.clear();
+    let edits = HashMap::from([(title, "One  two".into()), (code, "abc".into())]);
+    view.typed = &edits;
+    view.focus = Some(code);
+    paint_native(&view, Surface::default(), &mut labels);
+    assert_eq!(labels.0, ["One  two"]);
+    labels.0.clear();
+    view.caret = Some(title);
+    let editing = paint_native(&view, Surface::default(), &mut labels);
+    assert!(labels.0.is_empty());
+    assert_eq!(editing.frame, exact_linux::paint::paint(&view).frame);
+}

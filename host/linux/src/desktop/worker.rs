@@ -505,7 +505,7 @@ fn project(
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
-        let background = paint::box_paint(scene, node).filter(|p| {
+        let background = paint::box_paint(scene, node, false).filter(|p| {
             in_port
                 || (cfg!(feature = "canvas-trial") && kind == Kind::Canvas)
                 || material(&meta).is_some()
@@ -724,7 +724,8 @@ fn project(
             .row::<exact_scene::Font>(style_node)
             .map(|(r, _)| r.size);
         let ink = symbol_ink.get(&style_node).copied().or_else(|| {
-            paint::text_ink(scene, style_node).or_else(|| paint::text_ink(scene, node))
+            paint::text_ink(scene, style_node, false)
+                .or_else(|| paint::text_ink(scene, node, false))
         });
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
@@ -813,6 +814,7 @@ fn project(
         batch.then_some(&mut *fills),
         &|id| effects.get(id),
         None,
+        Default::default(),
     );
     if !fills.is_empty() {
         limit_fills(&mut staged.frame, fills);

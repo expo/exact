@@ -268,7 +268,7 @@ pub(super) fn runs(
         runs.push(from_meta(
             m,
             title.len() as u32,
-            crate::paint::text_ink(scene, id),
+            crate::paint::text_ink(scene, id, false),
         ));
     }
     if !companion
