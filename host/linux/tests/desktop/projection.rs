@@ -126,6 +126,73 @@ fn seeded_canvas_keeps_controls_in_their_local_coordinates() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 #[allow(deprecated)]
+fn seeded_square_fill_skips_css_and_restores_shaped_faces() {
+    let (host, target) = counter();
+    let mut frames = replies(host, [Action::End]);
+    let c = frames[0]
+        .controls
+        .iter_mut()
+        .find(|c| c.target == target)
+        .unwrap();
+    c.kind = Kind::Pressable;
+    c.role = Role::Button;
+    c.group = false;
+    let (tx, _rx) = mpsc::channel();
+    let mut button = Native::create(
+        c,
+        tx,
+        Rc::new(Cell::new(0)),
+        &Default::default(),
+        #[cfg(feature = "providers")]
+        &views::Registry::default(),
+    )
+    .unwrap();
+    c.title.clear();
+    let window = Window::builder().child(&button.widget).build();
+    window.present();
+    for (radius, edge, rgba, css) in [
+        (0., 0., 0x1262bbff, false),
+        (0., 0., 0xaa3366ff, false),
+        (4., 0., 0x1262bbff, true),
+        (0., 0., 0xaa3366ff, false),
+        (0., 2., 0x1262bbff, true),
+        (0., 0., 0, false),
+        (0., 0., 0xaa3366ff, false),
+        (0., 0., 0, false),
+    ] {
+        c.palette = appearance::resolve(0, rgba == 0xaa3366ff);
+        c.background = (rgba != 0).then_some(exact_scene::Paint {
+            background_light: rgba,
+            top_left_x: radius,
+            top: edge,
+            top_light: 0xffffffff,
+            ..Default::default()
+        });
+        button.apply(c, 0);
+        let snapshot = gtk4::Snapshot::new();
+        snapshot.render_background(&button.widget.style_context(), 0., 0., 96., 32.);
+        assert_eq!(
+            snapshot.to_node().is_some(),
+            css,
+            "corner {radius}, edge {edge}"
+        );
+        button.widget.allocate(96, 32, -1, None);
+        let snapshot = gtk4::Snapshot::new();
+        window.snapshot_child(&button.widget, &snapshot);
+        let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 96, 32).unwrap();
+        if let Some(node) = snapshot.to_node() {
+            node.draw(&cairo::Context::new(&image).unwrap());
+        }
+        let i = (16 * 96 + 48) * 4;
+        let pixel = u32::from_ne_bytes(image.data().unwrap()[i..i + 4].try_into().unwrap());
+        assert_eq!(pixel, rgba.rotate_right(8), "corner {radius}, edge {edge}");
+    }
+    window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+#[allow(deprecated)]
 fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     let (host, target) = counter();
     let mut frames = replies(host, [Action::End]);
@@ -397,6 +464,7 @@ fn replies(host: Host<(), impl Http>, actions: impl IntoIterator<Item = Action>)
         16.,
         Instant::now(),
         Channels {
+            system_dark: false,
             entry: Default::default(),
             #[cfg(feature = "commands")]
             commands: false,
@@ -765,4 +833,73 @@ fn seeded_scroll_keeps_mounted_rows_over_the_viewport_until_refill() {
     assert_eq!(position.offset, 0.);
     scroll.apply(&first);
     assert_eq!(shown(), 0);
+}
+
+#[test]
+fn seeded_scheme_command_alone_repaints_the_retained_controls() {
+    let plan = contract::compile(
+        r##"component App:
+  action night:
+    setScheme("dark")
+  action day:
+    setScheme("light")
+  action auto:
+    setScheme("system")
+  view:
+    column:
+      button testId="night" appearance="none" background-color="light-dark(#ffffff, #223344)" press=night:
+        text "Night" color="light-dark(#102030, #fedcba)"
+      button "Day" testId="day" press=day
+      button "System" testId="auto" press=auto
+"##,
+    ).unwrap();
+    #[cfg(feature = "reader-trial")]
+    let provider = reader::Documents::default();
+    #[cfg(not(feature = "reader-trial"))]
+    let provider = ();
+    let host: Host<(), _> = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
+    let target = |name| {
+        let node = host.find(name).unwrap();
+        Target {
+            visit: 1,
+            node,
+            generation: host
+                .surface()
+                .view
+                .snapshot
+                .item(node)
+                .unwrap()
+                .node
+                .generation,
+        }
+    };
+    let night = target("night");
+    let day = target("day");
+    let auto = target("auto");
+    let frames = replies(
+        host,
+        [
+            Action::Presented(1),
+            Action::Press(night),
+            Action::Press(day),
+            Action::Presented(1),
+            Action::Presented(2),
+            Action::SystemDark(true),
+            Action::Presented(3),
+            Action::Press(auto),
+            Action::Presented(4),
+            Action::SystemDark(false),
+            Action::End,
+        ],
+    );
+    let colors: Vec<_> = frames
+        .iter()
+        .map(|f| {
+            let button = f.controls.iter().find(|c| c.target == night).unwrap();
+            (button.background.unwrap().background_light, button.ink)
+        })
+        .collect();
+    let light = (0xffffffff, Some(0x102030ff));
+    let dark = (0x223344ff, Some(0xfedcbaff));
+    assert_eq!(colors, [light, dark, light, dark, light]);
 }

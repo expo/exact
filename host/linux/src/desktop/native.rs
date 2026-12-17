@@ -5,6 +5,7 @@ use gtk4::{
     accessible::State, AccessibleRole as Ar, AccessibleTristate as Tri, InputHints, InputPurpose,
     ProgressBar, ScrolledWindow, Spinner, TextView,
 };
+use std::fmt::Write;
 
 // An empty GTK cycle can finish between native activation and the reply.
 // Advance only the pending clock source. GTK still runs layout and paint.
@@ -49,6 +50,63 @@ fn advance_frame(source: &glib::Source, now: i64, interval: i64) {
     }
 }
 
+glib::wrapper! {
+    struct Pressable(ObjectSubclass<PressableData>)
+        @extends Button, Widget,
+        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget, gtk4::Actionable;
+}
+
+#[derive(Default)]
+struct PressableData {
+    fill: Cell<u32>,
+}
+
+#[glib::object_subclass]
+impl ObjectSubclass for PressableData {
+    const NAME: &'static str = "ExactDesktopPressable";
+    type Type = Pressable;
+    type ParentType = Button;
+}
+
+impl ObjectImpl for PressableData {}
+impl ButtonImpl for PressableData {}
+impl WidgetImpl for PressableData {
+    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        let rgba = self.fill.get();
+        if rgba & 255 != 0 {
+            let w = self.obj();
+            let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
+            snapshot.append_color(
+                &gdk::RGBA::new(r, g, b, a),
+                &graphene::Rect::new(0., 0., w.width() as f32, w.height() as f32),
+            );
+        }
+        self.parent_snapshot(snapshot);
+    }
+}
+
+impl Pressable {
+    // A solid face needs only a paint invalidation. Keep shaped faces in CSS.
+    fn update_face(&self, c: &Control) -> bool {
+        let fill = c.background.filter(|p| {
+            c.material.is_none()
+                && c.sticky.is_none()
+                && [p.top, p.right, p.bottom, p.left] == [0.; 4]
+                && [
+                    (p.top_left_x, p.top_left_y),
+                    (p.top_right_x, p.top_right_y),
+                    (p.bottom_left_x, p.bottom_left_y),
+                    (p.bottom_right_x, p.bottom_right_y),
+                ] == [(0., 0.); 4]
+        });
+        let rgba = fill.map_or(0, |p| p.background_light);
+        if self.imp().fill.replace(rgba) != rgba {
+            self.queue_draw();
+        }
+        fill.is_some()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
@@ -67,6 +125,11 @@ impl Background {
         });
         if properties != *old {
             css.load_from_string(&format!("* {{{properties}}}"));
+            // Clearing the last declaration can leave a cached background
+            // in the next child snapshot, even after the style is empty.
+            if properties.is_empty() {
+                w.queue_draw();
+            }
             *old = properties;
         }
     }
@@ -77,7 +140,6 @@ impl Background {
 mod tests;
 
 fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
-    use std::fmt::Write;
     write!(css, "background: #{rgba:08x};").unwrap();
     if kind == Kind::Pressable {
         // The scene owns the fill, including any intermediate colors.
@@ -160,7 +222,7 @@ fn captioned_symbol(button: &Button, c: &Control) {
             .unwrap()
             .set_icon_name(Some(name));
     } else if let Some(graphic) = &c.graphic {
-        graphic.apply(&icon);
+        graphic.apply(&icon, c.palette.dark);
     }
     icon.set_size_request(16, 16);
     let text = row.last_child().and_downcast::<Label>().unwrap();
@@ -504,15 +566,19 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                let builder = Button::builder().has_frame(c.kind == Kind::Button);
                 // The app draws the face. Avoid matching native hover rules on
                 // each pointer crossing, but keep the keyboard focus indicator.
                 let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    let button = builder.css_name("exact-pressable").build();
+                    let button: Button = glib::Object::builder::<Pressable>()
+                        .property("css-name", "exact-pressable")
+                        .property("has-frame", false)
+                        .build()
+                        .upcast();
                     let style = button_focus.get_or_init(|| {
                         let style = gtk4::CssProvider::new();
                         style.load_from_string(
-                            "*:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
+                            "* { padding: 0; min-width: 0; min-height: 0; border-width: 0; }\n\
+                             *:focus-visible { outline: 2px solid alpha(@theme_selected_bg_color, 0.5); outline-offset: -2px; }",
                         );
                         style
                     });
@@ -522,7 +588,7 @@ impl Native {
                         .add_provider(style, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
                     button
                 } else {
-                    builder.build()
+                    Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
                 if c.group {
                     let child = Fixed::new();
@@ -609,10 +675,13 @@ impl Native {
             scroll.apply(port);
         }
         let mut properties = String::new();
+        let pressable = w.downcast_ref::<Pressable>();
         if w.is::<Button>() {
             w.set_focus_on_click(!c.meta.retain_focus);
-            // The allocated box includes the authored padding.
-            properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
+            if pressable.is_none() {
+                // The allocated box includes the authored padding.
+                properties.push_str("padding: 0; min-width: 0; min-height: 0; border-width: 0;");
+            }
         }
         if let Some(icon) = w.downcast_ref::<gtk4::Image>() {
             icon.set_pixel_size(c.rect.w.min(c.rect.h));
@@ -620,9 +689,23 @@ impl Native {
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
         }
+        if c.palette.styled {
+            use exact_scene::ColourRole;
+            let (face, label) = match c.kind {
+                Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
+                Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
+                _ => (None, ColourRole::CanvasText),
+            };
+            if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
+                write!(properties, "background: #{fill:08x};").unwrap();
+            }
+            if let Some(ink) = c.ink.or_else(|| c.palette.role(label)) {
+                write!(properties, "color: #{ink:08x};").unwrap();
+            }
+        }
         if c.symbol.is_some() {
-            if let Some(light) = c.meta.tint.map(|pair| pair[0]).or(c.ink) {
-                properties.push_str(&format!("color: #{light:08x};"));
+            if let Some(ink) = c.meta.tint.map(|pair| c.palette.pick(pair)).or(c.ink) {
+                write!(properties, "color: #{ink:08x};").unwrap();
             }
         }
         if c.menu.as_ref().is_some_and(|m| m.opens()) {
@@ -639,8 +722,8 @@ impl Native {
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
             ));
         }
-        if let Some(p) = c.background {
-            use std::fmt::Write;
+        let solid = pressable.is_some_and(|button| button.update_face(c));
+        if let Some(p) = c.background.filter(|_| !solid) {
             if p.background_light & 255 != 0 {
                 push_fill(&mut properties, c.kind, p.background_light);
             }
@@ -733,9 +816,9 @@ impl Native {
         {
             captioned_symbol(w.downcast_ref::<Button>().unwrap(), c);
         } else if let Some(photo) = &c.photo {
-            photo.apply(w);
+            photo.apply(w, c.palette.dark);
         } else if let Some(graphic) = &c.graphic {
-            graphic.apply(w);
+            graphic.apply(w, c.palette.dark);
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
             field.set_placeholder_text(c.meta.placeholder.as_deref());
@@ -763,11 +846,12 @@ impl Native {
                 if let Some(old) = self.tint.take() {
                     text.style_context().remove_provider(&old);
                 }
-                if let Some([colour, _]) = c
+                if let Some(colour) = c
                     .meta
                     .preferences
                     .as_ref()
                     .and_then(|p| p.placeholder_colour)
+                    .map(|pair| c.palette.pick(pair))
                 {
                     let css = gtk4::CssProvider::new();
                     css.load_from_string(&format!("* {{color: #{colour:08x};}}"));
