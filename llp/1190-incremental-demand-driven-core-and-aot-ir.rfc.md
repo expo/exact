@@ -810,6 +810,10 @@ operands and jump targets. Every forward join must agree on stack
 depth, local count and the types of all values. Bindings of 16 to 512
 steps can use up to 32 number or boolean registers. A smaller body
 keeps ordinary dispatch and the upper bounds limit preparation work.
+Map jump targets to the emitted operations after removing steps that
+only bind a register. Arithmetic can read a register directly in place
+of an adjacent copy if no branch enters between the copy and its use.
+Keep the order of arithmetic operations and their original precision.
 A nonnumeric input or a missing field resumes the selected steps
 immediately after the slot read with its original value. Keep the
 read, trap site, evaluation order and numeric results of the ordinary

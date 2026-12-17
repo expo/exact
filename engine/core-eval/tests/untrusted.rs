@@ -556,3 +556,66 @@ fn projected_operators_keep_numeric_results_and_stack_limits() {
         assert_eq!(row_number(&wire, &steps).is_some(), depth == 32);
     }
 }
+
+#[test]
+fn projected_operands_keep_the_value_selected_at_a_join() {
+    use exact_core_eval::{one_nan, row_number};
+    use exact_plan::asm::Asm;
+
+    let plan = plan();
+    for join_at_operator in [false, true] {
+        let mut a = Asm::new();
+        let other = a.label();
+        let join = a.label();
+        a.load_slot(SlotsId(0))
+            .bind_local()
+            .number(7.)
+            .bind_local()
+            .load_local(0)
+            .number(0.)
+            .simple(Opcode::Lt)
+            .jump_if_false(other)
+            .load_local(0);
+        if join_at_operator {
+            a.load_local(1);
+        }
+        a.jump(join).place(other).load_local(1);
+        if join_at_operator {
+            a.load_local(0).place(join);
+        } else {
+            a.place(join).load_local(0);
+        }
+        a.simple(Opcode::Sub)
+            .drop_local()
+            .simple(Opcode::Neg)
+            .drop_local();
+        let wire = a.finish();
+        let steps = lower(&wire).unwrap();
+        let fast = row_number(&wire, &steps).unwrap();
+        for n in [
+            -f64::MAX,
+            -3.,
+            -0.,
+            0.,
+            f64::from_bits(1),
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            let mut row = Row {
+                input: Value::Number(n),
+                item: Value::Unit,
+                reads: 0,
+                copies: 0.into(),
+            };
+            let bits = |v| one_nan(v).as_number().unwrap().to_bits();
+            let expected = run(&steps, &plan, &mut row).unwrap();
+            let got = fast(&plan, &mut row, &Value::Unit).unwrap();
+            assert_eq!(
+                bits(expected),
+                bits(got),
+                "{n:?} join_at_operator={join_at_operator}"
+            );
+            assert_eq!(row.reads, 2);
+        }
+    }
+}
