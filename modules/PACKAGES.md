@@ -34,7 +34,7 @@ refuses a call on those targets with `contract-module-target-unsupported`.
 | [`@exact/notifications`](#exactnotifications) | Local reminders | `scheduleLocal` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
-| [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | Fails at runtime |
+| [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | Sign-ins fail at runtime |
 | [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |
 
 Contract imports a package's operations and result shapes. It cannot
@@ -157,11 +157,13 @@ Registers a periodic sync task with the operating system.
 | `unregisterSync` | `taskId: string` | `bool` | `background.sync` |
 | `enqueueTransfer` | `transferId: string`, `url: string` | `TransferReceipt` | `background.transfer`, `net.fetch` for the origin of `url` |
 
+`TransferReceipt` is `{ transferId: string, bytesTransferred: number }`.
 `minIntervalMs` is at least 15000. On Android, `permissions` needs
 `android.permission.ACCESS_NETWORK_STATE` and
-`android.permission.RECEIVE_BOOT_COMPLETED`. `exact check` refuses
-`enqueueTransfer` on every target with `manifest-grant-scope-owed`,
-because `app.json` cannot yet scope a grant to an origin. Not on the web.
+`android.permission.RECEIVE_BOOT_COMPLETED` for sync; `enqueueTransfer` is
+refused on Android and the web with `contract-module-target-unsupported`,
+and on iOS, macOS and Linux with `manifest-grant-scope-owed` because
+`app.json` cannot yet scope a grant to an origin. Not on the web.
 
 ### `@exact/clipboard`
 
@@ -235,8 +237,9 @@ Opens a listener on a loopback address or a Unix domain socket.
 
 `ListenerInfo` is `{ listenerId: number, address: string }`. `host` is
 `127.0.0.1`, `::1` or `localhost`, and port `0` picks a free port. On
-Android, `permissions` needs `android.permission.INTERNET`. Not on the
-web.
+Android, `permissions` needs `android.permission.INTERNET` for loopback
+listeners, and `bindUnixSocket` is refused with
+`contract-module-target-unsupported`. Not on the web.
 
 ### `@exact/media`
 
@@ -265,11 +268,13 @@ Schedules local notifications.
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
-On Android, `permissions` needs `android.permission.POST_NOTIFICATIONS`.
-On the web, `scheduleLocal` shows a notification only when the site
-already has notification permission, and no operation asks for it.
-`subscribePush` and `unsubscribePush` pass `exact check` on the web but
-fail at runtime.
+`PushSubscription` is `{ token: string, apnsEnvironment: string? }`. On
+Android, `permissions` needs `android.permission.POST_NOTIFICATIONS` for
+`scheduleLocal`, and `subscribePush` and `unsubscribePush` are refused with
+`contract-module-target-unsupported`. On the web, `scheduleLocal` shows a
+notification only when the site already has notification permission, and no
+operation asks for it. `subscribePush` and `unsubscribePush` pass
+`exact check` on the web but fail at runtime.
 
 ### `@exact/oauth`
 
@@ -299,9 +304,8 @@ Lets the person pick photos and videos, and reads the photo library.
 `PhotoAsset` is `{ id: string, kind: string }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
 it from an action that a person starts. For `queryLibrary`, add
-`NSPhotoLibraryUsageDescription` under `apple.permissions`, and
-`android.permission.READ_MEDIA_IMAGES` and
-`android.permission.READ_MEDIA_VIDEO` under `permissions`. On the web,
+`NSPhotoLibraryUsageDescription` under `apple.permissions`. Android refuses
+`queryLibrary` with `contract-module-target-unsupported`. On the web,
 `queryLibrary` passes `exact check` but fails at runtime. Not on Linux.
 
 ### `@exact/sign-in`
@@ -312,17 +316,19 @@ identity token for the app's server.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `signInWithApple` | `nonce: string` | `SignInCredential` | `signin.apple` |
-| `getAppleCredentialState` | `userId: string` | `string` | `signin.apple` |
+| `getAppleCredentialState` | `userId: string` | `enum<"authorized", "revoked", "not-found", "transferred">` | `signin.apple` |
 | `signInWithGoogle` | `nonce: string` | `SignInCredential` | `signin.google` |
 
 `SignInCredential` is `{ provider: string, identityToken: string,
-userId: string }`. `getAppleCredentialState` returns `"authorized"`,
-`"revoked"`, `"not-found"` or `"transferred"`. Pass a new nonce of 16 to
-256 bytes to each sign-in. The Apple operations need `apple.clientId`
-under `config["@exact/sign-in"]`, and the Google operation needs
-`google.serverClientId`. On the web, both sign-ins pass `exact check` but
-fail at runtime with `ClientIdGrantDenied`, because the web provider does
-not receive these settings. Not on Linux.
+userId: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
+nonce of 16 to 256 bytes to each sign-in. The Apple operations need
+`apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
+needs `google.serverClientId`. Android refuses `signInWithApple` and
+`getAppleCredentialState` with `contract-module-target-unsupported`. On the
+web, `signInWithApple` and `signInWithGoogle` pass `exact check` but fail
+at runtime with `ClientIdGrantDenied`, because the web provider does not
+receive these settings; `getAppleCredentialState` returns `"not-found"`.
+Not on Linux.
 
 ### `@exact/webview`
 

@@ -22,7 +22,7 @@ nothing.
 | `video` element | Yes | Yes | Yes | Yes | No |
 | `audio` element | Yes | No | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
-| Account sign-in | Yes | No | No | No | No |
+| Account sign-in | Yes | Yes | No | No | Yes |
 
 ## Read the time, the screen and the page
 
@@ -63,9 +63,11 @@ lists the fields of each resource.
 
 `exactDelivery()` gives the installed release of a native app, such as
 `version`, `buildNumber` and `staged`. `staged` is `true` when an update is
-ready to use. Call `deliveryActivate()` to switch to it. Linux does not
-support `deliveryActivate()`, and on Linux, `buildNumber` needs
-`app.buildNumber` in `app.json`.
+ready to use. Call `deliveryActivate()` to switch to it. On Linux,
+`deliveryActivate()` and `deliveryCheck()` require a signed live-update
+setup (`host.linux.updates` in `app.json` and `delivery.json`) and are
+refused in standalone apps; `buildNumber` reads `host.linux.buildNumber` or
+`app.buildNumber` in `app.json` (or `--build-number` on a release build).
 
 ```contract
 type Delivery = {
@@ -93,9 +95,10 @@ release reaches the app.
 `openURL(url)` opens a link in the system browser. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-`share(title=, text=, url=)` opens the system share sheet. Each value
-that you pass is a separate item in the sheet. On the web, `share` does
-not accept `files`.
+`share(title=, text=, url=, files=)` opens the system share sheet. Each
+value that you pass is a separate item in the sheet. On iOS and macOS,
+`files` accepts `#id` references to elements in the view. On the web,
+`share` does not accept `files`.
 
 ```contract
 component App:
@@ -133,9 +136,9 @@ component App:
 
 ## Play a haptic
 
-`haptic(kind)` plays a haptic. `kind` is `"selection"`, `"impact-light"`,
-`"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`,
-`"success"`, `"warning"` or `"error"`.
+`haptic(kind)` plays a haptic. `kind` is `"selection"`, `"impact"` (same as
+`"impact-medium"`), `"impact-light"`, `"impact-medium"`, `"impact-heavy"`,
+`"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`.
 
 ```contract
 component App:
@@ -160,9 +163,10 @@ component App:
 ## Play video and audio
 
 The `video` element plays a video. On the web and iOS, add `controls=true`
-to show playback controls. Android and macOS do not support `controls`,
-and Android plays only `.mp4` and `.m4v` files. The `audio` element runs
-on the web only.
+to show playback controls; Android and macOS do not support `controls`. On
+iOS, macOS and Android, remote videos use `http` or `https` URLs, and
+bundled video files must be `.mp4` or `.m4v`. The `audio` element runs on
+the web only.
 
 ```contract
 component App:
@@ -177,7 +181,7 @@ the app. Declare each kind under `live_activities` in `app.json`, with the
 component that draws it and the shape of its state. Start, update and end
 an activity with `startActivity`, `updateActivity` and `endActivity`, and
 read the running activities with `exactActivities()`. Linux shows each
-activity in a desktop window. The [Caltrain
+local (non-push) activity in a desktop window. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
 
 ## Read a game world
@@ -190,11 +194,15 @@ game](../web/AUTHORING.md#mount-a-built-game).
 
 ## Sign in to an account
 
-On the web, `exactAccount()` reads the signed-in account, and
-`exactSignIn()` and `exactSignOut()` sign the person in and out. The app
-needs a backend on its own origin that holds the tokens, and an `auth`
-block in `app.json` whose `web` entry names a cookie session. See
-[account sign-in](../web/README.md#account-sign-in).
+`exactAccount()` reads the signed-in account, and `exactSignIn()` and
+`exactSignOut()` sign the person in and out.
+
+- On the web, the app needs a backend on its own origin that holds the
+  tokens, and an `auth` block in `app.json` whose `web` entry names a
+  cookie session. See [account sign-in](../web/README.md#account-sign-in).
+- On iOS and Linux, the app needs an `auth` block with
+  `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
+  See the [Notes example](../apps/notes/README.md).
 
 ## Not available
 
