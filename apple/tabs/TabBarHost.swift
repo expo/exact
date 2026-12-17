@@ -47,6 +47,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
 
   private weak var sessionView: SessionView?
   private var tabController: UITabBarController?
+  private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
   private var barNode: UInt32 = 0
   private var outletNode: UInt32 = 0
@@ -183,6 +184,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       syncTabs(tbc: tbc, items: items, selectedIndex: Int(bar.selected_index), on: session)
     } else {
       tbc = UITabBarController()
+      appliedMinimize = 0
       tbc.delegate = self
       if #available(iOS 18.0, *) {
         tbc.mode = .tabBar
@@ -193,6 +195,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tabController = tbc
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
     }
+    #if os(iOS)
+      // Apply only authored changes so native overrides survive unrelated updates.
+      if #available(iOS 26.0, *), appliedMinimize != bar.minimize {
+        appliedMinimize = bar.minimize
+        switch bar.minimize {
+        case 1: tbc.tabBarMinimizeBehavior = .never
+        case 2: tbc.tabBarMinimizeBehavior = .onScrollDown
+        case 3: tbc.tabBarMinimizeBehavior = .onScrollUp
+        default: tbc.tabBarMinimizeBehavior = .automatic
+        }
+      }
+    #endif
     syncTabBarScope(
       barNode: bar.node, outletNode: bar.outlet, snapshot: snapshot, tbc: tbc, on: session)
     // The selected slot takes the outlet's navigation controller before UIKit shows it.

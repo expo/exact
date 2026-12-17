@@ -94,7 +94,7 @@ fn publish(
         .rev()
         .map(|&r| (r, None, false))
         .collect();
-    let mut found: Option<(u32, Option<u32>, bool, bool, Vec<TabSpec>)> = None;
+    let mut found = None;
 
     while let Some((node_id, parent_id, ancestor_hidden)) = stack.pop() {
         if route_nodes.contains(&node_id) {
@@ -121,7 +121,8 @@ fn publish(
                 .any(|t| t.eq_ignore_ascii_case("tablist"))
         }) {
             let authored_none = row.layout.is_some_and(|l| l.appearance & 0x0b == 10);
-            let vertical = row.properties.carried().is_some_and(|c| {
+            let carried = row.properties.carried();
+            let vertical = carried.as_ref().is_some_and(|c| {
                 matches!(
                     c.get(PropId::AccessibilityOrientation as u16),
                     Some(Value::Str(s)) if s.with_str(|w| w.eq_ignore_ascii_case("vertical"))
@@ -140,7 +141,19 @@ fn publish(
                             .iter()
                             .all(|t| !t.symbol.is_empty() && !t.title.is_empty())
                     {
-                        found = Some((node_id, parent_id, ancestor_hidden, hidden, tabs));
+                        let minimize = match carried
+                            .as_ref()
+                            .and_then(|c| c.get(PropId::TabBarMinimize as u16))
+                        {
+                            Some(Value::Str(s)) => s.with_str(|word| match word {
+                                "never" => 1,
+                                "on-scroll-down" => 2,
+                                "on-scroll-up" => 3,
+                                _ => 0,
+                            }),
+                            _ => 0,
+                        };
+                        found = Some((node_id, parent_id, ancestor_hidden, hidden, tabs, minimize));
                         break;
                     }
                 }
@@ -152,7 +165,9 @@ fn publish(
         }
     }
 
-    let Some((tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs)) = found else {
+    let Some((tablist_node, tablist_parent, tablist_ancestor_hidden, hidden, tabs, minimize)) =
+        found
+    else {
         return;
     };
 
@@ -186,6 +201,7 @@ fn publish(
             u32::from(hidden),
             selected_index,
             tabs.len() as u32,
+            minimize,
         ),
     );
     for (ordinal, tab) in tabs.into_iter().enumerate() {

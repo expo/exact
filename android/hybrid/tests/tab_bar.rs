@@ -53,7 +53,7 @@ component App:
           text "Active Workout 12:34"
           button press=toggleMini testId="mini-close":
             text "StopMini"
-      row role="tablist" testId="tabs" display=(current.name == "detail" ? "none" : "flex") height=56:
+      row role="tablist" tab-bar-minimize=(miniVisible ? "on-scroll-down" : "never") testId="tabs" display=(current.name == "detail" ? "none" : "flex") height=56:
         button role="tab" aria-controls="panel-workout" aria-selected=(nav.tab == "workout") press=pick("workout") testId="tab-workout" flex=1:
           image "symbol:home" width=22 height=22
           text "Workout"
@@ -112,6 +112,16 @@ component App:
     }
 
     #[test]
+    fn unknown_tab_bar_minimize_behavior_is_rejected() {
+        let source = NATIVE_TABS_APP.replace(
+            r#"(miniVisible ? "on-scroll-down" : "never")"#,
+            r#""sometimes""#,
+        );
+        let error = contract::compile(&source).err().expect("invalid behavior");
+        assert!(error.to_string().contains("tab-bar-minimize"), "{error}");
+    }
+
+    #[test]
     fn root_symbol_tablist_projects_tab_bar_items_badge_search_hidden_and_dynamic_accessory() {
         let plan = contract::compile(NATIVE_TABS_APP).expect("compile native tabs app");
         assert!(exact_core_link::plan_uses_native_tab_bar(&plan));
@@ -128,6 +138,7 @@ component App:
 
         let bar =
             portable_tab_bar(&session).expect("root symbol tablist must publish Table::TabBar");
+        assert_eq!(bar.minimize, 2);
         assert_eq!(bar.item_count, 3);
         assert_eq!(bar.selected_index, 0);
         assert_eq!(bar.hidden, 0);
@@ -197,6 +208,7 @@ component App:
         ));
         let _ = session.take_and_acknowledge_delta().unwrap();
         let bar3 = portable_tab_bar(&session).expect("tab bar after accessory unmount");
+        assert_eq!(bar3.minimize, 1);
         assert_eq!(
             bar3.accessory, 0,
             "unmounted navigationTabAccessory must clear TabBar.accessory"
