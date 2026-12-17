@@ -43,6 +43,13 @@ fn seeded_root_scroll_keeps_the_review_button_reachable() {
     let (hint, size_px) = prompt(&page);
     assert!(hint.w >= 324 && hint.y + hint.h <= review.area.y);
     assert_eq!(size_px, 36.);
+    let [banner, title, notice, email, ..] = &page.labels[..] else {
+        panic!("missing reservation labels")
+    };
+    assert_eq!((banner.size, title.size, notice.size), (29.25, 63., 33.75));
+    assert!(title.area.h >= 126 && notice.area.h >= 68);
+    assert!(title.area.y + title.area.h <= notice.area.y);
+    assert!(notice.area.y + notice.area.h <= email.area.y);
     for f in &page.fields {
         let label = page.labels.iter().find(|l| l.text == f.label).unwrap();
         assert_eq!(label.size, 31.5);
@@ -510,7 +517,6 @@ fn seeded_same_caption_buttons_before_and_after_fields_keep_distinct_actions() {
     let src = include_str!("../contact.contract")
         .replace("  action review:", "  action clear:\n    reviewed = \"\"\n  action review:")
         .replace("      text \"Dinner reservation\"", "      button \"Review\" press=clear width=96 height=36\n      text \"Dinner reservation\"")
-        .replace("font-size=28 height=36", "font-size=16 height=18")
         .replace("  state guests = \"\"", "  state guests = \"7\"");
     let mut form = load(&src).unwrap();
     let page = form.stage().unwrap();

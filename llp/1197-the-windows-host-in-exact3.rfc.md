@@ -2213,8 +2213,9 @@ Use `rem` for field minima. In the [reservation](../host/windows/form/contact.co
 give each paired column a minimum of eight `rem` so the longer label fits.
 Wrap the columns in reading order when they no longer fit side by side.
 Check the [layout](../host/windows/form/tests/plans.rs) at 145% with 403
-DIPs left after the scrollbar appears. Keep the draft out of the calculation. Let layout move the backgrounds,
-labels and native controls by the same offset.
+DIPs left after the scrollbar appears. Keep the draft out of the
+calculation. Let layout move the backgrounds, labels and native
+controls by the same offset.
 
 Allow one vertical scroll area covering the client. Reject overlapping
 controls and controls that scrolling cannot fully reveal. Give the
@@ -2231,7 +2232,15 @@ the client width. Reflow at the new width before installing controls.
 at 420 by 446 DIPs through 100%, 200%, 225% and back, including a
 stalled frame. Give the field labels room to grow in `rem`. Reserve
 nine `rem` for the guest prompt and let **Review** move to the next line.
-Longer headings and prose still need line wrapping.
+Give the title and notice a minimum height and prevent the column
+from shrinking either paragraph. With `white-space="pre-wrap"`,
+use the [D3 measurement](../host/windows/src/labels.rs) and the same
+DirectWrite format on the presenter. Keep the line width in DIPs
+when snapping the origin to a physical pixel. [Check](../host/windows/form/tests/desktop/labels.rs)
+the measured heights and ink on every line with 225% text at 125%
+display scaling. Keep live summaries on one line so typing cannot
+move the active control. When the form spans more than two screens,
+Page Up and Page Down move by one client height within the scroll range.
 
 Use the [system message font](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfofordpi)
 for native buttons. For larger text, target a nine-point caption scaled

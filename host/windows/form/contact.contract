@@ -15,10 +15,10 @@ component Contact:
   action edit(value: string):
     amount = value
   view:
-    scroll display="flex" flex-direction="column" width="100%" height="100%" box-sizing="border-box" padding=22 padding-bottom=12 gap=8 background-color="light-dark(#eef4f5, #111c22)":
-      text (reviewed == "" ? "EXACT   /   PRIVATE PREVIEW" : `Reviewing party of ${reviewed}`) color="light-dark(#12635c, #82dbca)" font-size=13 height=18
-      text "Dinner reservation" color="light-dark(#122c37, #f1f7fa)" font-size=28 height=36
-      text "Use sample details. Nothing is saved or sent." color="light-dark(#435e6b, #b9cbd2)" font-size=15 height=22
+    scroll display="flex" flex-direction="column" width="100%" height="100%" box-sizing="border-box" padding=22 padding-top=18 padding-bottom=12 gap=8 background-color="light-dark(#eef4f5, #111c22)":
+      text (reviewed == "" ? "EXACT / PRIVATE PREVIEW" : `Reviewing party of ${reviewed}`) color="light-dark(#12635c, #82dbca)" font-size="0.8125rem" flex-shrink=0 height="1.25rem"
+      text "Dinner reservation" color="light-dark(#122c37, #f1f7fa)" font-size="1.75rem" font-weight=600 flex-shrink=0 white-space="pre-wrap" min-height="2.375rem"
+      text "Use sample details. Nothing is saved or sent." color="light-dark(#435e6b, #b9cbd2)" font-size="0.9375rem" flex-shrink=0 white-space="pre-wrap" min-height="1.375rem"
       column gap=10 padding=16 background-color="light-dark(#ffffff, #1d303a)" border-radius=12:
         text "Email address" color="light-dark(#294350, #ddebeb)" font-size="0.875rem" height=20 min-height="1.25rem"
         input inputmode="email" value=email input=address aria-label="Email address" placeholder="guest@example.org" height=40 min-height="1.5625rem"

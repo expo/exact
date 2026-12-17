@@ -3416,6 +3416,7 @@ grow = [
   [72, "Follow Windows text size in active editors, including masked text and fields with fixed bounds (LLP 1197 D2 and D5)."],
   [184, "Reflow form fields at Windows text size and scroll the root to reveal keyboard focus (LLP 1197 D2 and D5)."],
   [55, "Fit the system font to native Windows buttons as text size and space change (LLP 1197 D5)."],
+  [39, "Measure and wrap Windows form paragraphs at the selected text size (LLP 1197 D3 and D5)."],
 ]
 
 [[piece]]
@@ -3473,6 +3474,7 @@ grow = [
   [385, "Measure and draw preview labels and button titles with DirectWrite in one window (LLP 1197 D3)."],
   [28, "Rasterize DirectWrite labels at client resolution and commit the input scale with the presented frame (LLP 1197 D1, D3)."],
   [283, "Present ordered DirectWrite layouts on the D3D11 back buffer and retain them through expose and retry (LLP 1197 D3, D4)."],
+  [16, "Share the DirectWrite measurer and text format with Windows forms (LLP 1197 D3)."],
 ]
 
 [[piece]]

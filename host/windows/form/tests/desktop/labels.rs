@@ -25,6 +25,8 @@ fn seeded_color_label_keeps_the_card_and_clips_to_one_line() -> Result<()> {
             },
             text: "🟩".into(),
             size: 28.,
+            weight: 600,
+            wrap: false,
             color: 0x122c37ff,
         };
         let area = view.physical(item.area);
@@ -131,4 +133,70 @@ fn seeded_contrast_replaces_the_page_and_visible_label_colors() -> Result<()> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn seeded_reservation_wraps_the_heading_and_notice_at_large_text_sizes() -> Result<()> {
+    let bytes = contract::compile(include_str!("../../contact.contract"))
+        .unwrap()
+        .encode();
+    let mut form = exact_windows_form::FormPlan::decode(&bytes)
+        .unwrap()
+        .open((403, 446))
+        .unwrap();
+    let first = form.stage().unwrap();
+    form.present(first.painted).unwrap();
+    assert!(form.resize_scaled((403, 446), 2.25).unwrap());
+    let page = form.stage().unwrap();
+    let view = Viewport {
+        text_scale: 2.25,
+        offset: 0,
+        pixels: (504, 558),
+        dpi: 120,
+        contrast: Some(Contrast {
+            paper: COLORREF(0xffffff),
+            text: COLORREF(0),
+        }),
+    };
+    unsafe {
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let surface = factory
+            .GetGdiInterop()?
+            .CreateBitmapRenderTarget(None, 1, 1)?;
+        let target = Line::software_target()?;
+        let dc = compose(&page, view, &surface, &factory, &target)?;
+        for (item, weight) in page.labels[1..3]
+            .iter()
+            .zip([DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_NORMAL])
+        {
+            let format = factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                item.size,
+                w!(""),
+            )?;
+            let chars: Vec<_> = item.text.encode_utf16().collect();
+            let layout = factory.CreateTextLayout(&chars, &format, item.area.w as f32, 4096.)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut metrics)?;
+            assert!(item.wrap);
+            assert_eq!(i32::from(item.weight), weight.0);
+            assert!(metrics.lineCount >= 2);
+            assert_eq!(item.area.h, metrics.height.ceil() as i32, "{}", item.text);
+            let rect = view.physical(item.area);
+            for i in 0..metrics.lineCount as i32 {
+                let y = rect.top
+                    + (rect.bottom - rect.top) * (2 * i + 1) / (2 * metrics.lineCount as i32);
+                assert!(
+                    (rect.left..rect.right).any(|x| GetPixel(dc, x, y).0 < 0x808080),
+                    "missing line {i} of {}",
+                    item.text
+                );
+            }
+        }
+    }
+    Ok(())
 }

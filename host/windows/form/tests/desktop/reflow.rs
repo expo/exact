@@ -136,7 +136,8 @@ pub(super) unsafe fn check_scroll(
         window.change_text_size(scale)?;
         let top = settle(form)?;
         assert_eq!(top.size(), (420, 446));
-        assert_eq!(top.offset, 0);
+        // The enlarged notice can push the active field below the first page.
+        assert!(top.offset == 0 || email.area.get().bottom >= top.pixels.1 - px(1.));
         assert_eq!(store.selection(), 1..4);
         assert!(email.area.get().bottom - email.area.get().top >= px(scale * 22.) + 4);
         visible(email.hwnd, top)?;
@@ -159,15 +160,19 @@ pub(super) unsafe fn check_scroll(
             window.tab(Some(pair[0]), false)?;
             visible(pair[1], settle(form)?)?;
         }
-        assert!(scroll_info(hwnd).nPos > 0);
-        for key in [VK_PRIOR, VK_NEXT] {
+        let bar = scroll_info(hwnd);
+        assert!(bar.nPos > 0);
+        let step = bar.nPage as i32;
+        let up = (bar.nPos - step).max(0);
+        let down = (up + step).min(bar.nMax + 1 - step);
+        for (key, offset) in [(VK_PRIOR, up), (VK_NEXT, down)] {
             assert!(window.page_key(&MSG {
                 hwnd: review,
                 message: WM_KEYDOWN,
                 wParam: WPARAM(key.0 as usize),
                 ..Default::default()
             })?);
-            assert_eq!(settle(form)?.offset == 0, key == VK_PRIOR);
+            assert_eq!(settle(form)?.offset, offset);
         }
         let wheel = WPARAM((WHEEL_DELTA as usize / 2) << 16);
         let bottom = Viewport::read(hwnd)?;
