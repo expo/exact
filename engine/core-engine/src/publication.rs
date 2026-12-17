@@ -1056,10 +1056,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         crate::native::publish_drop(node, &row.properties, sides, preview);
         #[cfg(exact_native)]
-        let href = row.properties.owned(StringProperty::Href).map_err(fault)?;
-        #[cfg(exact_native)]
-        let implicit_role = match href.filter(|s| !s.is_empty()) {
-            Some(href) => {
+        let implicit_role = match row.properties.owned(StringProperty::Href).map_err(fault)? {
+            Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
                 let external = !href.starts_with('/') || href.starts_with("//");
                 if external
@@ -1085,7 +1083,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             // An inline button retains its text kind for shaping. The shown
             // target still needs to accept presses on the run itself.
             #[cfg(target_os = "ios")]
-            None if SELECT & exact_core_plan::PROPERTY_WORDS != 0
+            _ if SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && kind == Kind::Text
                 && site.press
                 && row.properties.role() == Some(exact_scene::Role::Button as u32)
@@ -1097,7 +1095,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 None
             }
-            None => crate::carried::separator_role(kind, &row.properties),
+            _ => crate::carried::separator_role(kind, &row.properties),
         };
         // A carried `focusable` or `disabled` is the node's flag, as the current engine's
         // walk reads the property, and a carried accessibility state is a bit of its
