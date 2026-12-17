@@ -75,6 +75,7 @@ pub enum Op {
     /// The controls with this accessible name that a person could press in the settled
     /// hostless scene, in reading order.
     Named(String),
+    TestFocus(String),
     DragOffer(String),
     Show(Option<String>),
     /// Deliver a completion through the capability it answers, as the work named it.
@@ -255,6 +256,7 @@ pub enum Answer {
     Screen(Result<Vec<String>, String>),
     Layout(Result<Vec<f64>, String>),
     Named(Result<Vec<u32>, String>),
+    TestFocus(Result<bool, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),

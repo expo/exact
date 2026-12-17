@@ -114,6 +114,9 @@ pub trait Resolved {
         Err("the engine cannot read authored test values".into())
     }
     fn screen(&self) -> Result<Vec<String>, String>;
+    fn test_focus(&self) -> Result<Option<u32>, String> {
+        Err("this session cannot read field focus".into())
+    }
     /// Read a mounted drag source without initiating a gesture.
     fn drag_offer(&self, _node: u32) -> Result<Vec<exact_core_engine::Offered>, String> {
         Err("this session cannot read mounted drag sources".into())
@@ -288,6 +291,9 @@ impl Resolved for CoreEngine {
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         CoreEngine::screen(self)
+    }
+    fn test_focus(&self) -> Result<Option<u32>, String> {
+        Ok(self.authored_focus())
     }
     fn drag_offer(&self, node: u32) -> Result<Vec<exact_core_engine::Offered>, String> {
         self.offered(node)
