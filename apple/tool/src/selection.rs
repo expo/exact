@@ -489,27 +489,6 @@ fn emit_registry(
 #[path = "selection_account_tests.rs"]
 mod account_tests;
 
-#[test]
-fn separator_keys_follow_the_authored_handler_without_selecting_fields() {
-    let plan = |body| {
-        contract::compile(&format!(
-            "component App\n  state last = \"\"\n  action move(k: string)\n    last = k\n  view\n    column\n      {body}\n"
-        )).unwrap()
-    };
-    let passive = plan(r#"view role="separator" aria-label="Resize""#);
-    assert!(accessibility(&passive));
-    assert!(!separator_keys(&passive));
-    let active = plan(r#"view role="separator" tabindex=0 keydown=move"#);
-    assert!(separator_keys(&active));
-    assert!(!window_keys(&active));
-    assert!(!field_handles(&active, exact_plan::EventKind::Key));
-    assert!(separator_keys(&plan("view role=last keydown=move")));
-    assert!(!separator_keys(&plan(
-        "view role=\"separator\"\n      input aria-label=\"Edit\" keydown=move"
-    )));
-    assert!(!separator_keys(&plan("view role=\"region\" keydown=move")));
-}
-
 #[cfg(test)]
 #[path = "selection_tests.rs"]
 mod tests;
@@ -559,10 +538,20 @@ fn authored_native_hints(plan: &exact_plan::Plan) -> bool {
 }
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &exact_plan::Plan) -> bool {
-    selects_style(plan, |style, field| {
-        style["layout"] != true
-            || field.starts_with("border_")
-            || ["overflow_x", "overflow_y"].contains(&field)
+    view_region_styles(plan)
+        || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
+        || selects_style(plan, |style, field| {
+            style["layout"] != true
+                || field.starts_with("border_")
+                || ["overflow_x", "overflow_y"].contains(&field)
+        })
+}
+
+// These styles need a view even if the box has no other presentation.
+pub(crate) fn view_region_styles(plan: &exact_plan::Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        (text.contains("--exact-layout-margins-") || text.contains("--exact-readable-content-"))
+            && exact_kernel_style::style::env::reads_local_region(text)
     })
 }
 
@@ -966,44 +955,8 @@ pub fn landmarks(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, Some("LANDMARKS"))
 }
 
-/// An ordinary separator uses the accessibility presenter. Its adjustment
-/// needs the key route too when the handler can stop propagation.
-pub(crate) fn window_keys(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-
-    plan.nodes.iter().any(|node| {
-        node.handlers.iter().any(|h| match plan.handler(h).event {
-            EventKind::Keycapture => true,
-            EventKind::Key => !node.bindings.iter().any(|id| {
-                let binding = plan.binding(id);
-                binding.kind == BindingKind::Prop
-                    && binding.id == PropId::AccessibilityRole as u16
-                    && literal_string(plan, binding.expr) == Some("separator")
-            }),
-            _ => false,
-        })
-    }) || (plan.handlers.iter().any(|h| h.event == EventKind::Key)
-        && exact_core_plan::any_command(plan, |name, _| name == "stopPropagation"))
-}
-
-// Keyboard-backed separators have no text editor. Select a key receiver without
-// bringing in the editing window or field handlers for a standalone divider.
-pub(crate) fn separator_keys(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::{BindingKind, EventKind};
-
-    let roles = ["separator".to_owned()];
-    plan.nodes.iter().any(|node| {
-        node.handlers
-            .iter()
-            .any(|h| plan.handler(h).event == EventKind::Key)
-            && node.bindings.iter().any(|id| {
-                let b = plan.binding(id);
-                b.kind == BindingKind::Prop
-                    && b.id == PropId::AccessibilityRole as u16
-                    && names_role(plan, b.expr, &roles)
-            })
-    })
-}
+mod keys;
+pub(crate) use keys::{separator_keys, window_keys};
 
 pub(crate) fn status_announcements(plan: &exact_plan::Plan) -> bool {
     accessibility_rows(plan, Some("STATUS_ANNOUNCEMENTS"))
@@ -1324,7 +1277,17 @@ pub fn geometry_scroll(plan: &exact_plan::Plan) -> bool {
 }
 
 pub fn viewport(plan: &exact_plan::Plan) -> bool {
-    native_property(plan, &[PropId::ViewportFit]) || geometry_observations(plan, false)
+    native_property(plan, &[PropId::ViewportFit])
+        || geometry_observations(plan, false)
+        || reads_viewport(
+            plan,
+            &[
+                "safeAreaTop",
+                "safeAreaRight",
+                "safeAreaBottom",
+                "safeAreaLeft",
+            ],
+        )
 }
 
 pub(crate) fn reads_local_safe_area(text: &str) -> bool {
@@ -1407,10 +1370,6 @@ pub fn fold_env(plan: &exact_plan::Plan) -> bool {
             "horizontalViewportSegments",
             "verticalViewportSegments",
             "segments",
-            "safeAreaTop",
-            "safeAreaRight",
-            "safeAreaBottom",
-            "safeAreaLeft",
             "keyboardHeight",
         ],
     ) {

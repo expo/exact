@@ -134,21 +134,18 @@ pub(super) fn engine(
         .map_err(|e| e.to_string())?;
     #[cfg(exact_core_dynamic)]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    // The session shares this reference; the post-construction reads below need no copy.
+    let plan = exact_core_plan::PlanRef::new(plan);
     let host = HostInputs {
         viewport,
         platform: Box::new(Plain(measure)),
         column,
     };
-    #[cfg(any(
-        all(exact_core_product, not(exact_apple_world)),
-        all(feature = "tier2-text", exact_tier2_text)
-    ))]
-    let has_plan = plan.clone();
-    let mut engine = product(plan, id, host)?;
+    let mut engine = product(&plan, id, host)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
-    maybe_enable_row_pairs(&mut engine, &has_plan);
+    maybe_enable_row_pairs(&mut engine, &plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine, &has_plan);
+    crate::tier2_text::install(&mut engine, &plan);
     Ok(engine)
 }
 
@@ -208,7 +205,8 @@ pub(super) fn engine_styled(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
-    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let plan =
+        exact_core_plan::PlanRef::new(exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?);
     let host = HostInputs {
         viewport,
         #[cfg(exact_host_appkit)]
@@ -217,16 +215,11 @@ pub(super) fn engine_styled(
         platform,
         column,
     };
-    #[cfg(any(
-        all(exact_core_product, not(exact_apple_world)),
-        all(feature = "tier2-text", exact_tier2_text)
-    ))]
-    let has_plan = plan.clone();
-    let mut engine = product(plan, id, host)?;
+    let mut engine = product(&plan, id, host)?;
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
-    maybe_enable_row_pairs(&mut engine, &has_plan);
+    maybe_enable_row_pairs(&mut engine, &plan);
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
-    crate::tier2_text::install(&mut engine, &has_plan);
+    crate::tier2_text::install(&mut engine, &plan);
     Ok(engine)
 }
 
