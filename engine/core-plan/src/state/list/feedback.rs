@@ -843,9 +843,9 @@ impl List {
         // Try a jump threshold on each side when both extensions can fit a row.
         let side = height * JUMP_THRESHOLD;
         if side - compact[1] >= self.options.estimate {
-            // At the end of a jump, spare slots can cover a full step back.
+            // At either edge, use spare slots for the same return as on first layout.
             let reach = if head == 0. || tail == 0. {
-                height / 2.
+                height * (1. + APPKIT_OPENING_RESERVE) / 2.
             } else {
                 side
             };
