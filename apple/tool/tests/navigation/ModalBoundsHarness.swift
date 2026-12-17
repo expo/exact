@@ -240,6 +240,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func check(_ cond: Bool, _ msg: String) {
       if !cond { failures.append(msg) }
     }
+    func present(_ step: String) {
+      do {
+        try host.presentEntries()
+      } catch {
+        check(false, "\(step) presentEntries threw: \(error)")
+      }
+    }
     func waitUntil(timeoutMs: UInt64 = 2000, _ predicate: () -> Bool) async -> Bool {
       let deadline = Date(timeIntervalSinceNow: Double(timeoutMs) / 1000.0)
       while !predicate() && Date() < deadline {
@@ -1210,6 +1217,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           "modal pop failed to settle"
         )
 
+        let posts = host.posts
+        modalNav.presentingViewController?.dismiss(animated: true)
+        let detached = await waitUntil { modalNav.view.window == nil }
+        check(detached, "UIKit did not detach the sheet")
+        await drainPendingMainTurns()
+        check(
+          host.modals.navigation[2] == nil && host.posts == posts + 1,
+          "a sheet detached without a delegate callback must deliver one dismissal")
         applyStack([home], removed: [sheet.visit])
         _ = await waitUntil(timeoutMs: 1000) { host.modals.navigation[2] == nil }
       }
@@ -1222,11 +1237,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       snap.entries = [home, sheet]
       host.snapshot = snap
       host.entryByNode = [10: home, 20: sheet]
-      do {
-        try host.presentEntries()
-      } catch {
-        check(false, "presentEntries threw: \(error)")
-      }
+      present("sheet")
       _ = await waitUntil(timeoutMs: 1200) {
         host.modals.navigation[2]?.viewIfLoaded?.window != nil && !recorder.calls.isEmpty
       }
@@ -1308,11 +1319,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Dismiss sheet and verify reportedBounds cleared.
         snap.entries = [home]
         host.entryByNode = [10: home]
-        do {
-          try host.presentEntries()
-        } catch {
-          check(false, "dismiss presentEntries threw: \(error)")
-        }
+        present("dismiss")
         _ = await waitUntil(timeoutMs: 2500) {
           host.modals.navigation[2] == nil
             && window.rootViewController?.presentedViewController == nil
@@ -1331,11 +1338,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       snap.entries = [home, full]
       host.snapshot = snap
       host.entryByNode = [10: home, 30: full]
-      do {
-        try host.presentEntries()
-      } catch {
-        check(false, "fullscreen presentEntries threw: \(error)")
-      }
+      present("fullscreen")
       let presented = await waitUntil(timeoutMs: 1500) {
         host.modals.navigation[3]?.viewIfLoaded?.window != nil
       }
@@ -1397,11 +1400,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       snap.entries = [home]
       host.snapshot = snap
       host.entryByNode = [10: home]
-      do {
-        try host.presentEntries()
-      } catch {
-        check(false, "animated_modal home presentEntries threw: \(error)")
-      }
+      present("animated modal home")
       _ = await waitUntil(timeoutMs: 1200) { host.navigation[100]?.viewIfLoaded?.window != nil }
       await drainPendingMainTurns()
 
