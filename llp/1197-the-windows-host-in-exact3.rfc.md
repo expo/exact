@@ -1365,6 +1365,13 @@ dismissal against the picker window itself.
     above the form and check that its text stays readable through
     automation. Scroll the entire field away and require zero screen
     bounds, no caret, no rectangles and one empty visible range.
+  - Answer [IsOffscreen](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids)
+    from the [field window](../host/windows/editor/src/tsf/line.rs).
+    A field remains onscreen while any part of it intersects the
+    client, even if only its border shows. Apply the same rule to
+    password fields without reading their contents. [Check both providers](../host/windows/form/tests/desktop/reflow.rs)
+    before and after scrolling. Minimize the form and require offscreen
+    fields, no text rectangles and an empty visible range.
   - Expose the composition and target through [TextEdit](https://learn.microsoft.com/en-us/windows/win32/winauto/textedit-control-pattern).
     Send changed text before target notifications. [Check externally](../host/windows/form/tests/desktop/conversion.rs)
     for the final marked text on Enter and an empty string after
@@ -1475,6 +1482,18 @@ dismissal against the picker window itself.
     [Check](../host/windows/form/tests/desktop/delivery.rs) both bounds and order
     through a partial drain. Hold a frame across 384 edits, resize, focus
     transfer and two close requests. Expect one close after all edits.
+  - Treat [WM_CLOSE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)
+    as a request. It can arrive inside a text service notification or
+    [while peeking](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-peekmessagew)
+    at the next character. Stop taking input for this window. Back in
+    the pump, finish the focused field's pending movement and edits
+    before sending one close to the engine. Keep draining frame replies.
+    [Wait for the worker thread and window messages](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-msgwaitformultipleobjectsex)
+    so exit works even if a full queue refuses a final message.
+    [Close a wrapped draft](../host/windows/form/tests/desktop/reflow.rs)
+    after Home and an emoji, before the next paint. Request close again
+    from the text service during replay. Require the complete emoji
+    before close and exclude the character retrieved after the request.
   - On the [CPU presenter](../host/windows/form/src/desktop/paint.rs),
     read the window's client size and DPI after drawing offscreen and
     before copying the pixels. Skip the copy on a mismatch. Retire the
@@ -1502,8 +1521,19 @@ dismissal against the picker window itself.
     can dispatch messages. Check focus, the field binding, live revision
     and selection again before applying a command. Cancel on any change.
     [Dismiss an active menu](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-endmenu)
-    on close so the window pump observes the engine's final message.
+    on close so the window pump can finish pending edits.
     W3 still qualifies the Forma menu and touch handles.
+  - In an editable ordinary field with a constant `spellcheck=true`,
+    offer corrections for one selected word of up to 64 UTF-16 units.
+    Ask the [Windows spell checker](https://learn.microsoft.com/en-us/windows/win32/api/spellcheck/nn-spellcheck-ispellcheckerfactory)
+    for the [active keyboard language](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getkeyboardlayout)
+    only when the menu opens. Keep up to five distinct
+    [suggestions](https://learn.microsoft.com/en-us/windows/win32/api/spellcheck/nf-spellcheck-ispellchecker-suggest)
+    that change the word and fit the field. Keep the ordinary menu
+    available if the dictionary is missing. Check the edit target again
+    after the lookup and after the choice. Replace the selection in
+    [one undo step](../host/windows/form/tests/desktop/reflow.rs).
+    Continuous spelling marks remain open for W3.
   - Offer **Reconvert** only for a nonempty ordinary selection. Ask the
     [system text service](https://learn.microsoft.com/en-us/windows/win32/api/ctffunc/nn-ctffunc-itffnreconversion)
     for a [convertible range](https://learn.microsoft.com/en-us/windows/win32/api/ctffunc/nf-ctffunc-itffnreconversion-queryrange).

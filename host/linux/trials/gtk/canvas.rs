@@ -63,6 +63,8 @@ struct Session<P> {
     bindings: Vec<CanvasBinding>,
     clock: Option<Box<wall::Clock>>,
     size: (u32, u32),
+    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+    probe: Option<crate::live::Probe>,
     queries: crate::live::Queries,
     pending: HashMap<u64, DrawingCapability>,
     mail: Arc<Mailbox>,
@@ -242,6 +244,8 @@ fn launch<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         placements,
         #[cfg(all(feature = "activity-queries", not(feature = "activity-trial")))]
         placements: None,
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        witness: None,
         #[cfg(feature = "drawing-activities")]
         installed: None,
         #[cfg(feature = "drawing-activities")]
@@ -267,7 +271,9 @@ struct Ready {
     #[cfg(feature = "activity-queries")]
     placements: Option<Vec<api::activity::Placement>>,
     #[cfg(feature = "drawing-activities")]
-    installed: Option<api::delivery::Identity>,
+    installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
+    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+    witness: Option<updates::Witness>,
     #[cfg(feature = "drawing-activities")]
     commands: Option<commands::Policy>,
 }
@@ -411,13 +417,7 @@ fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     let (_worker, file) = activity::pin(&exe.with_file_name(api::live::FILE))?;
     loop {
         let (data, projector) = make();
-        let drawing = api::activity::Drawing {
-            drawers: data.canvas_surfaces(),
-            projector: projector.as_ref().map(|p| {
-                let (name, arity) = p.surface();
-                (name.to_owned(), arity)
-            }),
-        };
+        let drawing = roster(&data, &projector);
         let local = decode(&drawing, &bytes, checksum, &file)?;
         if local.plan.app_id != data.app_id() {
             return Err("the drawing source belongs to another app".into());
@@ -425,39 +425,115 @@ fn installed_with<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         if verify {
             return Ok(());
         }
-        #[cfg(feature = "page-activities")]
-        let pages = match local.page {
-            Some(page) => {
-                let documents = reader::Documents::admitted(page)?;
-                reader::check_process()?;
-                Pages {
-                    documents: Some(documents),
-                }
-            }
-            None => Pages::default(),
-        };
-        #[cfg(not(feature = "page-activities"))]
-        let pages = Pages::default();
-        let ready = Ready {
-            dev,
-            commands: Some(commands::Policy::read(&local.plan)),
-            name: local.name,
-            plan: local.plan,
-            file: file.clone(),
-            drawers: drawing.drawers,
-            providers: drawing
-                .projector
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect(),
-            pages,
-            placements: Some(local.placements),
-            installed: local.installed,
-        };
+        let ready = installed_ready(local, drawing, file.clone(), dev)?;
         if present(ready, data, scale, painter, projector)? == Exit::Closed {
             return Ok(());
         }
     }
+}
+
+#[cfg(feature = "drawing-activities")]
+fn roster<P: 'static>(
+    data: &impl DrawingSource,
+    projector: &Option<Box<dyn Projector<P>>>,
+) -> api::activity::Drawing {
+    api::activity::Drawing {
+        drawers: data.canvas_surfaces(),
+        projector: projector.as_ref().map(|p| {
+            let (name, arity) = p.surface();
+            (name.to_owned(), arity)
+        }),
+    }
+}
+
+#[cfg(feature = "drawing-activities")]
+fn installed_ready(
+    local: api::activity::Local,
+    drawing: api::activity::Drawing,
+    file: PathBuf,
+    dev: bool,
+) -> Result<Ready, String> {
+    #[cfg(feature = "page-activities")]
+    let pages = match local.page {
+        Some(page) => {
+            let documents = reader::Documents::admitted(page)?;
+            reader::check_process()?;
+            Pages {
+                documents: Some(documents),
+            }
+        }
+        None => Pages::default(),
+    };
+    #[cfg(not(feature = "page-activities"))]
+    let pages = Pages::default();
+    Ok(Ready {
+        dev,
+        commands: Some(commands::Policy::read(&local.plan)),
+        name: local.name,
+        plan: local.plan,
+        file,
+        drawers: drawing.drawers,
+        providers: drawing
+            .projector
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
+        pages,
+        placements: Some(local.placements),
+        installed: local.installed.as_ref().map(|id| id.facts()),
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        witness: None,
+    })
+}
+
+#[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+pub fn updated_vulkan<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
+    scale: BackingScale,
+    make: impl Fn() -> (D, Option<Box<dyn Projector<P>>>),
+) -> Result<(), String> {
+    vulkan::verify()?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let verify = match args.as_slice() {
+        [] => false,
+        [arg] if arg == "--verify" => true,
+        [arg] if arg == "--protocol" => {
+            println!("{}", api::Provider::DrawingActivities.protocol());
+            return Ok(());
+        }
+        _ => return Err("expected --protocol, --verify or no arguments".into()),
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let (_worker, file) = activity::pin(&exe.with_file_name(api::live::FILE))?;
+    let check = |content: &api::delivery::linked::Content,
+                 data: &D,
+                 projector: &Option<Box<dyn Projector<P>>>| {
+        if content.drawing != roster(data, projector)
+            || content.session.plan.app_id != data.app_id()
+        {
+            return Err("The installed drawing providers do not match the release.".to_owned());
+        }
+        Ok(())
+    };
+    updates::drawing::installed(
+        &exe,
+        &file,
+        verify,
+        |content| {
+            let (data, projector) = make();
+            check(content, &data, &projector)
+        },
+        |launch, mut content, mut witness| loop {
+            let (data, projector) = make();
+            check(&content, &data, &projector)?;
+            let mut ready = installed_ready(content.session, content.drawing, file.clone(), false)?;
+            ready.installed = Some(launch.facts.clone());
+            ready.witness = witness.take();
+            if present(ready, data, scale, vulkan::factory, projector)? == Exit::Closed {
+                return Ok(());
+            }
+            content = launch.open()?;
+        },
+    )
 }
 
 fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
@@ -468,6 +544,8 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     projector: Option<Box<dyn Projector<P>>>,
 ) -> Result<Exit, String> {
     let Ready {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        mut witness,
         dev,
         name,
         plan,
@@ -485,7 +563,15 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
     let exit = Rc::new(Cell::new(Exit::Closed));
     #[cfg(feature = "activity-queries")]
     let (activities, service) = placements.map(activity::connect).unzip();
+    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+    let cancel = witness.as_ref().map(updates::Witness::cancel_on_close);
+    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+    let probe = witness
+        .as_mut()
+        .map(|w| w.probe.insert(crate::live::Probe::default()).clone());
     let options = Options {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        witness,
         dev,
         canvas_exit: Some(exit.clone()),
         follow_canvas_scale: matches!(scale, BackingScale::Window),
@@ -495,7 +581,15 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         activities,
         ..Default::default()
     };
-    let (queries, supervisor) = crate::live::Queries::start(file)?;
+    let (queries, supervisor) = {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        let observed = probe
+            .clone()
+            .map(|p| crate::live::Queries::observed(file.clone(), p));
+        #[cfg(not(all(feature = "signed-network", feature = "vulkan-canvas")))]
+        let observed = None;
+        observed.unwrap_or_else(|| crate::live::Queries::start(file))?
+    };
     let result = window(name, options, move |font, channels| {
         let (size, scale) = match (scale, channels.events.recv()) {
             (BackingScale::Fixed(s), Ok(Action::Size(w, h))) => (worker::dimensions(w, h)?, s),
@@ -515,7 +609,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         let mut core: CoreEngine = CoreEngine::product(plan, 1, inputs, api::desktop_links())?;
         #[cfg(feature = "drawing-activities")]
         if let Some(identity) = installed {
-            core.set_delivery(identity.facts());
+            core.set_delivery(identity);
         }
         if let Some(c) = clock.as_ref() {
             c.boot(&mut core);
@@ -567,6 +661,8 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
             projector,
             providers,
             bindings: Vec::new(),
+            #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+            probe,
             queries,
             clock,
             size,
@@ -602,6 +698,10 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
             channels,
         )
     });
+    #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+    if let Some(stop) = cancel {
+        stop();
+    }
     supervisor.join().map_err(|_| "query supervisor failed")?;
     result.map(|()| exit.get())
 }
@@ -897,6 +997,12 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         _: &[exact_image_api::ImageSize],
     ) -> Result<(), String> {
         self.shown = Some(painted);
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        if !self.backings.is_empty() {
+            if let Some(p) = &self.probe {
+                p.drawn();
+            }
+        }
         if let Some(ack) = self.ack.take() {
             if self.engine.acknowledge_canvas(&ack) != Verdict::Accepted {
                 return Err("canvas presentation refused".into());

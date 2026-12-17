@@ -515,6 +515,8 @@ fn seeded_canvas_keeps_the_document_when_a_message_follows_a_timer() {
     );
     let (queries, thread) = crate::live::Queries::start(PathBuf::new()).unwrap();
     let mut app: Session<Motion> = Session {
+        #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
+        probe: None,
         engine,
         queries,
         pages: Pages {
