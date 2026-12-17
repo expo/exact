@@ -270,6 +270,43 @@ fn mac_mounts_select_their_own_transition_gate() {
 }
 
 #[test]
+fn mac_layout_transition_selects_among_closed_durations() {
+    let config = MacosAppConfig::defaults_for("Panel");
+    let source = r#"component App:
+  state ms = 0
+  state label = "slow"
+  view:
+    view width=200 height=120 -exact-layout-transition=(ms > 0 ? (ms <= 100 ? "100ms ease-out" : ms <= 200 ? "200ms ease-out" : "400ms ease-out") : "none")
+"#;
+    let plan = contract::compile(source).unwrap();
+    let code = exact_core_link::emit_appkit(&plan, false, false, true, true).unwrap();
+    assert!(code.contains("skip_transition(true)"));
+    for seconds in [0.1f32, 0.2, 0.4] {
+        let op = format!("layout_duration({})", seconds.to_bits());
+        assert!(code.contains(&op), "{op}");
+    }
+    let selection = select_for_plan(&plan, &config, true);
+    assert!(selection.layout_transitions);
+    let (_, links) = emit_links(&selection);
+    assert!(links.contains("layout_timing"));
+    // Arms that differ in more than duration, or that the build cannot bound, stay refused.
+    for bad in [
+        "\"400ms linear\"",
+        "\"400ms ease-out 20ms\"",
+        "\"400ms steps(3)\"",
+        "\"opacity 400ms ease-out\"",
+        "label",
+    ] {
+        let source = source.replace("\"400ms ease-out\"", bad);
+        let plan = contract::compile(&source).unwrap();
+        assert!(
+            exact_core_link::emit_appkit(&plan, false, false, true, true).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn sharing_requires_an_appkit_picker_only_when_used() {
     let app = tempfile::tempdir().unwrap();
     let plan = contract::compile(
