@@ -330,6 +330,7 @@ pub(crate) struct OwnerPolicy {
     pub element_scroll: bool,
     pub scroll_policy: bool,
     pub view_margins: bool,
+    pub controller_margins: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_completion: bool,
@@ -429,6 +430,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || crate::selection::view_region_styles(plan),
         arrangement,
         scroll_policy,
+        controller_margins: crate::selection::native_property(
+            plan,
+            &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
+        ),
         view_margins: crate::selection::native_property(
             plan,
             &exact_schema::safe_area::MARGIN_PROPERTIES,
@@ -472,6 +477,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.window_host && (hooks.owner.controller_margins || hooks.resident || hooks.development)
+    {
+        out.push_str(include_str!("../../../swift/ControllerMargins.swift"));
+    }
     if hooks.owner.view_margins || hooks.resident || hooks.development {
         out.push_str(include_str!("../../../swift/ViewMargins.swift"));
     }
@@ -774,8 +783,7 @@ impl super::SwiftHooks {
         if self.fold_env {
             out.push_str(
                 "@MainActor func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }\n\
-                 @MainActor func foldSampleNeedsReport(_ view: SessionView) -> Bool { FoldHost.ensure(on: view).needsReport(for: view) }\n\
-                 @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets) -> Int32 { FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets) }\n\
+                 @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets, _ changed: Bool) -> Int32? { FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets, changed: changed) }\n\
                  @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] { FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height) }\n\
                  @MainActor func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }\n",
             );
