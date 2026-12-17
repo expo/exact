@@ -243,8 +243,15 @@ fn set(
         )));
     }
     if matches!(id, K::Transition | K::LayoutTransition) {
-        if value.as_str()?.trim() != "none" {
-            return Some(Declaration::Clear);
+        let text = value.as_str()?.trim();
+        if text != "none" {
+            // A layout choice carries its duration; the plan fixed the rest of its timing.
+            let seconds = (id == K::LayoutTransition)
+                .then(|| exact_core_plan::presentation::layout_duration(text))
+                .flatten();
+            return Some(seconds.map_or(Declaration::Clear, |s| {
+                Declaration::Paint(super::paint::PaintOp::layout_duration(s.to_bits()))
+            }));
         }
         return Some(Declaration::Paint(super::paint::PaintOp::skip_transition(
             id == K::LayoutTransition,
@@ -451,6 +458,7 @@ fn set(
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")
                 && !exact_kernel_style::style::env::reads_local_region(&lower)
+                && !exact_kernel_style::style::env::reads_window_insets(&lower)
                 && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
                 && exact_kernel_style::style::theme::names(text.trim())
@@ -649,6 +657,8 @@ pub(super) fn appkit_metric(
             false,
             Some(
                 "-exact-grouped-card-fill"
+                | "-exact-grouped-symbol-tint"
+                | "-exact-grouped-checkmark-tint"
                 | "-exact-grouped-card-radius"
                 | "-exact-grouped-separator-gap"
                 | "-exact-grouped-card-inset"
@@ -694,7 +704,20 @@ fn parse_metric(
     column: Column,
     allow_roles: bool,
 ) -> Option<Declaration> {
-    let parsed = parse_with_roles(plan, b, written, allow_roles)?;
+    // A template symbol can inherit its view's live tint even when text uses
+    // literal colours. Keep explicit theme colours on the usual path.
+    let symbol_tint = !b.written
+        && matches!(
+            value.as_str(),
+            Some("-exact-grouped-symbol-tint" | "-exact-grouped-checkmark-tint")
+        )
+        && b.id == exact_kernel_style::StyleId::TextColor as u16
+        && written.as_str() == Some("AccentColor")
+        && !plan
+            .theme
+            .iter()
+            .any(|r| plan.str(r.role).eq_ignore_ascii_case("AccentColor"));
+    let parsed = parse_with_roles(plan, b, written, allow_roles || symbol_tint)?;
     use exact_core::style_ir::StylePropId as P;
     use exact_kernel_style::style::metrics;
     let Declaration::Set(length @ (StyleValue::Length(_) | StyleValue::Points(_))) = &parsed else {
@@ -1237,3 +1260,7 @@ pub(super) fn fixed_template(p: &Plan, b: &BindingsRow) -> Option<Value> {
     }
     exact_core_eval::run(&exact_core_eval::lower(code).ok()?, p, &mut Closed).ok()
 }
+
+#[cfg(test)]
+#[path = "style_tests.rs"]
+mod tests;

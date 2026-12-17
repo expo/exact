@@ -7,7 +7,7 @@ use exact_windows_editor::{
 };
 use exact_windows_password::{Element, Focus, Password};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-use windows::Win32::UI::TextServices::TS_E_NOLAYOUT;
+use windows::Win32::{System::Diagnostics::Debug::MessageBeep, UI::TextServices::TS_E_NOLAYOUT};
 use windows_core::{ComObject, PCWSTR};
 
 const HORIZONTAL_PADDING: i32 = 10;
@@ -25,6 +25,28 @@ enum Active {
 enum Input {
     Move(Motion, bool, u16),
     Unit(u16, u16),
+    Key(EditKey, u16),
+}
+
+#[derive(Clone, Copy)]
+enum EditKey {
+    Break,
+    Delete { forward: bool },
+    DeleteWord { forward: bool },
+    History { redo: bool },
+}
+
+impl EditKey {
+    // An unavailable history step needs no edit notification or repaint.
+    fn apply(self, store: &Store, count: u16) -> Result<bool> {
+        match self {
+            Self::Break => store.insert_breaks(count)?,
+            Self::Delete { forward } => store.delete_repeated(forward, count)?,
+            Self::DeleteWord { forward } => store.delete_words(forward, count)?,
+            Self::History { redo } => return if redo { store.redo() } else { store.undo() },
+        }
+        Ok(true)
+    }
 }
 
 struct Pending {
@@ -46,10 +68,10 @@ impl Pending {
             return None;
         };
         (store.edit_target().as_ref() == Some(&self.target))
-            .then(|| (*motion, self.moves_before_typing(store)))
+            .then(|| (*motion, self.moves_before_edit(store)))
     }
 
-    fn moves_before_typing(&self, store: &Store) -> bool {
+    fn moves_before_edit(&self, store: &Store) -> bool {
         use Motion::{Down, Left, LineEnd, LineStart, Right, Up};
 
         if !store.preparing() {
@@ -59,7 +81,7 @@ impl Pending {
             match input {
                 Input::Move(Left | Right | Up | Down | LineStart | LineEnd, ..) => (),
                 Input::Move(..) => return false,
-                Input::Unit(..) => return true,
+                Input::Unit(..) | Input::Key(..) => return true,
             }
         }
         false
@@ -67,6 +89,7 @@ impl Pending {
 }
 
 pub(super) struct Control {
+    pub id: exact_windows_editor::Field,
     pub hwnd: HWND,
     pub area: Cell<RECT>,
     pub revision: Cell<u64>,
@@ -75,16 +98,23 @@ pub(super) struct Control {
     access: Option<access::Access>,
     store: RefCell<ComObject<Store>>,
     multiline: bool,
+    submit: bool,
+    spellcheck: bool,
     pending: Cell<Option<Pending>>,
     wheel: Cell<i32>,
     drag_point: Cell<Option<LPARAM>>,
     drag_timer: Cell<usize>,
     word_drag: Cell<Option<([usize; 2], EditTarget)>>,
-    line: Line,
+    pub(super) line: Line,
 }
 
 impl Control {
-    pub unsafe fn new(parent: HWND, face: &Face, revision: u64) -> Result<Self> {
+    pub unsafe fn new(
+        parent: HWND,
+        face: &Face,
+        revision: u64,
+        #[cfg(feature = "gpu-fields")] device: &exact_windows_editor::tsf::FieldDevice,
+    ) -> Result<Self> {
         let title: Vec<_> = face.label.encode_utf16().chain([0]).collect();
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -124,9 +154,14 @@ impl Control {
                 Keyboard::Search => IS_SEARCH,
             }
         });
-        let store = Store::open(hwnd, document, face.multiline, scope);
+        let store = if face.read_only {
+            Store::read_only(hwnd, document, face.multiline)
+        } else {
+            Store::open(hwnd, document, face.multiline, scope)
+        };
         let access = (!face.secure).then(|| access::Access::new(hwnd, face, store.clone()));
         Ok(Self {
+            id: face.field,
             hwnd,
             private,
             access,
@@ -135,6 +170,8 @@ impl Control {
             active: RefCell::default(),
             store: RefCell::new(store),
             multiline: face.multiline,
+            submit: face.submit,
+            spellcheck: face.spellcheck,
             pending: Cell::default(),
             wheel: Cell::default(),
             drag_point: Cell::default(),
@@ -143,6 +180,9 @@ impl Control {
             line: if face.secure {
                 Line::new()?
             } else {
+                #[cfg(feature = "gpu-fields")]
+                let line = device.line(hwnd)?;
+                #[cfg(not(feature = "gpu-fields"))]
                 let line = Line::interactive(hwnd)?;
                 match &face.placeholder {
                     Some((text, color)) => line.with_placeholder(text, *color)?,
@@ -160,6 +200,13 @@ impl Control {
         Ok(())
     }
 
+    pub(super) fn fit_text(&self, scale: f32, dpi: u32, area: RECT) -> Result<()> {
+        // A fixed box must still show a full row between its focus borders.
+        let room = (area.bottom - area.top - 4) as f32;
+        let limit = room / (22. * dpi as f32 / 96.);
+        self.store().set_text_scale(scale.min(limit.max(1.)))
+    }
+
     pub(super) fn set_limit(&self, limit: Option<u32>) {
         let units = limit.map_or(i32::MAX as usize, |n| n as usize);
         match &self.private {
@@ -168,7 +215,7 @@ impl Control {
         }
     }
 
-    fn store(&self) -> ComObject<Store> {
+    pub(super) fn store(&self) -> ComObject<Store> {
         self.store.borrow().clone()
     }
 
@@ -181,7 +228,11 @@ impl Control {
 
     fn post(&self, window: &Window, mut edit: Edit) -> Result<()> {
         edit.displayed = self.revision.get();
-        window.post(Event::Edit(edit))
+        window.post(Event::Edit(edit))?;
+        if self.active.borrow().is_some() {
+            unsafe { window.reveal_area(self.area.get(), None)? };
+        }
+        Ok(())
     }
 
     fn flush(&self, window: &Window) -> Result<()> {
@@ -214,6 +265,7 @@ impl Control {
             self.post(window, edit)?;
         }
         let display = private.password.borrow().display(self.hwnd)?;
+        display.set_text_scale(self.store().text_scale())?;
         self.store.replace(display);
         Ok(())
     }
@@ -223,12 +275,12 @@ impl Control {
         if store.edit_target().as_ref() == Some(&pending.target) {
             return Some(pending);
         }
-        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONWARNING);
+        let _ = MessageBeep(MB_ICONWARNING);
         None
     }
 
-    // Only a visual movement needs the missing geometry. Keep typing
-    // directly in the live store until such a movement arrives.
+    // Only a visual movement needs the missing geometry. Apply edits
+    // directly to the live store until such a movement arrives.
     unsafe fn buffer(&self, window: &Window, mut input: Input) -> Result<bool> {
         if self.private.is_some() {
             return Ok(false);
@@ -246,8 +298,12 @@ impl Control {
                     return Ok(false);
                 }
                 if Self::try_move(&store, motion, extend, count)? {
-                    if request_rows {
+                    if request_rows || store.caret_in_last_view() {
                         self.paint()?;
+                    } else {
+                        // Let the next paint redirect the worker without
+                        // submitting intermediate positions in a key burst.
+                        InvalidateRect(Some(self.hwnd), None, false).ok()?;
                     }
                     return Ok(true);
                 }
@@ -287,6 +343,7 @@ impl Control {
         let Active::Plain(binding) = active.as_ref() else {
             return Ok(());
         };
+        let service = store.service_epoch();
         while let Some(input) = pending.inputs.pop_front() {
             match input {
                 Input::Move(motion, extend, mut count) => {
@@ -308,11 +365,17 @@ impl Control {
                     binding.repeated_character(unit, count)?;
                     self.flush(window)?;
                 }
-            }
-            if !matches!(pending.inputs.front(), Some(Input::Unit(..))) {
-                if pending.inputs.is_empty() {
-                    return self.paint();
+                Input::Key(key, count) => {
+                    if key.apply(&store, count)? {
+                        self.flush(window)?;
+                    }
                 }
+            }
+            if !pending.inputs.is_empty() && store.service_epoch() != service {
+                let _ = MessageBeep(MB_ICONWARNING);
+                return self.paint();
+            }
+            if matches!(pending.inputs.front(), Some(Input::Move(..))) {
                 let Some(target) = store.edit_target() else {
                     return self.paint();
                 };
@@ -323,6 +386,7 @@ impl Control {
                     Draw::Replay(&pending)
                 })?;
                 if store.edit_target().as_ref() != Some(&pending.target) {
+                    let _ = MessageBeep(MB_ICONWARNING);
                     return Ok(());
                 }
             }
@@ -330,7 +394,7 @@ impl Control {
                 return Ok(());
             }
         }
-        Ok(())
+        self.paint()
     }
 
     fn try_move(store: &Store, motion: Motion, extend: bool, count: &mut u16) -> Result<bool> {
@@ -382,13 +446,16 @@ impl Control {
         let unit = |n: i32| (n * dpi as i32 + 48) / 96;
         let mut content = rect;
         content.left = unit(HORIZONTAL_PADDING);
-        content.top = if self.multiline {
-            unit(8)
-        } else {
-            ((content.bottom - unit(21)) / 2).max(2)
+        let store = self.store();
+        let text = store.text_scale() * dpi as f32 / 96.;
+        let center = |height: f32| ((rect.bottom - (height * text).round() as i32) / 2).max(2);
+        content.top = match (self.multiline, store.text_scale() > 1.) {
+            (true, true) => unit(8).min(center(22.)),
+            (true, false) => unit(8),
+            (false, _) => center(21.),
         };
         content.right -= unit(HORIZONTAL_PADDING);
-        content.bottom -= if self.multiline { unit(8) } else { 2 };
+        content.bottom -= if self.multiline { content.top } else { 2 };
         let visible = content.right > content.left && content.bottom > content.top;
         if matches!(request, Draw::Full) {
             let dc = GetDC(Some(self.hwnd));
@@ -399,17 +466,12 @@ impl Control {
                 ExcludeClipRect(dc, content.left, content.top, content.right, content.bottom);
             }
             let brush = HBRUSH(GetStockObject(DC_BRUSH).0);
-            SetDCBrushColor(dc, COLORREF(0xffffff));
+            let colors = self.line.contrast();
+            SetDCBrushColor(dc, colors.map_or(COLORREF(0xffffff), |c| c.paper));
             FillRect(dc, &rect, brush);
             let focused = GetFocus() == self.hwnd;
-            SetDCBrushColor(
-                dc,
-                if focused {
-                    COLORREF(0x765f16)
-                } else {
-                    COLORREF(0xd6cbc2)
-                },
-            );
+            let border = COLORREF(if focused { 0x765f16 } else { 0xd6cbc2 });
+            SetDCBrushColor(dc, colors.map_or(border, |c| c.text));
             FrameRect(dc, &rect, brush);
             if focused {
                 let _ = InflateRect(&mut rect, -1, -1);
@@ -418,7 +480,6 @@ impl Control {
             ReleaseDC(Some(self.hwnd), dc);
         }
         if visible {
-            let store = self.store();
             let (scroll, key) = match request {
                 Draw::Navigate(motion) => {
                     return self.line.paint_for_navigation(&store, content, dpi, motion)
@@ -432,9 +493,9 @@ impl Control {
                     (0, queued)
                 }
             };
-            let result = if let Some((motion, typing)) = key {
+            let result = if let Some((motion, editing)) = key {
                 self.line
-                    .prepare_for_key(&store, content, dpi, motion, typing)
+                    .prepare_for_key(&store, content, dpi, motion, editing)
             } else {
                 self.line.draw(&store, content, dpi, scroll).map(|_| ())
             };
@@ -452,6 +513,9 @@ impl Control {
     }
 
     pub unsafe fn invalidate(&self, msg: u32) -> Result<()> {
+        if self.active.borrow().is_some() {
+            self.store().clear_caret()?;
+        }
         if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
             self.store().invalidate_layout();
         } else {
@@ -550,6 +614,9 @@ impl Control {
             return Ok(());
         };
         let store = self.store();
+        if store.is_read_only() && command != WM_COPY {
+            return Ok(());
+        }
         let Some(target) = store.edit_target() else {
             return Ok(());
         };
@@ -570,7 +637,7 @@ impl Control {
             Ok(Some(text)) => text,
             Ok(None) => return Ok(()),
             Err(_) => {
-                let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONWARNING);
+                let _ = MessageBeep(MB_ICONWARNING);
                 return Ok(());
             }
         };
@@ -591,18 +658,22 @@ impl Control {
         self.paint()
     }
 
+    // Menu commands and WM_UNDO require the result before returning.
     unsafe fn history(&self, window: &Window, redo: bool) -> Result<bool> {
         self.resume(window, true)?;
-        if self.private.is_some() {
+        self.edit_key(window, EditKey::History { redo }, 1)
+    }
+
+    unsafe fn edit_key(&self, window: &Window, key: EditKey, count: u16) -> Result<bool> {
+        if self.private.is_some() || self.store.borrow().is_read_only() {
             return Ok(false);
         }
-        let store = self.store();
-        let changed = if redo { store.redo()? } else { store.undo()? };
-        if changed {
-            self.flush(window)?;
-            self.paint()?;
+        if self.buffer(window, Input::Key(key, count))? || !key.apply(&self.store(), count)? {
+            return Ok(false);
         }
-        Ok(changed)
+        self.flush(window)?;
+        self.paint()?;
+        Ok(true)
     }
 
     unsafe fn character(&self, window: &Window, unit: u16, count: u16) -> Result<bool> {
@@ -673,18 +744,37 @@ impl Control {
             changed |= self.character(window, unit, count)?;
             // Each edit belongs to the frame shown before this input.
             window.install()?;
-            if units >= remaining || self.private.is_some() || window.closing.get() {
+            if units >= remaining || self.private.is_some() || window.closing() {
                 break None;
             }
             remaining -= units;
             let Some(peeked) = next() else { break None };
-            // Peeking can dispatch a synchronous focus change.
-            if peeked.hwnd != self.hwnd || peeked.message != WM_CHAR || GetFocus() != self.hwnd {
+            // A sent close or focus change can run inside PeekMessage.
+            if window.closing()
+                || peeked.hwnd != self.hwnd
+                || peeked.message != WM_CHAR
+                || GetFocus() != self.hwnd
+            {
                 break Some(peeked);
             }
             msg = peeked;
         };
         Ok((following, changed))
+    }
+
+    pub(super) unsafe fn finish_input(&self, window: &Window) -> Result<()> {
+        self.resume(window, true)?;
+        self.flush(window)
+    }
+
+    pub(super) unsafe fn prepare_back(&self, window: &Window) -> Result<bool> {
+        self.finish_input(window)?;
+        let store = self.store();
+        if GetFocus() != self.hwnd || store.edit_target().is_none() {
+            return Ok(false);
+        }
+        store.stop_group();
+        Ok(true)
     }
 
     pub unsafe fn key(&self, window: &Window, msg: &MSG) -> Result<bool> {
@@ -695,6 +785,13 @@ impl Control {
             return Ok(true);
         }
         let down = msg.message == WM_KEYDOWN;
+        // A service can end composition inside TestKeyDown without eating Enter.
+        let displayed = self.revision.get();
+        let submit = self.submit
+            && down
+            && msg.wParam.0 == VK_RETURN.0 as usize
+            && msg.lParam.0 & (1 << 30) == 0
+            && !self.store().is_composing();
         let active = self.active.borrow().clone();
         if let Some(Active::Plain(binding)) = active.as_deref() {
             if binding.key(down, msg.wParam, msg.lParam)? {
@@ -712,7 +809,8 @@ impl Control {
         let ctrl = GetKeyState(VK_CONTROL.0.into()) < 0 && GetKeyState(VK_MENU.0.into()) >= 0;
         let key = VIRTUAL_KEY(msg.wParam.0 as u16);
         let count = (msg.lParam.0 as u16).max(1);
-        if matches!(key, VK_RETURN | VK_DELETE | VK_BACK) {
+        // Shift+Delete cuts only if the preceding keys left a selection.
+        if (key == VK_DELETE && shift && !ctrl) || (key == VK_RETURN && !self.multiline) {
             self.resume(window, true)?;
         }
         match key {
@@ -724,32 +822,48 @@ impl Control {
                 self.transfer(window, WM_CUT)?
             }
             VK_Z | VK_Y if ctrl => {
-                self.history(window, key == VK_Y || shift)?;
+                let redo = key == VK_Y || shift;
+                self.edit_key(window, EditKey::History { redo }, 1)?;
             }
             VK_TAB => {
                 drop(active);
-                let count = window.fields.get().unwrap().len();
-                let step = if shift { count - 1 } else { 1 };
-                window.activate((window.last.get() + step) % count);
+                window.tab(Some(self.hwnd), shift)?;
             }
             VK_RETURN if self.multiline => {
-                self.store().insert_breaks(count)?;
+                self.edit_key(window, EditKey::Break, count)?;
+            }
+            VK_RETURN if self.submit => {
+                if !submit || ctrl || shift {
+                    return Ok(true);
+                }
                 self.flush(window)?;
-                self.paint()?;
+                if GetFocus() != self.hwnd || !active.as_ref().is_some_and(|a| self.still_active(a))
+                {
+                    return Ok(true);
+                }
+                let store = self.store();
+                if let Some((field, revision)) = store.submit_target() {
+                    store.stop_group();
+                    window.post(Event::Submit {
+                        field,
+                        displayed,
+                        revision,
+                    })?;
+                }
             }
             VK_DELETE | VK_BACK => {
                 let forward = key == VK_DELETE;
                 if let Some(private) = &self.private {
                     self.change(window, private, |p| p.delete_key(forward, ctrl, count))?;
+                    self.paint()?;
                 } else {
-                    if ctrl {
-                        self.store().delete_words(forward, count)?;
+                    let edit = if ctrl {
+                        EditKey::DeleteWord { forward }
                     } else {
-                        self.store().delete_repeated(forward, count)?;
-                    }
-                    self.flush(window)?;
+                        EditKey::Delete { forward }
+                    };
+                    self.edit_key(window, edit, count)?;
                 }
-                self.paint()?;
             }
             _ => {
                 let motion = match key {
@@ -772,6 +886,7 @@ impl Control {
                     VK_END => Motion::End,
                     _ => return Ok(false),
                 };
+                window.reveal_area(self.area.get(), None)?;
                 if !self.buffer(window, Input::Move(motion, shift, count))? {
                     self.navigate(motion, shift, count)?;
                     self.paint()?;
@@ -820,19 +935,21 @@ impl Control {
             self.resume(window, true)?;
         }
         match msg {
+            REVEAL_RANGE => {
+                window.reveal_area(self.area.get(), Some(w.0 != 0))?;
+                InvalidateRect(Some(self.hwnd), None, false).ok()?;
+                return Ok(LRESULT(1));
+            }
             WM_SETFOCUS => {
-                let index = window
-                    .fields
-                    .get()
-                    .unwrap()
-                    .iter()
-                    .position(|f| f.hwnd == self.hwnd);
-                window.last.set(index.ok_or(E_UNEXPECTED)?);
+                window.last.set(self.hwnd);
+                window.reveal()?;
                 let active = if self.private.is_some() {
                     Active::Secure(Focus::acquire(self.hwnd)?)
                 } else {
                     let store = self.store();
-                    store.enable_history();
+                    if !store.is_read_only() {
+                        store.enable_history();
+                    }
                     store.repaint_on_service_edit();
                     Active::Plain(Binding::focus(&store)?)
                 };
@@ -886,19 +1003,8 @@ impl Control {
                 }
             }
             WM_MOUSEWHEEL if self.multiline => {
-                let units = self.wheel.get() - (w.0 >> 16) as i16 as i32;
-                self.wheel.set(units % WHEEL_DELTA as i32);
-                let steps = units / WHEEL_DELTA as i32;
-                if steps != 0 {
-                    let mut lines = 0u32;
-                    SystemParametersInfoW(
-                        SPI_GETWHEELSCROLLLINES,
-                        0,
-                        Some(std::ptr::from_mut(&mut lines).cast()),
-                        Default::default(),
-                    )?;
-                    // A page is UINT_MAX. The viewport caps scrolling at its height.
-                    let lines = steps.saturating_mul(lines.min(i32::MAX as u32) as i32);
+                let lines = wheel_lines(&self.wheel, w, i32::MAX)?;
+                if lines != 0 {
                     self.draw(Draw::Scroll(lines))?;
                 }
             }

@@ -1022,7 +1022,6 @@ where
         }
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.window.webpage_origin.as_deref());
-        let surface_messages = Self::collect_surface_messages(session);
         self.view.status.changed(false);
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
@@ -1033,7 +1032,6 @@ where
         ))]
         self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
-        self.window.surface_messages.extend(surface_messages);
         Verdict::Accepted
     }
 
@@ -1112,6 +1110,31 @@ where
         core::mem::take(&mut self.window.resolved_host_commands)
     }
 
+    /// The AppKit presenter applies an instant reveal with its scene or
+    /// discards it on refusal. Keep mixed effects in worker order.
+    #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+    pub fn take_frame_reveals(&mut self, shown: Acknowledgement) -> Vec<HostCommand> {
+        use HostCommand::{Reveal, RevealInsets};
+        use RevealPosition::Align;
+        let dialogs = &self.view.dialogs.in_flight;
+        let flight = &mut self.window.in_flight_host_commands;
+        if let Some((_, commands)) = flight {
+            let instant = |cmd: &HostCommand| {
+                matches!(
+                    cmd,
+                    RevealInsets(..) | Reveal(_, Align { smooth: false, .. })
+                )
+            };
+            if dialogs.as_ref().is_none_or(|(_, d)| d.is_empty())
+                && matches!(commands.last(), Some(Reveal(..)))
+                && commands.iter().all(instant)
+            {
+                return state::take_commands(flight, shown);
+            }
+        }
+        Vec::new()
+    }
+
     /// Drain host commands bound to an acknowledged revision (in exact post-apply order).
     #[cfg(not(exact_core_no_std))]
     pub fn take_acknowledged_host_commands(
@@ -1121,17 +1144,8 @@ where
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return Vec::new();
         }
-        let mut out = match self.window.in_flight_host_commands.take() {
-            Some((ack, cmds)) if ack == shown => cmds,
-            Some(other) => {
-                self.window.in_flight_host_commands = Some(other);
-                Vec::new()
-            }
-            None => Vec::new(),
-        };
-        if !self.window.resolved_host_commands.is_empty() {
-            out.append(&mut self.window.resolved_host_commands);
-        }
+        let mut out = state::take_commands(&mut self.window.in_flight_host_commands, shown);
+        out.append(&mut self.window.resolved_host_commands);
         out
     }
 
@@ -1176,22 +1190,24 @@ where
         (did_reset, opened_windows)
     }
 
-    pub(super) fn collect_surface_messages(
-        session: &mut exact_core_plan::Session<DATA, SELECT>,
-    ) -> Vec<crate::SurfaceMessage> {
-        let mut out = Vec::new();
+    fn collect_surface_messages(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if session.commands().is_empty() {
+            return;
+        }
         for args in session.drain_named_commands("postMessage") {
             if let (Some(text), Some(target)) = (
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) {
-                out.push(crate::SurfaceMessage {
+                self.window.surface_messages.push(crate::SurfaceMessage {
                     target: target.to_owned(),
                     text: text.to_owned(),
                 });
             }
         }
-        out
     }
 
     pub(super) fn apply_window_commit(
@@ -1200,6 +1216,7 @@ where
         did_reset: bool,
         opened_windows: Vec<(String, Option<String>, bool)>,
     ) {
+        self.collect_surface_messages();
         if did_route_change {
             self.sync_window_target();
         }

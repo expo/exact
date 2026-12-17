@@ -11,10 +11,24 @@ pub(crate) const TURN: usize = 64;
 pub(crate) struct Viewport {
     pub pixels: (i32, i32),
     pub dpi: u32,
+    pub text_scale: f32,
+    pub offset: i32,
+    #[cfg(windows)]
+    pub contrast: Option<exact_windows_editor::tsf::Contrast>,
 }
 
 pub(crate) enum Event {
     Edit(Edit),
+    Submit {
+        field: exact_windows_editor::Field,
+        displayed: u64,
+        revision: u64,
+    },
+    Press {
+        button: exact_windows_form::ButtonId,
+        displayed: u64,
+    },
+    Back,
     Paint(Viewport),
     Close,
 }

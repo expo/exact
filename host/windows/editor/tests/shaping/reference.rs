@@ -379,6 +379,25 @@ fn seeded_partial_font_queries_match_full_system_fallback(
     Ok(())
 }
 
+use local as fallback;
+
+fn field_format(factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+    unsafe {
+        factory.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            16.,
+            w!(""),
+        )
+    }
+}
+
+#[path = "worker.rs"]
+mod worker;
+
 mod local {
     include!("../../src/tsf/fallback.rs");
 
@@ -408,6 +427,12 @@ mod local {
         for phrase in [
             "A 東京駅 B 新宿駅 C 品川駅 ",
             "GPU 렌더링 CPU 테스트 16 ms ",
+            "नाम Name पता Address शहर City ईमेल Email ",
+            "নাম Name ঠিকানা Address শহর City ফোন Phone ",
+            "பெயர் Name முகவரி Address நகரம் City ",
+            "A ภูเก็ต B กรุงเทพ C เชียงใหม่ ",
+            "A ບ້ານ B ເມືອງ C ສະບາຍດີ ",
+            "A နေ B အချိန် C နာမည် D ရန်ကုန် ",
         ] {
             let units: Vec<_> = phrase.repeat(48).encode_utf16().collect();
             assert!(frequent(&units), "{phrase}");
@@ -417,10 +442,98 @@ mod local {
         for text in [
             "第1区 第2区 第3区 第4区 ".repeat(80),
             "한국어 입력 테스트 ".repeat(80),
+            "फ़ोन 1234 खाता नाम पता मोबाइल 555 100 ".repeat(80),
+            "ไทย 1 คน 2 เรา 3 ".repeat(80),
+            (0..128)
+                .map(|n| {
+                    format!(
+                        "Bus {}{} ",
+                        char::from_u32(0x915 + n / 16).unwrap(),
+                        char::from_u32(0x915 + n % 16).unwrap()
+                    )
+                })
+                .collect(),
             "Latin עברית كتب ".repeat(80),
             format!("A {}", "京".repeat(17)).repeat(80),
             (0..256)
                 .map(|n| format!("Stop {n} 北{} ", char::from_u32(0x4e00 + n).unwrap()))
+                .collect(),
+        ] {
+            assert!(!frequent(&text.encode_utf16().collect::<Vec<_>>()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_repeated_labels_can_follow_other_scripts_or_tabs() -> Result<()> {
+        for phrase in [
+            "Αθήνα 東京 Ελλάδα 新宿 Αθήνα 品川 ",
+            "Москва 서울 центр 한국어 данные 주소 ",
+            "محطة 東京 مدينة 新宿 عاصمة 品川 ",
+            "नाम Адрес पता Город शहर Имя ",
+            "สถานี 東京 เมือง 新宿 จังหวัด 品川 ",
+            "東京역 서울駅 南京駅 경로道 北駅 ",
+            "東京\t新宿\t品川\t北区\t",
+        ] {
+            let mut text: Vec<_> = phrase.repeat(64).encode_utf16().collect();
+            assert!(
+                Table::for_text(&text, None).is_some_and(|t| t.reuse),
+                "{phrase}"
+            );
+            assert!(!frequent(&text[..511]));
+            compare_layout(&text)?;
+            text.splice(32..32, "X🦊".encode_utf16());
+            compare_layout(&text)?;
+        }
+        for draft in [
+            "東京 上海 大阪 南京 京都 北京 ".repeat(64),
+            "한국어 입력 테스트 서울 구로 ".repeat(64),
+            "東京🐱 広島🐼 札幌🐽 ".repeat(64),
+            "1. 東京 2. 新宿 3. 品川 4. 北区 ".repeat(64),
+            "东京 ✓ 新宿 ✗ 広島 ✓ ".repeat(64),
+            (0..256)
+                .map(|n| format!("Москва 北{} ", char::from_u32(0x4e00 + n).unwrap()))
+                .collect(),
+        ] {
+            assert!(!frequent(&draft.encode_utf16().collect::<Vec<_>>()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_repeated_labels_use_whole_font_requests_across_scripts() -> Result<()> {
+        for phrase in [
+            "1\u{200b}東京 2\u{200b}新宿 3\u{200b}品川 ",
+            "1\u{2028}東京 2\u{2029}新宿 ",
+            "Name 𠀀𠀁 City 𠀂𠀃 ",
+            "Stop 金老 Place 樂金 ",
+            "Station ﾄｳｷｮｳ City ｼﾝｼﾞｭｸ ",
+            "Label ﾡﾢﾣ Code ﾤﾥﾦ ",
+            "Label ㄅㄆㄇㄈ Help ㄚㄛㄜ ",
+            "Name ⠝⠁⠍⠑ Code ⠉⠕⠙⠑ ",
+            "ከተማ City መንገድ Street ስም Name ",
+            "City ᐃᖃᓗᐃᑦ Name ᓄᓇᕗᑦ ",
+            "Name ᏣᎳᎩ Home ᎣᏏᏲ ",
+            "Name ꆈꌠꉙ City ꆈꌠ ",
+            "Name ꕙꔤ City ꕢꕎ ",
+        ] {
+            let mut text: Vec<_> = phrase.repeat(64).encode_utf16().collect();
+            assert!(frequent(&text), "{phrase}");
+            assert!(!frequent(&text[..511]));
+            compare_layout(&text)?;
+            let middle = text.len() / 2;
+            text.splice(middle..middle, "X🦊".encode_utf16());
+            compare_layout(&text)?;
+        }
+        for text in [
+            "1\u{a0}東京 2\u{202f}新宿 3　品川 4-北区 ".repeat(64),
+            "🔴 Red 🟢 Green 🟡 Yellow ".repeat(64),
+            "1 𠀀𠀁 2 𠀂𠀃 ".repeat(64),
+            (0..256)
+                .map(|i| format!("A {} ", char::from_u32(0x20000 + i).unwrap()))
+                .collect(),
+            (0..128)
+                .map(|i| format!("1\u{200b}北{} ", char::from_u32(0x4e00 + i).unwrap()))
                 .collect(),
         ] {
             assert!(!frequent(&text.encode_utf16().collect::<Vec<_>>()));
@@ -439,36 +552,104 @@ mod local {
         let defer = |text: &[u16]| defer_layout(text.len(), text.iter().copied());
         assert!(!defer(&units[..1023]));
         assert!(defer(&units[..1024]));
-        for syllable in [0x4e00, 0xac00] {
-            let mut text = [65; 1024];
-            for i in 0..31 {
-                text[i * 32 + 1] = syllable;
+        for source in [65, 97, 48, 57] {
+            for syllable in [0x4e00, 0xac00] {
+                let mut text = [source; 1024];
+                for i in 0..31 {
+                    text[i * 32 + 1] = syllable;
+                }
+                assert!(!defer(&text));
+                text[1023] = syllable;
+                assert!(defer(&text), "source {source}, label {syllable}");
             }
-            assert!(!defer(&text));
-            text[1023] = syllable;
-            assert!(defer(&text));
         }
+        for phrase in ["第1区 第2区 第3区 第4区 ", "1호선 2호선 3호선 4호선 "] {
+            let text: Vec<_> = phrase.repeat(80).encode_utf16().collect();
+            assert!(!defer(&text[..1023]));
+            assert!(defer(&text));
+            assert!(!frequent(&text));
+            assert!(!dense_fallback(text.len(), text.iter().copied()));
+        }
+        let labels: Vec<_> = "नाम Name पता Address शहर City ईमेल Email "
+            .repeat(40)
+            .encode_utf16()
+            .collect();
+        assert!(frequent(&labels));
+        assert!(!defer(&labels));
+        assert!(!defer(&[48; 8191]));
+        assert!(!defer(
+            &"12.5% 3,456.78 "
+                .repeat(256)
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        ));
+    }
+
+    #[test]
+    fn seeded_plain_worker_can_stop_without_replacing_system_fallback() -> Result<()> {
+        let text: Vec<_> = "Latin עברית كتب ".repeat(64).encode_utf16().collect();
+        unsafe {
+            let f: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let format = super::field_format(&f)?;
+            let stale = f.CreateTextLayout(&text, &format, 406., f32::MAX)?;
+            let stop = Arc::new(AtomicBool::new(true));
+            assert!(Table::for_text(&text, Some(&stop)).is_none());
+            assert_eq!(
+                measure(&f, &stale, &text, Some(&stop)).unwrap_err().code(),
+                windows::Win32::Foundation::E_ABORT
+            );
+            let fresh = f.CreateTextLayout(&text, &format, 406., f32::MAX)?;
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            fresh.GetMetrics(&mut metrics)?;
+            assert_eq!(measure(&f, &stale, &text, None)?, metrics);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_busy_mixed_worker_can_retire_a_measurement() -> Result<()> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let collect = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        let text = collect(&"Latin עברית كتب ".repeat(1024));
+        assert_eq!(text.len(), 16_384);
+        let table = Table::for_text(&text, Some(&stop)).unwrap();
+        assert!(table.reuse);
+        assert!(Arc::ptr_eq(table.stop.as_ref().unwrap(), &stop));
+        assert!(Table::for_text(&text, None).is_none());
+        assert!(Table::for_text(&text[..16_383], Some(&stop)).is_none());
+        for s in [
+            "עברית كتب ".repeat(2048),
+            "Μόνο עברית ".repeat(2048),
+            "Notes on the platform ".repeat(1024),
+            (0..2048).map(|n| format!("L{n:04} עברית كتب ")).collect(),
+            (0..4096)
+                .map(|n| format!("L {} ", char::from_u32(0x05d0 + n % 17).unwrap()))
+                .collect(),
+            "A very long marker עברית ".repeat(1024),
+        ] {
+            assert!(Table::for_text(&collect(&s), Some(&stop)).is_none());
+        }
+        compare_measured(&text, Some(&stop))?;
+        let arabic = collect(&"Visit بيروت  ".repeat(1500));
+        assert!(Table::for_text(&arabic, Some(&stop)).is_some_and(|t| t.reuse));
+        compare_measured(&arabic, Some(&stop))
     }
 
     fn compare_layout(text: &[u16]) -> Result<()> {
+        compare_measured(text, None)
+    }
+
+    fn compare_measured(text: &[u16], stop: Option<&Arc<AtomicBool>>) -> Result<()> {
         unsafe {
             let f: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = f.CreateTextFormat(
-                w!("Segoe UI"),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                16.,
-                w!(""),
-            )?;
+            let format = super::field_format(&f)?;
             format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 22., 17.)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
             let native = f.CreateTextLayout(text, &format, 406., f32::MAX)?;
             let fast = f.CreateTextLayout(text, &format, 406., f32::MAX)?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             native.GetMetrics(&mut metrics)?;
-            assert_eq!(metrics, measure(&f, &fast, text)?);
+            assert_eq!(metrics, measure(&f, &fast, text, stop)?);
             fast.cast::<IDWriteTextLayout2>()?.GetFontFallback()?;
             for at in 0..=text.len() as u32 {
                 for trailing in [false, true] {
@@ -489,7 +670,9 @@ mod local {
     fn seeded_local_mapping_requires_the_whole_request() -> Result<()> {
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let stop = Arc::new(AtomicBool::new(false));
             let table = Arc::new(Table {
+                stop: Some(stop.clone()),
                 reuse: true,
                 ..Default::default()
             });
@@ -545,6 +728,11 @@ mod local {
                 call(&i.to_string(), 0, i.to_string().len() as u32, normal)?;
             }
             assert_eq!(count(), 1024);
+            stop.store(true, Relaxed);
+            assert_eq!(
+                call("A", 0, 1, normal).unwrap_err().code(),
+                windows::Win32::Foundation::E_ABORT
+            );
             drop(table);
             assert_eq!(call("A", 0, 1, normal)?, regular);
             assert!(adapter.table.upgrade().is_none());
@@ -691,7 +879,7 @@ mod local {
         }
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let table = Table::for_text(&dense).unwrap();
+            let table = Table::for_text(&dense, None).unwrap();
             assert!(table.dense && !table.reuse);
             let local = Local::new(&factory, &table).unwrap();
             let adapter = local.to_interface::<IDWriteFontFallback1>();
