@@ -122,16 +122,14 @@ impl Measurer {
 
     fn metrics(&self, request: &Measurement<'_>) -> Result<Metrics> {
         let joined: String;
-        let text = if let [run] = request.runs {
+        let runs = request.runs;
+        let text = if let [run] = runs {
             run.text.as_ref()
         } else {
-            joined = request.runs.iter().map(|run| run.text.as_ref()).collect();
+            joined = runs.iter().map(|run| run.text.as_ref()).collect();
             &joined
         };
-        let face = request
-            .runs
-            .first()
-            .map_or(request.paragraph.strut, |run| run.style);
+        let face = runs.first().map_or(request.paragraph.strut, |r| r.style);
         let style = Style {
             size: face.font_size,
             weight: face.font_weight,
@@ -225,28 +223,26 @@ impl Labels {
         if clip.rect.is_empty() || label.text.is_empty() || label.ink & 255 == 0 {
             return Ok(None);
         }
-        let id = match view.snapshot.item(label.id) {
+        let snapshot = view.snapshot;
+        let id = match snapshot.item(label.id) {
             Some(item) if label.button && item.children.len() == 1 => item.children[0],
             _ => label.id,
         };
         let meta = view.companion.nodes.get(&id);
         let paragraph = meta.and_then(|m| m.paragraph);
         let style = Style {
-            size: paragraph.map(|p| p.size).filter(|&s| s > 0.).unwrap_or(16.),
-            weight: paragraph
-                .map(|p| p.weight)
-                .filter(|&w| w > 0)
-                .unwrap_or(400),
+            size: paragraph.filter(|p| p.size > 0.).map_or(16., |p| p.size),
+            weight: paragraph.filter(|p| p.weight > 0).map_or(400, |p| p.weight),
             italic: meta.is_some_and(|m| m.font_slant != 0),
             rtl: paragraph.and_then(|p| p.rtl).unwrap_or(false),
             space: label.white_space,
         };
         let rect = label.rect;
-        let alignment = view
-            .snapshot
-            .row::<TextStyle>(id)
-            .map_or(0, |(s, _)| s.alignment);
-        let alignment = if label.button { 2 } else { alignment };
+        let alignment = if label.button {
+            2
+        } else {
+            snapshot.row::<TextStyle>(id).map_or(0, |s| s.0.alignment)
+        };
         let centered = label.button || label.field(view);
         let key = (style, rect.w, rect.h, centered, alignment);
         // The same layout may still be in a displayed text layer. Set its
