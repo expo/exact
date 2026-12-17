@@ -3,6 +3,31 @@
 import UIKit
 import ExactKit
 
+struct TabAppearance: Equatable {
+    enum Phase { case appearing, disappearing }
+    private var generation: UInt64 = 0
+    fileprivate(set) var phase: Phase?
+
+    mutating func begin(_ phase: Phase) {
+        generation &+= 1
+        self.phase = phase
+    }
+}
+
+@MainActor protocol TabAppearanceOwner: UIViewController {
+    var tabAppearance: TabAppearance { get set }
+    var host: NavigationHost? { get }
+}
+
+extension TabAppearanceOwner {
+    func finishTabAppearance(_ phase: TabAppearance.Phase, started: TabAppearance) {
+        // Ending a child's transition can synchronously start the owner's next one.
+        guard tabAppearance == started, started.phase == phase else { return }
+        tabAppearance.phase = nil
+        host?.finishTabAppearance(self)
+    }
+}
+
 /// Record of a stack controller temporarily replaced because a retained `UITab` kept
 /// `UIViewController.tab != nil` across a `tabContainer` offer.
 struct ReplacedPinnedStack {
@@ -649,8 +674,7 @@ extension NavigationHost {
     // Direct offers stay synchronous unless this owner already has a cold offer pending.
     var tabAppearancePending: Bool {
         guard tabHandoff.activatingOwnerTerm == tabOwnerTerm else { return false }
-        return (tabOwner as? TabController)?.changingAppearance == true
-            || (tabOwner as? DrawnTabContainer)?.changingAppearance == true
+        return (tabOwner as? any TabAppearanceOwner)?.tabAppearance.phase != nil
     }
 
     func finishTabAppearance(_ owner: UIViewController) {

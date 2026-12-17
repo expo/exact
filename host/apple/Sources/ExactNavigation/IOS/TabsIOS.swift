@@ -27,37 +27,34 @@ import ExactKit
 
 /// A hidden tab bar's UIKit wrappers can remain visible to accessibility.
 /// Hide only the wrappers that hold the bar alone.
-final class TabController: UITabBarController {
+final class TabController: UITabBarController, TabAppearanceOwner {
     private weak var hostRef: NavigationHost?
     var host: NavigationHost? {
         get { hostRef?.livePresenter != nil ? hostRef : nil }
         set { hostRef = newValue }
     }
-    private(set) var changingAppearance = false
+    var tabAppearance = TabAppearance()
 
     override func viewWillAppear(_ animated: Bool) {
-        changingAppearance = true
+        tabAppearance.begin(.appearing)
         super.viewWillAppear(animated)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
-        changingAppearance = true
+        tabAppearance.begin(.disappearing)
         super.viewWillDisappear(animated)
     }
 
     override func viewDidAppear(_ animated: Bool) {
+        let started = tabAppearance
         super.viewDidAppear(animated)
-        finishAppearance()
+        finishTabAppearance(.appearing, started: started)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
+        let started = tabAppearance
         super.viewDidDisappear(animated)
-        finishAppearance()
-    }
-
-    private func finishAppearance() {
-        changingAppearance = false
-        host?.finishTabAppearance(self)
+        finishTabAppearance(.disappearing, started: started)
     }
 
     /// How many of UIKit's changes of these tabs are under way, one within another, how many of their ends are doing what

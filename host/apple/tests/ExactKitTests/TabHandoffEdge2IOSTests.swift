@@ -1350,7 +1350,7 @@ private final class LifecycleCountingController: UIViewController {
     }
 }
 
-private final class DisappearReenteringController: UIViewController {
+final class DisappearReenteringController: UIViewController {
     var willAppear = 0
     var didAppear = 0
     var willDisappear = 0

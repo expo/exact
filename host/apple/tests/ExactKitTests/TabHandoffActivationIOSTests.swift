@@ -70,12 +70,13 @@ extension TabHandoffEdge2IOSTests {
             tabs.endAppearanceTransition()
         }
         settleTabs(nav)
-        nav.replayHatches()
-        settleTabs(nav)
         XCTAssertEqual(stub.offeredTabNodes.count, 1)
         XCTAssertTrue(nav.tabOwner === destination)
         XCTAssertTrue(destination.selectedViewController === selected)
         XCTAssertTrue(selected.parent === destination)
+        nav.replayHatches()
+        settleTabs(nav)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
     }
 
     func testDirectTabOfferDuringAppearanceTransfersTheStacksSynchronously() throws {
@@ -144,6 +145,42 @@ extension TabHandoffEdge2IOSTests {
         waitForMainQueue()
         XCTAssertTrue(stub.offeredTabNodes.isEmpty)
         XCTAssertTrue(selected.parent === drawn)
+        XCTAssertTrue(nav.syncOwed)
+        drawn.endAppearanceTransition()
+        settleTabs(nav)
+        XCTAssertEqual(stub.offeredTabNodes.count, 1)
+    }
+
+    func testColdActivationWaitsForDisappearanceStartedByTheAppearingChild() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        try checkReversedAppearance(appearing: true)
+    }
+
+    func testColdActivationWaitsForAppearanceStartedByTheDisappearingChild() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "requires hosted window scene") }
+        try checkReversedAppearance(appearing: false)
+    }
+
+    private func checkReversedAppearance(appearing: Bool) throws {
+        let stub = TabContainerStub()
+        let (nav, drawn) = try drawnOwner(stub)
+        let child = DisappearReenteringController()
+        drawn.setViewControllers(drawn.controllers + [child], selected: drawn.controllers.count)
+        if appearing {
+            beginReappearance(drawn)
+            child.onDidAppear = { [weak drawn] in drawn?.beginAppearanceTransition(false, animated: false) }
+        } else {
+            drawn.beginAppearanceTransition(false, animated: false)
+            child.onDidDisappear = { [weak drawn] in drawn?.beginAppearanceTransition(true, animated: false) }
+        }
+        stub.activate()
+        XCTAssertTrue(stub.offeredTabNodes.isEmpty)
+        drawn.endAppearanceTransition()
+        XCTAssertNil(child.onDidAppear)
+        XCTAssertNil(child.onDidDisappear)
+        nav.replayHatches()
+        waitForMainQueue()
+        XCTAssertTrue(stub.offeredTabNodes.isEmpty)
         XCTAssertTrue(nav.syncOwed)
         drawn.endAppearanceTransition()
         settleTabs(nav)
