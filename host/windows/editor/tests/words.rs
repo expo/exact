@@ -318,6 +318,35 @@ fn seeded_word_stops_track_same_length_edits_and_undo() -> Result<()> {
 }
 
 #[test]
+fn seeded_word_ranges_count_only_reachable_destinations() -> Result<()> {
+    let text = "a b\r\n\r\ne\u{301} 🦊\n";
+    let store = Store::multiline(HWND::default(), document(text));
+    let offsets: [usize; 8] = [0, 2, 3, 5, 7, 10, 12, 13];
+    for (i, &at) in offsets.iter().enumerate() {
+        for count in [i32::MIN, -3, -1, 0, 1, 4, i32::MAX] {
+            for expand in [false, true] {
+                let last = offsets.len() - 1 - usize::from(expand);
+                if i <= last {
+                    let j = i.saturating_add_signed(count as isize).min(last);
+                    assert_eq!(
+                        store.span_words(at, count, expand)?,
+                        (offsets[j], j as i32 - i as i32)
+                    );
+                }
+            }
+        }
+    }
+    assert!(store.span_words(11, 2, false).is_err());
+    assert_eq!(store.span_words(8, -2, false)?, (5, -2));
+
+    let line = at("one two", 0);
+    assert_eq!(line.span_words(1, i32::MAX, true)?, (4, 1));
+    assert_eq!(line.span_words(5, i32::MAX, true)?, (5, 0));
+    assert_eq!(line.span_words(1, i32::MAX, false)?, (7, 2));
+    Ok(())
+}
+
+#[test]
 fn seeded_word_search_agrees_with_the_whole_line() -> Result<()> {
     let sample = "A don't red_3.14 🦊🦊 👩‍🚒 e\u{301}cole! עברית كتب ภาษาไทย ";
     let width = sample.encode_utf16().count();

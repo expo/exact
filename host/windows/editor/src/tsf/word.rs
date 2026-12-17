@@ -173,21 +173,35 @@ impl Store {
         Ok(stops)
     }
 
-    pub(super) fn word(&self, point: usize, forward: bool) -> Result<usize> {
-        self.word_steps(point, forward, 1)
+    pub(super) fn word_steps(&self, point: usize, forward: bool, steps: usize) -> Result<usize> {
+        let count = i32::try_from(steps).map_err(|_| E_FAIL)?;
+        self.span_words(point, if forward { count } else { -count }, false)
+            .map(|(at, _)| at)
     }
 
-    pub(super) fn word_steps(
-        &self,
-        mut point: usize,
-        forward: bool,
-        mut remaining: usize,
-    ) -> Result<usize> {
-        while remaining > 0 {
+    /// An expanded range needs a word at the destination. An endpoint
+    /// can also land just past the last word.
+    pub fn span_words(&self, mut point: usize, count: i32, expand: bool) -> Result<(usize, i32)> {
+        let doc = self.document.try_borrow().map_err(|_| TS_E_SYNCHRONOUS)?;
+        doc.chars(&(point..point)).map_err(position)?;
+        let limit = doc.units();
+        drop(doc);
+        let forward = count > 0;
+        let total = count.unsigned_abs() as usize;
+        let mut remaining = total;
+        let edge = if forward { limit } else { 0 };
+        while remaining > 0 && point != edge {
             let stops = self.stops(point, remaining)?;
             let (start, available) = if forward {
                 let first = stops.partition_point(|&x| x <= point);
-                (first, stops.len() - first)
+                let mut end = stops.len();
+                if expand && stops[end - 1] == limit {
+                    end -= 1;
+                    if first >= end {
+                        break;
+                    }
+                }
+                (first, end - first)
             } else {
                 let end = stops.partition_point(|&x| x < point);
                 (end, end)
@@ -198,7 +212,7 @@ impl Store {
                     .borrow()
                     .adjacent(point, forward)
                     .map_err(position)?;
-                if next == point {
+                if next == point || (expand && forward && next == limit) {
                     break;
                 }
                 point = next;
@@ -213,7 +227,7 @@ impl Store {
                 remaining -= steps;
             }
         }
-        Ok(point)
+        Ok((point, (total - remaining) as i32 * count.signum()))
     }
 
     pub(super) fn word_at(&self, point: usize) -> Result<Range<usize>> {
