@@ -429,6 +429,68 @@ fn exercise_search(worker: bool) {
 }
 
 #[test]
+#[ignore = "compares view, window and screen edges with AppKit"]
+fn window_content_and_screen_insets() {
+    let source = r#"
+type Rect = { x: number, y: number, width: number, height: number }
+type Box = { available: bool, generation: number, frame: Rect? }
+fn heightOf(b: Box) -> number = match b.frame { case some(r) => r.height, case none => -1 }
+component App
+  resource content = exactGeometry("sa-mac-content") as shape Box
+  resource screen = exactGeometry("sa-mac-screen") as shape Box
+  state covered = false
+  state rows = range(80)
+  state answer = ""
+  action sample
+    let box = frame("badge")
+    answer = `${round(box.x)},${round(box.y)},${round(box.width)},${round(box.height)}`
+  action toggle
+    covered = !covered
+  view
+    main viewport-fit=(covered ? "cover" : "auto") width="100%" height="100%"
+      column id="sa-mac-content" height="var(--exact-window-content-safe-area-inset-top, 1px)" testId="content"
+      column id="sa-mac-screen" height="var(--exact-screen-safe-area-inset-top, 1px)" testId="screen"
+      text `${round(heightOf(content))},${round(heightOf(screen))}` testId="readout"
+      column height="env(safe-area-inset-top)" testId="view"
+      column width=100 height=80 scale=0.5 translate="10% 25%"
+        column id="badge" width=40 height=20 translate="6px 4px" rotate="90deg" testId="badge"
+      text answer testId="answer"
+      button "Sample" press=sample testId="sample"
+      button "Toggle" press=toggle testId="toggle"
+      list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40
+        for i in rows key=`r${i}`
+          row height=40
+            text `Message ${i}`
+"#;
+    for worker in [false, true] {
+        exercise_list_fixture(worker, "Bands", source, include_str!("WindowInsets.swift"));
+    }
+}
+
+#[test]
+#[ignore = "checks region-only style reads in a split window"]
+fn header_search_regions() {
+    let source = include_str!("search.contract")
+        .replace(
+            "var(--exact-safe-area-inset-left)",
+            "var(--exact-layout-margins-inset-left, 9px)",
+        )
+        .replace(
+            "var(--exact-safe-area-inset-right)",
+            "env(-exact-readable-content-corners-inset-right, 9px)",
+        );
+    assert!(!source.contains("--exact-safe-area-inset-"));
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Regions",
+            &source,
+            include_str!("SearchWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "grows a controlled editor on the worker"]
 fn growing_on_appkit() {
     exercise_growth(true);
