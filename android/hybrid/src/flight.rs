@@ -39,12 +39,11 @@ impl FlightState {
 
 impl Session {
     #[cfg(exact_android_open_url)]
-    fn queue_urls(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
-        self.open_urls
-            .extend(commands.into_iter().filter_map(|command| match command {
-                exact_core_engine::HostCommand::OpenUrl(url) => Some(url),
-                _ => None,
-            }));
+    fn queue_urls(urls: &mut Vec<String>, commands: Vec<exact_core_engine::HostCommand>) {
+        urls.extend(commands.into_iter().filter_map(|command| match command {
+            exact_core_engine::HostCommand::OpenUrl(url) => Some(url),
+            _ => None,
+        }));
     }
 
     /// Current publication flight state (`LLP 1247.000` D1).
@@ -140,10 +139,10 @@ impl Session {
                 return false;
             }
             #[cfg(exact_android_open_url)]
-            {
-                let commands = self.engine.take_acknowledged_host_commands(ack);
-                self.queue_urls(commands);
-            }
+            Self::queue_urls(
+                &mut self.open_urls,
+                self.engine.take_acknowledged_host_commands(ack),
+            );
         }
         self.flight = FlightState::Idle;
         self.need_whole_delta = false;
@@ -292,10 +291,7 @@ impl Session {
                     }
                     Ok(None) => {
                         #[cfg(exact_android_open_url)]
-                        {
-                            let commands = self.engine.take_host_commands();
-                            self.queue_urls(commands);
-                        }
+                        Self::queue_urls(&mut self.open_urls, self.engine.take_host_commands());
                         break;
                     }
                     Err(err) => {
