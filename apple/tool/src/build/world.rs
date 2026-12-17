@@ -452,8 +452,11 @@ fn table_crate_with_dirs(
     // checkout. Keep the game's spelling only when it names this SDK's crate.
     let sdk_world = root.join("apple/world");
     let targets = app.get("target").and_then(toml::Value::as_table);
+    let own = package_name(&app);
+    let linked = worlds.values().any(|name| Some(name.as_str()) == own);
     let host = std::iter::once(&app)
         .chain(targets.into_iter().flat_map(|t| t.values()))
+        .filter(|_| linked)
         .filter_map(|t| dependency(t, app_dir, "exact-apple-world"))
         .find(|path| matches!((path.canonicalize(), sdk_world.canonicalize()), (Ok(a), Ok(b)) if a == b))
         .unwrap_or(sdk_world);
@@ -465,8 +468,7 @@ fn table_crate_with_dirs(
         let members = game_ws.get("workspace")?.get("members")?.as_array()?;
         for rel in members.iter().filter_map(|v| v.as_str()) {
             let candidate = game_dir.join(rel);
-            let manifest_path = candidate.join("Cargo.toml");
-            let text = fs::read_to_string(&manifest_path).ok()?;
+            let text = fs::read_to_string(candidate.join("Cargo.toml")).ok()?;
             let doc: toml::Value = toml::from_str(&text).ok()?;
             if package_name(&doc) == Some(package) {
                 return Some(candidate);
@@ -481,7 +483,7 @@ fn table_crate_with_dirs(
             )
             .into());
         }
-        let dir = if package_name(&app) == Some(package.as_str()) {
+        let dir = if own == Some(package.as_str()) {
             app_dir.to_path_buf()
         } else {
             dependency(&app, app_dir, package)
