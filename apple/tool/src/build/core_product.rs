@@ -865,16 +865,16 @@ fn dynamic_recipe(
     let mut flags = vec![
         "--remap-path-prefix=.=exact3",
         "--remap-path-prefix=/rustc/=/rustc/",
-        "--cfg",
+    ];
+    for cfg in [
         SELECTS,
-        "--cfg",
         DYNAMIC,
-        "--cfg",
         "exact_bar_menus",
         "exact_arrangement",
-        "--cfg",
         "exact_date_input",
-    ];
+    ] {
+        flags.extend(["--cfg", cfg]);
+    }
     if !extra_cfgs.contains(&"exact_host_appkit") {
         flags.extend(["--cfg", "exact_key_routes"]);
         if catalogue.starts_with("rust-vectors") {
