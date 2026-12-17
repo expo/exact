@@ -224,7 +224,11 @@ fn seeded_data_commands_preserve_the_transport_and_its_checks() {
             .ends_with(&format!("/{name}-commands-v1")));
         assert_ne!(presenter.protocol(), bare.protocol());
         let bytes = encode(&app, plan).unwrap();
-        assert!(exact_linux_api::decode_desktop::<false, false>(&bytes).is_err());
+        let refused = exact_linux_api::decode_desktop::<false, false>(&bytes);
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("Linux application requires a data provider")
+        );
         let (copy, restored) = decode(&bytes).unwrap();
         assert_eq!(copy.provider(&restored), presenter);
         copy

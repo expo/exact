@@ -619,6 +619,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
     let (motion, commands) = presenter_interactions(p, drawing);
+    if !MOTION && motion {
+        return Err("wrong Linux host or launch mode".into());
+    }
+    if (motion || !DATA)
+        && presenter != Provider::Commands
+        && app.payload.is_none()
+        && (app.binding.is_some() || !viewport_only(p) || app.images.remote())
+    {
+        return Err("Linux application requires a data provider".into());
+    }
     if commands || app.workspace.is_some() {
         let opens = exact_core_link::plan_uses_open_window(p);
         match presenter {
@@ -672,16 +682,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
             "Linux bundled providers require the declared app identity and no other provider"
                 .into(),
         );
-    }
-    if !MOTION && motion {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    if (motion || !DATA)
-        && presenter != Provider::Commands
-        && app.payload.is_none()
-        && (app.binding.is_some() || !viewport_only(p) || app.images.remote())
-    {
-        return Err("Linux application requires a data provider".into());
     }
     if app.images.remote() && app.binding.is_some() {
         return Err("a Linux local binding cannot open a network image".into());
