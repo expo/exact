@@ -49,7 +49,7 @@ struct PressPath {
 
 extension Presenter {
     /// Whether `target` is inert under the front modal dialog: neither in it nor in a top-layer box above it (LLP 1123 D2).
-    package func inertUnderModalDialog(_ target: NodeView) -> Bool {
+    func inertUnderModalDialog(_ target: NodeView) -> Bool {
         let confirmation = menus.nativeConfirmation.flatMap { menus.openModally($0) == true ? $0 : nil }
         guard let dialog = confirmation ?? dialogs.topDialog, !menus.confirmationShows(target) else { return false }
         let layer = openTopLayer
@@ -59,6 +59,13 @@ extension Presenter {
             }
         }
         return !logicallyWithin(target, dialog)
+    }
+
+    package func acceptsNativeText(_ owner: NodeView) -> Bool {
+        owner.presenter === self && views[owner.id] === owner &&
+            !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
+            !navigation.holdsAgentTargets && !navigation.isInactiveRoute(containing: owner) &&
+            !inertUnderModalDialog(owner) && surface(containing: owner, includingRetiring: false) != nil
     }
 
     /// Whether `view` is mounted in this session: in its document, or in a

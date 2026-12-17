@@ -92,6 +92,48 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertTrue(editor.received.isEmpty)
     }
 
+    func testAClippedBlurForwardsToTheEnabledEditorOnly() throws {
+        let p = session.presenter
+        let blur = NodeView(id: 11, kind: "view", presenter: p)
+        p.views[11] = blur
+        blur.frame = p.viewport.bounds
+        p.viewport.addSubview(blur)
+        blur.style["overflow_x"] = .string("hidden")
+        blur.style["overflow_y"] = .string("hidden")
+        blur.updateMaterial("material")
+        blur.container.addSubview(owner)
+        window.layoutIfNeeded()
+        let effect = try XCTUnwrap(blur.materialView)
+        XCTAssertTrue(owner.isDescendant(of: effect.contentView))
+        XCTAssertFalse(effect.isUserInteractionEnabled)
+        let facts = Agent(session: session).visibility(of: owner, region: owner.bounds, box: owner.frame).facts
+        XCTAssertEqual((facts["visible"] as? [String: Any])?["inert"] as? Bool, false)
+        editor.isEnabled = false
+        XCTAssertNotNil(type("disabled")["error"])
+        editor.isEnabled = true
+        XCTAssertNil(type("forwarded")["error"])
+        XCTAssertEqual(editor.received, ["forwarded"])
+    }
+
+    func testAnEditorOutsideItsSessionCannotTakeFocusOrInput() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        window.rootViewController!.view.addSubview(owner)
+        XCTAssertTrue(owner.window === window)
+        XCTAssertNil(session.presenter.surface(containing: owner, includingRetiring: false))
+        XCTAssertNotNil(type("outside")["error"])
+        XCTAssertFalse(editor.isFirstResponder)
+        XCTAssertEqual(root.attempts, 0)
+    }
+
+    func testMovingTheOwnerOutsideItsSessionDuringFocusPreventsDelivery() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        editor.onFocus = { [unowned self] in window.rootViewController!.view.addSubview(owner) }
+        XCTAssertNotNil(type("moved")["error"])
+        XCTAssertTrue(owner.window === window)
+        XCTAssertNil(session.presenter.surface(containing: owner, includingRetiring: false))
+        XCTAssertEqual(root.attempts, 0)
+    }
+
     func testHiddenOwnerDoesNotReceiveTextOrTakeFocus() throws {
         let root = try XCTUnwrap(editor.superview as? ProbeRoot)
         for visibility in ["hidden", "collapse"] {

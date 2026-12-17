@@ -890,14 +890,20 @@ final class NativeViews: NativeModuleHosting {
     }
     #endif
 
-    private func available(_ owner: NodeView) -> NativeEntry? {
+    private func available(_ owner: NodeView, through target: NativePlatformView? = nil) -> NativeEntry? {
         guard let entry = entries[owner.id], entry.owner === owner, entry.state == "ready",
               entry.handle != nil, let root = entry.view, entry.attached?.superview === owner,
               root.window != nil, !owner.disabled, !owner.inert,
               owner.bounds.width > 0, owner.bounds.height > 0 else { return nil }
-        var next: NativePlatformView? = root
+        #if os(iOS) || os(tvOS)
+        guard owner.presenter?.acceptsNativeText(owner) == true, root.isDescendant(of: owner) else { return nil }
+        #endif
+        var next: NativePlatformView? = target ?? root
         while let view = next {
             if view.isHidden { return nil }
+            #if os(iOS) || os(tvOS)
+            if !view.acceptsAgentTouches || view.alpha <= 0.01 { return nil }
+            #endif
             if (view as? NodeView)?.style["display"]?.string == "none" { return nil }
             next = view.superview
         }
@@ -975,14 +981,10 @@ final class NativeViews: NativeModuleHosting {
         }
         let nonce = entry.nonce
         func current() -> Bool {
-            owner.presenter === presenter && presenter.views[owner.id] === owner &&
-                !presenter.navigation.holdsAgentTargets &&
-                !presenter.inertUnderModalDialog(owner) && !presenter.navigation.isInactiveRoute(containing: owner) &&
-                !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
-                available(owner) === entry && entry.nonce == nonce && entry.handle == handle &&
-                entry.view === root && root.isDescendant(of: owner)
+            owner.presenter === presenter && entries[owner.id] === entry && entry.nonce == nonce &&
+                entry.handle == handle && entry.view === root
         }
-        guard current(), let raw = focus(handle), current() else { return ["error": "native view refused focus"] }
+        guard let raw = focus(handle), current() else { return ["error": "native view refused focus"] }
         let target = Unmanaged<UIView>.fromOpaque(raw).takeUnretainedValue()
         func reachable() -> Bool {
             guard target === root || target.isDescendant(of: root), target.window === owner.window,
@@ -990,16 +992,11 @@ final class NativeViews: NativeModuleHosting {
             #if os(iOS)
             if (target as? UITextView)?.isEditable == false { return false }
             #endif
-            var next: UIView? = target
-            while let view = next {
-                if view.isHidden || !view.isUserInteractionEnabled || view.alpha <= 0.01 { return false }
-                next = view.superview
-            }
-            return true
+            return available(owner, through: target) === entry && current()
         }
         guard reachable(), target.isFirstResponder || target.becomeFirstResponder() else { return ["error": "native view refused focus"] }
-        // UIKit focus and blur callbacks can replace a row or make it read-only.
-        guard current(), focus(handle) == raw, target.isFirstResponder, reachable(), current() else {
+        // UIKit callbacks and the module's focus hook can replace the row or its editor.
+        guard current(), focus(handle) == raw, target.isFirstResponder, reachable() else {
             return ["error": "native view changed while taking focus"]
         }
         return deliver(["text": text], to: owner, handle: handle, input: input)
