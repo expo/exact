@@ -375,3 +375,138 @@ fn duo_measured_panes_take_and_release_only_their_own_allocation() {
     }
     assert_eq!(node_frame(&mut e, &s, "panes-workspace-pane").2, 469.5);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn duo_arrange_options_follow_the_visit_and_release_with_the_capability() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut viewport = sample_at(951., 669.);
+    let mut engine = CoreEngine::new(&plan, 1, host(viewport.viewport())).unwrap();
+    engine.open("/arrangement").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let root = node_id(&mut engine, "arrangement-1-container");
+    let payload = |scene: &Snapshot, id| {
+        scene
+            .row::<exact_scene::NativeViewData>(id)
+            .map(|(_, text)| text.to_string())
+    };
+    assert_eq!(payload(&scene, root), None);
+    viewport.preferences = 1 << 31;
+    assert_eq!(engine.resize_with_sample(viewport), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let defaults = payload(&scene, root).expect("the live viewport enables Arrange");
+    assert!(defaults.contains("\"title-display\":\"automatic\""));
+    let press = |e: &mut CoreEngine, s: &mut Snapshot, name: &str| {
+        let node = node_id(e, name);
+        assert_eq!(
+            e.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(e.run(), Verdict::Accepted);
+        sync_snapshot(e, s);
+    };
+    for suffix in [
+        "content-scroll-secondary",
+        "title-display-large",
+        "bar-minimization-on-scroll-down",
+        "safe-area-disabled",
+        "layout-vertical",
+    ] {
+        press(&mut engine, &mut scene, &format!("arrangement-1-{suffix}"));
+    }
+    let chosen = payload(&scene, root).unwrap();
+    for (key, value) in [
+        ("content-scroll", "secondary"),
+        ("title-display", "large"),
+        ("bar-minimization", "on-scroll-down"),
+        ("safe-area-adjustment", "disabled"),
+        ("pane-layout", "vertical"),
+    ] {
+        assert!(
+            chosen.contains(&format!("\"{key}\":\"{value}\"")),
+            "{chosen}"
+        );
+    }
+    press(&mut engine, &mut scene, "arrangement-1-next");
+    let next = node_id(&mut engine, "arrangement-2-container");
+    assert_eq!(payload(&scene, next), Some(chosen.clone()));
+    press(
+        &mut engine,
+        &mut scene,
+        "arrangement-2-content-scroll-primary",
+    );
+    assert!(payload(&scene, next)
+        .unwrap()
+        .contains("\"content-scroll\":\"primary\""));
+    assert_eq!(payload(&scene, root), Some(chosen));
+    viewport.preferences = 0;
+    assert_eq!(engine.resize_with_sample(viewport), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(payload(&scene, root), None);
+    assert_eq!(payload(&scene, next), None);
+}
+
+/// A visit's first keyed child owns its fit detent. A sibling with the
+/// same key can receive a controller allocation without inheriting it.
+#[test]
+fn only_the_presented_owner_uses_the_fit_detent() {
+    let plan = compile(
+        r#"
+routes nav
+  home "/"
+    order "/order" modal detents="fit-content,large"
+component App
+  action dismiss
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="dismiss" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+        else
+          column navigationKey=`${e.id}` position="absolute" top=0 left=0 width="100%" testId="sheet"
+            column height=120
+          column navigationKey=`${e.id}` position="absolute" top=0 left=0 width="100%" testId="peer"
+            column height=120
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(466., 678.).viewport())).unwrap();
+    engine.open("/order").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let sheet = mounted(&mut engine, &scene, "sheet");
+    let peer = mounted(&mut engine, &scene, "peer");
+    assert!(scene
+        .entries()
+        .iter()
+        .any(|(e, _)| e.node == sheet.node && e.modal_group != 0));
+    for top in [47., 22.] {
+        let sample = OwnerSample {
+            width: 400.,
+            height: 600.,
+            safe_area: SafeAreaInsets {
+                top,
+                ..Default::default()
+            },
+            cover: 0,
+        };
+        for id in [sheet, peer] {
+            assert_eq!(
+                engine.update_controller(id, sample, None, [16., 16.]),
+                Verdict::Accepted
+            );
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert_eq!(
+            node_frame(&mut engine, &scene, "sheet"),
+            (0., top, 400., 120.)
+        );
+        assert_eq!(
+            node_frame(&mut engine, &scene, "peer"),
+            (0., top, 400., 600. - top)
+        );
+    }
+}

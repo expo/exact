@@ -10,6 +10,7 @@ use super::*;
 /// Allocated lazily on non-default regions/fold/keyboard so `apps/hello` pays `+0 B`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct BoxedEnv {
+    pub(super) frames: Option<exact_engine_api::WindowFrames>,
     pub(super) announced_keyboard: f32,
     pub(super) preferences: u32,
     pub(super) env: exact_core::layout_seam::LayoutEnv,
@@ -204,11 +205,11 @@ impl WindowState {
     }
 
     pub(super) fn split_geometry(&self) -> exact_route::ViewportGeometry {
-        routing::viewport_geometry_from_fold(self.viewport, &self.fold())
+        self.split_geometry_at(self.viewport)
     }
 
     pub(super) fn split_geometry_at(&self, viewport: Constraints) -> exact_route::ViewportGeometry {
-        routing::viewport_geometry_from_fold(viewport, &self.fold())
+        routing::viewport_geometry_from_fold(viewport, &self.fold(), self.preferences())
     }
 }
 
@@ -487,6 +488,35 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         allowed && !self.status.recovering()
     }
 
+    // Every routed product keeps the published node-to-visit index. The
+    // live navigation key may already describe the next projection.
+    pub(super) fn owner_modal_route(
+        &self,
+        scene: &exact_scene::Snapshot,
+        node: u32,
+        #[cfg(all(test, not(exact_native)))] reads: &core::cell::Cell<u64>,
+    ) -> Option<u32> {
+        let entries = scene.rows::<exact_scene::Entry>();
+        let matches = |entry: &exact_scene::Entry| {
+            #[cfg(all(test, not(exact_native)))]
+            reads.set(reads.get() + 1);
+            entry.node == node
+                && entry.modal_group != 0
+                && entry.presentation != exact_scene::Presentation::FullScreen as u32
+        };
+        let Some(published) = &self.last else {
+            // A design replacement can discard the index before the next publication.
+            return entries
+                .values()
+                .find(|(entry, _)| matches(entry))
+                .map(|(entry, _)| entry.route);
+        };
+        let (visit, _) = published.keyed.nodes.get(&node)?;
+        let (entry, _) = entries.get(visit)?;
+        // Several nodes can declare the same key. Only one hosts the visit.
+        matches(entry).then_some(entry.route)
+    }
+
     pub(super) fn is_active_modal_slot(
         &self,
         reader: Option<&exact_core::scene_delta::ReaderProjection>,
@@ -651,7 +681,7 @@ pub(super) struct TestState {
     pub(super) policy_scans: core::cell::Cell<u32>,
     pub(super) seed: Seed,
     pub(super) check: Option<(usize, Vec<String>)>,
-    /// The entries that coverage has been read from.
+    /// Entries inspected for input coverage or a controller allocation.
     #[cfg(not(exact_native))]
     pub(super) entries_read: core::cell::Cell<u64>,
     /// The route declarations that coverage has read.
