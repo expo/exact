@@ -253,6 +253,29 @@ mod framework_tests {
         };
         let id = "@rpath/Tiles.framework/Tiles";
         let triple = "arm64-apple-ios17.0-simulator";
+        let swift = root.join("Async.swift");
+        fs::write(&swift, "public func load() async { await Task.yield() }").unwrap();
+        assert!(Command::new("xcrun")
+            .args([
+                "--sdk",
+                "iphonesimulator",
+                "swiftc",
+                "-target",
+                "arm64-apple-ios13.0-simulator",
+                "-emit-library",
+                "-Xlinker",
+                "-install_name",
+                "-Xlinker",
+                id
+            ])
+            .arg(&swift)
+            .arg("-o")
+            .arg(&binary)
+            .status()
+            .unwrap()
+            .success());
+        link().unwrap();
+        fs::remove_dir_all(bundle.join("Frameworks")).unwrap();
         compile("iphonesimulator", triple, "/tmp/Tiles", None);
         assert!(link().unwrap_err().contains("@rpath"));
         compile("iphoneos", "arm64-apple-ios17.0", id, None);
