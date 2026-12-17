@@ -1342,6 +1342,7 @@ grow = [
   [9, "Select UIKit view sampling and mounting for local margin and readable styles (LLP 1263.000 D2)."],
   [23, "Apply controller minimums on demand and unify fixed-size and resized viewport samples (LLP 1263.000 D2 and D5.3)."],
   [6, "Select the plain viewport report for Apple safe area resource reads (LLP 1245.000 S1)."],
+  [10, "Protect covered UIKit edges from signed scroll margins without changing travel (LLP 1263.000 D5.1)."],
 ]
 
 [[piece]]
