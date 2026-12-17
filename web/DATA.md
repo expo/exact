@@ -76,7 +76,7 @@ For a small preference or draft, declare a root slot such as `state draft = "" p
 }
 ```
 
-`namespace` defaults to the app's `app.id`, and a new `version` starts new keys. Each slot names a root state declared `persist`. A `from` entry imports a value that an older page saved under another key, and its `path` selects a field of that JSON value.
+`namespace` defaults to the app's `app.id`. Each slot names a root state declared `persist`. A `from` entry imports a value that an older page saved under another key, and its `path` selects a field of that JSON value.
 
 For an offline web editor with thousands of records, store rows in IndexedDB from an app-owned view. Declare the view tag (for example, `"modules": ["diary-editor"]`) in `app.json` and mount `diary-editor` in Contract. Implement the view in `modules/web/index.js` and keep shared calculations in pure TypeScript. The module exports `abi = 1` and the functions `create`, `setProps` and `destroy`.
 
