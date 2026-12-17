@@ -3836,6 +3836,7 @@ grow = [
   [37, "Bind artwork roles and native scroll topology to the installed drawing receipt (LLP 1231.000 D30)."],
   [4, "Return the verified account plan to check the requested launch URL (LLP 1231.000 D1)."],
   [10, "Validate each distinct PNG once and charge each path against both bundle limits (LLP 1231.000 D3)."],
+  [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
