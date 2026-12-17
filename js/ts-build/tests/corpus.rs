@@ -553,6 +553,23 @@ fn with_source(dir: &Path, text: &str, run: impl FnOnce(BuildRequest<'_>)) {
 }
 
 #[test]
+fn corpus_array_lookup_recommended_by_admission_typechecks() {
+    let Some(tools) = resolve_tools_or_skip("array_lookup") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"export function countLetters(text: string): number {
+        const entries = text.split(" ");
+        const i = entries.length - 1;
+        return entries.at(i)?.at(-1) === "s" ? 1 : 0;
+    }"#;
+    with_source(dir.path(), source, |req| {
+        let built = build(&tools, &req).unwrap();
+        exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    });
+}
+
+#[test]
 fn corpus_composed_input_map_cannot_supply_an_admission_origin() {
     let Some(tools) = resolve_tools_or_skip("composed_input_map") else {
         return;
@@ -841,4 +858,23 @@ export async function countLetters(text:string) { return forwarded(text) }
             assert!(build_with_hoisted_packages(&req).is_err());
         },
     );
+}
+
+#[test]
+fn corpus_public_fields_and_standard_methods_compile_to_ibex() {
+    let Some(tools) = resolve_tools_or_skip("public_fields_and_standard_methods") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"
+class Title { label = "Today"; }
+export function countLetters(text: string): number {
+    const parent = new Title();
+    const words = text.replaceAll("-", " ").split(" ");
+    return Object.hasOwn(parent, "label") ? words.findLast(word => word.length > 0)?.length ?? 0 : 0;
+}"#;
+    with_source(dir.path(), source, |req| {
+        let built = build(&tools, &req).unwrap();
+        exact_js_ts_build::compile_to_ibc(&built).unwrap();
+    });
 }

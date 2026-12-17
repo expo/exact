@@ -417,6 +417,23 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, swift: &mut String) {
             "@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? { draw() }\n",
         );
     }
+    if selected.grouped_rows {
+        let metric = exact_schema::metrics::named("-exact-grouped-separator-end").unwrap();
+        let exact_schema::MetricValue::Number(end) = metric.macos else {
+            panic!("the Mac separator inset must resolve to points")
+        };
+        swift.push_str(&format!("let macGroupedLineInset: CGFloat = {end}\n"));
+        swift.push_str(include_str!("../swift/GroupedLines.swift"));
+    } else {
+        swift.push_str(
+            r#"struct MacGroupedLines {
+  @inline(__always) func clear() {}
+  @inline(__always) func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
+}
+@inline(__always) func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], _ grid: PixelGrid) {}
+"#,
+        );
+    }
     if selected.pinned_headers {
         swift.push_str(include_str!("../swift/SectionHeaders.swift"));
     } else {
@@ -458,9 +475,6 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 }
 @MainActor func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {
   (host.scrollReportsStorage as? MacScrollReports)?.revisitOrder(&parents)
-}
-func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {
-  (view as? SceneScrollView)?.updateExtent(extent())
 }
 func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
@@ -552,11 +566,14 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool { false }
 @inline(__always) func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {}
-@inline(__always) func updateAppScrollExtent(_ view: NSView, _ extent: @autoclosure () -> CGSize) {}
+@inline(__always) func updateAppScrollExtent(
+  _ view: NSView, _ extent: @autoclosure () -> CGSize, width: CGFloat = 0,
+  place: () -> Void = {}
+) { place() }
 @inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool { false }
 @inline(__always) func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {}
 @inline(__always) func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool { false }
-@inline(__always) func flushAppScrollReports(_ host: SessionView) {}
+@discardableResult @inline(__always) func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool { true }
 @inline(__always) func cancelAppScrollReports(_ host: SessionView) {}
 @inline(__always) func appScrollQuietHits(_ host: SessionView) -> Int { 0 }
 @inline(__always) func appScrollPostedCount(_ host: SessionView) -> Int { 0 }
@@ -591,6 +608,9 @@ fn emit_router_and_href_links(selected: &SelectedPlan, swift: &mut String) {
         swift.push_str(include_str!("../swift/RouteOwners.swift"));
         swift.push_str(include_str!("../swift/RoutePlacement.swift"));
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
+        if selected.field || selected.local_drops {
+            swift.push_str(include_str!("../swift/SheetDrops.swift"));
+        }
         if !(selected.nav_chrome && selected.native_hints) {
             swift.push_str("@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n");
         }
@@ -611,7 +631,7 @@ struct AppRouteOwners {
   @inline(__always) var hasMounts: Bool { false }
   @inline(__always) func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { nil }
   @inline(__always) func retainMounted(_ snapshot: Snapshot) {}
-  @inline(__always) func retry(_ session: UnsafeMutableRawPointer) {}
+  @inline(__always) func retry(_ host: SessionView) {}
 }
 "#,
         );
