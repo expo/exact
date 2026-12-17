@@ -1417,7 +1417,7 @@ fn seeded_interactive_motion_preserves_a_range_until_release() {
     changes = changes + 1
   view:
     column:
-      input type="range" min=5 max=50 step=5 value=size change=resize testId="slider"
+      input type="range" min=5 max=50 step=5 value=size change=resize aria-label="Size" testId="slider"
       text `Size ${size}, edits ${changes}`
 "#,
     )
