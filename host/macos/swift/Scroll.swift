@@ -945,8 +945,11 @@ final class SceneScrollView: NSScrollView {
     let correction = isLiveScrolling ? 0 : pendingShift
     if prev != target || correction != 0 || paddingChanged {
       let position = contentView.scrollPosition
-      // Core decides whether an append follows the end. Use that same
-      // answer when the sheet applies its new bottom clearance.
+      // A shorter document can clamp a live reader just like a smaller inset.
+      if isLiveScrolling, sameCount, target.height < prev.height, pendingPosition == nil {
+        pendingPosition = listPosition(mayClamp: true)
+      }
+      // Use Core’s end request for both the append and the sheet’s bottom clearance.
       let growingList = continued && target.height > prev.height
       let end = growingList && sameCount ? listPosition() : nil
       if primary && !isLiveScrolling {
