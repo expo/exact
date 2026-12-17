@@ -231,9 +231,9 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       const before = await prepare(page, 'element');
       await depart(page, before.key);
       await back(page);
-      const saved = await page.evaluate(() =>
-        navigation.currentEntry.getState()?.scroll?.nodes.some(([, , y]) => y > 0));
-      expect(saved, 'the entry has a saved pixel before reloading').toBe(true);
+      await lands(page, 'element', before);
+      const saved = await page.evaluate(() => navigation.currentEntry.getState()?.scroll?.nodes.map(([, , y]) => y));
+      expect(saved, 'the entry has the departure pixel before replacing the document').toContain(before.pixel);
       const oldDocument = await page.evaluate(() => performance.timeOrigin);
       if (arrival === 'reload') await page.reload();
       else {
