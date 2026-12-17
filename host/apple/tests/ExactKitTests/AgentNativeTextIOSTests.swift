@@ -89,6 +89,56 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertTrue(editor.received.isEmpty)
     }
 
+    func testRedirectingFocusDoesNotRetargetTheRequest() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        let other = ProbeEditor(frame: editor.frame)
+        editor.onFocus = { [weak root] in root?.insertSubview(other, at: 0) }
+        XCTAssertNotNil(type("stale")["error"])
+        XCTAssertTrue(root.subviews.first === other)
+        XCTAssertEqual(root.attempts, 0)
+    }
+
+    func testLosingInteractionDuringFocusPreventsInput() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        editor.onFocus = { [weak root] in root?.isUserInteractionEnabled = false }
+        XCTAssertNotNil(type("disabled")["error"])
+        XCTAssertFalse(root.isUserInteractionEnabled)
+        XCTAssertEqual(root.attempts, 0)
+    }
+
+    func testASelectableReadOnlyTextViewDoesNotTakeFocusOrInput() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        let text = UITextView(frame: editor.frame)
+        text.isSelectable = true
+        text.isEditable = false
+        root.insertSubview(text, at: 0)
+        XCTAssertNotNil(type("read only")["error"])
+        XCTAssertFalse(text.isFirstResponder)
+        XCTAssertEqual(root.attempts, 0)
+    }
+
+    func testMissingHooksRefuseBeforeFocus() {
+        for offset in [64, 112] {
+            var bytes = TextProbe.table
+            bytes.replaceSubrange(offset..<(offset + 8), with: [UInt8](repeating: 0, count: 8))
+            bytes.withUnsafeBytes { NativeViews.install(table: $0.baseAddress!) }
+            XCTAssertNotNil(type("unavailable")["error"])
+            XCTAssertFalse(editor.isFirstResponder)
+            XCTAssertTrue(editor.received.isEmpty)
+        }
+    }
+
+    func testAModuleRefusalDoesNotFallBackToTypingInTheField() throws {
+        let root = try XCTUnwrap(editor.superview as? ProbeRoot)
+        root.reject = true
+        let result = type("refused")
+        XCTAssertEqual(result["error"] as? String, "native view refused agent input")
+        XCTAssertNil(result["typed"])
+        XCTAssertEqual(root.attempts, 1)
+        XCTAssertTrue(editor.received.isEmpty)
+        XCTAssertTrue(editor.text?.isEmpty != false)
+    }
+
     func testReplacingAModuleDuringFocusDoesNotDeliverToEitherEditor() throws {
         editor.onFocus = { [unowned self] in
             session.natives.destroy(id: 10)
@@ -101,6 +151,11 @@ final class AgentNativeTextIOSTests: XCTestCase {
         XCTAssertTrue(editor.received.isEmpty)
         XCTAssertTrue(replacement.received.isEmpty)
     }
+}
+
+private final class ProbeRoot: UIView {
+    var attempts = 0
+    var reject = false
 }
 
 private final class ProbeEditor: UITextField {
@@ -122,7 +177,7 @@ private enum TextProbe {
             withUnsafeBytes(of: value) { for (i, byte) in $0.enumerated() { bytes[offset + i] = byte } }
         }
         let create: NativeTable.CreateFn = { _, _, _, _, _, _, _, _, _, _, _ in
-            let root = UIView()
+            let root = ProbeRoot()
             let editor = ProbeEditor(frame: CGRect(x: 0, y: 0, width: 290, height: 52))
             mounted = editor
             root.addSubview(editor)
@@ -135,8 +190,9 @@ private enum TextProbe {
         }
         let set: NativeTable.SetFn = { _, _, _, _, _ in 0 }
         let input: NativeTable.SetFn = { raw, json, length, _, _ in
-            let root = Unmanaged<UIView>.fromOpaque(raw!).takeUnretainedValue()
-            guard let field = root.subviews.first as? ProbeEditor, field.isFirstResponder,
+            let root = Unmanaged<ProbeRoot>.fromOpaque(raw!).takeUnretainedValue()
+            root.attempts += 1
+            guard !root.reject, let field = root.subviews.first as? ProbeEditor, field.isFirstResponder,
                   let json, let values = try? JSONDecoder().decode([String: String].self, from: Data(bytes: json, count: Int(length))),
                   let text = values["text"] else { return 1 }
             field.received.append(text)
