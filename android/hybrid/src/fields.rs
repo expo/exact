@@ -295,10 +295,7 @@ pub fn decode_field_insets_tail_prefix(bytes: &[u8]) -> Option<(FieldInsetsTail,
     if take_u32(&mut at)? != FIELD_INSETS_TAIL_MAGIC {
         return None;
     }
-    let whole_byte = take_u8(&mut at)?;
-    if whole_byte > 1 {
-        return None;
-    }
+    let whole_byte = take_u8(&mut at).filter(|&value| value <= 1)?;
     let rem_count = take_u32(&mut at)? as usize;
     if rem_count > (bytes.len() - at) / 4 {
         return None;
