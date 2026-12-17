@@ -413,7 +413,7 @@ export const redirects: Record<string, string> = {
   '/reference/contract-grammar/semantic-restrictions': '/docs/exact2/reference/contract-grammar/semantic-restrictions',
   '/reference/contract-grammar/standard-functions-and-intrinsics': '/docs/exact2/reference/contract-grammar/standard-functions-and-intrinsics',
   '/reference/contract-grammar/views': '/docs/exact2/reference/contract-grammar/views',
-  '/reference/controls': '/docs/exact2/reference/controls',
+  '/reference/controls': '/docs/reference/controls',
   '/reference/developer': '/docs/exact2/reference/developer',
   '/reference/developer/a-portal-element-on-each-host': '/docs/exact2/reference/developer/a-portal-element-on-each-host',
   '/reference/developer/access-hatches': '/docs/exact2/reference/developer/access-hatches',
