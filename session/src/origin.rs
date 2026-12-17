@@ -965,6 +965,9 @@ impl<D: Door> Resolved for Collected<D> {
     fn screen(&self) -> Result<Vec<String>, String> {
         self.engine.engine().screen()
     }
+    fn test_focus(&self) -> Result<Option<u32>, String> {
+        Ok(self.engine.engine().authored_focus())
+    }
     fn drag_offer(&self, node: u32) -> Result<Vec<exact_core_engine::Offered>, String> {
         self.engine.engine().offered(node)
     }
