@@ -410,16 +410,11 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                     b.kind == exact_plan::BindingKind::Style
                         && b.id == exact_schema::StyleId::SafeArea as u16
                 }));
-    // A fitted sheet needs its controller's safe area before its content changes size.
-    let fitted = fitted_routes(&route_detent_specs(plan)).next().is_some();
+    let needs_owner = arrangement || widget.is_some() || local || owner_keyboard || clear_scroll;
     OwnerPolicy {
         arrangement,
-        enabled: arrangement
-            || widget.is_some()
-            || local
-            || owner_keyboard
-            || clear_scroll
-            || fitted,
+        // A fitted sheet needs its controller's safe area before its content changes size.
+        enabled: needs_owner || fitted_routes(&route_detent_specs(plan)).next().is_some(),
         regions,
         routed,
         owner_keyboard,
