@@ -288,7 +288,8 @@ for (const declared of versionInputs) {
   const read = (nav: NavPage): Doc => {
     const path = mainPath(nav.source);
     // The CLI reference links to explicit diagnostic IDs. Publish those headings with the site's slugs.
-    const raw = path ? mainFile(path).replace(/^<a id="[^"]+"><\/a>\n/gm, '') : readFileSync(join(input.docsRoot, nav.source), 'utf8');
+    const sourceRaw = !input.archived && path ? mainFile(path) : readFileSync(join(input.docsRoot, nav.source), 'utf8');
+    const raw = path ? sourceRaw.replace(/^<a id="[^"]+"><\/a>\n/gm, '') : sourceRaw;
     const text = rewriteGithubDocsUrls(raw)
       .replaceAll('{{START_PROMPT}}', versionStartPrompt);
     const tokens = marked.lexer(text, { gfm: true });
@@ -325,7 +326,7 @@ for (const declared of versionInputs) {
     const [path, anchor = ''] = href.split('#');
     const source = path ? normalize(join(dirname(from), path)) : from;
     const doc = bySource.get(source);
-    if (!doc && mainPath(source)) return `${GITHUB_BLOB}/${SHA}/${mainPath(source)}${anchor ? `#${anchor}` : ''}`;
+    if (!doc && mainPath(source)) return `${input.repoUrl}/${mainPath(source)}${anchor ? `#${anchor}` : ''}`;
     if (!doc) return `${input.repoUrl}/${relative(REPO, resolve(DOCS, source))}${anchor ? `#${anchor}` : ''}`;
     const id = mainPath(source) && anchor ? slugger()(anchor) : anchor;
     const resolved = resolveAnchor(doc.nav.path, !!doc.nav.split, doc.anchors, id, SKIPPED_SECTIONS);
@@ -515,7 +516,10 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
   };
   const image = (t: Tokens.Image, depth: number) => {
     if (/^[a-z]+:/i.test(t.href)) { block({ kind: 'image', depth, href: t.href, text: t.text, title: t.title ?? '' }); return; }
-    const candidate = resolve(built.input.docsRoot, dirname(source), t.href);
+    const mainSource = !built.input.archived ? mainPath(source) : undefined;
+    const candidate = mainSource
+      ? resolve(REPO, dirname(mainSource), t.href)
+      : resolve(built.input.docsRoot, dirname(source), t.href);
     const file = existsSync(candidate) ? candidate : resolve(DOCS, dirname(source), t.href);
     if (!existsSync(file)) throw new Error(`${page.repoSource}: image ${t.href} does not exist`);
     const path = relative(REPO, file);
@@ -668,7 +672,10 @@ for (const built of builtVersions) {
   const markdownHref = (href: string, from: string, image: boolean): string => {
     if (/^[a-z]+:/i.test(href)) return href;
     if (image) {
-      const candidate = resolve(built.input.docsRoot, dirname(from), href);
+      const mainSource = !built.input.archived ? mainPath(from) : undefined;
+      const candidate = mainSource
+        ? resolve(REPO, dirname(mainSource), href)
+        : resolve(built.input.docsRoot, dirname(from), href);
       const file = existsSync(candidate) ? candidate : resolve(DOCS, dirname(from), href);
       return `${ORIGIN}/assets/images/${relative(REPO, file)}`;
     }
