@@ -166,20 +166,12 @@ extension SessionView {
     var dirtyParentViews: [ObjectIdentifier: NSView] = [:]
     revisitAppScrollOrder(self, &dirtyParentViews)
     let detachedRecycled = detachAppRecycledViews(self, recyclePlan)
-    if whole {
-      for id in views.keys where snapshot.node(id) == nil {
-        if hoveredNode == id { hoveredNode = nil }
-        if fieldFocus?.node == id { fieldFocus = nil }
-        retireAppBoxShadow(self, id)
-        retireView(id)
-      }
-    } else {
-      for id in removed {
-        if hoveredNode == id { hoveredNode = nil }
-        if fieldFocus?.node == id { fieldFocus = nil }
-        retireAppBoxShadow(self, id)
-        retireView(id)
-      }
+    let retiring = whole ? views.keys.filter { snapshot.node($0) == nil } : removed
+    for id in retiring {
+      if hoveredNode == id { hoveredNode = nil }
+      if fieldFocus?.node == id { fieldFocus = nil }
+      retireAppBoxShadow(self, id)
+      retireView(id)
     }
     adoptAppRecycledViews(self, detachedRecycled)
 
@@ -282,7 +274,7 @@ extension SessionView {
       guard let view = views[id], snapshot.node(id) != nil else { continue }
       placedCount += 1
       if macosHasDialogs && isExternallyHostedAppDialog(self, id) {
-        updateAppScrollExtent(view, snapshot.scrollExtent(id))
+        updateAppScrollExtent(view, snapshot.scrollExtent(id), revision: revision)
         continue
       }
       let (targetParent, frame, absOrigin) = placement(id, in: snapshot)
@@ -300,7 +292,9 @@ extension SessionView {
         focusTopologyChanged = true
         attachedOrMoved = true
       }
-      updateAppScrollExtent(view, snapshot.scrollExtent(id), paneSize: snapped.size) {
+      updateAppScrollExtent(
+        view, snapshot.scrollExtent(id), revision: revision, paneSize: snapped.size
+      ) {
         if !placedBeforeAttachment && placeMacView(view, snapped, id, snapshot) {
           attachedOrMoved = true
         }
@@ -324,13 +318,8 @@ extension SessionView {
       focusTopologyChanged = true
     }
 
-    // Preserve z-order / document sibling order: whole revisions reorder all parents; incremental
-    // revisions reorder strictly `dirtyParentViews` (`LLP 1253.000` D1).
-    if whole {
-      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: nil)
-    } else {
-      lastApplyReorderParentCount = reorderSubviews(in: snapshot, onlyParents: dirtyParentViews)
-    }
+    lastApplyReorderParentCount = reorderSubviews(
+      in: snapshot, revision: revision, onlyParents: whole ? nil : dirtyParentViews)
     if macosHasRouter {
       syncEntryVisibility(in: snapshot)
     }
@@ -392,61 +381,46 @@ extension SessionView {
   private func ensureView(
     for id: UInt32, node: ExactSceneNode, focusChanged: inout Bool
   ) -> NSView {
+    func install(_ view: NSView) -> NSView {
+      views[id] = view
+      createdViewCount += 1
+      focusChanged = true
+      return view
+    }
+
     if isImageSceneKind(node.kind) {
       if let existing = views[id], isMacImageView(existing) { return existing }
       retireView(id)
-      let created = makeMacImageView(id)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacImageView(id))
     }
     if isSvgSceneKind(node.kind) {
       if let existing = views[id], isMacVectorView(existing) { return existing }
       retireView(id)
-      let created = makeMacVectorView(id)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacVectorView(id))
     }
     if let surface = macReaderView(node.kind, views[id]) ?? macNativeView(node.kind, views[id]) {
       if views[id] !== surface {
         retireView(id)
-        views[id] = surface
-        createdViewCount += 1
-        focusChanged = true
+        return install(surface)
       }
       return surface
     }
     if isVideoSceneKind(node.kind) {
       if let existing = views[id], isMacVideoView(existing) { return existing }
       retireView(id)
-      let created = makeMacVideoView(id)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacVideoView(id))
     }
     if isWorldSceneKind(node.kind) {
       if let existing = views[id], isMacWorldView(existing) { return existing }
       retireView(id)
-      let created = makeMacWorldView()
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacWorldView())
     }
     if isFormControlSceneKind(node.kind) {
       if let existing = views[id], matchesMacFormControlView(existing, kind: node.kind) {
         return existing
       }
       retireView(id)
-      let created = makeMacFormControlView(id, kind: node.kind, host: self)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacFormControlView(id, kind: node.kind, host: self))
     }
     let kind = SceneKind(rawValue: node.kind) ?? .box
     let wantedType: NSView.Type
@@ -456,11 +430,7 @@ extension SessionView {
       if isInteractiveText {
         if let existing = views[id], existing is SceneLinkTextView { return existing }
         retireView(id)
-        let created = SceneLinkTextView(nodeId: id, frame: .zero)
-        views[id] = created
-        createdViewCount += 1
-        focusChanged = true
-        return created
+        return install(SceneLinkTextView(nodeId: id, frame: .zero))
       }
       let wantGlyph = snapshot.map { hasGlyphLinesRow($0, id) } ?? false
       if let existing = views[id] {
@@ -468,11 +438,7 @@ extension SessionView {
         if !wantGlyph && existing is SceneTextView { return existing }
       }
       retireView(id)
-      let created = wantGlyph ? makeMacGlyphTextView() : SceneTextView(frame: .zero)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(wantGlyph ? makeMacGlyphTextView() : SceneTextView(frame: .zero))
     case .field:
       let multiline = (node.flags & SceneFlag.fieldMultiline) != 0
       let hints = multiline ? nil : snapshot.flatMap { snapshotFieldHints($0, id) }
@@ -490,11 +456,7 @@ extension SessionView {
     case .scroll:
       if let existing = views[id], isMacScrollView(existing) { return existing }
       retireView(id)
-      let created = makeMacScrollView(id, host: self)
-      views[id] = created
-      createdViewCount += 1
-      focusChanged = true
-      return created
+      return install(makeMacScrollView(id, host: self))
     case .progress:
       wantedType = SceneProgressView.self
     case .pressable, .button:
@@ -508,28 +470,13 @@ extension SessionView {
       return existing
     }
     retireView(id)
-    let created: NSView
-    switch kind {
-    case .text:
-      created = SceneTextView(frame: .zero)
-    case .field:
-      created = SceneBoxView(nodeId: id, frame: .zero)
-    case .scroll:
-      created = makeMacScrollView(id, host: self)
-    case .progress:
-      created = SceneProgressView(nodeId: id, frame: .zero)
-    case .pressable, .button:
-      created = AppSceneControl(nodeId: id, frame: .zero)
-    default:
-      created =
-        (node.flags & SceneFlag.pressable != 0)
-        ? AppSceneControl(nodeId: id, frame: .zero)
-        : SceneBoxView(nodeId: id, frame: .zero)
+    if wantedType == SceneProgressView.self {
+      return install(SceneProgressView(nodeId: id, frame: .zero))
     }
-    views[id] = created
-    createdViewCount += 1
-    focusChanged = true
-    return created
+    if wantedType == AppSceneControl.self {
+      return install(AppSceneControl(nodeId: id, frame: .zero))
+    }
+    return install(SceneBoxView(nodeId: id, frame: .zero))
   }
 
   private struct ButtonCaption {
@@ -834,7 +781,8 @@ extension SessionView {
           let hasBackdrop =
             macosHasMaterial && control.subviews.first.map(isAppBackdropSubview) == true
           let face = control.applyNativeButton(
-            title: caption.title, font: font, ink: ink, drawBezel: paint == nil && !hasBackdrop)
+            title: caption.title, font: font, ink: ink, drawBezel: paint == nil && !hasBackdrop,
+            bezels: buttonBezels)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
           control.clearNativeButton()
@@ -856,13 +804,14 @@ extension SessionView {
     var parent: NSView?
     while at >= 0 {
       let pid = UInt32(at)
+      let pn = snapshot.node(pid)
       if parent == nil, let pv = views[pid] {
         parent = macScrollDocumentContainer(pv) ?? macGlassContent(pv) ?? pv
-      } else if parent == nil, let pn = snapshot.node(pid) {
+      } else if parent == nil, let pn {
         frame.origin.x += CGFloat(pn.x)
         frame.origin.y += CGFloat(pn.y)
       }
-      if let pn = snapshot.node(pid) {
+      if let pn {
         // The sheet's own reserved edges participate in pixel snapping.
         if sheets, routeOwners.pane(pid, pn.generation) != nil {
           let local = routeOwners.localOrigin(pid, pn.generation, pn.frame.origin)
@@ -880,12 +829,12 @@ extension SessionView {
 
   @discardableResult
   private func reorderSubviews(
-    in snapshot: Snapshot, onlyParents: [ObjectIdentifier: NSView]?
+    in snapshot: Snapshot, revision: Revision, onlyParents: [ObjectIdentifier: NSView]?
   ) -> Int {
     var byParent: [ObjectIdentifier: (NSView, [(UInt32, NSView)])] = [:]
     if let onlyParents {
       byParent = onlyParents.compactMapValues { parent in
-        let ordered = orderedDirectChildren(of: parent, in: snapshot)
+        let ordered = orderedDirectChildren(of: parent, in: snapshot, revision: revision)
         return ordered.isEmpty ? nil : (parent, ordered)
       }
     } else {
@@ -952,30 +901,30 @@ extension SessionView {
       }, context: ctx)
   }
 
-  /// Collect direct mounted scene children of `parent` in deterministic document preorder
-  /// without walking `snapshot.all` (`LLP 1253.000` D1).
-  private func orderedDirectChildren(of parent: NSView, in snapshot: Snapshot) -> [(UInt32, NSView)]
-  {
-    if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent)
+  // The session owns the scene roots. Only layout-only nodes flatten into their parent.
+  private func orderedDirectChildren(
+    of parent: NSView, in snapshot: Snapshot, revision: Revision
+  ) -> [(UInt32, NSView)] {
+    var out: [(UInt32, NSView)] = []
+    func collect(_ id: UInt32) {
+      if let view = views[id] {
+        if view.superview === parent { out.append((id, view)) }
+      } else {
+        for child in snapshot.children(id) { collect(child) }
+      }
+    }
+    if parent === self {
+      for id in revision.children.prefix(Int(revision.header.roots)) { collect(id) }
+    } else if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent)
       ?? macGlassOwner(parent)
     {
-      var out: [(UInt32, NSView)] = []
-      func collect(_ pid: UInt32) {
-        for cid in snapshot.children(pid) {
-          if let v = views[cid], v.superview === parent {
-            out.append((cid, v))
-          } else if views[cid] == nil {
-            collect(cid)
-          }
-        }
+      for child in snapshot.children(owner) { collect(child) }
+    } else {
+      for id in snapshot.all {
+        if let view = views[id], view.superview === parent { out.append((id, view)) }
       }
-      collect(owner)
-      return out
     }
-    return snapshot.all.compactMap { id in
-      guard let v = views[id], v.superview === parent else { return nil }
-      return (id, v)
-    }
+    return out
   }
 
   func refreshAllAppearances() {
