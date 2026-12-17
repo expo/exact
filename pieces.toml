@@ -3717,6 +3717,7 @@ grow = [
   [58, "Shape matching single-line captions when GTK draws the button and restore child labels on reuse (LLP 1231.000 D27)."],
   [18, "Compare GTK sibling order after removing departed controls in each container (LLP 1231.000 D3)."],
   [26, "Recognize a discrete wheel step on its GTK scroll view before advancing a covered frame (LLP 1231.000 D3)."],
+  [66, "Reuse intrinsic label measurements on the worker across virtual list rows (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
