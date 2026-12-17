@@ -930,7 +930,7 @@ pub(crate) fn runtime(
     // A retained key must move inside the last index unless the list grows.
     // Remember the transition here; two accepted turns can precede one band.
     let rearm = if selection.end {
-        "const len=rows.length;state.arm||=!len||keys.get(before.at(-1)?.key)<len-(len<=before.length);"
+        "const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;"
     } else {
         ""
     };
@@ -1004,7 +1004,7 @@ pub(crate) fn runtime(
                 } else {
                     "offset=state.restore(offset,actual-top,placing);"
                 };
-                format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}slot.style.top=offsetAt(i)+'px';}}if(offset!==actual){correct}return;}}")
+                format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
             } else {
                 String::new()
             }),
@@ -1309,37 +1309,14 @@ pub(crate) fn runtime(
             "window-element",
             selection.measured_element,
         );
+        let template = crate::routes::select_template(&template, "window-kept", kept);
         let extent = crate::control_emission::parts(
             &template,
             &[
                 ("pitch-binding", if selection.resize_pitch {"let"}else{"const"}),
                 ("apply-pitch",if selection.resize_pitch {"if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}"}else{""}),
-                (
-                    "height-table",
-                    keep(concat!(
-                        "const key=JSON.stringify([routeTop()[0],node.dataset.k]),",
-                        "heights=windowHeights.get(key)??new Map();\n",
-                        "windowHeights.delete(key);\n",
-                        "if(windowHeights.size===32)windowHeights.delete(windowHeights.keys().next().value);\n",
-                        "windowHeights.set(key,heights);\n",
-                    )),
-                ),
-                ("heights", if kept { "" } else { "heights=new Map()," }),
-                (
-                    "height-reuse",
-                    keep("state.reuse=(state.heights=heights).size;"),
-                ),
                 ("width-parameter", if direct_width { "" } else { "widthTarget," }),
                 ("width-target", if direct_width { measured_port } else { "widthTarget" }),
-                ("width-local", if kept { "" } else { "width," }),
-                (
-                    "width-observed",
-                    if kept {
-                        "if((heights.width??next)!==next)reset();\n        heights.width=next;"
-                    } else {
-                        "if(width!==undefined&&width!==next)reset();\n        width=next;"
-                    },
-                ),
                 ("indexed-rows", keep("state.indexed=")),
                 ("fresh-heights", fresh_only("const fresh=new Set();")),
                 ("clear-fresh", fresh_only("fresh.clear();")),

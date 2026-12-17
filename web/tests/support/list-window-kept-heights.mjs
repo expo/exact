@@ -272,8 +272,8 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       const omit = source => expect(source, 'no measured-window restore ships for a pruned list')
         .not.toMatch(/windowRestore\(|const windowHeights=/);
       omit(html);
-      expect(() => omit(once(html, 'function routeScrollRestore(',
-        'function windowRestore(){}function routeScrollRestore('))).toThrow('no measured-window restore');
+      for (const code of ['function windowRestore(){}', 'const windowHeights=new Map();'])
+        expect(() => omit(once(html, '</body>', `<script>${code}</script></body>`))).toThrow('no measured-window restore');
       return html;
     });
     return withPage('document', 'release', async page => {
@@ -642,10 +642,11 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
   const reachAfterBack = (held, suffix) =>
     withPage('element', 'release', async page => {
       await prepare(page, 'element', 51);
-      for (let i = 0; i < 7; i++) {
-        await scroll(page, 'element', 100000);
+      const move = async y => {
+        await scroll(page, 'element', y);
         await frames(page);
-      }
+      };
+      await move(100000);
       const reports = () => page.getByTestId('edges').textContent();
       expect(await reports()).toBe('1');
       const before = await leading(page, 'element');
@@ -653,6 +654,9 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       if (held) await page.evaluate(() => window.holdRows());
       await back(page);
       await lands(page, 'element', before);
+      expect(await reports(), 'Back restores the end without a new approach').toBe('1');
+      await move(0);
+      await move(100000);
       if (held) {
         expect(await page.evaluate(() => window.heldRows())).toBeGreaterThan(0);
         expect(await reports(), 'kept tail height cannot report an end').toBe('1');
@@ -667,11 +671,12 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       reachAfterBack(held, '-kept'));
   }
 
-  test('seed catches a reach report based on a kept tail height', async () => {
-    changeDocument('element-release-kept', '-kept-tail', html => once(html,
-      'state.measured=key=>fresh.has(key);', 'state.measured=key=>heights.has(key);'));
-    expect(await rejectionMessage(reachAfterBack(true, '-kept-kept-tail')))
-      .toMatch('kept tail height cannot report an end');
+  for (const [name, anchor, mutation, mismatch] of [
+    ['kept-tail', 'state.measured=key=>fresh.has(key);', 'state.measured=key=>heights.has(key);', 'kept tail height cannot report an end'],
+    ['absent-tail', '(b!==0||!w.slots.has(len-1))', 'b!==0', 'fresh tail height reports an end once'],
+  ]) test('seed refuses an incorrect end report after Back/' + name, async () => {
+    changeDocument('element-release-kept', '-' + name, html => once(html, anchor, mutation));
+    expect(await rejectionMessage(reachAfterBack(true, '-kept-' + name))).toContain(mismatch);
   });
 
   function countWarmMount(html, seed) {
