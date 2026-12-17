@@ -3,7 +3,7 @@ use exact_plan::{
     builder::PlanBuilder,
     bytes::{Reader, Writer},
     collection::{Admission, CollectionPlan, Declaration, Error, KEY_ASCENDING, ORIGIN},
-    BindingKind, BindingsRow, FieldsId, PlanError, RegionKind, TypeKind, Value,
+    BindingKind, BindingsRow, FieldsId, Plan, PlanError, RegionKind, TypeKind, Value,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -34,6 +34,130 @@ unsafe impl GlobalAlloc for ProbeAllocator {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
+}
+
+#[test]
+fn splitting_the_same_text_across_pool_entries_costs_no_allocations() {
+    let allocations = |words: &[&str]| {
+        let mut plan = PlanBuilder::new(1, 1).finish().unwrap();
+        for &word in words {
+            plan.strings.push(word);
+        }
+        let bytes = plan.encode();
+        WATCH.with(|watch| watch.set((usize::MAX, 0)));
+        let decoded = Plan::decode(&bytes).unwrap();
+        let (_, count) = WATCH.with(|watch| watch.replace((0, 0)));
+        assert_eq!(decoded.encode(), bytes);
+        count
+    };
+    let text = "é".repeat(16_385);
+    assert_eq!(
+        allocations(&[&text[..16_384], "", &text[16_384..]]),
+        allocations(&[&text])
+    );
+}
+
+#[test]
+fn schema_skips_unrelated_pools_and_tables() {
+    let mut b = PlanBuilder::new(1, 1);
+    let string = b.primitive(TypeKind::String);
+    let record = b.record("Row", &[("clé", string)]);
+    let rows = b.list_with_maximum(record, NonZeroU32::new(3));
+    let lean = b.plan().clone();
+    let expr = b.constant(&Value::str("value"));
+    b.resource("rows", "load", &[expr], rows, None);
+    b.action("save", &[("value", string)], &[], expr);
+    b.node(
+        0,
+        None,
+        None,
+        0,
+        &[BindingsRow {
+            kind: BindingKind::Prop,
+            id: 0,
+            expr,
+            written: true,
+        }],
+        &[],
+        None,
+    );
+    let mut plan = b.finish().unwrap();
+    plan.app_id = "example".into();
+    plan.data.to_mut().resize(32_769, 1);
+    let bytes = plan.encode();
+    let mut full = Plan::decode(&bytes).unwrap();
+    assert_eq!(full, plan);
+    assert_eq!(full.encode(), bytes);
+    assert_eq!(full.nodes.to_mut().capacity(), 1);
+    assert_eq!(full.bindings.to_mut().capacity(), 1);
+    assert_eq!(full.args.capacity(), 1);
+    assert_eq!(full.params.capacity(), 1);
+
+    let read = |bytes: &[u8]| {
+        WATCH.with(|watch| watch.set((usize::MAX, 0)));
+        let schema = Plan::decode_schema(bytes).unwrap();
+        let (_, count) = WATCH.with(|watch| watch.replace((0, 0)));
+        (schema, count)
+    };
+    let (schema, count) = read(&bytes);
+    assert_eq!(count, read(&lean.encode()).1);
+    assert_eq!(schema.types, full.types);
+    assert_eq!(schema.fields, full.fields);
+    assert_eq!(schema.strings, full.strings);
+    assert_eq!(schema.types.capacity(), schema.types.len());
+    assert_eq!(schema.fields.capacity(), schema.fields.len());
+}
+
+#[test]
+fn schema_and_full_decode_reject_the_same_framing_and_type_errors() {
+    let mut b = PlanBuilder::new(1, 1);
+    let string = b.primitive(TypeKind::String);
+    let row = b.record("Row", &[("clé", string)]);
+    b.list_with_maximum(row, NonZeroU32::new(2));
+    let plan = b.finish().unwrap();
+    let bytes = plan.encode();
+    let refuse = |input: &[u8]| {
+        let error = Plan::decode(input).unwrap_err();
+        assert_eq!(Plan::decode_schema(input).unwrap_err(), error);
+        error
+    };
+    for end in 0..bytes.len() {
+        refuse(&bytes[..end]);
+    }
+    // Magic, version, core digest and the first optional table digest.
+    for at in [0, 4, 8, 47] {
+        let mut damaged = bytes.clone();
+        damaged[at] ^= 1;
+        refuse(&damaged);
+    }
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(refuse(&trailing), PlanError::TrailingBytes(1));
+    let mut damaged = bytes;
+    let word = "clé".as_bytes();
+    let at = damaged.windows(word.len()).position(|w| w == word).unwrap();
+    damaged[at] = 0xff;
+    assert_eq!(refuse(&damaged), PlanError::BadUtf8);
+    // A later incomplete length must not hide the invalid string.
+    assert_eq!(refuse(&damaged[..at + word.len() + 1]), PlanError::BadUtf8);
+
+    let mut bad = plan.clone();
+    bad.fields[0].ty = row;
+    assert!(matches!(refuse(&bad.encode()), PlanError::TypeCycle { .. }));
+    bad.fields[0].ty.0 = u32::MAX;
+    assert!(matches!(
+        refuse(&bad.encode()),
+        PlanError::BadReference {
+            table: "fields",
+            ..
+        }
+    ));
+    let mut bad = plan;
+    bad.types[0].fields.len = u32::MAX;
+    assert!(matches!(
+        refuse(&bad.encode()),
+        PlanError::BadReference { table: "types", .. }
+    ));
 }
 
 #[test]
