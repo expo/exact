@@ -58,14 +58,6 @@ const val PRESENTATION_SHEET = 1
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
 private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT
 
-// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
-// state-change events when accessibility services are active.
-const val AX_CHANGE_EXPANDED = 1 shl 0
-const val AX_CHANGE_INVALID = 1 shl 1
-const val AX_CHANGE_CHECKED = 1 shl 2
-const val AX_CHANGE_STATE = 1 shl 3
-const val AX_CHANGE_VALUE = 1 shl 4
-
 // Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
 const val OPAQUE_ALPHA_THRESHOLD = 0xF0
 const val OPAQUE_OPACITY_THRESHOLD = 0.99f

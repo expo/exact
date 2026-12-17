@@ -3,6 +3,14 @@ package exact.android
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 
+// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
+// state-change events when accessibility services are active.
+const val AX_CHANGE_EXPANDED = 1 shl 0
+const val AX_CHANGE_INVALID = 1 shl 1
+const val AX_CHANGE_CHECKED = 1 shl 2
+const val AX_CHANGE_STATE = 1 shl 3
+const val AX_CHANGE_VALUE = 1 shl 4
+
 class ReorderSlotMeta(
     val rowNode: Int,
     val logicalIndex: Int,
