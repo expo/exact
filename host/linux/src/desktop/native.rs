@@ -112,6 +112,7 @@ pub(super) struct Native {
     dataset: Option<String>,
     kind: Kind,
     role: Role,
+    pressed_state: bool,
     applying: Rc<Cell<bool>>,
     pending: Rc<Cell<u64>>,
     tint: Option<gtk4::CssProvider>,
@@ -424,6 +425,9 @@ impl Native {
                 drawing.set_accessible_role(Ar::Presentation);
                 drawing.set_can_target(false);
                 layer.set_child(Some(&drawing));
+                #[cfg(exact_canvas_draw)]
+                let children = canvas::container();
+                #[cfg(not(exact_canvas_draw))]
                 let children = Fixed::new();
                 layer.add_overlay(&children);
                 layer.set_overflow(gtk4::Overflow::Hidden);
@@ -575,6 +579,7 @@ impl Native {
             kind: c.kind,
             menu: c.menu.clone(),
             role: c.role,
+            pressed_state: false,
             applying,
             pending,
             tint: None,
@@ -687,7 +692,13 @@ impl Native {
             Role::Tab => w.update_state(&[State::Selected(Some(selected))]),
             Role::Radio | Role::Menuitemradio => w.update_state(&[State::Checked(tri)]),
             _ if c.meta.toggle || c.state & state::PRESSED != 0 => {
-                w.update_state(&[State::Pressed(tri)])
+                self.pressed_state = true;
+                w.update_state(&[State::Pressed(tri)]);
+            }
+            _ if self.pressed_state => {
+                // An unpressed toggle still has a state. An ordinary button has none.
+                w.reset_state(gtk4::AccessibleState::Pressed);
+                self.pressed_state = false;
             }
             _ => {}
         }
