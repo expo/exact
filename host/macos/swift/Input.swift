@@ -25,14 +25,12 @@ extension SessionView {
   func traverseContent(from view: NSView, forward: Bool) -> Bool {
     rebuildKeyViewLoopIfNeeded()
     guard let owner = macInputWindow(self) else { return false }
-    let wrap =
-      view === self || view === routeSheets.front?.contentView
-      || view === (forward ? lastContentStop : firstContentStop)
+    let first = forward ? firstContentStop : lastContentStop
+    let last = forward ? lastContentStop : firstContentStop
+    let wrap = view === self || view === routeSheets.front?.contentView || view === last
     if wrap || (view is SceneControlView && view.nextKeyView != nil) {
-      let next = wrap ? firstContentStop : view.nextKeyView
-      let previous = wrap ? lastContentStop : view.previousKeyView
-      guard let target = forward ? next : previous,
-        target.window === owner, target.canBecomeKeyView
+      let neighbor = forward ? view.nextKeyView : view.previousKeyView
+      guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }
       return owner.makeFirstResponder(target)
     }
@@ -499,15 +497,13 @@ final class ExactWindow: NSWindow {
   }
 
   override func selectKeyView(following view: NSView) {
-    if sessionView?.traverseContent(from: view, forward: true) != true {
-      super.selectKeyView(following: view)
-    }
+    if sessionView?.traverseContent(from: view, forward: true) == true { return }
+    super.selectKeyView(following: view)
   }
 
   override func selectKeyView(preceding view: NSView) {
-    if sessionView?.traverseContent(from: view, forward: false) != true {
-      super.selectKeyView(preceding: view)
-    }
+    if sessionView?.traverseContent(from: view, forward: false) == true { return }
+    super.selectKeyView(preceding: view)
   }
 
   override func selectNextKeyView(_ sender: Any?) {
