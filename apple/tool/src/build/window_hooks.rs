@@ -329,10 +329,18 @@ pub(crate) struct OwnerPolicy {
     pub reorder_credit: bool,
     pub element_scroll: bool,
     pub scroll_policy: bool,
+    pub view_margins: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_completion: bool,
     pub routed: bool,
+}
+
+fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_ {
+    specs
+        .iter()
+        .filter(|(_, stops)| stops.iter().any(|stop| stop == "fit-content"))
+        .map(|(route, _)| *route)
 }
 
 pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
@@ -417,9 +425,14 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     OwnerPolicy {
         chain,
         vertical_bar,
-        view_geometry: exact_core_plan::geometry_view(plan),
+        view_geometry: exact_core_plan::geometry_view(plan)
+            || crate::selection::view_region_styles(plan),
         arrangement,
         scroll_policy,
+        view_margins: crate::selection::native_property(
+            plan,
+            &exact_schema::safe_area::MARGIN_PROPERTIES,
+        ),
         enabled: chain
             || vertical_bar
             || scroll_policy
@@ -429,7 +442,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || owner_keyboard
             || keyboard_reader
             || clear_scroll
-            || crate::selection::geometry_observations(plan, false),
+            || crate::selection::geometry_observations(plan, false)
+            // Fitted sheets need the controller's safe area before their content resizes.
+            || fitted_routes(&route_detent_specs(plan)).next().is_some(),
         regions,
         routed,
         owner_keyboard: owner_keyboard || keyboard_reader,
@@ -457,6 +472,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.owner.view_margins || hooks.resident || hooks.development {
+        out.push_str(include_str!("../../../swift/ViewMargins.swift"));
+    }
     if hooks.owner.view_geometry && !hooks.canvas {
         out.push_str(include_str!("../../../swift/ViewGeometry.swift"));
     }
@@ -627,16 +645,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if hooks.modal_sheets {
         out.push_str("@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     }
-    let fit: Vec<_> = hooks
-        .route_detents
-        .iter()
-        .filter_map(|(route, words)| {
-            words
-                .iter()
-                .any(|word| word == "fit-content")
-                .then_some(*route)
-        })
-        .collect();
+    let fit: Vec<_> = fitted_routes(&hooks.route_detents).collect();
     if !fit.is_empty() {
         if hooks.appearance {
             out.push_str(include_str!("../../../swift/FitSheet.swift"));
@@ -729,11 +738,11 @@ impl super::SwiftHooks {
         if self.grouped_rows {
             let end = exact_core_plan::presentation::UIKIT_GROUPED_ROW_INSET;
             let _ = writeln!(out, "let groupedSeparatorEnd: CGFloat = {end}");
-            // Only a scene with image records can name a leading symbol.
+            // Only a scene with image records can name a list symbol.
             out.push_str(if self.images {
                 include_str!("../../../image-pipeline/GroupedSymbol.swift")
             } else {
-                "@inline(__always) func groupedLeadingSymbol(_ snapshot: Snapshot, _ child: ExactSceneNode) -> Bool { false }\n"
+                "@inline(__always) func groupedSymbol(_ snapshot: Snapshot, _ child: ExactSceneNode) -> Bool { false }\n"
             });
             if !self.sidebar_lists() {
                 out.push_str("struct SidebarLists {}\n");
