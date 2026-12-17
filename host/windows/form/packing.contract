@@ -21,10 +21,10 @@ component Packing:
     column height="100%" box-sizing="border-box" padding=20 gap=8 background-color="-exact-secondary-background":
       text "Packing list" color="-exact-label" font-size=25 height=34
       text "Destination" color="-exact-label" font-size=15 height=20
-      input value=destination input=rename submit=show aria-label="Destination" placeholder="Enter a place" height=40
+      input value=destination input=rename submit=show aria-label="Destination" placeholder="Enter a place" height=40 min-height="1.5625rem"
       if expanded:
         text "Reminder" color="-exact-label" font-size=15 height=20
-        input value=reminder input=edit submit=hide aria-label="Reminder" height=40
+        input value=reminder input=edit submit=hide aria-label="Reminder" height=40 min-height="1.5625rem"
         button "Hide reminder" press=hide height=36
       else:
         button "Show reminder" press=show height=36

@@ -19,7 +19,7 @@ component Journal:
       text heading color="-exact-label" font-size=26 height=38
       text "Next stop" color="-exact-label" font-size=15 height=20
       row gap=12:
-        input value=place input=rename submit=visit maxlength=32 aria-label="Next stop" placeholder="Enter a place" flex=1 height=42
+        input value=place input=rename submit=visit maxlength=32 aria-label="Next stop" placeholder="Enter a place" flex=1 min-width=0 height=42 min-height="1.5625rem"
         button "Visit" press=visit width="6rem" height=42
       text "Alt+Left returns to your previous stop." color="-exact-secondary-label" font-size=14 height=22
       text "Notes for the whole trip" color="-exact-label" font-size=15 height=20

@@ -556,6 +556,9 @@ extension SessionView {
     let hidden =
       syncChromeBackBindings(for: entries)
       && !(results != nil && nav.topViewController === results)
+    // Hide before clearing a large title so UIKit can expand it again on Back.
+    let pending = deferHidden(hidden)
+    if hidden && !pending { nav.setNavigationBarHidden(true, animated: false) }
     nav.navigationBar.prefersLargeTitles =
       results != nil || entries.contains { chrome($0.node)?.large == 1 }
       || (nav.navigationBar.prefersLargeTitles && arrangementOwnsBar(self, nav))
@@ -570,8 +573,8 @@ extension SessionView {
       if !arrangementOwnsBar(self, c) { c.setContentScrollView(scroll, for: .top) }
       applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
     }
-    if deferHidden(hidden) { return }
-    nav.setNavigationBarHidden(hidden, animated: false)
+    if pending { return }
+    if !hidden { nav.setNavigationBarHidden(false, animated: false) }
     nav.view.layoutIfNeeded()
     restoreBarEdge(nav)
   }

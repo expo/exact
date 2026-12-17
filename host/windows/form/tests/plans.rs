@@ -9,6 +9,109 @@ fn load(src: &str) -> Result<Form, String> {
 }
 
 #[test]
+fn seeded_root_scroll_keeps_the_review_button_reachable() {
+    let src = include_str!("../contact.contract");
+    let plan = contract::compile(src).unwrap();
+    let size = (420, 446);
+    let mut form = FormPlan::decode(&plan.encode())
+        .unwrap()
+        .open(size)
+        .unwrap();
+    let first = form.stage().unwrap();
+    assert_eq!(first.content_height, 446);
+    assert_eq!(first.fields[0].area.h, 40);
+    assert_eq!(first.fields[0].area.y, 168);
+    assert_eq!(first.fields[2].area.y, first.fields[3].area.y);
+    let guests = first.fields[2].field;
+    let mut draft = Document::new(guests, first.revision, "").unwrap();
+    assert!(!form.resize_scaled(size, 2.25).unwrap());
+    assert!(form.present(first.painted).unwrap());
+    let page = form.stage().unwrap();
+    assert!(page.fields.iter().all(|f| f.area.h >= 54));
+    assert!(page.fields[2].area.y < page.fields[3].area.y);
+    let review = &page.buttons[0];
+    assert!(review.area.y + review.area.h > 446);
+    form.present(page.painted).unwrap();
+    form.edit(draft.replace(0..0, "5").unwrap().unwrap())
+        .unwrap();
+    form.scroll_root(u32::MAX).unwrap();
+    let bottom = form.stage().unwrap();
+    let by = bottom.content_height - 446;
+    assert!(by > 0);
+    assert_eq!(bottom.fields[2].field, guests);
+    assert_eq!(bottom.fields[0].area.y, page.fields[0].area.y - by);
+    assert_eq!(bottom.labels[0].area.y, page.labels[0].area.y - by);
+    let visible = &bottom.buttons[0];
+    assert_eq!(visible.id, review.id);
+    assert_eq!(visible.area.y, review.area.y - by);
+    assert!(visible.area.y + visible.area.h <= 446);
+    form.present(bottom.painted).unwrap();
+    form.press(visible.id, bottom.revision).unwrap();
+    let reviewed = form.stage().unwrap();
+    assert!(reviewed
+        .labels
+        .iter()
+        .any(|l| l.text == "Reviewing party of 5"));
+    form.present(reviewed.painted).unwrap();
+    assert!(form.resize_scaled(size, 1.).unwrap());
+    let reset = form.stage().unwrap();
+    assert_eq!(reset.fields[2].area, first.fields[2].area);
+    assert_eq!(reset.fields[2].field, guests);
+
+    assert!(load(&src.replace(
+        "column gap=10 padding=",
+        "scroll height=150 gap=10 padding="
+    ))
+    .is_err());
+    for wrong_height in ["height=220", "height=900"] {
+        assert!(load(&src.replace("height=\"100%\"", wrong_height))
+            .unwrap()
+            .stage()
+            .is_err());
+    }
+    assert!(load(&src.replace("height=40", "height=900"))
+        .unwrap()
+        .stage()
+        .is_err());
+}
+
+#[cfg(feature = "apps")]
+#[test]
+fn seeded_large_fields_fit_each_preview() {
+    let check = |plan: FormPlan| {
+        let size = (420, 446);
+        let mut form = plan.open(size).unwrap();
+        let first = form.stage().unwrap();
+        form.present(first.painted).unwrap();
+        for scale in [2., 2.25, 1.] {
+            assert!(form.resize_scaled(size, scale).unwrap());
+            let page = form.stage().unwrap();
+            assert_eq!(first.fields.len(), page.fields.len());
+            for (f, old) in page.fields.iter().zip(&first.fields) {
+                assert_eq!(f.field, old.field);
+                assert!(f.area.h as f32 >= 22. * scale + 4., "{}", f.label);
+                if scale == 1. {
+                    assert_eq!(f.area, old.area);
+                }
+            }
+            form.present(page.painted).unwrap();
+        }
+    };
+    check(FormPlan::profile().unwrap());
+    for src in [
+        LETTER,
+        include_str!("../pickup.contract"),
+        include_str!("../journal.contract"),
+        include_str!("../packing.contract"),
+    ] {
+        let bytes = contract::compile(src).unwrap().encode();
+        let AppPlan::Form(plan) = AppPlan::decode(&bytes, "/").unwrap() else {
+            panic!("expected a form")
+        };
+        check(*plan);
+    }
+}
+#[test]
 fn seeded_read_only_fields_keep_their_value_without_an_input_action() {
     let src = LETTER.replace("input=rename", "readonly=true").replace(
         "value=body input=edit",
