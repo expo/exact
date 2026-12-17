@@ -88,6 +88,19 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/nope')).toEqual({ status: 404, type: 'text/html', location: null });
 });
 
+test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
+  for (const [oldPath, target] of [
+    ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
+    ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
+    ['/docs/recipes/game', '/docs/learn/games'],
+    ['/recipes/game', '/docs/learn/games'],
+    ['/docs/recipes/over-the-air-updates', '/docs/updates'],
+    ['/recipes/over-the-air-updates', '/docs/updates'],
+  ]) {
+    expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
+  }
+});
+
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
   const asksMarkdown = { Accept: 'text/markdown, text/html;q=0.8' };
   expect(await get('/docs', asksMarkdown)).toEqual({ status: 200, type: 'text/markdown', location: null });
@@ -367,6 +380,20 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
+  const [, listed] = await post(6, 'tools/list', {});
+  const refusals = await Promise.all(['start', ''].map((path, i) => textOf(7 + i, 'get_page_markdown', { path })));
+  const named = [...JSON.stringify([handshake.instructions, listed.tools, refusals]).matchAll(/\/docs\/[\w/-]+/g)].map(([path]) => path);
+  expect(named.length).toBeGreaterThan(0);
+  expect(named.filter(path => !latestPages.some(page => page.path === path))).toEqual([]);
+});
+
+test("sitemap.md gives each page its section's type and names what to read first", async () => {
+  const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
+  const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
+  const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
+  expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
+  expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
+  expect(entry('/docs/reference/web')).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
 });
 
 test.if(archivedVersions.length > 0)('archived versions serve noindex HTML, archived Markdown frontmatter, per-version llms.txt, and stay out of sitemap.xml', async () => {
@@ -374,6 +401,10 @@ test.if(archivedVersions.length > 0)('archived versions serve noindex HTML, arch
   const prefix = `/docs/${archived.id}`;
   expect(await get(prefix)).toMatchObject({ status: 301, location: `${prefix}/start` });
   expect(await get(`${prefix}/`)).toMatchObject({ status: 301, location: `${prefix}/start` });
+  expect(await get(`${prefix}.md`)).toMatchObject({ status: 301, location: `${prefix}/start.md` });
+  for (const path of [prefix, `${prefix}/`]) {
+    expect([path, await get(path, { Accept: 'text/markdown' })]).toMatchObject([path, { status: 301, location: `${prefix}/start.md` }]);
+  }
 
   const htmlRes = await fetch(`${origin}${prefix}/start`);
   const html = await htmlRes.text();

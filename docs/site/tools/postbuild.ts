@@ -94,6 +94,7 @@ const mdUrl = (p: Page) => `${ORIGIN}${mdPath(p.path)}`;
 const archivedRootRedirects = archivedVersions.flatMap(v => [
   `/docs/${v.id} /docs/${v.id}/start 301`,
   `/docs/${v.id}/ /docs/${v.id}/start 301`,
+  `/docs/${v.id}.md /docs/${v.id}/start.md 301`,
 ]);
 
 const rules = [
@@ -336,14 +337,16 @@ writeFileSync(
   ].join('\n'),
 );
 
-const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Recipes: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
+const TYPES: Record<string, string> = { Home: 'Overview', 'Get started': 'Tutorial', Learn: 'Guide', Examples: 'Example', Delivery: 'How-to', Reference: 'Reference', 'For AI agents': 'Reference' };
+const untyped = [...new Set(latestPages.map(p => p.section))].filter(section => !Object.hasOwn(TYPES, section));
+if (untyped.length) throw new Error(`sitemap.md gives each page its section's type, and TYPES in tools/postbuild.ts has none for ${untyped.join(', ')}`);
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
 const startSite = latestPages.find(p => p.path === '/docs/start-site');
 function prerequisites(p: Page): string {
   const parent = parentOf(p);
   if (parent) return `[${parent.title}](${mdUrl(parent)})`;
-  if (startSite && (p.path === '/docs/recipes/website' || p.path === '/docs/recipes/website-hosting')) return `[${startSite.title}](${mdUrl(startSite)})`;
+  if (startSite && p.path === '/docs/reference/web') return `[${startSite.title}](${mdUrl(startSite)})`;
   if (!start || ['Home', 'Get started', 'For AI agents'].includes(p.section)) return 'None';
   return `[${start.title}](${mdUrl(start)})`;
 }
@@ -359,7 +362,7 @@ for (const archived of archivedVersions) {
 const SITEMAP_SUMMARY = "A page index for agents: each page's Markdown URL, its type, the date it last changed, a summary, and what to read before it.";
 writeFileSync(
   join(DIST, 'sitemap.md'),
-  `# ${site.name} sitemap\n\n${SITEMAP_SUMMARY} [llms.txt](${ORIGIN}/llms.txt) lists the same pages without the extra fields.\n\n${bySection(latestPages, mdUrl, p => ` | Type: ${TYPES[p.section] ?? 'Reference'} | Lastmod: ${p.updated || 'unknown'} | Summary: ${p.description} | Prerequisites: ${prerequisites(p)}`)}\n`
+  `# ${site.name} sitemap\n\n${SITEMAP_SUMMARY} [llms.txt](${ORIGIN}/llms.txt) lists the same pages without the extra fields.\n\n${bySection(latestPages, mdUrl, p => ` | Type: ${TYPES[p.section]} | Lastmod: ${p.updated || 'unknown'} | Summary: ${p.description} | Prerequisites: ${prerequisites(p)}`)}\n`
 );
 
 writeFileSync(
@@ -423,7 +426,7 @@ if (ORIGIN) {
     host: { displayName: site.name },
     entries: [
       entry('llms-txt', `${site.name} index`, 'text/plain', `${ORIGIN}/llms.txt`, site.description, ['How do I build a website with Exact?', 'What is Contract?', 'Which platforms does Exact run on?']),
-      entry('sitemap', `${site.name} sitemap`, 'text/markdown', `${ORIGIN}/sitemap.md`, SITEMAP_SUMMARY, ['Which page do I read before writing the data module?', 'Which docs pages changed recently?']),
+      entry('sitemap', `${site.name} sitemap`, 'text/markdown', `${ORIGIN}/sitemap.md`, SITEMAP_SUMMARY, ['Which page do I read before building an app-owned module?', 'Which docs pages changed recently?']),
       ...(agents ? [entry('agents', agents.title, 'text/markdown', mdUrl(agents), agents.description, ['How do I give my coding agent the Exact docs?', 'How can an agent read a docs page as Markdown?'])] : []),
       {
         ...entry('docs', `${site.name} MCP server`, 'application/mcp-server-card+json', `${ORIGIN}${SERVER_CARD_PATH}`, SERVER.description, ['Which Exact docs page answers my question?', 'How do I read an Exact docs page as Markdown?']),
