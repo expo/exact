@@ -506,6 +506,11 @@ pub struct DisplayFields {
     pub text: Option<alloc::string::String>,
 }
 impl super::TextNode {
+    /// The low two bits carry the computed appearance, including an implied
+    /// none when a background or border resolves to transparent.
+    pub fn appearance_none(&self) -> bool {
+        self.layout.is_some_and(|layout| layout.appearance & 3 == 2)
+    }
     pub fn display_fields(&self, text: bool, input: bool) -> Result<DisplayFields, CoreFault> {
         let props = &self.properties;
         let heading = props

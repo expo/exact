@@ -9,7 +9,7 @@ use crate::font;
 use crate::frame::{faded, inner, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
 use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
-use exact_scene::text::WhiteSpace;
+use exact_scene::text::WhiteSpace::{self, Nowrap, Pre};
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
@@ -954,24 +954,23 @@ fn face<const HARDWARE: bool>(
     let clip = grid.clip(layout_clip);
     let border = grid.widths(bounds, [1; 4]);
     let middle = rect.y + (rect.h - font::LINE as i32) / 2;
-    let title = |text, rect, ink, button| Label {
+    let draw_face = |frame: &mut Frame, radii| {
+        frame.fill(rect, radii, clip, ground);
+        frame.border(rect, radii, border, [ink; 4], clip);
+    };
+    let title = |text, rect, ink, white_space| Label {
         id,
         text,
         rect,
         clip: layout_clip.within(rect),
         ink,
-        button,
-        white_space: if button {
-            WhiteSpace::Nowrap
-        } else {
-            WhiteSpace::Pre
-        },
+        button: kind != Kind::Field,
+        white_space,
     };
     match kind {
         Kind::Progress => {
             finish::<HARDWARE>(frame, batch, native);
-            frame.fill(rect, SQUARE, clip, ground);
-            frame.border(rect, SQUARE, border, [ink; 4], clip);
+            draw_face(frame, SQUARE);
             let authored = view.snapshot.row::<Authored>(id).map(|(row, _)| *row);
             if let Some(row) = authored.filter(|row| row.state & state::VALUED != 0) {
                 let inside = grid.rect(bounds.inset([2; 4]));
@@ -987,6 +986,10 @@ fn face<const HARDWARE: bool>(
         Kind::Field => {
             finish::<HARDWARE>(frame, batch, native);
             let meta = view.companion.nodes.get(&id);
+            let bare = meta.is_some_and(|m| m.bare_field);
+            if !bare {
+                draw_face(frame, SQUARE);
+            }
             let value = field_value(view.snapshot, view.companion, view.typed, id);
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
             let (shown, colour) = match (value.is_empty(), meta.is_some_and(|m| m.secure)) {
@@ -1002,13 +1005,14 @@ fn face<const HARDWARE: bool>(
                     (false, _) if !disabled => faded(text, alpha),
                     _ => colour,
                 };
-                let label = title(&shown, bounds.inset(padding), tone, false);
+                let label = title(&shown, bounds.inset(padding), tone, Pre);
                 if native.label(view, frame, label, batch) {
                     return SQUARE;
                 }
             }
-            frame.fill(rect, SQUARE, clip, ground);
-            frame.border(rect, SQUARE, border, [ink; 4], clip);
+            if bare {
+                draw_face(frame, SQUARE);
+            }
             let within = rect.inset(padding);
             let inside = clip.within(within);
             // The caret is at the text's end, which a text too long for the field is
@@ -1042,12 +1046,11 @@ fn face<const HARDWARE: bool>(
                 })
             {
                 finish::<HARDWARE>(frame, batch, native);
-                frame.fill(rect, radii, clip, ground);
-                frame.border(rect, radii, border, [ink; 4], clip);
+                draw_face(frame, radii);
             }
             let label = label(view.snapshot, id);
             let clip = clip.within(rect);
-            if native.label(view, frame, title(&label, bounds, ink, true), batch) {
+            if native.label(view, frame, title(&label, bounds, ink, Nowrap), batch) {
                 return CONTROL_RADII;
             }
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;

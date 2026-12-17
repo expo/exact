@@ -47,16 +47,11 @@ pub(super) fn header_flags<const SELECT: u32>(
 
 pub(super) fn editor_flags(row: &TextNode) -> u32 {
     let mut flags = 0;
-    if row
-        .properties
-        .string(StringProperty::SemanticTag)
-        .is_some_and(|tag| tag == "textarea")
-    {
+    let tag = row.properties.string(StringProperty::SemanticTag);
+    if tag.is_some_and(|tag| tag == "textarea") {
         flags |= exact_scene::flag::FIELDMULTILINE;
     }
-    // The low two bits hold the computed appearance, including an implied
-    // none when an authored background or border resolves to transparent.
-    if cfg!(exact_host_appkit) && row.layout.is_some_and(|layout| layout.appearance & 3 == 2) {
+    if cfg!(exact_host_appkit) && row.appearance_none() {
         flags |= exact_scene::flag::FIELDBARE;
     }
     flags

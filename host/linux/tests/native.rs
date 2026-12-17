@@ -115,14 +115,16 @@ fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_
         fn label(
             &mut self,
             view: &View<'_>,
-            _: &mut Frame,
+            frame: &mut Frame,
             label: Label<'_>,
             _: &mut Option<&mut Vec<Quad>>,
         ) -> bool {
             assert!(label.field(view) && !label.button);
+            assert_eq!(frame.pixel(0, label.rect.y), Some(0xff00_0000));
+            assert_eq!(frame.pixel(8, label.rect.y), Some(0xffff_ffff));
             assert_eq!(
                 label.ink,
-                if label.text == "Title" {
+                if label.text == "Title" || label.text.is_empty() {
                     0x9999_99ff
                 } else {
                     0x0000_00ff
@@ -138,7 +140,7 @@ fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_
 
     let source = r#"component App:
   view:
-    column:
+    column background-color="red":
       input testId="title" placeholder="Title" aria-label="Title" width=120 height=32
       input testId="code" type="password" aria-label="Code" width=120 height=32
 "#;
@@ -149,6 +151,9 @@ fn seeded_inactive_field_labels_keep_spaces_mask_passwords_and_leave_editing_to_
     let mut labels = Labels::default();
     let ordinary = host.stage_native(Vec::new(), &mut labels, |_| Default::default());
     assert!(labels.0.is_empty());
+    paint_native(&host.view(), Surface::default(), &mut labels);
+    assert_eq!(labels.0, ["Title", ""]);
+    labels.0.clear();
     let mut view = View {
         typed: &HashMap::from([(code, "abc".into())]),
         ..host.view()
@@ -203,6 +208,19 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
         typed: &values,
         ..host.view()
     };
+    let panel = host.stage();
+    assert_eq!(panel.frame.pixel(0, 8), Some(0xff00_0000));
+    assert_eq!(exact_linux::paint::paint(&host.view()).frame, panel.frame);
+    let hardware = host.stage_layers::<true>(Vec::new(), &mut Vec::new(), |_| Default::default());
+    assert_eq!(hardware.frame, panel.frame);
+    let editor = View {
+        focus: host.find("title"),
+        caret: host.find("title"),
+        ..host.view()
+    };
+    let editing = paint_native(&editor, Surface::default(), &mut Labels::default());
+    assert_eq!(editing.frame.pixel(4, 8), Some(0xffff_ffff));
+    assert_eq!(editing.frame.pixel(5, 8), Some(0xff00_0000));
     for (dark, canvas, fill, hint, ink) in [
         (false, 0xffff_ffff, 0xfffe_dcba, 0x3456_78ff, 0x0000_00ff),
         (true, 0xff12_1212, 0xff11_2233, 0xabcd_efff, 0xffff_ffff),

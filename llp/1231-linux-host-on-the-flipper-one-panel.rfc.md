@@ -97,8 +97,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
     A CPU presenter can draw an inactive field through its label painter.
-    Preserve the inset, clip, placeholder colour, typed spaces and password
-    mask. Keep a focused field and its caret with the same editor.
+    Draw the platform face before its label. A bare field keeps the
+    author's box when the presenter takes the label. Preserve the inset,
+    clip, placeholder colour, typed spaces and password mask. Keep a focused
+    field and its caret with the same editor.
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with
