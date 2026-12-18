@@ -1,18 +1,50 @@
 use exact_text_tables::{
-    bidi_class, grapheme_break_class, script, BidiClass::*, GraphemeBreakClass, Script,
+    bidi_class, grapheme_break_class, is_extended_pictographic, script, BidiClass::*,
+    GraphemeBreakClass, Script,
 };
 
-fn visible_letter(c: char) -> bool {
-    c.is_alphabetic()
-        && matches!(
-            script(c),
+pub(super) fn letter_rtl(c: char) -> Option<bool> {
+    if !c.is_alphabetic() || grapheme_break_class(c) != GraphemeBreakClass::Other {
+        return None;
+    }
+    match (bidi_class(c), script(c)) {
+        (
+            L,
             Script::Latin
-                | Script::Greek
-                | Script::Cyrillic
-                | Script::Han
-                | Script::Hiragana
-                | Script::Katakana
-        )
+            | Script::Greek
+            | Script::Cyrillic
+            | Script::Han
+            | Script::Hiragana
+            | Script::Katakana,
+        ) => Some(false),
+        (R | AL, Script::Hebrew | Script::Arabic) => Some(true),
+        _ => None,
+    }
+}
+
+pub(super) fn base_letter(c: char) -> bool {
+    letter_rtl(c) == Some(false)
+}
+
+// At either end of a level-zero paragraph, a neutral picture or space
+// resolves to L even next to an RTL run (UAX #9 N1, N2). A mark on a
+// left-to-right letter inherits its direction (W1).
+pub(super) fn outer_grapheme(mut chars: impl Iterator<Item = char>) -> bool {
+    let Some(base) = chars.next() else {
+        return false;
+    };
+    let regional = |c| grapheme_break_class(c) == GraphemeBreakClass::RegionalIndicator;
+    let picture = |c| is_extended_pictographic(c) && bidi_class(c) == ON;
+    if base == ' ' {
+        chars.next().is_none()
+    } else if regional(base) {
+        chars.all(regional)
+    } else if picture(base) {
+        chars
+            .all(|c| matches!(c, '\u{fe0f}' | '\u{200d}' | '\u{1f3fb}'..='\u{1f3ff}') || picture(c))
+    } else {
+        base_letter(base) && chars.all(|c| bidi_class(c) == NSM)
+    }
 }
 
 // UAX #9 W7 resolves digits between LTR letters or field edges to L.
@@ -33,7 +65,7 @@ pub(super) fn rtl(
         let simple = c.is_ascii_graphic() || punctuation;
         if distance == 0
             && (units != c.len_utf16()
-                || (multiline && (units != 1 || !(simple || visible_letter(c))))
+                || (multiline && (units != 1 || !(simple || base_letter(c))))
                 || grapheme_break_class(c) != GraphemeBreakClass::Other)
         {
             return None;

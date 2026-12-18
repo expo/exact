@@ -270,6 +270,7 @@ fn nested(
             && tag == "button"
             && mode::style(plan, &node, StyleId::Appearance).is_some();
         census.editable_button_layout |= editable_button;
+        let implicit_button = editable_button || shape.is_some() && tag == "button";
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
         crate::projection::nodes::input_attributes(plan, node_id, tag, |name, value| {
@@ -527,7 +528,7 @@ fn nested(
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
-                        && ((pressable || editable_button && !b.written) && value == r#""button""#
+                        && ((pressable || implicit_button && !b.written) && value == r#""button""#
                             || node.node_type == NodeType::Control as u8
                                 && value == r#""progressbar""#)
                         || props::omitted(prop, &value)
@@ -607,7 +608,7 @@ fn nested(
                 site["button_layout"] = serde_json::json!(layout);
             }
             if let Some(selection) =
-                crate::provenance::selection_expression(&census.selections, id, scope)?
+                crate::provenance::selection_expression(plan, &census.selections, id, scope)?
             {
                 if retained_modes {
                     choice = format!(",selection:()=>{selection}");
@@ -966,6 +967,8 @@ fn nested(
             format!(",events:[{}]", handlers.join(","))
         } else if node.handlers.len == 0 && press == "null" {
             String::new()
+        } else if scope.shared_press {
+            format!(",press:{}", census.shared_press(id, &press))
         } else {
             format!(",press:{press}")
         };

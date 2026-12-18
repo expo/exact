@@ -3,7 +3,8 @@ use crate::expr::Helper;
 fn calls_and_declarations(script: &str, fixture: &str) -> Vec<String> {
     let mut missing = Vec::new();
     for name in Helper::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter_map(name)
         .chain(["urlEncode", "$dataObject"])
     {
@@ -47,7 +48,8 @@ fn name(helper: Helper) -> Option<&'static str> {
 #[test]
 fn generated_dataset_expressions_carry_their_helpers() {
     let cases = Helper::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .filter_map(|helper| {
             Some(match helper {
                 Helper::Equal => r#"( [count] == [1] ? "one" : "many" )"#,
@@ -115,7 +117,7 @@ component App:
             "data": words,
         });
         std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
-        let result = crate::build(&request);
+        let result = crate::build_unmeasured(&request);
         assert_eq!(result.exit_code, 0, "{label}: {:?}", result.findings);
         let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
         let scripts = html
@@ -169,7 +171,7 @@ component App:
         "name":"Choices", "app":{"id":"dev.test.choices","name":"Choices"},"data":["choice"]
     });
     std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
-    let result = crate::build(&request);
+    let result = crate::build_unmeasured(&request);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("data-choice=\"red\""));

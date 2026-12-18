@@ -1,5 +1,4 @@
 //! Static publications in the same mount order as the session.
-use crate::catalog;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
@@ -233,6 +232,33 @@ pub struct Site {
     pub content_sizing: bool,
 }
 impl Site {
+    /// The complete handler must be just `nav = back(nav)`. Arguments, forwarded
+    /// action placeholders and even one extra write can change the outcome.
+    pub fn plain_back(&self, p: &Plan) -> bool {
+        let Some(router) = p.router else { return false };
+        let node = p.node(NodesId(self.declaration));
+        let Some(h) = node
+            .handlers
+            .iter()
+            .map(|id| p.handler(id))
+            .find(|h| h.event == EventKind::Press)
+        else {
+            return false;
+        };
+        let action = p.action(h.action);
+        if h.args.len != 0 || action.params.len != 0 {
+            return false;
+        }
+        let mut code = exact_plan::bytecode::instructions(p.read_code(p.code(action.body)).0);
+        let mut next = || code.next()?.ok().map(|i| (i.op, i.args[0]));
+        let slot = u64::from(router.0);
+        next() == Some((Opcode::LoadSlot, slot))
+            && next() == Some((Opcode::Call, exact_plan::Stdlib::Back as u64))
+            && next() == Some((Opcode::StoreSlot, slot))
+            && next() == Some((Opcode::Return, 0))
+            && code.next().is_none()
+    }
+
     /// Follow the enclosing declarations through conditional and keyed regions.
     pub fn section_header(p: &Plan, id: NodesId) -> bool {
         let tag = |n| literal_prop(p, &p.node(n), PropId::SemanticTag).map(|s| p.str(s));
@@ -290,10 +316,12 @@ impl Site {
         }
     }
 
-    /// Only a compiler default can yield to a native inspector's material.
+    /// Only a compiler default can yield to the native column material.
     #[cfg(exact_native)]
     pub fn implicit_background(&self, p: &Plan) -> bool {
-        if p.route_inspectors.is_empty() || self.declaration == crate::lists::VIEW {
+        if (p.route_inspectors.is_empty() && p.route_splits.is_empty())
+            || self.declaration == crate::lists::VIEW
+        {
             return false;
         }
         let mut found = false;
@@ -479,6 +507,13 @@ pub(super) fn form_control(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutK
         _ if role == Some("switch") => LayoutKind::Switch,
         _ => LayoutKind::Checkbox,
     })
+}
+
+/// Products with a date control need the native calendar picker.
+pub fn needs_date_picker(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| form_control(p, &n) == Some(LayoutKind::Date))
 }
 
 /// File inputs need a document picker on the target host.
@@ -889,45 +924,39 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     n: &exact_plan::NodesRow,
 ) -> Option<LayoutKind> {
-    if crate::sites::button(p, n) {
-        return Some(LayoutKind::Button);
-    }
-    if let Some(kind) = crate::sites::progress(p, n) {
-        return Some(kind);
-    }
-    if let Some(kind) = crate::sites::form_control(p, n) {
-        return Some(kind);
-    }
-    if crate::sites::button_box(p, n) {
-        return Some(LayoutKind::ButtonBox);
-    }
-    if crate::sites::dialog_block(p, n) {
-        return Some(LayoutKind::Dialog);
-    }
-    if crate::sites::popover_block(p, n) {
-        return Some(LayoutKind::Popover);
-    }
-    if let Some(kind) = crate::sites::table_part(p, n) {
-        return Some(kind);
-    }
-    let key = super::ordinal("node", catalog::NODES, n.node_type.into());
-    let rule = crate::support::lookup(&key)
-        .or_else(|| {
-            if p.surface == "terminal" && key == "node.Image" {
-                Some(crate::support::Lower::Node(LayoutKind::Container))
-            } else if (crate::IMAGE_NODES || ROWS & crate::IMAGES != 0) && key == "node.Image" {
-                Some(crate::support::Lower::Node(LayoutKind::Image))
-            } else {
-                None
+    let ty = NodeType::from_wire(n.node_type);
+    let special = match ty {
+        Some(NodeType::Control) => button(p, n)
+            .then_some(LayoutKind::Button)
+            .or_else(|| progress(p, n))
+            .or_else(|| form_control(p, n)),
+        Some(NodeType::Pressable) => button_box(p, n).then_some(LayoutKind::ButtonBox),
+        Some(NodeType::View) => {
+            let (mut tag, mut popover) = (false, false);
+            for b in n.bindings.iter().map(|id| p.binding(id)) {
+                tag |= b.kind == BindingKind::Prop && b.id == PropId::SemanticTag as u16;
+                popover |= b.kind == BindingKind::Prop && b.id == PropId::Popover as u16;
             }
-        })
-        .or_else(|| {
-            if LISTS {
-                crate::lists::lookup(&key)
-            } else {
-                None
-            }
-        });
+            (tag && dialog_block(p, n))
+                .then_some(LayoutKind::Dialog)
+                .or_else(|| (popover && popover_block(p, n)).then_some(LayoutKind::Popover))
+                .or_else(|| tag.then(|| table_part(p, n)).flatten())
+        }
+        _ => None,
+    };
+    if special.is_some() {
+        return special;
+    }
+    let rule = crate::support::node(n.node_type).or_else(|| match ty {
+        Some(NodeType::Image) if p.surface == "terminal" => {
+            Some(crate::support::Lower::Node(LayoutKind::Container))
+        }
+        Some(NodeType::Image) if crate::IMAGE_NODES || ROWS & crate::IMAGES != 0 => {
+            Some(crate::support::Lower::Node(LayoutKind::Image))
+        }
+        Some(NodeType::List) if LISTS => crate::lists::lookup("node.List"),
+        _ => None,
+    });
     match rule {
         Some(crate::support::Lower::Node(kind)) => Some(kind),
         _ if ROWS & crate::CONTROLS != 0 => Some(LayoutKind::Container),

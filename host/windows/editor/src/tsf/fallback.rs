@@ -1,6 +1,10 @@
+use exact_text_tables::{bidi_class, script, BidiClass, Script};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc, Mutex, OnceLock, Weak,
+    },
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_core::{implement, ComObject, Interface, OutRef, Ref, Result, PCWSTR};
@@ -12,9 +16,15 @@ struct Options {
     direction: DWRITE_READING_DIRECTION,
     collection: Option<IDWriteFontCollection>,
     family: Option<Box<[u16]>>,
-    weight: DWRITE_FONT_WEIGHT,
-    style: DWRITE_FONT_STYLE,
     stretch: DWRITE_FONT_STRETCH,
+}
+
+// A Markdown span can change either value before the next font lookup.
+#[derive(Eq, Hash, PartialEq)]
+struct Lookup {
+    text: Box<[u16]>,
+    weight: i32,
+    style: i32,
 }
 
 #[derive(Clone)]
@@ -26,15 +36,16 @@ struct Mapping {
 
 #[derive(Default)]
 struct Table {
+    stop: Option<Arc<AtomicBool>>,
     reuse: bool,
     dense: bool,
     options: OnceLock<Options>,
-    by_text: Mutex<HashMap<Box<[u16]>, Mapping>>,
+    by_text: Mutex<HashMap<Lookup, Mapping>>,
 }
 
 pub(super) const DENSE_PARAGRAPH: usize = 1024;
 
-fn bmp_picture(c: u16) -> bool {
+pub(super) fn bmp_picture(c: u16) -> bool {
     c >= 0xa9
         && char::from_u32(u32::from(c)).is_some_and(exact_text_tables::is_extended_pictographic)
 }
@@ -47,20 +58,28 @@ fn ascii_letter(c: u16) -> bool {
     matches!(c, 0x41..=0x5a | 0x61..=0x7a)
 }
 
-// Frequent font changes can stall input even when every label is different.
-// Count switches during the density scan without changing which searches shorten.
+// Nko and Mandaic can stall input even in a single run. Count their
+// units independently of font changes and eligibility for shorter searches.
 pub(super) fn defer_layout(units: usize, text: impl Iterator<Item = u16>) -> bool {
-    let mut latin = false;
+    const SCRIPT_THRESHOLD: usize = 256;
+    let nko_or_mandaic = |c: u16| matches!(c, 0x07c0..=0x07ff | 0x0840..=0x085f);
+    if units < DENSE_PARAGRAPH {
+        return units >= SCRIPT_THRESHOLD
+            && text.filter(|&c| nko_or_mandaic(c)).count() >= SCRIPT_THRESHOLD;
+    }
+    let mut after_ascii = false;
     let mut switches = 0;
+    let mut script_units = 0;
     let counted = text.inspect(|&c| {
-        if ascii_letter(c) {
-            latin = true;
-        } else if latin && label_unit(c) {
+        script_units += usize::from(nko_or_mandaic(c));
+        if ascii_letter(c) || matches!(c, 0x30..=0x39) {
+            after_ascii = true;
+        } else if after_ascii && han_or_hangul(c) {
             switches += 1;
-            latin = false;
+            after_ascii = false;
         }
     });
-    dense_fallback(units, counted) || (units >= DENSE_PARAGRAPH && switches * 32 >= units)
+    dense_fallback(units, counted) || switches * 32 >= units || script_units >= SCRIPT_THRESHOLD
 }
 
 fn dense_fallback(units: usize, text: impl Iterator<Item = u16>) -> bool {
@@ -88,11 +107,16 @@ fn dense_fallback(units: usize, text: impl Iterator<Item = u16>) -> bool {
 }
 
 impl Table {
-    fn for_text(text: &[u16]) -> Option<Arc<Self>> {
-        let reuse = frequent(text);
+    fn for_text(text: &[u16], stop: Option<&Arc<AtomicBool>>) -> Option<Arc<Self>> {
+        // On the worker, a repeated font request is also a chance to
+        // stop a stale measurement before shaping thousands of runs.
+        let reuse = frequent(text)
+            || (stop.is_some() && text.len() >= 16_384 && recurring_labels(text, Sample::Pairs));
         let dense = dense_fallback(text.len(), text.iter().copied());
+        // Installing a fallback just to cancel slows down ordinary mixed text.
         (reuse || dense).then(|| {
             Arc::new(Self {
+                stop: stop.cloned(),
                 reuse,
                 dense,
                 ..Default::default()
@@ -185,7 +209,7 @@ unsafe fn request(
     weight: DWRITE_FONT_WEIGHT,
     style: DWRITE_FONT_STYLE,
     stretch: DWRITE_FONT_STRETCH,
-) -> Option<(Box<[u16]>, Options)> {
+) -> Option<(Lookup, Options)> {
     if !(1..=16).contains(&count) {
         return None;
     }
@@ -220,15 +244,17 @@ unsafe fn request(
         return None;
     }
     Some((
-        text,
+        Lookup {
+            text,
+            weight: weight.0,
+            style: style.0,
+        },
         Options {
             locale,
             numbers,
             direction: source.GetParagraphReadingDirection(),
             collection: collection.cloned(),
             family,
-            weight,
-            style,
             stretch,
         },
     ))
@@ -241,6 +267,16 @@ struct Local {
 }
 
 impl Local {
+    fn active(&self) -> Result<Option<Arc<Table>>> {
+        let table = self.table.upgrade();
+        if let Some(stop) = table.as_ref().and_then(|t| t.stop.as_ref()) {
+            if stop.load(Relaxed) {
+                return Err(windows::Win32::Foundation::E_ABORT.into());
+            }
+        }
+        Ok(table)
+    }
+
     unsafe fn new(factory: &IDWriteFactory, table: &Arc<Table>) -> Option<ComObject<Self>> {
         let system = factory
             .cast::<IDWriteFactory2>()
@@ -274,24 +310,24 @@ impl IDWriteFontFallback_Impl for Local_Impl {
         unsafe {
             let source = source.ok()?;
             let collection = collection.as_ref();
-            let table = self.table.upgrade();
+            let table = self.active()?;
             let key = table
                 .as_ref()
                 .filter(|t| t.reuse && start == 0)
                 .and_then(|table| {
-                    let (text, options) =
+                    let (lookup, options) =
                         request(source, count, collection, *family, weight, style, stretch)?;
                     if table.options.get_or_init(|| options.clone()) != &options {
                         return None;
                     }
-                    Some(text)
+                    Some(lookup)
                 });
-            if let (Some(table), Some(text)) = (&table, &key) {
+            if let (Some(table), Some(key)) = (&table, &key) {
                 let hit = table
                     .by_text
                     .try_lock()
                     .ok()
-                    .and_then(|t| t.get(text).cloned());
+                    .and_then(|t| t.get(key).cloned());
                 if let Some(hit) = hit {
                     *length = hit.length;
                     *scale = hit.scale;
@@ -328,10 +364,10 @@ impl IDWriteFontFallback_Impl for Local_Impl {
                 Some(reply) => reply,
                 None => map(count)?,
             };
-            if let (Some(table), Some(text)) = (table, key) {
+            if let (Some(table), Some(key)) = (table, key) {
                 if let Ok(mut entries) = table.by_text.try_lock() {
                     if entries.len() < 1024 {
-                        entries.insert(text, reply.clone());
+                        entries.insert(key, reply.clone());
                     }
                 }
             }
@@ -358,6 +394,7 @@ impl IDWriteFontFallback1_Impl for Local_Impl {
         font: OutRef<IDWriteFontFace5>,
     ) -> Result<()> {
         unsafe {
+            self.active()?;
             let mut mapped = None;
             let values = if n == 0 {
                 &[]
@@ -380,8 +417,32 @@ impl IDWriteFontFallback1_Impl for Local_Impl {
     }
 }
 
-fn label_unit(c: u16) -> bool {
+fn han_or_hangul(c: u16) -> bool {
     han(c) || matches!(c, 0xac00..=0xd7a3)
+}
+
+fn label_unit(c: u16) -> bool {
+    han_or_hangul(c)
+        || matches!(c, 0x0900..=0x0eff | 0x1000..=0x109f | 0xff66..=0xffdc)
+        || (c >= 0x0700
+            && char::from_u32(u32::from(c)).is_some_and(|ch| {
+                matches!(
+                    script(ch),
+                    Script::Bopomofo
+                        | Script::Braille
+                        | Script::CanadianAboriginal
+                        | Script::Cherokee
+                        | Script::Ethiopic
+                        | Script::Han
+                        | Script::Mandaic
+                        | Script::Nko
+                        | Script::Samaritan
+                        | Script::Syriac
+                        | Script::Thaana
+                        | Script::Vai
+                        | Script::Yi
+                )
+            }))
 }
 
 fn frequent(text: &[u16]) -> bool {
@@ -393,32 +454,78 @@ fn frequent(text: &[u16]) -> bool {
     let short = |c| matches!(c, 0x3040..=0x30ff | 0x1780..=0x17ff);
     let mut transitions = 0;
     let mut units = 0;
+    let mut ideographs = 0;
+    let mut supplementary = 0;
     for w in text.windows(2) {
         transitions += usize::from(short(w[0]) != short(w[1]));
         units += usize::from(label_unit(w[1]));
+        ideographs += usize::from(han(w[1]));
+        // Leading surrogates for planes 2 and 3. Check the actual
+        // character before counting a recurring Han label.
+        supplementary += usize::from(matches!(w[1], 0xd840..=0xd8bf));
     }
     let threshold = text.len() / 32;
-    transitions >= text.len() / 8 || (units > threshold && recurring_labels(text, threshold))
+    transitions >= text.len() / 8
+        || (units > threshold && recurring_labels(text, Sample::Labels))
+        || (supplementary >= threshold && recurring_labels(text, Sample::Supplementary))
+        // Han can alternate with another label script, even without spaces.
+        || (ideographs > threshold && units > ideographs && recurring_labels(text, Sample::Han))
+}
+
+enum Sample {
+    Labels,
+    Supplementary,
+    Han,
+    Pairs,
 }
 
 // Distinct names can alternate scripts just as often as repeated ones.
 // This sample only decides whether to try caching whole font requests.
-fn recurring_labels(text: &[u16], threshold: usize) -> bool {
-    let mut saved: [&[u16]; 16] = [&[]; 16];
+fn recurring_labels(text: &[u16], sample: Sample) -> bool {
+    let label: fn(u16) -> bool = match sample {
+        Sample::Labels => label_unit,
+        Sample::Supplementary => |c| matches!(c, 0xd800..=0xdfff),
+        Sample::Han => han,
+        Sample::Pairs => |c| matches!(c, 0x0590..=0x06ff),
+    };
+    let paired = matches!(sample, Sample::Pairs);
+    let separates = |run: &[u16]| {
+        if paired {
+            return run.len() <= 16
+                && char::decode_utf16(run.iter().copied()).any(|c| {
+                    c.is_ok_and(|ch| ch.is_alphabetic() && bidi_class(ch) == BidiClass::L)
+                });
+        }
+        run.iter().any(|&c| {
+            matches!(c, 0x09 | 0x200b | 0x2028 | 0x2029)
+                || char::from_u32(u32::from(c)).is_some_and(char::is_alphabetic)
+        })
+    };
+    let mut saved = [(&[][..], &[][..]); 16];
     let mut next = 0;
     let mut hits = 0;
-    let mut follows_latin = false;
-    for run in text.chunk_by(|a, b| label_unit(*a) == label_unit(*b)) {
-        if !label_unit(run[0]) {
-            follows_latin = run.iter().copied().any(ascii_letter);
-        } else if follows_latin && run.len() <= 16 {
-            if saved.contains(&run) {
+    let mut preceding = None;
+    for run in text.chunk_by(|a, b| label(*a) == label(*b)) {
+        if !label(run[0]) {
+            preceding = separates(run).then_some(run);
+        } else if let Some(prefix) = preceding {
+            if run.len() > 16 {
+                continue;
+            }
+            if matches!(sample, Sample::Supplementary)
+                && !matches!(char::decode_utf16(run.iter().copied()).next(), Some(Ok(ch)) if script(ch)==Script::Han)
+            {
+                continue;
+            }
+            // Numbered Latin labels can make each adjacent request unique.
+            let key = (if paired { prefix } else { &[][..] }, run);
+            if saved.contains(&key) {
                 hits += 1;
-                if hits >= threshold {
+                if hits >= text.len() / 32 {
                     return true;
                 }
             } else {
-                saved[next] = run;
+                saved[next] = key;
                 next = (next + 1) % saved.len();
             }
         }
@@ -430,15 +537,19 @@ pub(super) fn measure(
     factory: &IDWriteFactory,
     layout: &IDWriteTextLayout,
     text: &[u16],
+    stop: Option<&Arc<AtomicBool>>,
 ) -> Result<DWRITE_TEXT_METRICS> {
     unsafe {
         // The layout can outlive measurement. Give the callback only a
         // weak reference so text and font objects expire on every exit.
-        let table = Table::for_text(text);
+        let table = Table::for_text(text, stop);
         if let Some(local) = table.as_ref().and_then(|t| Local::new(factory, t)) {
             if let Ok(v) = layout.cast::<IDWriteTextLayout2>() {
                 v.SetFontFallback(&local.to_interface::<IDWriteFontFallback1>())?;
             }
+        }
+        if stop.is_some_and(|flag| flag.load(Relaxed)) {
+            return Err(windows::Win32::Foundation::E_ABORT.into());
         }
         let mut metrics = DWRITE_TEXT_METRICS::default();
         layout.GetMetrics(&mut metrics)?;
