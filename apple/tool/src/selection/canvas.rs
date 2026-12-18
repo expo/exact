@@ -158,7 +158,7 @@ fn canvas_selection(
             refusals.push((site, format!("UIKit cannot present Canvas plan node {site} (surface `{name}`). Bound argument count is {bound}. The drawer declares {declared}.")));
         }
     }
-    let scene = scene_table();
+    let scene: serde_json::Value = scene_table();
     let fallback = scene["kinds"]
         .as_array()
         .unwrap()
