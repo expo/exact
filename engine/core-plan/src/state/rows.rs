@@ -120,6 +120,7 @@ impl From<Trap> for Failure {
 pub(crate) struct Program<'a> {
     pub links: crate::KeptLinks,
     pub program: &'a dyn core::any::Any,
+    pub bodies: &'a Bodies,
     /// Staged member deliveries for direct, index-keyed subjects.
     pub member_questions: Option<(
         &'a dyn exact_core_data::Book,

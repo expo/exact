@@ -795,6 +795,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .or(region.links.kept)
                 .ok_or_else(|| fault(CoreFault::InvalidPlan))?,
             program: region.program::<SELECT>(),
+            bodies: &state.bodies,
             theme: state.theme,
             positions: region.positions,
             publish: &publish_row,

@@ -665,6 +665,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         },
                         links,
                         program: region.program::<SELECT>(),
+                        bodies: &state.bodies,
                         theme: state.theme,
                         positions: region.positions,
                         publish: &publish_row,
@@ -683,10 +684,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .as_ref()
                         .map(|sites| sites.borrow_mut().prepare_turn(turn.table_work()));
                     let outer = outer.as_ref().unwrap_or(&locals);
-                    let program = base.map(|mut program| {
-                        program.hook = sites.as_ref().map(|sites| sites as &dyn rows::WindowHook);
-                        program
-                    });
+                    let mut program = base;
+                    if const { SELECT & crate::WINDOWS != 0 } {
+                        if let Some(program) = &mut program {
+                            program.hook =
+                                sites.as_ref().map(|sites| sites as &dyn rows::WindowHook);
+                        }
+                    }
                     let whole;
                     if reads_changed || !outer.is_empty() {
                         if region.rows.is_none() {

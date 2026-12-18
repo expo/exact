@@ -889,7 +889,11 @@ impl MountedRegion {
             let mut sites = sites
                 .filter(|_| self.rows.is_none())
                 .map(|sites| sites.borrow_mut());
-            let mut hook = sites.as_deref_mut().map(|sites| sites as &mut dyn Sole);
+            let mut hook = if const { SELECT & crate::WINDOWS != 0 } {
+                sites.as_deref_mut().map(|sites| sites as &mut dyn Sole)
+            } else {
+                None
+            };
             self.whole::<DATA, SELECT>(plan, program, theme, image, writes, &mut hook)?
         };
         turn.table_work().count(|count| {

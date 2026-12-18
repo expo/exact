@@ -611,20 +611,19 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .kept
             .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
             .filter(|_| !windowed || direct);
-        let windows = if const { SELECT & crate::WINDOWS != 0 } && !direct {
-            let regions: BTreeSet<_> = crate::lists::window_regions(p, contextual)
+        let regions = if const { SELECT & crate::WINDOWS != 0 } && !direct {
+            crate::lists::window_regions(p, contextual)
                 .map(|(i, _)| i)
-                .collect();
-            (!regions.is_empty())
-                .then(|| Windows::new(regions, state.graph.clock_source() + 1, window_link))
+                .collect()
         } else {
-            None
+            BTreeSet::new()
         };
-        let positions = (keyed.is_some() || windows.is_some())
+        let positions = (keyed.is_some() || !regions.is_empty())
             && link.kept.is_some_and(|k| (k.fns.reads_index)(p));
         let base = link.kept.map(|links| rows::Program {
             links,
             program: program.as_ref(),
+            bodies: &state.bodies,
             theme: state.theme,
             positions,
             member_questions: None,
@@ -633,57 +632,67 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             hook: None,
             enclosing: &[],
         });
-        let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
-        let sites = windows.as_ref().map(|windows| {
-            core::cell::RefCell::new(windows.sites(
-                base.expect("window link"),
-                &unchanged,
-                &unwritten,
-                None,
-            ))
-        });
-        let (rows, live, kept) = match keyed {
-            Some((kept_links, index)) => {
-                let mut live = Instances::default();
-                let mut program = base.expect("kept rows link");
-                program.hook = sites.as_ref().map(|sites| sites as &dyn rows::WindowHook);
-                let (rows, kept) = (kept_links.fns.whole)(
-                    &program,
-                    p,
-                    index,
-                    &mut image,
-                    &Instances::default(),
-                    &unwritten,
-                    &mut live,
-                )
-                .map_err(|e| e.message(p))?;
-                (rows, live, Some((kept_links, kept)))
-            }
-            None => {
-                let mut borrowed = sites.as_ref().map(|sites| sites.borrow_mut());
-                let mut hook = borrowed
-                    .as_deref_mut()
-                    .map(|sites| sites as &mut dyn exact_core_regions::template::Sole);
-                image.siblings = Some(Box::default());
-                let (mut rows, live) = (link.render)(
-                    program.as_ref(),
-                    p,
-                    &mut image,
-                    &Instances::default(),
-                    &unwritten,
-                    &mut hook,
-                )
-                .map_err(|e| e.message(p))?;
-                if let Some(theme) = links.theme {
-                    (theme.rows)(p, &mut rows);
+        let unwritten = LocalWrites::new();
+        let mut render = |hook: Option<&dyn rows::WindowHook>| -> Result<_, String> {
+            Ok(match keyed {
+                Some((kept_links, index)) => {
+                    let mut live = Instances::default();
+                    let mut program = base.expect("kept rows link");
+                    program.hook = hook;
+                    let (rows, kept) = (kept_links.fns.whole)(
+                        &program,
+                        p,
+                        index,
+                        &mut image,
+                        &Instances::default(),
+                        &unwritten,
+                        &mut live,
+                    )
+                    .map_err(|e| e.message(p))?;
+                    (rows, live, Some((kept_links, kept)))
                 }
-                (rows, live, None)
-            }
+                None => {
+                    let mut borrowed = hook.map(rows::WindowHook::borrow);
+                    let mut hook = borrowed
+                        .as_mut()
+                        .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
+                    image.siblings = Some(Box::default());
+                    let (mut rows, live) = (link.render)(
+                        program.as_ref(),
+                        p,
+                        &mut image,
+                        &Instances::default(),
+                        &unwritten,
+                        &mut hook,
+                    )
+                    .map_err(|e| e.message(p))?;
+                    if let Some(theme) = links.theme {
+                        (theme.rows)(p, &mut rows);
+                    }
+                    (rows, live, None)
+                }
+            })
         };
-        let landed = sites.map(|sites| sites.into_inner().into_landing());
-        let windows = windows
-            .zip(landed)
-            .map(|pending| Box::new(pending) as Box<dyn core::any::Any>);
+        // Keep the renderer's vtable and the pending windows' destructors behind the same link.
+        let ((rows, live, kept), windows) =
+            if const { SELECT & crate::WINDOWS != 0 } && !regions.is_empty() {
+                let windows = Windows::new(regions, state.graph.clock_source() + 1, window_link);
+                let unchanged = BTreeSet::new();
+                let sites = core::cell::RefCell::new(windows.sites(
+                    base.expect("window link"),
+                    &unchanged,
+                    &unwritten,
+                    None,
+                ));
+                let rendered = render(Some(&sites))?;
+                let landing = sites.into_inner().into_landing();
+                (
+                    rendered,
+                    Some(Box::new((windows, landing)) as Box<dyn core::any::Any>),
+                )
+            } else {
+                (render(None)?, None)
+            };
         journal.append(&mut image.journal);
         Some((
             parent,
@@ -862,6 +871,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     let row_program = rows::Program {
                         links: region_links.kept.ok_or(CoreFault::InvalidPlan)?,
                         program: program.as_ref(),
+                        bodies: &state.bodies,
                         theme: links.theme,
                         positions,
                         member_questions: None,
