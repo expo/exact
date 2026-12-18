@@ -132,6 +132,27 @@ MainActor.assumeIsolated {
   precondition(offset() == 200, "rest lost the requested end")
   _ = answers()
 
+  // An aligned reveal supersedes a live end, including when its target is visible.
+  var reveal = MacReveal()
+  host.snapshot?.parents[11] = 8
+  host.snapshot?.frames[11] = NSMakeRect(0, 220, 320, 40)
+  for (align, expected) in [(UInt32(15), 160.0), (14, 60.0), (12, 200.0)] {
+    moveAway(160)
+    center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+    epoch += 1
+    _ = answers()
+    host.publish(8, kind: 0, epoch: epoch)
+    update(20)
+    reveal.apply(host, 11, align)
+    precondition(offset() == expected)
+    let reply = answer(host.sequence, run: 1, applied: 70, cancelled: expected != 200)
+    precondition(answers() == [reply], "only a reveal away from the end cancels it")
+    center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+    precondition(offset() == expected, "rest reclaimed a superseded end")
+    _ = answers()
+    if expected != 200 { moveAway(200) }
+  }
+
   // A reader who leaves the anchor's window during a gesture cancels its displacement.
   update(40)
   moveAway(20)

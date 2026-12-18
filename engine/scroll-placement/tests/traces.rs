@@ -1074,6 +1074,41 @@ fn an_end_cancelled_by_a_drag_at_the_end_applies_at_rest() {
 }
 
 #[test]
+fn a_cancelled_end_retries_only_after_a_newer_gesture() {
+    for newer in [false, true] {
+        let mut trace = Trace::opened(Mutant::None).unwrap();
+        let end = trace.edit(31, 1240., true, 0.).unwrap();
+        let ack = Ack {
+            sequence: end.sequence,
+            epoch: end.input_epoch + u32::from(newer),
+            run: 0,
+            applied: 0.,
+            offset: if newer { trace.host.end() } else { 60. },
+            cancelled: true,
+        };
+        let retry = trace.core.acknowledge(ack);
+        assert_eq!(trace.core.pinned(), newer);
+        assert_eq!(retry.map(|row| row.payload), newer.then_some(Payload::End));
+        assert_eq!(trace.core.acknowledge(ack), None);
+        assert_eq!(trace.core.pending(), retry);
+        if !newer {
+            // The new anchor starts at 60. From the old end this report
+            // would look like a move of more than a viewport.
+            let delta = trace.edit(32, 1280., true, 40.).unwrap();
+            assert!(matches!(delta.payload, Payload::Delta { .. }));
+            trace.user(Report {
+                epoch: ack.epoch,
+                offset: ack.offset,
+                maximum: 814.,
+                live: false,
+                origin: Origin::User,
+            });
+            assert_eq!(trace.core.pending(), Some(delta));
+        }
+    }
+}
+
+#[test]
 fn a_reader_holding_the_end_follows_at_rest() {
     held_end(Mutant::None).unwrap();
 }

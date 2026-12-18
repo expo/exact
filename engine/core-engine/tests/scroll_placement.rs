@@ -60,7 +60,11 @@ impl Lab {
     /// `pixel` is the host's points per physical pixel, zero when unknown; a
     /// host that does not place lists passes none.
     fn boot_with(options: &str, count: usize, pixel: Option<f64>) -> Self {
-        let plan = contract::compile(&source(options, count)).unwrap();
+        Self::from_source(&source(options, count), pixel)
+    }
+
+    fn from_source(app: &str, pixel: Option<f64>) -> Self {
+        let plan = contract::compile(app).unwrap();
         assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
         let host = HostInputs {
             viewport: Viewport {
@@ -181,6 +185,10 @@ impl Lab {
 
     /// The host's answer to the published row, as the UIKit consumer sends it.
     fn answer(&mut self, row: ScrollPlacement, applied: f64, offset: f64) {
+        self.respond(row, applied, offset, false);
+    }
+
+    fn respond(&mut self, row: ScrollPlacement, applied: f64, offset: f64, cancelled: bool) {
         let h = self.snapshot.header;
         let (record, value) = placement_observation(
             h.session,
@@ -189,7 +197,7 @@ impl Lab {
             [row.sequence, row.input_epoch, row.run],
             applied,
             offset,
-            false,
+            cancelled,
         );
         assert_eq!(record.phase, Phase::Completed as u32);
         assert_eq!(
@@ -310,6 +318,46 @@ fn a_reveal_from_the_end_of_a_pinned_list_keeps_its_destination() {
             lab.mounted("item-0"),
             "pinned={pinned}: the revealed row is not mounted"
         );
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn an_element_reveal_supersedes_a_deferred_end_even_when_already_visible() {
+    use exact_core_engine::{HostCommand, RevealPosition};
+
+    for (block, offset) in [("end", 480.), ("nearest", 600.)] {
+        let app = source("scrollFollowEnd=true", 20)
+            .replace("row testId=", "row id=`target${i}` testId=")
+            .replace(
+                r#"scrollIntoView("feed", 0, block="start")"#,
+                &format!(r#"scrollIntoView("target16", block="{block}", behavior="instant")"#),
+            );
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(600., 600.);
+        lab.notice(1, 600.);
+        lab.press("add");
+        assert_eq!(lab.row(), None);
+        // Layout reports the larger range while the finger stays still.
+        lab.scroll(600., 640.);
+        let end = lab.row().unwrap();
+        assert_eq!((end.kind, end.input_epoch), (0, 1));
+        lab.press("jump");
+        let target = lab.find("item-16");
+        assert!(lab.engine.take_host_commands().iter().any(|command| {
+            matches!(command, HostCommand::Reveal(id, RevealPosition::Align { .. }) if *id == target)
+        }));
+        // AppKit consumes the superseded row at the clip's actual position.
+        assert_eq!(lab.row(), Some(end));
+        lab.respond(end, 0., offset, true);
+        lab.notice(1, offset);
+        if offset != 600. {
+            lab.scroll(offset, 640.);
+        }
+        lab.press("add");
+        assert_ne!(lab.row().map(|row| row.kind), Some(0), "{block}");
+        lab.press("prepend");
+        assert_eq!(lab.row().map(|row| (row.kind, row.total)), Some((1, 80.)));
     }
 }
 

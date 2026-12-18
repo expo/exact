@@ -1140,151 +1140,8 @@ fn worker_scroll_nodes_follow_replacements_and_flag_changes() {
     publish(&[(3, 1, SCROLLS)], true, &[3]);
 }
 
-#[test]
-fn malformed_range_cannot_replace_pending_worker_scroll() {
-    held_scroll(false, false);
-}
-
-#[test]
-fn a_full_scroll_queue_is_not_a_session_error() {
-    held_scroll(true, false);
-}
-
-/// Nothing later replaces a placement answer or a gesture's epoch notice, so the
-/// worker owes the host a wake when one fits again (LLP 1172.002.001 D2).
-#[cfg(all(exact_host_appkit, exact_native))]
-#[test]
-fn a_refused_placement_answer_wakes_the_host_after_a_quiet_drain() {
-    held_scroll(true, true);
-}
-
-fn held_scroll(fill_queue: bool, answer: bool) {
-    let bytes = contract::compile(
-        r#"component App
-  state reading = ""
-  action moved(x: number, y: number, e: ScrollEvent)
-    reading = `${y}/${e.scrollHeight - e.clientHeight}`
-  view
-    column width="100%"
-      scroll width="100%" height=100 scroll=moved
-        column height=180 flex-shrink=0
-      text reading
-"#,
-    )
-    .unwrap()
-    .encode();
-    unsafe {
-        let raw = grid_worker(&bytes, 7, 16.);
-        let wake = attach_wake(raw);
-        let first = wait_revision(raw, &wake);
-        let node = first
-            .nodes
-            .iter()
-            .find(|n| n.flags & exact_scene::flag::SCROLLS != 0)
-            .unwrap();
-        let session = &mut *raw.cast::<WorkerSession>();
-        session.worker.as_ref().unwrap().turns(0).unwrap();
-
-        // Hold the worker inside the resize wake, after it published the revision.
-        // The next two reports must still be adjacent in its queue.
-        let hold = wake.count.lock().unwrap();
-        session
-            .worker
-            .as_ref()
-            .unwrap()
-            .resize(Viewport {
-                width: 410.,
-                height: 700.,
-                font: 16.,
-            })
-            .unwrap();
-        let resized = session.take_waiting_ms(5000).expect("resize");
-        let h = resized.header;
-        let target = Target::new(h.revision, node.node, node.generation);
-        assert!(exact_worker_acknowledge(raw, &receipt(&resized)));
-        let report = |offset, maximum| {
-            exact_worker_scrolled(
-                raw,
-                h.session,
-                h.generation,
-                &target,
-                offset,
-                maximum,
-                false,
-            )
-        };
-        if fill_queue {
-            let w = (*raw.cast::<WorkerSession>()).worker.as_ref().unwrap();
-            // The acknowledgement occupies one slot, and settlement needs another.
-            for _ in 2..WORKER_QUEUE_CAPACITY {
-                w.resize(Viewport {
-                    width: 410.,
-                    height: 700.,
-                    font: 16.,
-                })
-                .unwrap();
-            }
-            #[cfg(all(exact_host_appkit, exact_native))]
-            let notice = || {
-                exact_worker_placed(
-                    raw,
-                    h.session,
-                    h.generation,
-                    &target,
-                    0,
-                    1,
-                    0,
-                    0.,
-                    45.,
-                    false,
-                )
-            };
-            #[cfg(not(all(exact_host_appkit, exact_native)))]
-            let notice = || false;
-            let before = *hold;
-            let admitted = if answer { notice() } else { report(45., 90.) };
-            let error = (*raw.cast::<WorkerSession>()).error.clone();
-            drop(hold);
-            let s = &mut *raw.cast::<WorkerSession>();
-            s.worker.as_ref().unwrap().turns(0).unwrap();
-            let wakes = *wake.count.lock().unwrap() - before;
-            s.drain_mailbox();
-            assert_eq!(admitted, !answer && !cfg!(exact_host_appkit));
-            assert!(
-                error.is_empty(),
-                "transient pressure refused the window: {error}"
-            );
-            if cfg!(exact_host_appkit) {
-                assert!(wakes >= 2, "missing wake after the held resize");
-            }
-            if answer {
-                assert!(notice(), "the answer did not fit after the drain");
-            } else if cfg!(exact_host_appkit) {
-                assert!(report(60., 90.));
-                let seen = wait_revision(raw, &wake);
-                assert!(revision_texts(&seen).iter().any(|t| t == "60/90"));
-            }
-            exact_worker_free(raw);
-            return;
-        }
-        let accepted = report(60., 90.);
-        let invalid = [
-            report(70., -1.),
-            report(f64::NAN, 90.),
-            report(70., f64::INFINITY),
-        ];
-        drop(hold);
-        let session = &mut *raw.cast::<WorkerSession>();
-        session.worker.as_ref().unwrap().turns(0).unwrap();
-        let shown = session.drain_mailbox().map(|r| revision_texts(&r));
-        let last = session.last_scroll_offset.get(&node.node).copied();
-        exact_worker_free(raw);
-        assert!(accepted);
-        assert_eq!(invalid, [false; 3]);
-        assert_eq!(last, (!cfg!(exact_host_appkit)).then_some(60.));
-        assert!(shown.unwrap().iter().any(|s| s == "60/90"));
-    }
-}
+#[path = "worker_scroll_tests.rs"]
+mod scroll;
 
 #[cfg(all(exact_host_appkit, exact_native))]
 #[path = "worker_placement_tests.rs"]
@@ -1377,4 +1234,137 @@ fn button_metrics_reach_the_worker_before_its_first_open() {
         exact_worker_free(s);
     }
     assert_eq!(probe.released.load(Ordering::SeqCst), 1);
+}
+
+static WORKER_CLOCK_BITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+unsafe extern "C" fn test_worker_uptime() -> f64 {
+    f64::from_bits(WORKER_CLOCK_BITS.load(Ordering::SeqCst))
+}
+unsafe extern "C" fn test_fixed_uptime() -> f64 {
+    250_000_000.0
+}
+unsafe extern "C" fn test_nan_uptime() -> f64 {
+    f64::NAN
+}
+unsafe extern "C" fn test_inf_uptime() -> f64 {
+    f64::INFINITY
+}
+
+struct WorkerGuard(*mut c_void);
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        unsafe { exact_worker_free(self.0) };
+    }
+}
+
+unsafe fn take_worker_error(session: *mut c_void) -> String {
+    let mut len = 0usize;
+    let ptr = exact_worker_error(session, &mut len);
+    if len == 0 {
+        return String::new();
+    }
+    std::str::from_utf8(slice::from_raw_parts(ptr, len))
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn shared_clock_anchors_unsampled_and_sampled_states_and_refuses_non_finite() {
+    let uptime = 250_000_000.0_f64;
+    let mut unsampled = SharedClock::new();
+    assert_eq!(unsampled.last_ms, 0.0);
+    assert!(unsampled.set_host(test_nan_uptime).is_err());
+    assert!(unsampled.host_origin.is_none() && unsampled.now_fn.is_none());
+    assert!(unsampled.set_host(test_fixed_uptime).is_ok());
+    assert!(unsampled.host_origin.is_some());
+    let engine_ms = unsampled.to_engine_ms(uptime);
+    let upper = unsampled.boot.elapsed().as_secs_f64() * 1000.0 + 5.0;
+    assert!(engine_ms >= 0.0 && engine_ms <= upper);
+    let saved_origin = unsampled.host_origin;
+    assert!(unsampled.set_host(test_inf_uptime).is_err());
+    assert_eq!(unsampled.host_origin, saved_origin);
+    assert!(unsampled.now_fn.is_some());
+
+    let mut sampled = SharedClock::new();
+    sampled.last_ms = 5_000.0;
+    assert!(sampled.set_host(test_fixed_uptime).is_ok());
+    assert!(sampled.to_engine_ms(uptime) >= 5_000.0);
+}
+
+#[test]
+fn worker_deferred_open_reports_clock_refusals_and_anchors_frame_wakes() {
+    let source = concat!(
+        "type Time = { epochAtZero: number, utcOffset: number }\n",
+        "component App\n",
+        "  state ticks = 0\n",
+        "  state wall = 0\n",
+        "  resource time = exactTime() as shape Time\n",
+        "  action onTick\n",
+        "    ticks = ticks + 1\n",
+        "    wall = time.epochAtZero + performanceNow()\n",
+        "  task tick mount\n",
+        "    every(frame, onTick)\n",
+        "  view\n",
+        "    text `${ticks}:${floor(wall)}`\n",
+    );
+    let plan = contract::compile(source).unwrap().encode();
+    let uptime = 250_000_000.0_f64;
+    WORKER_CLOCK_BITS.store(uptime.to_bits(), Ordering::SeqCst);
+    unsafe {
+        let raw = exact_worker_create_inputs(
+            plan.as_ptr(),
+            plan.len(),
+            1,
+            390.0,
+            700.0,
+            17.0,
+            Some(measure_fixed),
+            ptr::dangling_mut(),
+        );
+        assert!(!raw.is_null());
+        let session = WorkerGuard(raw);
+        let wake = attach_wake(session.0);
+
+        assert!(!exact_worker_live_clock(session.0, test_nan_uptime));
+        let err = take_worker_error(session.0);
+        assert!(err.contains("non-finite") && err.contains("finite monotonic milliseconds"));
+        assert!(take_worker_error(session.0).is_empty());
+        assert!(exact_worker_live_clock(session.0, test_worker_uptime));
+        assert!(!exact_worker_live_clock(session.0, test_inf_uptime));
+        assert!(take_worker_error(session.0).contains("non-finite"));
+
+        assert!(exact_worker_open(session.0, b"/".as_ptr(), 1));
+        let rev1 = wait_revision(session.0, &wake);
+        let mut snap = exact_scene::Snapshot::default();
+        snap.apply(&rev1).unwrap();
+        let (mut when, mut leeway, mut arm_ptr) = (0.0_f64, 0.0_f64, ptr::null_mut());
+        assert!(exact_worker_deadline(
+            session.0,
+            uptime,
+            &mut when,
+            &mut leeway,
+            &mut arm_ptr
+        ));
+        assert!(!arm_ptr.is_null());
+        let arm = Box::from_raw(arm_ptr);
+        assert!(
+            arm.time.at_ms < 5_000.0,
+            "engine deadline included uptime: {}",
+            arm.time.at_ms
+        );
+        assert!(when >= uptime && when < uptime + 5_000.0);
+
+        WORKER_CLOCK_BITS.store(when.to_bits(), Ordering::SeqCst);
+        let mut ran = false;
+        assert!(exact_worker_wake(session.0, &*arm, when, &mut ran));
+        let rev2 = wait_revision(session.0, &wake);
+        snap.apply(&rev2).unwrap();
+        let text = snap
+            .all_reading_order()
+            .into_iter()
+            .filter_map(|id| snap.row::<exact_scene::Text>(id).map(|(_, s)| s.clone()))
+            .next()
+            .expect("worker text after wake");
+        assert_eq!(text.split_once(':').unwrap().0, "1");
+    }
 }

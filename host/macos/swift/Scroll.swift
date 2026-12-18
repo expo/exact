@@ -2,14 +2,24 @@ import AppKit
 import QuartzCore
 
 @MainActor func updateAppScrollExtent(
-  _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
-  place: () -> Void = {}
+  _ view: NSView, _ extent: @autoclosure () -> CGSize, revision: Revision? = nil,
+  paneSize: CGSize? = nil, place: () -> Void = {}
 ) {
   guard let scroll = view as? SceneScrollView else {
     place()
     return
   }
-  scroll.updateExtent(extent(), paneSize: paneSize, place: place)
+  // A repaint can place a scroll ancestor without changing any input to its extent walk.
+  let size: CGSize
+  if let revision, scroll.measuredPort != .zero, revision.header.whole == 0,
+    revision.nodes.isEmpty, revision.removals.isEmpty, revision.scroll_extents.isEmpty,
+    !appDialogRowsChanged(revision)
+  {
+    size = scroll.flippedDoc.frame.size
+  } else {
+    size = extent()
+  }
+  scroll.updateExtent(size, paneSize: paneSize, place: place)
 }
 
 struct MacWheelState {
@@ -179,11 +189,12 @@ final class SceneScrollView: NSScrollView {
   fileprivate var movedGeneration: UInt32?
   fileprivate var adjustingGeometry = false
   fileprivate var lastReportedOffset = 0.0
+  var reportAxis: UInt32 = 0
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
       if !isLiveScrolling {
-        listAnchor?.liveStart = nil
+        discardDeferredPlacement()
         flippedDoc.finishOrder()
       }
     }
@@ -194,9 +205,10 @@ final class SceneScrollView: NSScrollView {
   var wheelState = MacWheelState()
   private var revealing = false
   private var revealTimer: Timer?
-  private var measuredPort: CGSize = .zero
+  fileprivate var measuredPort: CGSize = .zero
   private struct ListPosition {
     let generation: UInt32
+    let rows: Int
     let offset, limit, bottom: CGFloat
     let following: Bool
   }
@@ -218,19 +230,7 @@ final class SceneScrollView: NSScrollView {
   }
   private var listAnchor: ListAnchor?
   private var pendingShift = 0.0
-  /// What this view applied of its list's placement requests in one node generation
-  /// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
-  private struct AppliedPlacement {
-    let generation: UInt32
-    var sequence: UInt32 = 0
-    var run: UInt32 = 0
-    var total = 0.0
-    var epoch: UInt32 = 0
-    var gesture = false
-    /// The clip offset when a gesture deferred a displacement.
-    var deferred: (run: UInt32, offset: CGFloat)?
-  }
-  private var placement: AppliedPlacement?
+  private var placement: MacAppliedPlacement?
   /// A movement outside a gesture sent its epoch notice and awaits its report.
   fileprivate var movementNoticed = false
   private var roundedClip: (mask: CAShapeLayer, radius: CGFloat, border: NSEdgeInsets)?
@@ -439,16 +439,16 @@ final class SceneScrollView: NSScrollView {
 
   // Keep a reader inside the follow tolerance at their actual row.
   // An elastic pull beyond the last row has no document position.
-  private func listPosition(mayClamp: Bool = false) -> ListPosition? {
+  private func listPosition(sameCount: Bool = true, mayClamp: Bool = false) -> ListPosition? {
     guard let anchor = listAnchor else { return nil }
     let range = contentView.scrollRange
     let origin = contentView.bounds.minY
     let atEnd = range.height > 0 && origin >= range.maxY - 1e-7
-    let following = atEnd || anchor.follows(remaining: range.maxY - origin)
+    let following = sameCount && (atEnd || anchor.follows(remaining: range.maxY - origin))
     let offset = min(range.height, max(0, origin - range.minY))
     guard following || (mayClamp && offset > 0) else { return nil }
     return ListPosition(
-      generation: anchor.generation, offset: offset, limit: range.height,
+      generation: anchor.generation, rows: listRowCount, offset: offset, limit: range.height,
       bottom: contentView.contentInsets.bottom, following: following)
   }
 
@@ -457,7 +457,9 @@ final class SceneScrollView: NSScrollView {
   private struct ClipPosition {
     var origin: CGPoint
     let offsetY, visibleTop: CGFloat
-    let left, right, top, bottom: Bool
+    let left, top: Bool
+    var right, bottom: Bool
+    var extentChange = CGSize.zero
 
     @MainActor init(_ scroll: SceneScrollView, following: Bool? = nil) {
       let clip = scroll.contentView
@@ -488,9 +490,15 @@ final class SceneScrollView: NSScrollView {
       navigationGeneration = primary ? listAnchor?.generation : nil
       navigationRows = listRowCount
     }
+    // A wider pane can reach under an inspector with unchanged document padding.
+    // Reconcile its native safe area before discarding the pre-resize origin.
+    let creditChanged = (
+      x: self.creditLimit.left != creditLimit.left || self.creditLimit.right != creditLimit.right,
+      y: self.creditLimit.top != creditLimit.top || self.creditLimit.bottom != creditLimit.bottom
+    )
     guard
-      self.primary != primary || self.readsInset != readsInset
-        || !NSEdgeInsetsEqual(self.creditLimit, creditLimit)
+      self.primary != primary || self.readsInset != readsInset || creditChanged.x || creditChanged.y
+        || (beforeResize != nil && !automaticallyAdjustsContentInsets)
         || !NSEdgeInsetsEqual(documentPadding, padding)
     else { return }
     let continuing = self.primary && primary && navigationGeneration == listAnchor?.generation
@@ -499,7 +507,7 @@ final class SceneScrollView: NSScrollView {
     self.readsInset = readsInset
     self.creditLimit = creditLimit
     documentPadding = padding
-    applyNavigationInsets(previous: previous)
+    applyNavigationInsets(previous: previous, creditChanged: creditChanged)
     refreshReportedRange()
   }
 
@@ -561,7 +569,10 @@ final class SceneScrollView: NSScrollView {
     host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
   }
 
-  private func applyNavigationInsets(previous: NSEdgeInsets?, replacingPolicy: Bool = false) {
+  private func applyNavigationInsets(
+    previous: NSEdgeInsets?, replacingPolicy: Bool = false,
+    creditChanged: (x: Bool, y: Bool) = (false, false)
+  ) {
     defer { sectionHeaders.position(self) }
     // An inset can grow from zero before the next measurement arrives.
     // Keep the same writer while the padding still reads that edge.
@@ -570,14 +581,18 @@ final class SceneScrollView: NSScrollView {
       primary && !readsInset && NSEdgeInsetsEqual(creditLimit, NSEdgeInsets())
       && scrollPolicy?.manual != true && NSEdgeInsetsEqual(extra, NSEdgeInsets())
     let safe = primary ? safeAreaInsets : NSEdgeInsets()
+    // Negative margins reduce the clip inset only down to zero. Keep the
+    // displaced part of the safe band with the padding that scrolls away.
     let credit = NSEdgeInsets(
-      top: min(creditLimit.top, safe.top), left: min(creditLimit.left, safe.left),
-      bottom: min(creditLimit.bottom, safe.bottom), right: min(creditLimit.right, safe.right))
+      top: min(safe.top, creditLimit.top - min(0, extra.top)),
+      left: min(safe.left, creditLimit.left - min(0, extra.left)),
+      bottom: min(safe.bottom, creditLimit.bottom - min(0, extra.bottom)),
+      right: min(safe.right, creditLimit.right - min(0, extra.right)))
     let inset = NSEdgeInsets(
-      top: max(0, safe.top - credit.top + extra.top),
-      left: max(0, safe.left - credit.left + extra.left),
-      bottom: max(0, safe.bottom - credit.bottom + extra.bottom),
-      right: max(0, safe.right - credit.right + extra.right))
+      top: safe.top - credit.top + max(0, extra.top),
+      left: safe.left - credit.left + max(0, extra.left),
+      bottom: safe.bottom - credit.bottom + max(0, extra.bottom),
+      right: safe.right - credit.right + max(0, extra.right))
     let update = !automatic && !NSEdgeInsetsEqual(contentInsets, inset)
     let policy = automaticallyAdjustsContentInsets != automatic
     let clip = contentView.contentInsets
@@ -600,7 +615,9 @@ final class SceneScrollView: NSScrollView {
     let restore =
       !isLiveScrolling
       && previous.map {
-        beforeResize != nil || update || policy || !NSEdgeInsetsEqual($0, documentPadding)
+        // A larger document alone does not request following its new end.
+        (beforeResize != nil && (creditChanged.x || creditChanged.y)) || update || policy
+          || !NSEdgeInsetsEqual($0, documentPadding)
       } == true
     let saved = restore ? beforeResize ?? ClipPosition(self) : nil
     // A horizontal adjustment must not undo a vertical row edit.
@@ -614,7 +631,18 @@ final class SceneScrollView: NSScrollView {
     if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
     if policy { automaticallyAdjustsContentInsets = automatic }
     if update { contentInsets = inset }
-    guard let previous, let saved else { return }
+    guard let previous, var saved else { return }
+    let left = documentPadding.left - previous.left
+    let top = documentPadding.top - previous.top
+    let right = documentPadding.right - previous.right
+    let bottom = documentPadding.bottom - previous.bottom
+    // New items can replace leading padding at unchanged document size.
+    // Only a change in credit under fixed padding still pins a growing end.
+    let fixedX = creditChanged.x && left == 0 && right == 0
+    let fixedY = creditChanged.y && top == 0 && bottom == 0
+    let change = saved.extentChange
+    if !fixedX && change.width > left + right { saved.right = false }
+    if !fixedY && listAnchor == nil && change.height > top + bottom { saved.bottom = false }
     let range = contentView.scrollRange
     func resolve(_ value: CGFloat, _ start: Bool, _ end: Bool, _ low: CGFloat, _ high: CGFloat)
       -> CGFloat
@@ -626,13 +654,13 @@ final class SceneScrollView: NSScrollView {
     // Keep the distance from rest in the gap and the row's screen position below it.
     let y =
       replacingPolicy || (listAnchor != nil && saved.visibleTop <= previous.top)
-      ? range.minY + saved.offsetY : saved.origin.y + (documentPadding.top - previous.top)
+      ? range.minY + saved.offsetY : saved.origin.y + top
     let point = CGPoint(
       x: resolve(
         saved.origin.x
           + (replacingPolicy
             ? clip.left - contentView.contentInsets.left
-            : documentPadding.left - previous.left),
+            : left),
         saved.left, saved.right, range.minX, range.maxX),
       y: keepListY
         ? contentView.bounds.minY : resolve(y, saved.top, saved.bottom, range.minY, range.maxY))
@@ -705,7 +733,13 @@ final class SceneScrollView: NSScrollView {
     // A jump during release is not a drag away from the pending end.
     let releasing = isKnobDragging && NSApp.currentEvent?.type == .leftMouseUp
     if releasing && pendingPosition != nil { return }
-    if !adjustingGeometry { pendingPosition = nil }
+    if !adjustingGeometry {
+      pendingPosition = nil
+      if isLiveScrolling, let end = placement?.end, end != .none {
+        let left = leavesMeasuredEnd(at: contentView.scrollPosition.y)
+        placement?.end = left ? .left : .held
+      }
+    }
     // A wheel or key moves the clip without a live scroll. Its report is the reader's.
     if !adjustingGeometry && !revealing && !isLiveScrolling && !movementNoticed {
       movementNoticed = beginPlacementGesture(live: false)
@@ -735,10 +769,26 @@ final class SceneScrollView: NSScrollView {
       self, allowQuiet: isLiveScrolling || revealing, interactive: isLiveScrolling)
   }
 
+  func leavesMeasuredEnd(at offset: CGFloat) -> Bool {
+    let pixel = 1 / (window?.backingScaleFactor ?? 2)
+    return contentView.scrollRange.height - offset > pixel + 1e-6
+  }
+
+  func discardDeferredPlacement(leavingEnd: Bool? = nil) {
+    // A reveal uses the new layout. Consume its placement without moving the clip twice.
+    if isLiveScrolling, let generation = placement?.generation,
+      host?.snapshot?.node(nodeId)?.generation == generation
+    {
+      _ = takePlacement(generation, resting: true, leavingEnd: leavingEnd)
+    }
+    pendingPosition = nil
+    pendingShift = 0
+    listAnchor?.liveStart = nil
+  }
+
   // Classify the original gap and the pinned end before applying either
   // movement. A row insertion can exactly cancel a change in padding.
-  private func takeReadingShift() -> CGFloat {
-    defer { pendingShift = 0 }
+  private func readingShift() -> CGFloat {
     guard let listAnchor, pendingShift != 0 || listAnchor.liveStart != nil,
       host?.snapshot?.node(nodeId)?.generation == listAnchor.generation
     else { return 0 }
@@ -750,8 +800,13 @@ final class SceneScrollView: NSScrollView {
       return 0
     }
     let current = listInsets(listAnchor.top)
-    guard let start = listAnchor.liveStart, start.insets != current else { return pendingShift }
-    guard pendingPosition?.following != true, start.reading,
+    guard let start = listAnchor.liveStart, start.insets != current else {
+      return pendingShift
+    }
+    // An append makes the old end a reading position until the user moves.
+    let wasLastRow =
+      pendingPosition.map { $0.rows < listRowCount && $0.offset == $0.limit } ?? false
+    guard pendingPosition?.following != true, start.reading || wasLastRow,
       (pendingPosition?.offset ?? contentView.scrollPosition.y) > start.insets.gap,
       pendingPosition != nil || contentView.bounds.minY < contentView.scrollRange.maxY
     else { return 0 }
@@ -797,13 +852,12 @@ final class SceneScrollView: NSScrollView {
     // Rest releases what the gesture deferred, combined with the padding it saw.
     let placed = settlePlacement()
     pendingShift += placed.shift
-    let shift = takeReadingShift()
+    let shift = readingShift()
     let align = scripted || movedGeneration != nil || shift != 0
     let original = pendingPosition
-    pendingPosition = nil
     if let original, let host, host.snapshot?.node(nodeId)?.generation == original.generation {
       if original.following, shift == 0,
-        original.limit != contentView.scrollRange.height
+        original.rows != listRowCount || original.limit != contentView.scrollRange.height
           || original.bottom != contentView.contentInsets.bottom
       {
         if let session = host.session, appListRows(session, nodeId, nil) == listRowCount {
@@ -840,7 +894,10 @@ final class SceneScrollView: NSScrollView {
     // A strip may fit the full pane but overflow between the safe edges.
     // Keep vertical lists on their keyed axis and preserve two-axis behavior.
     let strip = docSize.width > port.width + 0.5 && docSize.height <= port.height + 0.5
-    let across = listAnchor == nil && (strip || (range.width > 0.5 && range.height <= 0.5))
+    let across =
+      reportAxis == 0
+      ? listAnchor == nil && (strip || (range.width > 0.5 && range.height <= 0.5))
+      : reportAxis == 1
     let maxVal = across ? range.width : range.height
     // Clamp rubber-band overscroll offsets before reporting to CoreEngine (`Trap 7`).
     let clamped = CGPoint(
@@ -857,19 +914,22 @@ final class SceneScrollView: NSScrollView {
 
   /// Take this list's new placement request: a displacement less what this view
   /// applied for its run, or the measured end. A gesture defers either until rest;
-  /// an end published before the gesture began is cancelled (LLP 1172.002.001 D3).
-  private func takePlacement(_ generation: UInt32, resting: Bool) -> (shift: Double, end: Bool) {
+  /// a newer gesture, a reveal or a move away can cancel an end (LLP 1172.002.001 D3).
+  private func takePlacement(_ generation: UInt32, resting: Bool, leavingEnd: Bool? = nil) -> (
+    shift: Double, end: Bool
+  ) {
     guard let host, let snapshot = host.snapshot,
       let row: ExactSceneScrollPlacement = snapshot.row(nodeId, .scrollplacement)
     else { return (0, false) }
     var state =
       placement.flatMap { $0.generation == generation ? $0 : nil }
-      ?? AppliedPlacement(generation: generation)
+      ?? MacAppliedPlacement(generation: generation)
     defer { placement = state }
     guard row.sequence > state.sequence else { return (0, false) }
     let stale = row.kind == 0 && row.input_epoch < state.epoch
     if state.deferred?.run != row.run { state.deferred = nil }
     if isLiveScrolling && !resting && !stale {
+      if row.kind != 0 { state.end = .none } else if state.end == .none { state.end = .held }
       if row.kind == 1, state.deferred == nil {
         state.deferred = (row.run, contentView.scrollPosition.y)
       }
@@ -882,7 +942,9 @@ final class SceneScrollView: NSScrollView {
       }
       ?? false
     state.deferred = nil
-    let cancelled = stale || (row.kind == 1 && departed)
+    let left = leavingEnd ?? (state.end == .left)
+    let cancelled = row.kind == 0 ? stale || left : departed
+    state.end = .none
     var shift = 0.0
     if !cancelled && row.kind != 0 {
       let done = state.run == row.run ? state.total : 0
@@ -904,9 +966,10 @@ final class SceneScrollView: NSScrollView {
     else { return false }
     var state =
       placement.flatMap { $0.generation == generation ? $0 : nil }
-      ?? AppliedPlacement(generation: generation)
+      ?? MacAppliedPlacement(generation: generation)
     state.epoch &+= 1
     state.gesture = live
+    state.end = .none
     placement = state
     noticePlacement(state)
     return true
@@ -919,7 +982,7 @@ final class SceneScrollView: NSScrollView {
     beginPlacementGesture()
   }
 
-  private func noticePlacement(_ state: AppliedPlacement) {
+  private func noticePlacement(_ state: MacAppliedPlacement) {
     host?.answerMacPlacement(
       MacPlacementAnswer(
         view: self, node: nodeId, generation: state.generation, sequence: 0, epoch: state.epoch,
@@ -935,6 +998,7 @@ final class SceneScrollView: NSScrollView {
       placement = state
       noticePlacement(state)
     }
+    defer { placement?.end = MacAppliedPlacement.DeferredEnd.none }
     return takePlacement(state.generation, resting: true)
   }
 
@@ -964,6 +1028,7 @@ final class SceneScrollView: NSScrollView {
     let rows = host?.session.map { appListRows($0, nodeId, &endSlack) } ?? 0
     let previous = listAnchor?.generation
     var paddingChanged = false
+    var replacesPadding = false
     var placed = (shift: 0.0, end: false)
     if rows > 0 || endSlack > 0, let snapshot = host?.snapshot,
       let generation = snapshot.node(nodeId)?.generation
@@ -977,6 +1042,7 @@ final class SceneScrollView: NSScrollView {
       if let listAnchor, listAnchor.generation == generation {
         pendingShift += placed.shift
         paddingChanged = top != listAnchor.top
+        replacesPadding = rows > listRowCount && top < listAnchor.top
         next.liveStart = listAnchor.liveStart
         if paddingChanged, next.liveStart == nil, isLiveScrolling || !primary {
           let start = readingStart(listAnchor.top)
@@ -997,8 +1063,14 @@ final class SceneScrollView: NSScrollView {
     }
     let continued = rows > 0 && previous != nil && previous == listAnchor?.generation
     let sameCount = continued && rows == listRowCount
+    // A collapsing header can clamp the clip before release. Keep the
+    // original reader through consecutive appends until the user moves.
+    let reading = continued && rows > listRowCount && pendingPosition?.following == false
+    if !sameCount && !reading { pendingPosition = nil }
+    if isLiveScrolling, replacesPadding, pendingPosition == nil {
+      pendingPosition = listPosition(sameCount: false, mayClamp: true)
+    }
     listRowCount = rows
-    if !sameCount { pendingPosition = nil }
     let correction = isLiveScrolling ? 0 : pendingShift
     if prev != target || correction != 0 || paddingChanged {
       let position = contentView.scrollPosition
@@ -1007,11 +1079,13 @@ final class SceneScrollView: NSScrollView {
         pendingPosition = listPosition(mayClamp: true)
       }
       // Use Core’s end request for both the append and the sheet’s bottom clearance.
-      let growingList = continued && target.height > prev.height
+      let growingList = continued && (target.height > prev.height || replacesPadding)
       let end = growingList && sameCount ? listPosition() : nil
       if primary && !isLiveScrolling {
         let following = growingList ? (placed.end || end != nil) : nil
         beforeResize = ClipPosition(self, following: following)
+        beforeResize?.extentChange = CGSize(
+          width: target.width - prev.width, height: target.height - prev.height)
       }
       // Grow first to protect an offset from a temporary clamp. At the origin,
       // size the pane first so pixel alignment cannot scroll a taller document.
@@ -1134,12 +1208,11 @@ final class SceneScrollView: NSScrollView {
     measuredPort = .zero
     listRowCount = 0
     listAnchor = nil
-    pendingShift = 0
     placement = nil
     movementNoticed = false
-    pendingPosition = nil
     nodeId = newId
     incarnation &+= 1
+    reportAxis = 0
     snapAxis = 0
     isLiveScrolling = false
     isKnobDragging = false
@@ -1153,28 +1226,7 @@ final class SceneScrollView: NSScrollView {
   }
 }
 
-/// A list's answer to a placement request, or with sequence 0 a notice of its gesture's
-/// input epoch. The offset is sampled when it is sent.
-struct MacPlacementAnswer {
-  weak var view: SceneScrollView?
-  let node, generation, sequence, epoch, run: UInt32
-  let applied: Double
-  let cancelled: Bool
-}
-
-struct MacScrollReport {
-  weak var view: SceneScrollView?
-  let session: UInt64
-  let publicationGeneration: UInt32
-  let target: ExactSceneTarget
-  let offset: Double, maximum: Double
-  let across: Bool, interactive: Bool
-  var completed: Bool
-}
-
-final class MacScrollReports {
-  var deferredDocuments: [ObjectIdentifier: FlippedDocumentView] = [:]
-
+extension MacScrollReports {
   // Recheck the new geometry on every revision, even if only a label changed.
   @MainActor func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {
     for (key, doc) in deferredDocuments {
@@ -1182,32 +1234,6 @@ final class MacScrollReports {
       parents[key] = doc
     }
     deferredDocuments.removeAll(keepingCapacity: true)
-  }
-
-  var pending: [UInt32: MacScrollReport] = [:]
-  var answers: [MacPlacementAnswer] = []
-  var observer: CFRunLoopObserver?
-  var needsFlushAfterDrain = false
-  var flushingAfterDrain = false
-  var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
-  var skipped = Set<UInt32>()
-  var settle = Set<UInt32>()
-  var quietHitCount = 0
-  var postedCount = 0
-
-  func cancel() {
-    if let obs = observer { CFRunLoopObserverInvalidate(obs) }
-    observer = nil
-    needsFlushAfterDrain = false
-    pending.removeAll(keepingCapacity: true)
-  }
-
-  func removeNode(_ id: UInt32) {
-    pending.removeValue(forKey: id)
-    answers.removeAll { $0.node == id }
-    quiet.removeValue(forKey: id)
-    skipped.remove(id)
-    settle.remove(id)
   }
 }
 

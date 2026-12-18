@@ -1,0 +1,65 @@
+import AppKit
+
+/// A list's answer to a placement request, or with sequence 0 a notice of its gesture's
+/// input epoch. The offset is sampled when it is sent.
+struct MacPlacementAnswer {
+  weak var view: SceneScrollView?
+  let node, generation, sequence, epoch, run: UInt32
+  let applied: Double
+  let cancelled: Bool
+}
+
+struct MacScrollReport {
+  weak var view: SceneScrollView?
+  let session: UInt64
+  let publicationGeneration: UInt32
+  let target: ExactSceneTarget
+  let offset: Double, maximum: Double
+  let across: Bool, interactive: Bool
+  var completed: Bool
+}
+
+final class MacScrollReports {
+  var deferredDocuments: [ObjectIdentifier: FlippedDocumentView] = [:]
+
+  var pending: [UInt32: MacScrollReport] = [:]
+  var answers: [MacPlacementAnswer] = []
+  var observer: CFRunLoopObserver?
+  var needsFlushAfterDrain = false
+  var flushingAfterDrain = false
+  var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
+  var skipped = Set<UInt32>()
+  var settle = Set<UInt32>()
+  var quietHitCount = 0
+  var postedCount = 0
+
+  func cancel() {
+    if let obs = observer { CFRunLoopObserverInvalidate(obs) }
+    observer = nil
+    needsFlushAfterDrain = false
+    pending.removeAll(keepingCapacity: true)
+  }
+
+  func removeNode(_ id: UInt32) {
+    pending.removeValue(forKey: id)
+    answers.removeAll { $0.node == id }
+    quiet.removeValue(forKey: id)
+    skipped.remove(id)
+    settle.remove(id)
+  }
+}
+
+/// What this view applied of its list's placement requests in one node generation
+/// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
+struct MacAppliedPlacement {
+  let generation: UInt32
+  var sequence: UInt32 = 0
+  var run: UInt32 = 0
+  var total = 0.0
+  var epoch: UInt32 = 0
+  var gesture = false
+  enum DeferredEnd { case none, held, left }
+  var end = DeferredEnd.none
+  /// The clip offset when a gesture deferred a displacement.
+  var deferred: (run: UInt32, offset: CGFloat)?
+}

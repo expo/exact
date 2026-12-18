@@ -76,6 +76,8 @@ pub(crate) struct Rows {
     /// persistent does.
     #[cfg(test)]
     copy_live: bool,
+    #[cfg(test)]
+    replaced: usize,
 }
 
 /// A turn's change to the kept rows, installed when the turn commits.
@@ -528,6 +530,8 @@ impl Program<'_> {
             stage_late: false,
             #[cfg(test)]
             copy_live: false,
+            #[cfg(test)]
+            replaced: 0,
         };
         let mut nodes = Vec::new();
         // The node count every occurrence places, while they agree.
@@ -762,15 +766,14 @@ impl Rows {
                 None
             }
         });
+        let stationary =
+            !subject_changed && inner.is_empty() && writes.is_empty() && program.hook.is_none();
+        let whole = stationary && all_readers_dirty;
         if !subject_changed || items.is_some() {
             let items = items.unwrap_or_default();
             // Stable membership lets one direct leaf keep its layout fields.
             // A host-only update can also skip the layout publisher.
-            if !subject_changed
-                && items.is_empty()
-                && inner.is_empty()
-                && writes.is_empty()
-                && program.hook.is_none()
+            if stationary
                 && width == 1
                 && (all_readers_dirty || !dirty.is_empty())
                 && !self.kept.is_empty()
@@ -788,131 +791,46 @@ impl Rows {
                             return Ok(Some(patch));
                         }
                     }
-                    let mut plans: BTreeMap<
-                        u32,
-                        Option<exact_core_regions::template::LeafBindingPlan>,
-                    > = BTreeMap::new();
-                    let mut all_valid = true;
-                    let check_one = |kept: &Kept,
-                                     plans: &mut BTreeMap<
-                        u32,
-                        Option<exact_core_regions::template::LeafBindingPlan>,
-                    >|
-                     -> bool {
-                        if !kept.nested.is_empty() || kept.slots.len() != 1 {
-                            return false;
-                        }
-                        let Some(decl) = turn.declaration(kept.slots[0]) else {
-                            return false;
-                        };
-                        plans
-                            .entry(decl)
-                            .or_insert_with(|| forest.prepare_leaf_plan(self.region, decl, p))
-                            .is_some()
-                    };
-                    if all_readers_dirty || dirty.len() == self.kept.len() {
-                        for kept in &self.kept {
-                            if !check_one(kept, &mut plans) {
-                                all_valid = false;
-                                break;
-                            }
-                        }
-                    } else {
-                        for &id in &dirty {
-                            let kept = &self.kept[self.at[id]];
-                            if !check_one(kept, &mut plans) {
-                                all_valid = false;
-                                break;
-                            }
-                        }
-                    }
-                    if all_valid {
-                        let mut publish_err: Option<CoreFault> = None;
-                        if all_readers_dirty || dirty.len() == self.kept.len() {
-                            for (index, kept) in self.kept.iter().enumerate() {
-                                let slot = kept.slots[0];
-                                let decl = turn.declaration(slot).unwrap();
-                                let plan = plans[&decl].as_ref().unwrap();
-                                forest.run_leaf_plan(
-                                    self.region,
-                                    plan,
-                                    p,
-                                    scope,
-                                    &kept.item,
-                                    index,
-                                    |field, val| {
-                                        if publish_err.is_none() {
-                                            if let Err(e) =
-                                                (program.publish)(field, turn, slot, Some(val))
-                                            {
-                                                publish_err = Some(e);
-                                            }
-                                        }
-                                        Ok(())
-                                    },
-                                )?;
-                                if let Some(e) = publish_err {
-                                    return Err(e.into());
-                                }
-                            }
-                        } else {
-                            for &id in &dirty {
-                                let index = self.at[id];
-                                let kept = &self.kept[index];
-                                let slot = kept.slots[0];
-                                let decl = turn.declaration(slot).unwrap();
-                                let plan = plans[&decl].as_ref().unwrap();
-                                forest.run_leaf_plan(
-                                    self.region,
-                                    plan,
-                                    p,
-                                    scope,
-                                    &kept.item,
-                                    index,
-                                    |field, val| {
-                                        if publish_err.is_none() {
-                                            if let Err(e) =
-                                                (program.publish)(field, turn, slot, Some(val))
-                                            {
-                                                publish_err = Some(e);
-                                            }
-                                        }
-                                        Ok(())
-                                    },
-                                )?;
-                                if let Some(e) = publish_err {
-                                    return Err(e.into());
-                                }
-                            }
-                        }
+                    if let Some(updates) = self.retained_host_styles(
+                        forest,
+                        p,
+                        turn,
+                        scope,
+                        previous,
+                        all_readers_dirty,
+                        &dirty,
+                    )? {
+                        self.publish_host_styles(updates, turn, previous, program, &mut patch)?;
                         return Ok(Some(patch));
                     }
                 }
             }
-            if all_readers_dirty {
-                for &cell in changed {
-                    dirty.extend(self.readers.ids(cell));
+            if !whole {
+                if all_readers_dirty {
+                    for &cell in changed {
+                        dirty.extend(self.readers.ids(cell));
+                    }
                 }
-            }
-            let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
-            for index in items.keys().copied() {
-                ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
-            }
-            for id in ids {
-                let index = self.at[id];
-                let kept = &self.kept[index];
-                let item = items.get(&index);
-                let keyed = Keyed {
-                    identity: id.into(),
-                    key: kept.key.clone(),
-                    item: item.unwrap_or(&kept.item).clone(),
-                    bytes: kept.key_bytes,
-                    own: kept.own && item.is_none(),
-                };
-                if item.is_some() || dirty.contains(id) {
-                    render.push((keyed, index));
-                } else {
-                    stay(keyed, index, &mut staying);
+                let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+                for index in items.keys().copied() {
+                    ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
+                }
+                for id in ids {
+                    let index = self.at[id];
+                    let kept = &self.kept[index];
+                    let item = items.get(&index);
+                    let keyed = Keyed {
+                        identity: id.into(),
+                        key: kept.key.clone(),
+                        item: item.unwrap_or(&kept.item).clone(),
+                        bytes: kept.key_bytes,
+                        own: kept.own && item.is_none(),
+                    };
+                    if item.is_some() || dirty.contains(id) {
+                        render.push((keyed, index));
+                    } else {
+                        stay(keyed, index, &mut staying);
+                    }
                 }
             }
         } else {
@@ -1049,16 +967,27 @@ impl Rows {
                 .sum();
             hook.borrow().release_outer(bytes);
         }
-        let mut ordered: Vec<_> = render
-            .into_iter()
-            .map(|(keyed, index)| (keyed, index, false))
-            .chain(
-                staying
-                    .into_values()
-                    .map(|(keyed, index)| (keyed, index, true)),
-            )
-            .collect();
-        ordered.sort_unstable_by_key(|(_, index, _)| *index);
+        // Without a window hook observing releases, visit the whole group in place
+        // order directly. Its identities would only be looked up and sorted back.
+        let ordered = if whole {
+            self.kept
+                .iter()
+                .enumerate()
+                .map(|(index, kept)| (kept.keyed(), index, false))
+                .collect()
+        } else {
+            let mut ordered: Vec<_> = render
+                .into_iter()
+                .map(|(keyed, index)| (keyed, index, false))
+                .chain(
+                    staying
+                        .into_values()
+                        .map(|(keyed, index)| (keyed, index, true)),
+                )
+                .collect();
+            ordered.sort_unstable_by_key(|(_, index, _)| *index);
+            ordered
+        };
         // Inserted occurrences are placed in index order among the order edits; changed
         // ones are updated in place by slot.
         let mut edits: Vec<Placed<Value>> = first;
@@ -1136,7 +1065,11 @@ impl Rows {
                     return Ok(None);
                 }
             }
-            patch.replaced.push(prefix(&self.path, &keyed.identity));
+            // A replacement prefix removes old frames and input sites. Field entries
+            // retire by slot even when the occurrence had neither.
+            if !stationary || previous.len() != 0 {
+                patch.replaced.push(prefix(&self.path, &keyed.identity));
+            }
             let mut kept = Kept {
                 identity: keyed.identity.clone(),
                 key: keyed.key,

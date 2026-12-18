@@ -181,20 +181,21 @@ where
         else {
             return Verdict::Dropped;
         };
-        let ack = ack.restore_scene_total(session.list_request(id));
+        let request = session.list_request(id);
+        let ack = ack.restore_scene_total(request);
         if session.acknowledge_list(id, ack) {
             self.view.status.changed(false);
+            // A reveal can leave the clip still. Undo the prepared end without
+            // dispatching a scroll action or waiting for a position report.
+            if ack.supersedes_end(request) {
+                if let Err(verdict) =
+                    self.scroll_window(id, WindowTarget::Prepare, ack.offset, &mut Vec::new())
+                {
+                    return verdict;
+                }
+            }
         }
         Verdict::Accepted
-    }
-
-    pub(crate) fn horizontal_scroll(style: &exact_core::style_ir::ComputedStyle) -> bool {
-        // A single scrolling axis takes precedence over the layout of its children.
-        // Overflow codes 2 and 3 mean scroll and auto, 1 and 4 mean hidden and clip.
-        let row = style.display == exact_core::style_ir::Display::Flex
-            && style.flex_direction == exact_core::style_ir::FlexDirection::Row;
-        matches!(style.overflow, [2 | 3, 0 | 1 | 4])
-            || (row && !matches!(style.overflow, [1 | 4, 2 | 3]))
     }
 
     /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
@@ -210,7 +211,7 @@ where
             session.core().computed_style(id)
         };
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
-            && listener().is_some_and(|s| Self::horizontal_scroll(&s))
+            && listener().is_some_and(|s| s.horizontal_scroll())
     }
 
     pub(super) fn scroll_event(
@@ -424,6 +425,7 @@ where
                             .as_mut()
                             .unwrap()
                             .observe_native_offset(id, shown.offset);
+                        self.view.forget_frames();
                     }
                     let dispatched = self.scroll_action(id, offset, shown, false, writes)?;
                     #[cfg(not(exact_native))]
@@ -448,7 +450,7 @@ where
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let horizontal = Self::horizontal_scroll(&style);
+        let horizontal = style.horizontal_scroll();
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {
@@ -500,6 +502,9 @@ where
             offset
         };
         self.view.numbers.remember_offset(id, reported);
+        if previous != reported {
+            self.view.forget_frames();
+        }
         let observed = ScrollPosition {
             offset: reported,
             maximum,
@@ -559,8 +564,6 @@ where
         } else {
             None
         };
-        #[cfg(not(exact_core_no_std))]
-        self.sync_geometry_frames();
         let verdict = match record {
             Some(record) => self.deliver_action_args(id, kind, &[x, y, record], writes),
             None => self.deliver_action_args(id, kind, &[x, y], writes),
@@ -609,6 +612,8 @@ where
                     self.log.refused.push((self.recorded(), reason));
                     Verdict::CommitRefused
                 })?;
+            // A window can move within the mounted rows without a scene edit.
+            self.view.forget_frames();
             self.view.status.changed(false);
             let reached_kind = if frame.reached_start {
                 Some(exact_plan::EventKind::Reachstart)
