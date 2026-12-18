@@ -153,13 +153,16 @@ component App:
     assert!(
         swift.contains("CAValueFunction(name: .rotateZ)") && swift.contains("CAKeyframeAnimation")
     );
-    let scaled = source.replace("from rotate=\"0deg\"", "from rotate=\"0deg\" scale=0.5");
-    let errors =
-        exact_macos::admit::admit_plan(&contract::compile(&scaled).unwrap(), dir.path(), false)
-            .unwrap_err();
-    assert!(errors
-        .iter()
-        .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+    for unsupported in [
+        source.replace("from rotate=\"0deg\"", "from rotate=\"0deg\" scale=0.5"),
+        source.replace("to opacity=0", "to opacity=0 background-color=\"red\""),
+    ] {
+        let plan = contract::compile(&unsupported).unwrap();
+        let errors = exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|r| r.key.as_deref() == Some("host.macos.keyframe-animations")));
+    }
     // Keyframes carry only planar angles. Contract refuses an axis before any host.
     for axis in ["rotate=\"x 360deg\"", "transform=\"rotateX(360deg)\""] {
         let source = source.replace("rotate=\"360deg\"", axis);

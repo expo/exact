@@ -188,6 +188,22 @@ extension ExactMacAppDelegate {
       func ghost() -> CALayer? {
         tray.sublayers?.first { $0.name == "exact.exit" }
       }
+      guard let spinner = view("spinner")?.layer, let toast = view("toast")?.layer else {
+        fatalError("missing keyframe transforms")
+      }
+      let turn = "exact.keyframe.0.transform"
+      let overrideTurn = "exact.keyframe.1.transform"
+      func checkOverride() {
+        guard !reduced else { return }
+        guard view("spinner")?.layer === spinner, spinner.animation(forKey: turn) == nil,
+          let last = spinner.animation(forKey: overrideTurn), abs(last.duration - 0.4) < 0.001
+        else { fatalError("two animations drove the same rotation") }
+      }
+      checkOverride()
+      // Both rotations started together. Reveal the first one 125 ms into its cycle.
+      if let second = spinner.animation(forKey: overrideTurn) {
+        root.timeOffset = second.beginTime + 0.125
+      }
       precondition(host.performAccessiblePress(fade.key))
       wait("appearing badge") { view("badge")?.layer != nil }
       guard let badge = view("badge"), let face = badge.layer,
@@ -207,9 +223,14 @@ extension ExactMacAppDelegate {
       else { fatalError("missing badge tracks") }
       let sample = CALayer()
       sample.opacity = 0.8
-      host.fades.play(appear, sample, opacityKey, 0, true, false, 1)
+      let basis = MacFades.Basis(
+        reduced: true, opacity: sample.opacity, w: 0.9, h: 0.4, angle: 0, x: 0, y: 0)
+      host.fades.play([appear], sample, basis, 1, clocks: [(1, nil)])
       precondition(sample.animation(forKey: opacityKey) == nil, "redundant final fill")
-      host.fades.play(vanish, sample, opacityKey, 0, true, false, 1)
+      host.fades.play([vanish], sample, basis, 1, clocks: [(1, nil)])
+      let shift =
+        sample.animation(forKey: "exact.keyframe.0.transform.translation.y") as? CAKeyframeAnimation
+      precondition(shift?.values as? [Double] == [20, 20], "missing reduced translation fill")
       let hold = sample.animation(forKey: opacityKey) as? CAKeyframeAnimation
       let held = hold?.values as? [Double]
       guard held == [0, 0] else { fatalError("final hold \(String(describing: hold?.values))") }
@@ -218,17 +239,19 @@ extension ExactMacAppDelegate {
       else { fatalError("missing opacity animation on entry") }
       // A spinner turns about its centre although AppKit anchors the layer
       // at its origin. A toast rises from the static translation it keeps.
-      guard let spinner = view("spinner")?.layer, let toast = view("toast")?.layer else {
-        fatalError("missing keyframe transforms")
-      }
-      let turn = "exact.keyframe.0.transform"
       let spin = spinner.animation(forKey: turn) as? CAKeyframeAnimation
+      if !reduced {
+        guard let spin, abs(spin.duration - 0.8) < 0.001,
+          abs(root.timeOffset - spin.beginTime - 0.125) < 0.001,
+          spinner.animation(forKey: overrideTurn) == nil
+        else { fatalError("removing the second rotation did not restore the first") }
+      }
       let rise = toast.animation(forKey: "exact.keyframe.0.transform.translation.y")
       if reduced {
         guard spin == nil && rise == nil else { fatalError("reduced motion played transforms") }
       } else {
         let pins = ["1.0", "-1.0"].map { spinner.animation(forKey: "\(turn).\($0)") }
-        guard let spin, spin.isAdditive, spin.repeatCount == .infinity,
+        guard let spin, spin.isAdditive, spin.repeatCount == .infinity, !spin.isRemovedOnCompletion,
           let turns = spin.values as? [Double], turns.count == 2, turns[0] == 0,
           abs(turns[1] - 2 * .pi) < 1e-9,
           spin.valueFunction != nil,
@@ -288,6 +311,7 @@ extension ExactMacAppDelegate {
       let livePosition = face.position
       precondition(host.performAccessiblePress(remove.key))
       wait("departing badge") { view("badge") == nil && view("removeBadge") == nil }
+      checkOverride()
       precondition(badge.superview == nil && host.views[remove.key] == nil)
       present()
       if reduced {
@@ -303,6 +327,12 @@ extension ExactMacAppDelegate {
           green.alphaComponent > 0.95, green.greenComponent > 0.3, green.redComponent < 0.2,
           let from = exit.presentation()?.opacity, abs(from - liveOpacity) < 0.02
         else { fatalError("missing snapshot or opacity jumped on exit") }
+        let drop =
+          exit.animation(forKey: "exact.exit.0.transform.translation.y") as? CAKeyframeAnimation
+        precondition(drop?.values as? [Double] == [0, 20], "missing exit translation")
+        guard exit.animation(forKey: "exact.exit.1.transform") == nil,
+          exit.animation(forKey: "exact.exit.2.transform") != nil
+        else { fatalError("exit rotations added together") }
         root.timeOffset += 0.15
         present()
         guard let halfway = exit.presentation()?.opacity, halfway > 0, halfway < from
