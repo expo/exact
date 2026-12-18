@@ -1008,9 +1008,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 );
             }
         }
-        // A text whose paragraph resolves to right-to-left under a direction its author
-        // wrote is flagged, as the current engine's walk flags it; a direction the compiler
-        // implied authors nothing.
+        // Only an authored direction sets the paragraph's right-to-left flag.
         let rtl = matches!(kind, Kind::Text | Kind::Field)
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
@@ -1095,9 +1093,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, &row.properties),
         };
-        // A carried `focusable` or `disabled` is the node's flag, as the current engine's
-        // walk reads the property, and a carried accessibility state is a bit of its
-        // authored row; a product without carried columns reads none of them.
+        // Carried columns put focus and disabled flags on the node and accessibility state on its row.
         let (flags, mut state) = match (SELECT & exact_core_plan::CARRIED != 0, self.columns) {
             (true, Some(columns)) => {
                 let bits = [exact_scene::flag::FOCUSABLE, exact_scene::flag::DISABLED];
