@@ -57,6 +57,7 @@ A step finds a node by its `testId`. Give each control and each value you check 
 | `expect state name == value` | Checks a state, derive or resource. `>=` and `<=` also work. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect fetch "prefix" method PATCH times == 1` | Counts matching requests since the test began, including across reloads. Omit `method PATCH` to count every method. |
+| `expect fetch "prefix" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request PATCH "url" {…}`, `expect no requests` | Checks the request the last input sent, or that it sent none. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
 
@@ -91,9 +92,23 @@ test "Opening a note sends no edits":
   expect fetch "https://notes.example/notes/1" method PATCH times == 0
 ```
 
-A request counts as soon as the app sends it, even if it gets no answer, fails or is cancelled. You can read the count before or after `expect request` without changing what either check sees.
+A request counts as soon as the app sends it, even if it gets no answer, fails or is cancelled. Both `expect fetch` forms look back to the first launch, across reloads. Reading a request with `expect request` leaves both checks unchanged.
 
-The [Notes tests](../../@main/apps/notes/app.test.contract) check the body of each save request with `expect request` and retry after a failed read.
+To check that Save sent one PATCH with a `Content-Type` header, use both forms together.
+
+```contract-test
+test "Save sends a content type":
+  at "/notes/1"
+  before data
+  type "title" "Revised"
+  tap "save"
+  expect fetch "https://notes.example/notes/1" method PATCH times == 1
+  expect fetch "https://notes.example/notes/1" method PATCH has header "Content-Type"
+```
+
+If several requests match, `has header` checks the last one the app sent, regardless of reply order. It fails if none matched or if that request lacked the header. You can check for `Authorization` without reading or printing its value.
+
+The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
 
 ## Run the tests
 
