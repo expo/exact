@@ -92,6 +92,7 @@ extension SessionView {
     #elseif STATUS_ANNOUNCEMENTS
       let inertRoots: [UInt32]? = nil
     #endif
+    let shapeFlags = viewShapeFlags() | SceneFlag.stickyTopHeader
     for n in revision.nodes {
       let (old, children) = (
         snapshot.node(n.node),
@@ -103,15 +104,9 @@ extension SessionView {
           inertRoots?.append(n.node)
         }
       #endif
-      #if HOVER
-        let shapeFlags =
-          SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline
-      #else
-        let shapeFlags = SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.fieldMultiline
-      #endif
       let shape =
         old == nil || old!.tier != n.tier || old!.kind != n.kind || old!.generation != n.generation
-        || ((old!.flags ^ n.flags) & (shapeFlags | SceneFlag.stickyTopHeader)) != 0
+        || ((old!.flags ^ n.flags) & shapeFlags) != 0
       if shape || old!.frame != n.frame { geometry.append(n.node) }
       if old == nil || old!.flags != n.flags || old!.kind != n.kind
         || old!.generation != n.generation
@@ -227,20 +222,33 @@ extension SessionView {
       var scrolls = Set((geometry + removed).compactMap(scrollAncestor))
     #endif
     #if NAV_CHROME
-      var removedChromeItemRoutes = Set<UInt32>()
-      for r in revision.removals where r.table == SceneTable.chromeitem.rawValue {
-        if let oldItem: ExactSceneChromeItem = snapshot.row(
-          UInt32(truncatingIfNeeded: r.key), .chromeitem)
-        {
-          removedChromeItemRoutes.insert(oldItem.route)
+      let nativeScrollRemoved =
+        nativeViewType(self) != nil
+        && removed.contains {
+          views[$0].map { affectsNativeRootScroll(self, $0) }
+            ?? (snapshot.node($0)?.kind == SceneKind.nativeview.rawValue)
         }
+      var removedChromeItemRoutes = Set<UInt32>()
+      let trackReadouts = chromeReadoutsEnabled(self)
+      for r in revision.removals
+      where r.table == SceneTable.chromeitem.rawValue
+        || (trackReadouts && r.table == SceneTable.node.rawValue)
+      {
+        let id = UInt32(truncatingIfNeeded: r.key)
+        if let old: ExactSceneChromeItem = snapshot.row(id, .chromeitem) {
+          removedChromeItemRoutes.insert(old.route)
+          if (old.flags & chromeReadoutFlag) != 0 { gates.insert(id) }
+        }
+      }
+      for r in revision.chrome_items
+      where trackReadouts && (r.flags & chromeReadoutFlag) != 0 {
+        gates.insert(r.node)
       }
     #endif
     #if SCROLL && VIEWPORT && NAV_CHROME
       // Navigation can retag a controller without moving its view.
       var checkScrollRoutes = navChanged && !scrollInsets.routes.isEmpty
-      // Removing an inline header can briefly enlarge the list before
-      // UIKit reveals the bar. Save the reader before that frame clamps it.
+      // Save the reader before inline header removal enlarges the list and clamps its offset.
       var barReaders: [(UInt32, UIScrollView, ViewportScrollInsets.Position)] = []
       let insetBarChanges =
         revision.chrome.compactMap { row -> UInt32? in
@@ -308,8 +316,7 @@ extension SessionView {
     #if NAVIGATION
       if navChanged {
         try presentEntries(animatePush: prevAnim && !whole)
-        // A retained scroll view can already expose its accessibility elements while still
-        // blocking touches. Select gates from the change in coverage before updating views.
+        // Use coverage changes for touch gates even when accessibility is already enabled.
         if !whole {
           let changedEntries: [UInt32] = entryNodes.filter {
             snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
@@ -317,6 +324,7 @@ extension SessionView {
           gates.formUnion(snapshot.subtree(changedEntries))
         }
       }
+      syncControllerMargins(self, revision, navChanged)
       #if BACK_GUARDS
         if backGuardsActive { applyBackGuards(revision.entries) }
       #endif
@@ -372,16 +380,26 @@ extension SessionView {
     prepareRowRasterApply(
       self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
     prepareFieldTypeSwap(self, snapshot, touched, &gates, &geometry, &replaced)
+    var readoutRoutes = Set<UInt32>()
+    let watchReadouts = chromeReadoutsEnabled(self)
     #if COLOUR_SCOPES
       var created: [UInt32] = []
-      for id in touched {
-        let previous = appliesScopes ? views[id] : nil
-        update(id, skipAccess: gates.contains(id))
-        if appliesScopes, let view = views[id], view !== previous { created.append(id) }
-      }
+      let trackViews = appliesScopes || watchReadouts
     #else
-      for id in touched { update(id, skipAccess: gates.contains(id)) }
+      let trackViews = watchReadouts
     #endif
+    for id in touched {
+      let prev = trackViews ? views[id] : nil
+      update(id, skipAccess: gates.contains(id))
+      guard trackViews, views[id] !== prev else { continue }
+      #if COLOUR_SCOPES
+        if appliesScopes && views[id] != nil { created.append(id) }
+      #endif
+      if watchReadouts, let route = chromeReadoutRoute(self, id, snapshot) {
+        readoutRoutes.insert(route)
+        gates.insert(id)
+      }
+    }
     #if NAVIGATION
       var activeEntries = navChanged ? snapshot.entries : []
       #if NATIVE_HINTS
@@ -469,6 +487,7 @@ extension SessionView {
     #if SCROLL || NOTES
       #if VIEWPORT && SCROLL
         var positions: [UInt32: ViewportScrollInsets.Position] = [:]
+        var shortened: [UIScrollView] = []
       #endif
       func resizeScroll(_ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) {
         if scroll.contentSize != size {
@@ -497,12 +516,18 @@ extension SessionView {
     orderIndex = [:]
     orderKeeps.removeAll(keepingCapacity: true)
     var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
+    var nativeParentChanged = false
     for id in mountOrder(ordered + tailOrdered + frames)
     where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
+      let framing = frameSet.contains(id)
       #if SCROLL || NOTES
         let mounting = views[id]
         let previousParent = mounting?.superview
-        if mounting is UIScrollView && !(mounting is UITextView) { scrolls.insert(id) }
+        let port = mounting as? UIScrollView
+        #if VIEWPORT && SCROLL
+          let oldHeight = framing ? port?.bounds.height : nil
+        #endif
+        if let port, !(port is UITextView) { scrolls.insert(id) }
         if let scroll = previousParent as? UIScrollView, !(scroll is UITextView) {
           scrolls.insert(UInt32(scroll.tag))
         }
@@ -516,10 +541,24 @@ extension SessionView {
           self.reordered(parent)
         }
       #endif
+      let nativeBefore = views[id].flatMap {
+        affectsNativeRootScroll(self, $0) ? $0.superview : nil
+      }
       let mountedTarget = mount(
         id, ordering: orderSet.contains(id), tail: tailSet.contains(id),
-        framing: frameSet.contains(id), skipOrder: skipOrder, lastView: &lastView,
+        framing: framing, skipOrder: skipOrder, lastView: &lastView,
         lastLayer: &lastLayer)
+      #if SCROLL && VIEWPORT
+        if let oldHeight, let port, !(port is UITextView), port.bounds.height < oldHeight {
+          shortened.append(port)
+        }
+      #endif
+      if !nativeParentChanged, let mountedView = views[id],
+        affectsNativeRootScroll(self, mountedView),
+        mountedView.superview !== nativeBefore
+      {
+        nativeParentChanged = true
+      }
       #if SCROLL && VIEWPORT && NAV_CHROME
         // A reparented group carries its lists without remounting them.
         if !checkScrollRoutes, previousParent !== mountedTarget, let mounting,
@@ -549,6 +588,9 @@ extension SessionView {
       for id in scrolls {
         if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
           let scrollRow: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
+          #if REPORTS
+            (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
+          #endif
           let dismissal =
             UIScrollView.KeyboardDismissMode(
               rawValue: Int(scrollRow?.keyboard_dismissal ?? 0)) ?? .none
@@ -569,7 +611,10 @@ extension SessionView {
       gates.formUnion(movedSubtrees)
     #else
       gates.formUnion(
-        movedSubtrees.filter { views[$0]?.accessibilityElementsHidden != snapshot.inert($0) })
+        movedSubtrees.filter {
+          views[$0]?.accessibilityElementsHidden
+            != (chromeReadoutInert(self, $0, snapshot) ?? snapshot.inert($0))
+        })
     #endif
     #if AUTHORED_INERT
       let (inertNodes, effectiveInert, inputInert) = inertGateProjection(snapshot, inertRoots)
@@ -595,7 +640,9 @@ extension SessionView {
             ? outlets
             : outlets.union(
               navigationAncestors.compactMap { $0.value.isDisjoint(with: changed) ? nil : $0.key })
-          if navChanged || navContainer || !affected.isEmpty {
+          if navChanged || navContainer || !affected.isEmpty
+            || !frameSet.isDisjoint(with: navigation.keys)
+          {
             if whole {
               navigationAncestors.removeAll()
             } else {
@@ -604,7 +651,9 @@ extension SessionView {
             layoutEntries()
           }
         #else
-          if navChanged || navContainer { layoutEntries() }
+          if navChanged || navContainer || !frameSet.isDisjoint(with: navigation.keys) {
+            layoutEntries()
+          }
         #endif
       }
     #endif
@@ -639,11 +688,14 @@ extension SessionView {
       #endif
       applyTextAreaGate(self, view, enabled: enabled, node: n)
       applyTextSelection(self, id, view, enabled)
-      let inertValue = effectiveInert(id)
+      let readoutHidden = chromeReadoutInert(self, id, snapshot)
+      let inertValue = readoutHidden ?? effectiveInert(id)
       #if ACCESSIBILITY_HIDDEN
-        projectHidden(id, effectiveInert)
+        projectHidden(id, { chromeReadoutInert(self, $0, snapshot) ?? effectiveInert($0) })
       #else
-        if inertValue || accessCustom.contains(id) { view.accessibilityElementsHidden = inertValue }
+        if inertValue || accessCustom.contains(id) || readoutHidden != nil {
+          view.accessibilityElementsHidden = inertValue
+        }
       #endif
       syncAccess(view, id, n, snapshot, inert: inertValue)
       vectorAccessibilitySeed(view)
@@ -657,6 +709,9 @@ extension SessionView {
       #elseif SCROLL
         applyScrollInsets(cover: cover, barChanges: [], positions: positions)
       #endif
+      #if SCROLL
+        for scroll in shortened { revealResizedEditor(scroll, in: self) }
+      #endif
     #endif
     #if NAV_CHROME
       let coverage =
@@ -667,10 +722,15 @@ extension SessionView {
             + revision.removals.filter { $0.table == SceneTable.covered.rawValue }.map {
               UInt32(truncatingIfNeeded: $0.key)
             })
+      let nativeScrollChanged =
+        nativeScrollRemoved || nativeParentChanged
+        || (nativeViewType(self) != nil
+          && (touched.contains { snapshot.node($0)?.kind == SceneKind.nativeview.rawValue }
+            || revision.removals.contains { $0.table == SceneTable.nativeviewdata.rawValue }))
       let chromeChanged =
-        navChanged || !replaced.isEmpty || !revision.chrome.isEmpty
+        navChanged || !replaced.isEmpty || !revision.chrome.isEmpty || nativeScrollChanged
         || revision.removals.contains { $0.table == SceneTable.chrome.rawValue }
-      var itemRoutes = removedChromeItemRoutes
+      var itemRoutes = removedChromeItemRoutes.union(readoutRoutes)
       for row in revision.chrome_items { itemRoutes.insert(row.route) }
       // A wrapper can change groups without changing any button row.
       if !chromeChanged,
@@ -703,7 +763,7 @@ extension SessionView {
       let titleCoverageChanged = false
     #endif
     #if VIEWPORT
-      fitViewport(cover: cover)
+      applyViewportFit(cover: cover, revision: revision)
     #endif
     refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
@@ -747,27 +807,6 @@ extension SessionView {
     applySystemBars(self, revision)
     return autofocus
   }
-  func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
-    #if ACCESSIBILITY
-      return accessibleTree(root, forAutomation: forAutomation)
-    #else
-      return baseAccessibility(root, forAutomation: forAutomation)
-    #endif
-  }
-  #if APPEARANCE
-    private func scrollContainsFocusable(_ scrollId: UInt32, _ snapshot: Snapshot) -> Bool {
-      var stack = snapshot.children(scrollId)
-      while let id = stack.popLast() {
-        if let v = views[id],
-          v is UITextField || v is UITextView || v is UIButton || v.canBecomeFocused
-        {
-          return true
-        }
-        stack.append(contentsOf: snapshot.children(id))
-      }
-      return false
-    }
-  #endif
   private func geometryFrames(
     _ roots: [UInt32], replaced: Set<UInt32>, _ snapshot: Snapshot
   ) -> [UInt32] {
@@ -837,7 +876,10 @@ extension SessionView {
       retireScrollInset(id, view, keepingDisplay: departing)
     #endif
     retireScrollEdgeHook(self, id, view, departing)
-    if let view, !nativeSearchField(view) && !departing && !poolRemovedView(id, view) {
+    if let view,
+      !nativeSearchField(view) && !departing
+        && (chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view))
+    {
       view.removeFromSuperview()
     }
     #if APPEARANCE
@@ -853,18 +895,7 @@ extension SessionView {
       retireBoxShadowHook(self, id)
     #endif
   }
-  func platformFont(_ id: UInt32) -> UIFont {
-    if let heading = headingFont(id) {
-      return resolveFontFamilyHook(self, id, styledFont(id, heading))
-    }
-    let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
-    bodyFont = body
-    let size = snapshot?.font(id) ?? Float(body.pointSize)
-    let base = bodyTextFont(self, body, size)
-    return resolveFontFamilyHook(self, id, styledFont(id, base))
-  }
-  // UILabel derives its own name only from directly rendered text. A text
-  // container can instead take its name from descendants in the scene.
+  // A text container can inherit a name from descendants that UILabel cannot see.
   private func namesItself(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
     guard node.children_count == 0 else { return false }
     var count = 0
@@ -888,6 +919,8 @@ extension SessionView {
     if hasLabel || !paragraphOwner(self, id) || role == .none {
       view.accessibilityLabel =
         (role == .none || role == .list || role == .listitem) && !hasLabel ? "" : s.name(id)
+    } else if view is UIControl {
+      nameInlineControl(self, id)
     }
     setSceneTraits(self, view, role.traits(for: n.kind).union(disabled ? .notEnabled : []))
     if !(view is UIImageView) && !isVideoViewHook(self, view) && !isNativeViewHook(self, view) {
@@ -1001,6 +1034,7 @@ extension SessionView {
         {
           type = PlainTypographyLabel.self
         }
+        type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
       if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
@@ -1052,6 +1086,7 @@ extension SessionView {
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
         (views[id], view.tag) = (view, Int(id))
       }
+      applyViewMargins(self, view, id)
       updateHover(view, n)
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
@@ -1120,19 +1155,9 @@ extension SessionView {
     }
     let resolved = parent.map { materialMountTargetHook(self, $0) } ?? self
     var drawn = snapshot.pixelRect(frame, in: anchor)
-    // Keep the paragraph offer intact. Rounding a label's width or height
-    // down can wrap a word or hide a line that fit during measurement.
+    // Rounding down either measured dimension can wrap a word or hide the last line.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
     return (resolved, drawn)
-  }
-  func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
-    guard
-      layer.superlayer !== parent
-        || parent.sublayers.flatMap({ s in
-          s.firstIndex(of: upper).map { $0 > 0 && s[$0 - 1] === layer }
-        }) != true
-    else { return }
-    parent.insertSublayer(layer, below: upper)
   }
   private func position(
     _ item: AnyObject, in container: AnyObject, _ children: @autoclosure () -> [AnyObject]
@@ -1206,7 +1231,7 @@ extension SessionView {
       id, ordering: ordering, tail: false, framing: framing, skipOrder: false,
       lastView: &lv, lastLayer: &ll)
   }
-  @discardableResult private func mount(
+  @discardableResult func mount(
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool, skipOrder: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> UIView? {
@@ -1228,6 +1253,11 @@ extension SessionView {
         if adoptedPromptFields.contains(id) { return target }
       #endif
       if nativeSearchField(object) { return target }
+      if let snapshot, chromeOwnsReadoutView(self, id, object),
+        chromeReadoutRoute(self, id, snapshot) != nil
+      {
+        return target
+      }
       if mountTabBarAccessoryHook(self, id, object, frame, framing) { return target }
       // Insertion can call the native child's didMoveToWindow synchronously.
       let placed = framing && frameNewNativeView(self, object, frame)
@@ -1269,8 +1299,7 @@ extension SessionView {
         var backing = labelFrame(self, id, object, frame)
         let scale = traitCollection.displayScale
         if object is UILabel, scale > 0 {
-          // A fractional backing height resamples the glyph raster even
-          // when the label's origin is on a pixel. Never lose a final line.
+          // Round up to whole pixels to keep glyphs sharp and the final line visible.
           backing.size.height = ceil(backing.height * scale) / scale
         }
         frameView(object, stripBacking(object, backing))
@@ -1308,8 +1337,7 @@ extension SessionView {
         }
         frameLayer(layer, frame)
       }
-      // Updates may precede their parent. At mount all view boundaries
-      // are known, including a wrapper that just changed tier or rank.
+      // Wait for mount to order children whose parent may have changed tier or rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
       if framing { syncTransformHook(self, id) }
@@ -1322,16 +1350,11 @@ private func prepareRowRasterApply<T: UIView>(
   _: T, _: Snapshot, _: inout Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32],
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
-@inline(__always)
-private func finishRowRasterApply<T: UIView>(_: T, _: Snapshot) {}
-// Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
-// overloads outrank these only when the plan contains a `textarea`.
-@inline(__always)
-private func textAreaViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always)
-private func installTextAreaView<T: UIView>(_: T, _: UIView) {}
-@inline(__always)
-private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
+@inline(__always) private func finishRowRasterApply<T: UIView>(_: T, _: Snapshot) {}
+// Generated textarea overloads take precedence when linked (LLP 1245.000 S2, P9).
+@inline(__always) private func textAreaViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always) private func installTextAreaView<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func retireTextArea<T: UIView>(_: T, _: UInt32, _: UIView) {}
 @inline(__always)
 func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always)
@@ -1353,6 +1376,8 @@ private func retireNativeView<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always)
+private func affectsNativeRootScroll<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
 @inline(__always)
 private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
@@ -1360,14 +1385,25 @@ private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
 @inline(__always)
 private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDisplay: Bool) {}
-@inline(__always) private func resolveFontFamilyHook<T: UIView>(_: T, _: UInt32, _ f: UIFont)
-  -> UIFont
-{ f }
 @inline(__always) private func syncTabBarHostHook<T: UIView>(_: T) {}
 @inline(__always) private func mountTabBarAccessoryHook<T: UIView>(
   _: T, _: UInt32, _: UIView, _: CGRect, _: Bool
 ) -> Bool { false }
 @inline(__always) private func retireTabBarAccessoryHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func nameInlineControl<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func inlineTextType<T: UIView>(
+  _: T, _: ExactSceneNode, _ type: UIView.Type
+)
+  -> UIView.Type
+{ type }
+@inline(__always) private func chromeReadoutsEnabled<T>(_: T) -> Bool { false }
+@inline(__always) private func chromeOwnsReadoutView<T>(_: T, _: UInt32, _: UIView) -> Bool {
+  false
+}
+@inline(__always) private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
+  nil
+}
+@inline(__always) private func chromeReadoutInert<T>(_: T, _: UInt32, _: Snapshot) -> Bool? { nil }
 @inline(__always) private func textBoxType<T: UIView>(_: T, _: UInt32, _ type: UIView.Type)
   -> UIView.Type
 { type }
@@ -1422,16 +1458,13 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func retireMotionHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func acceptsOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func refreshFitDetents<T: UIView>(_: T, _: [UInt32]) {}
-
 @inline(__always) private func publishShownInputs<T>(_: T, _: UnsafeMutableRawPointer?) {}
 @inline(__always) private func retainDepartingDialogLayers<T: UIView>(
   _: T, replaced _: [UInt32], animated _: Bool
 ) {}
-
 @inline(__always) private func separatorViewType<T: UIView>(_: T, _: UInt32, _ type: UIView.Type)
   -> UIView.Type
 { type }
-
 @inline(__always) private func selectableParagraphType<T: UIView>(
   _: T, _: UInt32, _ type: UIView.Type
 ) -> UIView.Type { type }
@@ -1439,21 +1472,13 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
   -> UIView.Type
 { type }
 @inline(__always) private func applyForegroundBlur<T: UIView>(_: T, _: UInt32) {}
-
-@inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
-  -> UIFont
-{
-  size == Float(body.pointSize) ? body : body.withSize(CGFloat(size))
-}
 @inline(__always) private func textSelectionTier<T: UIView, U>(_: T, _: UInt32, _ tier: U) -> U {
   tier
 }
 @inline(__always) private func applyTextSelection<T: UIView>(_: T, _: UInt32, _: UIView, _: Bool) {}
 @inline(__always) private func retireTextSelection<T: UIView>(_: T, _: UIView) {}
 @inline(__always) private func refreshTextSelection<T: UIView>(_: T) {}
-
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
-
 @inline(__always) private func singleLineFieldType<T: UIView>(_: T, _: UInt32, _: UInt32)
   -> UIView.Type?
 { nil }
@@ -1464,10 +1489,10 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits
 }
-
 @inline(__always) private func stripBacking<T: UIView>(_: T, _ frame: CGRect) -> CGRect { frame }
-
 @inline(__always) private func syncArrangements<T: UIView>(_: T, _: Revision) {}
 @inline(__always) private func arrangedParent<T: UIView>(_: T, _: UInt32) -> UIView? { nil }
-
 @inline(__always) private func applySystemBars<T: UIView>(_: T, _: Revision) {}
+@inline(__always) private func syncControllerMargins<T: UIView>(_: T, _: Revision, _: Bool) {}
+@inline(__always) private func applyViewMargins<T: UIView>(_: T, _: UIView, _: UInt32) {}
+@inline(__always) private func revealResizedEditor<T: UIView>(_: UIScrollView, in _: T) {}

@@ -258,10 +258,9 @@ private final class NativeSearchMarker {
 }
 
 @MainActor func searchFieldOwner(_ field: UITextField) -> SessionView? { nil }
-@MainActor func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool {
-  false
-}
-
+@MainActor func searchKeyboardDefaults(
+    _ field: UITextField, _ keyboard: inout UIKeyboardType, _ correction: inout UITextAutocorrectionType
+) {}
 var postedTexts: [(UInt32, String)] = []
 
 func postFieldText(
@@ -437,7 +436,12 @@ struct Runner {
     host.views[1] = searchField
     host.addSubview(searchField)
     host.installField(searchField)
+    searchField.font = .systemFont(ofSize: 29)
+    searchField.adjustsFontForContentSizeCategory = false
     host.fieldFace(1)
+    check(
+      searchField.font == host.platformFont(1) && searchField.adjustsFontForContentSizeCategory,
+      "standalone search must follow the scene font even when header search is linked")
     searchField.layoutIfNeeded()
 
     check(
@@ -681,6 +685,13 @@ struct Runner {
     snap.nodes[4] = makeNode(4, flags: baseFlags)
     snap.hints[4] = makeHints(4, keyboard: 7, returnkey: 4, search: 1)
     host.views[4] = navEditor
+    let headerFont = UIFont.systemFont(ofSize: 23)
+    navEditor.font = headerFont
+    navEditor.adjustsFontForContentSizeCategory = false
+    host.fieldFace(4)
+    check(
+      navEditor.font == headerFont && !navEditor.adjustsFontForContentSizeCategory,
+      "the header editor must keep its own font and scaling")
     gates.removeAll(); geometry.removeAll(); replaced.removeAll()
     prepareFieldTypeSwap(host, snap, [4], &gates, &geometry, &replaced)
     check(
@@ -711,7 +722,11 @@ struct Runner {
 #[test]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
     let root = repo_root();
-    let field_src = fs::read_to_string(root.join("apple/swift/Field.swift")).unwrap();
+    let field_src = format!(
+        "{}\n{}",
+        fs::read_to_string(root.join("apple/swift/Field.swift")).unwrap(),
+        fs::read_to_string(root.join("apple/swift/SearchFont.swift")).unwrap()
+    );
     let insets_src = fs::read_to_string(root.join("apple/swift/InsetTextField.swift")).unwrap();
     let hooks_src = format!(
         "import UIKit\n{}",
