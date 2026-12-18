@@ -3299,8 +3299,10 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
      at 96, 120, 144 and 192 DPI, including an opaque sibling between
      clipped labels. Require opaque pixels. Allow at most 12 levels of
      difference per color channel and less than one level in total per
-     hundred pixels for glyph coverage and blending. Require exact CPU
-     pixels after focus inversion. Draw from a separate thread and
+     hundred pixels for glyph coverage and blending. If either limit fails,
+     report the DPI, total error and both pixel values at the first position
+     with the largest channel difference. Require exact CPU pixels after
+     focus inversion. Draw from a separate thread and
      [resize both buffers](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-resizebuffers)
      twice. These are preview checks. The W1a and W1b decisions remain open.
    - On static frames, reuse the presented control positions for simple scrolling rows under the bounds in LLP 1231 D3. Skip the editor check only when the painter has proved that every input row has no field. Compare the visible row steps and the following press against a full paint across jumps and reversals. After a failed presentation, keep the previous targets for retry (`seeded_clipped_rows_only_reuse_a_successful_static_presentation`).

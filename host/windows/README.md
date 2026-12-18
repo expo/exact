@@ -131,7 +131,7 @@ use offscreen textures and leave the desktop alone.
 ```powershell
 cargo test -p exact-windows --test quads
 cargo test -p exact-windows --features quads --test shaders
-cargo test -p exact-windows --features quads --test shaders seeded_bitmap_labels_match_hardware_readback -- --ignored --nocapture
+cargo test -p exact-windows --features quads --test shaders -- --ignored --exact seeded_labels_match_hardware_readback --nocapture
 ```
 
 Repeat the pointer and keyboard steps at each scale. Resize, minimize
