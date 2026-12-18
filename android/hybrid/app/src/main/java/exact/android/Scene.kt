@@ -291,7 +291,7 @@ class SceneNode(var id: Int) {
     }
 }
 
-class SceneState : ExactPickerHost() {
+class SceneState : ScrollSnapHost() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     var revision: Long = 0L
@@ -404,6 +404,7 @@ class SceneState : ExactPickerHost() {
     private fun clearNodes(hardReset: Boolean) {
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
+        if (SCROLL_SNAP) clearSnap()
         if (DATE_PICKERS) {
             if (hardReset) dismissPicker()
             clearPickers()
@@ -503,6 +504,7 @@ class SceneState : ExactPickerHost() {
                 scrollRequests?.remove(id)
                 val old = nodes.remove(id)
                 if (DATE_PICKERS) removePicker(id)
+                if (SCROLL_SNAP) removeSnap(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
                 if (transforms.removeNode(id)) gesturesChanged = true
@@ -647,6 +649,7 @@ class SceneState : ExactPickerHost() {
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
                 request = readScrollRequest(node, geometry, buf)
+                if (SCROLL_SNAP) readSnap(id, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
                     if (trackAx && !isNew && oldGen == node.generation) {

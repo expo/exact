@@ -5,7 +5,7 @@ use exact_scene::{
     Table, Text, TextColour, TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints, Gesture, Material, ScrollPosition};
+use exact_scene::{Effect, FieldHints, Gesture, Material, ScrollPosition, SnapArea, SnapPort};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -384,6 +384,15 @@ impl Session {
             for row in &rev.scroll_positions {
                 add_mask(row.node, MASK_GEOM);
             }
+            #[cfg(exact_native)]
+            if crate::core_engine::SNAP {
+                for row in &rev.snapports {
+                    add_mask(row.node, MASK_GEOM);
+                }
+                for row in &rev.snapareas {
+                    add_mask(row.node, MASK_GEOM);
+                }
+            }
             for row in &rev.roles {
                 add_mask(row.node, MASK_GEOM);
             }
@@ -548,6 +557,12 @@ impl Session {
                     t if t == Table::Authored as u32 => MASK_GEOM,
                     #[cfg(exact_native)]
                     t if t == Table::ScrollPosition as u32 => MASK_GEOM,
+                    #[cfg(exact_native)]
+                    t if crate::core_engine::SNAP
+                        && (t == Table::SnapPort as u32 || t == Table::SnapArea as u32) =>
+                    {
+                        MASK_GEOM
+                    }
                     t if t == Table::Paint as u32 => MASK_PAINT,
                     t if t == Table::TextColour as u32
                         || t == Table::Font as u32
@@ -826,30 +841,47 @@ impl Session {
                 buf.push(role);
                 push_u32(&mut buf, wire_flags);
                 push_u32(&mut buf, parent);
-                push_f32(&mut buf, n.x);
-                push_f32(&mut buf, n.y);
-                push_f32(&mut buf, n.width);
-                push_f32(&mut buf, n.height);
+                push_floats(&mut buf, [n.x, n.y, n.width, n.height]);
                 let authored_inert = self.sent_inert.contains(&id);
                 debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
                 let across = feedback.is_some_and(|(_, _, across)| across);
                 let geometry = u8::from(covered || authored_inert) | (u8::from(across) << 1);
-                // Only requested coordinates follow the geometry byte, left before top.
-                #[cfg(not(exact_native))]
+                #[cfg(exact_native)]
+                let flags_at = buf.len();
                 buf.push(geometry);
                 #[cfg(exact_native)]
                 if let Some((request, _)) =
                     feedback.and_then(|_| self.snapshot.row::<ScrollPosition>(id))
                 {
-                    buf.push(geometry | ((request.axes as u8) << 2));
+                    buf[flags_at] |= (request.axes as u8) << 2;
                     if request.axes & 1 != 0 {
                         push_f32(&mut buf, request.left);
                     }
                     if request.axes & 2 != 0 {
                         push_f32(&mut buf, request.top);
                     }
-                } else {
-                    buf.push(geometry);
+                }
+                #[cfg(exact_native)]
+                if crate::core_engine::SNAP {
+                    if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
+                        buf[flags_at] |= 16;
+                        buf.extend([p.axes as u8, p.mandatory as u8]);
+                        push_floats(
+                            &mut buf,
+                            [
+                                p.padding_top,
+                                p.padding_right,
+                                p.padding_bottom,
+                                p.padding_left,
+                            ],
+                        );
+                    }
+                    if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
+                        buf[flags_at] |= 32;
+                        push_u32(&mut buf, a.owner);
+                        buf.extend([a.x_align as u8, a.y_align as u8]);
+                        push_floats(&mut buf, [a.x, a.y, a.width, a.height]);
+                    }
                 }
                 if valued {
                     valued_entries.push((id, ax_value.min(AX_VALUE_MAX)));
@@ -940,18 +972,11 @@ impl Session {
                     bg = fallback.unwrap_or(if dark { 0x1E29_3BFF } else { 0xF1F5_F9FF });
                 }
                 push_u32(&mut buf, rgba_to_argb(bg));
-                push_f32(&mut buf, top);
-                push_f32(&mut buf, right);
-                push_f32(&mut buf, bottom);
-                push_f32(&mut buf, left);
-                push_u32(&mut buf, rgba_to_argb(bt));
-                push_u32(&mut buf, rgba_to_argb(br));
-                push_u32(&mut buf, rgba_to_argb(bb));
-                push_u32(&mut buf, rgba_to_argb(bl));
-                push_f32(&mut buf, tl_x);
-                push_f32(&mut buf, tr_x);
-                push_f32(&mut buf, br_x);
-                push_f32(&mut buf, bl_x);
+                push_floats(&mut buf, [top, right, bottom, left]);
+                for color in [bt, br, bb, bl] {
+                    push_u32(&mut buf, rgba_to_argb(color));
+                }
+                push_floats(&mut buf, [tl_x, tr_x, br_x, bl_x]);
             }
 
             if mask & MASK_TEXT_STYLE != 0 {
@@ -1076,32 +1101,22 @@ impl Session {
             }
 
             if mask & MASK_CLIP != 0 {
-                if let Some((clip, _)) = self.snapshot.row::<ClipRect>(id) {
-                    buf.push(1);
-                    push_f32(&mut buf, clip.x);
-                    push_f32(&mut buf, clip.y);
-                    push_f32(&mut buf, clip.width);
-                    push_f32(&mut buf, clip.height);
-                } else {
-                    buf.push(0);
-                    for _ in 0..4 {
-                        push_f32(&mut buf, 0.0);
-                    }
-                }
+                let clip = self.snapshot.row::<ClipRect>(id);
+                buf.push(u8::from(clip.is_some()));
+                push_floats(
+                    &mut buf,
+                    clip.map_or([0.; 4], |(c, _)| [c.x, c.y, c.width, c.height]),
+                );
             }
 
             if mask & MASK_SCROLL != 0 {
-                let (content_w, content_h, quiet_lo, quiet_hi) = if let Some((lo, hi, _)) = feedback
-                {
+                let scroll = if let Some((lo, hi, _)) = feedback {
                     let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
-                    (ew.max(n.width), eh.max(n.height), lo, hi)
+                    [ew.max(n.width), eh.max(n.height), lo, hi]
                 } else {
-                    (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)
+                    [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
                 };
-                push_f32(&mut buf, content_w);
-                push_f32(&mut buf, content_h);
-                push_f32(&mut buf, quiet_lo);
-                push_f32(&mut buf, quiet_hi);
+                push_floats(&mut buf, scroll);
             }
 
             if mask & MASK_CHILDREN != 0 {
@@ -1381,6 +1396,12 @@ fn push_f32(buf: &mut Vec<u8>, v: f32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
+fn push_floats<const N: usize>(buf: &mut Vec<u8>, values: [f32; N]) {
+    for value in values {
+        push_f32(buf, value);
+    }
+}
+
 #[inline]
 fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
@@ -1470,12 +1491,8 @@ fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
     push_f32(buf, curve.duration);
     push_f32(buf, curve.delay);
     if curve.curve == 6 {
-        for value in [curve.x1, curve.y1, curve.x2, curve.y2] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, [curve.x1, curve.y1, curve.x2, curve.y2]);
     } else {
-        for value in [curve.stiffness, curve.damping, curve.mass] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, [curve.stiffness, curve.damping, curve.mass]);
     }
 }
