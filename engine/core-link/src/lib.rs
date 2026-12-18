@@ -1056,7 +1056,10 @@ fn style_entries(
             };
             Some(expr)
         };
-        if exact_core_plan::unread_style(id) || exact_core_plan::visibility::declaration(&b) {
+        if exact_core_plan::unread_style(id)
+            || exact_core_plan::implicit_control_size(&b)
+            || exact_core_plan::visibility::declaration(&b)
+        {
             continue;
         }
         styled = true;
