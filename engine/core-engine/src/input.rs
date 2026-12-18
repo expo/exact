@@ -1100,7 +1100,8 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
+        self.inspect
+            .attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
         Verdict::Accepted
     }
@@ -1225,7 +1226,9 @@ where
         view: &mut PublicationState<SELECT>,
         window: &WindowState,
     ) -> (bool, Vec<(String, Option<String>, bool)>) {
-        if const { SELECT & exact_core_plan::WINDOWS != 0 && !Self::HOST_REVEALS } {
+        if const { SELECT & exact_core_plan::WINDOWS != 0 && !Self::HOST_REVEALS }
+            && !session.hostless_lists()
+        {
             for (_, args) in
                 session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 7)
             {

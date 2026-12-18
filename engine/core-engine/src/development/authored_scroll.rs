@@ -36,14 +36,22 @@ where
         let Some(dev) = inspect.dev.as_mut() else {
             return false;
         };
-        if let Some(held) = dev.scroll_requests.take() {
-            let (requests, moved) = Self::settle_scrollers(held, session, view);
-            dev.scroll_requests = Some(requests);
-            if moved {
-                // A later firing in this batch must see the moved content.
-                view.forget_frames();
-                Self::refresh_frames(session, view, inspect, admitted);
+        let mut moved = false;
+        if session.hostless_lists() {
+            match session.place_authored_lists() {
+                Ok(placed) => moved = placed,
+                Err(error) => dev.list_error = Some(format!("list placement failed: {error:?}")),
             }
+        }
+        if let Some(held) = dev.scroll_requests.take() {
+            let (requests, scrolled) = Self::settle_scrollers(held, session, view);
+            dev.scroll_requests = Some(requests);
+            moved |= scrolled;
+        }
+        if moved {
+            // A later firing in this batch must see the moved content.
+            view.forget_frames();
+            Self::refresh_frames(session, view, inspect, admitted);
         }
         true
     }

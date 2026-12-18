@@ -931,7 +931,10 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        self.record_dev_detail(index, None, None, write_count);
+        {
+            self.record_dev_detail(index, write_count);
+            self.apply_authored_offsets();
+        }
         #[cfg(not(exact_core_no_std))]
         if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
             self.timing.arm.commit_arrival(arrival);

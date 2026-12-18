@@ -946,24 +946,27 @@ impl Scope for Own<'_> {
     }
 }
 
-/// A key's typed text: its kind and its value.
-fn typed(key: &[Step], raw: Value) -> Result<String, Trap> {
-    Ok(match raw {
+/// The same typed identity indexes a row at render time and locates it on reveal.
+pub fn key_identity(raw: &Value) -> Option<String> {
+    Some(match raw {
         Value::Number(n) if n.is_finite() => {
-            format!("n:{}", exact_num::Shortest(if n == 0. { 0. } else { n }))
+            format!("n:{}", exact_num::Shortest(if *n == 0. { 0. } else { *n }))
         }
         Value::Bool(b) => format!("b:{b}"),
         v if v.is_str() => format!("s:{}", v.text()),
-        Value::Number(_) => {
-            return Err(Trap::NonFiniteKey {
-                pc: key.last().map_or(0, |s| s.pc),
-            })
-        }
-        _ => {
-            return Err(Trap::TypeMismatch {
-                pc: key.last().map_or(0, |s| s.pc),
+        _ => return None,
+    })
+}
+
+fn typed(key: &[Step], raw: Value) -> Result<String, Trap> {
+    key_identity(&raw).ok_or_else(|| {
+        let pc = key.last().map_or(0, |s| s.pc);
+        match raw {
+            Value::Number(_) => Trap::NonFiniteKey { pc },
+            _ => Trap::TypeMismatch {
+                pc,
                 op: Opcode::Return,
-            })
+            },
         }
     })
 }

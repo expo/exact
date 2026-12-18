@@ -87,7 +87,7 @@ struct Locations {
 pub struct Compiled {
     manifest: PathBuf,
     plan: exact_core_plan::PlanRef,
-    portable: std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>,
+    portable: [std::cell::OnceCell<Result<Admitted<true, { u32::MAX }>, String>>; 2],
     dev: DevState,
 }
 
@@ -190,8 +190,29 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    list_error: Option<String>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
+}
+
+impl InspectionState {
+    pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
+        let Some(dev) = self.dev.as_mut() else {
+            return;
+        };
+        for (write, pc) in writes.iter_mut().zip(pcs.iter()) {
+            let Some(raw) = *pc else {
+                continue;
+            };
+            if let Some(site) = dev.locations.table.get(1, raw) {
+                write.source = Some(intern_location(
+                    Path::new(&site.path),
+                    site.range,
+                    &mut dev.files,
+                ));
+            }
+        }
+    }
 }
 
 impl DevState {
@@ -208,6 +229,7 @@ impl DevState {
             details: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            list_error: None,
             #[cfg(debug_assertions)]
             visits: Default::default(),
         }
@@ -314,8 +336,16 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         use exact_core_plan::StyleColumn;
         // A hostless test reads the wake result, so it admits `wakelock`.
-        let links =
-            |column| exact_core_link::development(&app.plan, column, accounts).with_wakelock(true);
+        let hostless =
+            test && exact_core_plan::PLACES && exact_core_plan::lists::uses_window(&app.plan);
+        let links = |column| {
+            let mut links =
+                exact_core_link::development(&app.plan, column, accounts).with_wakelock(true);
+            if let Some(regions) = &mut links.regions {
+                regions.hostless_lists = hostless;
+            }
+            links
+        };
         let start = |column, links| {
             let host = HostInputs {
                 viewport: DEFAULT_VIEWPORT,
@@ -326,7 +356,7 @@ impl CoreEngine {
                 return Self::selected(&app.plan, session, host, links);
             }
             Self::product_with(app.plan.clone(), session, host, links, |plan, links| {
-                app.portable
+                app.portable[usize::from(hostless)]
                     .get_or_init(|| Admitted::new(plan, links))
                     .clone()
             })
@@ -593,71 +623,43 @@ where
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
         self.inspect.dev.as_ref()?;
-        let session = self.session.as_ref()?;
-        Some(
-            self.plan
-                .slots
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.owner.is_none())
-                .filter_map(|(i, s)| {
-                    let val = session.slot(SlotsId(i as u32))?;
-                    let mut text = String::new();
-                    exact_core_plan::untyped(val, &mut text);
-                    Some((self.plan.str(s.name).to_string(), text))
-                })
-                .collect(),
-        )
+        Some(Self::snapshot_slots(&self.plan, self.session.as_ref()?))
     }
 
-    pub(super) fn record_dev_detail(
-        &mut self,
-        index: u64,
-        target: Option<String>,
-        handler: Option<String>,
-        write_count: usize,
-    ) {
-        if self.inspect.dev.is_none() {
+    pub(super) fn snapshot_slots(
+        plan: &Plan,
+        session: &Session<DATA, SELECT>,
+    ) -> Vec<(String, String)> {
+        plan.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.owner.is_none())
+            .filter_map(|(i, s)| {
+                let val = session.slot(SlotsId(i as u32))?;
+                let mut text = String::new();
+                exact_core_plan::untyped(val, &mut text);
+                Some((plan.str(s.name).to_owned(), text))
+            })
+            .collect()
+    }
+
+    pub(super) fn record_dev_detail(&mut self, index: u64, write_count: usize) {
+        let Some(dev) = &mut self.inspect.dev else {
             return;
-        }
+        };
         let refusal = self.log.reason(index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
             refusal::Reason::Action(action) => action.message(&self.plan),
         });
-        if let Some(dev) = &mut self.inspect.dev {
-            dev.details.insert(
-                index,
-                Detail {
-                    target,
-                    handler,
-                    old: vec![None; write_count],
-                    refusal,
-                },
-            );
-        }
-        self.apply_authored_offsets();
-    }
-
-    pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
-        let Some(dev) = self.inspect.dev.as_mut() else {
-            return;
-        };
-        for (write, pc) in writes.iter_mut().zip(pcs.iter()) {
-            let Some(raw) = *pc else {
-                continue;
-            };
-            let action = (raw >> 32) as u32;
-            let offset = raw & 0xffff_ffff;
-            let key = (u64::from(action) << 32) | offset;
-            if let Some(site) = dev.locations.table.get(1, key) {
-                write.source = Some(intern_location(
-                    Path::new(&site.path),
-                    site.range,
-                    &mut dev.files,
-                ));
-            }
-        }
+        dev.details.insert(
+            index,
+            Detail {
+                old: vec![None; write_count],
+                refusal,
+                ..Detail::default()
+            },
+        );
     }
 
     pub(super) fn patch_dev_detail(
@@ -668,14 +670,6 @@ where
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
-        let writes: Vec<String> = self
-            .log
-            .turns
-            .iter()
-            .rev()
-            .find(|t| t.index == index)
-            .map(|t| t.writes.iter().map(|w| w.slot.clone()).collect())
-            .unwrap_or_default();
         let Some(dev) = &mut self.inspect.dev else {
             return;
         };
@@ -685,18 +679,21 @@ where
         detail.target = target;
         detail.handler = handler;
         let mask = cfg!(exact_native) && secure;
-        detail.old = writes
+        detail.old = self
+            .log
+            .turns
             .iter()
-            .map(|name| {
-                let before = old_slots
-                    .iter()
-                    .find(|(slot, _)| slot == name)
-                    .map(|(_, val)| val.clone());
-                if mask && before.is_some() {
-                    Some("\"•••\"".into())
+            .rev()
+            .find(|t| t.index == index)
+            .into_iter()
+            .flat_map(|turn| &turn.writes)
+            .map(|write| {
+                let (_, value) = old_slots.iter().find(|(slot, _)| slot == &write.slot)?;
+                Some(if mask {
+                    "\"•••\"".into()
                 } else {
-                    before
-                }
+                    value.clone()
+                })
             })
             .collect();
         if mask && detail.refusal.is_some() {
@@ -734,6 +731,9 @@ where
         view: &PublicationState<SELECT>,
         dev: Option<&DevState>,
     ) -> Result<exact_scene::Tables, String> {
+        if let Some(error) = dev.and_then(|d| d.list_error.as_ref()) {
+            return Err(error.clone());
+        }
         let mut numbers = view.numbers.clone();
         let projection =
             view.sites
@@ -743,8 +743,6 @@ where
             dev.visits
                 .set(dev.visits.get() + projection.tables.items.len());
         }
-        #[cfg(not(debug_assertions))]
-        let _ = dev;
         #[cfg(not(exact_native))]
         view.scene.mark_input_stamp();
         Ok(projection.tables)

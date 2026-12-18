@@ -399,13 +399,7 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        let mut dev_turns: Vec<(
-            usize,
-            u64,
-            Option<String>,
-            Vec<(String, String)>,
-            Vec<Option<u64>>,
-        )> = Vec::new();
+        let mut dev_turns = Vec::new();
         // Bound total commits across timestamps on `Event::Clock` seeks as well as live advances,
         // while keeping armed `post_deadline` seeks resumable up to their existing per-timestamp cap.
         let limit_total = live || armed.is_none();
@@ -420,35 +414,20 @@ where
                     Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
                 }
                 let index = self.log.forgotten + self.log.turns.len() as u64;
+                let action = || match due {
+                    exact_core_plan::Due::Timer(i) => Some(self.plan.timers[i].action),
+                    exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
+                    _ => None,
+                };
                 #[cfg(all(
                     feature = "development",
                     not(exact_core_no_std),
                     not(exact_core_product)
                 ))]
                 let (old_slots, handler_name) = if self.inspect.dev.is_some() {
-                    let old = self
-                        .plan
-                        .slots
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, s)| s.owner.is_none())
-                        .filter_map(|(i, s)| {
-                            let val = session.slot(exact_plan::SlotsId(i as u32))?;
-                            let mut text = String::new();
-                            exact_core_plan::untyped(val, &mut text);
-                            Some((self.plan.str(s.name).to_string(), text))
-                        })
-                        .collect();
-                    let handler = match due {
-                        exact_core_plan::Due::Timer(i) => {
-                            let a = self.plan.timers[i].action;
-                            Some(self.plan.str(self.plan.action(a).name).to_owned())
-                        }
-                        exact_core_plan::Due::Then(i) => self.plan.mutations[i]
-                            .then
-                            .map(|a| self.plan.str(self.plan.action(a).name).to_owned()),
-                        _ => None,
-                    };
+                    let old = Self::snapshot_slots(&self.plan, session);
+                    let handler =
+                        action().map(|a| self.plan.str(self.plan.action(a).name).to_owned());
                     (old, handler)
                 } else {
                     (Vec::new(), None)
@@ -505,16 +484,8 @@ where
                         (Verdict::Accepted, writes)
                     }
                     Err(error) => {
-                        let action = match due {
-                            exact_core_plan::Due::Then(i) => self.plan.mutations[i].then,
-                            exact_core_plan::Due::Queue(_) => None,
-                            exact_core_plan::Due::Timer(i) => {
-                                timer_refused = true;
-                                Some(self.plan.timers[i].action)
-                            }
-                            exact_core_plan::Due::Poll(_) | exact_core_plan::Due::LiveTime => None,
-                        };
-                        let (reason, verdict) = refusal::Reason::delivery(action, error);
+                        timer_refused |= matches!(due, exact_core_plan::Due::Timer(_));
+                        let (reason, verdict) = refusal::Reason::delivery(action(), error);
                         self.log.refused.push((index, reason));
                         if result == Verdict::Accepted {
                             result = verdict;
@@ -596,18 +567,10 @@ where
             not(exact_core_product)
         ))]
         for (pos, index, handler_name, old_slots, write_pcs) in dev_turns {
-            let mut writes = self
-                .log
-                .turns
-                .get_mut(pos)
-                .map(|t| core::mem::take(&mut t.writes))
-                .unwrap_or_default();
-            self.attach_write_sources(&mut writes, &write_pcs);
-            let write_count = writes.len();
-            if let Some(turn) = self.log.turns.get_mut(pos) {
-                turn.writes = writes;
-            }
-            self.record_dev_detail(index, None, handler_name.clone(), write_count);
+            let writes = &mut self.log.turns[pos].writes;
+            self.inspect.attach_write_sources(writes, &write_pcs);
+            let count = writes.len();
+            self.record_dev_detail(index, count);
             self.patch_dev_detail(index, None, handler_name, old_slots, false);
         }
         self.apply_window_commit(any_routed, any_reset, due_opened);
@@ -716,7 +679,7 @@ where
         };
         let effects = session.take_work_events();
         #[cfg(all(feature = "development", not(exact_core_product)))]
-        self.attach_write_sources(&mut writes, &write_pcs);
+        self.inspect.attach_write_sources(&mut writes, &write_pcs);
         journal::record_with_arrival(
             &mut self.log.turns,
             index,
@@ -1308,7 +1271,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Self::collect_window_commit(session, &mut self.view, &self.window);
         #[cfg(all(feature = "development", not(exact_core_product)))]
         if !pcs.is_empty() {
-            self.attach_write_sources(&mut writes, &pcs);
+            self.inspect.attach_write_sources(&mut writes, &pcs);
         }
         self.view.status.changed(routed);
         self.apply_window_commit(routed, did_reset, opened);
