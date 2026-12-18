@@ -121,7 +121,7 @@ extension SessionView {
           (old.x, old.width, old.height) == (n.x, n.width, n.height),
           n.children_count == 0, oldKids.isEmpty,
           let view = views[n.node], view.superview is UIScrollView,
-          (n.kind == SceneKind.text.rawValue && type(of: view) == PlatformLabel.self)
+          (n.kind == SceneKind.text.rawValue && isScrollLabel(type(of: view)))
             || (n.kind == SceneKind.box.rawValue && type(of: view) == PlatformBox.self)
         {
           translated.insert(n.node)

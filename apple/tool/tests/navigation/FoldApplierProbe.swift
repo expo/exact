@@ -115,6 +115,7 @@ final class Snapshot {
   var entries: [ExactSceneEntry] = []
   var all: [UInt32] = []
   var order: [UInt32] { all }
+  var glyphNodes = Set<UInt32>()
   var nodes: [UInt32: ExactSceneNode] = [:]
   var kids: [UInt32: [UInt32]] = [:]
   var parents: [UInt32: Int64] = [:]
@@ -151,10 +152,12 @@ final class Snapshot {
   func apply(_ rev: SceneRevision) throws {
     header = rev.header
     if rev.header.whole != 0 {
+      glyphNodes.removeAll()
       nodes.removeAll()
       kids.removeAll()
       parents.removeAll()
     }
+    glyphNodes.formUnion(rev.glyphNodes)
     for r in rev.removals where r.table == SceneTable.node.rawValue {
       let id = UInt32(truncatingIfNeeded: r.key)
       nodes.removeValue(forKey: id)
@@ -175,7 +178,9 @@ final class Snapshot {
 }
 
 final class PlatformBox: UIView {}
-final class PlatformLabel: UILabel {}
+class PlainTypographyLabel: UILabel {}
+final class PlatformLabel: PlainTypographyLabel {}
+final class GlyphLabel: PlainTypographyLabel {}
 final class PlatformControl: UIButton {
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -267,7 +272,9 @@ final class SessionView: UIView {
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() {}
   func canvasViewType() -> UIView.Type? { nil }
-  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
+  func tier2TextViewType(_ id: UInt32) -> UIView.Type? {
+    snapshot?.glyphNodes.contains(id) == true ? GlyphLabel.self : nil
+  }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {
     guard id == 10, let node = snapshot?.node(id) else { return }
@@ -284,6 +291,7 @@ final class SessionView: UIView {
     layer.frame = node.frame
     CATransaction.commit()
   }
+  func needsTypographyDraw(_ id: UInt32) -> Bool { id % 4 == 3 }
   func applyLabel(_ label: UILabel, _ id: UInt32) {}
   func viewShapeFlags() -> UInt32 { 0 }
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
@@ -607,6 +615,8 @@ struct FoldApplierProbeMain {
     flatRows(106, 3)
     let port = list.views[2] as! UIScrollView
     let label = list.views[101] as! UILabel
+    check(type(of: label) == PlainTypographyLabel.self, "expected a plain label")
+    let styled = list.views[103] as! PlatformLabel
     let original = label.convert(CGPoint.zero, to: list)
     let offset = port.contentOffset
     let hit = port.convert(CGPoint(x: 24, y: 102), to: list)
@@ -615,6 +625,7 @@ struct FoldApplierProbeMain {
     check(
       list.views[101] === label && label.convert(CGPoint.zero, to: list).y == original.y - 8,
       "flat label stayed behind")
+    check(list.views[103] === styled, "styled label was replaced")
     check(port.contentOffset == offset, "translation changed the native offset")
     check(list.hitTest(hit, with: nil) === list.views[100], "flat row missed moved hit")
     check(port.contentSize.height == 98 + CGFloat(rows.count * 44), "stale document extent")
@@ -622,6 +633,9 @@ struct FoldApplierProbeMain {
     flatRows(106, 5, edited: true)
     check(list.updates == [100, 101, 103], "size, presentation and glyph changes must update")
     check(list.views[100]?.bounds.height == 48, "row resize lost")
+    check(list.views[103] is GlyphLabel, "glyph data did not replace the styled label")
+    flatRows(98, 6)
+    check(list.updates == [100, 103], "resized box and specialized glyph view must update")
     print("DIRECT_ROWS_PASSED")
   }
 }

@@ -9,7 +9,7 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
-use crate::{census::Census, plan::Plan};
+use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -31,6 +31,7 @@ struct NavSpan {
 
 struct Candidate {
     file: String,
+    script_start: usize,
     body_start: usize,
     body_end: usize,
     script_end: usize,
@@ -67,10 +68,10 @@ pub(crate) fn maybe_wrap_documents(
     let mut candidates = Vec::new();
     let mut shared_counts: HashMap<[u8; 32], usize> = HashMap::new();
     for file in document_files {
-        let Some(bytes) = files.get(file) else {
-            continue;
-        };
-        let Ok(html) = std::str::from_utf8(bytes) else {
+        let Some(html) = files
+            .get(file)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        else {
             continue;
         };
         // Use the same large-range cutoff, counting only this site's
@@ -90,14 +91,8 @@ pub(crate) fn maybe_wrap_documents(
     if candidates.is_empty() {
         return;
     }
-    let kept_prefix = if !crate::web_keep::eligible_indices(plan, census).is_empty() {
-        Some(format!(
-            "exact:kept:v1:{}:",
-            crate::web_keep::plan_digest12(plan)
-        ))
-    } else {
-        None
-    };
+    let kept_prefix = (!crate::web_keep::eligible_indices(plan, census).is_empty())
+        .then(|| format!("exact:kept:v1:{}:", crate::web_keep::plan_digest12(plan)));
     let mut built: HashMap<([u8; 32], bool, bool), Option<BuiltWrap>> = HashMap::new();
     let mut pending: Vec<(String, Vec<u8>)> = Vec::new();
     let mut emitted_external: BTreeSet<String> = BTreeSet::new();
@@ -112,14 +107,13 @@ pub(crate) fn maybe_wrap_documents(
         let key = (cand.raw_hash, cand.is_startup, external);
         let entry = built.entry(key).or_insert_with(|| {
             let body = if let (true, Some(span)) = (param_nav, &cand.nav_span) {
-                let mut norm = String::with_capacity(raw_body.len());
-                norm.push_str(&raw_body[..span.expr_start]);
-                norm.push_str(if span.wrapped_shape {
+                let replacement = if span.wrapped_shape {
                     "routeShape(r._ir(initUrl))"
                 } else {
                     "r._ir(initUrl)"
-                });
-                norm.push_str(&raw_body[span.expr_end..]);
+                };
+                let mut norm = raw_body.to_owned();
+                norm.replace_range(span.expr_start..span.expr_end, replacement);
                 std::borrow::Cow::Owned(norm)
             } else {
                 std::borrow::Cow::Borrowed(raw_body)
@@ -159,15 +153,21 @@ pub(crate) fn maybe_wrap_documents(
             BuiltWrap::Inline { door_body } => {
                 let mut out = String::with_capacity(html.len() + 1024);
                 out.push_str(&html[..cand.body_start]);
+                // The cold patch adopts these buttons by position and assigns
+                // their full keys before the first input reaches the app.
+                for &id in &census.shared_buttons {
+                    let site = exact_plan::NodesId(id as u32);
+                    if plain_label(plan, site, "button").is_some_and(|l| l.fixed) {
+                        out = out.replace(&format!(r#"<button data-k="n{id}""#), "<button");
+                    }
+                }
                 out.push_str(door_body);
                 out.push_str(&html[cand.body_end..]);
                 pending.push((cand.file, out.into_bytes()));
             }
         }
     }
-    for (path, bytes) in pending {
-        files.insert(path, bytes);
-    }
+    files.extend(pending);
 }
 
 fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
@@ -247,7 +247,7 @@ fn find_nav_init_span(raw_body: &str) -> Option<NavSpan> {
 }
 
 fn analyze_document(plan: &Plan, file: &str, html: &str, repeated: bool) -> Option<Candidate> {
-    let (body_start, body_end, script_end) = find_main_iife_span(html)?;
+    let (script_start, body_start, body_end, script_end) = find_main_iife_span(html)?;
     let raw_body = &html[body_start..body_end];
     if raw_body.len() < MIN_LAZY_SCRIPT_BYTES && !repeated
         || !raw_body.contains("coldPatch=true")
@@ -274,6 +274,7 @@ fn analyze_document(plan: &Plan, file: &str, html: &str, repeated: bool) -> Opti
     }
     Some(Candidate {
         file: file.to_owned(),
+        script_start,
         body_start,
         body_end,
         script_end,
@@ -353,8 +354,8 @@ fn build_wrap_payload(
             ),
             _ => String::new(),
         };
-        let kept = if kept_wake.is_empty() { "" } else { "hk||" };
-        let on_settled = if is_startup {
+        let kept_check = if kept_wake.is_empty() { "" } else { "hk||" };
+        let on_settle = if is_startup {
             "else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
         } else {
             ""
@@ -362,8 +363,7 @@ fn build_wrap_payload(
         let settle_hook = format!(
             "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
 const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
-for(const it of eq)q.push(it);{kept_wake}if({kept}eq.length||dirty.size)wake();\
-{on_settled}{resume}"
+for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wake();{on_settle}{resume}"
         );
         let ext_body = build_lazy_door_body(
             "const r=document.body,iu=location.pathname+location.search;",
@@ -407,32 +407,27 @@ if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
 const mk=e=>{if(e.target?.matches?.('input,textarea,select'))d.add(e.target);};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
-    let nav_extra = nav_init.map_or(0, |s| s.len() + 24);
-    let mut out = String::with_capacity(html.len() - cand.raw_len + 896 + nav_extra);
-    let head_prefix = &html[..cand.body_start];
-    if let Some(head_close) = head_prefix.rfind("</head>") {
-        out.push_str(&head_prefix[..head_close]);
-        out.push_str("<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/");
-        out.push_str(boot_path);
-        out.push_str("\" integrity=\"");
-        out.push_str(sri);
-        out.push_str("\">");
-        out.push_str(&head_prefix[head_close..]);
+    use std::fmt::Write;
+    let removed = cand.script_end - cand.script_start;
+    let mut out = String::with_capacity(html.len() - removed + 920 + nav_init.map_or(0, str::len));
+    let head = &html[..cand.body_start];
+    if let Some(close) = head.rfind("</head>") {
+        out.push_str(&head[..close]);
+        write!(out, r#"<link rel="preload" as="script" fetchpriority="high" href="/{boot_path}" integrity="{sri}">"#).unwrap();
+        out.push_str(&head[close..]);
     } else {
-        out.push_str(head_prefix);
+        out.push_str(head);
     }
     out.push_str(capture_door);
     if let Some(init) = nav_init {
-        out.push_str("r._ir=initUrl=>(");
-        out.push_str(init);
-        out.push_str(");");
+        write!(out, "r._ir=initUrl=>({init});").unwrap();
     }
     out.push_str(&html[cand.body_end..cand.script_end]);
-    out.push_str("<script defer src=\"/");
-    out.push_str(boot_path);
-    out.push_str("\" integrity=\"");
-    out.push_str(sri);
-    out.push_str("\"></script>");
+    write!(
+        out,
+        r#"<script defer src="/{boot_path}" integrity="{sri}"></script>"#
+    )
+    .unwrap();
     out.push_str(&html[cand.script_end..]);
     out
 }
@@ -469,10 +464,10 @@ pub(crate) fn wrap_document(
     }
 }
 
-fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize)> {
+fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
     const OPEN: &str = "<script>(()=>{";
     const CLOSE: &str = "})();</script>";
-    let mut best: Option<(usize, usize, usize)> = None;
+    let mut best: Option<(usize, usize, usize, usize)> = None;
     let mut cursor = 0usize;
     while let Some(rel_open) = html[cursor..].find(OPEN) {
         let script_start = cursor + rel_open;
@@ -482,8 +477,8 @@ fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize)> {
         };
         let body_end = body_start + rel_close;
         let script_end = body_end + CLOSE.len();
-        if best.is_none_or(|(bs, be, _)| (body_end - body_start) > (be - bs)) {
-            best = Some((body_start, body_end, script_end));
+        if best.is_none_or(|(_, bs, be, _)| (body_end - body_start) > (be - bs)) {
+            best = Some((script_start, body_start, body_end, script_end));
         }
         cursor = script_end;
     }
