@@ -339,6 +339,8 @@ pub type ShaperAttachHook =
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
+    #[cfg(exact_mac_markdown)]
+    pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
     pub viewport_points: Option<[f32; 2]>,
     pub insets: [i32; 4],
@@ -365,6 +367,8 @@ impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
         Self {
             id,
+            #[cfg(exact_mac_markdown)]
+            markdown_runs: None,
             viewport_points: None,
             insets: [0; 4],
             layout_env: None,
@@ -388,6 +392,8 @@ impl SessionInputs {
     pub fn with_column(id: u64, index: usize) -> Option<Self> {
         Some(Self {
             id,
+            #[cfg(exact_mac_markdown)]
+            markdown_runs: None,
             viewport_points: None,
             insets: [0; 4],
             layout_env: None,
@@ -421,6 +427,10 @@ impl SessionInputs {
         let mut result = CoreSession::with_borders(self.id, borders);
         result.layout.link(self.column, styles);
         result.layout.body = self.body;
+        #[cfg(exact_mac_markdown)]
+        {
+            result.layout.markdown_runs = self.markdown_runs;
+        }
         result.layout.border_grid = self.border_grid;
         result.layout_links.text.0 = self
             .measure
@@ -766,6 +776,7 @@ impl Turn<'_> {
         })
     }
     /// The source stays available for bindings when a label switches markup.
+    #[cfg(not(exact_mac_markdown))]
     pub fn set_markdown(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
