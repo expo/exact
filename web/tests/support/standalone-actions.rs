@@ -1042,10 +1042,8 @@ macro_rules! browser_case {
 #[ignore = "Chrome compares live decimal labels with the runner under a German browser locale."]
 fn standalone_action_live_decimal_counter() {
     use crate::{expr_tests::days::BUILD_ROUTE, regressions_tests::DECIMAL_COUNTER};
-    let oracle: Value = serde_json::from_slice(include_bytes!(
-        "../../../engine/core-eval/tests/format_locales.json"
-    ))
-    .unwrap();
+    let path = crate::expr_tests::repository().join("engine/core-eval/tests/format_locales.json");
+    let oracle: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let mut source = DECIMAL_COUNTER.to_owned();
     let mut ids = vec!["value".to_owned()];
     let mut expected = vec![json!("1,000")];
