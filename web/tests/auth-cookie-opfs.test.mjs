@@ -140,7 +140,10 @@ async function serve(request) {
   if (url.pathname === '/api/me') {
     const subject = subjectOf(request);
     if (!subject) return new Response(null, {status: 401});
-    if (backend.hold) await backend.hold.promise;
+    if (backend.hold) {
+      backend.hold.started?.release();
+      await backend.hold.promise;
+    }
     return json({subject});
   }
   if (url.pathname === '/api/greeting') return json({subject: subjectOf(request) || 'anonymous'});
@@ -173,8 +176,8 @@ function publish(name, source, manifest, development = false) {
   return out;
 }
 
-// The document a publication host serves for `/` from `out`, checked against the envelope.
-const served = async out => (await staticPublication(out)('/')).found.body.toString('utf8');
+// Read a published document through its envelope.
+const served = async (out, path = '/') => (await staticPublication(out)(path)).found.body.toString('utf8');
 
 const published = {};
 beforeAll(async () => {
@@ -192,6 +195,8 @@ beforeAll(async () => {
   other.auth.issuer = OTHER_ISSUER;
   Object.assign(other.auth.web, {session: '/other/session', signIn: '/other/sign-in', signOut: '/other/sign-out'});
   published['/issuer'] = await served(publish('issuer', source, other));
+  const routes = publish('routed', readFileSync(join(fixture, 'routed.contract'), 'utf8'), MANIFEST);
+  published.routes = {'/': await served(routes), '/profile': await served(routes, '/profile')};
 }, 300000);
 afterAll(() => {
   server?.stop(true);
@@ -290,8 +295,9 @@ async function withBrowser(engine, edit, seeds, wait, body) {
   patience = wait;
   backend.reset();
   for (const seed of seeds) backend.seeds.add(seed);
-  pages = Object.fromEntries([['/', published.release], ...['/reading', '/leaving', '/issuer'].map(p => [p, published[p]])]
-    .map(([path, html]) => [path, edit(html)]));
+  const documents = body === routed ? Object.entries(published.routes)
+    : [['/', published.release], ...['/reading', '/leaving', '/issuer'].map(p => [p, published[p]])];
+  pages = Object.fromEntries(documents.map(([path, html]) => [path, edit(html)]));
   const browser = await suiteBrowser(engine, engines[engine]);
   const violations = [];
   tabs = [];
@@ -681,7 +687,113 @@ const unavailable = async (context, violations) => {
   return [tab];
 };
 
+// A URL-only profile read would qualify for early launch on a public page.
+const routed = async (context, violations) => {
+  const tab = await openTab(context, violations);
+  await until(tab, 'anonymous', 'greeting');
+  await signInAs(tab, 'first');
+  await until(tab, 'first', 'greeting');
+  assert.equal(backend.askedSince(0, '/api/greeting').at(-1).subject, 'first');
+  await tab.evaluate(`window.firstHandle=${HANDLE},true`);
+  const visit = async () => {
+    backend.hold = {...held(), started: held()};
+    const request = tab.waitForRequest('**/api/me');
+    await tab.getByTestId('open').click();
+    await until(tab, 'profile', 'route');
+    assert.equal(await tab.evaluate(`window.firstHandle===${HANDLE}`), true);
+    await backend.hold.started.promise;
+    return request;
+  };
+  const dropped = async request => {
+    backend.hold.release();
+    backend.hold = null;
+    assert.equal(await request.response(), null);
+  };
+  const back = async () => {
+    await tab.goBack();
+    await until(tab, 'home', 'route');
+  };
+  const cleared = async tab => {
+    await until(tab, 'signed-out');
+    assert.deepEqual(await Promise.all(['subject', 'greeting', 'profile'].map(id => text(tab, id))), ['', '', '']);
+    assert.equal(await account(tab, 'partition'), null);
+  };
+
+  // Leaving the visit drops its request and keeps the document's login.
+  const retired = await visit();
+  await back();
+  await dropped(retired);
+  assert.equal(await text(tab, 'greeting'), 'first');
+
+  // A direct entry waits for the session, then sends both reads with its cookie.
+  const mark = backend.asked.length;
+  let session = held();
+  const peer = await openTab(context, violations, '/profile', async page => {
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      window.reads = [];
+      window.fetch = (url, options) => {
+        if (options.method === 'GET') window.reads.push(new URL(url, location).pathname);
+        return send(url, options);
+      };
+    });
+    await page.route('**/auth/session', async route => { await session.promise; await route.continue(); });
+  });
+  await until(peer, 'profile', 'route');
+  assert.deepEqual(await peer.evaluate(() => window.reads), ['/auth/session'], 'read before confirmation');
+  session.release();
+  await until(peer, 'first', 'profile');
+  assert.equal(backend.askedSince(mark, '/api/me').at(-1).subject, 'first');
+
+  // A cached document may miss a login change while it is suspended.
+  await peer.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true})));
+  assert.equal(await text(peer, 'profile'), '', 'cached a private answer');
+  await peer.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})));
+  await until(peer, 'first', 'profile');
+
+  // Hold confirmation on both sides of a switch in the other tab.
+  const switched = await visit();
+  const confirm = held();
+  let checks = 0;
+  tab.on('request', request => { if (new URL(request.url()).pathname === '/auth/session') checks++; });
+  await tab.route('**/auth/session', async route => { await confirm.promise; await route.continue(); });
+  session = held();
+  backend.next = 'second';
+  const checking = peer.waitForRequest('**/auth/session');
+  await peer.getByTestId('sign-in').click();
+  await checking;
+  assert.equal(await text(peer, 'greeting'), '', 'sign-in retained a private answer');
+  await cleared(peer);
+  await cleared(tab);
+  session.release();
+  await until(peer, 'second', 'subject');
+  await dropped(switched);
+  await cleared(tab);
+  confirm.release();
+  await until(tab, 'second', 'profile');
+  await until(tab, 'second', 'greeting');
+  assert.equal(checks, 1, 'session confirmations for one account switch');
+  await back();
+
+  // Back cannot revive a held answer or start a request under the old cookie.
+  const signedOut = await visit();
+  backend.signOutHold = held();
+  const leaving = backend.asked.length;
+  await tab.getByTestId('sign-out').click();
+  await cleared(tab);
+  await cleared(peer);
+  await back();
+  await dropped(signedOut);
+  await cleared(tab);
+  assert.deepEqual(backend.asked.slice(leaving).map(r => r.path), ['/auth/sign-out']);
+  backend.signOutHold.release();
+  await until(tab, 'anonymous', 'greeting');
+  await until(peer, 'anonymous', 'greeting');
+  assert.equal(await text(tab, 'profile'), '');
+};
+
 const cases = {
+  'shares one cookie session across routes and retires private replies': routed,
   'keeps the session in an HttpOnly cookie and each account in its own partition': scenario(false),
   'fences a tab at once when another switches account through the redirect flow': switching,
   'asks no account-scoped source between a sign-out and the session confirming it': leaving,
@@ -743,6 +855,10 @@ for (const engine of Object.keys(engines)) {
     return html;
   };
   const seeds = {
+    'routed reads before confirmation': [routed, edit('accountHold=true,accountPart', 'accountHold=false,accountPart'),
+      [], /read before confirmation/],
+    'routed sign-in keeps prior answers': [routed, edit('if(success&&entry.source===accountSignIn&&',
+      'if(false&&entry.source===accountSignIn&&'), [], /sign-in retained a private answer/],
     // (a) A token a script can read: the backend drops HttpOnly, or the page keeps a token.
     'script-readable cookie': [scenario(false), edit(), ['script-cookie'], /exact_session=/],
     'token in page storage': [scenario(false), edit('function accountSeen(raw){',
@@ -766,7 +882,7 @@ for (const engine of Object.keys(engines)) {
       'await part.dir.getFileHandle(name,{create:true});const file=await part.dir.getFileHandle(stage,{create:true});'), [], /note-3/],
     'kept answers across a switch': [scenario(false), edit('if(accountKey!==null)accountFence();else ', ''), [], /Timeout/],
     // (d) A returning redirect sign-in told to no tab; a heard switch that waits on the session.
-    'redirect unannounced': [switching, edit('tell:moved||held', 'tell:held'), [], /Timeout/],
+    'redirect unannounced': [switching, edit('tell:moved||held', 'tell:held&&!moved'), [], /Timeout/],
     'heard switch unfenced': [switching, edit("turn(()=>{accountFence();accountKey=key?null:'';accountWait=key;});",
       "if(!key)turn(()=>{accountFence();accountKey='';accountWait='';});"), [], /Timeout/],
     // (e) Account-scoped sources asked again before the sign-out settles; one reader reset of

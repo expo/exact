@@ -226,7 +226,9 @@ Each path starts with a single `/` and stays on the page's origin. Omit fragment
 
 The page sends its own requests with the session cookie, so keep the API behind the same origin: the server checks the session and adds the bearer token when it calls the API. [Calling an API after web sign-in](../../@main/web/DATA.md#calling-an-api-after-web-sign-in) shows such a source.
 
-The web publishes sign-in only for a page without `routes`, without `keep`, and built as a whole live document. A routed page is refused with `web.static-required`.
+Declare an account operation such as `exactAccount()` in Contract to enable the cookie session. Configuring `auth.web` alone leaves API requests anonymous.
+
+All visits in one live document share the account. A direct visit to any route checks the session before starting API reads. Signing out or switching accounts clears private answers across tabs and cancels pending requests. The web publisher refuses snapshots, split regions, embedded apps, fragments and `keep` with account sign-in.
 
 ## Standard sign-in packages
 

@@ -1,0 +1,37 @@
+routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+
+type Account = { state: string, subject: string, error: string }
+type Profile = { subject: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+
+source greeting() -> Profile:
+  url "http://127.0.0.1:8787/api/greeting"
+
+source whoAmI() -> Profile:
+  url "http://127.0.0.1:8787/api/me"
+
+component Notebook:
+  resource account = exactAccount() as shape Account
+  resource hello = greeting() as shape Profile
+  resource profile = whoAmI() when top(nav).name == "profile" as shape Profile else empty(subject="")
+  mutation signInAttempt as shape AuthOutcome
+  mutation signOutAttempt as shape AuthOutcome
+  action signIn:
+    send signInAttempt = exactSignIn()
+  action signOut:
+    send signOutAttempt = exactSignOut()
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      text account.state testId="state"
+      text account.subject testId="subject"
+      text hello.subject testId="greeting"
+      text profile.subject testId="profile"
+      text top(nav).name testId="route"
+      link href="/profile" testId="open":
+        text "Open profile"
+      button "Sign in" press=signIn testId="sign-in"
+      button "Sign out" press=signOut testId="sign-out"

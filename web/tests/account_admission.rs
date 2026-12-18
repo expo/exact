@@ -179,7 +179,7 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
             "url:\"/auth/session\"",
             "url:\"/auth/sign-out\"",
             "redirect:'error',credentials:'same-origin'",
-            "{cache:'no-store'}",
+            "options.cache='no-store'",
             "(accountLeave(),",
             "new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer)",
             "const session=accountId()",
@@ -290,28 +290,69 @@ fn web_refuses_a_secret_header_in_a_cookie_session_app() {
     }
 }
 
-/// This slice publishes web sign-in for a page without routes, and refuses a routed one.
+const ROUTED: &str = include_str!("auth-cookie/routed.contract");
+
 #[test]
-fn web_refuses_account_sign_in_on_a_routed_page() {
-    let routed = COOKIE_SOURCE.replace(
-        "  view:\n    column:\n",
-        "  action follow(url: string):\n    nav = go(nav, url)\n  view:\n    column navigationKey=`${top(nav).id}` navigate=follow:\n",
-    );
-    // A routed page that only reads the account, with no turn of its own, is refused too.
-    let reading = "type Account = {\n  state: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
+fn routed_sign_in_uses_the_document_account_runtime() {
     for source in [
-        format!("routes nav:\n  home \"/\" render=build\n{routed}"),
-        format!("routes nav:\n  home \"/\" render=build\n{reading}"),
+        ROUTED,
+        &format!("routes nav:\n  home \"/\" render=build\n{ACCOUNT}"),
     ] {
-        for page in publish(&source, COOKIE_MANIFEST) {
-            let findings = page.unwrap_err();
-            assert!(
-                findings.iter().any(|d| d
-                    .message
-                    .contains("account sign-in on the web is published for a page without routes")),
-                "{findings:?}"
-            );
+        for page in publish(source, COOKIE_MANIFEST) {
+            let page = page.unwrap();
+            assert_eq!(page.matches("r.exactAccount=Object.freeze(").count(), 1);
+            assert!(page.contains("credentials:'same-origin'"));
+            assert!(!page.contains("credentials:'omit'"));
+            assert!(!page.contains("exactLaunchScript"));
+            assert!(page.contains("options.cache='no-store'"));
         }
+    }
+}
+
+#[test]
+fn routed_sign_in_requires_a_whole_document_without_kept_answers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    std::fs::write(app.join("app.json"), COOKIE_MANIFEST).unwrap();
+    std::fs::write(app.join("app.contract"), ROUTED).unwrap();
+    let mut options = Build {
+        app: app.into(),
+        out: app.join("site"),
+        development: false,
+        fragment: None,
+    };
+    let embedded = exact_static_web::build_embed(&options, &Default::default());
+    options.fragment = Some("part".into());
+    let fragment = build(&options);
+    // A large route arm selects the release publisher's split templates.
+    let split = format!(
+        "{ROUTED}      if top(nav).name == \"home\":\n        text \"{}\"\n      if top(nav).name == \"profile\":\n        text \"Details\"\n",
+        "x".repeat(1250)
+    );
+    std::fs::write(app.join("app.contract"), split).unwrap();
+    options.fragment = None;
+    for (result, reason) in [
+        (embedded, "embedding"),
+        (fragment, "fragment"),
+        (build(&options), "split regions"),
+    ] {
+        assert!(
+            result.findings.iter().any(|d| d.message.contains(reason)),
+            "{:?}",
+            result.findings
+        );
+        assert!(!options.out.exists());
+    }
+    let kept = ROUTED.replace(
+        "greeting() as shape Profile",
+        "greeting() as shape Profile keep",
+    );
+    for page in publish(&kept, COOKIE_MANIFEST) {
+        let findings = page.unwrap_err();
+        assert!(
+            findings.iter().any(|d| d.message.contains("keep")),
+            "{findings:?}"
+        );
     }
 }
 
@@ -322,7 +363,17 @@ fn web_refuses_account_sign_in_on_a_routed_page() {
 fn a_page_reading_or_only_signing_out_carries_the_account_runtime() {
     let reading = "type Account = {\n  state: string,\n  subject: string,\n  error: string,\n}\ncomponent App:\n  resource account = exactAccount() as shape Account\n  view:\n    text account.state\n";
     let leaving = "type AuthOutcome = {\n  ok: bool,\n  code: string,\n  message: string,\n  retryable: bool,\n}\ncomponent App:\n  mutation signOutAttempt as shape AuthOutcome\n  action signOut:\n    send signOutAttempt = exactSignOut()\n  view:\n    button \"Sign out\" press=signOut\n";
-    for (source, rows) in [(reading, "accountRows=[0]"), (leaving, "accountRows=[]")] {
+    // Large release pages omit the unused resource delivery code.
+    let routed = format!(
+        "routes nav:\n  home \"/\" render=build\n{}{}",
+        leaving.replace("    button", "    column:\n      button"),
+        "      text \"Row\"\n".repeat(48),
+    );
+    for (source, rows) in [
+        (reading, "accountRows=[0]"),
+        (leaving, "accountRows=[]"),
+        (routed.as_str(), "accountRows=[]"),
+    ] {
         for page in publish(source, COOKIE_MANIFEST) {
             let page = page.unwrap();
             for text in [
@@ -334,10 +385,7 @@ fn a_page_reading_or_only_signing_out_carries_the_account_runtime() {
             ] {
                 assert_eq!(page.matches(text).count(), 1, "{text}");
             }
-            assert_eq!(
-                page.contains("{cache:'no-store'}"),
-                rows == "accountRows=[0]"
-            );
+            assert!(page.contains("cache:'no-store'"));
         }
     }
 }
@@ -355,9 +403,7 @@ fn web_refuses_account_sign_in_in_a_snapshot_publication() {
     for page in publish(reading, &manifest.to_string()) {
         let findings = page.unwrap_err();
         assert!(
-            findings
-                .iter()
-                .any(|d| d.message.contains("account sign-in on the web")),
+            findings.iter().any(|d| d.message.contains("snapshot")),
             "{findings:?}"
         );
     }

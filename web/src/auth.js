@@ -10,7 +10,7 @@ const accountTab=accountId();
 // session confirms it; `accountHold` keeps every account-scoped source unasked and send
 // unsent meanwhile. A page with no reader numbers its session asks; a reply is applied only
 // if it is newer than the last applied and than the last fence.
-let accountGen=0,accountKey=null,accountWait=null,accountHold=false,accountPart=null,accountOpening=Promise.resolve(null),accountAnswer=null,accountSeenNow=null,accountStage=0,accountAsked=0,accountApplied=0,accountRefusals=0,accountRetryTimer=null;
+let accountGen=0,accountKey=null,accountWait=null,accountHold=true,accountPart=null,accountOpening=Promise.resolve(null),accountAnswer=null,accountSeenNow=null,accountStage=0,accountAsked=0,accountApplied=0,accountRefusals=0,accountRetryTimer=null;
 const accountPendingLeaves=new Map(),accountLeaveTtl=15000,accountMaxRefusals=3;
 function accountClearLeaves(){for(const id of accountPendingLeaves.values())if(id!=null)clearTimeout(id);accountPendingLeaves.clear();}
 function accountDropLeave(tab){const id=accountPendingLeaves.get(tab);if(id!=null)clearTimeout(id);return accountPendingLeaves.delete(tab);}
@@ -18,11 +18,26 @@ function accountCancelRetry(){if(accountRetryTimer!=null){clearTimeout(accountRe
 // One channel per app and configured issuer: configurations on one origin never fence each
 // other.
 const accountChannel=(()=>{try{const c=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);c.onmessage=e=>accountHeard(e.data);return c;}catch{return null;}})();
-if(typeof addEventListener==='function')addEventListener('pagehide',e=>{if(!e.persisted){accountClearLeaves();accountCancelRetry();accountChannel?.close();}});
-for(const i of accountScoped){const row=resources[i],gate=row.gate;row.gate=()=>!accountHold&&gate();}
-// Readers ask nothing while a sign-out's request is in flight; it settles before the session
-// is asked again.
-for(const i of accountRows){const row=resources[i],gate=row.gate;row.gate=()=>!accountLeaving()&&gate();}
+// A frozen document can miss a login change. Cache only the signed-out
+// view and confirm the cookie again on restoration.
+if(typeof addEventListener==='function'){
+  addEventListener('pagehide',e=>{
+    accountCancelRetry();
+    if(!e.persisted){accountClearLeaves();accountChannel?.close();}
+    else if(!accountLeaving())turn(()=>{accountFence();accountKey=null;});
+  });
+  addEventListener('pageshow',e=>{if(e.persisted)accountAsk();});
+}
+// Route changes can reopen a reader while a peer's sign-out is in flight.
+// Preserve the receiver and item of a component's mount gate.
+function accountGate(indices,blocked){
+  for(const i of indices){
+    const gate=resources[i].gate;
+    resources[i].gate=function(item){return !blocked()&&gate.call(this,item);};
+  }
+}
+accountGate(accountScoped,()=>accountHold);
+accountGate(accountRows,()=>accountPendingLeaves.size||accountLeaving());
 function accountLeaving(){return mutations.some(m=>m.active.some(e=>e.source===accountSignOut));}
 // An account-scoped send, refused while the login is fenced.
 function accountSend(){if(accountHold)throw Error('signed out');}
@@ -48,6 +63,7 @@ function accountFence(){
 // Asks the session who is signed in: through the page's account readers, or itself when the
 // page has none, never while a sign-out is in flight.
 function accountAsk(){
+  if(accountPendingLeaves.size)return;
   if(accountRows.length){turn(()=>{for(const i of accountRows)forced.add(i);});return;}
   if(accountLeaving())return;
   const ask=++accountAsked;
@@ -101,8 +117,9 @@ async function accountOpen(gen,key){
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
-// A sign-out, inside the turn that sends it: fenced before its request leaves, shown signed
-// out and told to the app's other tabs. Sources stay unasked until it settles.
+// A sign-out fences before its POST leaves. A direct sign-in on a routed
+// document can replace the cookie before its session read returns. Both
+// tell the other tabs to wait for confirmation.
 function accountLeave(){accountFence();accountKey='';accountClearLeaves();accountWait=null;accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});}
 // Another tab's login, the subject its session named: a different one fences at once, then
 // the session is asked to confirm it. Every pending sign-out is tracked by its originating tab
@@ -117,7 +134,11 @@ function accountHeard(data){
     accountPendingLeaves.set(data.tab,id);
     turn(()=>{accountFence();accountKey='';accountWait='';});land();return;
   }
-  if(accountPendingLeaves.size&&(!data.sure||!accountDropLeave(data.tab)||accountPendingLeaves.size))return;
+  if(accountPendingLeaves.size){
+    // This tab already fenced on the first notice. Reopen the readers once.
+    if(data.sure&&accountDropLeave(data.tab)&&!accountPendingLeaves.size)accountAsk();
+    return;
+  }
   if(key===accountKey||key===accountWait){if(data.sure&&accountHold)accountAsk();return;}
   turn(()=>{accountFence();accountKey=key?null:'';accountWait=key;});
   if(data.sure)accountAsk();

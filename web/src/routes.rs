@@ -366,6 +366,7 @@ pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
+            || crate::admission::auth::declared(plan)
             || expanded(plan) && crate::route_scroll::client(plan)
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
@@ -641,6 +642,7 @@ pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
 }
 pub(crate) fn stateful(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
+        || crate::admission::auth::declared(plan)
         || (input(plan) && enabled(plan) || crate::resource::sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
