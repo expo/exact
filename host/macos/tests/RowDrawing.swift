@@ -1,5 +1,9 @@
 import AppKit
 
+protocol MacAccessibilityLeaf: AnyObject {
+  var axHidden: Bool { get set }
+}
+
 private final class DrawingWindow: NSWindow {
   var scale: CGFloat = 1
   override var backingScaleFactor: CGFloat { scale }

@@ -6,18 +6,8 @@ private struct VectorDrawing: Hashable {
   let size: CGSize
   let scale: CGFloat
   let dark: Bool
-  enum Ink: Hashable {
-    case tint(UInt32)
-    case system(CGColor)
-
-    var color: CGColor {
-      switch self {
-      case .tint(let rgba): return packedNSColor(rgba).cgColor
-      case .system(let color): return color
-      }
-    }
-  }
-  let ink: Ink
+  let tint: UInt32?
+  let system: CGColor?
   let rows: [UInt32]
 }
 
@@ -48,24 +38,22 @@ final class MacVectorStore {
     guard let count = readU32() else { return }
     for _ in 0..<count {
       guard let site = readU32(), let rawLen = readU32() else { break }
-      let length = Int(rawLen)
-      if length == 0 {
-        guard let targetSite = readU32(), let shared = records[targetSite] else { break }
+      let end = at + Int(rawLen)
+      if rawLen == 0 {
+        guard let target = readU32(), let shared = records[target] else { break }
         records[site] = shared
         continue
       }
-      guard at + length <= data.count else { break }
-      if let (rec, end) = try? VectorRecord.decode(data, range: at..<(at + length)),
-        end == at + length
-      {
+      guard end <= data.count else { break }
+      if let (rec, decoded) = try? VectorRecord.decode(data, range: at..<end), decoded == end {
         records[site] = (site, rec)
       }
-      at += length
+      at = end
     }
   }
 }
 
-final class SceneVectorView: SceneIdentifiedView {
+final class SceneVectorView: SceneIdentifiedView, MacAccessibilityLeaf {
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   private var store: MacVectorStore?
@@ -138,24 +126,22 @@ final class SceneVectorView: SceneIdentifiedView {
 
   private func rebuildLayers(for rec: VectorRecord) {
     for node in rec.nodes {
-      let l: CALayer
-      if let s = node.shape {
-        let shape = CAShapeLayer()
-        shape.path = s.path
-        shape.fillRule = s.evenOdd ? .evenOdd : .nonZero
-        shape.lineWidth = s.width
-        shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
-        shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
-        shape.miterLimit = s.miter
-        if !s.dashes.isEmpty {
-          shape.lineDashPattern = s.dashes.map { NSNumber(value: Double($0)) }
-          shape.lineDashPhase = s.dashOffset
-        }
-        shape.actions = ["fillColor": NSNull(), "strokeColor": NSNull(), "path": NSNull()]
-        l = shape
-      } else {
-        l = CALayer()
-      }
+      let l: CALayer =
+        node.shape.map { s in
+          let shape = CAShapeLayer()
+          shape.path = s.path
+          shape.fillRule = s.evenOdd ? .evenOdd : .nonZero
+          shape.lineWidth = s.width
+          shape.lineCap = s.cap == .round ? .round : (s.cap == .square ? .square : .butt)
+          shape.lineJoin = s.join == .round ? .round : (s.join == .bevel ? .bevel : .miter)
+          shape.miterLimit = s.miter
+          if !s.dashes.isEmpty {
+            shape.lineDashPattern = s.dashes.map { NSNumber(value: Double($0)) }
+            shape.lineDashPhase = s.dashOffset
+          }
+          shape.actions = ["fillColor": NSNull(), "strokeColor": NSNull(), "path": NSNull()]
+          return shape
+        } ?? CALayer()
       l.anchorPoint = .zero
       l.opacity = node.opacity
       if let t = node.transform { l.setAffineTransform(t) }
@@ -169,29 +155,25 @@ final class SceneVectorView: SceneIdentifiedView {
     let appearance = macViewAppearance(self)
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let scale = window?.backingScaleFactor ?? rootLayer.contentsScale
+    let tint = current.map { dark ? $0.1 : $0.0 }
     let key = VectorDrawing(
-      site: site, size: bounds.size, scale: scale, dark: dark,
-      ink: current.map { .tint(dark ? $0.1 : $0.0) } ?? .system(macLabelInk(appearance)),
+      site: site, size: bounds.size, scale: scale, dark: dark, tint: tint,
+      system: tint == nil ? macLabelInk(appearance) : nil,
       rows: rowColors.map { pair in pair.map { dark ? $0.1 : $0.0 } ?? 0 })
     guard key != drawing else { return }
     drawing = key
-    paint(key, store)
-  }
-
-  private func paint(_ key: VectorDrawing, _ store: MacVectorStore) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     rootLayer.bounds = CGRect(origin: .zero, size: key.size)
-    rootLayer.contentsScale = key.scale
+    rootLayer.contentsScale = scale
     if let image = store.images[key] {
       display(image)
       return
     }
     rootLayer.contents = nil
     guard let rec = store.records[key.site]?.record else { return }
-    let scale = key.scale
-    let ink = key.ink.color
+    let ink = key.system ?? packedNSColor(key.tint!).cgColor
     rootLayer.sublayerTransform = CATransform3DMakeAffineTransform(rec.viewBoxTransform(key.size))
     if shapeLayers.isEmpty { rebuildLayers(for: rec) }
     func resolve(_ paint: VectorPaint, opacity: CGFloat) -> CGColor? {
@@ -199,10 +181,10 @@ final class SceneVectorView: SceneIdentifiedView {
       switch paint {
       case .none: return nil
       case .current: base = ink
-      case .color(let l, let d): base = packedNSColor(key.dark ? d : l).cgColor
-      case .row(let idx):
-        guard key.rows[idx] & 255 != 0 else { return nil }
+      case .color(let l, let d): base = packedNSColor(dark ? d : l).cgColor
+      case .row(let idx) where key.rows[idx] & 255 != 0:
         base = packedNSColor(key.rows[idx]).cgColor
+      case .row: return nil
       }
       return opacity < 0.999 ? base.copy(alpha: base.alpha * opacity) : base
     }
@@ -214,7 +196,7 @@ final class SceneVectorView: SceneIdentifiedView {
     }
 
     // Keep system ink and fractional geometry live. At most 32 RGBA icons of 64² pixels.
-    guard case .tint = key.ink, key.rows.count <= 8,
+    guard tint != nil, key.rows.count <= 8,
       let w = Int(exactly: key.size.width * scale), let h = Int(exactly: key.size.height * scale),
       (1...64).contains(w), (1...64).contains(h),
       let ctx = CGContext(

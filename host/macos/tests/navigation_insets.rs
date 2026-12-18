@@ -46,6 +46,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
     assert!(!input.contains("SceneScrollView"));
     run_appkit(&[
         &scroll,
+        include_str!("../swift/NoInspectorReader.swift"),
         include_str!("../swift/SectionHeaders.swift"),
         include_str!("../swift/Reveal.swift"),
         include_str!("ScrollInsets.swift"),
