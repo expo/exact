@@ -1,11 +1,5 @@
 import UIKit
 
-@MainActor
-private func menuState(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
-  let role: ExactSceneAuthored? = snapshot.row(id, .authored)
-  return role?.state ?? 0
-}
-
 // UIKit can open the returning bar before didShow posts Back. Resolve the menu
 // immediately, but hold a selection until the same visit owns the scene again.
 @MainActor
@@ -91,7 +85,11 @@ func menuElements(
       let part: ExactSceneDialogPart = snapshot.row(child, .dialogpart),
       part.owner == menu.node, part.part == 4
     else { return nil }
-    let state = menuState(snapshot, child)
+    func menuState(_ scene: Snapshot) -> UInt32 {
+      let role: ExactSceneAuthored? = scene.row(child, .authored)
+      return (role?.state ?? 0) & (SceneState.displayNone | SceneState.checked)
+    }
+    let state = menuState(snapshot)
     if state & SceneState.displayNone != 0 { return nil }
     let enabled =
       row.flags & SceneFlag.disabled == 0 && (row.flags | menu.flags) & SceneFlag.authoredInert == 0
@@ -105,11 +103,9 @@ func menuElements(
         live.parent(child) == Int64(menu.node),
         live.acceptsTarget(child, generation: row.generation),
         let node = live.node(child), node.flags & SceneFlag.disabled == 0,
-        menuState(live, child) & (SceneState.displayNone | SceneState.checked) == state
-          & SceneState.checked,
-        live.name(child) == title
+        menuState(live) == state
       else { return false }
-      return true
+      return live.name(child) == title
     }
     if let binding: ExactSceneInvocation = snapshot.row(child, .invocation) {
       guard allowsGroup, binding.command == 6, let inner = snapshot.node(binding.target)
@@ -130,9 +126,8 @@ func menuElements(
         } : []
       return UIMenu(title: title, image: image, children: items)
     }
-    var attributes: UIMenuElement.Attributes = []
+    var attributes: UIMenuElement.Attributes = enabled ? [] : .disabled
     if part.style == 2 { attributes.insert(.destructive) }
-    if !enabled { attributes.insert(.disabled) }
     let checked = state & SceneState.checked != 0
     @MainActor func deliver(_ host: SessionView) {
       guard let live = host.snapshot, valid(live), current(live),
