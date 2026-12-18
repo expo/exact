@@ -50,15 +50,33 @@ pub(super) fn deliver(
 
 pub(super) struct Opening {
     fixed_tree: bool,
+    aliases: HashMap<String, String>,
     pub(super) inputs: api::Images,
     items: HashMap<String, Arc<Decoded>>,
 }
 
 impl From<api::Images> for Opening {
-    fn from(images: api::Images) -> Self {
+    fn from(mut inputs: api::Images) -> Self {
+        let mut aliases = HashMap::new();
+        if inputs.files.len() > 1 {
+            let mut originals = std::collections::BTreeMap::new();
+            for (path, bytes) in &inputs.files {
+                if path.starts_with("symbol:") || path.ends_with(".svg") {
+                    continue;
+                }
+                let first = originals.entry((bytes.len(), bytes)).or_insert(path);
+                if *first != path {
+                    aliases.insert(path.clone(), (*first).clone());
+                }
+            }
+            for path in aliases.keys() {
+                inputs.files.remove(path);
+            }
+        }
         Self {
             fixed_tree: false,
-            inputs: images,
+            inputs,
+            aliases,
             items: HashMap::new(),
         }
     }
@@ -82,13 +100,13 @@ impl Opening {
         let image =
             |b: &BindingsRow| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
         let path = |b: BindingsRow| Some(plan.str(StrId(direct(plan.code(b.expr), Opcode::Str)?)));
-        let mut seen = std::collections::BTreeSet::new();
-        let unique = opening.fixed_tree
-            && plan.bindings.iter().filter(image).all(|b| {
-                path(b)
-                    .and_then(|p| inputs.files.get(p))
-                    .is_some_and(|bytes| seen.insert((bytes.len(), bytes)))
-            });
+        let mut seen = std::collections::HashSet::new();
+        let unique =
+            opening.fixed_tree
+                && opening.aliases.is_empty()
+                && plan.bindings.iter().filter(image).all(|b| {
+                    path(b).is_some_and(|p| inputs.files.contains_key(p) && seen.insert(p))
+                });
 
         // The paint can still get a different allocation, scale, transform or fit.
         let thumbnail = |node: exact_plan::NodesRow| {
@@ -118,7 +136,6 @@ pub(super) struct Cache {
     notified: HashMap<u32, Outcome>,
     #[cfg(feature = "commands")]
     imports: forms::files::Store,
-    aliases: HashMap<String, String>,
     current: HashMap<String, State>,
     displayed: HashMap<(u32, u32), String>,
     events: Sender<Action>,
@@ -139,29 +156,10 @@ fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a 
 
 impl Cache {
     pub fn new(inputs: impl Into<Opening>, events: Sender<Action>) -> Self {
-        let mut opening = inputs.into();
-        let inputs = &mut opening.inputs;
-        let mut aliases = HashMap::new();
-        if inputs.files.len() > 1 {
-            let mut originals = std::collections::BTreeMap::new();
-            for (path, bytes) in &inputs.files {
-                if path.starts_with("symbol:") || path.ends_with(".svg") {
-                    continue;
-                }
-                let first = originals.entry((bytes.len(), bytes)).or_insert(path);
-                if *first != path {
-                    aliases.insert(path.clone(), (*first).clone());
-                }
-            }
-            for path in aliases.keys() {
-                inputs.files.remove(path);
-            }
-        }
         Self {
             #[cfg(feature = "commands")]
             imports: Default::default(),
-            opening,
-            aliases,
+            opening: inputs.into(),
             notified: HashMap::new(),
             current: HashMap::new(),
             displayed: HashMap::new(),
@@ -206,7 +204,8 @@ impl Cache {
             let loaded = if row.kind == 2 {
                 drawings.contains_key(&row.node)
             } else {
-                match self.current.get(raster_key(&self.aliases, &row.source)) {
+                let source = raster_key(&self.opening.aliases, &row.source);
+                match self.current.get(source) {
                     Some(State::Ready(_)) => true,
                     Some(State::Failed) => false,
                     _ => continue,
@@ -262,7 +261,7 @@ impl Cache {
     }
 
     fn start(&mut self, http: &impl Http, url: &str) {
-        let url = raster_key(&self.aliases, url);
+        let url = raster_key(&self.opening.aliases, url);
         if self.current.contains_key(url) {
             return;
         }
@@ -335,7 +334,7 @@ impl Cache {
     ) -> (HashMap<u32, Photo>, Vec<ImageSize>) {
         let mut held = rows
             .iter()
-            .map(|r| raster_key(&self.aliases, &r.source))
+            .map(|r| raster_key(&self.opening.aliases, &r.source))
             .collect::<std::collections::HashSet<_>>();
         self.displayed.retain(|&(node, generation), _| {
             scene
@@ -355,7 +354,7 @@ impl Cache {
                 (symbol, symbol)
             } else {
                 self.start(http, &row.source);
-                let source = raster_key(&self.aliases, &row.source);
+                let source = raster_key(&self.opening.aliases, &row.source);
                 let state = self.current.get(source);
                 let key = (row.node, item.node.generation);
                 // Keep the last good picture while its replacement is pending
@@ -554,6 +553,7 @@ impl Decoded {
     fn paint<'a>(&self, cr: &Context, source: &'a Pattern) -> Result<&'a SurfacePattern, Error> {
         paint_pixels(cr, source, self.width, self.height, || {
             let bytes = self.pixels.lock().unwrap().take().unwrap();
+            // Only a checked PNG shorter than half the pixel buffer can replace it.
             if bytes.len() == self.bytes {
                 return bytes;
             }
