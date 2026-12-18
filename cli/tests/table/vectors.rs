@@ -119,3 +119,52 @@ fn android_flags_a_bound_svg_path_at_its_d_before_packaging() {
     let (ios, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
     assert_eq!(ios.exit_code, 0, "{:?}", ios.findings);
 }
+
+#[test]
+fn ios_svg_paint_refuses_a_system_role_token_and_accepts_an_explicit_pair() {
+    let source = br#"component App:
+  view:
+    column background-color="surface.card":
+      svg width=20 height=20 viewBox="0 0 20 20":
+        rect width=20 height=20 fill="surface.card"
+"#;
+    let check = |value: &str| {
+        let theme = format!("forma sample\n\ntheme\n  surface.card = {value}\n");
+        run(
+            "exact check ios --json",
+            &[("app.contract", source), ("app.forma", theme.as_bytes())],
+        )
+        .0
+    };
+    let role = "-exact-secondary-grouped-background";
+    let pair = "light-dark(#FFFFFF, #1C1C1E)";
+    let fixed = check(pair);
+    assert_eq!(fixed.exit_code, 0, "{:?}", fixed.findings);
+
+    let report = check(role);
+    assert_eq!(report.exit_code, 1);
+    assert!(finding(&report, "theme.contextual").is_some());
+    let key = "host.ios.vector";
+    assert_eq!(finding_sites(&report, key), [("app.contract", 5)]);
+    let issue = serde_json::to_value(finding(&report, key).unwrap()).unwrap();
+    let message = issue["message"].as_str().unwrap();
+    let fix = issue["expected"].as_str().unwrap();
+    for detail in [
+        "UIKit",
+        "theme token",
+        "surface.card",
+        "SVG paint",
+        "system role",
+        role,
+    ] {
+        assert!(message.contains(detail), "{message}");
+    }
+    assert!(
+        fix.contains("surface.card") && fix.contains(pair) && !fix.contains("or a theme token"),
+        "{fix}"
+    );
+    let text = exact_cli::render::envelope(&report);
+    for line in [message, fix] {
+        assert_eq!(text.matches(line).count(), 1, "{text}");
+    }
+}
