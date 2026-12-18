@@ -27,19 +27,16 @@ pub(super) struct Placement {
 
 impl Placement {
     pub(super) fn new(options: &Options) -> Self {
-        let start = if options.start_end {
-            Start::End
-        } else {
-            Start::Start
+        let policy = Policy {
+            start: if options.start_end {
+                Start::End
+            } else {
+                Start::Start
+            },
+            follow_end: options.follow_end,
         };
         Self {
-            planner: Planner::new(
-                Policy {
-                    start,
-                    follow_end: options.follow_end,
-                },
-                PIXEL,
-            ),
+            planner: Planner::new(policy, PIXEL),
             published: None,
             revealed: false,
             directed: false,

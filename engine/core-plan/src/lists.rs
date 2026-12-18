@@ -15,7 +15,7 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 
 use crate::code::{Scan, Value as Literal};
 use crate::vocab::{NodeType, PropId, StyleId};
-use crate::AdmissionSite;
+use crate::{AdmissionHost, AdmissionSite};
 use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
@@ -39,9 +39,7 @@ pub fn uses_window(p: &Plan) -> bool {
 
 /// Every windowed list can move its visible key when rows are edited or measured
 /// (LLP 1172.002.001 D1).
-pub fn places(p: &Plan) -> bool {
-    uses_window(p)
-}
+pub use uses_window as places;
 
 /// Whether a windowed list opens at its end.
 pub fn starts_at_end(p: &Plan) -> bool {
@@ -57,11 +55,8 @@ fn option(b: &BindingsRow, id: PropId) -> bool {
 /// Whether `host` applies a list's placement requests, and so opens a list at its end
 /// (LLP 1172.002.001). Admission follows the consumer: other hosts refuse `scroll-start="end"`,
 /// and a UIKit or AppKit product that does not link it refuses it at build.
-pub(crate) fn places_end(host: crate::AdmissionHost) -> bool {
-    matches!(
-        host,
-        crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
-    )
+pub(crate) fn places_end(host: AdmissionHost) -> bool {
+    matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
 }
 
 #[inline(always)]
@@ -136,7 +131,7 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
     bindings(p, id).any(|b| {
-        if window_policy_gap(p, &b, places_end(crate::AdmissionHost::CURRENT)).is_some() {
+        if window_policy_gap(p, &b, places_end(AdmissionHost::CURRENT)).is_some() {
             return true;
         }
         if unsupported_window_inset(p, &b) {
@@ -812,7 +807,7 @@ pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
     links: crate::Links,
-    host: crate::AdmissionHost,
+    host: AdmissionHost,
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
     let n = p.node(id);
@@ -879,7 +874,7 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     if !crate::theme::contextual(links) {
         let vertical_padding =
-            host == crate::AdmissionHost::AppKit || host.uikit_viewport(links.style_column);
+            host == AdmissionHost::AppKit || host.uikit_viewport(links.style_column);
         for (site, b) in binding_sites(p, id) {
             let vertical = vertical_padding
                 && b.kind == BindingKind::Style

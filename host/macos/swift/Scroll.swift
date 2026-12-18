@@ -432,7 +432,7 @@ final class SceneScrollView: NSScrollView {
     return (listInsets(top), reading)
   }
 
-  private var inspectorReader = MacInspectorReader()
+  var inspectorReader = MacInspectorReader()
   private var primary = false
   private var creditLimit = NSEdgeInsets()
   private var readsInset = false
@@ -459,9 +459,11 @@ final class SceneScrollView: NSScrollView {
   // Keep the original clip coordinates independent of intermediate insets.
   private struct ClipPosition {
     var origin: CGPoint
-    let offsetY, visibleTop: CGFloat
-    let left, top: Bool
-    var right, bottom: Bool
+    var offsetY: CGFloat
+    let visibleTop: CGFloat
+    let left: Bool
+    var top, right, bottom: Bool
+    var widthChanged = false
     var extentChange = CGSize.zero
 
     @MainActor init(_ scroll: SceneScrollView, following: Bool? = nil) {
@@ -490,8 +492,17 @@ final class SceneScrollView: NSScrollView {
     defer { adjustingGeometry = adjusting }
     defer {
       beforeResize = nil
+      if primary { recoverInspectorReader() }
       navigationGeneration = primary ? listAnchor?.generation : nil
       navigationRows = listRowCount
+    }
+    // A document can grow before the matching safe-area padding arrives.
+    // Only a change in row content invalidates a clamped inspector reader.
+    if let saved = beforeResize, !saved.widthChanged {
+      let growth = padding.top - documentPadding.top + padding.bottom - documentPadding.bottom
+      if saved.extentChange.width != 0 || saved.extentChange.height != growth {
+        inspectorReader = MacInspectorReader()
+      }
     }
     // A wider pane can reach under an inspector with unchanged document padding.
     // Reconcile its native safe area before discarding the pre-resize origin.
@@ -550,10 +561,18 @@ final class SceneScrollView: NSScrollView {
     if primary && !automaticallyAdjustsContentInsets {
       applyNavigationInsets(previous: documentPadding)
     } else {
+      // AppKit can adjust its own insets without publishing a new document.
+      if primary && beforeResize == nil && !adjusting { recoverInspectorReader() }
       sectionHeaders.position(self)
     }
     if let host { host.scrollGeometry.schedule(host, node: nodeId) }
     refreshReportedRange()
+  }
+
+  private func recoverInspectorReader() {
+    if let y = inspectorReader.recover(self) {
+      moveReadingRow(x: contentView.scrollPosition.x, y: y)
+    }
   }
 
   // A resize can change the range without moving the clip. Preserve
@@ -744,8 +763,9 @@ final class SceneScrollView: NSScrollView {
       }
     }
     // A wheel or key moves the clip without a live scroll. Its report is the reader's.
-    if !adjustingGeometry && !revealing && !isLiveScrolling && !movementNoticed {
-      movementNoticed = beginPlacementGesture(live: false)
+    if !adjustingGeometry && !isLiveScrolling {
+      inspectorReader = MacInspectorReader()
+      if !revealing && !movementNoticed { movementNoticed = beginPlacementGesture(live: false) }
     }
     if releasing {
       let m = mainAxis()
@@ -942,8 +962,7 @@ final class SceneScrollView: NSScrollView {
     let departed =
       state.deferred.map {
         abs(contentView.scrollPosition.y - $0.offset) > contentView.bounds.height
-      }
-      ?? false
+      } ?? false
     state.deferred = nil
     let left = leavingEnd ?? (state.end == .left)
     let cancelled = row.kind == 0 ? stale || left : departed
@@ -1029,7 +1048,8 @@ final class SceneScrollView: NSScrollView {
     let target = CGSize(
       width: size.width.isFinite ? max(0, size.width) : 0,
       height: size.height.isFinite ? max(0, size.height) : 0)
-    let restore = inspectorReader.beforeResize(self, document: target, pane: paneSize)
+    let reflow = paneSize.map { $0.width != bounds.width } ?? false
+    let restore = reflow ? inspectorReader.beforeResize(self) : nil
     let prev = flippedDoc.frame.size
     // A replacement can have the same estimated height with a different row count.
     var endSlack = 0.0
@@ -1137,14 +1157,21 @@ final class SceneScrollView: NSScrollView {
       }
       place()
     }
-    // An explicit end takes precedence over a position held during an inspector resize.
     if placed.end {
       inspectorReader = MacInspectorReader()
       moveToMeasuredEnd()
+      beforeResize?.top = false
+      beforeResize?.bottom = true
     } else if let restore {
       moveReadingRow(x: contentView.scrollPosition.x, y: restore + placed.shift)
+      // Settle the new clearance from the restored row. Keep horizontal edge intent.
+      beforeResize?.origin.y = contentView.bounds.minY
+      beforeResize?.offsetY = contentView.scrollPosition.y
+      beforeResize?.top = false
+      beforeResize?.bottom = false
     }
-    inspectorReader.afterResize(contentView, shift: placed.shift)
+    if reflow { beforeResize?.widthChanged = true }
+    if reflow || placed.shift != 0 { inspectorReader.afterResize(contentView, shift: placed.shift) }
     if prev != target || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()
     }
@@ -1382,32 +1409,6 @@ extension SessionView {
     }
     // Re-hit-test hover/cursor once scrolling rests under a stationary pointer (`Exact2 Trap 31`).
     refreshPointerTarget()
-  }
-
-  /// Send placement answers in order with the offset a report of each list carries,
-  /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
-  private func flushMacListPlacements() -> Bool {
-    guard let session, let snapshot, !scrollReports.answers.isEmpty else { return false }
-    var sent = false
-    while let answer = scrollReports.answers.first {
-      guard let view = answer.view, views[answer.node] === view, view.nodeId == answer.node,
-        snapshot.node(answer.node)?.generation == answer.generation
-      else {
-        scrollReports.answers.removeFirst()
-        continue
-      }
-      let h = snapshot.header
-      var target = ExactSceneTarget(
-        revision: h.revision, node: answer.node, generation: answer.generation)
-      let placed = appListPlaced(
-        session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
-        answer.applied, view.mainAxis().offset, answer.cancelled)
-      // A direct session records its refusal for the next take.
-      guard placed || !macCoreOffMain else { break }
-      scrollReports.answers.removeFirst()
-      sent = sent || placed
-    }
-    return sent
   }
 
   func flushMacScrollReports(finishedOnly: Bool = false) {

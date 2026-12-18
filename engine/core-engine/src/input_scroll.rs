@@ -42,14 +42,13 @@ where
             return Ok(());
         }
         for id in session.virtualized_list_slots() {
-            let Some(offset) = self
+            if let Some(offset) = self
                 .session
                 .as_ref()
                 .and_then(|s| s.unmeasured_window_offset(id))
-            else {
-                continue;
-            };
-            self.scroll_window(id, WindowTarget::Prepare, offset, &mut Vec::new())?;
+            {
+                self.scroll_window(id, WindowTarget::Prepare, offset, &mut Vec::new())?;
+            }
         }
         Ok(())
     }
@@ -831,28 +830,25 @@ pub(crate) fn placement_row<const SELECT: u32>(
     core: &exact_core_plan::paint::Reader<'_>,
     id: exact_core::SlotId,
 ) {
-    if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
+    if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 }
+        || kind != Kind::Scroll
+    {
         return;
     }
-    let Some(request) = (kind == Kind::Scroll)
-        .then(|| core.list_request(id))
-        .flatten()
-    else {
+    let Some(request) = core.list_request(id) else {
         return;
     };
     let (kind, run, total) = match request.payload {
         exact_core_plan::PlacementPayload::End => (0, 0, 0.),
         exact_core_plan::PlacementPayload::Delta { run, total } => (1, run, total as f32),
     };
-    crate::publication::side(
-        sides,
-        exact_scene::ScrollPlacement::new(
-            node,
-            request.sequence,
-            request.input_epoch,
-            kind,
-            run,
-            total,
-        ),
+    let row = exact_scene::ScrollPlacement::new(
+        node,
+        request.sequence,
+        request.input_epoch,
+        kind,
+        run,
+        total,
     );
+    crate::publication::side(sides, row);
 }

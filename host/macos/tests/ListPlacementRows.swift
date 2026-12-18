@@ -206,6 +206,7 @@ MainActor.assumeIsolated {
 
 enum ScenePresentation: UInt32 { case inspector = 1 }
 struct ExactSceneChrome { let scroll: UInt32 }
+struct ExactContentOwnerId { let node, generation: UInt32 }
 struct InspectorEntry {
   var node: UInt32 = 1, presentation = ScenePresentation.inspector.rawValue, modal_group: UInt32 = 0
   var visit: UInt64 = 1
@@ -214,7 +215,9 @@ struct InspectorEntry {
 // A resize into a wide split temporarily takes 220 points of the inspector's travel.
 // An end replaces the held position. A prepend shifts it by the same amount as the rows.
 MainActor.assumeIsolated {
-  for kind: UInt32 in [1, 0] {
+  enum Change: CaseIterable { case prepend, end, wheel, pending, key }
+  var offsets: [Double] = []
+  for change in Change.allCases {
     let host = SessionView()
     host.snapshot?.entries = [InspectorEntry()]
     let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
@@ -228,22 +231,35 @@ MainActor.assumeIsolated {
     }
     resize(320, 200)
     list.contentView.scrollToPosition(CGPoint(x: 0, y: 320))
-    host.flushMacScrollReports()
+    if change != .pending { host.flushMacScrollReports() }
     resize(240, 500)
     precondition(list.mainAxis().offset == 100, "inspector did not clamp \(list.mainAxis())")
-    if kind == 0 {
+    switch change {
+    case .end:
       host.publish(8, kind: 0)
       resize(240, 500)
-    } else {
+    case .prepend:
       host.rowCount += 1
       host.anchorShift = 20
+    case .wheel, .pending, .key:
+      // Leave the clamp and return without live-scroll notifications.
+      for y: CGFloat in [60, 100] {
+        let point = CGPoint(x: 0, y: y)
+        if change == .key {
+          list.revealPosition(point)
+        } else {
+          list.contentView.scrollToPosition(point)
+        }
+        if change != .pending { host.flushMacScrollReports() }
+        precondition(list.mainAxis().offset == y)
+      }
     }
     resize(320, 200)
     host.flushMacScrollReports()
-    let expected = kind == 0 ? 100.0 : 340.0
-    precondition(
-      list.mainAxis().offset == expected,
-      "inspector restored over placement \(kind), expected \(expected), got \(list.mainAxis())")
-    precondition(host.placed.last?.sequence == host.sequence)
+    offsets.append(list.mainAxis().offset)
+    if change == .prepend || change == .end {
+      precondition(host.placed.last?.sequence == host.sequence)
+    }
   }
+  precondition(offsets == [340, 100, 100, 100, 100], "inspector offsets after resize: \(offsets)")
 }
