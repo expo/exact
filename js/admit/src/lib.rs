@@ -138,13 +138,26 @@ fn inspect(
         bridged_e14: Vec::new(),
         guarded_probes: Vec::new(),
     };
-    let tokens = match tokenize(src) {
+    let mut tokens = match tokenize(src) {
         Ok(t) => t,
         Err(err) => {
             report.findings.push(err);
             return report;
         }
     };
+
+    if src.len() == bundle.src.len() && src.contains(':') {
+        let annotations = &locals().annotations;
+        if !annotations.is_empty() {
+            let mut end = 0;
+            tokens.retain(|tok| {
+                if let Some(&next) = annotations.get(&tok.start) {
+                    end = end.max(next);
+                }
+                tok.start >= end
+            });
+        }
+    }
 
     let mut brace_is_fn: Vec<bool> = Vec::new();
     let mut brace_is_async: Vec<bool> = Vec::new();
