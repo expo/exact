@@ -99,10 +99,7 @@ pub fn build_target_origin_archive_with_options(
     debug_info: bool,
     appkit_host: bool,
 ) -> Result<(PathBuf, String, String)> {
-    let OriginArchive {
-        collection,
-        paged_code,
-    } = OriginArchive::for_envelope(envelope)?;
+    let selected = OriginArchive::for_envelope(envelope)?;
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, catalogue, images);
     if literal_colours {
@@ -127,7 +124,8 @@ pub fn build_target_origin_archive_with_options(
         )
     };
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let mut directory = archive_directory(out, private.as_deref(), false, (collection, timer));
+    let mut directory =
+        archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     if !dir_suffix.is_empty() {
         let name = directory
             .file_name()
@@ -139,7 +137,7 @@ pub fn build_target_origin_archive_with_options(
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
     let mut args = rust_archive_in(target, dir_str, "exact-apple-origin");
-    args.extend(strings(collection.features()));
+    args.extend(strings(selected.collection.features()));
     if timer {
         args.extend(strings(&["--features", "timer"]));
     }
@@ -150,7 +148,7 @@ pub fn build_target_origin_archive_with_options(
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
-    select_code(&mut cargo, paged_code);
+    select_code(&mut cargo, selected.paged_code);
     if let Some(deploy) = deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
@@ -210,11 +208,7 @@ pub(super) fn command(
         .into());
     }
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let OriginArchive {
-        collection,
-        paged_code,
-    } = selected;
-    let directory = archive_directory(out, private.as_deref(), probe, (collection, timer));
+    let directory = archive_directory(out, private.as_deref(), probe, (selected.collection, timer));
     let directory = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -222,13 +216,13 @@ pub(super) fn command(
     if probe {
         args.extend(strings(&["--features", "startup-probe"]));
     }
-    args.extend(strings(collection.features()));
+    args.extend(strings(selected.collection.features()));
     if timer {
         args.extend(strings(&["--features", "timer"]));
     }
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
-    select_code(&mut cargo, paged_code);
+    select_code(&mut cargo, selected.paged_code);
     Ok((cargo, args))
 }
 

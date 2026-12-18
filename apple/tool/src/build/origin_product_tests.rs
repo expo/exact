@@ -51,7 +51,10 @@ const REQUEST_DRIVERS: &[&[u8]] = &[
 pub(super) type LinkEdit<'a> = dyn Fn(&mut Vec<String>) -> Result<()> + 'a;
 
 fn check_map(app: &str, map: &[u8], envelope: Option<&[u8]>) -> Result<()> {
-    let collection = envelope.map(OriginCollection::for_envelope).transpose()?;
+    let collection = envelope
+        .map(crate::selection::OriginArchive::for_envelope)
+        .transpose()?
+        .map(|archive| archive.collection);
     let projected = matches!(
         collection,
         Some(OriginCollection::Projected | OriginCollection::Notebook)

@@ -514,7 +514,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
     let notebook = root().join("apps/notes/fixtures/local/app.contract");
     let compiled = contract::compile_path_collection_mapped(&notebook).unwrap();
     assert_eq!(
-        OriginCollection::for_envelope(&compiled.envelope)?,
+        crate::selection::OriginArchive::for_envelope(&compiled.envelope)?.collection,
         OriginCollection::Notebook,
     );
     assert_eq!(
@@ -562,7 +562,9 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
     ] {
         assert_eq!(selected.check(opened(plan)).unwrap(), selected);
         assert_eq!(
-            OriginCollection::for_envelope(&plan.envelope).unwrap(),
+            crate::selection::OriginArchive::for_envelope(&plan.envelope)
+                .unwrap()
+                .collection,
             selected
         );
     }

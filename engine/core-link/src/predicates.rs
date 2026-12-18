@@ -140,7 +140,7 @@ pub fn plan_uses_material(p: &Plan) -> bool {
             _ => false,
         },
         BindingKind::Style => {
-            b.id == StyleId::ControlSize as u16
+            exact_core_plan::button_size_binding(&b)
                 || b.id == StyleId::GlassTint as u16 && word_binding_active(&b, active_text)
         }
     })
@@ -153,9 +153,13 @@ pub fn plan_uses_element_scroll(p: &Plan) -> bool {
     })
 }
 
+fn field_command(name: &str, _: u64) -> bool {
+    matches!(name, "focus" | "blur" | "selectText" | "setRangeText")
+}
+
 /// UIKit can install field commands independently of app appearance.
 pub fn plan_uses_field_commands(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, _| matches!(name, "focus" | "blur" | "selectText"))
+    exact_core_plan::any_command(p, field_command)
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
@@ -170,7 +174,7 @@ pub fn plan_uses_window_commands(p: &Plan) -> bool {
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
     exact_core_plan::any_command(p, |name, argc| {
-        matches!(name, "setScheme" | "focus" | "blur" | "selectText") || window_command(name, argc)
+        name == "setScheme" || field_command(name, argc) || window_command(name, argc)
     })
 }
 
@@ -221,6 +225,10 @@ fn all_closed(p: &Plan, b: &BindingsRow, check: &dyn Fn(&BindingsRow, &Value) ->
 
 /// An unresolved border style can draw a pattern after the initial paint.
 pub fn plan_uses_border_patterns(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| border_pattern(p, &b))
+}
+
+pub(super) fn border_pattern(p: &Plan, b: &BindingsRow) -> bool {
     use exact_core::style_ir::StyleValue;
     use exact_core_plan::Declaration;
     use exact_kernel_style::StyleId::*;
@@ -239,20 +247,18 @@ pub fn plan_uses_border_patterns(p: &Plan) -> bool {
             _ => false,
         }
     };
-    p.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Style
-            && matches!(
-                exact_kernel_style::StyleId::from_bit(b.id.into()),
-                Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft)
-            )
-            && !all_closed(p, &b, &plain)
-    })
+    b.kind == BindingKind::Style
+        && matches!(
+            StyleId::from_bit(b.id.into()),
+            Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft)
+        )
+        && !all_closed(p, b, &plain)
 }
 
 /// Whether `p` can emit `Table::ColourRoles` or `ColourScope.accent` at runtime (`P9`, `P13`).
 ///
 /// Delegates declaration parsing to [`crate::style::parse_with_roles`] (`P11`) and enumerates
-/// closed binding outcomes through [`exact_core_plan::binding_closed_values`]. Returns `false`
+/// closed binding outcomes with the same border guards as the product links. Returns `false`
 /// for `apps/hello` and apps using only fixed/literal colours so they carry zero dynamic-colour
 /// host bytes, failing closed (`true`) on open/non-literal colour expressions, metric roles,
 /// sliced or role-bound theme tokens, and drawn border sides without a provably literal colour.
@@ -437,20 +443,19 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                              always_lit: &mut [bool; 4],
                              lit_or_cur: &mut [bool; 4],
                              role_free: &mut [bool; 4]| {
-                // Match `core-plan`'s `fixed_border_colours` proof (`static literal` or
-                // `closed_values` with >= 2 distinct arms) alongside `binding_closed_values` so
-                // `plan_uses_colour_roles == false` implies literal-colour admission succeeds.
-                let admitted_fixed =
-                    exact_core_plan::binding_literal_value(p, &b).is_some_and(|v| {
-                        each_expanded(p, &b, &v, |ev| border_color_value_literal(&b, ev))
-                    }) || exact_core_plan::closed_values(p, &b, |v| {
-                        each_expanded(p, &b, &v, |ev| border_color_value_literal(&b, ev))
-                            .then_some(())
-                    })
-                    .is_some();
-                always_lit[side] = admitted_fixed && all_closed(p, &b, &border_color_value_literal);
-                lit_or_cur[side] = all_closed(p, &b, &border_color_value_literal_or_current);
-                role_free[side] = all_closed(p, &b, &border_color_value_role_free);
+                let all = |allow_identical, check: &dyn Fn(&BindingsRow, &Value) -> bool| {
+                    exact_core_plan::binding_closed_values_with::<{ crate::STYLE_CHOICES }>(
+                        p,
+                        &b,
+                        allow_identical,
+                        |v| each_expanded(p, &b, &v, |ev| check(&b, ev)).then_some(()),
+                    )
+                    .is_some()
+                };
+                always_lit[side] = all(false, &border_color_value_literal);
+                lit_or_cur[side] =
+                    always_lit[side] || all(true, &border_color_value_literal_or_current);
+                role_free[side] = lit_or_cur[side] || all(true, &border_color_value_role_free);
             };
             match sid {
                 StyleId::TextColor => {

@@ -390,8 +390,8 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
-    pub(super) fn enable_plan_updates(&mut self) {
-        if let Some(links) = &mut self.links {
+    pub(super) fn select_plan_updates(&mut self, updates: bool) {
+        if let (true, Some(links)) = (updates, &mut self.links) {
             exact_core_link::enable_plan_updates(links);
         }
     }
@@ -509,6 +509,22 @@ impl Selected {
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
         *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
         Ok(())
+    }
+
+    pub(super) fn emit_wall_clock(
+        &self,
+        archive: Option<SessionArchive>,
+        worker: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) {
+        if self.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock) {
+            let owner = if worker { "worker" } else { "session" };
+            let entry = format!("exact_{owner}_refresh_wall_clock");
+            *header += &format!("bool {entry}(void *);\n");
+            *registry += &format!("let refreshSessionWallClock = {entry}\n");
+            *registry += include_str!("../../../swift/WallClock.swift");
+        }
     }
 
     /// Wire `exact_images_sizes` for a core product with images to the session or captured
@@ -1036,6 +1052,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
+    if plan.wakelock && links_path.is_none() {
+        return Err("wakelock requires a per-app archive with generated links".into());
+    }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.push("--config".into());
