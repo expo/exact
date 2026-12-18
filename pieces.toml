@@ -3630,6 +3630,7 @@ grow = [
   [43, "Keep Windows Markdown list items and their continuations local and recheck changed item boundaries (LLP 1197 D2)."],
   [65, "Reuse Windows wrap offsets with their layout and move text ranges across a paragraph in one lookup (LLP 1197 D2)."],
   [29, "Share indexed paragraph jumps between Windows keyboard selection and UI Automation while counting measured wraps (LLP 1197 D2)."],
+  [49, "Keep visible Windows glyphs and strikethroughs in draw order and distinguish styled font requests and brushes during edits (LLP 1197 D2)."],
 ]
 
 [[piece]]
