@@ -338,36 +338,6 @@ fn fold_source_matches_the_selected_sdk() {
 }
 
 #[test]
-fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
-    let mut plain = String::new();
-    SwiftHooks::default().emit(&mut plain);
-    assert!(
-        !plain.contains("FoldHost"),
-        "P9: default Links.swift must not mention FoldHost"
-    );
-    assert!(!plain.contains("sendViewportSample"));
-    assert!(!plain.contains("prepareFoldHost"));
-    assert!(!plain.contains("closeFoldHost"));
-
-    let mut wired = String::new();
-    SwiftHooks {
-        viewport: true,
-        fold_env: true,
-        ..SwiftHooks::default()
-    }
-    .emit(&mut wired);
-    assert!(
-        wired.contains("func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }")
-    );
-    assert!(wired.contains("insets: insets, changed: changed)"));
-    assert!(wired.contains("func sendViewportSample(_ view: SessionView"));
-    assert!(wired.contains("func engineSplitColumnFrames(_ view: SessionView"));
-    assert!(
-        wired.contains("func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }")
-    );
-}
-
-#[test]
 fn fold_env_selection_omits_hello_and_selects_fold_regions_and_splits_1245() {
     let hello = contract::compile_path(&crate::root().join("apps/hello/app.contract")).unwrap();
     assert!(

@@ -316,6 +316,21 @@ pub trait Sole {
 }
 pub type Hook<'h> = Option<&'h mut dyn Sole>;
 
+impl Enclosing {
+    fn item<'a>(&'a self, scope: &'a mut dyn Scope, track_owned: bool) -> super::Item<'a> {
+        super::Item {
+            region: Some(self.region),
+            value: self.value.as_ref(),
+            index: self.index,
+            outer: scope,
+            context: self.context.clone(),
+            initializing: Default::default(),
+            track_owned,
+            track: None,
+        }
+    }
+}
+
 /// Run `f` in the scope `frames` enclose, outermost first, over `scope`.
 pub fn within<T>(
     frames: &[Enclosing],
@@ -338,16 +353,7 @@ pub(crate) fn within_tracking<T>(
                 let mut frame = call.frame(e.region, &e.context, scope, track_owned, None);
                 return within_tracking(rest, &mut frame, track_owned, f);
             }
-            let mut item = super::Item {
-                region: Some(e.region),
-                value: e.value.as_ref(),
-                index: e.index,
-                outer: scope,
-                context: e.context.clone(),
-                initializing: Default::default(),
-                track_owned,
-                track: None,
-            };
+            let mut item = e.item(scope, track_owned);
             within_tracking(rest, &mut item, track_owned, f)
         }
     }
@@ -739,6 +745,28 @@ impl Forest {
         )?;
         Ok((rows, live))
     }
+
+    // Each slot can read the values initialized before it in this arm.
+    fn initialize_arm(
+        &self,
+        next: usize,
+        p: &Plan,
+        frame: &mut super::Item<'_>,
+    ) -> Result<alloc::collections::BTreeMap<u32, Value>, Trap> {
+        for (slot, body) in &self.initializers[next] {
+            let value = exact_core_eval::run(body, p, frame)?;
+            let ty = p.slot(*slot).ty;
+            if !value.conforms(p, ty) {
+                return Err(Trap::SlotValue {
+                    slot: slot.0 as usize,
+                    typed: value.typed(p, ty),
+                });
+            }
+            frame.initializing.insert(slot.0, value);
+        }
+        Ok(core::mem::take(&mut frame.initializing))
+    }
+
     /// One branch of a region at `path`, keyed `key`, in its frame: the arm's state and
     /// its nodes, appended to `rows`.
     #[allow(clippy::too_many_arguments)]
@@ -776,20 +804,7 @@ impl Forest {
                 frame.value.cloned(),
                 frame.index,
                 Some(at.region),
-                || {
-                    for (slot, body) in &self.initializers[next] {
-                        let value = exact_core_eval::run(body, p, frame)?;
-                        let ty = p.slot(*slot).ty;
-                        if !value.conforms(p, ty) {
-                            return Err(Trap::SlotValue {
-                                slot: slot.0 as usize,
-                                typed: value.typed(p, ty),
-                            });
-                        }
-                        frame.initializing.insert(slot.0, value);
-                    }
-                    Ok(core::mem::take(&mut frame.initializing))
-                },
+                || self.initialize_arm(next, p, frame),
             )?
         } else {
             context.clone()

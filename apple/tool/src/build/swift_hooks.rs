@@ -9,14 +9,6 @@ pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 pub(super) mod window_hooks;
 pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts, owner_policy};
 
-/// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
-pub const IBEX_CARRIER_C_HEADER: &str = "\
-void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t);\n\
-bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
-const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
-void exact_ibex_carrier_free(void *);\n\
-bool exact_ibex_carrier_pump_session(void *, void *);\n";
-
 /// Delivery hooks for an app with `delivery.json`. They outrank the session view's private
 /// generic fallbacks: a launch the host refuses runs the embedded plan (LLP 1172.014 E5).
 const DELIVERY_HOOKS: &str = "\
@@ -50,6 +42,18 @@ func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: s
 /// The delivery hooks of an account product's scene (`account_origin.rs`).
 pub(super) fn account_delivery_hooks() -> String {
     super::account_origin::DELIVERY_HOOKS.to_owned()
+}
+
+/// Emit fold Swift hooks for test fixtures compiled without a full `Links.swift`.
+pub fn emit_fold_hooks(appearance: bool) -> String {
+    let mut out = String::from("import UIKit\n");
+    SwiftHooks {
+        fold_env: true,
+        appearance,
+        ..Default::default()
+    }
+    .emit_fold_hooks_body(&mut out);
+    out
 }
 
 /// Emit image-loader Swift hooks into `source` for test fixtures compiled without a session.
@@ -241,6 +245,7 @@ pub(super) struct SwiftHooks {
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub chrome_badges: bool,
+    pub chrome_readouts: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,
@@ -1121,6 +1126,14 @@ impl SwiftHooks {
         if self.images && self.row_recycle {
             out.push_str(
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
+            );
+        }
+        if self.images && self.row_recycle && !self.canvas {
+            out.push_str(
+                "@MainActor func renewNearbyImagesHook(_ view: SessionView) { view.renewNearbyImages() }\n",
+            );
+            out.push_str(
+                "@MainActor func startNearbyImagesHook(_ view: SessionView, _ scroll: UIScrollView, _ delta: Double) { view.startNearbyImages(scroll, delta) }\n",
             );
         }
         if self.images && self.appearance {
