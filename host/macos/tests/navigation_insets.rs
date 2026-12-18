@@ -414,6 +414,21 @@ precondition(doc.lines[0].runs[0].faceIndex == 2 && doc.lines[0].runs[0].colorRg
 precondition(doc.lines[0].runs[0].glyphs.count == 1 && doc.lines[0].runs[0].glyphs[0] == 42)
 precondition(ExglWire.decodeWire("{exgl_trunc}") == nil, "truncated exgl wire must fail closed")
 
+// Claim the last sibling through the fallback, then exhaust the same parent’s stack.
+let siblings = (0..<32).map {{ _ in SceneTextView() }}
+let parent = NSView()
+private var siblingPool = MacRetirePool()
+for sibling in siblings {{
+  parent.addSubview(sibling)
+  precondition(siblingPool.add(sibling))
+}}
+precondition(siblingPool.take(2, preferredParent: NSView()) === siblings.last)
+for sibling in siblings.dropLast().reversed() {{
+  precondition(siblingPool.take(2, preferredParent: parent) === sibling)
+}}
+precondition(siblingPool.take(2, preferredParent: parent) == nil)
+siblingPool.detachUnclaimed {{ _, _ in preconditionFailure("detached a claimed sibling") }}
+
 // 3. MacRetirePool same-parent reuse, leaf-only cross-parent cycle guard, and subtree-root detach.
 let parentA = NSView()
 let parentB = NSView()

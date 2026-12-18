@@ -152,15 +152,10 @@ private struct MacRetirePool {
   }
   mutating func take(_ slot: UInt8, preferredParent: NSView) -> NSView? {
     let key = Key(slot: slot, parent: ObjectIdentifier(preferredParent))
-    if var bucket = byParent[key] {
-      while let v = bucket.popLast() {
-        if claimed.insert(ObjectIdentifier(v)).inserted {
-          byParent[key] = bucket
-          return v
-        }
-      }
-      byParent.removeValue(forKey: key)
+    while let v = byParent[key]?.popLast() {
+      if claimed.insert(ObjectIdentifier(v)).inserted { return v }
     }
+    byParent.removeValue(forKey: key)
     // Cross-parent reuse takes only leaf views so subview attachment can never form a cycle.
     while let v = bySlot[Int(slot)].popLast() {
       if v.subviews.isEmpty && claimed.insert(ObjectIdentifier(v)).inserted { return v }
