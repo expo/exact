@@ -3916,6 +3916,7 @@ grow = [
   [28, "Use the default GTK title bar for fixed plans without routes or dialogs and keep Back for other windows (LLP 1231.000 D3)."],
   [52, "Reuse a bounded reduction of a shared raster for identical allocations at unit scale (LLP 1231.000 D3)."],
   [-2, "Reuse the native handoff for both checked and on-demand images (LLP 1231.000 D3)."],
+  [43, "Build GTK dialog widgets on first use and share their open state with window input (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
