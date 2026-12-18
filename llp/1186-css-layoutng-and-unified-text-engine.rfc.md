@@ -295,6 +295,11 @@ Block, flex and grid use `PositionedFit` to size a positioned descendant in its 
 
 ### Host-measured content
 
+On a label change the driver keeps the old text and measurement freshness
+once per box per turn. An earlier whole-box record already covers the
+label. A later box change takes its own record so rollback restores the box
+before restoring the original label. Inserted boxes need neither record.
+
 A measured leaf carries an immutable host measurement source for its epoch. The
 host posts a source citing the node's epoch it measured against; a post citing an
 older epoch is refused, so a late write cannot replace newer metrics, and reposting
@@ -370,6 +375,12 @@ a line aligns; its first baseline stays unset, so a flex or grid container
 synthesizes one from its border box. A line aligns an inline-flex or
 inline-grid box on its first baseline and an inline-block on its last. A
 tree without a button builds no such frame. A button that establishes columns fits its outer box to the intrinsic widths of its tracks and gaps. Each anonymous column uses its assigned track width. The style writer sets the control’s sizing mode to `LeafSizing::Button` without allocating a column style so an enclosing column break moves the control as one box. Its own forced break reaches the outer row. Breaks inside its formatting context stay inside. A supplied font permits automatic block, flex and grid labels. Compound labels across an intervening scroller or a dependent nested control retain the mixed-formatting refusal. A direct flex or grid label inside a percentage-height button needs its own sizing offer. A label with fixed lengths on one or both axes can use its button’s inner layout when the in-flow button has a fixed width and height. The outer block, flex or grid lays out the button, including any flex shrink. An empty button without columns reads its own style once to validate its contents. For a button with H ancestors and D visible or skipped descendant roots visited before reaching another button or a hidden subtree, each validation reads at most 1 + H + D styles. A fitted frame validates once across its sizing passes. A reused frame needs no validation.
+
+In Tier 2, an in-flow block text leaf with a fixed width and automatic
+height can contribute to a button’s intrinsic size, even inside a row.
+The label’s width is known before the button is sized.
+The core layout test `tier2_reveals_an_auto_sized_button_with_a_fixed_width_label`
+checks that a press reveals the button and publishes the label’s width and glyphs.
 
 A fixed-width, fixed-height block button supplies a definite inner
 width to a direct Tier-2 block text leaf. An in-flow caption can use a
