@@ -1197,9 +1197,19 @@ component App:
     let rows = super::super::location_rows(&plan, &params);
     let table = exact_location::Routes::with_reserved_literals(&rows).unwrap();
 
-    assert_eq!(table.open("/items/new").unwrap().destination().route(), "create");
-    assert_eq!(table.open("/items/newer").unwrap().destination().route(), "item");
-    let shadowed = [("id".to_owned(), exact_location::Parameter::Text("new".to_owned()))].into();
+    assert_eq!(
+        table.open("/items/new").unwrap().destination().route(),
+        "create"
+    );
+    assert_eq!(
+        table.open("/items/newer").unwrap().destination().route(),
+        "item"
+    );
+    let shadowed = [(
+        "id".to_owned(),
+        exact_location::Parameter::Text("new".to_owned()),
+    )]
+    .into();
     let refusal = table.destination("item", shadowed).unwrap_err();
     assert_eq!(refusal.reason, exact_location::Reason::UnknownRoute);
     assert_eq!(refusal.detail, "item");
