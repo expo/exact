@@ -39,6 +39,34 @@ extension ExactMacAppDelegate {
     func midpoint(_ view: NSView) -> NSPoint {
       view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: host)
     }
+    @discardableResult
+    func checkCursor(_ name: String, _ x: CGFloat, _ expected: NSCursor, y: CGFloat? = nil)
+      -> NSPoint
+    {
+      let view = host.views[find(name)!]!
+      let p = view.convert(NSPoint(x: x, y: y ?? view.bounds.midY), to: nil)
+      NSCursor.crosshair.push()
+      defer { NSCursor.pop() }
+      host.cursorUpdate(
+        with: NSEvent.enterExitEvent(
+          with: .cursorUpdate, location: p, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 2, trackingNumber: 0, userData: nil)!)
+      guard NSCursor.current == expected, host.currentCursor == expected else {
+        fatalError("wrong cursor over \(name) at \(x): \(NSCursor.current)")
+      }
+      return p
+    }
+    checkCursor("box", 8, .pointingHand)
+    checkCursor("link", 8, .pointingHand)
+    let besideLink = checkCursor("paragraph", 95, .arrow)
+    let overLink = checkCursor("paragraph", 8, .pointingHand)
+    guard let link = host.contentHit(at: overLink), link === host.views[find("inline")!]
+    else { fatalError("the inline cursor and press must target the same link") }
+    checkCursor("wrapped", 8, .pointingHand, y: 8)
+    checkCursor("wrapped", 8, .pointingHand, y: 24)
+    checkCursor("wrapped", 68, .arrow, y: 24)
+
     func checkRotation(_ name: String, _ direction: CGFloat) {
       guard let id = find(name), let view = host.views[id], let snapshot = host.snapshot else {
         fatalError("missing rotated control")
@@ -65,11 +93,28 @@ extension ExactMacAppDelegate {
     guard let hit = host.contentHit(at: location), hit === host.views[find("pick")!] else {
       fatalError("missing pick control at \(location)")
     }
-    func edge(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    func edge(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = [], at p: NSPoint? = nil)
+      -> NSEvent
+    {
       NSEvent.mouseEvent(
-        with: type, location: location, modifierFlags: flags,
+        with: type, location: p ?? location, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
         context: nil, eventNumber: 3, clickCount: 2, pressure: type == .leftMouseUp ? 0 : 0.5)!
+    }
+    var opened: [String] = []
+    host.externalLinks.open = { url in
+      opened.append(url.absoluteString)
+      return true
+    }
+    host.mouseMoved(with: edge(.mouseMoved, at: overLink))
+    guard NSCursor.current == .pointingHand else { fatalError("mouse move missed inline link") }
+    link.mouseDown(with: edge(.leftMouseDown, at: overLink))
+    link.mouseUp(with: edge(.leftMouseUp, at: besideLink))
+    guard opened.isEmpty else { fatalError("released outside the link") }
+    link.mouseDown(with: edge(.leftMouseDown, at: overLink))
+    link.mouseUp(with: edge(.leftMouseUp, at: overLink))
+    guard opened == ["https://example.test/details"] else {
+      fatalError("inline link opened \(opened)")
     }
     hit.mouseDown(with: edge(.leftMouseDown))
     hit.mouseUp(with: edge(.leftMouseUp, flags: [.command, .shift, .option]))
@@ -195,6 +240,8 @@ extension ExactMacAppDelegate {
     until("only the explicit press and no stale release") {
       text("edges") == "DUDMUDM/2" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
+    checkCursor("paragraph", 8, .arrow)
+    checkCursor("paragraph", 48, .pointingHand)
 
     // The toolbar can take the hit between mouse down and mouse up.
     window.styleMask.insert(.fullSizeContentView)

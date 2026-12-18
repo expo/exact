@@ -293,14 +293,6 @@ extension SessionView {
     node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
   }
 
-  private func pressTarget(_ id: UInt32, in snapshot: Snapshot) -> ExactSceneNode? {
-    guard let node = snapshot.node(id), snapshot.acceptsTarget(id, generation: node.generation),
-      node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable,
-      hasCommandLayout(node, in: snapshot)
-    else { return nil }
-    return node
-  }
-
   func performAccessiblePress(
     _ id: UInt32, shortcut: Bool = false, queuedGeneration: UInt32? = nil, mouse: NSEvent? = nil,
     stillEligible: () -> Bool = { true }
@@ -312,14 +304,26 @@ extension SessionView {
     if !shortcut, queuedGeneration == nil, appToolbarBack(self)?.id == id {
       return stillEligible() && performNavigationBack()
     }
+    func pressTarget() -> ExactSceneNode? {
+      guard let node = snapshot.node(id), snapshot.acceptsTarget(id, generation: node.generation),
+        node.flags & (SceneFlag.pressable | SceneFlag.disabled) == SceneFlag.pressable
+      else { return nil }
+      if !hasCommandLayout(node, in: snapshot) {
+        guard MacInlineRuns.enabled, macosHasHrefs, let mouse,
+          let link = views[id] as? SceneLinkTextView,
+          contentHit(at: mouse.locationInWindow) === link
+        else { return nil }
+      }
+      return node
+    }
     // AppKit already consumed a queued shortcut. If its target changed, skip
     // this command without losing the keys waiting behind it.
-    guard let node = pressTarget(id, in: snapshot) else { return queuedGeneration != nil }
+    guard let node = pressTarget() else { return queuedGeneration != nil }
     if let queuedGeneration, queuedGeneration != node.generation { return true }
     // The edit can remove or disable the command before the press is posted.
     let ready = prepareAppFieldPress(self) {
       self.session == session && self.snapshot === snapshot
-        && pressTarget(id, in: snapshot)?.generation == node.generation
+        && pressTarget()?.generation == node.generation
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
