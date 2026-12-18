@@ -1122,9 +1122,13 @@ in short paragraphs and in paragraphs padded with Latin text and
 spaces. Mix 127 units of Nko with 128 units from another block.
 One Mandaic letter must move measurement to the worker.
 [Type across a pending layout](../host/windows/tests/multiline/reflow/dense.rs)
-in Sinhala, Tibetan, Mongolian, Tai Tham, Brahmi and Adlam. Compare
-Undo, Redo, caret, text service hits, selection bounds and field
-pixels with a fresh layout.
+in Sinhala, Tibetan, Mongolian, Tai Tham, Brahmi, Gurung Khema,
+Miao and Adlam. Compare Undo, Redo, caret, text service hits,
+selection bounds and field pixels with a fresh layout.
+
+In the Gurung Khema and Miao fields, repeat four letters and a
+space 32 times. The 128 letters occupy exactly 256 UTF-16 units
+and must put layout on the worker. The spaces do not count.
 
 For 24 of the affected scripts, fill about 2,048 UTF-16 units with
 short runs separated by spaces. In each cycle append W and wait for
