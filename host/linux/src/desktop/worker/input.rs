@@ -75,6 +75,8 @@ pub(in crate::desktop) enum Action {
     Back(u64),
     Scroll(Target, exact_engine_api::ScrollPosition),
     Press(Target),
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    Link(Target, origin::links::Request),
     Menu(Target, Box<layers::Command>),
     Dismiss(u64, u64, usize),
     #[cfg(feature = "commands")]
@@ -170,4 +172,34 @@ impl Pickers {
             && picker.accepts(text)
             && engine.picker(target.node).as_ref() == Some(picker)
     }
+}
+
+pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Backend) -> bool {
+    let meta = surface.view.companion.nodes.get(&t.node);
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    if surface.collection_modal.is_some() && meta.is_some_and(|m| m.href.is_some()) {
+        return true;
+    }
+    if meta.is_some_and(|m| m.popover.is_some()) {
+        return true;
+    }
+    let link = meta
+        .filter(|meta| !meta.has_press)
+        .and_then(|meta| meta.href.as_deref())
+        .filter(|url| api::web_link(url));
+    if let Some(url) = link {
+        #[cfg(feature = "reader-trial")]
+        if _host.provider().documents().is_some() {
+            return true;
+        }
+        #[cfg(feature = "showcase")]
+        if _host.provider().regions().is_some() {
+            return true;
+        }
+        let url = url.to_owned();
+        glib::idle_add_once(move || entry::launch(&url, None));
+        return true;
+    }
+
+    false
 }
