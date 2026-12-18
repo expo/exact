@@ -392,6 +392,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [2, "Verify the selected Linux presenter before publishing a routed device collection (LLP 1231.000 D10)."],
   [1, "Preserve the window service policy when adding gestures (LLP 1231.000 D9)."],
   [3, "Distinguish public activity feeds from local windows in check and build output (LLP 1231.000 D30)."],
   [19, "Package the live drawing presenter and publish its evolution contract (LLP 1231.000 D30)."],
@@ -3683,6 +3684,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [9, "Check a routed collection without opening its store and exercise navigation against isolated data (LLP 1231.000 D10)."],
   [31, "Wait for account rows, bind Back to the displayed visit and dismiss its dialog first (LLP 1231.000 D23)."],
   [551, "Import bounded private copies from the GTK file chooser and preview them in the owning session (LLP 1231.000 D22)."],
   [423, "Keep date and time drafts local to GTK and check each confirmation on the session worker (LLP 1231.000 D22)."],
@@ -3875,6 +3877,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [-1, "Use the existing route support for Linux device collections (LLP 1231.000 D10)."],
   [21, "Select a Linux file picker and admit direct image previews from picked records (LLP 1231.000 D22)."],
   [9, "Select a compatible Linux command presenter for date and time inputs (LLP 1231.000 D22)."],
   [17, "Check lift shape pairs and background roles on draggable Linux links (LLP 1231.000 D21)."],
