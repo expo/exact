@@ -433,7 +433,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         inputs: None,
     };
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(any(exact_native, not(exact_core_no_std)))]
     let apple = uikit || host == AdmissionHost::AppKit;
     #[cfg(not(exact_core_no_std))]
     let rotations = styles.and_then(|unit| unit.paint?.rotation);
@@ -1390,7 +1390,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         (columns.admit)(p, &mut a);
     }
     #[cfg(any(exact_native, not(exact_core_no_std)))]
-    let sheet_host = uikit || host == AdmissionHost::AndroidCanvas;
+    let sheet_host = apple || host == AdmissionHost::AndroidCanvas;
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(p, sheet_host, &mut a);

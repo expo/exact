@@ -336,7 +336,7 @@ fn grabber(value: &str) -> Option<u32> {
     }
 }
 
-/// The build tool checks the same closed choices as the mounted sheet reader.
+/// The build tool checks the same closed choices as the mounted sheet readers.
 #[cfg(not(exact_core_no_std))]
 pub(crate) fn check_sheet(
     plan: &Plan,

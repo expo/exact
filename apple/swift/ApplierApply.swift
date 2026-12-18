@@ -276,6 +276,9 @@ extension SessionView {
         entries: navChanged ? Array(entryNodes) : [],
         inert: inertRoots ?? [])
     #endif
+    #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
+      if !whole { addTitleFrames(revision, &geometry) }
+    #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
@@ -1271,7 +1274,12 @@ extension SessionView {
           // when the label's origin is on a pixel. Never lose a final line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
-        let resolved = stripBacking(object, backing)
+        var resolved = stripBacking(object, backing)
+        #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
+          if object is SceneScroll {
+            resolved = titleBacking(id, target, resolved)
+          }
+        #endif
         if instantFrame {
           UIView.performWithoutAnimation {
             cancelFoldAnimations(self, object.layer, verticalOnly: false)
