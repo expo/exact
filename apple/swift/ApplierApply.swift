@@ -987,22 +987,14 @@ extension SessionView {
         : n.flags & SceneFlag.scrolls != 0
           ? PlatformScroll.self
           : (n.kind == SceneKind.box.rawValue ? PlatformBox.self : PlatformLabel.self)
-      if n.kind == SceneKind.canvas.rawValue, let canvasType = canvasViewType() {
-        type = canvasType
-      }
-      if n.kind == SceneKind.video.rawValue, let videoType = videoViewType(self) {
-        type = videoType
-      }
-      if n.kind == SceneKind.nativeview.rawValue, let nativeType = nativeViewType(self) {
-        type = nativeType
-      }
-      if n.kind == SceneKind.text.rawValue, let glyphType = tier2TextViewType(id) {
-        type = glyphType
-      }
+      if n.kind == SceneKind.canvas.rawValue { type = canvasViewType() ?? type }
+      if n.kind == SceneKind.video.rawValue { type = videoViewType(self) ?? type }
+      if n.kind == SceneKind.nativeview.rawValue { type = nativeViewType(self) ?? type }
+      if n.kind == SceneKind.text.rawValue { type = tier2TextViewType(id) ?? type }
       type = selectedViewType(self, n) ?? type
       #if ACCESSIBILITY
         type = separatorViewType(self, id, type)
-        if let progress = progressType(n) { type = progress }
+        type = progressType(n) ?? type
         if recreatesOnState(id) { remove(id) }
       #endif
       #if HREFS
