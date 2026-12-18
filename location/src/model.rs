@@ -717,8 +717,8 @@ impl<'a> Routes<'a> {
     }
 
     fn checked(rows: &'a [Route<'a>], mut index: RouteIndex<'a>) -> Result<Self, Refusal> {
-        // A full literal declared before a capture always reserves that one path: lookup keeps the earliest row, and a
-        // destination naming it through the capture is refused. Tables with tabs or static pages (`/shop/bookmarks`
+        // A route declared before another reserves the paths where its literal stands against the later capture: lookup
+        // keeps the earliest row, and a destination naming such a path through the capture is refused. Tables with tabs or static pages (`/shop/bookmarks`
         // before `/shop/:category`) need it as much as plain ones.
         index.reserve_literals = true;
         for (i, row) in rows.iter().enumerate() {

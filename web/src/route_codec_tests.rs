@@ -1424,3 +1424,37 @@ console.log(JSON.stringify({
     assert_eq!(to_pairs("shadowed"), rust_shadowed_back);
     assert_eq!(to_pairs("normal"), rust_normal_back);
 }
+
+// A mixed route reserves its literal against a later capture in the browser codec too, not only a full literal path.
+#[test]
+fn a_mixed_route_reserves_its_literal_in_the_browser_codec() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/"
+    editPost "/edit/:kind/:created"
+    userArt "/:username/art/:created"
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut js = emit_for_plan(&plan);
+    js.push_str(
+        r#"
+const art = routeRows.find(r => r.name === 'userArt');
+let refused;
+try { routePathname(art, { username: 'edit', created: '1', kind: '' }); } catch (e) { refused = e; }
+if (refused?.reason !== 'UnknownRoute') throw Error('shadowed capture allowed');
+if (routePathname(art, { username: 'ada', created: '1', kind: '' }) !== '/ada/art/1') throw Error('free capture refused');
+if (routeURL('/edit/art/1').row.name !== 'editPost') throw Error('earlier route did not win');
+"#,
+    );
+    let output = crate::tests::bun::run(&js);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

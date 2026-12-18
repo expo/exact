@@ -775,13 +775,12 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         );
         if spec.reserve_literals {
             js.push_str(concat!(
-                "const reservedPaths=new Map(routeRows.filter(r=>!r.notfound&&!r.parts.some(p=>p.startsWith(':')))",
-                ".map(r=>['/'+r.parts.join('/'),r]));",
                 "const routePathname=(row,params)=>{const path=",
             ));
             js.push_str(&path);
             js.push_str(concat!(
-                ",owner=reservedPaths.get(path);",
+                ",segs=path==='/'?[]:path.slice(1).split('/'),",
+                "owner=routeRows.find(r=>!r.notfound&&r.parts.length===segs.length&&r.parts.every((p,i)=>p.startsWith(':')?!!segs[i]&&(!r.pages||r.pages.includes(segs[i])):p===segs[i]));",
                 "if(owner&&owner!==row)urlRefuse('UnknownRoute',row.name,'choose a path value that does not name a reserved literal');",
                 "return path;};",
             ));
