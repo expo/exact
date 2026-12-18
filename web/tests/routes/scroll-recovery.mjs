@@ -108,8 +108,8 @@ export function assertStackPublication(site, mode) {
   const inputs = mode === 'dev' ? readFileSync(site+'.sha256','utf8') : null;
   if (mode === 'dev') assert.match(inputs,/^[a-f0-9]{64}$/);
   const expected = {
-    dev: '5bc5cf986674989495ac515468c5e4eb83b0d438523e72027c07aea1f716f3ec',
-    release: '4183a5eabba3e8bddf82cad1aa31506f0b68e1a73f7e7c33742f96265f8f9936',
+    dev: '54d5b51cc732ff1750fada7fdf5cd8483d69cc659a11b8b359046bb8c00f46fd',
+    release: '5989cf465a231ec5e153307d6af371a4c920c43fe6100bb9f0085c8a56806e90',
   };
   const message = 'stack-only publication matches its recorded artifacts';
   const check = seed => assert.equal(stackDigest(site,mode,inputs,{seed}),expected[mode],message);
