@@ -72,11 +72,17 @@ impl Placement {
 }
 
 impl List {
+    /// A live port can still show the rows before both the published correction
+    /// and this edit, which reaches the planner after row selection.
     pub(super) fn deferred_offset(&self) -> Option<f64> {
-        if self.placement.revealed {
+        let planner = &self.placement.planner;
+        if self.placement.revealed
+            || planner.gesture_epoch().is_none()
+            || planner.unapplied() + self.displacement == 0.
+        {
             return None;
         }
-        self.placement.planner.deferred_offset(self.displacement)
+        planner.host_offset()
     }
 
     /// Subscribe separately from the keys. A policy-only change must not walk

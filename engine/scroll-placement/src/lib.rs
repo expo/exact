@@ -255,14 +255,9 @@ impl Planner {
             .unwrap_or(0.)
     }
 
-    /// The port a gesture still shows while the host defers an anchor.
-    /// Include the current edit, which reaches the planner after row selection.
-    pub fn deferred_offset(&self, displacement: f64) -> Option<f64> {
-        if self.gesture_epoch().is_some() && self.unapplied() + displacement != 0. {
-            self.has(F_HAS_POS).then_some(self.pos[0])
-        } else {
-            None
-        }
+    /// Last position reported or acknowledged by the host, before outstanding corrections.
+    pub fn host_offset(&self) -> Option<f64> {
+        self.has(F_HAS_POS).then_some(self.pos[0])
     }
 
     /// A host offset in core's frame, which already holds every published
@@ -309,10 +304,7 @@ impl Planner {
         }
         if !self.has(F_HAS_RUN) {
             self.seq.2 = self.seq.2.wrapping_add(1).max(1);
-            let from = self
-                .has(F_HAS_POS)
-                .then_some(self.pos[0])
-                .unwrap_or(f64::NAN);
+            let from = self.host_offset().unwrap_or(f64::NAN);
             self.run = [0., 0., from];
             self.flags |= F_HAS_RUN;
         }
