@@ -1574,7 +1574,10 @@ decoded compressed bundles, retain their own bytes; when an owned bytecode
 pool exceeds 64 KiB and compresses meaningfully, it is stored in 16 KiB
 LZ4-framed pages behind a bounded 16-page LRU cache after validating
 against the input buffer. Both paths validate the same tables before
-admission.
+admission. Editing a plan detaches its bytecode into one writable buffer.
+Appending preserves every existing offset. Replacing the pool discards
+the old pages without decoding them. Other copies keep their original
+bytes and cache.
 
 The workspace uses its own window worker for input, layout and app
 replies. AppKit owns the split view, table, panels and native editors.
