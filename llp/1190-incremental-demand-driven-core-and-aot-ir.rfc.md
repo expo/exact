@@ -947,6 +947,12 @@ If the engine cannot establish that, rebuild the projection. The
 `refill_equivalence` tests compare both paths through scrolling, height
 changes, a route push and a tab badge update.
 
+The `hidden_bar_list` tests require the same counts of comparisons,
+bytes copied and sites projected when unrelated labels grow from two
+to 140. They compare against a full projection after refusal and retry,
+when a covered visit reveals a header, and when an edit replaces a
+scroll target, Back control or menu trigger.
+
 A first mount uses the slot plus one. For reused slots, index the
 generation and number by slot, and the slot identity by number. Keep
 each index in sorted pages of at most 256 entries. Split a full page
