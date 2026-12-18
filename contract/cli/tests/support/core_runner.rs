@@ -511,6 +511,9 @@ impl<D: DataSource> Runner<D> {
         let roles = roles::Installed::new(roles::Roles::new(bridge::role_overrides(&plan)));
         let _scope = roles::bind(roles.roles());
         let mut engine = build_engine(plan, 1, vp, native)?;
+        if viewport.preferences.bits() != 0 {
+            Self::apply_preferences(&mut engine, viewport.preferences)?;
+        }
         engine.open(url).map_err(|e| format!("{e:?}"))?;
         if let Some(router) = carried_router {
             let v = engine.set_committed_router(router);
@@ -565,12 +568,12 @@ impl<D: DataSource> Runner<D> {
         }
         self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
         let prev_env = self.kernel.env();
-        let prev_bold = self.kernel.bold_text;
         self.kernel = TestKernel::from_tree(self.snapshot.tree().clone());
         if prev_env != Env::default() {
             let _ = self.kernel.set_env(prev_env);
         }
-        self.kernel.set_bold_text(prev_bold);
+        self.kernel
+            .set_bold_text(self.viewport.preferences.bold_text);
         if (self.root_font_size - 16.0).abs() > f32::EPSILON {
             let _ = self.kernel.set_root_font_size(self.root_font_size);
         }
@@ -919,19 +922,26 @@ impl<D: DataSource> Runner<D> {
         Ok(Some(()))
     }
 
+    fn apply_preferences(engine: &mut CoreEngine, prefs: Preferences) -> Result<Verdict, String> {
+        let mut sample = engine.viewport_sample();
+        sample.preferences = prefs.bits();
+        match engine.resize_with_sample(sample) {
+            verdict @ (Verdict::Accepted | Verdict::Idle) => Ok(verdict),
+            verdict => Err(format!("preferences refused: {verdict:?}")),
+        }
+    }
+
     pub fn set_preferences(&mut self, prefs: Preferences) -> Result<Option<CommitReceipt>, String> {
         if self.viewport.preferences == prefs {
             return Ok(None);
         }
-        let mut sample = self.engine.viewport_sample();
-        sample.preferences = prefs.bits();
-        match self.engine.resize_with_sample(sample) {
-            Verdict::Accepted => self.refresh(),
-            Verdict::Idle => {}
-            verdict => return Err(format!("preferences refused: {verdict:?}")),
-        }
+        let verdict = Self::apply_preferences(&mut self.engine, prefs)?;
         self.viewport.preferences = prefs;
-        self.kernel.set_bold_text(prefs.bold_text);
+        if verdict == Verdict::Accepted {
+            self.refresh();
+        } else {
+            self.kernel.set_bold_text(prefs.bold_text);
+        }
         Ok(Some(CommitReceipt {
             epoch: self.engine.turns(0).len() as u64 + 1,
             layout_invalidated: true,
@@ -1365,35 +1375,55 @@ impl<D: DataSource> Runner<D> {
 pub mod agent {
     use super::{DataSource, Runner, ViewId};
     use exact_kernel_style::PropValue;
+    use exact_plan::{Plan, TypesId, Value};
     use serde_json::{json, Map, Value as Json};
 
+    fn typed(plan: &Plan, ty: TypesId, value: &Value) -> Json {
+        let row = plan.type_(ty);
+        match value {
+            Value::Record(items) => row
+                .fields
+                .iter()
+                .zip(items.iter())
+                .map(|(id, item)| {
+                    let field = plan.field(id);
+                    (plan.str(field.name).to_owned(), typed(plan, field.ty, item))
+                })
+                .collect(),
+            Value::List(items) => items
+                .iter()
+                .map(|v| typed(plan, row.elem.unwrap(), v))
+                .collect(),
+            Value::Option(Some(v)) => typed(plan, row.elem.unwrap(), v),
+            _ => {
+                let mut text = String::new();
+                exact_plan_observe::encode(value, &mut text);
+                serde_json::from_str(&text).unwrap()
+            }
+        }
+    }
+
     pub fn state<D: DataSource>(r: &Runner<D>) -> String {
+        let plan = r.plan();
         let mut slots = Map::new();
-        for s in &r.plan().slots {
-            if s.owner.is_none() {
-                let name = r.plan().str(s.name);
-                if let Some(v) = r.slot(name) {
-                    let mut text = String::new();
-                    exact_plan_observe::encode(v, &mut text);
-                    slots.insert(
-                        name.to_owned(),
-                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
-                    );
-                }
+        for s in plan.slots.iter().filter(|s| s.owner.is_none()) {
+            let name = plan.str(s.name);
+            if let Some(v) = r.slot(name) {
+                slots.insert(name.to_owned(), typed(plan, s.ty, v));
             }
         }
         let mut derives = Map::new();
-        for d in &r.plan().derives {
-            if d.owner.is_none() {
-                let name = r.plan().str(d.name);
-                if let Some(v) = r.derive(name) {
-                    let mut text = String::new();
-                    exact_plan_observe::encode(v, &mut text);
-                    derives.insert(
-                        name.to_owned(),
-                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
-                    );
-                }
+        for d in plan.derives.iter().filter(|d| d.owner.is_none()) {
+            let name = plan.str(d.name);
+            if let Some(v) = r.derive(name) {
+                derives.insert(name.to_owned(), typed(plan, d.ty, v));
+            }
+        }
+        let mut resources = Map::new();
+        for row in &plan.resources {
+            let name = plan.str(row.name);
+            if let Some(v) = r.resource(name) {
+                resources.insert(name.to_owned(), typed(plan, row.ty, v));
             }
         }
         let head = r.head();
@@ -1401,7 +1431,8 @@ pub mod agent {
         for (name, value) in head.fields() {
             fields[name] = json!(value);
         }
-        json!({ "slots": slots, "derives": derives, "head": fields }).to_string()
+        json!({ "slots": slots, "derives": derives, "resources": resources, "head": fields })
+            .to_string()
     }
 
     pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
