@@ -10,6 +10,10 @@ pub(crate) fn release_single_session(
     census: &crate::census::Census,
     tx_split: bool,
 ) -> bool {
+    let large_range = |r: &exact_plan::RegionsRow| {
+        crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
+    };
+    let large = || plan.nodes.len() >= 48 || plan.regions.iter().any(large_range);
     !options.development
         && options.fragment.is_none()
         && census.embed.is_none()
@@ -18,7 +22,7 @@ pub(crate) fn release_single_session(
         && !crate::routes::visit_state(plan)
         && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
-        && (tx_split || plan.nodes.len() >= 48 || shared_columns(plan, census))
+        && (tx_split || large() || shared_columns(plan, census))
 }
 
 // Copies of one shared column add data, so crossing the size threshold
