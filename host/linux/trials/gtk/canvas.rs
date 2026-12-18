@@ -779,6 +779,8 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         let activities = if let Some(make) = service {
             let mut service = make();
             service.origin = origin;
+            #[cfg(all(feature = "drawing-activities", feature = "signed-network"))]
+            service.subscribe(channels.input.clone());
             if core.set_activities(true, None) != Verdict::Accepted {
                 return Err("cannot link the activity display".into());
             }
@@ -862,7 +864,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
         ))]
         if let (Some(active), Some(cancelled)) = (active, live) {
             return active.control(channels.input.clone(), cancelled, |control| {
-                worker::controlled::<false, _>(
+                worker::drive::<false, _>(
                     session,
                     worker::Interactions {
                         routed,
@@ -877,7 +879,7 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
                 )
             });
         }
-        worker::drive::<false>(
+        worker::drive::<false, _>(
             session,
             worker::Interactions {
                 routed,
@@ -888,6 +890,8 @@ fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'static>(
             font.row,
             origin,
             channels,
+            #[cfg(feature = "signed-live")]
+            None,
         )
     });
     #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
@@ -1292,8 +1296,8 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
     fn settle(&mut self) -> Result<(), String> {
         self.pump()
     }
-    fn appearance(&mut self, dark: bool) -> Result<(), String> {
-        if self.engine.set_platform_dark(dark)? {
+    fn appearance(&mut self, dark: bool, accent: Option<u32>) -> Result<(), String> {
+        if self.engine.set_platform_appearance(dark, accent)? {
             self.pump()?;
         }
         Ok(())

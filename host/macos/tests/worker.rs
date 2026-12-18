@@ -899,6 +899,7 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
 #[test]
 fn routed_lists_post_navigation_and_read_only_the_shown_viewport() {
     let plan = contract::compile(include_str!("mail/navigation.contract")).unwrap();
+    let sheets = contract::compile(include_str!("mail/sheet-chain.contract")).unwrap();
     let mut config = MacosAppConfig::defaults_for("Inbox");
     for worker in [true, false] {
         config.worker_engine = worker;
@@ -922,6 +923,10 @@ fn routed_lists_post_navigation_and_read_only_the_shown_viewport() {
                 "{entry}"
             );
         }
+        let (sheet_header, _) = emit_links(&select_for_plan(&sheets, &config, true));
+        assert_eq!(sheet_header.contains("exact_worker_update_sheet("), worker);
+        assert!(sheet_header.contains("ExactSheetGeometry"));
+        assert!(!header.contains("ExactSheetGeometry"));
         assert!(swift.contains("final class AppRoutePane"));
         assert!(swift.contains("final class MacRouteSheet: NSWindow"));
         let pushes = contract::compile(
@@ -933,6 +938,7 @@ fn routed_lists_post_navigation_and_read_only_the_shown_viewport() {
         let (header, swift) = emit_links(&select_for_plan(&pushes, &config, true));
         assert!(!header.contains("exact_worker_update_owner"));
         assert!(!swift.contains("exact_worker_update_owner"));
+        assert!(!swift.contains("reportSheet"));
         assert!(!swift.contains("AppRoutePane"));
         assert!(!swift.contains("MacRouteSheet"));
     }
@@ -1080,6 +1086,41 @@ fn fieldbook_workspace_waits_for_engine_and_store_before_discard() {
         let (_, swift) = emit_links(&single);
         assert!(swift.contains("reg.register(win, sessionId:"));
         assert!(swift.contains("MacWorkspace.review(windows:"));
+    }
+}
+
+#[test]
+fn adjusted_scroll_reads_link_only_for_scroll_readers() {
+    let source = r#"
+type Insets = { top: number, right: number, bottom: number, left: number }
+type Adjustment = { adjustedContentInset: Insets }
+type Box = { available: bool, scroll: Adjustment? }
+component App
+  resource box = exactGeometry("port") as shape Box
+  view
+    list id="port" virtualized=true width=200 height=100 estimated-item-height=40
+      for i in [1,2,3] key=`row${i}`
+        row height=40
+          text (box.available ? "ready" : "waiting")
+"#;
+    for reads in [false, true] {
+        let schema = if reads { ", scroll: Adjustment?" } else { "" };
+        let plan = contract::compile(&source.replace(", scroll: Adjustment?", schema)).unwrap();
+        for worker in [false, true] {
+            let mut config = MacosAppConfig::defaults_for("Clip");
+            config.worker_engine = worker;
+            let selected = select_for_plan(&plan, &config, true);
+            assert_eq!(selected.worker_engine, worker);
+            assert_eq!(selected.scroll_geometry, reads);
+            assert!(!selected.scroll_policy);
+            assert!(!selected.viewport);
+            let (header, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("final class MacScrollGeometry"), reads);
+            assert_eq!(
+                header.contains("exact_worker_next_scroll_geometry"),
+                reads && worker
+            );
+        }
     }
 }
 
@@ -1330,6 +1371,59 @@ fn only_routed_header_search_links_the_toolbar_editor() {
                 expected
             );
         }
+    }
+}
+
+#[test]
+fn appkit_date_picker_links_with_its_bounds_reader() {
+    let config = MacosAppConfig::defaults_for("Calendar");
+    let dir = tempfile::tempdir().unwrap();
+    for (kind, expected) in [
+        ("date", true),
+        ("time", true),
+        ("range", false),
+        ("text", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Entry\"\n"
+        ))
+        .unwrap();
+        exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
+        for release in [true, false] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.date_picker, expected, "{kind}");
+            let (_, swift) = emit_links(&selected);
+            assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_date_picker_round_trips_native_actions_after_reuse() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    let bin = dir.path().join("picker");
+    std::fs::write(&main, include_str!("DatePickerHarness.swift")).unwrap();
+    assert!(Command::new("xcrun")
+        .args([
+            "swiftc",
+            "../../apple/scene/PickerValue.swift",
+            "swift/MacDatePicker.swift"
+        ])
+        .arg(main)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    for zone in ["America/Los_Angeles", "Pacific/Kiritimati"] {
+        assert!(Command::new(&bin)
+            .env("TZ", zone)
+            .status()
+            .unwrap()
+            .success());
     }
 }
 
