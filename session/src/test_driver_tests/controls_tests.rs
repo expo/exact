@@ -186,6 +186,82 @@ test "missing control":
 }
 
 #[test]
+fn seeded_expect_name_reads_only_the_target_controls_current_name() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state opened = false
+  action toggle:
+    opened = !opened
+  view:
+    column:
+      button "View" press=toggle aria-label=(opened ? "Close photo" : "Open photo") testId="photo"
+      button press=toggle disabled=true testId="save":
+        text "Save"
+        text "›" aria-hidden=true
+      input aria-label="View" testId="field"
+      text "Caption" testId="caption"
+      column display="none":
+        button "Hidden" press=toggle testId="hidden"
+      column aria-hidden=true:
+        button "Private" press=toggle testId="private"
+      input aria-label=(opened ? "Title" : "  ") testId="blank"
+"#,
+    )
+    .unwrap();
+    let script = r#"test "read the name":
+  expect text "photo" == "View"
+  expect name "photo" == "Open photo"
+  expect name "save" == "Save"
+  expect name "field" == "View"
+  expect state opened == false
+  expect name "photo" == "View"
+  expect name "Open photo" == "Open photo"
+  expect name "caption" == "Caption"
+  expect name "hidden" == "Hidden"
+  expect name "private" == "Private"
+  expect name "blank" == "Title"
+  tap "photo"
+  expect name "photo" == "Close photo"
+"#;
+    let mode = CompileMode::Authored;
+    let tests = parse(&dir.0, script, mode).unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            assert_eq!(
+                result.assertions,
+                [
+                    r#"expected name "photo" to be "View", got "Open photo""#,
+                    r#"no node has test ID "Open photo""#,
+                    r#"no accessible control has test ID "caption""#,
+                    r#"no accessible control has test ID "hidden""#,
+                    r#"no accessible control has test ID "private""#,
+                    r#"expected name "blank" to be "Title", got "  ""#,
+                ]
+            );
+            let before = client.checkpoint();
+            assert!(matches!(
+                call(client, Op::TestName("photo".into()))?,
+                Answer::TestName(Ok(name)) if name == "Close photo"
+            ));
+            assert_eq!(client.checkpoint(), before);
+            Ok(())
+        },
+    )
+    .unwrap();
+    for blank in ["", "  "] {
+        let test = format!("test \"blank\":\n  expect name \"photo\" == {blank:?}\n");
+        assert!(parse(&dir.0, &test, mode).unwrap_err().contains("nonblank"));
+    }
+}
+
+#[test]
 fn authored_field_taps_follow_focus_without_typing_or_repeating() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), r#"component App:
@@ -1082,4 +1158,94 @@ fn rotation_refuses_invalid_insets_before_layout() {
         assert!(insets(value).is_err(), "{value}");
     }
     assert_eq!(insets("47.5 0 34 0").unwrap(), [47.5, 0., 34., 0.]);
+}
+
+#[test]
+fn authored_focus_follows_autofocus_and_element_commands() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state history = ""
+  state shown = true
+  action record(part: string):
+    history = history + part
+  action move:
+    shown = true
+    focus("target")
+  action skip:
+    focus("missing")
+    focus("disabled")
+    focus("hidden")
+    focus("label")
+  action dismiss:
+    blur()
+  action toggle:
+    shown = !shown
+  view:
+    main:
+      if shown:
+        input autofocus aria-label="Search" focus=record("S") blur=record("s") testId="search"
+      button "Move" press=move testId="move"
+      button "Target" press=move id="target" testId="destination" focus=record("T") blur=record("t")
+      text "Label" id="label"
+      input disabled=true aria-label="Disabled" id="disabled"
+      column display="none":
+        input aria-label="Hidden" id="hidden"
+      button "Skip" press=skip testId="skip"
+      button "Dismiss" press=dismiss testId="dismiss"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    let test = parse(
+        &dir.0,
+        r#"test "mount and transfer"
+  expect focused "search"
+  tap "move"
+  clock settle
+  expect focused "destination"
+  tap "move"
+  tap "skip"
+  expect focused "destination"
+  expect state history == "SsT"
+  tap "dismiss"
+  expect state history == "SsTt"
+  tap "toggle"
+  tap "toggle"
+  expect focused "search"
+  expect state history == "SsTtS"
+  tap "toggle"
+  tap "move"
+  expect focused "destination"
+  expect state history == "SsTtST"
+"#,
+        mode,
+    )
+    .unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &test[0],
+        mode,
+        |client, result| {
+            assert!(
+                result.failures.is_empty() && result.assertions.is_empty(),
+                "{result:?}"
+            );
+            let after = client.checkpoint();
+            assert!(matches!(
+                call(client, Op::Reopen(after.clone()))?,
+                Answer::Url(_)
+            ));
+            assert!(matches!(
+                call(client, Op::TestFocus("destination".into()))?,
+                Answer::TestFocus(Ok(true))
+            ));
+            assert_eq!(client.checkpoint(), after);
+            Ok(())
+        },
+    )
+    .unwrap();
 }

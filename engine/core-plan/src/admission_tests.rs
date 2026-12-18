@@ -411,25 +411,24 @@ fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     .unwrap();
     assert!(orientationlock_required(&plan));
     assert!(!wakelock_required(&plan));
+    check_screen_column(PropId::Orientationlock, support::ORIENTATION_ROWS);
     // A reader cannot consume a column the product omitted.
     let without_columns = DYNAMIC
         .with_orientationlock(true)
         .admit_linked::<false, 0>(&plan)
         .unwrap();
     assert!(without_columns.missing.contains_key("prop.orientationlock"));
-    for host in [
-        AdmissionHost::UIKit,
-        AdmissionHost::Portable,
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-    ] {
+    for (name, host) in SCREEN_HOSTS {
         for linked in [false, true] {
             let links = DYNAMIC.with_wakelock(!linked).with_orientationlock(linked);
             let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
-            let allowed = linked && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+            let allowed = linked
+                && support::ORIENTATION_ROWS
+                && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
             assert_eq!(
                 admission.missing.contains_key("prop.orientationlock"),
-                !allowed
+                !allowed,
+                "{name} linked={linked}"
             );
             assert_eq!(links.selection(), DYNAMIC.selection());
         }
