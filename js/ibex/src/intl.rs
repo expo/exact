@@ -391,7 +391,7 @@ fn internal_slot(vm: &Vm, object: JsValue, key: &str) -> Option<JsValue> {
     Some(read_own_slot(vm, ptr, desc.slot))
 }
 
-pub(crate) fn register_number_methods(vm: &mut Vm) -> u16 {
+fn register_number_methods(vm: &mut Vm) -> u16 {
     register_external_native(vm, |vm, this, args, op| {
         let methods = internal_slot(vm, this, NUMBER_METHODS)
             .ok_or_else(|| vm.make_type_error("expected an Intl.NumberFormat receiver"))?;

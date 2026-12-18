@@ -306,6 +306,9 @@ impl IbexEngine {
     pub fn with_intl_postcard(mut self, postcard_bytes: &[u8]) -> Result<Self, RuntimeFault> {
         self.intl_provider = Some(crate::intl::IntlProvider::from_postcard(postcard_bytes)?);
         self.runtime_profile = self.runtime_profile.with(ibex_bc::PROFILE_INTL);
+        // A template captured before attachment has no Intl globals or prelude slots.
+        self.cached = None;
+        self.pooled_vm = None;
         Ok(self)
     }
 
@@ -630,10 +633,6 @@ impl IbexEngine {
                     Vm::new(self.vm_config()).map_err(|e| self.map_vm_error(e, None))?;
                 if self.web_events {
                     crate::web_events::register_dispatcher(&mut shell);
-                }
-                #[cfg(feature = "intl")]
-                if self.intl_provider.is_some() {
-                    crate::intl::register_number_methods(&mut shell);
                 }
                 self.pooled_vm = Some(shell);
             }

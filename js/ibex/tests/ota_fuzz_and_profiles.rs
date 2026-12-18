@@ -586,6 +586,8 @@ fn intl_number_format_resolved_options() {
     let module = compile_module(
         "intl_resolved_options.ts",
         r#"
+        export function available() { return typeof Intl === "object"; }
+
         export function precision() {
             return new Intl.NumberFormat("en-US").resolvedOptions().maximumFractionDigits;
         }
@@ -648,8 +650,16 @@ fn intl_number_format_resolved_options() {
         "#,
     )
     .expect("compile intl_resolved_options.ts");
-    let mut engine = IbexEngine::new(EngineConfig::default())
-        .expect("engine")
+    let mut engine = IbexEngine::new(EngineConfig::default()).expect("engine");
+    let before = engine
+        .call_stateless(&module, "available", &[], None)
+        .unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&before.value_bytes).unwrap(),
+        PlanValue::Bool(false)
+    );
+    assert!(engine.last_used_template());
+    let mut engine = engine
         .with_intl_postcard(&blob)
         .expect("attach icu.postcard");
     let out = engine
