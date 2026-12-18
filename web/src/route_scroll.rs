@@ -184,6 +184,7 @@ function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/
    }
  }
 /*}else{*//*}scroll-peers*/routeScrollWaiting=null;/*split-top{*/routeScrollPreserved=undefined;scrollOutside=false;/*}else{*//*}split-top*/routeScrollEpoch++;routeScrollObserver.disconnect();}
+addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.defaultPrevented)/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(e);});
 addEventListener('wheel',/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/,{passive:true});addEventListener('touchmove',/*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/,{passive:true});
 r.addEventListener('load',()=>{if(routeScrollWaiting)routeScrollRestore(true);},true);
 "#;

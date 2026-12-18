@@ -971,7 +971,7 @@ const taskPlacement = [
 ];
 const placementChecks = [
   // Name, fixture, journey, intended result, assertion, observed result.
-  ['keyboard-no-departure', keyboard, page => keyboardBeforeReset(page, false, false), [true,true], 'the reset leaves the tabbed-to control in view', [true,false]],
+  ['keyboard-no-departure', keyboard, page => keyboardBeforeReset(page, false, false), [true,true], 'the reset leaves the tabbed-to control in view'],
   ...[false,true].map(wheel => [
     'post-write-refusal' + (wheel ? '-wheel' : ''), 'post-write-refusal',
     (page, mode) => postWriteRefusal(page, mode, wheel), [[600,320],[600,320]],

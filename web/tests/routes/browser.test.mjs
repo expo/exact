@@ -20,8 +20,6 @@ import {emittedTests} from '../routes-publication.mjs';import {keyboardTests} fr
 
 const awaiting = {
   ...scrollOwnershipAwaited([
-    // The reset runs after Tab has scrolled the focused control into view.
-    [114, 'keyboard-no-departure'],
     [134, 'post-write-refusal'],
     [140, 'post-write-refusal-wheel'],
     [146, 'cold-link-placement'],
