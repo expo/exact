@@ -118,6 +118,11 @@ internal fun testDialogSheetDetentsAndGrabber() {
         "non-dismissible drag resists below min stop"
     }
     requireHybridEquals(100, clampDragHeightPx(100, stops, canDismiss = true, availHeightPx = 800, density = 2f), "dismissible drag tracks down")
+    val smallStops = state.resolveStopsPx(120f, 48, 2f)
+    val smallHeight = clampDragHeightPx(10, smallStops, true, 48, 2f)
+    requireHybridEquals(10, smallHeight, "small viewport keeps a valid drag range")
+    requireHybridEquals(-1, state.settleDrag(smallHeight, smallStops, 0f, 2f, true), "short sheet can still dismiss")
+    requireHybridEquals(10, clampDragHeightPx(10, intArrayOf(24, 800), true, 800, 2f), "dragging down cannot enlarge a short sheet")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
     fun encodeExdg(grabber: Int, title: String, detents: String): ByteBuffer {

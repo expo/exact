@@ -306,7 +306,9 @@ internal fun clampDragHeightPx(
             min(maxAvail, maxStop + extra).coerceAtLeast(1)
         }
         rawHeightPx < minStop -> if (canDismiss) {
-            rawHeightPx.coerceIn((32f * density).roundToInt().coerceAtLeast(1), maxAvail)
+            // Leave room to drag below the half-height dismissal threshold even on a short sheet.
+            val floor = min((32f * density).roundToInt(), minStop / 3)
+            rawHeightPx.coerceIn(floor.coerceIn(1, maxAvail), maxAvail)
         } else {
             val resist = ((minStop - rawHeightPx) * 0.25f).roundToInt()
             val floor = (minStop - (36f * density).roundToInt()).coerceAtLeast(1)
