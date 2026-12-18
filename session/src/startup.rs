@@ -127,6 +127,9 @@ pub(super) fn start_chosen(
                 plan
             }
         };
+        let case = case
+            .map(|(case, lines)| case.prepare(&plan, lines))
+            .transpose()?;
         let build = suite.map(|s| s.build.clone()).unwrap_or_default();
         Ok(move |begun, ready| {
             start_process(begun, ready, None, case, mode, carriers, plan, build, calls)
@@ -307,7 +310,7 @@ impl SuiteBuild {
 type Chosen<'a> = (
     Hosts,
     Option<&'a SuitePlan<'a>>,
-    Option<test_driver::Case>,
+    Option<(test_driver::Case, &'a [contract_syntax::Step])>,
     Option<PathBuf>,
     CompileMode,
 );

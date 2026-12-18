@@ -972,6 +972,40 @@ fn verify_runs_a_typescript_source_without_a_data_crate() {
 }
 
 #[test]
+fn verify_keeps_the_edit_and_its_record_when_reloading_a_stored_draft() {
+    let app = Copy::of("tests/apps/unnamed", "stored-draft");
+    std::fs::write(
+        app.0.join("app.contract"),
+        r#"component App:
+  state draft = "" persist
+  action edit(value: string):
+    draft = value
+  view:
+    input value=draft input=edit aria-label="Draft" testId="note"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        r#"test "edit a stored draft"
+  stored draft "tea"
+  type "note" paste "pot"
+  expect no requests
+  reload
+  expect state draft == "teapot"
+"#,
+    )
+    .unwrap();
+    let receipt = run(&app.0, &["verify", "--depth", "0"]);
+    let draft = &receipt["result"]["properties"][0];
+    assert_eq!(draft["verdict"], "held", "{receipt}");
+    assert_eq!(
+        draft["evidence"]["walk"]["fixed"],
+        serde_json::json!(["open /", r#"type note paste "pot""#, "open /"])
+    );
+}
+
+#[test]
 fn verify_observes_an_answered_get_and_replays_a_failed_expectation() {
     let app = Copy::of("tests/apps/unnamed", "answered-get");
     std::fs::write(

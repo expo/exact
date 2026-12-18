@@ -27,7 +27,7 @@ pub fn check(
         if supplied_answers {
             return Err("the walk's supplied app answers cannot start a fresh test session".into());
         }
-        let requests = test_driver::checks_requests(test);
+        let requests = test_driver::checks_requests(&test.steps);
         let run = || {
             let (result, _) = app.authored(test)?;
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
@@ -38,8 +38,10 @@ pub fn check(
             // A tap with no handler can otherwise satisfy a negative request assertion.
             if requests {
                 for turn in &turns {
-                    if matches!(turn.input, Input::Press { .. } | Input::Type { .. })
-                        && !matches!(turn.handler, Handler::Action { .. })
+                    if matches!(
+                        turn.input,
+                        Input::Press { .. } | Input::Type { .. } | Input::Paste { .. }
+                    ) && !matches!(turn.handler, Handler::Action { .. })
                     {
                         return Err(format!("{} did not run its input handler", turn.input));
                     }
