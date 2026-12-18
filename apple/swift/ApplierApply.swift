@@ -304,11 +304,13 @@ extension SessionView {
     #endif
     retainDepartingDialogLayers(self, replaced: generations, animated: prevAnim && !whole)
     defer { clearDepartingLayers() }
+    var touched = Set(revision.nodes.map(\.node))
     #if APPEARANCE
-      var tierChanged: [UInt32] = []
-      for id in revision.raising + movedChildren
-      where (views[id] != nil) != (snapshot.node(id).map(snapshot.tier) == .view) {
-        tierChanged.append(id)
+      for id in revision.raising + movedChildren {
+        let mounted: SceneTier = views[id] != nil ? .view : layers[id] != nil ? .layer : .nothing
+        let next = snapshot.node(id).map { presentationTier($0, snapshot) } ?? .nothing
+        if mounted == next { continue }
+        touched.insert(id)
         replaced.append(id)
         geometry.append(id)
         gates.insert(id)
@@ -338,10 +340,6 @@ extension SessionView {
       #endif
     #endif
     publishShownInputs(snapshot, session)
-    var touched = Set(revision.nodes.map(\.node))
-    #if APPEARANCE
-      touched.formUnion(tierChanged)
-    #endif
     touched.formUnion(revision.presented)
     noteListPlacementsHook(self, revision)
     addVectorTouched(&touched, revision, snapshot)
@@ -458,11 +456,18 @@ extension SessionView {
           }
         }
       }
+      func orderedChildren(_ id: UInt32) -> [UInt32] {
+        #if APPEARANCE
+          return paintChildren(id, in: snapshot)
+        #else
+          return snapshot.children(id)
+        #endif
+      }
       func expand(_ roots: [UInt32], into out: inout [UInt32]) {
         var pending = Array(roots.reversed())
         while let id = pending.popLast() {
           out.append(id)
-          if views[id] == nil { pending.append(contentsOf: snapshot.children(id).reversed()) }
+          if views[id] == nil { pending.append(contentsOf: orderedChildren(id).reversed()) }
         }
       }
       for c in containers {
@@ -470,7 +475,7 @@ extension SessionView {
           expand(Array(revision.children.prefix(Int(revision.header.roots))), into: &ordered)
           continue
         }
-        let (cid, kids) = (UInt32(c), snapshot.children(UInt32(c)))
+        let (cid, kids) = (UInt32(c), orderedChildren(UInt32(c)))
         if !skipOrder && !stacked.contains(c), let old = oldChildren[cid], !kids.isEmpty {
           let dirty = dirtyDirect[cid] ?? []
           let pos = Dictionary(
@@ -924,6 +929,18 @@ extension SessionView {
       view.accessibilityTraits.insert(.button)
     }
   }
+  private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
+    #if APPEARANCE && HOVER
+      let tier = n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
+    #elseif APPEARANCE
+      let tier = snapshot.tier(n)
+    #elseif ALERTS
+      let tier = n.tier { $0 == .dialog && dialogues.row(n.node) != nil }
+    #else
+      let tier = n.tier
+    #endif
+    return textSelectionTier(self, n.node, tier)
+  }
   func update(_ id: UInt32, skipAccess: Bool = false) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
     if let editor = views[id], nativeSearchField(editor) {
@@ -933,17 +950,7 @@ extension SessionView {
       return
     }
     worked("updated", id)
-    #if APPEARANCE && HOVER
-      let tier = n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
-    #elseif APPEARANCE
-      let tier = snapshot.tier(n)
-    #elseif ALERTS
-      let tier = n.tier { $0 == .dialog && dialogues.row(id) != nil }
-    #else
-      let tier = n.tier
-    #endif
-    let shownTier = textSelectionTier(self, id, tier)
-    switch shownTier {
+    switch presentationTier(n, snapshot) {
     case .nothing:
       remove(id)
     case .layer:
@@ -952,7 +959,6 @@ extension SessionView {
         let item = layers[id] ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
-        frameLayer(item, n.frame)
       #else
         preconditionFailure("UIKit layer tier needs its generated platform projection")
       #endif
@@ -1164,7 +1170,10 @@ extension SessionView {
     guard let (target, frame) = placement(id) else { return nil }
     let key = ObjectIdentifier(target)
     var moved = false
-    if let object = views[id] {
+    let view = views[id]
+    // Style can run while a new or recycled view still has its previous bounds.
+    defer { if framing, let view { refreshGradient(view) } }
+    if let object = view {
       #if ALERTS && FIELD
         if adoptedPromptFields.contains(id) { return target }
       #endif
@@ -1204,6 +1213,7 @@ extension SessionView {
             target.insertSubview(object, aboveSubview: prev)
           } else {
             target.insertSubview(object, at: 0)
+            refreshGradient(target)
           }
           if let prevL, prevL !== prev?.layer, prevL.superlayer === target.layer {
             target.layer.insertSublayer(object.layer, above: prevL)
@@ -1250,7 +1260,7 @@ extension SessionView {
     }
     #if APPEARANCE
       if let layer = layers[id] {
-        if let view = views[id] {
+        if let view {
           if moved || layer.superlayer !== target.layer {
             placeLayer(layer, below: view.layer, in: target.layer)
             reordered(target)
@@ -1269,6 +1279,7 @@ extension SessionView {
               target.layer.insertSublayer(layer, above: prevL)
             } else {
               target.layer.insertSublayer(layer, at: 0)
+              refreshGradient(target)
             }
             reordered(target)
           }
@@ -1276,6 +1287,7 @@ extension SessionView {
         } else if layer.superlayer !== target.layer {
           target.layer.addSublayer(layer)
           reordered(target)
+          moved = true
         }
         frameLayer(layer, frame)
       }
@@ -1359,6 +1371,7 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func paragraphOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) func refreshGradient<T: UIView>(_: T) {}
 @inline(__always) private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }
 @inline(__always) private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
 @inline(__always) private func makeControlView<T: UIView>(_: T, _: UIView.Type) -> UIView? {

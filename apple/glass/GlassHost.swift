@@ -179,7 +179,8 @@ final class GlassHost {
     }
 
     if containerChanged {
-      remountSceneChildren(of: id, on: session)
+      refreshGradient(hostView)
+      session.remountMaterialChildren(of: id)
     }
 
     let needsUpdate =
@@ -266,7 +267,7 @@ final class GlassHost {
     }
     entry.effectView.removeFromSuperview()
     if !removingNode, let session {
-      remountSceneChildren(of: id, on: session)
+      session.remountMaterialChildren(of: id)
     }
   }
 
@@ -291,19 +292,6 @@ final class GlassHost {
   private func reparentChildren(from source: UIView, to target: UIView) {
     for child in source.subviews {
       target.addSubview(child)
-    }
-  }
-
-  /// Remount direct scene children (including standalone `CALayer` paint nodes) through
-  /// `SessionView.mount` whenever a node enters or leaves a `UIVisualEffectView.contentView`.
-  private func remountSceneChildren(of id: UInt32, on session: SessionView) {
-    guard let snapshot = session.snapshot else { return }
-    var stack = Array(snapshot.children(id).reversed())
-    while let cid = stack.popLast() {
-      session.mount(cid, ordering: true, framing: true)
-      if session.views[cid] == nil {
-        stack.append(contentsOf: snapshot.children(cid).reversed())
-      }
     }
   }
 
@@ -541,6 +529,23 @@ extension SessionView {
     let row: ExactSceneMaterial? = snapshot?.row(id, .material)
     if row == nil || row?.button_style == 0 {
       GlassHost.attached(to: self)?.clearButtonStyle(id, view: button)
+    }
+  }
+
+  // Switching the material moves views and standalone paint layers between
+  // containers. Viewless descendants share their parent's sibling order.
+  fileprivate func remountMaterialChildren(of id: UInt32) {
+    guard let snapshot else { return }
+    var stack = Array(paintChildren(id, in: snapshot).reversed())
+    var lastView = [ObjectIdentifier: UIView]()
+    var lastLayer = [ObjectIdentifier: CALayer]()
+    while let child = stack.popLast() {
+      mount(
+        child, ordering: true, tail: false, framing: true, skipOrder: false,
+        lastView: &lastView, lastLayer: &lastLayer)
+      if views[child] == nil {
+        stack.append(contentsOf: paintChildren(child, in: snapshot).reversed())
+      }
     }
   }
 
