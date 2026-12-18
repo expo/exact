@@ -336,7 +336,7 @@ fn build_snapshot(
             )
         })
         .transpose()?;
-    bundle(tools, &stage, req, public_env, grants, checker, output)
+    bundle(tools, &snapshot, req, public_env, grants, checker, output)
 }
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
@@ -403,6 +403,9 @@ fn run_bundler(
             .args([
                 "--bundle",
                 "--minify-syntax",
+                // Ibex supports public fields. Lowering them creates a helper with
+                // a dynamic key that admission must refuse.
+                "--supported:class-field=true",
                 "--format=esm",
                 "--platform=neutral",
                 "--main-fields=module,main",
@@ -448,7 +451,7 @@ fn run_bundler(
 
 fn bundle(
     tools: &Tools,
-    stage: &Path,
+    snapshot: &snapshot::Snapshot,
     req: &BuildRequest<'_>,
     public_env: &PublicEnv,
     grants: GrantedCapabilities,
@@ -456,6 +459,7 @@ fn bundle(
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
     const MAP: &str = "app.bundle.mjs.map";
+    let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);
     // The checker visits imports inside type-only dependencies too. Only
@@ -496,7 +500,8 @@ fn bundle(
     let raw = fs::read_to_string(stage.join(BUNDLE_FILENAME))?;
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
-    let (bundle_mjs, uses_intl, counts) = admit::admit_and_format(&raw, &map, &inputs, grants)?;
+    let (bundle_mjs, uses_intl, counts) =
+        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts)?;
     let exports: Vec<_> = bundle_mjs
         .export()
         .into_iter()

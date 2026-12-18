@@ -144,7 +144,8 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Depth | F::Params => Refused(ROUTER),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Elsewhere("the web date helper for the default format locale"),
-        F::FormatNumber | F::FormatDecimal | F::FormatDay | F::CalendarDiff => Refused(INTL),
+        F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
+        F::FormatNumber | F::FormatDecimal | F::CalendarDiff => Refused(INTL),
         F::T => Refused("the plan's localized strings are not carried to the page"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
         F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
@@ -179,6 +180,7 @@ pub(crate) struct Scope {
     pub(crate) numeric_style: Option<exact_kernel_style::StyleId>,
     pub(crate) flat: bool,
     pub(crate) direct_rows: bool,
+    pub(crate) shared_press: bool,
     pub(crate) root_text: bool,
     pub(crate) fixed_fields: bool,
     pub(crate) range_reads: Option<RangeReads>,
@@ -401,6 +403,27 @@ pub(crate) fn expr(plan: &Plan, code: Code) -> Checked<String> {
 /// Code `code` as script inside `scope`.
 pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
+}
+
+pub(crate) fn lower_with_literal_length_arms(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Checked<(String, bool)> {
+    fn has_non_number(value: &Entry) -> Option<bool> {
+        if let Some((_, yes, no)) = value.choice.as_deref() {
+            return Some(has_non_number(yes)? | has_non_number(no)?);
+        }
+        let text = value.value.as_ref()?.as_str()?;
+        let mut input = cssparser::ParserInput::new(text);
+        let mut parser = cssparser::Parser::new(&mut input);
+        Some(parser.expect_number().is_err() || !parser.is_exhausted())
+    }
+
+    let value = lower_checked(plan, code, scope, None, &mut false, None)?;
+    // Bare numeric text already takes pixels through the numeric style writer.
+    let literal_length_arms = value.choice.is_some() && has_non_number(&value) == Some(true);
+    Ok((value.js, literal_length_arms))
 }
 
 /// Continue past refused values while retaining the compiled result shape.
