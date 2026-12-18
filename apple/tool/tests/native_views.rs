@@ -1147,11 +1147,11 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         input value=name input=edit border="none" font-size=23 aria-label="Large"
         input value=name input=edit height=47 border="none" aria-label="Fixed"
         field-panel width=300 height=1
-        row width=300 padding="20px 16px" gap=12 align-items="flex-start":
+        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Automatic"
           input type="checkbox" switch aria-label="Automatic"
-        row width=300 padding="20px 16px" gap=12 align-items="flex-start":
+        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Explicit"
           input type="checkbox" switch width=63 aria-label="Explicit"
