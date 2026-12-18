@@ -239,12 +239,15 @@ fn check_second_camera(size: [f32; 2]) {
     let owners: std::collections::BTreeSet<_> = actual.seen.iter().map(|p| &p.owner).collect();
     assert_eq!(owners.len(), 9);
     let [width, height] = reference.pixels.map(|n| n as f32);
+    let mut overlaps = 0;
     for pier in reference.seen {
         let [left, top, right, bottom] = pier.placed.rect;
         if right > 0.0 && left < width && bottom > 0.0 && top < height {
+            overlaps += 1;
             assert!(owners.contains(&pier.owner), "missing {:?} at {:?}", pier.owner, pier.placed.rect);
         }
     }
+    assert_eq!(overlaps, owners.len(), "piers in the reference picture");
 }
 
 fn main() {
@@ -303,6 +306,8 @@ If you select chunks yourself, include geometry needed during interpolation and 
 ### Find scenery missing from a second camera
 
 If a game drops a pier before submitting it, the renderer has nothing to report for that pier. In a test, compare two reports at the same tick, phase, lens and camera pose. Turn off the game's early selection for the reference. For each pier whose projected bounds overlap the picture, check that its owner appears in the selected view. The bounds identify candidates even if another object covers them.
+
+Check that nine piers overlap this portrait shot. If the camera points past the bridge, the test could otherwise pass without checking a single owner.
 
 Try selecting `-radius..=radius` for both cameras. The count still passes, but the second camera loses piers 8 through 16. Choose the [review camera](../fixtures/storm/README.md) before selecting scenery. The gameplay camera can still control aiming.
 
