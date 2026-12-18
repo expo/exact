@@ -1289,9 +1289,7 @@ impl Session {
                     Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
                     _ => unreachable!("only list reveals enter this tail"),
                 };
-                for word in words {
-                    push_u32(&mut buf, word);
-                }
+                buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
             }
         }
         #[cfg(all(exact_native, exact_native_views))]
