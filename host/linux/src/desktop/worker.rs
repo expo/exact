@@ -751,6 +751,7 @@ pub(super) struct Channels {
 pub(super) struct Interactions {
     pub(super) routed: bool,
     pub(super) reorder: bool,
+    pub(super) first: Option<Action>,
 }
 
 mod start;
@@ -761,31 +762,9 @@ pub(super) use start::work_session;
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
 
-pub(super) fn drive<const MOTION: bool>(
-    host: impl Backend,
-    interactions: Interactions,
-    catalogue: vector::Catalogue,
-    images: api::Images,
-    symbol_size: f32,
-    origin: Instant,
-    channels: Channels,
-) -> Result<(), String> {
-    controlled::<MOTION, _>(
-        host,
-        interactions,
-        catalogue,
-        images,
-        symbol_size,
-        origin,
-        channels,
-        #[cfg(feature = "signed-live")]
-        None,
-    )
-}
-
-pub(super) fn controlled<const MOTION: bool, B: Backend>(
+pub(super) fn drive<const MOTION: bool, B: Backend>(
     mut host: B,
-    Interactions { routed, reorder }: Interactions,
+    mut interactions: Interactions,
     catalogue: vector::Catalogue,
     images: api::Images,
     symbol_size: f32,
@@ -1038,7 +1017,7 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
                 let mut parts = HashMap::new();
-                if MOTION && reorder {
+                if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
                     for part in surface.engine.terminal_reorders() {
                         let (List { node, .. } | Row { node, .. } | Handle { node, .. }) = part;
@@ -1051,7 +1030,7 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
                     &surface,
                     ground,
                     visits,
-                    routed,
+                    interactions.routed,
                     &parts,
                     Pictures {
                         palette,
@@ -1135,7 +1114,7 @@ pub(super) fn controlled<const MOTION: bool, B: Backend>(
             if ready.is_none() {
                 flushing = false;
             }
-            let action = if let Some(action) = ready {
+            let action = if let Some(action) = ready.or_else(|| interactions.first.take()) {
                 action
             } else if draining {
                 break;
