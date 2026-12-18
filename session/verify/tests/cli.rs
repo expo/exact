@@ -1080,7 +1080,7 @@ test "decline"
 }
 
 #[test]
-fn verify_runs_a_typescript_source_without_a_data_crate() {
+fn before_data_keeps_a_typescript_call_pending_until_the_first_data_turn() {
     let app = Copy::of("tests/apps/call-shown", "typescript");
     std::fs::write(
         app.0.join("app.ts"),
@@ -1089,22 +1089,36 @@ fn verify_runs_a_typescript_source_without_a_data_crate() {
     .unwrap();
     std::fs::write(
         app.0.join("app.test.contract"),
-        r#"test "plain"
+        r#"test "pending"
+  before data
+  clock until state item.title == "Loading" within 1000
+  expect text "status" == "Loading"
+test "settle"
+  before data
+  expect text "status" == "Loading"
+  expect state item.title == "Loading"
   clock data
   expect text "status" == "ok"
   expect no requests
   expect no failures
+test "default"
+  expect text "status" == "ok"
 "#,
     )
     .unwrap();
-    let receipt = run(&app.0, &["verify"]);
-    assert_eq!(receipt["exit_code"], 0, "{receipt}");
-    let plain = &receipt["result"]["properties"][0];
-    assert_eq!(plain["verdict"], "held", "{receipt}");
-    assert_eq!(
-        plain["evidence"]["walk"]["fixed"],
-        serde_json::json!(["open /", "deliver 1 called"])
-    );
+    let tested = run(&app.0, &["test"]);
+    let verified = run(&app.0, &["verify"]);
+    for report in [&tested, &verified] {
+        assert_eq!(report["exit_code"], 0, "{}", report["findings"]);
+    }
+    let pending = serde_json::json!(["open /"]);
+    let settled = serde_json::json!(["open /", "deliver 1 called"]);
+    for (i, inputs) in [&pending, &settled, &settled].into_iter().enumerate() {
+        assert_eq!(&tested["result"]["tests"][i]["inputs"], inputs);
+        let claim = &verified["result"]["properties"][i];
+        assert_eq!(claim["verdict"], "held", "{claim}");
+        assert_eq!(&claim["evidence"]["walk"]["fixed"], inputs);
+    }
 }
 
 #[test]
@@ -1212,6 +1226,9 @@ component App:
     let test = app.0.join("app.test.contract");
     let source = r#"test "fixture"
   answer fetch "https://fixture.invalid/item" with 200 {"title":"ok"}
+  before data
+  expect state item.title == ""
+  expect text "title" == ""
   clock data
   expect request GET "https://fixture.invalid/item"
   expect no requests

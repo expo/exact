@@ -51,7 +51,7 @@ fn check_law(lines: usize, calls: bool, seed: bool) -> Result<(), String> {
         assert!(table.arm(&kind.step(format!("source/{i}/"))));
     }
     let name = if calls { "source/0/" } else { "source/0/item" };
-    assert!(table.deliver(name, (!calls).then_some("GET"), |_| Ok(work(name))));
+    assert!(table.deliver(name, (!calls).then_some("GET"), |_| Ok(Some(work(name)))));
     assert!(!table.deliver(name, (!calls).then_some("GET"), |_| panic!(
         "the counted failure ran out"
     )));
@@ -104,7 +104,7 @@ fn a_refused_delivery_leaves_the_count_and_the_longest_live_prefix_wins() {
     for kind in [long, short] {
         assert!(table.deliver(name, Some("GET"), |reply| {
             assert_eq!(reply, kind.reply(name));
-            Ok(work(name))
+            Ok(Some(work(name)))
         }));
     }
     assert!(table.unmet().is_empty());
@@ -132,7 +132,7 @@ fn passing_a_fetch_clears_each_method_at_that_prefix() {
     let served = |table: &mut Table, method, expected| {
         assert!(table.deliver(url, Some(method), |reply| {
             assert!(matches!(reply, Reply::Response {status, ..} if status == expected));
-            Ok(work(url))
+            Ok(Some(work(url)))
         }));
     };
     served(&mut table, "POST", 422);
