@@ -50,13 +50,13 @@ fn macos_admits_an_end_start_only_where_the_placement_consumer_is_linked() {
     // `exact check macos` and `exact build macos` decide on the same selection.
     for release in [false, true] {
         let config = crate::MacosAppConfig::defaults_for("End");
-        let selected = crate::build::select_for_plan(&end, &config, release);
+        let mut selected = crate::build::select_for_plan(&end, &config, release);
         assert!(crate::links_optional::list_placement_prefix(&selected).is_some());
+        selected.origin = true;
+        assert!(crate::links_optional::list_placement_prefix(&selected).is_none());
     }
-    assert!(check_list_placement(&end, false, true).is_ok());
-    for (origin, linked) in [(false, false), (true, true), (true, false)] {
-        let refusal = check_list_placement(&end, origin, linked).unwrap_err();
-        assert!(refusal.message.contains("scroll-start=\"start\""));
-    }
-    assert!(check_list_placement(&follow, true, false).is_ok());
+    assert!(check_list_placement(&end, true).is_ok());
+    let refusal = check_list_placement(&end, false).unwrap_err();
+    assert!(refusal.message.contains("scroll-start=\"start\""));
+    assert!(check_list_placement(&follow, false).is_ok());
 }

@@ -108,12 +108,8 @@ pub fn admit_plan(
 /// Opening a list at its end needs the scene consumer of placement requests, which only a
 /// standalone product with a captured session links (LLP 1172.002.001). Following later
 /// appends needs no consumer.
-pub(crate) fn check_list_placement(
-    plan: &Plan,
-    is_origin: bool,
-    linked: bool,
-) -> Result<(), MacosAdmissionRefusal> {
-    if (linked && !is_origin) || !exact_core_plan::lists::starts_at_end(plan) {
+pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), MacosAdmissionRefusal> {
+    if linked || !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
     Err(MacosAdmissionRefusal {
@@ -209,7 +205,7 @@ pub(super) fn plan_refusals(
         }
     }
     if is_origin {
-        out.extend(check_list_placement(plan, true, false).err());
+        out.extend(check_list_placement(plan, false).err());
     }
     if exact_core_plan::wakelock_required(plan) {
         let message = match crate::build::app_has_worlds(app_dir) {
@@ -260,7 +256,7 @@ pub fn check_macos_plan(
     if check_links && !is_origin {
         let selected = select_for_plan(plan, &config, false);
         let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
-        refusals.extend(check_list_placement(plan, false, linked).err());
+        refusals.extend(check_list_placement(plan, linked).err());
         if let Err(err) = exact_core_link::emit_appkit(
             plan,
             selected.archive_plan.images,

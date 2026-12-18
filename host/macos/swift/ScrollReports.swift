@@ -1,5 +1,26 @@
 import AppKit
 
+// AppKit exposes one inset per edge for both tracks. The vertical track
+// owns its two endpoints and the horizontal track owns the other two.
+struct MacScrollPolicy: Equatable {
+  var manual, automaticIndicators: Bool
+  var content, track: NSEdgeInsets
+
+  // AppKit adds the content inset to each endpoint.
+  func offsets(safe: NSEdgeInsets, inset: NSEdgeInsets) -> NSEdgeInsets {
+    let base = automaticIndicators ? safe : NSEdgeInsets()
+    return NSEdgeInsets(
+      top: base.top + track.top - inset.top, left: base.left + track.left - inset.left,
+      bottom: base.bottom + track.bottom - inset.bottom,
+      right: base.right + track.right - inset.right)
+  }
+
+  static func == (a: Self, b: Self) -> Bool {
+    a.manual == b.manual && a.automaticIndicators == b.automaticIndicators
+      && NSEdgeInsetsEqual(a.content, b.content) && NSEdgeInsetsEqual(a.track, b.track)
+  }
+}
+
 struct MacWheelState {
   var unsentBegan: NSEvent?
   var pendingBeganDecision: Bool { unsentBegan != nil }
@@ -35,13 +56,11 @@ final class MacScrollReports {
   var pending: [UInt32: MacScrollReport] = [:]
   var answers: [MacPlacementAnswer] = []
   var observer: CFRunLoopObserver?
-  var needsFlushAfterDrain = false
-  var flushingAfterDrain = false
+  var needsFlushAfterDrain = false, flushingAfterDrain = false
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
   var skipped = Set<UInt32>()
   var settle = Set<UInt32>()
-  var quietHitCount = 0
-  var postedCount = 0
+  var quietHitCount = 0, postedCount = 0
 
   func cancel() {
     if let obs = observer { CFRunLoopObserverInvalidate(obs) }
@@ -75,10 +94,8 @@ func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Boo
 /// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
 struct MacAppliedPlacement {
   let generation: UInt32
-  var sequence: UInt32 = 0
-  var run: UInt32 = 0
+  var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
   var total = 0.0
-  var epoch: UInt32 = 0
   var gesture = false
   enum DeferredEnd { case none, held, left }
   var end = DeferredEnd.none
@@ -96,13 +113,6 @@ extension SessionView {
 
   func clearMacScrollReports(for id: UInt32) {
     (scrollReportsStorage as? MacScrollReports)?.removeNode(id)
-  }
-
-  /// Answer after the revision that carried the request is accepted, before the
-  /// position reports its move causes.
-  func answerMacPlacement(_ answer: MacPlacementAnswer) {
-    scrollReports.answers.append(answer)
-    armMacScrollFlush()
   }
 
   func armMacScrollFlush() {

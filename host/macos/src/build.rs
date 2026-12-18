@@ -531,7 +531,7 @@ fn build_compiled(
 
     // The same rule as `exact check macos`, on the selection this build links.
     let linked = crate::links_optional::list_placement_prefix(&selected).is_some();
-    crate::admit::check_list_placement(&plan, selected.origin, linked).map_err(|r| r.message)?;
+    crate::admit::check_list_placement(&plan, linked).map_err(|r| r.message)?;
     let baked_vectors = if selected.vectors {
         Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {

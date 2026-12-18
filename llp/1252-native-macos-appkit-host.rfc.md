@@ -986,20 +986,23 @@ navigation applies the change once.
 #### Loading rows above the reader
 
 When a keyed edit moves the first visible row, keep the same part of
-that row in view. Publish the cumulative movement and logical count
-together from the direct session or the displayed worker frame.
-Subtract the previous reading for the same view and node generation.
-This accounts for several edits between frames and applies a repeated
-placement only once. Use the clip's position before resizing the
-document, even if the total height stays the same.
+that row in view. Read the logical count and end tolerance from the
+direct session or the displayed worker frame. Read the cumulative
+displacement from the scene's `Delta` request (LLP 1172.002.001 D2).
+Subtract what the view has already applied in this run. This accounts
+for several edits between frames and applies each sequence only once.
+Use the clip's position before resizing the document, even if the total
+height stays the same.
 
-While a gesture runs, accumulate the change and apply it to the final
-native position on release. Keep a reader at the start there to show
-the new first row. Discard pending movement on replacement or reuse.
+While a gesture runs, defer the correction until release. Apply the
+remaining displacement to the final native position if the reader has
+moved no more than one viewport since the edit. Keep a reader at the
+start there to show the new first row. A held `End` moves the clip to the measured end unless
+cancelled. Discard pending movement on replacement or reuse.
 A valid row reveal uses the current layout and supersedes prior deferred
-placement even when the clip is already at its destination. Keep the last
-cumulative reading so a later edit contributes only its own movement.
-Relative motion leaves the pending adjustment in place.
+placement even when the clip is already at its destination. Count the
+superseded displacement toward its run so a later edit contributes only
+its own movement. Relative motion leaves the pending adjustment in place.
 
 Both Mac scroll action tests insert 15 rows above a partially visible
 message, load another page from `reachstart` and check the first
@@ -1735,6 +1738,35 @@ unchanged used padding and automatic adjustment only for the fixed length.
 At a scroll position of 120 points the document must stay within half a
 point of its original position in the window.
 They then check the hit targets and all four edges of a stationary overlay (LLP 1263.000 D1).
+
+Apply changed `scrollLeft` and `scrollTop` axes after the document and its
+insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
+A live gesture keeps the clip until settlement. A scroller under an inert
+ancestor waits until it can report its position. On activation a list
+reports its clip once even if the new request leaves the origin unchanged.
+The worker may have prepared different rows while the list was inert.
+When an entry changes or disappears, retry pending writes after inset
+layout. A split can uncover a retained list without moving its frame.
+Keep deferred axes and their generation in the session, keyed weakly by
+view. Allocate the table on the first deferral. A plan without authored
+positions reserves zero bytes for it and for each scroller's requests.
+An empty windowed list waits for its first rows. Unless a reveal has chosen the
+window, the worker clamps the original request again as row measurements
+change the range. Test the follow tolerance against that clamped offset.
+For a changed vertical request above the start, AppKit uses the measured
+end when the remaining gap is positive, strictly inside that tolerance
+and at most half a physical pixel. This keeps pixel rounding from moving
+the clip a full pixel away. Only the measured native position can fire a reach
+action. With four initial rows, 100 rows of 90 points and a 360-point
+clip, `mail::authored_positions_on_worker` and
+`mail::authored_positions_on_main` check the last four rows at 8,640 points
+and one end notification. A request for 8,639.5 must show the last four
+rows too. Reactivating a retained list must show row 50 after a seek to
+4,500 or row 0 when activation resets that request to zero.
+`mail::retained::retained_position_on_split` checks that widening a
+640-point window to 1,000 points exposes row 50 with one report. The first
+worker publication must cover the clip at 9,500 points when rows
+estimated at 90 points measure 360.
 
 Lists with `scroll`, `reachstart` or `reachend` can use the worker. The
 window posts the latest position through the same observation path as

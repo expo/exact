@@ -2,6 +2,8 @@
 pub(super) mod clipboard;
 mod load;
 mod network;
+mod placement;
+mod retained;
 mod store;
 
 use super::*;
@@ -322,27 +324,6 @@ fn exercise_scroll_actions(worker: bool) {
         "ScrollActions",
         &format!("private let expectsWorker = {worker}\n{fixture}"),
         false,
-    );
-}
-
-#[test]
-#[ignore = "opens and follows list ends from scene placement requests on the AppKit worker"]
-fn list_placement_on_appkit() {
-    exercise_list_placement(true);
-}
-
-#[test]
-#[ignore = "checks list placement with the worker disabled"]
-fn list_placement_on_main() {
-    exercise_list_placement(false);
-}
-
-fn exercise_list_placement(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Placement",
-        include_str!("placement.contract"),
-        include_str!("PlacementWindow.swift"),
     );
 }
 
@@ -809,6 +790,27 @@ fn list_shaped_text_on_appkit() {
     assert!(
         !worker.is_empty() && worker == direct,
         "shaped list pixels differ"
+    );
+}
+
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the worker"]
+fn authored_positions_on_worker() {
+    authored_positions(true);
+}
+
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the captured session"]
+fn authored_positions_on_main() {
+    authored_positions(false);
+}
+
+fn authored_positions(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Positions",
+        include_str!("positions.contract"),
+        include_str!("PositionsWindow.swift"),
     );
 }
 

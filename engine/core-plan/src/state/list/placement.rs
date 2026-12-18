@@ -18,11 +18,13 @@ pub(super) struct Placement {
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
-    revealed: bool,
+    pub(super) revealed: bool,
     /// A reveal ran since the last host report.
     directed: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
     nearest: bool,
+    #[cfg(exact_host_appkit)]
+    top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
     echo: Option<f64>,
 }
@@ -43,6 +45,8 @@ impl Placement {
             revealed: false,
             directed: false,
             nearest: false,
+            #[cfg(exact_host_appkit)]
+            top: None,
             echo: None,
         }
     }
@@ -97,6 +101,20 @@ fn end_measured(index: &SizeIndex, viewport: f64) -> bool {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// A top that AppKit will write after placement supersedes a competing end.
+    #[cfg(exact_host_appkit)]
+    pub fn note_list_top(&mut self, id: SlotId) {
+        let top = self.reader().get(id).and_then(|row| {
+            crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
+        });
+        if let Some((list, _)) = self.window_mut(id) {
+            let p = &mut list.placement;
+            if core::mem::replace(&mut p.top, top) != top && top.is_some() && !p.revealed {
+                p.reveal(false);
+            }
+        }
+    }
+
     /// The host offset at which to settle the list's window before publication:
     /// its end, while the planner holds the end and the window there is unsettled.
     pub fn list_end_pending(&self, id: SlotId) -> Option<f64> {
@@ -221,6 +239,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             Origin::Layout
         };
+        placement.nearest &= origin == Origin::Directed;
         placement.directed = false;
         placement.planner.report(Report {
             epoch: 0,

@@ -1462,8 +1462,13 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
         reports += 1;
     }
     assert!((1..140).contains(&reports), "{reports} reports");
-    // A gesture after the last reveal gets the ordinary acceleration buffer.
+    // A nearest reveal of an already visible row sends no report. A gesture
+    // that follows it still gets the ordinary acceleration buffer.
     settle(&mut s, id, 0.);
-    settle(&mut s, id, 600.);
+    s.reveal_row("threads", &Value::Number(0.), "nearest", None)
+        .unwrap()
+        .unwrap();
+    let observed = s.report_list(id, 600., end, true, 0.5);
+    settle(&mut s, id, observed);
     assert!(mounted_rows(&s, id).len() > slots);
 }

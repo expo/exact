@@ -323,6 +323,40 @@ fn a_reveal_from_the_end_of_a_pinned_list_keeps_its_destination() {
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn the_initial_top_wins_over_the_end_until_the_reader_returns() {
+    let mut lab = Lab::long(r#"scroll-start="end" scrollFollowEnd=true scrollTop=0"#);
+    assert!(lab.row().is_none(), "the initial top competed with the end");
+    lab.drag_to(7800., 7800.);
+    lab.press("add");
+    assert_eq!(lab.row().map(|row| row.kind), Some(0));
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn an_authored_jump_supersedes_follow_only_when_the_top_changes() {
+    let app = source("scrollFollowEnd=true scrollTop=requested", 200)
+        .replace("state before", "state requested = 7800\n  state before")
+        .replace(
+            "count = count + 1",
+            "count = count + 1\n    requested = 400",
+        );
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.drag_to(7800., 7800.);
+    lab.press("add");
+    assert!(
+        lab.row().is_none(),
+        "an end competed with the authored jump"
+    );
+    lab.scroll(400., 7860.);
+    lab.press("add");
+    assert!(lab.row().is_none(), "the jump left the reader pinned");
+    lab.drag_to(7900., 7900.);
+    lab.press("add");
+    assert_eq!(lab.row().map(|row| row.kind), Some(0));
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn a_reveal_to_the_last_row_resumes_following_at_the_reported_end() {
     let app = source("scrollFollowEnd=true", 200).replace(
         r#"scrollIntoView("feed", 0, block="start")"#,

@@ -77,6 +77,23 @@ MainActor.assumeIsolated {
   epoch += 1
   precondition(answers() == [answer(0)], "each movement sent its own notice")
 
+  // An unrelated revision can land between a wheel step and its report.
+  host.changes.removeAll()
+  move(10)
+  host.snapshot?.header.revision += 1
+  epoch += 1
+  precondition(answers() == [answer(0)])
+  precondition(host.changes == [10], "a revision dropped the wheel report")
+  moveAway(5)
+
+  // At the end, a full worker can take the notice but refuse the report.
+  host.full = true
+  moveAway(80)
+  host.full = false
+  flushAppScrollReports(host)
+  precondition(host.changes == [10, 5, 80], "the worker lost the wheel step at the end")
+  moveAway(20)
+
   // Appends follow only on request: the host keeps no second end writer.
   moveAway(80)
   update(16)

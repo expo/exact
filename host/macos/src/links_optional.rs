@@ -199,9 +199,8 @@ struct MacScrollGeometry {
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 "#);
     }
-    if selected.tab_indices {
-        swift.push_str(
-            r#"let macHasTabRanks = true
+    swift.push_str(if selected.tab_indices {
+        r#"let macHasTabRanks = true
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
   guard let row: ExactSceneKeyboardHints = snapshot.row(id, .keyboardhints), row.flags & 1 != 0 else { return nil }
   return row.rank
@@ -209,19 +208,15 @@ func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
 func macTabRanksChanged(_ revision: Revision) -> Bool {
   !revision.keyboard_hints.isEmpty || revision.removals.contains { $0.table == SceneTable.keyboardhints.rawValue }
 }
-"#,
-        );
+"#
     } else {
-        swift.push_str(
-            r#"let macHasTabRanks = false
+        r#"let macHasTabRanks = false
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision) -> Bool { false }
-"#,
-        );
-    }
-    if selected.retain_focus {
-        swift.push_str(
-            r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+"#
+    });
+    swift.push_str(if selected.retain_focus {
+        r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
   while let at = node {
     if let row: ExactSceneKeyboardHints = snapshot.row(at, .keyboardhints), row.flags & 2 != 0 { return true }
@@ -229,16 +224,12 @@ func macTabRanksChanged(_ revision: Revision) -> Bool {
   }
   return false
 }
-"#,
-        );
+"#
     } else {
-        swift.push_str(
-            "@inline(__always) func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n",
-        );
-    }
-    if selected.return_presses {
-        swift.push_str(
-            r#"func macReturnPresses(_ control: SceneControlView) -> Bool {
+        "@inline(__always) func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n"
+    });
+    swift.push_str(if selected.return_presses {
+        r#"func macReturnPresses(_ control: SceneControlView) -> Bool {
   guard let snapshot = control.enclosingSessionView()?.snapshot else { return false }
   var node = control.nodeId
   while let parent = UInt32(exactly: snapshot.parent(node)) {
@@ -249,13 +240,10 @@ func macTabRanksChanged(_ revision: Revision) -> Bool {
   }
   return false
 }
-"#,
-        );
+"#
     } else {
-        swift.push_str(
-            "@inline(__always) func macReturnPresses(_ control: SceneControlView) -> Bool { false }\n",
-        );
-    }
+        "@inline(__always) func macReturnPresses(_ control: SceneControlView) -> Bool { false }\n"
+    });
     if selected.tooltips {
         swift.push_str(
             r#"func macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
@@ -453,9 +441,8 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, swift: &mut String) {
-    if selected.worker_engine {
-        swift.push_str(
-            r#"@MainActor func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? {
+    swift.push_str(if selected.worker_engine {
+        r#"@MainActor func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? {
   guard label.text.utf8.count <= 64, let list = view.enclosingScrollView as? SceneScrollView else { return draw() }
   let images = list.rowImages ?? MacRowImages()
   if list.rowImages == nil { list.rowImages = images }
@@ -465,13 +452,10 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, swift: &mut String) {
     admitLarge: list.isLiveScrolling
       || list.contentView.bounds.intersects(view.convert(view.bounds, to: list.contentView)), draw)
 }
-"#,
-        );
+"#
     } else {
-        swift.push_str(
-            "@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? { draw() }\n",
-        );
-    }
+        "@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? { draw() }\n"
+    });
     if selected.grouped_rows {
         let metric = exact_schema::metrics::named("-exact-grouped-separator-end").unwrap();
         let exact_schema::MetricValue::Number(end) = metric.macos else {
@@ -490,11 +474,10 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    if selected.pinned_headers {
-        swift.push_str(include_str!("../swift/SectionHeaders.swift"));
+    swift.push_str(if selected.pinned_headers {
+        include_str!("../swift/SectionHeaders.swift")
     } else {
-        swift.push_str(
-            r#"struct MacHeaderFace: Equatable {
+        r#"struct MacHeaderFace: Equatable {
   static func pins(_ node: ExactSceneNode) -> Bool { false }
   var pinned: Bool { false }
   func ground(_ dark: Bool) -> CGColor? { nil }
@@ -503,15 +486,13 @@ struct MacSectionHeaders {
   func position(_ list: NSScrollView) {}
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], _ grid: PixelGrid, changed: Set<UInt32>?) {}
-"#,
-        );
-    }
-    if selected.scroll && selected.reveal {
-        swift.push_str(include_str!("../swift/Reveal.swift"));
+"#
+    });
+    swift.push_str(if selected.scroll && selected.reveal {
+        include_str!("../swift/Reveal.swift")
     } else {
-        swift.push_str("struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
-");
-    }
+        "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }\n"
+    });
     if selected.scroll {
         swift.push_str(
             r#"func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
@@ -519,7 +500,7 @@ struct MacSectionHeaders {
   (hit?.enclosingScrollView as? SceneScrollView)?.isLiveScrolling == true
 }
 func makeMacScrollView(_ id: UInt32, host: SessionView) -> NSView {
-  let s = SceneScrollView(nodeId: id, frame: .zero)
+  let s = SceneScrollView(nodeId: id)
   s.host = host
   return s
 }
@@ -564,11 +545,7 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
       hidden: node.flags & SceneFlag.scrollbarHidden != 0,
       thin: node.flags & SceneFlag.scrollbarThin != 0)
   }
-  if macosHasSnap, let snap = snapshotSnapPortRow(snapshot, id) {
-    scroll.snapAxis = snap.axes
-  } else {
-    scroll.snapAxis = 0
-  }
+  scroll.snapAxis = macosHasSnap ? (snapshotSnapPortRow(snapshot, id)?.axes ?? 0) : 0
   if let paint: ExactScenePaint = snapshot.row(id, .paint) {
     let r = CGFloat(paint.top_left_x)
     scroll.applyRoundedClip(
