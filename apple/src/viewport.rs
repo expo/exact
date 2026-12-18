@@ -10,6 +10,15 @@ pub struct ColumnRectC {
     pub visible: bool,
 }
 
+#[doc(hidden)]
+pub fn host_viewport(width: f32, height: f32, font: f32) -> Viewport {
+    Viewport {
+        width,
+        height,
+        font,
+    }
+}
+
 impl<E: Engine> SessionState<E> {
     #[doc(hidden)]
     pub fn record_resize_with_insets(&mut self, result: Result<Verdict, String>) -> i32 {
@@ -44,11 +53,7 @@ pub unsafe extern "C" fn exact_session_resize_with_insets(
     insets: SafeAreaInsets,
 ) -> i32 {
     let s = &mut *raw.cast::<Session>();
-    let viewport = Viewport {
-        width,
-        height,
-        font,
-    };
+    let viewport = host_viewport(width, height, font);
     let result = s
         .engine()
         .map(|e| e.engine.resize_with_insets(viewport, insets));
@@ -378,16 +383,8 @@ macro_rules! appkit_window_entries {
                 frames: frames.as_ref().copied(),
                 system_dark: has_scheme.then_some(dark),
             };
-            $submit(
-                raw,
-                Viewport {
-                    width,
-                    height,
-                    font,
-                },
-                insets,
-                window,
-            )
+            let viewport = $crate::host_viewport(width, height, font);
+            $submit(raw, viewport, insets, window)
         }
     };
 }
@@ -572,11 +569,7 @@ macro_rules! viewport_entries {
             insets: SafeAreaInsets,
         ) -> i32 {
             let s = &mut *raw.cast::<$crate::captured_session::Session<$engine>>();
-            let viewport = Viewport {
-                width,
-                height,
-                font,
-            };
+            let viewport = $crate::host_viewport(width, height, font);
             let result = s
                 .engine()
                 .map(|e| e.engine.resize_with_insets(viewport, insets));

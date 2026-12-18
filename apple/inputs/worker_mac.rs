@@ -1,5 +1,6 @@
 //! AppKit projections and queued input for the Apple engine owner (LLP 1252 §8).
 use super::*;
+use exact_apple_session::host_viewport;
 #[path = "worker_identifiers.rs"]
 mod names;
 pub use names::exact_worker_identifiers;
@@ -48,11 +49,7 @@ pub unsafe extern "C" fn exact_worker_create_mac_fonts(
         bytes,
         len,
         id,
-        Viewport {
-            width,
-            height,
-            font,
-        },
+        host_viewport(width, height, font),
         links,
         move || seed.into_platform(),
     )
@@ -99,11 +96,7 @@ pub unsafe extern "C" fn exact_worker_create_mac_window(
                 id,
                 primary,
                 rooted,
-                Viewport {
-                    width,
-                    height,
-                    font,
-                },
+                host_viewport(width, height, font),
                 platform,
                 move || mailbox.request_revision(),
             )
@@ -1254,16 +1247,7 @@ pub unsafe extern "C" fn exact_worker_resize_with_insets(
     font: f32,
     insets: SafeAreaInsets,
 ) -> i32 {
-    post_viewport(
-        raw,
-        Viewport {
-            width,
-            height,
-            font,
-        },
-        insets,
-        None,
-    )
+    post_viewport(raw, host_viewport(width, height, font), insets, None)
 }
 
 #[cfg(exact_native)]
