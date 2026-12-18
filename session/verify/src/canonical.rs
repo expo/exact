@@ -103,10 +103,11 @@ pub enum StaticClass {
 /// the Core runtime crates, `scene/src`, and `kernel/style/src`.
 pub const CLOSED_STATICS: &[(&str, &str, StaticClass)] = &[
     // engine/core-*
-    ("engine/core-engine/src/origin_hooks.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
+    ("engine/core-engine/src/routing.rs", "LAST_ROUTER_REFUSAL", StaticClass::Diagnostic),
+    ("engine/core-link/src/development.rs", "ACCOUNT_SOURCES", StaticClass::Fixed),
     ("engine/core-link/src/math.rs", "SEGMENTS_LINKED", StaticClass::Fixed),
     ("engine/core-link/src/math.rs", "TABLE", StaticClass::InternTable),
-    ("engine/core-engine/src/routing.rs", "LAST_ROUTER_REFUSAL", StaticClass::Diagnostic),
+    ("engine/core-link/src/theme_batch.rs", "ACTIVE", StaticClass::Diagnostic),
     // plan/kernel-helpers
     ("plan/kernel-helpers/src/bridge.rs", "EDITS", StaticClass::Diagnostic),
     ("plan/kernel-helpers/src/bridge.rs", "THEME_TABLE", StaticClass::Diagnostic),
