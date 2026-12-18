@@ -10,6 +10,23 @@ fn vector_fixture_compiles() {
     let plan = contract::compile_path(&root().join("apps/apple-vectors/app.contract")).unwrap();
     assert!(exact_apple_tool::selection::native(&plan, "Svg"));
 }
+
+fn labelled_icons() -> String {
+    let fixture = include_str!("../../../apps/apple-vectors/app.contract");
+    let source = fixture.replace(
+        r#"aria-label="Next""#,
+        r#"aria-label=(pressed ? "Continue" : "Next")"#,
+    );
+    assert_ne!(fixture, source);
+    source
+}
+
+#[test]
+fn uikit_admits_a_bound_svg_label() {
+    let plan = contract::compile(&labelled_icons()).unwrap();
+    exact_apple_tool::admit_ios_plan(&plan, &root().join("apps/apple-vectors"), false).unwrap();
+}
+
 #[test]
 #[ignore = "builds the real iOS fixture with its selected archives"]
 fn vector_fixture_builds_without_apple_findings() -> Result<()> {
@@ -159,17 +176,23 @@ fn resident_show_and_icon_button_press() -> Result<()> {
         std::process::id()
     ));
     fs::create_dir_all(&app).unwrap();
-    for name in ["app.contract", "app.json"] {
-        fs::copy(root().join("apps/apple-vectors").join(name), app.join(name)).unwrap();
-    }
+    fs::copy(
+        root().join("apps/apple-vectors/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    fs::write(app.join("app.contract"), labelled_icons()).unwrap();
     let _close = Closing(app.clone());
     exact(&app, &["open", "/"]);
     exact(&app, &["open", "ios", "/"]);
     let shown = exact(&app, &["show", "ios", "search"]);
     assert!(shown.to_string().contains("Search"), "{shown}");
+    let label = || exact(&app, &["show", "ios", "filled"])["result"]["texts"].clone();
+    assert_eq!(label(), serde_json::json!(["Next"]));
     let pressed = exact(&app, &["press", "ios", "icon-button"]);
     let status = exact(&app, &["show", "ios", "status"]);
     assert!(status.to_string().contains("Pressed"), "{status}");
+    assert_eq!(label(), serde_json::json!(["Continue"]));
     let value = serde_json::json!({"namedIcon":shown,"press":pressed,"status":status});
     fs::write(
         root().join("target/native-vector-session.json"),
