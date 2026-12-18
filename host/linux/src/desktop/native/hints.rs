@@ -44,7 +44,8 @@ impl TextViewImpl for AreaData {
             return;
         }
         let rect = view.visible_rect();
-        let width = rect.width() - view.left_margin() - view.right_margin();
+        // GtkTextView reserves one logical pixel for the caret at the line end.
+        let width = rect.width() - view.left_margin() - view.right_margin() - 1;
         if width <= 0 || rect.height() <= 0 {
             return;
         }
