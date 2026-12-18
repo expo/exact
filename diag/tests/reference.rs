@@ -19,20 +19,17 @@ fn the_reference_page_is_current() {
 
 #[test]
 fn every_id_is_in_one_section() {
-    use exact_diag::catalog::{ENTRIES, SECTIONS};
+    use exact_diag::catalog::{reference_anchor, ENTRIES, SECTIONS};
     let mut anchors = std::collections::BTreeSet::new();
     for (title, prefixes) in SECTIONS {
         assert!(
             !title.trim().is_empty(),
             "a `[[section]]` of diag/tables/diagnostics.toml has an empty title"
         );
-        let anchor = title
-            .replace(|c: char| !c.is_alphanumeric() && c != ' ' && c != '-', "")
-            .to_lowercase()
-            .replace(' ', "-");
+        let anchor = reference_anchor(title);
         assert!(
             !anchor.is_empty() && anchors.insert(anchor),
-            "section `{title}` of diag/tables/diagnostics.toml shares an anchor with another section"
+            "section `{title}` of diag/tables/diagnostics.toml needs a unique heading anchor"
         );
         assert!(
             !prefixes.is_empty(),
@@ -46,6 +43,11 @@ fn every_id_is_in_one_section() {
         }
     }
     for entry in ENTRIES {
+        assert!(
+            anchors.insert(reference_anchor(entry.id.name)),
+            "id `{}` shares an anchor with another heading in diag/REFERENCE.md",
+            entry.id.name
+        );
         let matches = SECTIONS
             .iter()
             .flat_map(|(_, prefixes)| prefixes.iter())

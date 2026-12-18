@@ -2,7 +2,7 @@
 
 Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry.
 
-The ids, by section:
+Choose a section by ID prefix.
 
 - [Command line](#command-line): `cli.*`, `explain.*`, `governs.*`, `feedback.*`
 - [Compiler](#compiler): `analyze-*`, `lower-*`, `forma.*`

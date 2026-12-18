@@ -809,6 +809,14 @@ const allPages = builtVersions.flatMap(built => built.pages);
 const allListed = builtVersions.flatMap(built => built.listed);
 const allDocs = builtVersions.flatMap(built => built.docs);
 
+// A bookmark made before a reference was split uses the original document's heading IDs.
+function movedHeadings(built: BuiltVersion, page: SitePage) {
+  if (page.part || !mainPath(page.source)) return;
+  const doc = built.bySource.get(page.source)!;
+  if (!doc.nav.split) return;
+  return [...doc.anchors].filter(([, target]) => target.fragment && target.path !== page.path);
+}
+
 const toListedEntry = (built: BuiltVersion) => (p: SitePage) => ({
   version: p.version,
   path: p.path,
@@ -817,6 +825,7 @@ const toListedEntry = (built: BuiltVersion) => (p: SitePage) => ({
   headTitle: built.headTitleOf(p),
   description: p.description,
   source: p.source,
+  movedHeadings: movedHeadings(built, p),
   section: built.input.sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '',
   updated: isoDateOf(p.repoSource),
   breadcrumbs: built.trailOf(p).filter(c => c.path).map(({ title, path }) => ({ name: title, path })),
