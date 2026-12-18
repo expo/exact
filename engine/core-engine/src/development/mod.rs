@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod authored_scroll;
 mod menus;
 mod named;
+mod offline_images;
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,6 +191,7 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    offline_images: Option<Box<offline_images::Images>>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
 }
@@ -208,6 +210,7 @@ impl DevState {
             details: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            offline_images: None,
             #[cfg(debug_assertions)]
             visits: Default::default(),
         }
@@ -347,6 +350,9 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         dev.scroll_requests = (test && authored_scroll::bound(&app.plan)).then(BTreeMap::new);
+        if test {
+            dev.offline_images = offline_images::configured(&app.plan);
+        }
         engine.inspect.dev = Some(Box::new(dev));
         Ok(engine)
     }
@@ -620,6 +626,7 @@ where
         if self.inspect.dev.is_none() {
             return;
         }
+        let write_count = self.settle_offline_images(index).unwrap_or(write_count);
         let refusal = self.log.reason(index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
