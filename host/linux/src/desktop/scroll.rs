@@ -597,7 +597,12 @@ pub(super) fn reveal(widget: &Widget, focus: bool) {
             .and_then(|entry| entry.delegate())
             .is_some_and(|text| text.is_focus())
     {
-        widget.grab_focus();
+        // A text area's scroll container can take focus from its editor.
+        if let Some(view) = native::editor(widget) {
+            view.grab_focus();
+        } else {
+            widget.grab_focus();
+        }
     }
     let mut child = widget.clone();
     let mut next = child.parent();

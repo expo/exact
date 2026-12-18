@@ -891,7 +891,9 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         wait_for_editor_frame(&window);
         assert_eq!(selection(), (1, 2));
         assert_eq!(serial.get(), 2);
+        assert!(editor.is_focus(), "after command batch on {field}");
         run(overdue);
+        assert!(editor.is_focus(), "after repeated focus on {field}");
         assert_eq!(selection(), (1, 2));
         let edits = || {
             rx.try_iter()
