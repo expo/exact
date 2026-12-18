@@ -25,6 +25,7 @@ const addresses = {
   'string-key': '/',
 };
 let root, browser;
+const engine = process.env.EXACT_KEYED_STACK_BROWSER ?? 'chromium';
 const covers = name => name.startsWith('covering-');
 const fragmentCases = new Set(['hash-minimal', 'href-minimal', 'hash-view', 'href-slot']);
 
@@ -39,7 +40,7 @@ beforeAll(async () => {
     });
     expect(await cargo.exited).toBe(0);
   }
-  browser = await suiteBrowser(process.env.EXACT_KEYED_STACK_BROWSER ?? 'chromium');
+  browser = await suiteBrowser(engine);
 }, 180000);
 
 afterAll(async () => {
@@ -65,7 +66,7 @@ async function frame(page) {
       buttons: nodes('increment').map(node => [!!node.closest('[inert]'), !!node.onclick]),
       homeCount: shown('pane-home')?.querySelector('[data-testid=count]')?.textContent ?? null,
       sheets: [...document.head.querySelectorAll('style')].filter(node =>
-        node.textContent.includes('[data-route-pane][inert]{visibility:hidden}')).length,
+        node.textContent.includes('[data-route-pane=""][inert]')).length,
       rows: nodes('paint-row').filter(node => !node.closest('[inert],[hidden]')).length,
       panes: ['start', 'home', 'away'].flatMap(name => nodes('pane-' + name).map(node =>
         [name, !!node.closest('[inert]'), getComputedStyle(node).visibility])),
@@ -150,6 +151,9 @@ async function drive(name, change = text => text, interruption, fixture = name) 
             expect(message).toMatch(/^Region fetch failed: regions\//);
             expect(await page.evaluate(() => !!globalThis.tampered)).toBe(false);
             expect(await frame(page)).toEqual(before);
+            // WebKit also reports the rejected module as a page error.
+            expect(errors.splice(0)).toEqual(engine === 'webkit'
+              ? ['Cannot load script due to integrity mismatch'] : []);
           }
         }
         const original = await page.evaluateHandle(() => document);
@@ -287,7 +291,7 @@ const seeds = [
     'visit identity link'],
   ['covering-css', 'regionState.needsCover=true;', '', 'pane paint'],
   ['covering-64', 'regionState.needsCover=true;',
-    "regionState.needsCover=true;document.head.insertAdjacentHTML('beforeend','<style>[data-route-pane][inert]{visibility:hidden}</style>');",
+    "regionState.needsCover=true;document.head.insertAdjacentHTML('afterbegin','<style>[data-route-pane=\"\"][inert]{visibility:hidden}</style>');",
     'one stylesheet'],
 ];
 for (const [name, from, to, missed, pageError] of seeds) {

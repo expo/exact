@@ -187,7 +187,7 @@ impl RowHooks {
                 (
                     "selection",
                     if self.row_input {
-                        "if(fresh&&row.tag==='input')node.selectionEnd&&=0;"
+                        "if(fresh&&row.tag==='input'&&node.selectionEnd)node.setSelectionRange(0,0);"
                     } else {
                         ""
                     },

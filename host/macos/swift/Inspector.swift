@@ -9,6 +9,32 @@ private final class MacInspector {
   private weak var host: SessionView?
   private(set) var measuring = false
 
+  // AppKit keeps a text view's selection and marked text across windows.
+  // A single-line field borrows a different editor in the destination.
+  static func move(_ page: NSView, to parent: NSView, id: UInt32, in scene: Snapshot) {
+    guard let from = page.window, let to = parent.window, from !== to,
+      let editor = from.firstResponder as? NSTextView, editor.isDescendant(of: page),
+      let sheet = (from as? MacRouteSheet) ?? (to as? MacRouteSheet),
+      scene.entries.contains(where: { $0.node == id && $0.visit == sheet.visit })
+    else {
+      parent.addSubview(page)
+      return
+    }
+    let field = editor.isFieldEditor ? editor.delegate as? NSTextField : nil
+    let selection = field == nil ? nil : editor.selectedRange()
+    let target = (field as NSView?) ?? editor
+    parent.addSubview(page)
+    guard target.window === to, !target.isHiddenOrHasHiddenAncestor,
+      to.makeFirstResponder(target)
+    else { return }
+    sheet.previous = nil
+    if let selection, let current = field?.currentEditor() as? NSTextView,
+      NSMaxRange(selection) <= current.string.utf16.count
+    {
+      current.setSelectedRange(selection)
+    }
+  }
+
   func resized(_ host: SessionView) -> Bool {
     size.map { $0 != host.bounds.size } ?? false
   }
@@ -39,21 +65,19 @@ private final class MacInspector {
     {
       retire()
     }
-    var columns = [ExactColumnRect](repeating: ExactColumnRect(), count: 3)
-    let count = columns.withUnsafeMutableBufferPointer {
-      exact_session_column_rects(session, $0.baseAddress, $0.count)
-    }
-    let column = columns.prefix(count).first { $0.visible && $0.column == detail.column }
-    let fits =
-      column.map { row in
-        let frame = CGRect(
-          x: CGFloat(row.x_px), y: 0, width: CGFloat(row.width_px), height: host.bounds.height)
-        return layout(host, body, panel, frame)
-      } ?? false
+    let row = macInspectorColumn(session)
+    let frame = CGRect(
+      x: CGFloat(row.x_px), y: 0, width: CGFloat(row.width_px), height: host.bounds.height)
+    let fits = row.visible && row.column == detail.column && layout(host, body, panel, frame)
     if !fits { retire() }
     size = host.bounds.size
     if fits != (info.column == 3) {
-      if exact_session_attach_inspector(session, info.visit, panel, fits) > 0 { return true }
+      let result = exact_session_attach_inspector(session, info.visit, panel, fits)
+      if result > 0 { return true }
+      if result == -2 {
+        host.routeSheets.retryAttachment()
+        return false
+      }
       retire()
       return false
     }
@@ -131,6 +155,11 @@ private final class MacInspector {
   func retire() {
     size = nil
     observations.removeAll()
+    if let host, let pane = panes.last, let panel = pane.splitOwner,
+      host.routeOwners.pane(panel.node, panel.generation) === pane
+    {
+      saveMacInspectorReader(host, panel)
+    }
     for pane in panes {
       pane.onLayout = nil
       if let host, let id = pane.splitOwner, host.detachRoute(id, from: pane) {

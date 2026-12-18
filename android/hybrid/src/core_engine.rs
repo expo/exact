@@ -144,6 +144,7 @@ fn from_plan(
     };
     engine.set_native_button_sizing(true);
     engine.set_portable_symbols(true);
+    engine.set_drawn_bars(true);
     engine.set_back_to_first_tab(cfg!(feature = "back-to-first-tab"));
     if exact_core_plan::back_guards_required(plan) {
         engine.select_back_guards()?;
@@ -159,15 +160,6 @@ fn from_plan(
         engine.install_hover_receiver();
     }
     Ok(engine)
-}
-
-pub(crate) fn boot(
-    bytes: &[u8],
-    session_id: u64,
-    platform: Box<dyn StyledPlatform>,
-    viewport: Viewport,
-) -> Result<CoreEngine, String> {
-    boot_with_plan(bytes, session_id, platform, viewport).map(|(engine, _)| engine)
 }
 
 /// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).

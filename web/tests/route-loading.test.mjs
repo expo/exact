@@ -20,7 +20,7 @@ const executable = process.env.EXACT_ROUTE_LOADING_CLI;
 const baseline = process.env.EXACT_ROUTE_LOADING_MAIN;
 const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
 // A press document imports its app's press loader once it is parsed.
-const press = "addEventListener('DOMContentLoaded',()=>import(";
+const press = "import(regionPress)";
 const clearPress = "press('removeEventListener')";
 let work, release, literal, automaticPublisher, publisher = process.env.EXACT_ROUTE_LOADING_PUBLISHER;
 

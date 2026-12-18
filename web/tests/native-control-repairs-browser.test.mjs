@@ -92,6 +92,8 @@ async function lateChange(e,send,kind){
  await e('globalThis.cancelWork={repairs:0,reads:0,turns:0};globalThis.cancelStart=performance.now()');
  if(kind==='range')await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
  else await key(send,'Escape','Escape',27);
+ await fixtureReady({evaluate:e},kind+' cancel','lateChanges>0');
+ // The cancel handler posts the repair after the event.
  await e('new Promise(done=>setTimeout(done,0))');
  expect(await e('lateChanges')).toBe(1);
  expect(await read()).toEqual({model:initial,edits:0,value:initial});
