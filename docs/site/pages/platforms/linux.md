@@ -53,7 +53,7 @@ A built or installed app keeps its data in `exact/apps/<app.id>` under `$XDG_DAT
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
 
-For an ordinary GTK app, install the update presenter beside `exact` from the clone. Both update modes require both features, which enable `signed-updates` automatically.
+For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live` and `signed-network` even for next-launch updates. They enable `signed-updates` automatically.
 
 ```sh
 cargo install --locked --path host/linux --bin exact-linux-updates --features signed-live,signed-network
@@ -91,4 +91,4 @@ To carry state across live updates, map each transferable root `state` name to a
 
 Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
-Run `exact check linux` and `exact build linux --release --plan --json` to check the configuration on any computer. On Linux, run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.
+Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.
