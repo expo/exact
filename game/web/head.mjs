@@ -1,7 +1,5 @@
-// A page's head read as HTML tokenizes it, as far as the build's early start needs: where the head ends, and which
-// elements are its own. Comments, and the text of `script`, `style`, `title`, `noscript`, `noframes`, `textarea`,
-// `noembed`, `xmp` and `iframe`, are skipped whole; a `template`'s content is read and belongs to no head. Whatever
-// the reader does not model leaves it unsure, with the reason, and the build then places nothing.
+// Only the head's own elements govern the early worker. Skip comments and raw text,
+// track nested templates and leave the page untouched if placement is uncertain.
 const RAW = new Set(['script', 'style', 'title', 'noscript', 'noframes', 'textarea', 'noembed', 'xmp', 'iframe']);
 const HEAD = new Set(['html', 'head', 'base', 'basefont', 'bgsound', 'link', 'meta', 'title', 'noscript', 'noframes', 'style', 'script', 'template']);
 const SPACE = /[\t\n\f\r ]/, ENDS_NAME = /[\t\n\f\r />]/;
@@ -13,7 +11,8 @@ export function readHead(html) {
   let i = html.charCodeAt(0) === 0xfeff ? 1 : 0, depth = 0;
   const unsure = reason => ({ tags, unsure: reason });
   const name = () => { const from = i; while (i < html.length && !ENDS_NAME.test(html[i])) i++; return html.slice(from, i).toLowerCase(); };
-  // A tag's attributes as the tokenizer reads them, up to and past its `>`; the first of a name holds. Null if the text ends first.
+  // The first attribute wins. A repeated charset is ambiguous because a browser's
+  // encoding scan can use a different occurrence from its HTML tokenizer.
   const attributes = () => {
     const read = {};
     for (;;) {
@@ -35,6 +34,7 @@ export function readHead(html) {
         } else { const from = i; while (i < html.length && !/[\t\n\f\r >]/.test(html[i])) i++; value = html.slice(from, i); }
       }
       if (!(key in read)) read[key] = value;
+      else if (key === 'charset') read[key] = null;
     }
   };
   while (i < html.length) {
@@ -84,16 +84,15 @@ export function readHead(html) {
   return unsure(depth ? 'a template that does not end' : 'the head\'s end is not found');
 }
 
-/** Where the build's start goes: after the head's charset, its last base and its last policy, so that it resolves, and is
- * governed, as the page's own scripts are. A missing charset stops the build. An uncertain placement skips the start. */
+/** Place the worker after the charset, last base and last policy so the page's URL and policy apply. */
 export function placeStart(html) {
   const { tags, unsure } = readHead(html);
-  const value = (tag, key) => tag.name === 'meta' && tag.attributes[key]?.trim().toLowerCase();
-  const read = tags.map(tag => [tag, value(tag, 'charset'), value(tag, 'http-equiv')]);
-  const charset = read.find(([, value]) => value === 'utf-8');
-  if (!charset) return { missingCharset: true };
+  const meta = tags.filter(tag => tag.name === 'meta');
+  const equiv = tag => tag.attributes['http-equiv']?.trim().toLowerCase();
+  const charset = meta.find(tag => 'charset' in tag.attributes || equiv(tag) === 'content-type');
+  if (!/^[\t\n\f\r ]*utf-8[\t\n\f\r ]*$/i.test(charset?.attributes.charset)) return { missingCharset: true };
   if (unsure) return { unsure };
-  if (read.some(([, charset, equiv]) => `${charset || ''}${equiv || ''}`.includes('&'))) return { unsure: 'a meta whose value holds a character reference' };
-  const governs = read.filter(([tag, , equiv]) => tag.name === 'base' || equiv === 'content-security-policy');
-  return { at: Math.max(charset[0].end, ...governs.map(([tag]) => tag.end)) };
+  if (meta.some(tag => tag.attributes.charset?.includes('&') || equiv(tag)?.includes('&'))) return { unsure: 'a meta whose value holds a character reference' };
+  const governs = tags.filter(tag => tag.name === 'base' || tag.name === 'meta' && equiv(tag) === 'content-security-policy');
+  return { at: Math.max(charset.end, ...governs.map(tag => tag.end)) };
 }

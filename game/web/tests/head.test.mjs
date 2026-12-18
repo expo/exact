@@ -58,7 +58,7 @@ for (const [name, from, to, failures] of [
 });
 
 test('the head’s UTF-8 declaration survives HTML formatting', () => {
-  for (const tag of ['<meta charset="utf-8" />', '<meta charset="UTF-8">', "<META CHARSET = 'utf-8'>", '<meta charset=utf-8>']) {
+  for (const tag of ['<meta charset="utf-8" />', '<meta charset="UTF-8">', "<META CHARSET = 'utf-8'>", '<meta charset=utf-8>', '<meta charset="\tUTF-8\r\n">']) {
     const prefix = `<!doctype html><head>${tag}`;
     assert(startEarly(prefix + REST).startsWith(prefix + '<link rel="modulepreload"'), tag);
     const governed = prefix + POLICY + '<base href="./">';
@@ -74,4 +74,14 @@ test('only a declaration in the head counts, even when the exact text occurs els
   for (const html of [`<!-- ${tag} -->`, `<script>const text = '${tag}'</script>`, `<template>${tag}</template>`, `<body>${tag}`, '<meta charset="iso-8859-1">']) {
     assert.throws(() => startEarly(html + REST), /no <meta charset="utf-8">/, html);
   }
+});
+
+test('the first encoding declaration must identify UTF-8 unambiguously', () => {
+  for (const head of [
+    '<meta charset="\u00a0utf-8">',
+    '<meta charset="utf-8\v">',
+    '<meta charset="UTF-8" charset="iso-8859-1">',
+    '<meta charset="iso-8859-1"><meta charset="UTF-8" />',
+    '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"><meta charset="UTF-8" />',
+  ]) assert.throws(() => startEarly(head + REST), /no <meta charset="utf-8">/, head);
 });
