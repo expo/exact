@@ -19,6 +19,9 @@ mod conditional_attribute_selection;
 #[path = "../../tests/account.rs"]
 mod account;
 
+#[path = "behavior/action_bodies.rs"]
+mod action_bodies;
+
 #[path = "behavior/duo_lab.rs"]
 mod duo_lab;
 
@@ -100,6 +103,8 @@ component Panel:
         text `${count}` testId="count"
       Leaf(run=submit)
       button "Clear" press=clear testId="clear"
+      button "Submit" press=submit
+      button "Commit" press=commit(0)
 
 component Leaf:
   props:
@@ -141,7 +146,7 @@ component Leaf:
     assert_eq!(params("go#2").len(), 4);
     assert_eq!(
         plan.handlers.iter().map(|h| h.args.len).collect::<Vec<_>>(),
-        [1, 4, 1]
+        [1, 4, 1, 4, 3]
     );
     let mut runner =
         Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
