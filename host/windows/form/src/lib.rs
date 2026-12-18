@@ -17,8 +17,10 @@ pub struct Face {
     pub label: String,
     pub placeholder: Option<(String, u32)>,
     pub read_only: bool,
+    pub spellcheck: bool,
     pub secure: bool,
     pub multiline: bool,
+    pub markdown: bool,
     pub submit: bool,
     pub max_length: Option<u32>,
     pub keyboard: Option<Keyboard>,
@@ -46,6 +48,24 @@ pub struct Label {
     pub weight: u16,
     pub wrap: bool,
     pub color: u32,
+}
+
+#[cfg(windows)]
+impl Label {
+    pub fn style(&self) -> exact_windows::LabelStyle {
+        use exact_scene::text::WhiteSpace;
+        exact_windows::LabelStyle {
+            size: self.size,
+            weight: self.weight,
+            italic: false,
+            rtl: false,
+            space: if self.wrap {
+                WhiteSpace::PreWrap
+            } else {
+                WhiteSpace::Pre
+            },
+        }
+    }
 }
 
 pub struct Page {
@@ -403,7 +423,13 @@ impl Form {
                                 (hint.clone(), color)
                             }),
                         read_only: meta.preferences.as_ref().is_some_and(|p| p.read_only),
+                        spellcheck: !meta.secure
+                            && meta
+                                .preferences
+                                .as_ref()
+                                .is_some_and(|p| !p.read_only && p.spellcheck == Some(true)),
                         secure: meta.secure,
+                        markdown: meta.markup_markdown,
                         submit: meta.has_submit,
                         max_length: meta.preferences.as_ref().and_then(|prefs| prefs.max_length),
                         multiline: snap.item(node).unwrap().node.flags & flag::FIELDMULTILINE != 0,

@@ -9,6 +9,23 @@ fn load(src: &str) -> Result<Form, String> {
 }
 
 #[test]
+fn seeded_markdown_is_scoped_to_editable_textareas() {
+    let src = LETTER.replace("textarea value", r#"textarea markup="markdown" value"#);
+    let result = load(&src);
+    if cfg!(feature = "markdown") {
+        let page = result.unwrap().stage().unwrap();
+        assert!(!page.fields[0].markdown);
+        assert!(page.fields[1].markdown);
+        assert_eq!(page.fields[1].initial.as_ref(), "A walk by the river?");
+    } else {
+        assert!(result.is_err());
+    }
+    assert!(load(&src.replace("input=edit", "readonly=true")).is_err());
+    assert!(load(&src.replace(r#""markdown""#, r#""none""#)).is_err());
+    assert!(load(&src.replace(r#""markdown""#, "subject")).is_err());
+}
+
+#[test]
 fn seeded_root_scroll_keeps_the_review_button_reachable() {
     let src = include_str!("../contact.contract");
     let plan = contract::compile(src).unwrap();
@@ -114,15 +131,36 @@ fn seeded_root_scroll_keeps_the_review_button_reachable() {
 #[cfg(feature = "apps")]
 #[test]
 fn seeded_large_fields_fit_each_preview() {
+    #[cfg(windows)]
+    let factory: windows::Win32::Graphics::DirectWrite::IDWriteFactory = unsafe {
+        use windows::Win32::Graphics::DirectWrite::*;
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap()
+    };
     let check = |plan: FormPlan| {
         let size = (420, 446);
         let mut form = plan.open(size).unwrap();
         let first = form.stage().unwrap();
+        assert_eq!(first.content_height, 446, "{}", first.labels[0].text);
         form.present(first.painted).unwrap();
-        for scale in [2., 2.25, 1.] {
-            assert!(form.resize_scaled(size, scale).unwrap());
+        for (client, scale) in [(size, 2.), (size, 2.25), ((403, 446), 2.25), (size, 1.)] {
+            assert!(form.resize_scaled(client, scale).unwrap());
             let page = form.stage().unwrap();
             assert_eq!(first.fields.len(), page.fields.len());
+            assert_eq!(first.labels.len(), page.labels.len());
+            for (label, original) in page.labels.iter().zip(&first.labels) {
+                assert_eq!(label.size, original.size * scale, "{}", label.text);
+                assert!(label.area.h as f32 >= label.size, "{}", label.text);
+                #[cfg(windows)]
+                check_label(&factory, label).unwrap();
+            }
+            if scale == 2.25 && first.fields.iter().any(|f| f.secure) {
+                let [name, code, notes] = &page.fields[..] else {
+                    panic!("profile fields")
+                };
+                assert!(name.area.y + name.area.h <= code.area.y);
+                assert!(code.secure && code.area.y + code.area.h <= notes.area.y);
+                assert!(page.content_height > 446);
+            }
             for (f, old) in page.fields.iter().zip(&first.fields) {
                 assert_eq!(f.field, old.field);
                 assert!(f.area.h as f32 >= 22. * scale + 4., "{}", f.label);
@@ -134,19 +172,66 @@ fn seeded_large_fields_fit_each_preview() {
         }
     };
     check(FormPlan::profile().unwrap());
-    for src in [
-        LETTER,
-        include_str!("../pickup.contract"),
-        include_str!("../journal.contract"),
-        include_str!("../packing.contract"),
+    let packing = include_str!("../packing.contract");
+    for (src, url) in [
+        (LETTER, "/"),
+        (include_str!("../pickup.contract"), "/"),
+        (include_str!("../journal.contract"), "/"),
+        (packing, "/"),
+        (packing, "/details"),
     ] {
         let bytes = contract::compile(src).unwrap().encode();
-        let AppPlan::Form(plan) = AppPlan::decode(&bytes, "/").unwrap() else {
+        let AppPlan::Form(plan) = AppPlan::decode(&bytes, url).unwrap() else {
             panic!("expected a form")
         };
         check(*plan);
     }
 }
+
+#[cfg(all(windows, feature = "apps"))]
+fn check_label(
+    factory: &windows::Win32::Graphics::DirectWrite::IDWriteFactory,
+    label: &exact_windows_form::Label,
+) -> windows_core::Result<()> {
+    use windows::Win32::Graphics::DirectWrite::*;
+    let format = label.style().format(factory)?;
+    let chars: Vec<_> = label.text.encode_utf16().collect();
+    let width = label.area.w as f32;
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    unsafe {
+        factory
+            .CreateTextLayout(&chars, &format, width, 4096.)?
+            .GetMetrics(&mut metrics)?;
+    }
+    assert!(
+        metrics.width <= width,
+        "{} needs {} DIPs, has {width}",
+        label.text,
+        metrics.width
+    );
+    if label.wrap {
+        assert!(metrics.height <= label.area.h as f32 + 1., "{}", label.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_spelling_policy_is_fixed_when_the_field_mounts() {
+    for (flag, enabled) in [
+        ("true", true),
+        ("false", false),
+        (r#""true""#, true),
+        (r#""false""#, false),
+    ] {
+        let source = LETTER.replace("spellcheck=true", &format!("spellcheck={flag}"));
+        let page = load(&source).unwrap().stage().unwrap();
+        assert!(!page.fields[0].spellcheck);
+        assert_eq!(page.fields[1].spellcheck, enabled);
+    }
+    let dynamic = LETTER.replace("spellcheck=true", r#"spellcheck=(subject == "")"#);
+    assert!(load(&dynamic).is_err_and(|e| e.contains("spellcheck")));
+}
+
 #[test]
 fn seeded_read_only_fields_keep_their_value_without_an_input_action() {
     let src = LETTER.replace("input=rename", "readonly=true").replace(
@@ -161,6 +246,7 @@ fn seeded_read_only_fields_keep_their_value_without_an_input_action() {
     assert_eq!(&*title.initial, "Weekend plans");
     assert_eq!(&*body.initial, "Take 🦊 home");
     assert!(title.read_only && body.read_only);
+    assert!(!body.spellcheck);
     form.present(page.painted).unwrap();
     for face in [title, body] {
         let mut draft = Document::new(face.field, page.revision, &face.initial).unwrap();
@@ -281,6 +367,19 @@ fn seeded_compiled_form_mounts_its_own_fields_and_initial_text() {
         .unwrap();
     let next = form.stage().unwrap();
     assert!(next.labels.iter().any(|l| l.text == "Weekend walk 🦊"));
+
+    form.present(next.painted).unwrap();
+    assert!(form.resize_scaled((403, 446), 2.25).unwrap());
+    let large = form.stage().unwrap();
+    form.present(large.painted).unwrap();
+    let long = "Wide ".repeat(16);
+    form.edit(draft.replace(0..draft.units(), &long).unwrap().unwrap())
+        .unwrap();
+    let updated = form.stage().unwrap();
+    assert!(updated.labels.iter().any(|l| l.text == long && !l.wrap));
+    assert_eq!(updated.fields[0].area, large.fields[0].area);
+    assert_eq!(updated.fields[1].area, large.fields[1].area);
+    assert_eq!(updated.content_height, large.content_height);
 }
 
 #[test]

@@ -99,6 +99,7 @@ pub(super) struct Control {
     store: RefCell<ComObject<Store>>,
     multiline: bool,
     submit: bool,
+    spellcheck: bool,
     pending: Cell<Option<Pending>>,
     wheel: Cell<i32>,
     drag_point: Cell<Option<LPARAM>>,
@@ -140,6 +141,12 @@ impl Control {
             None
         };
         let document = Document::new(face.field, revision, &face.initial).map_err(|_| E_FAIL)?;
+        #[cfg(feature = "markdown")]
+        let document = if face.markdown {
+            document.with_markdown()
+        } else {
+            document
+        };
         let scope = face.keyboard.map(|mode| {
             use exact_windows_form::Keyboard;
             use windows::Win32::UI::TextServices::*;
@@ -159,6 +166,18 @@ impl Control {
             Store::open(hwnd, document, face.multiline, scope)
         };
         let access = (!face.secure).then(|| access::Access::new(hwnd, face, store.clone()));
+        // Decorations use the software target that owns their brushes.
+        let line = if face.secure {
+            Line::new()?
+        } else if face.markdown {
+            Line::interactive(hwnd)?
+        } else {
+            #[cfg(feature = "gpu-fields")]
+            let line = device.line(hwnd)?;
+            #[cfg(not(feature = "gpu-fields"))]
+            let line = Line::interactive(hwnd)?;
+            line
+        };
         Ok(Self {
             id: face.field,
             hwnd,
@@ -170,22 +189,15 @@ impl Control {
             store: RefCell::new(store),
             multiline: face.multiline,
             submit: face.submit,
+            spellcheck: face.spellcheck,
             pending: Cell::default(),
             wheel: Cell::default(),
             drag_point: Cell::default(),
             drag_timer: Cell::default(),
             word_drag: Cell::default(),
-            line: if face.secure {
-                Line::new()?
-            } else {
-                #[cfg(feature = "gpu-fields")]
-                let line = device.line(hwnd)?;
-                #[cfg(not(feature = "gpu-fields"))]
-                let line = Line::interactive(hwnd)?;
-                match &face.placeholder {
-                    Some((text, color)) => line.with_placeholder(text, *color)?,
-                    None => line,
-                }
+            line: match &face.placeholder {
+                Some((text, color)) if !face.secure => line.with_placeholder(text, *color)?,
+                _ => line,
             },
         })
     }
@@ -226,7 +238,11 @@ impl Control {
 
     fn post(&self, window: &Window, mut edit: Edit) -> Result<()> {
         edit.displayed = self.revision.get();
-        window.post(Event::Edit(edit))
+        window.post(Event::Edit(edit))?;
+        if self.active.borrow().is_some() {
+            unsafe { window.reveal_area(self.area.get(), None)? };
+        }
+        Ok(())
     }
 
     fn flush(&self, window: &Window) -> Result<()> {
@@ -292,8 +308,12 @@ impl Control {
                     return Ok(false);
                 }
                 if Self::try_move(&store, motion, extend, count)? {
-                    if request_rows {
+                    if request_rows || store.caret_in_last_view() {
                         self.paint()?;
+                    } else {
+                        // Let the next paint redirect the worker without
+                        // submitting intermediate positions in a key burst.
+                        InvalidateRect(Some(self.hwnd), None, false).ok()?;
                     }
                     return Ok(true);
                 }
@@ -503,6 +523,9 @@ impl Control {
     }
 
     pub unsafe fn invalidate(&self, msg: u32) -> Result<()> {
+        if self.active.borrow().is_some() {
+            self.store().clear_caret()?;
+        }
         if matches!(msg, WM_FONTCHANGE | WM_SETTINGCHANGE) {
             self.store().invalidate_layout();
         } else {
@@ -731,13 +754,17 @@ impl Control {
             changed |= self.character(window, unit, count)?;
             // Each edit belongs to the frame shown before this input.
             window.install()?;
-            if units >= remaining || self.private.is_some() || window.closing.get() {
+            if units >= remaining || self.private.is_some() || window.closing() {
                 break None;
             }
             remaining -= units;
             let Some(peeked) = next() else { break None };
-            // Peeking can dispatch a synchronous focus change.
-            if peeked.hwnd != self.hwnd || peeked.message != WM_CHAR || GetFocus() != self.hwnd {
+            // A sent close or focus change can run inside PeekMessage.
+            if window.closing()
+                || peeked.hwnd != self.hwnd
+                || peeked.message != WM_CHAR
+                || GetFocus() != self.hwnd
+            {
                 break Some(peeked);
             }
             msg = peeked;
@@ -745,9 +772,13 @@ impl Control {
         Ok((following, changed))
     }
 
-    pub(super) unsafe fn prepare_back(&self, window: &Window) -> Result<bool> {
+    pub(super) unsafe fn finish_input(&self, window: &Window) -> Result<()> {
         self.resume(window, true)?;
-        self.flush(window)?;
+        self.flush(window)
+    }
+
+    pub(super) unsafe fn prepare_back(&self, window: &Window) -> Result<bool> {
+        self.finish_input(window)?;
         let store = self.store();
         if GetFocus() != self.hwnd || store.edit_target().is_none() {
             return Ok(false);
@@ -865,6 +896,7 @@ impl Control {
                     VK_END => Motion::End,
                     _ => return Ok(false),
                 };
+                window.reveal_area(self.area.get(), None)?;
                 if !self.buffer(window, Input::Move(motion, shift, count))? {
                     self.navigate(motion, shift, count)?;
                     self.paint()?;
@@ -913,6 +945,11 @@ impl Control {
             self.resume(window, true)?;
         }
         match msg {
+            REVEAL_RANGE => {
+                window.reveal_area(self.area.get(), Some(w.0 != 0))?;
+                InvalidateRect(Some(self.hwnd), None, false).ok()?;
+                return Ok(LRESULT(1));
+            }
             WM_SETFOCUS => {
                 window.last.set(self.hwnd);
                 window.reveal()?;

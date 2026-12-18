@@ -69,10 +69,10 @@ pub(super) fn timed<T>(start: Instant, boot: impl FnOnce() -> T) -> Result<T, St
     )
 }
 
-fn open(engine: &mut Collecting, start: Instant) -> Result<(), String> {
+fn open(engine: &mut Collecting, start: Instant, url: &str) -> Result<(), String> {
     timed(start, || {
         engine
-            .open("/")
+            .open(url)
             .map_err(|e| format!("could not open the collection: {e:?}"))
     })??;
     clock(engine, start)
@@ -148,7 +148,7 @@ pub(super) fn run(
         };
     };
     let zero = Instant::now();
-    open(&mut session.engine.0, zero)?;
+    open(&mut session.engine.0, zero, channels.entry.url())?;
     session.engine.0.resize(viewport(size));
     let mut host = Device {
         session,
@@ -160,7 +160,7 @@ pub(super) fn run(
         },
     };
     host.settle()?;
-    worker::drive::<false>(
+    worker::drive::<false, _>(
         host,
         Default::default(),
         catalogue,
@@ -168,6 +168,8 @@ pub(super) fn run(
         symbol,
         zero,
         channels,
+        #[cfg(feature = "signed-live")]
+        None,
     )
 }
 
@@ -194,9 +196,6 @@ struct Device {
 }
 
 impl Backend for Device {
-    fn durable(&self) -> bool {
-        true
-    }
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
     }
@@ -239,7 +238,11 @@ impl Backend for Device {
         self.session.engine.0.clock_to(now);
         self.settle()
     }
-    fn finish(self, events: &Receiver<Action>) -> Result<(), String> {
+    fn finish(
+        self,
+        events: &Receiver<Action>,
+        #[cfg(feature = "commands")] _: &super::windows::Ticket,
+    ) -> Result<(), String> {
         let notify = self.input;
         let closing = self.session.begin_close(move || {
             let _ = notify.send(Action::Wake);

@@ -94,7 +94,7 @@ where
         let drained = session.drain_command_overloads(|name, n| {
             matches!(name, "setScheme" | "focus" | "blur")
                 || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "share")
-                || (cfg!(target_os = "ios") && name == "scrollBy" && n == 3)
+                || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)
                 || (cfg!(any(exact_host_appkit, target_os = "ios")) && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
                 || (cfg!(exact_host_appkit)
@@ -127,6 +127,8 @@ where
                     PendingHostCommand::OpenUrl(url.to_owned())
                 }
                 ("scrollIntoView", args) => {
+                    // Revealing a row can move its window without a scene edit.
+                    self.view.forget_frames();
                     let Some(command) = reveal(session, args) else {
                         continue;
                     };
