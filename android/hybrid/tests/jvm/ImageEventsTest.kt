@@ -34,7 +34,10 @@ internal object ImageEventsTest {
                 onDone: (HttpReply) -> Unit,
             ): HttpCallHandle {
                 if (url.endsWith("offline.png")) throw java.io.IOException("offline")
-                replies.add(onDone)
+                replies.add { reply ->
+                    check(priority == HTTP_PRIORITY_HIGH) { "viewport image priority $priority for $url" }
+                    onDone(reply)
+                }
                 return object : HttpCallHandle {
                     override fun cancel() {}
                 }
@@ -50,7 +53,7 @@ internal object ImageEventsTest {
                 delivered.add("$rev/$id/$gen/$event")
                 pending.addLast(settle)
             }
-            fun show(vararg nodes: Pair<Int, String>, generation: Int = 1) {
+            fun show(vararg nodes: Pair<Int, String>, generation: Int = 1, transparentParent: Boolean = false) {
                 scene.revision++
                 scene.nodes.clear()
                 scene.imageNodesByUrl.clear()
@@ -63,6 +66,10 @@ internal object ImageEventsTest {
                         it.height = 32f
                     }
                     scene.imageNodesByUrl.getOrPut(url) { linkedSetOf() }.add(id)
+                }
+                if (transparentParent) {
+                    scene.nodes[4] = SceneNode(4).apply { opacity = 0f }
+                    scene.nodes.getValue(1).parentId = 4
                 }
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
             }
@@ -214,6 +221,26 @@ internal object ImageEventsTest {
             show(1 to "app:/cache/held.png")
             drain()
             expect("35/1/1/$IMAGE_ERROR")
+
+            // The handler can be what makes a transparent parent visible.
+            png.copyTo(File(assets, "faded.png"))
+            fun reveal() {
+                scene.nodes.getValue(4).opacity = 1f
+                scene.revision++
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+                store.drainReadyUrls(ArrayList())
+                check(delivered.isEmpty()) { "revealed image re-posted $delivered" }
+            }
+            show(1 to "assets/faded.png", transparentParent = true)
+            drain()
+            expect("36/1/1/$IMAGE_LOAD")
+            reveal()
+            show(1 to "https://example.invalid/faded.png", transparentParent = true)
+            val fail = checkNotNull(replies.poll(5, TimeUnit.SECONDS))
+            fail(HttpReply(404, emptyList(), null))
+            drain()
+            expect("38/1/1/$IMAGE_ERROR")
+            reveal()
             check(delivered.isEmpty() && pending.isEmpty())
         } finally {
             store.shutdown()

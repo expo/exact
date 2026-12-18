@@ -36,7 +36,8 @@ internal fun syncSceneImageDemands(
             var depth = 0
             while (pid != 0 && depth < MAX_SCENE_DEPTH) {
                 val p = scene.nodes[pid]
-                if (p == null || p.isCovered || p.opacity <= 0f) {
+                // A load handler can reveal a parent whose opacity starts at zero.
+                if (p == null || p.isCovered || (!IMAGE_EVENTS && p.opacity <= 0f)) {
                     hidden = true
                     break
                 }
