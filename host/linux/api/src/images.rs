@@ -39,7 +39,7 @@ pub fn open_window<const MOTION: bool, const DATA: bool>(
     bytes: &[u8],
 ) -> Result<(App, Plan), String> {
     let (mut header, plan) = unpack_plan(bytes)?;
-    if header.app.images.files.len() > 1
+    if !header.app.images.files.is_empty()
         && plan.router.is_none()
         && plan.component_uses.is_empty()
         && header.app.provider(&plan).base() != Provider::Commands
@@ -406,7 +406,7 @@ impl Images {
             } else {
                 let reader = png_reader(data).map_err(|e| format!("{name}: {e}"))?;
                 let count = (reader.info().width * reader.info().height) as usize;
-                if count >= 256 * 1024 && self.files.len() > 1 {
+                if count >= 256 * 1024 && (self.files.len() > 1 || self.first.is_some()) {
                     large.push((name.as_str(), data.as_slice()));
                 } else {
                     finish(reader).map_err(|e| format!("{name}: {e}"))?;
