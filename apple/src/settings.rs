@@ -29,8 +29,8 @@ pub(super) fn install(engine: &mut crate::CoreEngine) {
     };
     let preferences = Preferences { bundle };
     #[cfg(all(exact_host_appkit, exact_root_settings))]
-    if probe::Probe::selected() {
-        engine.set_root_settings(Arc::new(probe::Probe(preferences)));
+    if let Some(directory) = probe::directory() {
+        engine.set_root_settings(Arc::new(probe::Probe(preferences, directory)));
         return;
     }
     engine.set_root_settings(Arc::new(preferences));
