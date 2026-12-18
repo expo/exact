@@ -8,7 +8,7 @@ pub(crate) mod destructive;
 #[path = "idref.rs"]
 pub(crate) mod idref;
 use idref::{instance_id, repeated_site};
-pub(crate) use idref::{site_scope, target_site, MountedIds};
+pub(crate) use idref::{site_scope, site_scope_cached, target_site, MountedIds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Printer {
@@ -279,7 +279,7 @@ pub(crate) const fn disposition(id: PropId) -> Disposition {
         P::NavigationDetent => Attribute("navigationdetent", Printer::String, Target::Any),
         P::NavigationPresentation => Attribute("navigationpresentation", Printer::String, Target::Any),
         P::LayoutMargins | P::DirectionalLayoutMargins | P::PreservesSuperviewLayoutMargins |
-        P::InsetsLayoutMarginsFromSafeArea => Inert("native view margins have no browser counterpart"),
+        P::InsetsLayoutMarginsFromSafeArea | P::RespectsSystemMinimumLayoutMargins => Inert("native view margins have no browser counterpart"),
         P::ScrollInsetAdjustment | P::ScrollIndicatorAdjustment | P::ScrollContentInset |
         P::ScrollVerticalIndicatorInsets | P::ScrollHorizontalIndicatorInsets =>
             Inert("the browser owns native scroll and indicator adjustment"),
