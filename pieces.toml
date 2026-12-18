@@ -639,6 +639,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [63, "Keep a full-window controller and its retained frames in the UIKit rotation transaction (LLP 1245.000 S3)."],
   [9, "Keep the UIKit reader in place when padding replaces an authored scroll inset (LLP 1245.000 S3)."],
   [11, "Preserve the gallery reader as a sidebar changes width and UIKit leaves an exact fit (LLP 1245.000 S3)."],
   [21, "Apply the pushed page’s measured layout before the bar settles and keep the hold on Back navigation (LLP 1245.000 S3)."],
