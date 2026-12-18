@@ -770,6 +770,43 @@ import CoreGraphics
 let base = FileManager.default.temporaryDirectory.appendingPathComponent("exic-check-\(UUID().uuidString)")
 let cache = ImageDiskCache(partition: "test", maxBytes: 4 * 1024 * 1024, baseDirectory: base)
 let url = URL(string: "https://cdn.example/hero.jpg")!
+let interests = NearbyImageInterests()
+var startedPhotos = [UUID]()
+var stopped = [UUID]()
+var finishes = [() -> Void]()
+func startPhoto(_ url: URL, _ done: @escaping () -> Void) -> UUID {
+  let id = UUID()
+  startedPhotos.append(id)
+  finishes.append(done)
+  return id
+}
+func stopPhoto(_ url: URL, _ ticket: UUID) { stopped.append(ticket) }
+interests.replace([url, url], start: startPhoto, cancel: stopPhoto)
+interests.replace([url], start: startPhoto, cancel: stopPhoto)
+interests.replace([url], start: nil, cancel: stopPhoto)
+precondition(startedPhotos.count == 1 && stopped.isEmpty)
+interests.replace([], start: nil, cancel: stopPhoto)
+precondition(stopped == startedPhotos && interests.isEmpty)
+interests.replace([url], start: startPhoto, cancel: stopPhoto)
+finishes[0]()
+precondition(!interests.isEmpty)
+finishes[1]()
+precondition(interests.isEmpty && stopped.count == 1)
+interests.replace([url, url], start: { _, done in done(); return UUID() }, cancel: stopPhoto)
+precondition(interests.isEmpty)
+precondition(ImagePriority.visible > .nearby && ImagePriority.nearby > .lookahead)
+for active in 0...24 {
+  for (priority, cap) in [(ImagePriority.visible, 24), (.nearby, 12), (.lookahead, 6), (.behind, 6), (.prefetch, 6)] {
+    precondition(priority.canFetch(active: active, limit: 24, lookahead: 6) == (active < cap), "wrong fetch cap at \(active)")
+  }
+}
+let next = "https://cdn.example/next.jpg"
+precondition(nearbyImageURL(next, from: url)?.absoluteString == next)
+for blocked in ["//cdn.example/next.jpg", "https://other.example/next.jpg",
+                "http://cdn.example/next.jpg", "https://cdn.example:8181/next.jpg",
+                "https://user@cdn.example/next.jpg", "https://cdn.example@other.example/file"] {
+  precondition(nearbyImageURL(blocked, from: url) == nil, blocked)
+}
 let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Cache-Control": "max-age=60"])
 cache.storeSync(url, response: resp, data: Data("img-bytes".utf8))
 

@@ -203,6 +203,7 @@ extension SessionView {
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
+    renewNearbyImagesHook(self)
     captureViewportFrame(revision.header.revision)
     // The acknowledgement is after this turn's layout and before another input turn.
     // It also waits for UIKit's bar chrome, which can still move after a pop's didShow.
@@ -475,6 +476,7 @@ private func beginRefreshPostedTurnHook<T: UIView>(_: T) -> UInt64 { 0 }
 @MainActor @inline(__always)
 private func reconcileRefreshHost<T: UIView>(_: T, _: UInt64) {}
 @inline(__always) private func sampleScrollGeometry<T: UIView>(_: T) {}
+@inline(__always) private func renewNearbyImagesHook<T: UIView>(_: T) {}
 @inline(__always) private func applyListPlacementsHook<T: UIView>(_: T) {}
 
 @inline(__always) private func drainClipboardWrites<T: UIView>(_: T) {}
