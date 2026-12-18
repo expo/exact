@@ -414,10 +414,9 @@ for (const engine of Object.keys(engines)) {
         await page.getByTestId('increment').click();
         const follow = () => page.getByTestId('about-link').evaluate(link => link.click());
         await follow();
-        await page.waitForFunction(() => self.failures.length === 1);
+        await page.waitForFunction(url => self.failures.length === 1 && location.href === url, opening);
         assert.match((await page.evaluate(() => self.failures))[0], /Region integrity check failed/);
         assert.equal(requests, 2, 'authentication made a separate request');
-        assert.equal(page.url(), opening);
         assert.equal(await page.getByTestId('about').count(), 0);
         assert.equal(await page.getByTestId('count').textContent(), '1');
 
