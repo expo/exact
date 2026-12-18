@@ -11,6 +11,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BoxedEnv {
     pub(super) chain: Option<alloc::rc::Rc<[exact_core_plan::NativeBand]>>,
+    pub(super) keyboard_reported: bool,
     pub(super) announced_keyboard: f32,
     pub(super) preferences: u32,
     pub(super) env: exact_core::layout_seam::LayoutEnv,
@@ -150,6 +151,7 @@ impl WindowState {
             env: self.env.as_deref().map(|env| {
                 Box::new(BoxedEnv {
                     chain: None,
+                    keyboard_reported: false,
                     ..*env
                 })
             }),
@@ -426,6 +428,9 @@ pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: exact_core::scene_names::NodeNumbers,
     pub(super) last: Option<publication::Projection>,
+    /// Live reader epoch used with the last publication and current scroll offsets.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) frame_epoch: Option<u64>,
     pub(super) entries: routing::Entries,
     pub(super) covered: covered::Covered,
     #[cfg(exact_native)]
@@ -461,6 +466,8 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             sites,
             numbers: Default::default(),
             last: None,
+            #[cfg(not(exact_core_no_std))]
+            frame_epoch: None,
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]
@@ -480,6 +487,13 @@ impl<const SELECT: u32> PublicationState<SELECT> {
             dialogs: dialogs::DialogState::default(),
             #[cfg(not(target_os = "android"))]
             row_pairs: None,
+        }
+    }
+
+    pub(super) fn forget_frames(&mut self) {
+        #[cfg(not(exact_core_no_std))]
+        {
+            self.frame_epoch = None;
         }
     }
 
