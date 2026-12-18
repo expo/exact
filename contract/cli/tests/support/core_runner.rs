@@ -520,11 +520,6 @@ impl<D: DataSource> Runner<D> {
         }
         window::open(&mut engine, url, carried_router)?;
         let store = Store::new(data.grants(), store_entries);
-        let last_url = engine.url();
-        let last_top = engine
-            .committed_router()
-            .and_then(|r| exact_route::top(&r).map(|e| e.id))
-            .unwrap_or(0);
         let mut runner = Self {
             roles,
             engine,
@@ -537,8 +532,8 @@ impl<D: DataSource> Runner<D> {
             viewport,
             page: Page::default(),
             display_scale: 1.0,
-            last_url,
-            last_top,
+            last_url: String::new(),
+            last_top: 0,
             route_changed: true,
             ahead: None,
             stalled_queues: BTreeMap::new(),
@@ -718,7 +713,7 @@ impl<D: DataSource> Runner<D> {
         let k = &self.kernel;
         let mut stack = k.roots();
         while let Some(view) = stack.pop() {
-            let events = self.snapshot().handlers_of_view(view);
+            let events = self.handlers_of(view);
             if !events.is_empty() {
                 map.insert(view, events);
             }
@@ -757,11 +752,7 @@ impl<D: DataSource> Runner<D> {
     pub fn intersect_due(&self) -> Vec<IntersectDue> {
         let mut out = Vec::new();
         for row in self.kernel.tree().preorder_nodes() {
-            if self
-                .snapshot()
-                .handlers_of_view(row.id)
-                .contains(&EventKind::Intersect)
-            {
+            if self.handlers_of(row.id).contains(&EventKind::Intersect) {
                 out.push(IntersectDue {
                     view: row.id,
                     is_intersecting: true,
@@ -869,12 +860,28 @@ impl<D: DataSource> Runner<D> {
                 error: None,
             };
         }
-        let before = self.engine.turns(0).len();
+        let before = self.engine.next_turn_index();
         let verdict = self.engine.clock_to(cutoff_ms);
+        let fired = self
+            .engine
+            .turns(before)
+            .iter()
+            .filter(|turn| {
+                turn.verdict == Verdict::Accepted
+                    && matches!(
+                        turn.cause,
+                        exact_engine_api::Cause::Event(exact_engine_api::Event::Clock { .. })
+                    )
+            })
+            .count();
+        if fired > 0 {
+            let plural = if fired == 1 { "" } else { "s" };
+            self.engine
+                .push_log(format!("advance → {fired} timer{plural} fired"));
+        }
         self.refresh();
-        let after = self.engine.turns(0).len();
         Advanced {
-            receipts: vec![(); after.saturating_sub(before)],
+            receipts: vec![(); fired],
             now_ms: self.engine.now_ms(),
             error: (verdict != Verdict::Accepted).then(|| format!("{verdict:?}")),
         }
@@ -1083,15 +1090,8 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn advance(&mut self, cutoff_ms: f64) -> Result<Vec<()>, String> {
-        let before = self.engine.turns(0).len();
-        let verdict = self.engine.clock_to(cutoff_ms);
-        self.refresh();
-        let after = self.engine.turns(0).len();
-        if verdict == Verdict::Accepted {
-            Ok(vec![(); after.saturating_sub(before)])
-        } else {
-            Err(format!("{verdict:?}"))
-        }
+        let step = self.advance_timed(cutoff_ms);
+        step.error.map_or(Ok(step.receipts), Err)
     }
 
     pub fn land_then(&mut self) -> Result<(), String> {
@@ -1155,7 +1155,7 @@ impl<D: DataSource> Runner<D> {
         kind: EventKind,
         payload: Option<Value>,
     ) -> Result<(), String> {
-        let node = self.snapshot().map_back(view);
+        let node = self.core_node(view);
         let res = self.engine.dispatch_node_event(node, kind, payload.clone());
         if res.is_err() {
             if let Some(tid) = self
@@ -1196,7 +1196,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, String> {
-        let node = self.snapshot().map_back(view);
+        let node = self.core_node(view);
         let result = match event {
             Event::Press => self.dispatch_event(view, EventKind::Press, None),
             Event::Longpress => self.dispatch_event(view, EventKind::Longpress, None),
