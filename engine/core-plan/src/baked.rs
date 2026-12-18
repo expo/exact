@@ -9,8 +9,6 @@ use exact_core::scene_delta::Field;
 use exact_core::style_ir::{literal::Literal, StylePropId, StyleValue};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
-type Decl = Option<u32>;
-
 /// A plan without retained style operands carries only the absent pointer.
 pub(crate) struct Mounted {
     pub(crate) plan: PlanRef,
@@ -39,14 +37,14 @@ impl Operands for Mounted {
 impl Mounted {
     fn dynamic_decl(
         &self,
-        d: Decl,
-        p: StylePropId,
-        w: bool,
-        v: Literal<'_>,
+        node: Option<u32>,
+        prop: StylePropId,
+        written: bool,
+        value: Literal<'_>,
     ) -> Option<crate::Declaration> {
         let (parse, bindings) = self.dynamic.as_ref()?;
-        let binding = bindings.get(&(d?, p, w))?;
-        let val = match v {
+        let binding = bindings.get(&(node?, prop, written))?;
+        let val = match value {
             Literal::Number(n) => exact_plan::Value::Number(n),
             Literal::Str(s) => exact_plan::Value::str(s),
             Literal::Bool(b) => exact_plan::Value::Bool(b),
@@ -55,19 +53,37 @@ impl Mounted {
     }
 }
 impl exact_core::style_ir::literal::Baked for Mounted {
-    fn get(&self, d: Decl, p: StylePropId, w: bool, v: Literal<'_>) -> Option<StyleValue> {
-        if let Some(typed) = self.values.as_ref().and_then(|b| b.get(d, p, w, v)) {
+    fn get(
+        &self,
+        node: Option<u32>,
+        prop: StylePropId,
+        written: bool,
+        value: Literal<'_>,
+    ) -> Option<StyleValue> {
+        if let Some(typed) = self
+            .values
+            .as_ref()
+            .and_then(|b| b.get(node, prop, written, value))
+        {
             return Some(typed);
         }
-        match self.dynamic_decl(d, p, w, v)? {
-            crate::Declaration::Set(v) => Some(v),
+        match self.dynamic_decl(node, prop, written, value)? {
+            crate::Declaration::Set(value) => Some(value),
             _ => None,
         }
     }
-    fn clears(&self, d: Decl, p: StylePropId, w: bool, v: Literal<'_>) -> bool {
-        self.values.as_ref().is_some_and(|b| b.clears(d, p, w, v))
+    fn clears(
+        &self,
+        node: Option<u32>,
+        prop: StylePropId,
+        written: bool,
+        value: Literal<'_>,
+    ) -> bool {
+        self.values
+            .as_ref()
+            .is_some_and(|b| b.clears(node, prop, written, value))
             || matches!(
-                self.dynamic_decl(d, p, w, v),
+                self.dynamic_decl(node, prop, written, value),
                 Some(crate::Declaration::Clear)
             )
     }
@@ -143,18 +159,27 @@ struct Values {
     clears: BTreeMap<(StylePropId, bool), BTreeSet<String>>,
 }
 impl exact_core::style_ir::literal::Baked for Values {
-    fn get(&self, _: Decl, p: StylePropId, w: bool, v: Literal<'_>) -> Option<StyleValue> {
-        match v {
-            Literal::Number(n) => self.numbers.get(&(p, w, n.to_bits())),
-            Literal::Str(s) => self.strings.get(&(p, w))?.get(s),
+    fn get(
+        &self,
+        _: Option<u32>,
+        prop: StylePropId,
+        written: bool,
+        value: Literal<'_>,
+    ) -> Option<StyleValue> {
+        match value {
+            Literal::Number(n) => self.numbers.get(&(prop, written, n.to_bits())),
+            Literal::Str(s) => self.strings.get(&(prop, written))?.get(s),
             _ => None,
         }
         .copied()
     }
 
-    fn clears(&self, _: Decl, p: StylePropId, w: bool, v: Literal<'_>) -> bool {
-        match v {
-            Literal::Str(s) => self.clears.get(&(p, w)).is_some_and(|set| set.contains(s)),
+    fn clears(&self, _: Option<u32>, prop: StylePropId, written: bool, value: Literal<'_>) -> bool {
+        match value {
+            Literal::Str(s) => self
+                .clears
+                .get(&(prop, written))
+                .is_some_and(|set| set.contains(s)),
             _ => false,
         }
     }

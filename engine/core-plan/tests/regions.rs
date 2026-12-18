@@ -1411,17 +1411,9 @@ component Meter:
     let mut session = boot(&plan, 7, bounds, StyleColumn::Ios).unwrap();
     for (n, expected_px) in [(3., 150.), (4., 200.01), (5., 249.99)] {
         session.action(ActionsId(0), &[Value::Number(n)]).unwrap();
-        let reader = session.reader();
-        let bar = (0..reader.len())
-            .filter_map(|i| reader.node_at(i))
-            .find(|r| {
-                r.properties
-                    .owned(exact_core::scene_delta::StringProperty::TestId)
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    == Some("bar")
-            })
+        let bar = session
+            .reader()
+            .get(session.target("bar").unwrap())
             .unwrap();
         let width = bar.layout.unwrap().rect.width as f64 / 64.;
         assert!((width - expected_px).abs() <= 1. / 64., "{n}: {width}");
