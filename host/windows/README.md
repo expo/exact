@@ -131,7 +131,7 @@ use offscreen textures and leave the desktop alone.
 ```powershell
 cargo test -p exact-windows --test quads
 cargo test -p exact-windows --features quads --test shaders
-cargo test -p exact-windows --features quads --test shaders seeded_bitmap_labels_match_hardware_readback -- --ignored --nocapture
+cargo test -p exact-windows --features quads --test shaders -- --ignored --exact seeded_labels_match_hardware_readback --nocapture
 ```
 
 Repeat the pointer and keyboard steps at each scale. Resize, minimize
@@ -223,6 +223,12 @@ can move unchanged rows up in the bitmap. Undo the last word and
 check the top and bottom edges for missing or duplicated text. Try
 resizing and changing scale. On Windows builds without the color
 drawing API, the editor uses the full layout.
+
+In Notes, repeat `👍👍🏾👍🏻❤️🎶🤝` until the text wraps. Place the caret after
+the first thumb, type Z and resize the field. Check that the other
+thumbs keep their skin tones and the heart stays beside the musical
+notes. The [redraw tests](form/tests/desktop/device.rs) compare the
+caret, selection bounds and every pixel at four scales.
 
 In Notes, try a long Japanese or Khmer paragraph. Type in the
 middle, resize the window and undo. Check that the original characters
