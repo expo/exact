@@ -2,6 +2,8 @@
 //! reference page (P15), and every verb's passing envelope against the
 //! schema generated from its row.
 
+#[path = "table/android.rs"]
+mod android;
 #[path = "table/authored.rs"]
 mod authored;
 #[path = "table/macos.rs"]
