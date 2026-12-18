@@ -145,8 +145,8 @@ impl Call {
 
 impl Forest {
     pub(super) fn ensure_call(&self, p: &Plan, id: u32) -> Result<Rc<Call>, Trap> {
-        if let Some(call) = self.calls.borrow().get(id) {
-            return Ok(call);
+        if let Some(call) = self.calls.borrow().entries.get(id) {
+            return Ok(call.clone());
         }
         let u = p.component_use(exact_plan::ComponentUsesId(id));
         let scope = self.calls.borrow().scope(id);
@@ -165,10 +165,10 @@ impl Forest {
             args: Rc::from(args),
         });
         let mut calls = self.calls.borrow_mut();
-        if let Some(existing) = calls.get(id) {
-            return Ok(existing);
+        if let Some(existing) = calls.entries.get(id) {
+            return Ok(existing.clone());
         }
-        calls.insert(id, call.clone());
+        calls.entries.insert(id, call.clone());
         Ok(call)
     }
 
@@ -216,14 +216,7 @@ impl Forest {
                 props,
                 || {
                     for &(_, slot) in self.arm_slots(def.arm.0) {
-                        let value = self.eval_code(p, p.slot(slot).init, &mut frame)?;
-                        let ty = p.slot(slot).ty;
-                        if !value.conforms(p, ty) {
-                            return Err(Trap::SlotValue {
-                                slot: slot.0 as usize,
-                                typed: value.typed(p, ty),
-                            });
-                        }
+                        let value = self.initial_slot(slot, p, &mut frame)?;
                         frame.initializing.insert(slot.0, value);
                     }
                     Ok(core::mem::take(&mut frame.initializing))

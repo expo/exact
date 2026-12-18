@@ -237,7 +237,7 @@ impl Forest {
             }
             let field_index = stored_len;
             stored_len += usize::from(is_stored);
-            if is_literal_code(p.code(expr)) {
+            if store::literal_return_pc(p.code(expr)).is_some() {
                 continue;
             }
             if !matches!(fe.field, Field::HostStyle(_)) {
@@ -291,16 +291,7 @@ impl Forest {
             out: &mut Vec<Value>,
         ) -> Result<bool, Trap> {
             if let Some((&branch_region, rest)) = branches.split_first() {
-                let mut inner = super::super::Item {
-                    region: Some(branch_region),
-                    value: None,
-                    index: None,
-                    outer: scope,
-                    context: Default::default(),
-                    initializing: Default::default(),
-                    track_owned: false,
-                    track: None,
-                };
+                let mut inner = super::super::Item::branch(scope, Some(branch_region), None);
                 return eval_nested_when(rest, primary_bodies, p, &mut inner, scratch, budget, out);
             }
             for (bid, body) in primary_bodies {

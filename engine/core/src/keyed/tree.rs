@@ -9,74 +9,79 @@ use crate::scene_delta::Field;
 mod siblings;
 pub use siblings::{Siblings, Subscriptions};
 
-/// A node's bindings before and after its selected bodies have been lowered.
+/// The fields of one declaration before they enter the shared field table.
 pub struct Declaration<T> {
+    id: u32,
     kind: LayoutKind,
     fields: Vec<(Field, T)>,
+}
+struct FieldRun {
+    id: u32,
+    kind: LayoutKind,
+    start: usize,
     stored: usize,
 }
-pub struct Declarations<T>(Vec<(u32, Declaration<T>)>);
+pub struct Declarations<T> {
+    rows: Vec<FieldRun>,
+    fields: Vec<(Field, T)>,
+}
 impl<T> Declarations<T> {
     pub fn new<E>(
         sites: Vec<u32>,
         mut read: impl FnMut(u32) -> Result<(LayoutKind, Vec<(Field, T)>), E>,
     ) -> Result<Self, E> {
-        let mut nodes = Vec::with_capacity(sites.len());
+        // Admission visits in tree order. Lowering visits each id once in plan order.
+        let mut pending = Vec::with_capacity(sites.len());
         for id in sites {
             let (kind, fields) = read(id)?;
-            let stored = fields
-                .iter()
-                .filter(|(field, _)| {
-                    !matches!(
-                        field,
-                        Field::Text | Field::String(crate::scene_delta::StringProperty::TestId)
-                    )
-                })
-                .count();
-            nodes.push((
-                id,
-                Declaration {
-                    kind,
-                    fields,
-                    stored,
-                },
-            ));
+            pending.push(Declaration { id, kind, fields });
         }
-        // Read in traversal order, then lower in id order. A repeated site
-        // keeps its last declaration.
-        nodes.reverse();
-        nodes.sort_by_key(|(id, _)| *id);
-        nodes.dedup_by_key(|(id, _)| *id);
-        Ok(Self(nodes))
+        // A repeated id keeps the last declaration, as keyed insertion does.
+        pending.reverse();
+        pending.sort_by_key(|row| row.id);
+        pending.dedup_by_key(|row| row.id);
+        let mut rows = Vec::with_capacity(pending.len());
+        let mut fields = Vec::with_capacity(pending.iter().map(|row| row.fields.len()).sum());
+        for row in pending {
+            let stored = row
+                .fields
+                .iter()
+                .filter(|(field, _)| !field.unsets_on_refusal())
+                .count();
+            rows.push(FieldRun {
+                id: row.id,
+                kind: row.kind,
+                start: fields.len(),
+                stored,
+            });
+            fields.extend(row.fields);
+        }
+        Ok(Self { rows, fields })
     }
     pub fn compile<B, E>(
         self,
         mut lower: impl FnMut(T) -> Result<B, E>,
     ) -> Result<Declarations<B>, E> {
-        let mut nodes = Vec::with_capacity(self.0.len());
-        for (id, n) in self.0 {
-            let fields = n
-                .fields
-                .into_iter()
-                .map(|(f, arg)| Ok((f, lower(arg)?)))
-                .collect::<Result<_, E>>()?;
-            nodes.push((
-                id,
-                Declaration {
-                    kind: n.kind,
-                    fields,
-                    stored: n.stored,
-                },
-            ));
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for (field, arg) in self.fields {
+            fields.push((field, lower(arg)?));
         }
-        Ok(Declarations(nodes))
+        Ok(Declarations {
+            rows: self.rows,
+            fields,
+        })
     }
-    fn declaration(&self, id: u32) -> Option<&Declaration<T>> {
-        let i = self.0.binary_search_by_key(&id, |(key, _)| *key).ok()?;
-        Some(&self.0[i].1)
+    fn declaration(&self, id: u32) -> Option<(&FieldRun, &[(Field, T)])> {
+        let i = self.rows.binary_search_by_key(&id, |row| row.id).ok()?;
+        let row = &self.rows[i];
+        let end = self
+            .rows
+            .get(i + 1)
+            .map_or(self.fields.len(), |next| next.start);
+        Some((row, &self.fields[row.start..end]))
     }
     pub fn fields(&self, id: u32) -> Option<&[(Field, T)]> {
-        self.declaration(id).map(|n| n.fields.as_slice())
+        self.declaration(id).map(|(_, fields)| fields)
     }
     pub fn evaluate<V, E>(
         &self,
@@ -84,14 +89,14 @@ impl<T> Declarations<T> {
         key: String,
         mut evaluate: impl FnMut(Field, &T) -> Result<Option<V>, E>,
     ) -> Result<Node<V>, E> {
-        let n = self.declaration(id).expect("declared node");
+        let (n, bindings) = self.declaration(id).expect("declared node");
         let mut row = Row {
             key,
             text: None,
             test_id: None,
         };
         let mut fields = Vec::with_capacity(n.stored);
-        for (f, body) in &n.fields {
+        for (f, body) in bindings {
             let value = evaluate(*f, body)?;
             match f {
                 Field::Text => row.text = value,
@@ -106,6 +111,68 @@ impl<T> Declarations<T> {
             fields,
             children: Vec::new(),
         })
+    }
+}
+
+/// Two-level sparse page table mapping `u32` IDs to `T` in O(1).
+pub struct Paged<T: Copy> {
+    pages: Vec<Option<alloc::boxed::Box<[T; 256]>>>,
+    empty: T,
+}
+
+impl<T: Copy> Paged<T> {
+    pub fn new(empty: T) -> Self {
+        Self {
+            pages: Vec::new(),
+            empty,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, id: u32) -> T {
+        self.pages
+            .get((id >> 8) as usize)
+            .and_then(|p| p.as_deref())
+            .map_or(self.empty, |p| p[(id & 255) as usize])
+    }
+
+    pub fn insert(&mut self, id: u32, val: T) {
+        let page = (id >> 8) as usize;
+        if page >= self.pages.len() {
+            self.pages.resize_with(page + 1, || None);
+        }
+        let empty = self.empty;
+        let slot = self.pages[page].get_or_insert_with(|| alloc::boxed::Box::new([empty; 256]));
+        slot[(id & 255) as usize] = val;
+    }
+}
+
+/// Sparse `u32`-keyed store backed by [`Paged`] indices and a dense vector.
+pub struct Sparse<T> {
+    index: Paged<u32>,
+    entries: Vec<T>,
+}
+
+impl<T> Default for Sparse<T> {
+    fn default() -> Self {
+        Self {
+            index: Paged::new(u32::MAX),
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl<T> Sparse<T> {
+    #[inline]
+    pub fn get(&self, id: u32) -> Option<&T> {
+        let idx = self.index.get(id);
+        (idx != u32::MAX).then(|| &self.entries[idx as usize])
+    }
+
+    pub fn insert(&mut self, id: u32, val: T) {
+        let idx = self.entries.len() as u32;
+        self.entries.push(val);
+        self.index.insert(id, idx);
     }
 }
 #[derive(Clone)]
