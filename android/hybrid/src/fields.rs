@@ -134,8 +134,7 @@ pub fn encode_field_hints(
         if !seed_drop {
             if let Some((h, _)) = snapshot.row::<exact_scene::FieldHints>(node) {
                 let coloured = h.coloured != 0;
-                #[allow(unused_mut)]
-                let mut packed = pack_traits(
+                let packed = pack_traits(
                     h.capitalization,
                     h.keyboard,
                     h.returnkey,
@@ -144,12 +143,8 @@ pub fn encode_field_hints(
                     h.spelling_off != 0,
                     h.secure != 0,
                     coloured,
-                    false,
+                    cfg!(exact_field_sizing) && h.content_sizing != 0,
                 );
-                #[cfg(exact_field_sizing)]
-                if h.content_sizing != 0 {
-                    packed |= CONTENT_SIZING_BIT;
-                }
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
@@ -330,6 +325,20 @@ pub fn decode_field_insets_tail_prefix(bytes: &[u8]) -> Option<(FieldInsetsTail,
         },
         at,
     ))
+}
+
+/// A UTF-8 byte count bounds the UTF-16 unit count, including surrogate pairs.
+#[cfg(any(test, target_os = "android"))]
+pub(crate) fn java_units<'a>(s: &str, buf: &'a mut [u16]) -> std::borrow::Cow<'a, [u16]> {
+    if s.len() > buf.len() {
+        return s.encode_utf16().collect::<Vec<_>>().into();
+    }
+    let mut n = 0;
+    for unit in s.encode_utf16() {
+        buf[n] = unit;
+        n += 1;
+    }
+    (&buf[..n]).into()
 }
 
 /// Lossless UTF-16 slice decoder used by the JNI bridge (`GetStringLength`/`GetStringRegion`)

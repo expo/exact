@@ -277,6 +277,10 @@ impl CapturedInputs {
             ("resize_with_sample", "void *, const ExactViewportSample *"),
             ("keyboard_settled", "void *, float"),
             (
+                "update_view_geometry",
+                "void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *",
+            ),
+            (
                 "update_scroll_geometry",
                 "void *, uint64_t, ExactContentOwnerId, const ExactSafeAreaInsets *",
             ),
@@ -296,6 +300,12 @@ impl CapturedInputs {
             "column_rects",
             "size_t",
             "void *, ExactColumnRect *, size_t",
+        );
+        emit(
+            native,
+            "next_view_geometry",
+            "uint8_t",
+            "void *, size_t *, ExactContentOwnerId *",
         );
         emit(
             native,
@@ -729,6 +739,7 @@ pub(super) fn no_header_search(swift: &mut String) {
              @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
              @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\
              @MainActor @inline(__always) func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
+             @MainActor @inline(__always) func searchKeyboardDefaults(_ field: UITextField, _ keyboard: inout UIKeyboardType, _ correction: inout UITextAutocorrectionType) {}\n\
              @MainActor @inline(__always) func searchFieldOwner(_ field: UITextField) -> SessionView? { nil }\n"
         );
 }
@@ -1443,6 +1454,8 @@ mod turn_record_selection {
             "exact_session_update_controller",
             "exact_session_update_controller_regions",
             "exact_session_update_controller_chain",
+            "exact_session_next_view_geometry",
+            "exact_session_update_view_geometry",
             "exact_session_next_scroll_geometry",
             "exact_session_update_scroll_geometry",
             "exact_session_scroll_terms",
