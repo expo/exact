@@ -25,9 +25,13 @@ internal class ExactGradients {
         val colors: IntArray,
         val isOpaque: Boolean,
     ) {
+        val painted = colors.any { (it ushr 24) != 0 }
         var cachedShader: LinearGradient? = null
         var cachedW: Float = -1f
         var cachedH: Float = -1f
+
+        fun changesCoverage(previous: Entry?): Boolean =
+            isOpaque != (previous?.isOpaque == true) || painted != (previous?.painted == true)
 
         fun sameSpec(other: Entry): Boolean =
             startX == other.startX &&
@@ -71,6 +75,8 @@ internal class ExactGradients {
     fun hasGradient(id: Int): Boolean = entries.containsKey(id)
 
     fun isOpaque(id: Int): Boolean = entries[id]?.isOpaque == true
+
+    fun isPainted(id: Int): Boolean = entries[id]?.painted == true
 
     internal fun paintFor(id: Int, wPx: Float, hPx: Float): Paint? {
         if (wPx <= 0f || hPx <= 0f) return null
@@ -118,12 +124,12 @@ internal class ExactGradients {
         gradPaint.shader = null
     }
 
-    fun applyTail(buf: ByteBuffer, scene: SceneState) {
-        if (buf.remaining() < 4) return
+    fun applyTail(buf: ByteBuffer, scene: SceneState): Boolean {
+        if (buf.remaining() < 4) return false
         val startPos = buf.position()
         if (buf.int != GRADIENT_TAIL_MAGIC) {
             buf.position(startPos)
-            return
+            return false
         }
         check(buf.remaining() >= 9) { "truncated EXGR gradient tail header" }
         val flags = buf.get().toInt() and 0xFF
@@ -169,7 +175,7 @@ internal class ExactGradients {
             upsertEntries[i] = Entry(sx, sy, ex, ey, positions, colors, allOpaque)
         }
 
-        var opaqueChanged = false
+        var coverageChanged = false
         if (whole) {
             val next = HashMap<Int, Entry>(upsertCount.coerceAtLeast(16))
             for (i in 0 until upsertCount) {
@@ -181,12 +187,12 @@ internal class ExactGradients {
                 } else {
                     next[id] = incoming
                     scene.markEnclosingRowDirty(id)
-                    if ((prev?.isOpaque == true) != incoming.isOpaque) opaqueChanged = true
+                    if (incoming.changesCoverage(prev)) coverageChanged = true
                 }
             }
             for ((staleId, staleEntry) in entries) {
                 scene.markEnclosingRowDirty(staleId)
-                if (staleEntry.isOpaque) opaqueChanged = true
+                if (staleEntry.painted) coverageChanged = true
             }
             entries.clear()
             entries.putAll(next)
@@ -195,7 +201,7 @@ internal class ExactGradients {
                 val prev = entries.remove(id)
                 if (prev != null) {
                     scene.markEnclosingRowDirty(id)
-                    if (prev.isOpaque) opaqueChanged = true
+                    if (prev.painted) coverageChanged = true
                 }
             }
             for (i in 0 until upsertCount) {
@@ -205,13 +211,14 @@ internal class ExactGradients {
                 if (prev == null || !prev.sameSpec(incoming)) {
                     entries[id] = incoming
                     scene.markEnclosingRowDirty(id)
-                    if ((prev?.isOpaque == true) != incoming.isOpaque) opaqueChanged = true
+                    if (incoming.changesCoverage(prev)) coverageChanged = true
                 }
             }
         }
-        if (opaqueChanged && scene.trackAccessibilityChanges) {
+        if (coverageChanged && scene.trackAccessibilityChanges) {
             scene.axTopologyChanged = true
         }
+        return coverageChanged
     }
 
     private companion object {

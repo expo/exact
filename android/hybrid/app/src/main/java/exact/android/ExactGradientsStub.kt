@@ -20,9 +20,10 @@ internal class ExactGradients {
     inline fun applyTail(
         @Suppress("UNUSED_PARAMETER") buf: ByteBuffer,
         @Suppress("UNUSED_PARAMETER") scene: SceneState,
-    ) {}
+    ): Boolean = false
     inline fun hasGradient(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     inline fun isOpaque(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
+    inline fun isPainted(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     inline fun draw(
         @Suppress("UNUSED_PARAMETER") canvas: Canvas,
         @Suppress("UNUSED_PARAMETER") node: SceneNode,

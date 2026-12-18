@@ -30,12 +30,16 @@ fn sample(
 }
 
 fn read_field(hwnd: HWND, store: &Store) -> Result<(Option<RECT>, RECT, Vec<u32>)> {
+    read_area(hwnd, store, AREA)
+}
+
+fn read_area(hwnd: HWND, store: &Store, area: RECT) -> Result<(Option<RECT>, RECT, Vec<u32>)> {
     let caret = store.owned_caret()?;
     let selection = store.selection_bounds()?;
     if caret.is_some() {
         unsafe { HideCaret(Some(hwnd))? };
     }
-    let image = readback::pixels_across(hwnd, AREA, AREA.right - AREA.left)?;
+    let image = readback::pixels_across(hwnd, area, area.right - area.left)?;
     if caret.is_some() {
         unsafe { ShowCaret(Some(hwnd))? };
     }
@@ -302,6 +306,13 @@ fn seeded_checklist_keeps_markdown_edits_local() -> Result<()> {
 }
 
 #[cfg(feature = "markdown")]
+#[test]
+#[ignore = "measure local Markdown edits on a signed-in Windows desktop"]
+fn seeded_headings_keep_unfinished_markdown_edits_local() -> Result<()> {
+    markdown_edit("## Museum visits")
+}
+
+#[cfg(feature = "markdown")]
 fn markdown_edit(first_row: &str) -> Result<()> {
     use exact_windows_editor::tsf::{Binding, Motion};
     use std::fmt::Write;
@@ -334,6 +345,7 @@ fn markdown_edit(first_row: &str) -> Result<()> {
     };
     let mut source = String::with_capacity(1 << 20);
     writeln!(source, "{first_row:<58}00000").unwrap();
+    let sections = first_row.starts_with("## ");
     let fenced = first_row.starts_with("~~~");
     let prefix = if first_row.starts_with("- [ ] ") {
         "- [ ] "
@@ -346,13 +358,22 @@ fn markdown_edit(first_row: &str) -> Result<()> {
             writeln!(source, "{:<63}", "~~~").unwrap();
             break;
         }
-        writeln!(source, "{row:<58}{i:05}").unwrap();
+        let text = match i % 8 {
+            0 if sections => first_row,
+            7 if sections => "Status *pending",
+            _ => &row,
+        };
+        writeln!(source, "{text:<58}{i:05}").unwrap();
     }
     assert_eq!(source.len(), 1 << 20);
-    let point = 8192 * 64 + prefix.len() + 2;
+    let edited = 8192 + usize::from(sections);
+    let point = edited * 64 + prefix.len() + 2;
     let mut doc = Document::new(field, 1, &source).unwrap().with_markdown();
     doc.select(point..point).unwrap();
     let mut view = doc.markdown().unwrap();
+    if sections {
+        assert_eq!(view.context(edited), 8192..8200);
+    }
     let store = Store::multiline(hwnd, doc);
     store.enable_history();
     let _binding = Binding::focus(&store)?;
@@ -394,14 +415,14 @@ fn markdown_edit(first_row: &str) -> Result<()> {
     store.invalidate_layout();
     assert_eq!(line.draw(&store, area, 96, 0)?, first);
     assert!(before == pixels()?);
-    let runs = view.line(8192);
+    let runs = view.line(edited);
     if fenced {
-        assert_eq!(view.context(8192), 8192..8193);
+        assert_eq!(view.context(edited), 8192..8193);
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].range, 0..63);
         assert_eq!(runs[0].rgba, 0x126553ff);
     } else {
-        assert!(view.context(8192).len() <= 64);
+        assert!(view.context(edited).len() <= 64);
         let start = prefix.len() + 1;
         assert_eq!(
             runs.iter().find(|s| s.italic).unwrap().range,
@@ -565,6 +586,8 @@ fn compare_text_sizes(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
 fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
     compare_text_sizes(hwnd, &line, &full)?;
     compare_selections(hwnd, &line, &full)?;
+    let mixed = "👍👍🏾👍🏻❤️🎶🤝 אבג e\u{301}\u{323} 👩🏾‍🔬 불🔥떡🍡 ".repeat(15);
+    compare_scroll(hwnd, &line, &full, AREA, &mixed)?;
     let end = [
         "a",
         "a\u{301}\u{302}\u{303}\u{304}",
@@ -587,6 +610,7 @@ fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
     // A replacement near the top can leave the remaining wraps in place.
     let wrapped = " 👩🏾‍🔬 e\u{301} אב 🦊 12 z ".repeat(32);
     let joined = " 👩🏾‍🔬 e\u{301} 12 z ".repeat(45);
+    let colors = "👍👍🏾👍🏻❤️🎶🤝".repeat(14);
     let changes = &["1", "2", "東", "🦊", ""][..];
     for (wrap, head, edits, after) in [
         (false, "🦊 A 👩🏾‍🔬 ", changes, ""),
@@ -595,6 +619,7 @@ fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
         (true, "⚽ ✈️ ", changes, " e\u{301} ☀️"),
         (true, "👩🏾‍🔬 a 🦊 ", changes, " e\u{301} אבג"),
         (true, "Paris ", changes, joined.as_str()),
+        (true, "👍", changes, colors.as_str()),
         (true, "Paris ", changes, wrapped.as_str()),
         (
             true,
@@ -642,7 +667,14 @@ fn compare_edits(hwnd: HWND, line: Line, full: Line) -> Result<()> {
             }
         }
     }
-    Ok(())
+    // Leave enough room between the exposed row and the edit for two clips.
+    unsafe { MoveWindow(hwnd, 40, 40, 540, 360, false)? };
+    let tall = RECT {
+        bottom: 228,
+        ..AREA
+    };
+    compare_scroll(hwnd, &line, &full, tall, &mixed)?;
+    compare_scroll(hwnd, &line, &full, tall, &"英🇬🇧日🇯🇵韓🇰🇷米🇺🇸".repeat(40))
 }
 
 // The reference starts with a fresh view at each step, even on hardware.
@@ -694,6 +726,60 @@ fn compare_selections(hwnd: HWND, line: &Line, full: &Line) -> Result<()> {
                 }
                 previous = Some(actual.2);
             }
+        }
+    }
+    Ok(())
+}
+
+fn compare_scroll(hwnd: HWND, line: &Line, full: &Line, area: RECT, text: &str) -> Result<()> {
+    use exact_windows_editor::tsf::Contrast;
+
+    let field = Field {
+        session: 2,
+        generation: 1,
+        node: 3,
+    };
+    let open = || Store::multiline(hwnd, Document::new(field, 1, text).unwrap());
+    for dpi in [96, 120, 144, 192] {
+        let store = open();
+        let reference = open();
+        let compare = |turn| -> Result<()> {
+            // Force a fresh bitmap on the reference while keeping its scroll position.
+            full.set_contrast(Some(Contrast {
+                paper: COLORREF(0),
+                text: COLORREF(0xffffff),
+            }));
+            full.set_contrast(None);
+            line.draw(&store, area, dpi, turn)?;
+            let actual = read_area(hwnd, &store, area)?;
+            full.draw(&reference, area, dpi, turn)?;
+            let expected = read_area(hwnd, &reference, area)?;
+            assert!(
+                actual == expected,
+                "scroll by {turn} at {dpi} DPI in {area:?}"
+            );
+            assert_eq!(store.visible_spans()?, reference.visible_spans()?);
+            Ok(())
+        };
+        compare(0)?;
+        let start = store.visible_spans()?;
+        compare(1)?;
+        assert_ne!(store.visible_spans()?, start);
+        for turn in [1, -1, -1] {
+            compare(turn)?;
+        }
+        assert_eq!(store.visible_spans()?, start);
+        let end = text.encode_utf16().count();
+        for s in [&store, &reference] {
+            s.select_span(end..end)?;
+        }
+        compare(0)?;
+        for tail in ["W", "WX", " a few more words that wrap to the next row", ""] {
+            for s in [&store, &reference] {
+                s.select_span(end..s.value()?.encode_utf16().count())?;
+                s.insert(tail)?;
+            }
+            compare(0)?;
         }
     }
     Ok(())

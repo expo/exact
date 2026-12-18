@@ -273,16 +273,87 @@ object GradientCanvasTest {
         // Top pixel: 0x00 transparent over white -> pure white.
         requireChannelNear(0xFFFFFFFF.toInt(), bmp.getPixel(50, 0), 2, "scrim top over white")
 
-        // Opaque later sibling gradient (3) with bgColor == 0 still occludes earlier sibling (1).
+        // Only the gradient on 3 covers the button. Remove the white base used for the pixel check.
+        scene.nodes[2]!!.bgColor = 0
+        scene.nodes[1]!!.flags = FLAG_PRESSABLE
+        fun checkHit(expected: Int) {
+            for (native in listOf(false, true)) {
+                val hit = CanvasAccessibility.hitVirtualAt(scene, 20f, 20f, 100f, 100f, nativeViewsEnabled = native)
+                requireEquals(expected, hit, "exploring the button with native views enabled=$native")
+            }
+        }
         requireTrue(scene.coveredByLaterSibling(1, 0f, 0f, 100f, 100f)) {
             "opaque linear gradient sibling must occlude earlier sibling"
         }
-        // Translucent gradient without opaque bgColor must NOT falsely occlude.
-        scene.nodes[2]!!.bgColor = 0
-        scene.roots = intArrayOf(1, 2)
+        requireTrue(scene.coveredByLaterSibling(1, 0f, 0f, 100f, 100f, cache = OcclusionSyncCache())) {
+            "the native occlusion index includes opaque gradients"
+        }
+        checkHit(-1)
+        scene.trackNativeViews = true
+        val before = scene.nativeViewLayoutSeq
+        val clear = encodeExgrTail(whole = false, removals = intArrayOf(3))
+        scene.applyDelta(buildDeltaFrame(2L, false, scene.roots, emptyList(), tail = clear))
+        requireTrue(scene.nativeViewLayoutSeq != before) { "removing only the gradient invalidates native occlusion" }
         requireTrue(!scene.coveredByLaterSibling(1, 0f, 0f, 100f, 100f)) {
             "translucent scrim gradient must not occlude earlier sibling"
         }
+        checkHit(1)
+
+        // A painted overlay blocks a native surface even when the canvas button remains reachable.
+        scene.nodes[1]!!.apply {
+            kind = KIND_NATIVE_VIEW
+            flags = 0
+        }
+        fun nativeHit() = CanvasAccessibility.hitVirtualAt(
+            scene, 20f, 20f, 100f, 100f, nativeViewsEnabled = true, includeSentinels = true,
+        )
+        requireEquals(CanvasAccessibility.OPAQUE_BARRIER_SENTINEL, nativeHit(), "painted gradient over native view")
+        fun tappedView() = hitTestScene(scene, 0, { null }, 20f, 20f, nativeViewsEnabled = true).nativeViewId
+        requireEquals(0, tappedView(), "painted scrim intercepts taps")
+        val transparent = TestGradientRow(2, 0f, 0f, 0f, 1f, listOf(0f to 0, 1f to 0))
+        val invisible = encodeExgrTail(whole = false, upserts = listOf(transparent))
+        scene.applyDelta(buildDeltaFrame(3L, false, scene.roots, emptyList(), tail = invisible))
+        requireEquals(CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL, nativeHit(), "transparent gradient")
+        requireEquals(1, tappedView(), "transparent gradient passes taps through")
+        checkGradientCutout()
+    }
+
+    private fun checkGradientCutout() {
+        // Only the left half of the native view is covered inside the fading group.
+        val scene = SceneState().apply { trackNativeViews = true }
+        val cover = TestGradientRow(3, 0f, 0f, 1f, 0f, listOf(0f to 0xFFFF0000.toInt(), 1f to 0xFF0000FF.toInt()))
+        val boxes = listOf(
+            TestBoxSpec(1, 100f, 100f),
+            TestBoxSpec(2, 100f, 100f, bgColor = 0xFF0000FF.toInt()),
+            TestBoxSpec(3, 50f, 100f),
+        )
+        val tail = encodeExgrTail(whole = true, upserts = listOf(cover))
+        scene.applyDelta(buildDeltaFrame(1L, true, intArrayOf(1), boxes, tail = tail))
+        scene.nodes[1]!!.apply {
+            opacity = 0.5f
+            children = intArrayOf(2, 3)
+        }
+        scene.nodes[2]!!.apply {
+            kind = KIND_NATIVE_VIEW
+            parentId = 1
+        }
+        scene.nodes[3]!!.parentId = 1
+        fun checkCutouts(expected: Int) {
+            for (cache in listOf(null, OcclusionSyncCache())) {
+                val plan = resolveNativeBackdropPlan(scene, 2, cache = cache)
+                requireEquals(expected, plan.finalCutouts.size, "gradient cutout with cache=${cache != null}")
+                if (expected == 1) {
+                    val cut = plan.finalCutouts.single()
+                    requireTrue(cut.leftDp == 0f && cut.rightDp == 50f && cut.bottomDp == 100f) {
+                        "only the covered half is cut out"
+                    }
+                }
+            }
+        }
+        checkCutouts(1)
+        val clear = encodeExgrTail(whole = false, removals = intArrayOf(3))
+        scene.applyDelta(buildDeltaFrame(2L, false, scene.roots, emptyList(), tail = clear))
+        checkCutouts(0)
     }
 
     private fun testLightDarkThemeUpdate() {

@@ -106,6 +106,35 @@ final class SessionView: UIView {
     var layers: [UInt32: CALayer] = [:]
     let groupedLines = GroupedLines()
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
+
+    func refreshAppearance() {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
+      refreshStyles()
+      updateViewportGround()
+    }
+
+    func updateViewportGround() {
+      guard let host = superview, let screen = host.next as? ScreenController,
+        screen.soleSession === self, host.layer.backgroundColor?.alpha == 1
+      else { return }
+      var root = mountedRoots.first
+      #if VIEWPORT
+        if viewportCover { root = nil }
+      #endif
+      var ground = UIColor.systemBackground
+      if let root, let paint = layers[root] ?? views[root]?.layer,
+        paint.superlayer === layer, !paint.isHidden, paint.opacity == 1,
+        paint.mask == nil, paint.cornerRadius == 0, paint.frame.contains(bounds),
+        let fill = paint.backgroundColor, fill.alpha == 1,
+        snapshot?.row(root, .paint) as ExactScenePaint? != nil
+      {
+        if host.layer.backgroundColor == fill { return }
+        ground = UIColor(cgColor: fill)
+      }
+      if host.backgroundColor != ground { host.backgroundColor = ground }
+    }
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
@@ -126,6 +155,7 @@ final class SessionView: UIView {
       canvasWork = CanvasView.Work()
   #endif
   #if NAVIGATION
+    weak var pendingPushOwner: UIViewController?
     var navigation: [UInt32: UINavigationController] = [:],
       controllers: [UInt64: UIViewController] = [:]
     let modals = ModalChain()
@@ -168,9 +198,9 @@ final class SessionView: UIView {
       var changeDrafts: [UInt32: FieldChangeDraft] = [:]
     #endif
     var composingFields: [UInt32: FieldComposition] = [:], postedRuns = 0
-    #if FIELD_KEYS
-      var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
-    #endif
+  #endif
+  #if FIELD_KEYS
+    var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
   #endif
   #if REPORTS
     let reports = ScrollReports()
@@ -239,6 +269,7 @@ final class SessionView: UIView {
     @inline(__always) func clearDepartingLayers() {}
   #endif
   #if VIEWPORT
+    var rotatingFrom: CGSize?
     var viewportInsets = UIEdgeInsets.zero, viewportUpdatePending = false
 
     func applyViewportFit(cover: Bool, revision: Revision) {
@@ -565,7 +596,12 @@ final class SessionView: UIView {
   }
   func resize(_ frame: CGRect) -> Bool {
     let changed = frame != self.frame
-    if changed { self.frame = frame }
+    if changed {
+      self.frame = frame
+      #if APPEARANCE
+        updateViewportGround()
+      #endif
+    }
     #if NAVIGATION
       #if ROUTED_PAINT
         if changed { navigationAncestors.removeAll() }
@@ -677,6 +713,7 @@ final class SessionView: UIView {
     if let refusal { refuse(refusal) }
   }
   func refuse(_ message: String) {
+    settleBarSelection(self, false)
     NSLog("Exact refused: %@", message)
     let label = failure ?? UILabel()
     (label.text, label.textColor, label.font, label.numberOfLines, label.frame) = (
@@ -688,6 +725,7 @@ final class SessionView: UIView {
   func dispose() {
     acknowledgement.map(CFRunLoopObserverInvalidate)
     (acknowledgement, snapshot) = (nil, nil)
+    settleBarSelection(self, false)
     fieldCompletionAcknowledged(false)
     #if DIALOG_COMMANDS
       heldDialogPresses.removeAll()
@@ -961,6 +999,7 @@ private func closeAuthHost<T: UIView>(_: T) {}
 @inline(__always) private func closeRefreshHost<T: UIView>(_: T) {}
 @inline(__always) private func closeMotionHost<T: UIView>(_: T) {}
 @inline(__always) private func closeArrangements<T: UIView>(_: T) {}
+@inline(__always) func settleBarSelection<T: UIView>(_: T, _: Bool) {}
 @inline(__always) private func closeTabBarHost<T: UIView>(_: T) {}
 @inline(__always) private func attachTabBarControllerHook<T: UIView>(_: T, _: UIViewController) {}
 @inline(__always) private func prepareCustomFontsHook<T: UIView>(_: T) {}
