@@ -3668,6 +3668,7 @@ grow = [
   [16, "Keep rows between an exposed edge and a distant Windows text edit when the last word wraps (LLP 1197 D2)."],
   [2, "Keep the insertion point in a shorter Windows field while preserving a scrolled reading position (LLP 1197 D2)."],
   [4, "Use Windows edit history for a wrapped emoji paragraph that fits below the worker threshold (LLP 1197 D2)."],
+  [1, "Check Windows run and glyph limits together for text and strikethroughs (LLP 1197 D2)."],
 ]
 
 [[piece]]

@@ -866,7 +866,8 @@ for Korean and from 22.94 to 11.00 ms for Japanese. With the mixed
 600-unit [scroll sample](../host/windows/form/tests/desktop/device.rs)
 the median rose from 4.14 to 4.33 ms. With 40 copies of
 `英🇬🇧日🇯🇵韓🇰🇷米🇺🇸` the 95th percentile fell from 78.01 to
-69.49 ms. The taller field at 96 DPI still exceeded 16 ms.
+69.49 ms. With a 256-run limit the taller field at 96 DPI still
+exceeded 16 ms. See the [repaint comparison](../host/windows/form/tests/desktop/device.rs) below.
 These times exclude key delivery and display refresh.
 
 For interactive paragraphs taller than the field or scrolled sideways
@@ -939,8 +940,9 @@ Include brush identity and strikethrough rectangles in the comparison.
 A new decoration gets its own brush. Equal letters can have different
 colors after opening a Markdown code fence. Compare the brushes by
 identity because a selection can temporarily change their colors.
-Sample at most 256 runs including strikes and 2,048 glyphs per layout. Drop samples
-immediately. Repaint on error, incomplete samples, selection,
+[Sample](../host/windows/editor/src/tsf/line/bounds.rs) at most 512 runs
+including strikes and 2,048 glyphs per layout. Drop samples immediately.
+Repaint on error, incomplete samples, selection,
 composition, new fonts, other movement, resize or scale change.
 [Compare pixels](../host/windows/tests/multiline.rs) at four scales with and without wrapping, scroll, undo, stacked
 marks, joined emoji and selections. [Scroll two rows and reverse](../host/windows/form/tests/desktop/device.rs).
@@ -950,6 +952,21 @@ words of a wrapped line. Run at 406 × 110 and 406 × 220 pixels
 with software and hardware Direct2D. Omitting either clip or reusing
 the bitmap after only the first clip must fail the taller comparison.
 Time local flush and presentation separately.
+
+Repeat the two-key test with Han and flags, holding the shorter font
+search fixed. Use heights of 198, 220 and 242 pixels. At 96 DPI in
+the 220-pixel field the 256-run limit forced a full redraw. With
+512 slots, typing W drew a 61 × 28 rectangle in 12 calls. The full
+field took 269 calls. All 128 keystrokes at this
+height and scale finished sooner. The median fell from 67.45 to
+7.15 ms and the 95th percentile from 74.39 to 9.12 ms. At 242 pixels
+the 95th percentile fell from 82.35 to 9.53 ms. The 198-pixel field
+at 96 DPI and all three heights at 144 DPI stayed under 10 ms at that
+percentile.
+
+On x64 a run and its rectangle take 80 bytes. The extra slots cost
+up to 40 KiB across the two temporary vectors. Measure glyph storage
+separately. A glyph with its advance and offset takes 16 bytes.
 
 In a 406 × 110 field, scroll one row three times, reverse one row at
 a time, then scroll three rows and reverse. At 96 and 144 DPI warm
