@@ -324,6 +324,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     return owner
   }
   private final class SheetController: UIViewController {
+    weak var configuredSheet: UISheetPresentationController?
     var heights: String?
   }
 
@@ -334,7 +335,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     let id = row.node
     let heights = row.has_detents == 0 ? "" : text(id)
     // Replacing detents on an unrelated revision can reset the user's selected height.
-    if controller.heights != heights {
+    if controller.configuredSheet !== sheet || controller.heights != heights {
       var detents: [UISheetPresentationController.Detent] = []
       for word in (heights.isEmpty ? "fit-content" : heights).split(separator: " ") {
         switch word {
@@ -365,6 +366,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         }
       }
       sheet.detents = detents
+      controller.configuredSheet = sheet
       controller.heights = heights
     } else if resized, controller.presentingViewController != nil, !controller.isBeingDismissed,
       heights.isEmpty || heights.contains("fit-content")
@@ -820,7 +822,10 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       setController(id, replacement)
       controller = replacement
     }
-    let dialogKind = row(id)?.kind
+    let dialog = row(id)
+    // UIKit can replace the presentation controller after dismissal.
+    if let sheet = controller as? SheetController, let dialog { configure(sheet, dialog) }
+    let dialogKind = dialog?.kind
     if let host, let dialogKind, dialogKind == 2 || dialogKind == 3 {
       configurePopoverAnchor(
         for: controller, invoker: invoker, invokerGen: capturedInvokerGen, in: host,
