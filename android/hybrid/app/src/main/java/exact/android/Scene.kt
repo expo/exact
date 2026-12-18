@@ -58,14 +58,6 @@ const val PRESENTATION_SHEET = 1
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
 private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT
 
-// Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
-const val OPAQUE_ALPHA_THRESHOLD = 0xF0
-const val OPAQUE_OPACITY_THRESHOLD = 0.99f
-
-// Maximum scene depth supported across Android traversals and ancestor walks,
-// matching the Contract parser's 256-level nesting ceiling.
-const val MAX_SCENE_DEPTH = 256
-
 // Canonical `exact_scene::Role` wire ordinals (`scene/tables/scene.json`).
 const val ROLE_NONE = 0
 const val ROLE_TEXT = 1
@@ -94,12 +86,6 @@ const val ROLE_STATUS = 72
 const val ROLE_SWITCH = 77
 const val ROLE_TAB = 78
 const val ROLE_TABLIST = 80
-
-const val FIT_FILL = 0
-const val FIT_CONTAIN = 1
-const val FIT_COVER = 2
-const val FIT_NONE = 3
-const val FIT_SCALE_DOWN = 4
 
 const val MASK_GEOM = 1 shl 0
 const val MASK_PAINT = 1 shl 1
@@ -288,7 +274,7 @@ private class SavedScroll(
     val y: Float,
 )
 
-class SceneState {
+class SceneState : ExactPickerHost() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     var revision: Long = 0L
@@ -399,6 +385,10 @@ class SceneState {
     private fun clearNodes(hardReset: Boolean) {
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
+        if (DATE_PICKERS) {
+            if (hardReset) dismissPicker()
+            clearPickers()
+        }
         imageNodesByUrl.clear()
         editableIds.clear()
         _liveRegionIds?.clear()
@@ -489,6 +479,7 @@ class SceneState {
         } else {
             for (id in removedIds) {
                 val old = nodes.remove(id)
+                if (DATE_PICKERS) removePicker(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
                 if (transforms.removeNode(id)) gesturesChanged = true
@@ -745,12 +736,18 @@ class SceneState {
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
                 val hasHints = buf.get().toInt() and 0xFF
+                if (DATE_PICKERS) removePicker(id)
                 if (hasHints == 1) {
                     node.hasFieldHints = true
                     node.fieldHints = buf.int
                     node.placeholderColor = buf.int
                 } else {
-                    check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
+                    if (DATE_PICKERS && hasHints == 2) {
+                        check(mask and MASK_TEXT_STR != 0)
+                        readPicker(node, buf)
+                    } else {
+                        check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
+                    }
                     node.hasFieldHints = false
                     node.fieldHints = 0
                     node.placeholderColor = 0
@@ -1250,6 +1247,7 @@ class SceneState {
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
+        if (DATE_PICKERS) reconcilePicker()
         return commands
     }
 

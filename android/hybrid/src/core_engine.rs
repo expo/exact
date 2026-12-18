@@ -73,6 +73,10 @@ fn from_plan(
     if exact_core_link::plan_uses_video(plan) {
         return Err("Android node.Video requires --cfg exact_video".into());
     }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_date_input))))]
+    if exact_core_plan::needs_date_picker(plan) {
+        return Err("date inputs require --cfg exact_native --cfg exact_date_input".into());
+    }
     #[cfg(not(exact_core_product))]
     {
         let missing = |command, arity, linked: bool| {

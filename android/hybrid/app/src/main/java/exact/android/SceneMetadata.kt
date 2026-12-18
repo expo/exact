@@ -11,6 +11,20 @@ const val AX_CHANGE_CHECKED = 1 shl 2
 const val AX_CHANGE_STATE = 1 shl 3
 const val AX_CHANGE_VALUE = 1 shl 4
 
+// Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
+const val OPAQUE_ALPHA_THRESHOLD = 0xF0
+const val OPAQUE_OPACITY_THRESHOLD = 0.99f
+
+// Maximum scene depth supported across Android traversals and ancestor walks,
+// matching the Contract parser's 256-level nesting ceiling.
+const val MAX_SCENE_DEPTH = 256
+
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
+
 class ReorderSlotMeta(
     val rowNode: Int,
     val logicalIndex: Int,
