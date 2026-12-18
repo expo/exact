@@ -518,6 +518,9 @@ dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. On return, restore the
 previous responder only if its window is exposed and still owns it.
 
+When a live inspector changes windows, keep its active editor with the
+page under LLP 1263.001 D1. An ordinary sheet keeps its return target.
+
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
 session's key dispatcher. Ignore keys from a covered or closing sheet.
