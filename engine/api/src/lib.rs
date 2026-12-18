@@ -205,6 +205,11 @@ pub enum Event {
         node: Node,
         action: FieldAction,
     },
+    /// Plain text supplied by an authored test for insertion at the end of a field.
+    Paste {
+        node: Node,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -217,6 +222,8 @@ pub enum FieldAction {
     Choose(Box<FieldChoice>),
     Files(Box<FileSelection>),
     Dialog(Box<DialogInput>),
+    /// A pointer crossing on a shown control, including a non-pressable group.
+    Hover(bool),
 }
 
 /// A displayed command button, or a dismissal request addressed to the

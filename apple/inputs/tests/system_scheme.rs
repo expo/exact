@@ -97,3 +97,79 @@ component App:
         }
     }
 }
+
+#[test]
+fn shared_windows_keep_the_scheme_seen_by_a_child_at_mount() {
+    let bytes = contract::compile(
+        r#"type Prefs = { prefersColorScheme: string }
+routes nav:
+  home "/"
+  note "/note" window=reuse
+component App:
+  resource vp = exactViewport() as shape Prefs
+  state shown = true
+  view:
+    column:
+      if shown:
+        Reading(scheme=vp.prefersColorScheme, route=top(nav).name)
+component Reading:
+  props:
+    scheme: string
+    route: string
+  state initial = scheme
+  view:
+    text `${route}:${initial}/${scheme}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    let app = exact_core_engine::ExactApp::new(exact_plan::Plan::decode(&bytes).unwrap());
+    let viewport = Viewport {
+        width: 390.,
+        height: 700.,
+        font: 16.,
+    };
+    let mut windows =
+        [(1, true, "/", "home"), (2, false, "/note", "note")].map(|(id, primary, url, route)| {
+            let mut engine = core_engine(
+                &bytes,
+                id,
+                Box::new(PlatformMeasure(measure_fixed)),
+                viewport,
+            )
+            .unwrap();
+            engine.set_rooted(primary);
+            engine.attach_app(app.clone(), primary, || {});
+            let session = crate::captured::prepare_window(engine, None, false).unwrap();
+            (session, url, route, exact_scene::Snapshot::default())
+        });
+    for (dark, expected) in [(true, "dark/dark"), (false, "dark/light")] {
+        for (session, url, route, scene) in &mut windows {
+            let sample = WindowInsets {
+                system_dark: Some(dark),
+                ..Default::default()
+            };
+            assert_eq!(
+                session.engine().unwrap().engine.resize_with_window_insets(
+                    viewport,
+                    SafeAreaInsets::default(),
+                    sample,
+                ),
+                Verdict::Accepted
+            );
+            if dark {
+                assert!(session.take().is_none());
+                assert!(session.open(url));
+            }
+            let revision = session.take().unwrap();
+            assert!(session.acknowledge_revision(receipt(&revision)));
+            scene.apply(&revision).unwrap();
+            let (_, text) = scene
+                .all_reading_order()
+                .into_iter()
+                .find_map(|id| scene.row::<exact_scene::Text>(id))
+                .unwrap();
+            assert_eq!(text, &format!("{route}:{expected}"));
+        }
+    }
+}
