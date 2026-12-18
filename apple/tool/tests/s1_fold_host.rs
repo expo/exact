@@ -1280,7 +1280,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             .find("extension SessionView: UIScrollViewDelegate")
             .unwrap()];
     let hooks = include_str!("../src/build/window_hooks.rs");
-    let clip = &hooks[hooks.find("@MainActor func stripClipWidth").unwrap()
+    let clip = &hooks[hooks.find("@MainActor func stripBacking").unwrap()
         ..hooks.find("@MainActor func scrollPaddingHook").unwrap()];
     let completion = &reports[..reports.find("struct ScrollReport").unwrap()];
     let axis =
@@ -1374,6 +1374,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         "abs(contentOffset.x + inset.left - saved.expected) <= 0.5",
         "true",
     );
+    let cards = viewport_seed("cards", "position.right = false", "position.right = true");
     let follow_bin = viewport_seed(
         "follow_rows",
         "position.bottom = false",
@@ -1469,6 +1470,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         (doubled_bin, "top padding counted the bar twice"),
         (end_bin, "the returning bar lost the end"),
         (follow_bin, "clearance followed appended rows"),
+        (cards, "clearance followed appended cards"),
         (band_bin, "an interim owner band undid UIKit's move"),
         (paid_bin, "accessibility entered covered space"),
         (clipped_bin, "the safe-width strip clipped the next card"),
