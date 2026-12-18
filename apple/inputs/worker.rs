@@ -1,8 +1,8 @@
 //! The Apple worker owns Core, the loader and each transport exchange (LLP 1250.001 D2/D3).
 //! Only ticket identities cross to main. Main reads the published frame without waiting on Core.
 use exact_apple_session::{
-    core_engine, core_styled_engine, CoreEngine, LaunchMetrics, Measure, PlatformMeasure,
-    PlatformStyledMeasure, SessionLoader, StyledMeasure, BODY_CEILING,
+    core_engine, core_styled_engine, CoreEngine, Measure, PlatformMeasure, PlatformStyledMeasure,
+    SessionLoader, StyledMeasure, BODY_CEILING,
 };
 use exact_engine_api::*;
 use exact_engine_worker::{Mailbox, Notification, Worker};
@@ -920,9 +920,8 @@ unsafe fn start_styled(
         Some(bundle) => std::borrow::Cow::Borrowed(bundle),
         None => std::borrow::Cow::Owned(bytes.to_vec()),
     };
-    let launch = LaunchMetrics::for_worker(viewport);
     let session = WorkerSession::start(
-        move |_| core_styled_engine(&plan_bytes, id, platform(), launch),
+        move |_| core_styled_engine(&plan_bytes, id, platform(), viewport),
         links.is_null(),
         f64::from(viewport.height).max(200.0),
     );
@@ -967,9 +966,8 @@ pub unsafe extern "C" fn exact_worker_create_inputs(
     };
     let open = links.is_null();
     let m = SendMeasure(measure);
-    let launch = LaunchMetrics::for_worker(viewport);
     let session = WorkerSession::start(
-        move |_| core_engine(&plan_bytes, id, Box::new(PlatformMeasure(m.0)), launch),
+        move |_| core_engine(&plan_bytes, id, Box::new(PlatformMeasure(m.0)), viewport),
         open,
         f64::from(height).max(200.0),
     );

@@ -1002,16 +1002,13 @@ pub fn plan_has_list(plan: &exact_plan::Plan) -> bool {
         .any(|node| node.node_type == exact_schema::NodeType::List as u8)
 }
 
-#[doc(hidden)]
-pub use core_product::LaunchMetrics;
-
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn core_engine(
     bytes: &[u8],
     id: u64,
     measure: Box<dyn Platform>,
-    viewport: impl Into<LaunchMetrics>,
+    viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     core_product::engine(bytes, id, measure, viewport, core_product::COLUMN)
 }
@@ -1022,7 +1019,7 @@ pub fn core_styled_engine(
     bytes: &[u8],
     id: u64,
     measure: Box<dyn StyledPlatform>,
-    viewport: impl Into<LaunchMetrics>,
+    viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     core_product::engine_styled(bytes, id, measure, viewport, core_product::COLUMN)
 }

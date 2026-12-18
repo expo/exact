@@ -115,36 +115,3 @@ fn worker_preserves_field_height_and_intrinsic_width_requests() {
     request.width = AxisOffer::Definite(-0.);
     assert_eq!(worker.measure(&request).width.to_bits(), 0);
 }
-
-#[cfg(exact_switch_control)]
-thread_local! {
-    static SWITCH_CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(exact_switch_control)]
-#[no_mangle]
-extern "C" fn exact_uikit_switch_metrics(out: &mut Metrics) {
-    SWITCH_CAPTURES.set(SWITCH_CAPTURES.get() + 1);
-    out.width = 51.;
-    out.height = 31.;
-}
-
-#[cfg(all(exact_native, exact_switch_control))]
-#[test]
-fn switch_size_is_captured_on_the_calling_thread_before_worker_layout() {
-    let plan = contract::compile(
-        "component App:\n  view:\n    row:\n      input type=\"checkbox\" switch aria-label=\"On\"\n",
-    )
-    .unwrap()
-    .encode();
-    let before = SWITCH_CAPTURES.get();
-    let session = WorkerGuard(unsafe { grid_worker(&plan, 12, 17.) });
-    let first = unsafe { wait_revision(session.0, &attach_wake(session.0)) };
-    assert_eq!(SWITCH_CAPTURES.get() - before, 1);
-    let toggle = first
-        .nodes
-        .iter()
-        .find(|n| n.kind == exact_scene::Kind::Switch as u32)
-        .unwrap();
-    assert_eq!((toggle.width, toggle.height), (51., 31.));
-}
