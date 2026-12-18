@@ -426,11 +426,26 @@ component App:
               color="var(--color-text-default)"
             h1 font-size="var(--text-4xl)" font-weight=600 letter-spacing="-0.04em" line-height=1.1 color="var(--color-text-default)":
               text "Exact"
-          text "Build apps for the web, iOS and Android with Exact." font-size="var(--text-base)"
-            line-height=1.5
-            text-align="center"
-            max-width="34rem"
-            color="var(--color-text-secondary)"
+          column align-items="center" gap=8 max-width="32rem":
+            text "Build exactly what you want." font-size="var(--text-xl)"
+              font-weight=500
+              letter-spacing="-0.02em"
+              line-height=1.3
+              text-align="center"
+              color="var(--color-text-default)"
+            text "Ultra high speed native apps with complete control over every detail, built for agents." font-size="var(--text-base)"
+              line-height=1.55
+              text-align="center"
+              text-wrap="balance"
+              color="var(--color-text-secondary)"
+            text "Web · iOS · macOS · Android · Windows · Linux · and more" font-family="var(--font-mono)"
+              font-size="var(--text-xs)"
+              line-height=1.5
+              letter-spacing="0.01em"
+              text-align="center"
+              text-wrap="balance"
+              margin-top=4
+              color="var(--color-text-secondary)"
           row flex-wrap="wrap" align-items="center" justify-content="center" gap=10:
             link href="/docs" class=PlaceholderDocsLink testId="placeholder-docs-link":
               row align-items="center" gap=8:
