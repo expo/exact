@@ -114,6 +114,7 @@ pub(super) struct WindowState {
 }
 
 impl WindowState {
+    // An element reveal can cancel a measured end without changing the scene.
     #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
     pub(super) fn reveals_element(&self) -> bool {
         self.pending_host_commands
