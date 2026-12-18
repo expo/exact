@@ -254,6 +254,8 @@ internal class ExactDialogHost(
         return false
     }
 
+    fun topCanvas(): ExactCanvasView? = presented[topmostPresentedId()]?.sheetCanvas
+
     private fun topmostPresentedId(): Int {
         for (i in openOrder.size - 1 downTo 0) {
             val id = openOrder[i]
@@ -1081,7 +1083,7 @@ internal class ExactDialogHost(
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val card = FrameLayout(activity)
+        val card = FieldScrollLayout(activity)
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost

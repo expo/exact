@@ -1,8 +1,22 @@
 package exact.android
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-internal fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
+internal fun testListReveals(emptyScene: () -> ByteBuffer) {
+    fun commands(vararg rows: IntArray): ByteBuffer {
+        val buf = emptyScene().putInt(0x45585256).putInt(rows.size)
+        for (row in rows) for (value in row) buf.putInt(value)
+        return checkNotNull(SceneState().applyDelta(buf.array().copyOf(buf.position())))
+    }
+    testListRevealMoves { commands(*it) }
+    testSheetRevealMoves { commands(*it) }
+    requireThrows("truncated reveal") { commands(intArrayOf(2, 1, 0)) }
+    requireThrows("invalid offset") { commands(intArrayOf(2, 2, Float.NaN.toBits(), 0, 0, 0)) }
+    testListRevealScrollWrites()
+}
+
+private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     val scene = SceneState()
     val list = SceneNode(1).apply {
         flags = FLAG_SCROLLS
@@ -183,4 +197,140 @@ internal fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) 
     pending[1] = list.generation to false
     list.generation++
     check(scene.takePendingScroll(pending, 0) == null && pending.isEmpty())
+}
+
+// An open sheet is its own render root. Only that root may move its scroller.
+private fun testSheetRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
+    val scene = SceneState()
+    scene.nodes[1] = SceneNode(1).apply {
+        flags = FLAG_SCROLLS
+        width = 300f
+        height = 600f
+        contentHeight = 2000f
+    }
+    val sheet = SceneNode(5).apply {
+        flags = FLAG_SCROLLS or FLAG_DIALOG_ROOT
+        width = 300f
+        height = 400f
+        contentHeight = 1500f
+        children = intArrayOf(6)
+    }
+    scene.nodes[5] = sheet
+    val row = SceneNode(6).apply {
+        parentId = 5
+        y = 1000f
+        width = 300f
+        height = 100f
+    }
+    scene.nodes[6] = row
+    scene.roots = intArrayOf(1, 5)
+    val moves = mutableListOf<Triple<Int, Float, Boolean>>()
+    var landing: ListLanding? = null
+    fun run(root: Int, smooth: Int = 0) {
+        val reveal = commands(arrayOf(intArrayOf(6, 1, 0, 3, smooth, 0)))
+        scene.revealRows(reveal, false, 0, {}, 0, {}, root = root) { owner, x, y, end ->
+            check(x == 0f)
+            moves.add(Triple(owner.id, y, end != null))
+            landing = end
+            owner.scrollY = y
+        }
+    }
+    run(root = 0)
+    run(root = 0, smooth = 1)
+    requireHybridEquals(0, moves.size, "the page cannot scroll an open sheet")
+    run(root = 5)
+    requireHybridEquals(1, moves.size, "the sheet received its reveal")
+    requireHybridEquals(Triple(5, 1000f, false), moves.single(), "the active sheet reveals its row")
+    sheet.scrollY = 0f
+    run(root = 5, smooth = 1)
+    requireHybridEquals(Triple(5, 1000f, true), moves.last(), "the active sheet glides to its row")
+    val end = checkNotNull(landing)
+    row.y = 900.5f
+    requireHybridEquals(0f to 900.5f, end(), "the sheet's landing follows the measured row")
+    sheet.scrollY = 0f
+    run(root = 7)
+    run(root = 7, smooth = 1)
+    requireHybridEquals(2, moves.size, "a reveal from another canvas leaves the sheet alone")
+}
+
+private fun testListRevealScrollWrites() {
+    val scene = SceneState()
+    fun publish(
+        revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
+        whole: Boolean = revision == 1L, generation: Int = 1,
+    ): SceneNode {
+        val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
+        buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
+        buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
+        buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
+        buf.putInt(FLAG_SCROLLS).putInt(0)
+        buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
+        if (left != null) buf.putFloat(left)
+        if (top != null) buf.putFloat(top)
+        buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+        repeat(4) { buf.putInt(0) }
+        scene.applyDelta(buf.array().copyOf(buf.position()))
+        return checkNotNull(scene.nodes[1])
+    }
+    fun takeWrite(root: Int = 0): Float? {
+        val pending = scene.queueScrollWrites(null, root) ?: return null
+        return scene.takePendingScroll(pending, root)?.reportOffset
+    }
+    val viewport = publish(1, 8, top = 160f)
+    requireHybridEquals(160f, takeWrite(), "initial top write")
+    viewport.moveScroll(40f, 80f)
+    val both = publish(2, 12, left = 999f, top = 160f)
+    check(both.scrollX == 480f && both.scrollY == 80f)
+    check(takeWrite() == null) { "a left write reported the untouched top" }
+    val interrupted = mutableListOf<Boolean>()
+    scene.interruptScroll(1, across = false, glide = false) { error("vertical swipe interrupted") }
+    scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
+    check(interrupted == listOf(true)) { "the glide lost the vertical report" }
+    // A command-only loan can share the previous scene's revision.
+    val next = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
+    next.putLong(2).putInt(1).put(0.toByte()).putInt(1).putInt(1)
+    repeat(7) { next.putInt(0) }
+    next.putInt(0x45585256).putInt(1)
+    for (word in intArrayOf(1, 1, 0, 0, 1, 0)) next.putInt(word)
+    checkNotNull(scene.applyDelta(next.array().copyOf(next.position())))
+    check(!scene.wroteScroll(1, true)) { "the reveal repeated the earlier horizontal write" }
+    check(publish(3, 0).scrollY == 80f)
+    check(publish(4, 8, top = 160f).scrollY == 160f)
+    scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
+    check(interrupted == listOf(true, false)) { "the glide reported over the new top" }
+    check(publish(5, 8, top = 0f).scrollY == 0f)
+    requireHybridEquals(0f, takeWrite(), "reset must move the realized window back to the start")
+    check(publish(6, 8, top = 999f).scrollY == 480f)
+    requireHybridEquals(480f, takeWrite(), "report the clamped offset")
+    check(takeWrite() == null) { "a second sync repeated the write" }
+    check(publish(6, 8, top = 1000f).scrollY == 480f)
+    check(takeWrite() == null) { "a clamped write did not move the idle viewport" }
+    scene.interruptScroll(1, across = false, glide = true) { check(!it) }
+    requireHybridEquals(480f, takeWrite(), "a glide can stop exactly at the new top")
+    check(scene.replaceDeferredScroll(1, 1, false))
+    requireHybridEquals(480f, takeWrite(), "the deferred owner still owes the clamped offset")
+    check(scene.replaceDeferredScroll(1, 0, false))
+    check(takeWrite() == null) { "a retired generation queued a report" }
+    val horizontal = publish(7, 6, left = 12.5f, generation = 2)
+    check(horizontal.scrollY == 480f && horizontal.reportOffset == 12.5f)
+    requireHybridEquals(12.5f, takeWrite(), "horizontal write")
+    horizontal.moveScroll(100f, 50f)
+    check(publish(8, 6, left = 12.5f, generation = 2).scrollX == 100f)
+    check(!scene.wroteScroll(1, true))
+    check(takeWrite() == null) { "a repeated write reported a swipe" }
+    val sheet = publish(9, 8, top = 96f)
+    sheet.flags = sheet.flags or FLAG_DIALOG_ROOT
+    check(takeWrite() == null) { "the page consumed the sheet's report" }
+    requireHybridEquals(96f, takeWrite(sheet.id), "the opening sheet reports its top")
+    for (top in listOf(999f, 1000f)) {
+        val closed = publish(10, 8, top = top)
+        closed.flags = closed.flags or FLAG_DIALOG_ROOT
+        check(takeWrite() == null)
+    }
+    requireHybridEquals(480f, takeWrite(sheet.id), "the opening sheet owes its clamped offset")
+    check(takeWrite(sheet.id) == null)
+    publish(11, 8, top = 120f)
+    publish(12, 10, top = 120f)
+    check(takeWrite() == null) { "a pending top must not report the untouched left" }
 }

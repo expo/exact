@@ -14,6 +14,7 @@ internal fun SceneState.revealRows(
     reportDrag: (SceneNode) -> Unit,
     glideId: Int,
     stopGlide: () -> Unit,
+    root: Int = 0,
     move: (SceneNode, Float, Float, ListLanding?) -> Unit,
 ) {}
 
