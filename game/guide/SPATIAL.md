@@ -785,6 +785,34 @@ Wind uses the instance origin’s X and Z for phase. Bend grows with positive lo
 
 To iterate visually without opening a window, run `cargo run -- --held --ticks 60 --screenshot frame.png` and inspect the rendered PNG directly.
 
+## See which surfaces a post effect reaches
+
+A wet paving effect can paint a bright stripe across a wall that passes
+through the same height as the ground. To see which pixels the effect
+selects, temporarily use its blend weight to tint the scene magenta.
+Capture the same tick and camera angle with each mask.
+
+For example, take a custom `Effect` that reads depth and computes each
+pixel's world position, as in the [aerial effect](../post/src/aerial.wgsl).
+This example uses Y up and paving within 5 cm of zero. The cross product
+of changes in position across neighbouring pixels estimates the surface
+normal. Compute it before branching on depth so all neighbours take part.
+Keep `world` finite even for sky pixels, then exclude them from the mask.
+
+```wgsl
+let face = cross(dpdx(world), dpdy(world));
+let flatness = abs(face.y) / max(length(face), 1e-8);
+let band = select(0.0, 1.0, depth.x > 0.0 && abs(world.y) < 0.05);
+let wet = band * smoothstep(0.6, 0.9, flatness);
+let tint = vec3f(colour.a, 0.0, colour.a);
+return vec4f(mix(colour.rgb * 0.25, tint, wet), colour.a);
+```
+
+Try `band` in place of `wet` in the last line. The wall lights up along
+with the paving. Switch back to `wet` and the stripe disappears. Use that
+same weight when you restore the reflection. The estimate can be unreliable
+at silhouettes and cannot distinguish materials on equally flat surfaces.
+
 ## Compare several shots from one replay
 
 With `--grouped`, the inspector advances one simulation and reuses the GPU resources. This example draws ticks 30 and 90 once each. The report compares `early` with `late`, then `again` with `early`. Both names for tick 90 get their own files.
@@ -799,6 +827,60 @@ To replay the same input at every shot, append the script path to each name and 
 Each script path gets its own host. Shots without a script share another. Each `--playtest` save always opens separately. If the host keeps a persistent save, omit `--grouped`.
 
 For a pixel comparison, use the same set of capture ticks on both runs. Earlier draws can affect later pixels even when the world hashes match. Reusing GPU resources can also change command digests. Omit `--grouped` to isolate each shot from earlier draws.
+
+## Find the closest pass in an animation
+
+A boot can clear both ends of a moving rail and still catch its toe in the middle.
+In a replay test, advance the renderer one tick at a time. Call
+[`sample_boot`](#check-a-boot-between-ticks) once for the toe and once for each
+end of the rail. If a second character carries the rail, sample its ends on
+that character. Compare the three world positions at the same tick and phase.
+
+Project the toe onto the rail’s centre line. Clamp the fraction so that a toe
+beyond either end is measured against that end. Keep the smallest gap and
+where it occurred so you can replay that pose. Here the rail rises as the toe
+dips, bringing them closest halfway through tick 7.
+
+```rust
+use exact_game_core::{math::Vec3, Tick};
+fn rail_gap(toe: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let edge = b - a;
+    let offset = toe - a;
+    let length2 = edge.length_squared();
+    assert!(length2 > 0.0, "the rail needs two distinct ends");
+    let along = (offset.dot(edge) / length2).clamp(0.0, 1.0);
+    (offset - edge * along).length()
+}
+for x in [-2.0, 2.0] {
+    assert_eq!(rail_gap(Vec3::X * x, -Vec3::X, Vec3::X), 1.0);
+}
+// sample_boot returns each point’s positions at phases 0, 0.5 and 1.
+let toe = [Vec3::Y, Vec3::new(0.5, 0.625, 0.0), Vec3::Y];
+let centre = [Vec3::ZERO, Vec3::Y * 0.5, Vec3::ZERO];
+let a = centre.map(|v| v - Vec3::X);
+let b = centre.map(|v| v + Vec3::X);
+let motion = [
+    (Tick(6), [Vec3::Y; 3], [-Vec3::X; 3], [Vec3::X; 3]),
+    (Tick(7), toe, a, b),
+];
+let mut closest = (f32::INFINITY, Tick(0), 0.0);
+for (tick, toe, a, b) in motion {
+    for (i, phase) in [0.0_f32, 0.5, 1.0].into_iter().enumerate() {
+        let gap = rail_gap(toe[i], a[i], b[i]);
+        if gap < closest.0 {
+            closest = (gap, tick, phase);
+        }
+    }
+}
+let (gap, tick, phase) = closest;
+assert!(gap > 0.1, "toe to rail {gap} m at {tick:?}, phase {phase}");
+assert_eq!(closest, (0.125, Tick(7), 0.5));
+```
+
+Choose the threshold in world units to cover the rail radius and the clearance
+the toe needs. Repeat for the heel and sole. A closer pass can occur between
+samples. For a fast swing, sample more phases with `AnimationState::node`
+because joining the two tick positions with a straight line can miss the arc.
 
 ## Check a boot between ticks
 
