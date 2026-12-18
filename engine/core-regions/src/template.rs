@@ -577,25 +577,9 @@ impl Template {
             .ok_or("regions.container")?
             .map(|id| id.0);
         let root = p.node(NodesId(span.parent));
-        use LayoutKind as K;
-        const CONTAINERS: &[K] = &[
-            K::Container,
-            K::Scroll,
-            K::Button,
-            K::ButtonBox,
-            K::Link,
-            K::Table,
-            K::TableCaption,
-            K::TableHead,
-            K::TableBody,
-            K::TableFoot,
-            K::TableRow,
-            K::TableCell,
-            K::Popover,
-            K::Canvas,
-            K::Svg,
-        ];
-        if root.arm.is_some() || !kind(&root).is_some_and(|k| CONTAINERS.contains(&k)) {
+        if root.arm.is_some()
+            || kind(&root).is_none_or(|k| k.is_leaf() || k == LayoutKind::Metadata)
+        {
             return Err("regions.container");
         }
         let place = |arm: Option<exact_plan::ArmsId>, parent: Option<NodesId>, order| Place {
@@ -993,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn admission_leaves_all_programs_cold() {
+    fn admission_checks_the_container_and_leaves_all_programs_cold() {
         use super::*;
         use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow};
         let mut b = PlanBuilder::new(1, 1);
@@ -1008,6 +992,13 @@ mod tests {
         };
         b.node(0, None, Some(arms[0]), 0, &[field], &[], None);
         let p = b.finish().unwrap();
+        let admit =
+            |kind| Template::declared::<false>(&p, Vec::new(), |_| kind, |_| Ok(None)).map(|_| ());
+        assert_eq!(admit(Some(LayoutKind::Dialog)), Ok(()));
+        for kind in [None, Some(LayoutKind::Text), Some(LayoutKind::Metadata)] {
+            assert_eq!(admit(kind), Err("regions.container"), "{kind:?}");
+        }
+
         let forest = Template::declared::<true>(
             &p,
             Vec::new(),
