@@ -40,6 +40,7 @@ routes nav:
   interactions "/docs/learn/interactions" render=build
   webInteractions "/docs/learn/browser-interactions" render=build
   iosHaptics "/docs/learn/ios-haptics" render=build
+  testing "/docs/learn/testing" render=build
   game "/docs/learn/games" render=build
   gamesSpatial "/docs/learn/games-3d" render=build
   aseprite "/docs/learn/aseprite" render=build
@@ -72,6 +73,7 @@ routes nav:
   security "/docs/reference/security" render=build
   components "/dev-components" render=build
   agents "/docs/agents" render=build
+  contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build
   exact2StartHereSite "/docs/exact2/start-site" render=build
   exact2ContractForHumans "/docs/exact2/learn/contract-for-humans" render=build
