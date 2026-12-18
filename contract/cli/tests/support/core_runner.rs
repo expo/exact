@@ -889,8 +889,11 @@ impl<D: DataSource> Runner<D> {
         if !size.is_finite() || size <= 0.0 {
             return Err("invalid root font size".into());
         }
-        self.root_font_size = size;
+        if size == self.root_font_size {
+            return Ok(None);
+        }
         self.kernel.set_root_font_size(size)?;
+        self.root_font_size = size;
         Ok(Some(()))
     }
 
