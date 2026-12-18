@@ -226,6 +226,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
     let full_cp = format!("{}:{}", android_jar.display(), shell_classes.display());
     run_checked(
         Command::new(&kotlinc)
@@ -282,6 +283,7 @@ object PlainStubParityTest {
     fun main(args: Array<String>) {
         check(!ROOT_SETTINGS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
+        check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         val s = SceneState()
         val p = SceneNode(1).apply {
             kind = KIND_BOX
@@ -414,9 +416,14 @@ object PlainStubParityTest {
             assert_eq!(present, selected, "{name} in {classes:?}");
         }
     }
-    let stub_facade = stub_classes.join("exact/android/ExactNativeViewHostStubKt.class");
-    if stub_facade.exists() {
-        fs::remove_file(&stub_facade).unwrap();
+    for facade in [
+        "exact/android/ExactNativeViewHostStubKt.class",
+        "exact/android/ExactWallClockStubKt.class",
+    ] {
+        let path = stub_classes.join(facade);
+        if path.exists() {
+            fs::remove_file(&path).unwrap();
+        }
     }
     let image_classes = stage.0.join("image-classes");
     let java = root.join("android/hybrid/app/src/main/java/exact/android");
@@ -525,7 +532,9 @@ object PlainStubParityTest {
         stdlib.display(),
     );
     let stdout = run_checked(
-        Command::new("java").args(["-cp", &run_cp, "exact.android.AndroidHybridRegressionTest"]),
+        Command::new("java")
+            .args(["-cp", &run_cp, "exact.android.AndroidHybridRegressionTest"])
+            .arg(root.join("android/hybrid/app/proguard-rules.pro")),
         "java AndroidHybridRegressionTest",
     );
     assert!(
@@ -539,5 +548,13 @@ object PlainStubParityTest {
     assert!(
         video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
         "unexpected VideoCanvasTest output: {video_stdout}"
+    );
+    let wall_clock_stdout = run_checked(
+        Command::new("java").args(["-cp", &run_cp, "exact.android.WallClockTest"]),
+        "java WallClockTest",
+    );
+    assert!(
+        wall_clock_stdout.contains("WallClockTest passed"),
+        "unexpected WallClockTest output: {wall_clock_stdout}"
     );
 }
