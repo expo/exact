@@ -234,7 +234,7 @@ pub(crate) struct TxnState {
     /// read, above the root each walk holds a reference to.
     pub(crate) retiring: Vec<Retiring>,
     /// A removal whose box is out of the tree and whose children are being orphaned.
-    removing: Option<Box<Removing>>,
+    removing: Option<Removing>,
     /// A boundary's newly solved layout that changed its parent summary. The
     /// parent can take it from cache in this flush with the very same child observations.
     /// A change that goes up a chain adds a box a level: the table grows a page at a
@@ -262,7 +262,7 @@ impl Retiring {
 }
 
 struct Removing {
-    removed: crate::style::RemovedNode,
+    removed: Box<crate::style::RemovedNode>,
     crossed: Vec<NodeKey>,
     observed: Option<Box<ObservedNode>>,
     accepted_root: Option<(SpaceId, Solver, FragmentId)>,
@@ -283,9 +283,9 @@ impl TxnState {
                 observed,
                 accepted_root,
                 ..
-            } = *removing;
+            } = removing;
             self.undo.push(TxnUndo::Remove {
-                removed: Box::new(removed),
+                removed,
                 observed,
                 accepted_root,
             });
@@ -350,6 +350,7 @@ impl TxnState {
 impl LayoutJob {
     fn clear_txn(&mut self) {
         self.state.txn.clear();
+        self.tree.clear_shared_dependencies();
         if let Some(table) = &mut self.tree.leaves {
             table.clear_saved(64);
         }
@@ -882,12 +883,12 @@ impl LayoutJob {
         if let Some(p) = parent {
             self.state.txn.mark_dirty(p);
         }
-        self.state.txn.removing = Some(Box::new(Removing {
-            removed,
+        self.state.txn.removing = Some(Removing {
+            removed: Box::new(removed),
             crossed,
             observed,
             accepted_root,
-        }));
+        });
     }
 
     /// Orphans up to 64 of the removed box's children; whether the removal is complete.
@@ -908,11 +909,11 @@ impl LayoutJob {
             crossed,
             observed,
             accepted_root,
-        } = *removing;
+        } = removing;
         let key = removed.key;
         if self.state.txn.active {
             self.state.txn.undo.push(TxnUndo::Remove {
-                removed: Box::new(removed),
+                removed,
                 observed,
                 accepted_root,
             });

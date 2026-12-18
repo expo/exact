@@ -237,6 +237,7 @@ extension SessionView {
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
     var placementSet = Set<UInt32>()
+    var placementOnly = Set<UInt32>()
     var movedParents = Set<UInt32>()
     var changedColumns: [UInt32] = []
     var motion = MacDocumentMotion()
@@ -277,6 +278,7 @@ extension SessionView {
       let children = revision.children
       for r in children.prefix(Int(revision.header.roots)) where snapshot.parent(r) >= 0 {
         preTriggers.append(r)
+        resnapRoots.append(r)
       }
       let focusFlags =
         SceneFlag.disabled | SceneFlag.focusable | SceneFlag.pressable
@@ -296,12 +298,12 @@ extension SessionView {
             if let old { changedColumns.append(old) }
             if let next { changedColumns.append(next) }
           }
-        }
-        if before.map({
-          ($0.x, $0.y, $0.width, $0.height, $0.flags & SceneFlag.scrolls)
-            != (row.x, row.y, row.width, row.height, row.flags & SceneFlag.scrolls)
-        }) ?? true {
-          extentTriggers.insert(row.node)
+          if before.map({
+            ($0.x, $0.y, $0.width, $0.height, $0.flags & SceneFlag.scrolls)
+              != (row.x, row.y, row.width, row.height, row.flags & SceneFlag.scrolls)
+          }) ?? true {
+            extentTriggers.insert(row.node)
+          }
         }
         var sameChildren = true
         if row.children_count > 0 {
@@ -340,8 +342,13 @@ extension SessionView {
         }
         guard let before else { continue }
         if before.generation != row.generation { transitions.placing(self, snapshot, row.node) }
-        if !newScale && sameChildren && (before.x != row.x || before.y != row.y) {
+        if !newScale, sameChildren, before.x != row.x || before.y != row.y,
+          (before.generation, before.kind, before.flags, before.width, before.height)
+            == (row.generation, row.kind, row.flags, row.width, row.height),
+          row.children_count > 0 || snapshot.firstChild(row.node) == nil
+        {
           motion.collect(self, snapshot, before, row)
+          if row.children_count == 0 { placementOnly.insert(row.node) }
         }
         let changed = before.flags ^ row.flags
         if changed & SceneFlag.authoredInert != 0 { inertRoots.append(row.node) }
@@ -422,16 +429,32 @@ extension SessionView {
       updates = snapshot.all
     } else {
       var set = Set(revision.nodes.map(\.node))
+      for row in revision.transforms
+      where !set.contains(row.node) && snapshot.firstChild(row.node) == nil {
+        placementOnly.insert(row.node)
+      }
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
-      set.formUnion(revision.presented)
+      let presented = revision.presented
+      if !placementOnly.isEmpty {
+        // A different ancestor can change link ink or accessibility without a label edit.
+        if newScale || !resnapRoots.isEmpty || !inertRoots.isEmpty || !accessibilityRoots.isEmpty
+          || !removed.isEmpty || !revision.roles.isEmpty
+        {
+          placementOnly.removeAll()
+        } else {
+          placementOnly.subtract(presented)
+        }
+      }
+      set.formUnion(presented)
       set.formUnion(revision.raising)
-      // Side-table removals (e.g. a field's `Text` row clearing to `""`, or `Paint`/`TextColour`/
-      // `TextStyle`/`ClipRect`/`Effect` being removed) must reconfigure the owning node (`B4`).
+      // Removing a side row restores the owner's defaults.
       for r in revision.removals
       where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
         let id = UInt32(truncatingIfNeeded: r.key)
+        if r.table == SceneTable.authored.rawValue { placementOnly.removeAll() }
+        placementOnly.remove(id)
         set.insert(id)
         if r.table == SceneTable.scrollextent.rawValue { scrollExtentDirty.insert(id) }
         if r.table == SceneTable.cliprect.rawValue { extentTriggers.insert(id) }
@@ -508,6 +531,9 @@ extension SessionView {
       let view = ensureView(
         for: id, node: node, snapshot: snapshot, pool: &pool,
         dirtyParentViews: &dirtyParentViews, focusChanged: &focusTopologyChanged)
+      if previous === view, placementOnly.contains(id) {
+        if view is SceneTextView || type(of: view) == SceneBoxView.self { continue }
+      }
       if previous == nil { newlyMountedIds.append(id) }
       try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
       if !whole && (previous !== view || (checkGlass && glass !== macGlassContent(view))) {
@@ -544,14 +570,13 @@ extension SessionView {
       placementIds = orderedNew + placementSet
     }
 
-    // Mount and frame strictly `placementIds` (`O(changed)` on incremental revisions; `LLP 1253.000` D1).
     var parentCache: [UInt32: (NSView, CGPoint, CGPoint)] = [:]
-    func cachedPlacement(_ id: UInt32) -> MacPlacement {
-      let up = snapshot.parent(id)
-      guard !hasSurfaces, up >= 0, let node = snapshot.node(id) else {
+    func cachedPlacement(_ id: UInt32, _ row: ExactSceneNode? = nil) -> MacPlacement {
+      guard !hasSurfaces, let pid = UInt32(exactly: snapshot.parent(id)),
+        let node = row ?? snapshot.node(id)
+      else {
         return placement(id, in: snapshot)
       }
-      let pid = UInt32(up)
       let (parent, local, abs) =
         parentCache[pid]
         ?? {
@@ -575,7 +600,7 @@ extension SessionView {
           view, snapshot.scrollExtent(id), revision: revision, extentDirty: extentDirty)
         continue
       }
-      let (targetParent, frame, absOrigin, surface) = cachedPlacement(id)
+      let (targetParent, frame, absOrigin, surface) = cachedPlacement(id, node)
       let snapped = surface.snapRect(frame, origin: absOrigin, in: targetParent)
       if !whole { transitions.placing(self, snapshot, id) }
       var attachedOrMoved = false
@@ -693,11 +718,8 @@ extension SessionView {
 
   private func mountedParent(of id: UInt32, in snapshot: Snapshot) -> NSView {
     var at = snapshot.parent(id)
-    while at >= 0 {
-      let pid = UInt32(at)
-      if let pv = views[pid] {
-        return macScrollDocumentContainer(pv) ?? macGlassContent(pv) ?? pv
-      }
+    while let pid = UInt32(exactly: at) {
+      if let view = views[pid] { return containerView(view) }
       at = snapshot.parent(pid)
     }
     return self
@@ -968,11 +990,7 @@ extension SessionView {
     if let textView = linkText?.textView ?? (view as? SceneTextView) {
       if linkText == nil { textView.backgroundTransition.configure(snapshot, node) }
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
-      let clampInfo =
-        ts.map(snapshotTextStyleExtra)
-        ?? MacTextStyleExtra(
-          clamp: 0, overflow: 0, decoration: 0, numeric: 0, spacing: 0, lineHeightSet: 0,
-          lineHeight: 0, slant: 0, whitespace: 0, family: 0)
+      let clampInfo = snapshotTextStyleExtra(ts ?? .init())
       let font = fonts.textFont(self, snapshot, id, ts, clampInfo)
       let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
       let effectiveClamp = macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)
@@ -1103,29 +1121,21 @@ extension SessionView {
     var absOrigin = frame.origin
     var at = snapshot.parent(id)
     var parent: NSView?
-    while at >= 0 {
-      let pid = UInt32(at)
-      let pn = snapshot.node(pid)
-      if parent == nil, let pv = views[pid] {
-        parent = containerView(pv)
-      } else if parent == nil, let pn {
-        frame.origin.x += CGFloat(pn.x)
-        frame.origin.y += CGFloat(pn.y)
+    while let pid = UInt32(exactly: at), let pn = snapshot.node(pid) {
+      if parent == nil {
+        parent = views[pid].map(containerView)
+        if parent == nil { frame = frame.offsetBy(dx: CGFloat(pn.x), dy: CGFloat(pn.y)) }
       }
-      if let pn {
-        // New containers mount bottom-up. Their window may still be nil.
-        if sheets, let pane = routeOwners.pane(pid, pn.generation) {
-          let local = routeOwners.localOrigin(pid, pn.generation, pn.frame.origin)
-          absOrigin.x += local.x
-          absOrigin.y += local.y
-          return (parent ?? pane, frame, absOrigin, surface(pane))
-        }
-        if macosHasDialogs, isExternallyHostedAppDialog(self, pid), let content = views[pid] {
-          return (parent ?? content, frame, absOrigin, surface(content))
-        }
-        absOrigin.x += CGFloat(pn.x)
-        absOrigin.y += CGFloat(pn.y)
+      // New containers mount bottom-up. Their window may still be nil.
+      if sheets, let pane = routeOwners.pane(pid, pn.generation) {
+        let local = routeOwners.localOrigin(pid, pn.generation, pn.frame.origin)
+        let origin = CGPoint(x: absOrigin.x + local.x, y: absOrigin.y + local.y)
+        return (parent ?? pane, frame, origin, surface(pane))
       }
+      if macosHasDialogs, isExternallyHostedAppDialog(self, pid), let content = views[pid] {
+        return (parent ?? content, frame, absOrigin, surface(content))
+      }
+      absOrigin = CGPoint(x: absOrigin.x + CGFloat(pn.x), y: absOrigin.y + CGFloat(pn.y))
       at = snapshot.parent(pid)
     }
     return (parent ?? self, frame, absOrigin, grid)
@@ -1172,9 +1182,8 @@ extension SessionView {
       var desired: [NSView] = []
       desired.reserveCapacity(orderedNodes.count)
       for (nid, v) in orderedNodes {
-        for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
-          desired.append(carrier)
-        }
+        desired.append(
+          contentsOf: appOuterShadowCarriers(self, nid).filter { $0.superview === parent })
         if let background = fieldMaterials[nid] { desired.append(background) }
         desired.append(v)
       }
@@ -1316,13 +1325,7 @@ private let groupSubroles: [SceneRole: String] = [
 
 // Keep only the first few system faces for this update. Custom faces belong to the window.
 struct MacUpdateFonts {
-  private struct Face {
-    let size: CGFloat
-    let weight, slant, numeric, family: UInt32
-    let font: NSFont
-  }
-
-  private var faces: [Face] = []
+  private var faces: [(key: (CGFloat, UInt32, UInt32, UInt32, UInt32), font: NSFont)] = []
 
   @MainActor mutating func textFont(
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32,
@@ -1330,10 +1333,8 @@ struct MacUpdateFonts {
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
     let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
-    let (weight, family, slant, numeric) = (
-      row?.weight ?? heading?.weight ?? 0, style?.family ?? 0, style?.slant ?? 0,
-      style?.numeric ?? 0
-    )
+    let weight = row?.weight ?? heading?.weight ?? 0
+    let (family, slant, numeric) = (style?.family ?? 0, style?.slant ?? 0, style?.numeric ?? 0)
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)
       ?? resolve(size: size, weight: weight, slant: slant, numeric: numeric, family: family)
   }
@@ -1342,18 +1343,10 @@ struct MacUpdateFonts {
     size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0,
     using lookup: (CGFloat, UInt32, UInt32, UInt32, UInt32) -> NSFont = resolveMacFont
   ) -> NSFont {
-    for face in faces
-    where face.size == size && face.weight == weight
-      && face.family == family && face.numeric == numeric && face.slant == slant
-    {
-      return face.font
-    }
+    let key = (size, weight, slant, numeric, family)
+    if let hit = faces.first(where: { $0.key == key }) { return hit.font }
     let font = lookup(size, weight, slant, numeric, family)
-    if faces.count < 8 {
-      faces.append(
-        Face(size: size, weight: weight, slant: slant, numeric: numeric, family: family, font: font)
-      )
-    }
+    if faces.count < 8 { faces.append((key, font)) }
     return font
   }
 }
