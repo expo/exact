@@ -7,9 +7,9 @@
 use exact_js_api::RuntimeFault;
 use exact_js_intl_catalogue::catalogue::ResolvedNumberOptions;
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberFormatPart,
-    NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit,
-    RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
+    CurrencyDisplay, DateComponents, DateTimeOptions, FormatPart, IntlCatalogue, ListKind,
+    ListWidth, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
+    RelativeUnit, RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
 };
 use ibex_heap::{CellHeader, CellKind, ElementsKind};
 use ibex_value::{HeapPtr32, Value as JsValue};
@@ -113,7 +113,7 @@ impl IntlProvider {
         locale: &str,
         options: &NumberOptions,
         value: f64,
-    ) -> Result<Vec<NumberFormatPart>, String> {
+    ) -> Result<Vec<FormatPart>, String> {
         self.catalogue
             .borrow_mut()
             .format_number_parts(locale, options, value)
@@ -128,6 +128,17 @@ impl IntlProvider {
         self.catalogue
             .borrow_mut()
             .format_datetime(locale, options, epoch_ms)
+    }
+
+    pub fn format_datetime_parts(
+        &self,
+        locale: &str,
+        options: &DateTimeOptions,
+        epoch_ms: i64,
+    ) -> Result<Vec<FormatPart>, String> {
+        self.catalogue
+            .borrow_mut()
+            .format_datetime_parts(locale, options, epoch_ms)
     }
 
     pub fn select_plural(
@@ -565,7 +576,7 @@ fn make_number_format_ctor(provider: IntlProvider) -> CapCallback {
             let parts = parts_prov
                 .format_number_parts(&resolved.locale, &resolved.options, num)
                 .map_err(|e| vm.make_range_error(&e))?;
-            number_parts_array(vm, &parts)
+            parts_array(vm, &parts)
         });
         let obj = alloc_object_with_proto(vm, proto, 2)
             .map_err(|_| vm.make_range_error("out of memory"))?;
@@ -585,7 +596,7 @@ fn make_number_format_ctor(provider: IntlProvider) -> CapCallback {
 }
 
 /// The array of `{type, value}` objects an ECMA-402 `formatToParts` call returns.
-fn number_parts_array(vm: &mut Vm, parts: &[NumberFormatPart]) -> Result<JsValue, JsValue> {
+fn parts_array(vm: &mut Vm, parts: &[FormatPart]) -> Result<JsValue, JsValue> {
     let mut scope = vm.root_scope();
     let type_atom = scope.vm().roots.atoms.intern("type");
     let value_atom = scope.vm().roots.atoms.intern("value");
@@ -615,78 +626,76 @@ fn number_parts_array(vm: &mut Vm, parts: &[NumberFormatPart]) -> Result<JsValue
     Ok(scope.get(h_arr))
 }
 
+fn parse_datetime_options(vm: &mut Vm, root: usize) -> Result<DateTimeOptions, JsValue> {
+    let time_zone = read_opt_str(vm, vm.root_at(root), "timeZone")?;
+    let mut components = DateComponents::default();
+    for key in ["weekday", "year", "month", "day"] {
+        if let Some(value) = read_opt_str(vm, vm.root_at(root), key)? {
+            components
+                .set(key, &value)
+                .map_err(|e| vm.make_range_error(&e))?;
+        }
+    }
+    let mut style = |key| {
+        read_opt_str(vm, vm.root_at(root), key)?
+            .map(|s| parse_style_length(vm, &s))
+            .transpose()
+    };
+    let options = DateTimeOptions {
+        date_style: style("dateStyle")?,
+        time_style: style("timeStyle")?,
+        time_zone,
+        components,
+    };
+    options
+        .validate_styles()
+        .map_err(|e| vm.make_type_error(e))?;
+    Ok(options)
+}
+
+fn datetime_argument(vm: &mut Vm, args: &[JsValue]) -> Result<i64, JsValue> {
+    let value = args.first().copied().unwrap_or(JsValue::UNDEFINED);
+    if value.is_undefined() {
+        return Ok(vm.host_env.now_epoch_ms());
+    }
+    let ms = to_number(vm, value)?;
+    if !ms.is_finite() || ms.abs() > 8.64e15 {
+        return Err(vm.make_range_error("Invalid time value"));
+    }
+    Ok(ms.trunc() as i64)
+}
+
 fn make_datetime_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
-        let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
         let opts = {
             let mut scope = vm.root_scope();
-            let h_opts = scope.root(opts_val);
-            let o = scope.get(h_opts);
-            let date_style = match read_opt_str(scope.vm(), o, "dateStyle")? {
-                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
-                None => None,
-            };
-            let o = scope.get(h_opts);
-            let time_style = match read_opt_str(scope.vm(), o, "timeStyle")? {
-                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
-                None => None,
-            };
-            let o = scope.get(h_opts);
-            let time_zone = read_opt_str(scope.vm(), o, "timeZone")?;
-            DateTimeOptions {
-                date_style: if date_style.is_none() && time_style.is_none() {
-                    Some(StyleLength::Medium)
-                } else {
-                    date_style
-                },
-                time_style,
-                time_zone,
-            }
+            let h_opts = scope.root(args.get(1).copied().unwrap_or(JsValue::UNDEFINED));
+            parse_datetime_options(scope.vm(), h_opts.index())?
         };
         provider
             .validate_datetime_options(&locale, &opts)
             .map_err(|e| vm.make_range_error(&e))?;
-        let prov = provider.clone();
-        make_formatter_obj(
-            vm,
-            "format",
-            Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
-                let val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
-                let epoch_ms = if val.is_undefined() {
-                    vm.host_env.now_epoch_ms()
-                } else {
-                    let n = if val.is_object() {
-                        let mut scope = vm.root_scope();
-                        let h_val = scope.root(val);
-                        let atom = scope.vm().roots.atoms.intern("getTime");
-                        let v_live = scope.get(h_val);
-                        let get_time = get_prop_result(scope.vm(), v_live, atom, None)?;
-                        if is_callable(scope.vm_ref(), get_time) {
-                            let h_fn = scope.root(get_time);
-                            let recv = scope.get(h_val);
-                            let callee = scope.get(h_fn);
-                            let ms = scope.vm().call_value(callee, recv, &[])?;
-                            to_number(scope.vm(), ms)?
-                        } else {
-                            let v = scope.get(h_val);
-                            to_number(scope.vm(), v)?
-                        }
-                    } else {
-                        to_number(vm, val)?
-                    };
-                    if !n.is_finite() {
-                        return Err(vm.make_range_error("Invalid time value"));
-                    }
-                    n.trunc() as i64
-                };
-                let formatted = prov
-                    .format_datetime(&locale, &opts, epoch_ms)
-                    .map_err(|e| vm.make_range_error(&e))?;
-                ibex_seam::intern_host_string(vm, &formatted)
-                    .map_err(|_| vm.make_range_error("out of memory"))
-            }),
-        )
+        let format_prov = provider.clone();
+        let format_locale = locale.clone();
+        let format_opts = opts.clone();
+        let format = Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
+            let ms = datetime_argument(vm, args)?;
+            let text = format_prov
+                .format_datetime(&format_locale, &format_opts, ms)
+                .map_err(|e| vm.make_range_error(&e))?;
+            ibex_seam::intern_host_string(vm, &text)
+                .map_err(|_| vm.make_range_error("out of memory"))
+        });
+        let parts_prov = provider.clone();
+        let format_to_parts = Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
+            let ms = datetime_argument(vm, args)?;
+            let parts = parts_prov
+                .format_datetime_parts(&locale, &opts, ms)
+                .map_err(|e| vm.make_range_error(&e))?;
+            parts_array(vm, &parts)
+        });
+        make_formatter_obj_with(vm, [("format", format), ("formatToParts", format_to_parts)])
     })
 }
 

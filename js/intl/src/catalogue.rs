@@ -5,16 +5,17 @@
 //! identical keys trigger 0 rebuilds (W10 counted cost law).
 
 use crate::blob::PostcardBlobProvider;
-use crate::number_parts::{tagged, NumberFormatPart, NumberParts};
+use crate::datetime::{DateComponents, DateParts, DateProvider};
+use crate::number_parts::{tagged, NumberParts};
+use crate::FormatPart;
 use chrono::{Datelike, Offset, TimeZone as ChronoTzTrait, Timelike};
 use chrono_tz::Tz;
 use fixed_decimal::{Decimal, FloatPrecision, Sign, SignedRoundingMode, UnsignedRoundingMode};
 use icu_calendar::Date;
 use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
-use icu_datetime::fieldsets::{self, YMD};
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
-use icu_datetime::DateTimeFormatter;
+use icu_datetime::{DateTimeFormatter, FormattedDateTime};
 use icu_decimal::options::{
     CompactDecimalFormatterOptions, DecimalFormatterOptions, GroupingStrategy,
 };
@@ -210,21 +211,12 @@ pub enum StyleLength {
     Short,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DateTimeOptions {
     pub date_style: Option<StyleLength>,
     pub time_style: Option<StyleLength>,
     pub time_zone: Option<String>,
-}
-
-impl Default for DateTimeOptions {
-    fn default() -> Self {
-        Self {
-            date_style: Some(StyleLength::Medium),
-            time_style: None,
-            time_zone: None,
-        }
-    }
+    pub components: DateComponents,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -278,6 +270,7 @@ struct DateKey {
     date_style: Option<StyleLength>,
     time_style: Option<StyleLength>,
     has_tz: bool,
+    components: DateComponents,
 }
 
 struct CachedNumberFmt {
@@ -482,7 +475,7 @@ impl IntlCatalogue {
         locale_tag: &str,
         options: &NumberOptions,
         value: f64,
-    ) -> Result<Vec<NumberFormatPart>, String> {
+    ) -> Result<Vec<FormatPart>, String> {
         let mut out = NumberParts::new(&options.style);
         self.write_number(locale_tag, options, value, &mut out)?;
         Ok(out.parts)
@@ -638,16 +631,17 @@ impl IntlCatalogue {
             locale: canonical_locale,
             date_style: options.date_style,
             time_style: options.time_style,
+            components: options.components,
             has_tz,
         };
         if !self.datetimes.contains_key(&key) {
-            let fset = build_fieldset(options.date_style, options.time_style, has_tz);
-            let dtf = DateTimeFormatter::try_new_with_buffer_provider(
-                &self.provider,
-                (&locale).into(),
-                fset,
-            )
-            .map_err(|e| format!("DateTimeFormatter({locale_tag}): {e}"))?;
+            let data = DateProvider {
+                data: self.provider.as_deserializing(),
+                components: options.components,
+            };
+            let dtf =
+                DateTimeFormatter::try_new_unstable(&data, (&locale).into(), options.fieldset()?)
+                    .map_err(|e| format!("DateTimeFormatter({locale_tag}): {e}"))?;
             self.datetimes.insert(key.clone(), dtf);
             self.formatter_builds += 1;
         }
@@ -660,6 +654,31 @@ impl IntlCatalogue {
         options: &DateTimeOptions,
         epoch_ms: i64,
     ) -> Result<String, String> {
+        Ok(self
+            .formatted_datetime(locale_tag, options, epoch_ms)?
+            .write_to_string()
+            .into_owned())
+    }
+
+    pub fn format_datetime_parts(
+        &mut self,
+        locale_tag: &str,
+        options: &DateTimeOptions,
+        epoch_ms: i64,
+    ) -> Result<Vec<FormatPart>, String> {
+        let mut out = DateParts::default();
+        self.formatted_datetime(locale_tag, options, epoch_ms)?
+            .write_to_parts(&mut out)
+            .map_err(|e| e.to_string())?;
+        Ok(out.0)
+    }
+
+    fn formatted_datetime(
+        &mut self,
+        locale_tag: &str,
+        options: &DateTimeOptions,
+        epoch_ms: i64,
+    ) -> Result<FormattedDateTime<'_>, String> {
         let tz_name = options.time_zone.as_deref().unwrap_or("UTC");
         let tz: Tz = tz_name
             .parse()
@@ -695,7 +714,7 @@ impl IntlCatalogue {
             time: icu_time,
             zone: zone_info,
         };
-        Ok(dtf.format(&zdt).write_to_string().into_owned())
+        Ok(dtf.format(&zdt))
     }
 
     fn ensure_plural_rules(
@@ -1121,79 +1140,6 @@ fn rounded_decimal(
         dec.trim_end_if_integer();
     }
     Ok((dec, exponent))
-}
-
-fn build_fieldset(
-    date_style: Option<StyleLength>,
-    time_style: Option<StyleLength>,
-    with_tz: bool,
-) -> CompositeFieldSet {
-    use icu_datetime::fieldsets::enums::{
-        DateAndTimeFieldSet, DateFieldSet, TimeFieldSet, ZoneFieldSet,
-    };
-    match (date_style, time_style, with_tz) {
-        (Some(d), None, _) => {
-            let ds = match d {
-                StyleLength::Full => DateFieldSet::YMDE(fieldsets::YMDE::long()),
-                StyleLength::Long => DateFieldSet::YMD(YMD::long()),
-                StyleLength::Medium => DateFieldSet::YMD(YMD::medium()),
-                StyleLength::Short => DateFieldSet::YMD(YMD::short()),
-            };
-            CompositeFieldSet::Date(ds)
-        }
-        (None, Some(t), false) => {
-            let ts = match t {
-                StyleLength::Full | StyleLength::Long | StyleLength::Medium => {
-                    TimeFieldSet::T(fieldsets::T::medium())
-                }
-                StyleLength::Short => TimeFieldSet::T(fieldsets::T::short()),
-            };
-            CompositeFieldSet::Time(ts)
-        }
-        (None, Some(t), true) => {
-            let ts = match t {
-                StyleLength::Full | StyleLength::Long | StyleLength::Medium => {
-                    fieldsets::T::medium().with_zone(fieldsets::zone::SpecificShort)
-                }
-                StyleLength::Short => {
-                    fieldsets::T::short().with_zone(fieldsets::zone::SpecificShort)
-                }
-            };
-            CompositeFieldSet::TimeZone(ts.into_enums())
-        }
-        (Some(d), Some(t), false) => {
-            let ymd = match d {
-                StyleLength::Full | StyleLength::Long => YMD::long(),
-                StyleLength::Medium => YMD::medium(),
-                StyleLength::Short => YMD::short(),
-            };
-            let dt = match t {
-                StyleLength::Full | StyleLength::Long | StyleLength::Medium => {
-                    DateAndTimeFieldSet::YMDT(ymd.with_time_hms())
-                }
-                StyleLength::Short => DateAndTimeFieldSet::YMDT(ymd.with_time_hm()),
-            };
-            CompositeFieldSet::DateTime(dt)
-        }
-        (Some(d), Some(t), true) => {
-            let ymd = match d {
-                StyleLength::Full | StyleLength::Long => YMD::long(),
-                StyleLength::Medium => YMD::medium(),
-                StyleLength::Short => YMD::short(),
-            };
-            let zdt = match t {
-                StyleLength::Full | StyleLength::Long | StyleLength::Medium => ymd
-                    .with_time_hms()
-                    .with_zone(fieldsets::zone::SpecificShort),
-                StyleLength::Short => ymd.with_time_hm().with_zone(fieldsets::zone::SpecificShort),
-            };
-            CompositeFieldSet::DateTimeZone(zdt.into_enums())
-        }
-        (None, None, true) => {
-            CompositeFieldSet::Zone(ZoneFieldSet::SpecificShort(fieldsets::zone::SpecificShort))
-        }
-        (None, None, false) => CompositeFieldSet::Date(DateFieldSet::YMD(YMD::medium())),
-    }
 }
 
 fn build_relative_formatter(
