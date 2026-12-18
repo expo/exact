@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady,selectByTyping} from './support/browser.mjs';
-let browser,server,temp,html,ranges,site,holdRegion;
+let browser,server,temp,html,ranges,site;
 const fallback='if(r.contains(n)&&edit===n._edit)controlRepair(n)';
 const settlement = s => s.includes('if(r.contains(n)&&!(n._offer&&!run))controlRepair(n)')
  ? 'if(r.contains(n)&&!(n._offer&&!run))controlRepair(n)' : 'if(r.contains(n))controlRepair(n)';
@@ -19,9 +19,7 @@ beforeAll(async()=>{
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{
   const path=new URL(request.url).pathname;
   if(site&&path.startsWith('/regions/')){
-   const asset=Bun.file(resolve(site,'.'+path));
-   await holdRegion?.();
-   return new Response(asset);
+   return new Response(Bun.file(resolve(site,'.'+path)));
   }
   return new Response(html,{headers:{'content-type':'text/html'}});
  }});
@@ -84,7 +82,7 @@ async function lateChange(e,send,kind){
   await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[await point(e,selector,.2)]});
   await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[await point(e,selector,.8)]});
  }else await e(`const n=document.querySelector('select');n.value='c';n.dispatchEvent(new Event('input'))`);
- expect(await e(`String(document.querySelector('${selector}')._offer?.value)`)).not.toBe('undefined');
+ await fixtureReady({evaluate:e},kind+' offer',`document.querySelector('${selector}')._offer?.value!==undefined`);
  const read=()=>e(`({
    model:document.querySelector('[data-testid=accepted]').textContent,
    edits:Number(document.querySelector('[data-testid=edits]').textContent),
@@ -497,6 +495,7 @@ function retiredProbe(s){
 async function retiredRoute(e,send,n){
  await click(e,send);
  expect(await e("document.querySelector('input').checked")).toBe(true);
+ await e('import(regionPress).then(()=>{})');
  await click(e,send,'[data-testid=next]');
  await fixtureReady({evaluate:e},'live route',"location.pathname==='/next' && !!document.querySelector('[data-testid=mount]')");
  const result=await e(`(()=>{
