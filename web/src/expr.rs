@@ -191,8 +191,7 @@ pub(crate) struct Scope {
     pub(crate) optional_style: bool,
     pub(crate) finite_items: bool,
     credential_alternatives: Option<fn(&str) -> bool>,
-    // Printed bytes charged against expr_alternatives::BUDGET; clones share it, so a probe that only asks a yes or no
-    // gives up past it.
+    // Recursive probes share a counter. Ordinary script emission has none.
     pub(crate) budget: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     pub(crate) command_site: Option<crate::commands::HandlerSite>,
     prove_id_text: bool,
@@ -523,7 +522,7 @@ fn lower_checked(
     let prove_id_text =
         scope.prove_id_text || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     for (at, i) in ops.iter().enumerate() {
-        alternatives::spend(&scope.budget, stack.last().map_or(0, |e| e.js.len()))?;
+        scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
         loop {
             if joins
                 .last()
@@ -543,8 +542,7 @@ fn lower_checked(
                         format!("l{}_", i.pc),
                     )
                 });
-                let budget = &scope.budget;
-                merge_entries(&mut locals, join.locals, &test, local_arms, budget)?;
+                merge_entries(&mut locals, join.locals, &test, local_arms, scope)?;
                 let stack_arms = staged.then(|| {
                     (
                         &mut yes_statements,
@@ -552,7 +550,7 @@ fn lower_checked(
                         format!("b{}_", i.pc),
                     )
                 });
-                merge_entries(&mut stack[..base], join.stack, &test, stack_arms, budget)?;
+                merge_entries(&mut stack[..base], join.stack, &test, stack_arms, scope)?;
                 let statement_branch = join.value.is_none();
                 match join.value {
                     Some(mut yes) => {
@@ -562,7 +560,7 @@ fn lower_checked(
                         let mut no = pop(&mut stack)?;
                         let pure = yes_statements.is_empty() && no_statements.is_empty();
                         let arms = yes_statements.len() + no_statements.len() + condition.len();
-                        alternatives::spend(budget, arms + yes.js.len() + no.js.len())?;
+                        scope.spend(arms + yes.js.len() + no.js.len())?;
                         let js = if staged {
                             let name = format!("b{}", i.pc);
                             materialize(name.clone(), &mut yes, &mut yes_statements);
@@ -1040,8 +1038,7 @@ fn lower_checked(
                     let scalar = crate::derive::scalar_page_item(plan, scope, i.args[0]);
                     let item = entry(js, scalar || scope.fixed_fields && id == 0);
                     Some(if scope.finite_items {
-                        alternatives::item_alternatives(plan, scope, i.args[0], &item)
-                            .unwrap_or(item)
+                        alternatives::item_alternatives(plan, scope, i.args[0], item)?
                     } else {
                         item
                     })

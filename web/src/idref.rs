@@ -51,8 +51,8 @@ pub(crate) fn site_scope(
 ) -> Scope {
     site_scope_cached(plan, parent, arm, &mut [])
 }
-/// [`site_scope`], classifying each enclosing match once per `failures` (one slot per region). A pass over many sites
-/// under the same matches otherwise lowers every match subject again for each site.
+/// Sites in one analysis pass share a failure classification per match region.
+/// Keep the cache local to the pass so script emission still selects its helpers.
 pub(crate) fn site_scope_cached(
     plan: &Plan,
     parent: Option<exact_plan::NodesId>,

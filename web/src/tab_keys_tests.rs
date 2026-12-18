@@ -2,17 +2,24 @@ use super::*;
 
 #[test]
 fn select_detects_unauthored_and_authored_tablists() {
-    let unauthored = contract::compile(
+    let compiled = contract::compile(
         r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
   view:
-    row role="tablist":
-      button role="tab":
-        text "One"
+    column:
+      row role="tablist":
+        button role="tab" keyup=remember:
+          text key
+      row role="tablist":
+        button role="tab":
+          text "Two"
 "#,
     )
     .unwrap();
-    let plan = Plan::new(&unauthored);
-    let sel = select(&plan);
-    assert!(sel.enabled);
-    assert!(sel.authored.is_empty());
+    let plan = Plan::new(&compiled);
+    let selection = select(&plan);
+    assert!(selection.enabled);
+    assert_eq!(selection.authored, BTreeSet::from([1]));
 }

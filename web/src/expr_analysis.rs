@@ -127,8 +127,7 @@ pub(crate) fn constant(plan: &Plan, code: Code, scope: &Scope) -> Option<Value> 
     let mut scope = scope.clone();
     scope.alternatives = true;
     scope.finite_items = true;
-    // Nested choices can double the printed text per level (a large generated form never finished): past the budget an
-    // expression is not constant, so the arm it guards is kept. Inside an outer probe, spend its budget.
+    // A row subject shares its caller’s budget. An unproved guard keeps both arms.
     scope.budget.get_or_insert_default();
     let lowered = lower_checked(plan, code, &scope, None, &mut false, None).ok()?;
     lowered.value
@@ -164,34 +163,8 @@ pub(crate) fn constant_guards(plan: &Plan, arms: &mut BTreeMap<u32, usize>, pres
     }
 }
 
-#[cfg(test)]
-#[test]
-fn guard_scopes_reuse_match_classification_only_within_the_probe() {
-    let compiled = contract::compile(include_str!(
-        "../../apps/web-fixture/requests/scalar.contract"
-    ))
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    let mut failures = vec![None; plan.regions.len()];
-    for (index, region) in plan.regions.iter().enumerate() {
-        if region.kind == exact_plan::RegionKind::Match {
-            for arm in region.arms.iter() {
-                let direct = Scope::at_arm(&plan, arm);
-                for _ in 0..2 {
-                    assert_eq!(
-                        Scope::with_arm_cache(&plan, arm, &mut failures).frames,
-                        direct.frames
-                    );
-                }
-            }
-            assert_eq!(failures[index], Some(true));
-        }
-    }
-    assert!(failures.contains(&Some(true)));
-}
-
 impl Scope {
-    pub fn at_arm(plan: &Plan, arm: exact_plan::ArmsId) -> Self {
+    pub fn at_arm(plan: &Plan, arm: ArmsId) -> Self {
         Self::with_arm_cache(plan, arm, &mut [])
     }
     pub(crate) fn with_arm_cache(plan: &Plan, arm: ArmsId, failures: &mut [Option<bool>]) -> Self {

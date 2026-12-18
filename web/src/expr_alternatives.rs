@@ -3,23 +3,25 @@ use super::{
     constant, entry, fold_function, known, lower_checked, Code, Condition, Entry, Plan, Scope,
     Stdlib, Value,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc};
 
 const LIMIT: u8 = 64;
 
-// Printed bytes one credential probe may build. Nested choices over a generated list can double the printed text at
-// each level (a large generated form never finished); an unproved field stays a credential field.
+// A nested choice can double the text at each join. Charge intermediate
+// expressions so a probe can stop before printing the next copy.
 const BUDGET: usize = 16 << 20;
-pub(super) const EXHAUSTED: &str = "credential alternatives exceeded their work budget";
+const EXHAUSTED: &str = "expression probe exceeded its work budget";
 
-// The counter lives in the scope, so a probe's recursive lowering shares it and an independent probe on the same
-// thread starts its own.
-pub(super) fn spend(budget: &Option<Rc<Cell<usize>>>, bytes: usize) -> Result<(), String> {
-    let Some(spent) = budget else { return Ok(()) };
-    spent.set(spent.get().saturating_add(bytes));
-    (spent.get() <= BUDGET)
-        .then_some(())
-        .ok_or_else(|| EXHAUSTED.into())
+impl Scope {
+    pub(super) fn spend(&self, bytes: usize) -> super::Checked<()> {
+        let Some(spent) = &self.budget else {
+            return Ok(());
+        };
+        spent.set(spent.get().saturating_add(bytes));
+        (spent.get() <= BUDGET)
+            .then_some(())
+            .ok_or_else(|| EXHAUSTED.into())
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -88,7 +90,7 @@ pub(crate) fn matches(plan: &Plan, code: Code, scope: &Scope, test: fn(&str) -> 
     match lower_checked(plan, code, &scope, None, &mut false, None) {
         Ok(value) if value.credential.exceeded() => value.credential.literal,
         Ok(value) => visit(&value, &test),
-        Err(error) => error == EXHAUSTED,
+        Err(_) => scope.budget.is_some_and(|spent| spent.get() > BUDGET),
     }
 }
 
@@ -230,24 +232,29 @@ pub(super) fn item_alternatives(
     plan: &Plan,
     scope: &Scope,
     depth: u64,
-    item: &Entry,
-) -> Option<Entry> {
-    let region = plan.region(scope.frame_region(depth)?);
+    item: Entry,
+) -> super::Checked<Entry> {
     let mut outer = scope.clone();
     outer.shift += depth as u32 + 1;
-    let Value::List(items) = constant(plan, region.subject, &outer)? else {
-        return None;
+    let list = scope
+        .frame_region(depth)
+        .and_then(|id| constant(plan, plan.region(id).subject, &outer));
+    let Some(Value::List(items)) = list else {
+        return Ok(item);
     };
     let bounded = scope.credential_alternatives.is_some();
     if bounded && items.len() > LIMIT as usize {
-        return Some(beyond_limit(false));
+        return Ok(beyond_limit(false));
     }
     let known = if bounded { known_value } else { known };
     let mut values = items.iter().cloned().map(known);
-    let mut result = values.next()??;
+    let Some(mut result) = values.next().flatten() else {
+        return Ok(item);
+    };
     for value in values {
-        let yes = value?;
+        let Some(yes) = value else { return Ok(item) };
         let condition = format!("({}==={})", item.js, yes.js);
+        scope.spend(condition.len() + yes.js.len() + result.js.len())?;
         let printed = entry(format!("({condition}?{}:{})", yes.js, result.js), true);
         let condition = Condition {
             js: condition,
@@ -256,7 +263,7 @@ pub(super) fn item_alternatives(
         };
         result = choice(printed, (condition, yes, result), bounded);
     }
-    Some(result)
+    Ok(result)
 }
 
 #[cfg(test)]
