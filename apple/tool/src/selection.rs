@@ -2,8 +2,7 @@ use crate::Result;
 use exact_apple_stamp::classify::{container_nodes, has_heading};
 use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
 use exact_plan::collection::{Admission, CollectionPlan};
-use exact_schema::{NodeType, PropId};
-use std::sync::LazyLock;
+use exact_schema::{NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -518,29 +517,32 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::lists::places(plan)
 }
 
+#[derive(serde::Deserialize)]
+struct NativeHints<'a> {
+    #[serde(borrow)]
+    native_props: Vec<&'a str>,
+    #[serde(borrow)]
+    native_style_groups: std::collections::BTreeMap<&'a str, &'a str>,
+}
+
 fn authored_native_hints(plan: &exact_plan::Plan) -> bool {
-    let scene = scene_table();
-    let kernel = kernel_table();
+    let scene: NativeHints = scene_table();
     plan.bindings.iter().any(|b| match b.kind {
-        exact_plan::BindingKind::Prop => kernel["props"].as_array().unwrap().iter().any(|p| {
-            p["id"] == b.id
-                && scene["native_props"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&p["name"])
-        }),
-        exact_plan::BindingKind::Style => kernel["styles"].as_array().unwrap().iter().any(|p| {
-            p["bit"] == b.id
-                && scene["native_style_groups"][p["field"].as_str().unwrap()] == "fields"
-        }),
+        exact_plan::BindingKind::Prop => {
+            PropId::from_wire(b.id).is_some_and(|p| scene.native_props.contains(&p.name()))
+        }
+        exact_plan::BindingKind::Style => StyleId::from_bit(b.id.into())
+            .is_some_and(|s| scene.native_style_groups.get(s.name()) == Some(&"fields")),
     })
 }
+
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &exact_plan::Plan) -> bool {
     view_region_styles(plan)
         || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
-        || selects_style(plan, |style, field| {
-            style["layout"] != true
+        || selects_style(plan, |style| {
+            let field = style.name();
+            !StyleMask::LAYOUT.has(style)
                 || field.starts_with("border_")
                 || ["overflow_x", "overflow_y"].contains(&field)
         })
@@ -555,23 +557,17 @@ pub(crate) fn view_region_styles(plan: &exact_plan::Plan) -> bool {
 }
 
 pub(crate) fn emits_paint(plan: &exact_plan::Plan) -> bool {
-    selects_style(plan, |_, field| {
+    selects_style(plan, |style| {
+        let field = style.name();
         matches!(field, "background_color" | "background_image") || field.starts_with("border_")
     })
 }
 
-fn selects_style(
-    plan: &exact_plan::Plan,
-    selects: impl Fn(&serde_json::Value, &str) -> bool,
-) -> bool {
-    let schema = kernel_table();
+fn selects_style(plan: &exact_plan::Plan, selects: impl Fn(StyleId) -> bool) -> bool {
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && !exact_core_plan::visibility::declaration(&b)
-            && schema["styles"].as_array().unwrap().iter().any(|s| {
-                let field = s["field"].as_str().unwrap();
-                s["bit"].as_u64() == Some(u64::from(b.id)) && selects(s, field)
-            })
+            && StyleId::from_bit(b.id.into()).is_some_and(&selects)
     })
 }
 
@@ -669,20 +665,8 @@ pub(crate) use fields::{
     DatePickers,
 };
 
-fn scene_table() -> &'static serde_json::Value {
-    static SCENE: LazyLock<serde_json::Value> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json"))
-            .expect("scene schema")
-    });
-    &SCENE
-}
-
-fn kernel_table() -> &'static serde_json::Value {
-    static KERNEL: LazyLock<serde_json::Value> = LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
-            .expect("kernel schema")
-    });
-    &KERNEL
+fn scene_table<T: serde::Deserialize<'static>>() -> T {
+    serde_json::from_str(include_str!("../../../scene/tables/scene.json")).expect("scene schema")
 }
 
 #[derive(Debug)]
@@ -694,7 +678,6 @@ pub(crate) struct KindRefusal {
 }
 
 pub(crate) fn kind_refusals(plan: &exact_plan::Plan, draws: bool) -> Vec<KindRefusal> {
-    let scene = scene_table();
     let mut sites = std::collections::BTreeMap::<_, Vec<_>>::new();
     for (index, node) in plan.nodes.iter().enumerate() {
         if let Some(kind) =
@@ -706,6 +689,10 @@ pub(crate) fn kind_refusals(plan: &exact_plan::Plan, draws: bool) -> Vec<KindRef
                 .push(exact_plan::NodesId(index as u32));
         }
     }
+    if sites.is_empty() {
+        return Vec::new();
+    }
+    let scene: serde_json::Value = scene_table();
     scene["kinds"]
         .as_array()
         .unwrap()
@@ -969,23 +956,16 @@ pub fn status_role(plan: &exact_plan::Plan) -> bool {
 }
 
 fn accessibility_rows(plan: &exact_plan::Plan, flag: Option<&str>) -> bool {
-    let scene = scene_table();
-    let kernel = kernel_table();
-    let id = |name: &str| {
-        kernel["props"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["name"] == name)
-            .and_then(|p| p["id"].as_u64())
-    };
+    if flag.is_some() && !native_property(plan, &[PropId::AccessibilityRole]) {
+        return false;
+    }
+    let scene: serde_json::Value = scene_table();
     let rows = |key: &str| scene[key].as_array().unwrap();
-    let props: Vec<u64> = rows("states")
+    let props: Vec<_> = rows("states")
         .iter()
         .filter(|_| flag.is_none())
-        .filter_map(|s| s["prop"].as_str().and_then(id))
+        .filter_map(|s| s["prop"].as_str().and_then(PropId::from_name))
         .collect();
-    let role = id("accessibilityRole").expect("role property");
     let mut names = vec![];
     for r in rows("roles")
         .iter()
@@ -1001,15 +981,13 @@ fn accessibility_rows(plan: &exact_plan::Plan, flag: Option<&str>) -> bool {
                 .map(|a| a.as_str().unwrap().to_string()),
         );
     }
-    plan.bindings
-        .iter()
-        .filter(|b| b.kind == exact_plan::BindingKind::Prop)
-        .any(|b| {
-            props.contains(&u64::from(b.id))
-                || (!names.is_empty()
-                    && u64::from(b.id) == role
-                    && names_role(plan, b.expr, &names))
-        })
+    native_property(plan, &props)
+        || (!names.is_empty()
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == PropId::AccessibilityRole as u16
+                    && names_role(plan, b.expr, &names)
+            }))
 }
 
 /// Whether a role binding's code can name one of `roles`: a string it pushes has one as a
@@ -1066,7 +1044,7 @@ pub fn requires_label_breaks(plan: &exact_plan::Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &exact_plan::Plan) -> bool {
-    let table = scene_table();
+    let table = std::cell::LazyCell::new(scene_table::<serde_json::Value>);
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
             if n.node_type == NodeType::Text as u8
@@ -1125,11 +1103,11 @@ pub(crate) fn prompt_fields(plan: &exact_plan::Plan) -> bool {
 }
 
 fn native_style_group(plan: &exact_plan::Plan, group: &str) -> bool {
-    let scene = scene_table();
+    let scene: NativeHints = scene_table();
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && exact_scene::uikit_style(b.id.into())
-                .is_some_and(|r| scene["native_style_groups"][r.0] == group)
+                .is_some_and(|r| scene.native_style_groups.get(r.0) == Some(&group))
     })
 }
 pub fn colour_scopes(plan: &exact_plan::Plan) -> bool {
