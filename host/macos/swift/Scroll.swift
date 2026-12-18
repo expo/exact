@@ -609,6 +609,7 @@ final class SceneScrollView: NSScrollView {
     let adjusting = adjustingGeometry
     adjustingGeometry = true
     defer { adjustingGeometry = adjusting }
+    if primary, !adjusting, beforeResize == nil { inspectorReader.beforeLayout(self) }
     // AppKit tiles the tracks during layout. When it supplies the content
     // inset, cancel the incoming band before it positions a fixed track.
     if !policyPending, primary, automaticallyAdjustsContentInsets, let authored = scrollPolicy,
