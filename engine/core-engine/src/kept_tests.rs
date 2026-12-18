@@ -898,6 +898,7 @@ component App
 #[cfg(exact_native)]
 #[test]
 fn hidden_bar_list_keeps_new_controls_selectors_and_menus() {
+    // Replacing a direct child of the visit would rebuild the navigation row on every swap.
     let source = r#"routes nav
   home "/"
 component App
@@ -909,12 +910,13 @@ component App
       for entry in stack(nav) key=entry.id
         column navigationKey=`${entry.id}` navigationBar="none" testId="visit" SCROLLER
           button "Swap" press=swap testId="swap"
-          for k in [name] key=k
-            column
-              link href="/" contextmenu=swap contextPopover="menu" testId="trigger"
-                text k
-              NESTED testId="replacement"
-                text k
+          column
+            for k in [name] key=k
+              column
+                link href="/" contextmenu=swap contextPopover="menu" testId="trigger"
+                  text k
+                NESTED testId="replacement"
+                  text k
           column id="menu" popover="auto" role="menu" testId="menu"
             button popovertarget="actions"
               text "Actions"
