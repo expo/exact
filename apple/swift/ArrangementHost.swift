@@ -1,6 +1,11 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always)
+private func applyControllerMinimum<T: UIView>(_: T, _: UInt32, _: UIViewController) -> Bool {
+  false
+}
+
 @MainActor
 func arrangementCapability(_ host: SessionView) -> UInt32 {
   if #available(iOS 27.1, *) { return 1 << 31 }
@@ -22,6 +27,14 @@ func coveredArrangementRoots(_ host: SessionView) -> Set<UInt32>? {
 @MainActor
 func closeArrangements(_ host: SessionView) {
   if #available(iOS 27.1, *) { Arrangements.installed(host)?.close(host) }
+}
+
+@MainActor
+func arrangementOwnsBar(_ host: SessionView, _ controller: UIViewController) -> Bool {
+  if #available(iOS 27.1, *) {
+    return Arrangements.installed(host)?.ownsBar(controller) == true
+  }
+  return false
 }
 
 @MainActor
@@ -108,12 +121,13 @@ private final class Arrangements {
   private static let key = unsafeBitCast(Arrangements.self, to: UnsafeRawPointer.self)
   var roots: [UInt32: MeasuredPane] = [:]
 
+  @MainActor
   private final class Pair {
     let controller = UIArrangementViewController()
     let panes: [MeasuredPane]
-    var mode: String?
+    let bar = ArrangementBar()
+    var ownerNode: UInt32 = 0
 
-    @MainActor
     init(_ panes: [MeasuredPane]) {
       self.panes = panes
       controller.setViewController(panes[0], for: .primary)
@@ -126,8 +140,18 @@ private final class Arrangements {
     objc_getAssociatedObject(host, key) as? Arrangements
   }
 
+  func ownsBar(_ controller: UIViewController) -> Bool {
+    pairs.values.contains { pair in
+      guard pair.bar.settings?.title != nil, let owner = pair.controller.parent else {
+        return false
+      }
+      return owner === controller || owner.navigationController === controller
+    }
+  }
+
   func close(_ host: SessionView) {
     for pair in pairs.values {
+      if let owner = pair.controller.parent { pair.bar.release(owner) }
       pair.controller.willMove(toParent: nil)
       pair.controller.view.removeFromSuperview()
       pair.controller.removeFromParent()
@@ -183,11 +207,11 @@ private final class Arrangements {
     for id in Set(state.pairs.keys).union(changed) {
       let pair = state.pairs[id]
       let binding: ExactSceneNativeViewData? = scene.row(id, .nativeviewdata)
-      let mode = changed.contains(id) ? layout(scene, id) : pair?.mode
+      let settings = changed.contains(id) ? readSettings(scene, id) : pair?.bar.settings
       let children = scene.children(id)
-      guard binding != nil, let mode, children.count == 2,
+      guard binding != nil, let settings, children.count == 2,
         children.allSatisfy({ host.views[$0] is UIScrollView }),
-        let owner = owner(host, scene, id),
+        let (owner, ownerNode) = owner(host, scene, id),
         let (target, frame) = host.views[id].map({ ($0, $0.bounds) }) ?? host.placement(id)
       else {
         if let pair { state.remove(host, id, pair) }
@@ -212,25 +236,33 @@ private final class Arrangements {
       }
       guard let pair = state.pairs[id] else { continue }
       let controller = pair.controller
-      let initial = pair.mode == nil
+      for pane in pair.panes where applyControllerMinimum(host, pane.node, pane) {
+        pane.report()
+      }
+      let initial = pair.bar.settings == nil
       if controller.view.superview !== target { target.addSubview(controller.view) }
       if controller.view.frame != frame { controller.view.frame = frame }
-      if mode != pair.mode {
+      if settings.layout != pair.bar.settings?.layout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
-        switch mode {
+        switch settings.layout {
         case "horizontal":
           controller.updateArrangement(.split.axes(.horizontal), animated: animated)
         case "vertical": controller.updateArrangement(.split.axes(.vertical), animated: animated)
         case "overlay": controller.updateArrangement(.overlay, animated: animated)
         default: controller.updateArrangement(.split, animated: animated)
         }
-        pair.mode = mode
       }
       if initial {
         controller.didMove(toParent: owner)
         for child in children { host.mount(child, ordering: false) }
       }
+      pair.bar.apply(
+        settings, to: owner,
+        primary: host.views[children[0]] as? UIScrollView,
+        secondary: host.views[children[1]] as? UIScrollView)
+      pair.ownerNode = ownerNode
+      syncBlankLargeTitle(host, owner, ownerNode)
     }
     if state.pairs.isEmpty {
       objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -238,28 +270,38 @@ private final class Arrangements {
   }
 
   private static func owner(_ host: SessionView, _ scene: Snapshot, _ id: UInt32)
-    -> UIViewController?
+    -> (UIViewController, UInt32)?
   {
     var at = Int64(id)
     while at >= 0 {
-      if let entry = host.entryByNode[UInt32(at)] { return host.controllers[entry.visit] }
+      if let entry = host.entryByNode[UInt32(at)] {
+        return host.controllers[entry.visit].map { ($0, entry.node) }
+      }
       at = scene.parent(at)
     }
     return nil
   }
 
-  private static func layout(_ scene: Snapshot, _ id: UInt32) -> String? {
+  private static func readSettings(_ scene: Snapshot, _ id: UInt32) -> ArrangementSettings? {
     let payload = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
     }
     let prefix = "arranged-panes\0"
     guard payload.hasPrefix(prefix) else { return nil }
     let data = Data(payload.dropFirst(prefix.count).utf8)
-    return (try? JSONDecoder().decode([String: String].self, from: data))?["pane-layout"]
+    return try? JSONDecoder().decode(ArrangementSettings.self, from: data)
   }
 
   private func remove(_ host: SessionView, _ id: UInt32, _ pair: Pair) {
     pairs[id] = nil
+    if let owner = pair.controller.parent {
+      pair.bar.release(owner)
+      if pair.ownerNode != 0, let entry = host.entryByNode[pair.ownerNode],
+        host.controllers[entry.visit] === owner
+      {
+        syncBlankLargeTitle(host, owner, entry.node)
+      }
+    }
     pair.controller.willMove(toParent: nil)
     for pane in pair.panes where roots[pane.node] === pane {
       roots[pane.node] = nil
@@ -270,3 +312,6 @@ private final class Arrangements {
     pair.controller.removeFromParent()
   }
 }
+
+@MainActor @inline(__always)
+private func syncBlankLargeTitle<T: UIView>(_: T, _: UIViewController, _: UInt32) {}
