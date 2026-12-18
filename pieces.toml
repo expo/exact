@@ -3715,6 +3715,7 @@ interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
   [73, "Size dialog content, bind collection input to the displayed dialog and retire a reopened visit (LLP 1231.000 D3, D23)."],
+  [12, "Release installed PNG bytes once fixed image nodes have their checked pixels (LLP 1231.000 D3)."],
   [87, "Publish accepted file selections through the collection writer and revoke the session copies and previews on retirement (LLP 1231.000 D22 and D23)."],
   [106, "Prepare a fixed reduction while waiting for allocation, then validate the paint and keep the original for resizing (LLP 1231.000 D3)."],
   [3, "Take checked pixels once for a first frame and release unused buffers (LLP 1231.000 D3)."],
