@@ -451,6 +451,7 @@ pub(crate) struct OwnerPolicy {
     pub reorder_credit: bool,
     pub element_scroll: bool,
     pub scroll_policy: bool,
+    pub scroll_content_inset: bool,
     pub view_margins: bool,
     pub controller_margins: bool,
     pub scroll_geometry: bool,
@@ -525,9 +526,9 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             }
             clear && scroll
         });
-    let scroll_credit = clear_scroll
-        || safe_padding
-        || crate::selection::native_property(plan, &[exact_schema::PropId::ScrollContentInset]);
+    let scroll_content_inset =
+        crate::selection::native_property(plan, &[exact_schema::PropId::ScrollContentInset]);
+    let scroll_credit = clear_scroll || safe_padding || scroll_content_inset;
     let reorder_credit = scroll_credit
         && crate::selection::native_property(plan, &[exact_schema::PropId::ReorderFor]);
     let arrangement = routed
@@ -556,6 +557,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             || crate::selection::view_region_styles(plan),
         arrangement,
         scroll_policy,
+        scroll_content_inset,
         controller_margins: crate::selection::native_property(
             plan,
             &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
@@ -767,6 +769,15 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         && !hooks.canvas
     {
         out.push_str(include_str!("../../../swift/ScrollPolicy.swift"));
+        if hooks.owner.scroll_content_inset || hooks.resident || hooks.development {
+            out.push_str(
+                r#"@MainActor func appliedScrollMarginWidth(_ view: SessionView, _ id: UInt32) -> CGFloat {
+  guard let margin = view.scrollInsets.applied[id]?.policy?.content else { return 0 }
+  return margin.left + margin.right
+}
+"#,
+            );
+        }
     }
     if owner && hooks.scroll {
         out.push_str(r#"@MainActor func usesScrollTerms(_ view: SessionView) -> Bool { true }
