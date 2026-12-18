@@ -136,6 +136,9 @@ extension ExactMacAppDelegate {
     guard (window.firstResponder as? NSView)?.isDescendant(of: thawed) != true else {
       fatalError("the transport kept focus after its ancestor became inert")
     }
+    guard window.firstResponder === host else {
+      fatalError("disabling playback controls lost document focus")
+    }
     checkTransport(false)
     for (_, button) in markers { button.removeFromSuperview() }
 

@@ -16,15 +16,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private(set) var player: AVQueuePlayer?
   /// AVKit's player view while the video shows native controls.
   var controls: NSView?
-  var disabled = false {
-    didSet {
-      if disabled, !oldValue, let controls, let window,
-        let responder = window.firstResponder as? NSView, responder.isDescendant(of: controls)
-      {
-        window.makeFirstResponder(nil)
-      }
-    }
-  }
+  var disabled = false
   var pointerNone = false
   private var looper: AVPlayerLooper?
   private var currentItemObserver: NSKeyValueObservation?

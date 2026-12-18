@@ -2,7 +2,9 @@
 pub(super) mod clipboard;
 mod load;
 mod network;
+mod retained;
 mod store;
+mod video;
 
 use super::*;
 use exact_engine_api::Reply;
@@ -376,38 +378,6 @@ fn exercise_list_navigation(worker: bool) {
         "Navigation",
         include_str!("navigation.contract"),
         include_str!("NavigationWindow.swift"),
-    );
-}
-
-#[test]
-#[ignore = "plays and retires bundled video in a worker list"]
-fn list_video_on_appkit() {
-    exercise_list_video(true);
-}
-
-#[test]
-#[ignore = "plays and retires bundled video with the worker disabled"]
-fn list_video_on_main() {
-    exercise_list_video(false);
-}
-
-fn exercise_list_video(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Video",
-        include_str!("video.contract"),
-        include_str!("VideoWindow.swift"),
-    );
-}
-
-#[test]
-#[ignore = "shows, toggles and retires AVKit playback controls on bundled video"]
-fn video_controls_on_appkit() {
-    exercise_list_fixture(
-        true,
-        "VideoControls",
-        include_str!("video_controls.contract"),
-        include_str!("VideoControlsWindow.swift"),
     );
 }
 
@@ -799,6 +769,27 @@ fn list_shaped_text_on_appkit() {
     assert!(
         !worker.is_empty() && worker == direct,
         "shaped list pixels differ"
+    );
+}
+
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the worker"]
+fn authored_positions_on_worker() {
+    authored_positions(true);
+}
+
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the captured session"]
+fn authored_positions_on_main() {
+    authored_positions(false);
+}
+
+fn authored_positions(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Positions",
+        include_str!("positions.contract"),
+        include_str!("PositionsWindow.swift"),
     );
 }
 
