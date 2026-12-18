@@ -3550,6 +3550,7 @@ grow = [
   [2, "Redraw the Windows field when a key changes the destination during layout (LLP 1197 D2)."],
   [40, "Repaint Windows fields on display changes and session transitions (LLP 1197 D2 and D4)."],
   [20, "Admit editable Markdown source in the private Windows form and draw it on the software target (LLP 1197 D2)."],
+  [1, "Use the Windows editor for UI Automation line moves (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3611,6 +3612,7 @@ grow = [
   [24, "Follow the leading or trailing edge of a letter during Windows arrow movement before layout (LLP 1197 D2)."],
   [32, "Retain fenced code styles across local Windows edits and recheck possible closing fences (LLP 1197 D2)."],
   [43, "Keep Windows Markdown list items and their continuations local and recheck changed item boundaries (LLP 1197 D2)."],
+  [65, "Reuse Windows wrap offsets with their layout and move text ranges across a paragraph in one lookup (LLP 1197 D2)."],
 ]
 
 [[piece]]
