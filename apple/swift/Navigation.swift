@@ -813,12 +813,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     guard let group = modalGroup(for: presentationController),
       let owner = modals.dismissalOwners.removeValue(forKey: group)
     else { return }
-    if let nav = modals.navigation.removeValue(forKey: group) {
-      clearModalInteractiveState(group, nav)
-    } else {
-      interactiveReconcileModals.removeValue(forKey: group)
-      pendingModalBarHidden.removeValue(forKey: group)
-    }
+    finishSheetDismissal(group, owner)
+  }
+  func finishSheetDismissal(
+    _ group: UInt32, _ owner: (visit: UInt64, node: UInt32, generation: UInt32)
+  ) {
+    guard let nav = modals.navigation.removeValue(forKey: group) else { return }
+    clearModalInteractiveState(group, nav)
     modals.order.removeAll { $0 == group }
     modals.reportedBounds.removeValue(forKey: group)
     let outlet = modals.outlets.removeValue(forKey: group) ?? 0
@@ -1230,6 +1231,15 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       return snapshot.parent(id)
     }
   #endif
+  func isPushing(_ owner: UIViewController?) -> Bool {
+    guard let owner, let nav = owner.navigationController, let change = nav.transitionCoordinator,
+      !change.initiallyInteractive, change.viewController(forKey: .to) === owner,
+      let from = change.viewController(forKey: .from)
+    else { return false }
+    // A pop has already removed its source from the stack.
+    return nav.viewControllers.contains { $0 === from }
+  }
+
   // A detached sidebar can keep its last presentation layer until it returns.
   func barsMoving() -> Bool {
     func moving(_ l: CALayer) -> Bool {
