@@ -802,11 +802,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn journal(&self) -> impl Iterator<Item = &str> {
-        self.engine
-            .session_journal()
-            .iter()
-            .map(String::as_str)
-            .chain(self.snapshot().journal())
+        self.snapshot().journal()
     }
 
     pub fn now_ms(&self) -> f64 {
