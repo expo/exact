@@ -517,23 +517,12 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::lists::places(plan)
 }
 
-#[derive(serde::Deserialize)]
-struct NativeHints<'a> {
-    #[serde(borrow)]
-    native_props: Vec<&'a str>,
-    #[serde(borrow)]
-    native_style_groups: std::collections::BTreeMap<&'a str, &'a str>,
-}
-
 fn authored_native_hints(plan: &exact_plan::Plan) -> bool {
-    let scene: NativeHints = scene_table();
-    plan.bindings.iter().any(|b| match b.kind {
-        exact_plan::BindingKind::Prop => {
-            PropId::from_wire(b.id).is_some_and(|p| scene.native_props.contains(&p.name()))
-        }
-        exact_plan::BindingKind::Style => StyleId::from_bit(b.id.into())
-            .is_some_and(|s| scene.native_style_groups.get(s.name()) == Some(&"fields")),
-    })
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && PropId::from_wire(b.id)
+                .is_some_and(|p| exact_scene::NATIVE_PROPS.contains(&p.name()))
+    }) || native_style_group(plan, "fields")
 }
 
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
@@ -665,7 +654,7 @@ pub(crate) use fields::{
     DatePickers,
 };
 
-fn scene_table<T: serde::Deserialize<'static>>() -> T {
+fn scene_table() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../scene/tables/scene.json")).expect("scene schema")
 }
 
@@ -692,7 +681,7 @@ pub(crate) fn kind_refusals(plan: &exact_plan::Plan, draws: bool) -> Vec<KindRef
     if sites.is_empty() {
         return Vec::new();
     }
-    let scene: serde_json::Value = scene_table();
+    let scene = scene_table();
     scene["kinds"]
         .as_array()
         .unwrap()
@@ -959,7 +948,7 @@ fn accessibility_rows(plan: &exact_plan::Plan, flag: Option<&str>) -> bool {
     if flag.is_some() && !native_property(plan, &[PropId::AccessibilityRole]) {
         return false;
     }
-    let scene: serde_json::Value = scene_table();
+    let scene = scene_table();
     let rows = |key: &str| scene[key].as_array().unwrap();
     let props: Vec<_> = rows("states")
         .iter()
@@ -1044,7 +1033,6 @@ pub fn requires_label_breaks(plan: &exact_plan::Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &exact_plan::Plan) -> bool {
-    let table = std::cell::LazyCell::new(scene_table::<serde_json::Value>);
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
             if n.node_type == NodeType::Text as u8
@@ -1057,11 +1045,7 @@ pub fn typography(plan: &exact_plan::Plan) -> bool {
             b.kind == exact_plan::BindingKind::Style
                 && exact_scene::uikit_style(b.id.into()).is_some_and(|r| {
                     !(r.2 && !b.written && has_heading(plan, &n))
-                        && table["uikit_styles"]["typography"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|name| name == r.0)
+                        && exact_scene::TYPOGRAPHY_STYLES.contains(&r.0)
                 })
         })
     })
@@ -1103,11 +1087,10 @@ pub(crate) fn prompt_fields(plan: &exact_plan::Plan) -> bool {
 }
 
 fn native_style_group(plan: &exact_plan::Plan, group: &str) -> bool {
-    let scene: NativeHints = scene_table();
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && exact_scene::uikit_style(b.id.into())
-                .is_some_and(|r| scene.native_style_groups.get(r.0) == Some(&group))
+                .is_some_and(|r| exact_scene::NATIVE_STYLE_GROUPS.contains(&(r.0, group)))
     })
 }
 pub fn colour_scopes(plan: &exact_plan::Plan) -> bool {
