@@ -89,15 +89,7 @@ pub fn build_app_with_launch_audit(
     source: &Path,
     audit: &Path,
 ) -> Result<Product> {
-    app_product_at(
-        options,
-        (app, source),
-        true,
-        false,
-        None,
-        BuildAction::LinkWithLaunchAudit(audit),
-        None,
-    )
+    options.link_standalone(app, source, BuildAction::LinkWithLaunchAudit(audit))
 }
 
 #[derive(Serialize)]
