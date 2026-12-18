@@ -1405,6 +1405,7 @@ grow = [
   [76, "Reveal an inline UIKit caret beside a floating keyboard within existing scroll ranges (LLP 1263.002 D2)."],
   [8, "Keep the active UIKit caret inside nested clipping views and adjusted scroll bounds (LLP 1263.002 D2)."],
   [174, "Emit opt-in pre-scene AppDelegate BGTaskScheduler slot registration hooks and physical slot tables in exact-apple-tool while refusing prebuilt hosts (LLP 1266.003)."],
+  [233, "Link ExactBackgroundAdapter and apple/background/BackgroundHost.swift, validate declared handlers and bundled app.ibc exports against compiled Contract app sources, and report refused BGTaskScheduler slot registration (LLP 1266.003)."],
 ]
 
 [[piece]]
