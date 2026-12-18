@@ -907,15 +907,20 @@ component App
   view
     main navigationKey=`${top(nav).id}` BACK
       for entry in stack(nav) key=entry.id
-        column navigationKey=`${entry.id}` navigationBar="none" SCROLLER
+        column navigationKey=`${entry.id}` navigationBar="none" testId="visit" SCROLLER
           button "Swap" press=swap testId="swap"
           for k in [name] key=k
-            column contextmenu=swap contextPopover="menu"
-              NESTED
+            column
+              link href="/" contextmenu=swap contextPopover="menu" testId="trigger"
                 text k
-          column id="menu" popover="auto" role="menu"
-            button press=swap popovertarget="menu" popovertargetaction="hide"
-              text "Replace"
+              NESTED testId="replacement"
+                text k
+          column id="menu" popover="auto" role="menu" testId="menu"
+            button popovertarget="actions"
+              text "Actions"
+            column id="actions" popover="auto" role="menu"
+              button press=swap popovertarget="actions" popovertargetaction="hide"
+                text "Replace"
 "#;
     for (back, scroll, nested) in [
         ("", "", "column"),
@@ -954,14 +959,15 @@ component App
             );
             let sides = live.scene.tables().sides;
             assert_eq!(sides.context_menus.len(), 1);
+            let menu = &sides.context_menus[&u64::from(live.node("trigger"))].0;
+            assert_eq!(menu.target, live.node("menu"));
             assert_eq!(sides.chrome.len(), 2);
+            let visit = &sides.chrome[&u64::from(live.node("visit"))].0;
+            let replacement = live.node("replacement");
+            assert_eq!(visit.back, if back.is_empty() { 0 } else { replacement });
             assert_eq!(
-                sides.chrome.values().any(|(c, _)| c.back != 0),
-                !back.is_empty()
-            );
-            assert_eq!(
-                sides.chrome.values().any(|(c, _)| c.scroll != 0),
-                !scroll.is_empty()
+                visit.scroll,
+                if scroll.is_empty() { 0 } else { replacement }
             );
         }
     }
