@@ -626,6 +626,7 @@ grow = [
   [14, "Require a linked host for authored scroll policies (LLP 1263.000 D5)."],
   [14, "Require a linked UIKit writer for authored margins (LLP 1263.000 D5.2)."],
   [1, "Select the per-app controller margin writer (LLP 1263.000 D5.3)."],
+  [226, "Derive PRODUCT_NAME and NFC Unicode XID Swift module names, ICU case-folded APFS checks, XML 1.0 plist validation for linked and stamped bundles, manifest_display_entry, and parameterized UISceneDelegateClassName."],
 ]
 
 [[piece]]
@@ -1353,6 +1354,7 @@ grow = [
   [42, "Reveal an inline editor’s native caret when a docked keyboard changes the visible area (LLP 1263.002 D2)."],
   [12, "Keep the material on the text view’s bounds and leave its scrolling content under UIKit (LLP 1053.000)."],
   [51, "Anchor live monotonic uptime at session creation with IEEE-754 deadline rounding guards across captured, worker, and canvas Apple Ibex sessions."],
+  [333, "Derive linked Apple app bundle, executable, and Swift module names from the manifest, classify Mach-O nm symbols via swift-demangle without module-prefix false hits, preserve dotted dSYM paths, preserve rerun argv on linked findings, and attribute confirmed Swift objects in link-map ledgers."],
 ]
 
 [[piece]]
@@ -3908,6 +3910,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [21, "Distinguish content growth from each axis’s padding and credit during AppKit layout (LLP 1252 D3)."],
   [-11, "Use Core’s opening fit check for both AppKit session modes (LLP 1252 D3)."],
   [250, "Apply signed presentations and observe fresh query and canvas results in the running window (LLP 1231.000 D30)."],
   [-250, "Exclude the GTK signed presentation trial from the AppKit ceiling (LLP 1231.000 D30)."],
