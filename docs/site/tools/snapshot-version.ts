@@ -478,11 +478,9 @@ if (import.meta.main) {
     console.log(`Snapshotted ${result.copiedRepoDocs.length} repo guides, ${result.copiedSitePages.length} site pages, ${result.copiedTopLevel.length} top-level docs, and ${result.copiedRecipes.length} recipes${result.ref ? ` from ${result.ref.slice(0, 10)}` : ''} into ${result.targetDir}. Repository links use ${result.commit.slice(0, 10)}.`);
     console.log(`Registered ${result.id} (${result.label}) in ${result.versionsFile}${result.nextVersion ? ` and set CURRENT_DOCS_VERSION = "${result.nextVersion}"` : ''}`);
     console.log('');
-    console.log('Cutover reminders:');
-    console.log('1. Run `bun run build` in docs/site and commit the updated routes block in app.contract.');
-    console.log(`2. Add "!https://exact.expo.dev/docs/${result.id}/**" to Algolia Crawler exclusions.`);
-    console.log('3. Pause or reset exact-docs-watcher before updating the Latest docs and constants/navigation.ts.');
-    console.log('4. See the major-version cutover checklist in docs/site/AGENTS.md.');
+    console.log('Follow docs/site/CUTOVER.md to verify the archive before replacing Latest.');
+    console.log('Commit the regenerated routes in docs/site/app.contract with the archive.');
+    console.log(`After publishing, add "!https://exact.expo.dev/docs/${result.id}/**" to Algolia Crawler exclusions.`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
