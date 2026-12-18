@@ -35,21 +35,24 @@ impl Screen {
 }
 
 pub(super) struct Opening {
-    status: Label,
+    status: gtk4::Box,
     screen: RefCell<Screen>,
     delay: Cell<Option<glib::JoinHandle<()>>>,
 }
 
 impl Opening {
+    const MESSAGE: &'static str = "Opening account…";
+
     fn new(root: &gtk4::Overlay) -> Self {
-        let status = Label::builder()
-            .label("Opening account…")
+        let status = gtk4::Box::builder()
             .accessible_role(gtk4::AccessibleRole::Status)
             .halign(gtk4::Align::Center)
             .valign(gtk4::Align::Center)
             .can_target(false)
             .visible(false)
             .build();
+        // A label with the status role loses its accessible name on GTK 4.14.
+        status.append(&Label::new(Some(Self::MESSAGE)));
         root.add_overlay(&status);
         let opening = Self {
             status,
@@ -71,10 +74,7 @@ impl Opening {
                 self.delay.set(Some(glib::spawn_future_local(async move {
                     glib::timeout_future(Duration::from_millis(200)).await;
                     status.set_visible(true);
-                    status.announce(
-                        &status.label(),
-                        gtk4::AccessibleAnnouncementPriority::Medium,
-                    );
+                    status.announce(Self::MESSAGE, gtk4::AccessibleAnnouncementPriority::Medium);
                 })));
             }
         } else {

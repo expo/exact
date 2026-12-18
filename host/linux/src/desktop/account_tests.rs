@@ -78,6 +78,9 @@ fn seeded_account_wait_cannot_acknowledge_a_retired_screen() {
     assert!(!wait.mount(&stale));
     assert!(wait.status.get_visible());
     assert_eq!(wait.status.accessible_role(), gtk4::AccessibleRole::Status);
+    let text = wait.status.first_child().and_downcast::<Label>().unwrap();
+    assert_eq!(text.accessible_role(), gtk4::AccessibleRole::Label);
+    assert_eq!(text.label(), "Opening account…");
     assert!(!wait.status.is_focusable());
     assert!(!wait.status.can_target());
     assert!(!clock.can_present());
