@@ -332,6 +332,11 @@ impl LazyCalls {
 }
 
 impl super::Forest {
+    /// A window policy uses the same body selection as its rows.
+    pub fn lower_body(&self, wire: &[u8]) -> Result<Vec<Step>, String> {
+        (self.bodies.borrow().lower)(wire)
+    }
+
     pub(super) fn arm_slots(&self, arm: u32) -> &[(u32, SlotsId)] {
         let start = self.initializers.partition_point(|&(a, _)| a < arm);
         let end = start
