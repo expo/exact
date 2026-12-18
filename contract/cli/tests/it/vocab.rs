@@ -475,6 +475,16 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("beforeinput", "view", "beforeinput=done"),
         ("name", "view", "name=\"station\""),
         ("markup", "view", "markup=\"markdown\""),
+        (
+            "-exact-lift-shape",
+            "view",
+            r#"-exact-lift-shape="inset(0)""#,
+        ),
+        (
+            "-exact-lift-background",
+            "view",
+            r#"-exact-lift-background="auto""#,
+        ),
         ("draggable", "view", "draggable=true"),
         (
             "dataTransfer",
