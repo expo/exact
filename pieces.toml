@@ -1379,7 +1379,7 @@ grow = [
   [38, "Restore the reading position clipped by an attached UIKit inspector (LLP 1245.000 S3)."],
   [9, "Select nearby photo reads only for the image session with list reports (LLP 1240.005 D2.3)."],
   [-66, "Share native string lookups and transfer the saved lines to the AppKit Markdown reader (LLP 1186.005 D1)."],
-  [88, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
+  [119, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
@@ -2159,7 +2159,7 @@ grow = [
   [10, "Keep explicit keyboard and autocorrection requests distinct from implicit search field hints (LLP 1263.002 D1)."],
   [13, "Project passive leaf header status readouts into ChromeItem rows with bit 5."],
   [15, "Move changed scratch rows during the comparison and keep structural rows for installation (LLP 1250.003 D1)."],
-  [488, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [478, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
@@ -3930,6 +3930,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [8, "Select the collection command editor for Markdown textareas and reject markup on single-line inputs (LLP 1231.000 D10, D15)."],
   [32, "Check collection link destinations and select the link presenter (LLP 1231.000 D10, D15)."],
   [14, "Select the collection command presenter for dialog buttons and handlers (LLP 1231.000 D15)."],
   [-4, "Select collection presenters for file controls through the existing control rule (LLP 1231.000 D15)."],
