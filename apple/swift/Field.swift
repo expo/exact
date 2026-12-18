@@ -252,33 +252,21 @@ extension SessionView: UITextFieldDelegate {
       permitsFieldEdit(field, continuingComposition: true)
     }
   #endif
-  func retireField(_ id: UInt32, _ field: UITextField) {
-    clearUnpostedFieldCapture(field)
-    clearEditorState(id, field)
-    if field.isSecureTextEntry { field.text = nil }
-  }
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
-    if let field = view as? UITextField {
-      let composing = field.markedTextRange != nil
-      retireField(id, field)
-      if !composing { field.text = nil }
-    } else if let input = view as? TextInputView {
-      let composing = input.markedTextRange != nil
-      retireTextInput(id, input)
-      input.textInputResetRecycled()
-      if !composing { input.textInputText = "" }
-    }
+    guard let input = view as? TextInputView else { return }
+    let composing = input.markedTextRange != nil
+    retireField(id, input)
+    input.textInputResetRecycled()
+    if !composing { input.textInputText = "" }
   }
-  private func clearEditorState(_ id: UInt32, _ input: TextInputView) {
+  func retireField(_ id: UInt32, _ input: TextInputView) {
+    if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
     clearTextInputChange(id)
     clearTextInputHeldKeys(id)
     clearTextInputPrivateCapture(id)
-  }
-  func retireTextInput(_ id: UInt32, _ input: TextInputView) {
-    clearEditorState(id, input)
-    if input.isSecureTextEntry == true { input.textInputText = "" }
+    if input.textInputIsSecure { input.textInputText = "" }
   }
   func readTextInput(_ id: UInt32, _ input: TextInputView) -> String {
     worked("field-read", id)
@@ -288,7 +276,18 @@ extension SessionView: UITextFieldDelegate {
     guard live != value else { return }
     worked("field-write", id)
     if fieldCompletion(input, .cancel) { discardFieldDraft(id, retainingCapture: false) }
-    input.textInputText = value
+    if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
+      listensToFieldEdits(),
+      let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+    {
+      // Assigning text can discard keys UIKit is still delivering. Replace through
+      // the live editor and keep its synchronous change out of the app's input stream.
+      field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)
+      field.replace(range, withText: value)
+      field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
+    } else {
+      input.textInputText = value
+    }
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }

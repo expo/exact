@@ -464,7 +464,17 @@ struct TextAreaProbeMain {
     note.removeFromSuperview()
 
     // 1. Mount both UITextField (id=1) and SceneTextArea/UITextView (id=2) side by side.
-    let single = UITextField(frame: CGRect(x: 16, y: 20, width: 300, height: 40))
+    // This probe runs without UIApplication to dispatch target actions.
+    final class Editor: UITextField {
+      override func sendAction(_ action: Selector, to target: Any?, for event: UIEvent?) {
+        if action == #selector(SessionView.edit(_:)), let host = target as? SessionView {
+          host.edit(self)
+        } else {
+          super.sendAction(action, to: target, for: event)
+        }
+      }
+    }
+    let single = Editor(frame: CGRect(x: 16, y: 20, width: 300, height: 40))
     single.tag = 1
     host.views[1] = single
     host.addSubview(single)
@@ -806,7 +816,28 @@ struct TextAreaProbeMain {
     check(host.applyTextInputHints(singleID, single) && !single.isSecureTextEntry
       && single.autocapitalizationType == .sentences, "ordinary text traits did not return")
 
-    // 7. Row recycling cleanup via shared resetRecycledInput clears SceneTextArea state.
+    // UIKit must see the replacement in the live editor. Only the typed keys go to the app.
+    single.text = ""
+    let beforeReply = g_posted_texts.count
+    var edits = [String]()
+    let observe = UIAction { _ in edits.append(single.text ?? "") }
+    single.addAction(observe, for: .editingChanged)
+    single.insertText("ab")
+    s.texts[1] = "AB"
+    host.fieldFace(1)
+    host.settleFields()
+    single.insertText("7")
+    single.removeAction(observe, for: .editingChanged)
+    check(edits == ["ab", "AB", "AB7"], "controlled reply reset the live editor: \(edits)")
+    let posted = g_posted_texts.dropFirst(beforeReply).map { $0.1 }
+    check(posted == ["ab", "AB7"], "controlled input posted \(posted)")
+
+    // 7. Recycle each editor after an edit.
+    single.isSecureTextEntry = true
+    host.resetRecycledInput(1, single)
+    check(single.text == "" && host.dirtyFields[1] == nil && host.fieldValues[1] == nil,
+      "recycled secure field retained its text or pending input")
+    single.isSecureTextEntry = false
     host.resetRecycledInput(3, changeArea)
     check(changeArea.text == "", "resetRecycledInput must clear SceneTextArea text")
     check(host.fieldValues[3] == nil && host.dirtyFields[3] == nil, "resetRecycledInput must clear session field maps")
