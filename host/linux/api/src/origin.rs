@@ -15,11 +15,11 @@ fn validated(bytes: &[u8], scripted: bool) -> Result<CollectionPlan, String> {
         || p.account_call().is_some()
         || envelope.declaration().authority != ORIGIN
         || p.app_id.is_empty()
-        || exact_core_plan::has_app_sources(p) != scripted
+        || (scripted && !exact_core_plan::has_app_sources(p))
         || !p.modules.is_empty()
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            exact_plan::host_owned_source(name) && name != "exactTime"
+            name != "exactTime" && (!scripted || exact_plan::host_owned_source(name))
         })
         || !p.fetches.is_empty()
     {

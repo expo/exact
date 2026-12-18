@@ -832,6 +832,8 @@ component Notebook:
       if top(nav).name == "note":
         text `Detail ${top(nav).params.id}`
       else:
+        if !pending(notes):
+          text "Ready"
         input value=draft input=edit aria-label="Number"
         link href=path("note", draft) aria-label="Read note":
           text "Read note"
@@ -853,7 +855,8 @@ component Notebook:
         LaunchUrl::default(),
         |input, pages| {
             let send = |a| input.send(a).unwrap();
-            let list = wait_for(input, pages, |f| target(f, "Read note").is_some());
+            // Opening the list changes the revision and retires the link's handler.
+            let list = wait_for(input, pages, |f| target(f, "Ready").is_some());
             send(Action::Presented(list.receipt.id));
             let row = list
                 .controls

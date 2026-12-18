@@ -208,6 +208,10 @@ export const heading: TypeScriptSources["heading"] = preview;"#,
         assert!(build().err().unwrap().contains("EXACT_TS_TOOLS_DIR"));
         return;
     }
+    let extra = root.join("app.ibc");
+    fs::write(&extra, "extra bytecode").unwrap();
+    assert!(build().err().unwrap().contains("bundled bytecode"));
+    fs::remove_file(extra).unwrap();
     let (app, plan, _) = build().unwrap();
     let presenter = app.provider(&plan);
     assert_eq!(presenter.runner(), "exact-linux-origin-script");

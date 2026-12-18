@@ -188,3 +188,7 @@ impl<C> CollectionCalls<C> {
         }
     }
 }
+
+#[cfg(all(test, feature = "origin"))]
+#[path = "script_tests.rs"]
+mod tests;
