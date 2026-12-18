@@ -18,7 +18,7 @@ export function checkArguments(name, args) {
  * conforms as it did, unchecked (the Rust runner's `Conformed` re-checks
  * only the list items that are not the same object, runner/src/conform.rs). */
 export function conforms(v, t, i = [0], o) {
-  if (o !== undefined && v === o && typeof v === "object" && v !== null) { skip(t, i); return true; }
+  if (v === o && Array.isArray(v)) { skip(t, i); return true; }
   const c = t[i[0]++];
   if (c === "n") return typeof v === "number" && isFinite(v);
   if (c === "N") return typeof v === "number"; // any number: a hidden parameter's (emit.rs)
