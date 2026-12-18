@@ -274,12 +274,8 @@ impl Selected {
             }
             self.orientationlock = true;
         }
-        if !local
-            && !self.clipboard_writer
-            && !self.wakelock
-            && !self.orientationlock
-            && !self.button_metrics
-        {
+        let screen = self.wakelock || self.orientationlock;
+        if !local && !self.clipboard_writer && !screen && !self.button_metrics {
             return Ok(());
         }
         match self.own {
