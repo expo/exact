@@ -113,6 +113,12 @@ pub use state::{
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
 
+/// The iOS column needs literal colours even when the build host can carry roles.
+pub const fn supports_colour_roles(column: Option<StyleColumn>) -> bool {
+    cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
+        && !matches!(column, Some(StyleColumn::Ios))
+}
+
 /// Contract `InputEvent` in field order with a collapsed UTF-16 selection.
 pub fn input_record(
     value: &Value,
