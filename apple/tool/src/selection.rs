@@ -3,6 +3,7 @@ use exact_apple_stamp::classify::{container_nodes, has_heading};
 use exact_engine_origin::{notebook_write_stamps, ClockEntries, CollectionLinks};
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_schema::{NodeType, PropId};
+use std::sync::LazyLock;
 include!("../../link_table.rs");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -518,10 +519,8 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
 }
 
 fn authored_native_hints(plan: &exact_plan::Plan) -> bool {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
-    let kernel: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json")).unwrap();
+    let scene = scene_table();
+    let kernel = kernel_table();
     plan.bindings.iter().any(|b| match b.kind {
         exact_plan::BindingKind::Prop => kernel["props"].as_array().unwrap().iter().any(|p| {
             p["id"] == b.id
@@ -565,9 +564,7 @@ fn selects_style(
     plan: &exact_plan::Plan,
     selects: impl Fn(&serde_json::Value, &str) -> bool,
 ) -> bool {
-    let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
-            .expect("kernel schema");
+    let schema = kernel_table();
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && !exact_core_plan::visibility::declaration(&b)
@@ -672,8 +669,20 @@ pub(crate) use fields::{
     DatePickers,
 };
 
-fn scene_table() -> serde_json::Value {
-    serde_json::from_str(include_str!("../../../scene/tables/scene.json")).expect("scene schema")
+fn scene_table() -> &'static serde_json::Value {
+    static SCENE: LazyLock<serde_json::Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../scene/tables/scene.json"))
+            .expect("scene schema")
+    });
+    &SCENE
+}
+
+fn kernel_table() -> &'static serde_json::Value {
+    static KERNEL: LazyLock<serde_json::Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
+            .expect("kernel schema")
+    });
+    &KERNEL
 }
 
 #[derive(Debug)]
@@ -960,12 +969,8 @@ pub fn status_role(plan: &exact_plan::Plan) -> bool {
 }
 
 fn accessibility_rows(plan: &exact_plan::Plan, flag: Option<&str>) -> bool {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json"))
-            .expect("scene schema");
-    let kernel: serde_json::Value =
-        serde_json::from_str(include_str!("../../../kernel/tables/schema.json"))
-            .expect("kernel schema");
+    let scene = scene_table();
+    let kernel = kernel_table();
     let id = |name: &str| {
         kernel["props"]
             .as_array()
@@ -974,7 +979,7 @@ fn accessibility_rows(plan: &exact_plan::Plan, flag: Option<&str>) -> bool {
             .find(|p| p["name"] == name)
             .and_then(|p| p["id"].as_u64())
     };
-    let rows = |key: &str| scene[key].as_array().unwrap().clone();
+    let rows = |key: &str| scene[key].as_array().unwrap();
     let props: Vec<u64> = rows("states")
         .iter()
         .filter(|_| flag.is_none())
@@ -1061,9 +1066,7 @@ pub fn requires_label_breaks(plan: &exact_plan::Plan) -> bool {
 
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &exact_plan::Plan) -> bool {
-    let table: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json"))
-            .expect("scene schema");
+    let table = scene_table();
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
             if n.node_type == NodeType::Text as u8
@@ -1122,8 +1125,7 @@ pub(crate) fn prompt_fields(plan: &exact_plan::Plan) -> bool {
 }
 
 fn native_style_group(plan: &exact_plan::Plan, group: &str) -> bool {
-    let scene: serde_json::Value =
-        serde_json::from_str(include_str!("../../../scene/tables/scene.json")).unwrap();
+    let scene = scene_table();
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && exact_scene::uikit_style(b.id.into())
