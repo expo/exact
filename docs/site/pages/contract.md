@@ -44,6 +44,7 @@ component Counter:
 After [building the CLI](start.md), run these commands from the checkout.
 
 ```sh
+mkdir -p target/site
 target/debug/exact --static-web build apps/web-fixture/counter --out target/site/counter --json > target/site/counter.json
 bun web/serve/serve.mjs --publication target/site/counter
 ```
@@ -52,24 +53,28 @@ Open the server URL with `/counter` at the end. Press **Add one fold** twice. Th
 
 ### Check a file without a host
 
-`contract build` compiles one file and prints its diagnostics. Build it once from the checkout, then pass a file to it.
+`contract build` compiles a file and prints its diagnostics. From the root of the checkout, build the compiler and check the counter.
 
 ```sh
 cargo build --locked -p contract
-target/debug/contract build app.contract --json
+target/debug/contract build apps/web-fixture/counter/counter.contract --json
 ```
 
 An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix; [the diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
 
 ### Check which hosts run a file
 
-`exact check <host> app.contract` checks a file for one host: `web`, `ios`, `android`, `macos` or `linux`. For `web`, `exact check` also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something that a host does not run, and `exact check` names each part that the host refuses. For example:
+`exact check <host> app.contract` checks a file for `web`, `ios`, `android`, `macos` or `linux`. To check the counter and its imports for the web, run this command from the root of the checkout.
 
-- The web build refuses some expressions that read mutable state or resources, such as record updates and field reads in active state and calls like `floor` or `formatDay` (`web.static-required`).
+```sh
+target/debug/exact check web apps/web-fixture/counter/app.contract
+```
+
+The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
+
+- The web build refuses some expressions that read state, including the [record update](#records) and the call to `floor` in the [price function](#functions) (`web.static-required`).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - No host runs translated text yet (see [Translated text](#translated-text)).
-
-Check each host that you ship to.
 
 ## Files, indentation and literals
 
@@ -91,7 +96,7 @@ A line that ends with `:` opens a block. The lines of the block are indented two
 
 ```contract
 component Greeting:
-  state name = "Ada"
+  state name = "World"
   view:
     column(gap=8, padding=16):
       text("Hello")
@@ -198,7 +203,7 @@ component App:
       text(changed ? "Closing changes it" : "Already closed")
 ```
 
-Two records are equal when every field is equal. A trailing comma after the last field is optional. On the web, `exact check web` currently refuses state that holds a record value (`web.static-required`).
+Two records are equal when every field is equal. A trailing comma after the last field is optional. For this example, `exact check web` refuses the field read and record update (`web.static-required`).
 
 ### Enums
 
@@ -240,7 +245,7 @@ type Person = {
 }
 
 component App:
-  state person = Person(name="Ada Lovelace", nickname=none)
+  state person = Person(name="Guest", nickname=none)
   derive called = person.nickname ?? person.name
   action nick(text: string):
     person = person with { nickname: some(text) }
@@ -312,7 +317,7 @@ component App:
       text(price(twice(cents)))
 ```
 
-On the web, `exact check web` currently refuses calling `floor` on state (`web.static-required`).
+For this example, `exact check web` refuses the call to `floor` inside `price` (`web.static-required`).
 
 ### Lists and strings
 
@@ -487,13 +492,15 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates only the rows that are on screen, so a long list stays fast. Its height must be limited by `height`, `max-height` or `flex` (`lower-collection-unbounded`). It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn. `reachend=` calls an action when a person scrolls near the end, for example to load the next page.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+
+Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
 ```contract
 component App:
-  state rows: number[1000] = []
+  state rows: number[1000] = range(24)
   action more:
-    rows = rows.concat([rows.length]).slice(0, 1000)
+    rows = rows.concat(range(24).map(i => rows.length + i)).slice(0, 1000)
   view:
     list(virtualized=true, height=400, estimated-item-height=48, reachend=more):
       for r in rows key=r:
@@ -514,8 +521,8 @@ type Contact = {
 
 component App:
   state contacts: Contact[64] = [
-    Contact(id="1", name="Ada", starred=false),
-    Contact(id="2", name="Grace", starred=true),
+    Contact(id="1", name="Home", starred=false),
+    Contact(id="2", name="Work", starred=true),
   ]
   action star(id: string):
     contacts = contacts.map(c => c.id == id ? c with { starred: !c.starred } : c)
@@ -630,9 +637,9 @@ A router is a value. An action moves to another screen by assigning a new router
 
 | Function | Result |
 | --- | --- |
-| `push(nav, location)` | Adds a screen on top. |
-| `back(nav)` | Removes the top screen. |
-| `replace(nav, location)` | Changes the top screen and keeps its ID. |
+| `push(nav, location)` | Adds a screen unless its URL is already on top. |
+| `back(nav)` | Removes the top screen if there is a screen below it. |
+| `replace(nav, location)` | Changes the top screen and keeps its ID. At the root, the location must match the root route. |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
@@ -734,7 +741,7 @@ component App:
 `mutation name as shape Type` holds the reply of a write (the `as shape Type` clause is required on mutations even though top-level record types use `type` instead of `shape`). An action sends it with `send name = source(args)`.
 
 - `refreshes items` asks the named resources again after a reply.
-- `then act` calls an action after a reply.
+- `then act` calls an action when the write succeeds.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`, and `parallel` cannot use `then` (`type-parallel-then`, use `refreshes` or `queue` instead).
 - `added is Pending` is true while the request is in flight, which stops a second press from sending again.
 
@@ -788,7 +795,19 @@ component ArticlePage(slug: string):
 
 ### Collections
 
-`collection notes: Note key id origin:` declares a set of records, keyed by one field, that the app keeps (a collection can also be backed by a source with `from source()`). `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` and `write notes.remove(key)` change records in an action, and `write result = notes.add(...)` lets you inspect `pending(result)`, `failed(result)` and `failure(result)`. Read a collection inside a single `list virtualized=true` with literal `height` and `estimated-item-height`, writing `for row in notes:` without `key=` (`type-collection-window`). With `exact check`, an unpartitioned `origin` collection passes with no host and on `macos` and `linux` (refused on `web`, `ios` and `android`), while an account-partitioned `origin` collection (`partition account keep-sealed`, as in the [Notes example](../../@main/apps/notes/README.md)) passes with no host and on `ios` and `linux` (refused on `macos`, `web` and `android`).
+`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. A collection can also be backed by a source with `from source()`.
+
+- In an action, change records with `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` or `write notes.remove(key)`. Use `write result = notes.add(...)` to inspect `pending(result)`, `failed(result)` and `failure(result)`.
+- Read the rows in one `list virtualized=true` with literal `height` and `estimated-item-height`. Write `for row in notes:` without `key=` because the collection already declares its key (`type-collection-window`).
+
+To keep each account's notes separate, add `partition account keep-sealed` to the collection, declare `resource account = exactAccount()` in the root component and configure `auth` in `app.json` as in the [Notes example](../../@main/apps/notes/README.md).
+
+Both forms pass `exact check` without a host. The host checks differ.
+
+| `origin` collection | Accepted by `exact check` | Refused by `exact check` |
+| --- | --- | --- |
+| Unpartitioned | `macos`, `linux` | `web`, `ios`, `android` |
+| Partitioned by account | `ios`, `linux` | `web`, `macos`, `android` |
 
 ## Time and localization
 
@@ -840,7 +859,7 @@ component App:
       text(formatDate(shown, time.utcOffset, "iso"))
 ```
 
-On the web, `exact check web` currently refuses calling `formatDay` on state (`web.static-required`).
+The middle line shows “Today” because `formatDay` compares `shown` with itself. The last line gives the same date as an ISO day key.
 
 | Function | Result |
 | --- | --- |
@@ -870,7 +889,7 @@ Put a table of strings for each language in `strings/<locale>.json` next to `app
 
 ```contract
 component App:
-  state name = "Ada"
+  state name = "Guest"
   action german:
     setLocale("de")
   view:

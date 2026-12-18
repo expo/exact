@@ -76,14 +76,14 @@ export const sections: NavSection[] = [
         sectionDescriptions: {
           'your-first-component': 'Read a counter with one state, one action and a view, then build it, serve it and check a file with the compiler.',
           'files-indentation-and-literals': 'How a Contract file is laid out: blocks and indentation, comments, the two spellings of an element, literal values and imports.',
-          'values-and-types': 'Records declared with type and copied with with, enums whose cases carry values, options with none and ??, and bounded lists.',
+          'values-and-types': 'Declare and update records, carry values in enum cases, choose a fallback for a missing value and bound the length of a list.',
           'expressions-and-functions': 'Operators, match as an expression, pure functions declared with fn, and the list and string methods with their web names.',
           'state-derives-and-actions': 'Why an action reads the state from before it ran, how let and nested actions work, which settings persist, and the evaluation limits.',
           'views-and-repeated-content': 'Conditions, keyed loops and empty blocks in a view, the values an event passes to an action, named styles, and virtualized lists.',
           'components-providers-and-slots': 'Child components with typed props and action props, per-row state, values passed down with provide and inject, and layouts with slot.',
           'routes-and-overlays': 'Declare screens with routes, draw them with outlet, move with push, back and go, redirect old paths, and open sheets, alerts and menus.',
           'resources-and-mutations': 'Declare HTTP sources, match the Ok, Pending and Failed cases of a resource, send mutations, and read build-time data and collections.',
-          'time-and-localization': 'Run timers with task, every and after, read the date with exactTime, format dates and numbers, and translate text with string tables.',
+          'time-and-localization': 'Run timers, read the date with exactTime, format dates and numbers, and check translations with the compiler.',
         },
       },
       {
