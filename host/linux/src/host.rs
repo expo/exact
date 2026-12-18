@@ -1319,7 +1319,7 @@ where
         }
     }
 
-    /// Transfer focus and reveal requests to the presenter that owns the scroll offsets.
+    /// Transfer ordered focus, reveal and editor requests to the native presenter.
     pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
         std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
     }

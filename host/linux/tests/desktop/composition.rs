@@ -757,7 +757,9 @@ fn seeded_text_commands_follow_the_live_selection_once() {
   action update(next: string):
     draft = next
   action apply:
+    focus("note")
     setSelectionRange("note", 1, 3, "backward")
+    focus("note")
     setRangeText("note", "é")
     setRangeText("note", "x")
     setRangeText("note", "x", 1, 2, "select")
@@ -788,7 +790,7 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         let first = commands.next().expect("command-only frame");
         let second = commands.next().expect("repeated action");
         assert!(commands.next().is_none());
-        assert_eq!(first.aim.len(), 4);
+        assert_eq!(first.aim.len(), 6);
         let c = first
             .controls
             .iter()
@@ -841,11 +843,12 @@ fn seeded_text_commands_follow_the_live_selection_once() {
         };
         let mut batch = requests(first);
         let overdue = requests(second);
-        let rest = batch.split_off(1);
+        let rest = batch.split_off(3);
         run(batch);
         assert_eq!(selection(), (2, 1), "{field}");
         assert_eq!(serial.get(), 0);
         run(rest);
+        wait_for_editor_frame(&window);
         assert_eq!(selection(), (1, 2));
         assert_eq!(serial.get(), 2);
         run(overdue);

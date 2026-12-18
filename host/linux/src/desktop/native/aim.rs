@@ -5,7 +5,7 @@ use crate::host::Aimed;
 pub(in crate::desktop) fn bind(
     requests: Vec<(u32, Aimed)>,
     controls: &[Control],
-    modal: bool,
+    _modal: bool,
 ) -> Vec<(Target, Aimed)> {
     requests
         .into_iter()
@@ -13,7 +13,7 @@ pub(in crate::desktop) fn bind(
             let c = controls.iter().find(|c| c.target.node == node)?;
             #[cfg(feature = "commands")]
             if matches!(action, Aimed::Edit(_))
-                && (c.kind != Kind::Field || c.modal != modal || !c.enabled || c.hidden)
+                && (c.kind != Kind::Field || c.modal != _modal || !c.enabled || c.hidden)
             {
                 return None;
             }
@@ -30,9 +30,9 @@ pub(in crate::desktop) enum Request {
 
 pub(in crate::desktop) fn mount(
     widgets: &HashMap<Target, Native>,
-    editors: &Rc<Editors>,
+    _editors: &Rc<Editors>,
     aims: Vec<(Target, Aimed)>,
-    ack: u64,
+    _ack: u64,
 ) -> Vec<Request> {
     aims.into_iter()
         .filter_map(|(target, action)| {
@@ -47,15 +47,17 @@ pub(in crate::desktop) fn mount(
                     widget: native.widget.clone(),
                     edit: Rc::downgrade(native.edit.as_ref()?),
                     applying: native.applying.clone(),
-                    editors: editors.clone(),
-                    ack,
+                    editors: _editors.clone(),
+                    ack: _ack,
                 })),
             })
         })
         .collect()
 }
 
-pub(in crate::desktop) fn run(mut batch: Vec<Request>) {
+pub(in crate::desktop) fn run(batch: Vec<Request>) {
+    #[cfg(feature = "commands")]
+    let mut batch = batch;
     // Test the whole batch against its input watermark before the first
     // replacement advances the serial for the next one.
     #[cfg(feature = "commands")]
@@ -158,18 +160,35 @@ mod field {
         fn replace(&self, [a, z]: [i32; 2], value: &str) {
             match self {
                 Self::Line(text) => {
-                    text.delete_text(a, z);
-                    if !value.is_empty() {
-                        let mut at = a;
-                        text.insert_text(value, &mut at);
+                    // Keep PRIMARY on X11 by moving a live selection onto the
+                    // inserted text before removing the original characters.
+                    let max = text.max_length();
+                    let fits = text.buffer().bytes() + value.len() <= u16::MAX as usize
+                        && (max == 0
+                            || i32::from(text.buffer().length()) + value.chars().count() as i32
+                                <= max);
+                    if fits && !value.is_empty() && text.selection_bounds().is_some() {
+                        let mut end = z;
+                        text.insert_text(value, &mut end);
+                        text.select_region(z, end);
+                        text.delete_text(a, z);
+                    } else {
+                        text.delete_text(a, z);
+                        if !value.is_empty() {
+                            let mut at = a;
+                            text.insert_text(value, &mut at);
+                        }
                     }
                 }
                 Self::Body(view) => {
                     let b = view.buffer();
                     b.begin_user_action();
-                    let mut start = b.iter_at_offset(a);
-                    b.delete(&mut start, &mut b.iter_at_offset(z));
-                    b.insert(&mut start, value);
+                    let mut end = b.iter_at_offset(z);
+                    b.insert(&mut end, value);
+                    if !value.is_empty() && b.has_selection() {
+                        b.select_range(&end, &b.iter_at_offset(z));
+                    }
+                    b.delete(&mut b.iter_at_offset(a), &mut b.iter_at_offset(z));
                     b.end_user_action();
                 }
             }

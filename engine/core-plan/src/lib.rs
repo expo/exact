@@ -58,6 +58,7 @@ mod field;
 pub mod live_time;
 mod panels;
 pub use panels::{native_bar, tabs};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextMethod {
     Select,
