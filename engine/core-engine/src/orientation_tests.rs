@@ -138,6 +138,24 @@ fn late_feedback_preserves_other_constraints_and_a_whole_revision_keeps_the_latc
     assert_eq!(app.reports("invalid orientationlock"), 1);
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn an_idle_read_after_publication_skips_the_published_rows() {
+    let mut app = App::new(PLAYER);
+    let reads = |app: &App| {
+        app.engine
+            .session
+            .as_ref()
+            .unwrap()
+            .core()
+            .counters()
+            .reader_row_reads
+    };
+    let before = reads(&app);
+    app.engine.refresh_orientation();
+    assert_eq!(reads(&app), before);
+}
+
 #[test]
 fn each_eligible_interval_samples_once_even_when_the_host_skips_a_turn() {
     let mut app = App::new(PLAYER);

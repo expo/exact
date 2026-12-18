@@ -1331,6 +1331,10 @@ where
         };
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.refresh_wake(wake);
+        #[cfg(any(exact_orientationlock, feature = "development"))]
+        if next.is_some() {
+            self.orientation.seen.clear();
+        }
         Ok(next)
     }
 

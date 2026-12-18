@@ -4,14 +4,16 @@ use alloc::{collections::BTreeSet, string::String};
 /// What hides a node's subtree beside its own display: the route entries hidden now, read
 /// once a revision, and the dialogs open.
 pub(crate) struct Shown<'a> {
-    pub(super) routes: core::cell::OnceCell<BTreeSet<u64>>,
-    pub(super) open: &'a [String],
+    routes: core::cell::OnceCell<BTreeSet<u64>>,
+    open: &'a [String],
 }
 
 impl<'a> Shown<'a> {
-    pub(crate) fn new(open: &'a [String]) -> Self {
-        let routes = core::cell::OnceCell::new();
-        Self { routes, open }
+    pub(super) fn new(open: &'a [String]) -> Self {
+        Self {
+            routes: core::cell::OnceCell::new(),
+            open,
+        }
     }
 }
 

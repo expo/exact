@@ -84,7 +84,7 @@ pub(super) struct Holders {
     ancestors: BTreeMap<SlotId, Ancestor>,
     // Pending edits are relative to the published scene. Read the previous edits too:
     // a withdrawal undone before publication no longer appears in the delta.
-    seen: Vec<SlotId>,
+    pub(super) seen: Vec<SlotId>,
     open: Vec<String>,
     // Count each excluded bit so withdrawal and observation do not scan other holders.
     excluded: [usize; 4],
@@ -347,10 +347,7 @@ where
         let session = self.session.as_ref().unwrap();
         let reader = session.reader();
         let open = session.open_modals().unwrap_or(&[]);
-        let shown = Shown {
-            routes: core::cell::OnceCell::new(),
-            open,
-        };
+        let shown = Shown::new(open);
         let link = |row: &TextNode| Link {
             parent: row.layout.and_then(|l| l.parent),
             hidden: row.layout.is_none() || self.hidden(row, &shown),
@@ -364,16 +361,10 @@ where
                     .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
         };
         let mut stale = BTreeSet::new();
-        let delta = if holders.cold || self.view.status.recovering() {
-            None
-        } else {
-            session.core().pending_change()
-        };
-        if let Some(change) = delta {
-            let mut rows = change.created;
-            rows.extend(change.updated.iter().map(|r| r.id));
-            rows.extend(change.removed);
-            for &id in rows.iter().chain(&holders.seen) {
+        if !holders.cold && !self.view.status.recovering() {
+            let previous = holders.seen.len();
+            holders.seen.extend(session.core().pending_edit_ids());
+            for &id in &holders.seen {
                 let row = reader.get(id);
                 if let Some(node) = holders.ancestors.get(&id) {
                     if row.as_ref().map(link) != Some(node.link) {
@@ -388,7 +379,7 @@ where
                     stale.insert(id);
                 }
             }
-            holders.seen = rows;
+            holders.seen.drain(..previous);
             if (ROUTES && self.view.status.routed()) || holders.open != open {
                 stale.extend(holders.holders.keys().copied());
             }
