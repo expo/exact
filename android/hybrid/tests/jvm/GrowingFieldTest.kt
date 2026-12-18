@@ -1,9 +1,6 @@
 package exact.android
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
-internal fun testGrowingFieldSizingAndExfiTail() {
+internal fun testGrowingFieldSizing() {
     val editor = SceneNode(1)
     val faces = mutableListOf<Long>()
     var previous = typefaceKey(0, 400, false)
@@ -94,30 +91,36 @@ internal fun testGrowingFieldSizingAndExfiTail() {
         "growing EditText disables font padding, fallback line spacing, and elegant text height",
     )
 
-    // 2. Line-spacing and FieldInsets padding parity (matching TextMeasurer.measureLines).
+    // The scene rounds the whole two-line box once, including at a fractional density.
+    requireHybridEquals(Int.MAX_VALUE, growingLineLimit(24, 18, 12f), "two tight lines fit")
+    requireHybridEquals(Int.MAX_VALUE, growingLineLimit(105, 53, 52.5f), "two lines fit at 420 dpi")
+    requireHybridEquals(Int.MAX_VALUE, growingLineLimit(94, 49, 47.25f), "rounded padding leaves two 47 px lines")
+    requireHybridEquals(1, growingLineLimit(30, 20, 20f), "a capped field hides a partial line")
+    requireHybridEquals(1, growingLineLimit(24, 18, 0f), "a fixed field keeps its natural pitch")
+    requireHybridEquals(4f, computeLineSpacingAddPx(20f, 2.625f, 49), "line spacing uses whole pixel advances")
     requireHybridEquals(
         12f,
-        computeLineSpacingAddPx(lineHeightDp = 20f, density = 2f, ascentPx = -22f, descentPx = 6f),
+        computeLineSpacingAddPx(lineHeightDp = 20f, density = 2f, naturalLinePx = 28),
         "explicit line-height delta matches StaticLayout line spacing",
     )
     requireHybridEquals(
         0f,
-        computeLineSpacingAddPx(lineHeightDp = 0f, density = 2f, ascentPx = -22f, descentPx = 6f),
+        computeLineSpacingAddPx(lineHeightDp = 0f, density = 2f, naturalLinePx = 28),
         "unset line-height resets line spacing delta to zero",
     )
     requireHybridEquals(
         42,
-        resolveTightLineHeightPx(lineHeightDp = 16f, density = 2.625f, ascentPx = -39f, descentPx = 10.2f),
+        resolveTightLineHeightPx(lineHeightDp = 16f, density = 2.625f, naturalLinePx = 49),
         "tight line-height below natural font height selects LineHeightSpan.Standard target px",
     )
     requireHybridEquals(
         0,
-        resolveTightLineHeightPx(lineHeightDp = 20f, density = 2.625f, ascentPx = -39f, descentPx = 10.2f),
+        resolveTightLineHeightPx(lineHeightDp = 20f, density = 2.625f, naturalLinePx = 49),
         "generous line-height keeps standard setLineSpacing path",
     )
     requireHybridEquals(
         0,
-        resolveTightLineHeightPx(lineHeightDp = 0f, density = 2.625f, ascentPx = -39f, descentPx = 10.2f),
+        resolveTightLineHeightPx(lineHeightDp = 0f, density = 2.625f, naturalLinePx = 49),
         "unset line-height keeps standard setLineSpacing path",
     )
     // Tight placeholder wrapping: applies LineHeightSpan.Standard(tightPx) when tight, stays no-op at
@@ -158,65 +161,4 @@ internal fun testGrowingFieldSizingAndExfiTail() {
         resolveGrowingHintUpdate("", true, 42, 42, "joggy gyp", tight1, true, wrapHint),
         "clearing spanned placeholder while tight restores plain empty String",
     )
-    requireHybridEquals(
-        listOf(0, 0, 0, 0),
-        resolveGrowingPaddingPx(null, 2f).toList(),
-        "absent FieldInsets resolves to zero padding on all edges",
-    )
-    requireHybridEquals(
-        listOf(16, 6, 14, 14),
-        resolveGrowingPaddingPx(floatArrayOf(3f, 7f, 7f, 8f), 2f).toList(),
-        "asymmetric FieldInsets map [top, right, bottom, left] dp to [left, top, right, bottom] px",
-    )
-
-    // 3. EXFI tail decoding: whole snapshot, incremental upsert/removal, and fail-closed rejection without mutating state.
-    fun makeExfi(whole: Boolean, removals: IntArray, upserts: List<Pair<Int, FloatArray>>): ByteBuffer {
-        val size = 4 + 1 + 4 + removals.size * 4 + 4 + upserts.size * 20
-        val buf = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(FIELD_INSETS_TAIL_MAGIC)
-        buf.put(if (whole) 1.toByte() else 0.toByte())
-        buf.putInt(removals.size)
-        for (r in removals) buf.putInt(r)
-        buf.putInt(upserts.size)
-        for ((id, edges) in upserts) {
-            buf.putInt(id)
-            for (e in edges) buf.putFloat(e)
-        }
-        buf.flip()
-        return buf
-    }
-
-    val scene = SceneState()
-    growingFieldStateApplyTail(
-        scene,
-        makeExfi(whole = true, removals = intArrayOf(), upserts = listOf(10 to floatArrayOf(3f, 8f, 7f, 8f))),
-    )
-    requireHybridEquals(listOf(3f, 8f, 7f, 8f), fieldInsetsOf(scene, 10)?.toList(), "whole EXFI stores insets")
-
-    // Incremental removal clears node 10 and inserts node 11.
-    growingFieldStateApplyTail(
-        scene,
-        makeExfi(whole = false, removals = intArrayOf(10), upserts = listOf(11 to floatArrayOf(4f, 4f, 4f, 4f))),
-    )
-    requireHybridEquals(null, fieldInsetsOf(scene, 10), "incremental EXFI removes cleared node insets")
-    requireHybridEquals(listOf(4f, 4f, 4f, 4f), fieldInsetsOf(scene, 11)?.toList(), "incremental EXFI upserts new node insets")
-
-    // Malformed EXFI (negative edge) must throw fail-closed without mutating existing insets.
-    val bad = makeExfi(whole = true, removals = intArrayOf(), upserts = listOf(11 to floatArrayOf(-1f, 0f, 0f, 0f)))
-    requireThrows("negative EXFI edge") { growingFieldStateApplyTail(scene, bad) }
-    requireHybridEquals(listOf(4f, 4f, 4f, 4f), fieldInsetsOf(scene, 11)?.toList(), "malformed EXFI preserves previous state")
-
-    // Truncated EXFI must throw fail-closed without mutating existing insets.
-    val trunc = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN).apply {
-        putInt(FIELD_INSETS_TAIL_MAGIC)
-        put(1.toByte())
-        putInt(0)
-        flip()
-    }
-    requireThrows("truncated EXFI tail") { growingFieldStateApplyTail(scene, trunc) }
-    requireHybridEquals(listOf(4f, 4f, 4f, 4f), fieldInsetsOf(scene, 11)?.toList(), "truncated EXFI preserves previous state")
-
-    // Clearing scene drops all cached insets.
-    growingFieldStateClear(scene)
-    requireHybridEquals(null, fieldInsetsOf(scene, 11), "clear drops cached FieldInsets")
 }

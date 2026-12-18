@@ -1163,7 +1163,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
-            .arg(root.join("app/src/main/java/exact/android/GrowingFieldStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/LiveRegionTracker.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasAccessibility.kt"))

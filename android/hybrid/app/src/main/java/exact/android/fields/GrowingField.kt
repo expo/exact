@@ -8,12 +8,10 @@ import android.text.style.LineHeightSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
-import java.nio.ByteBuffer
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = true
-internal const val FIELD_INSETS_TAIL_MAGIC: Int = 0x45584649
 internal const val CONTENT_SIZING_BIT: Int = 1 shl 19
 
 /**
@@ -86,13 +84,10 @@ internal fun applyGrowingTextMetricFlags(
 internal fun computeLineSpacingAddPx(
     lineHeightDp: Float,
     density: Float,
-    ascentPx: Float,
-    descentPx: Float,
+    naturalLinePx: Int,
 ): Float {
-    if (lineHeightDp <= 0f || density <= 0f) return 0f
-    val naturalLinePx = descentPx - ascentPx
-    if (naturalLinePx <= 0f) return 0f
-    return lineHeightDp * density - naturalLinePx
+    if (lineHeightDp <= 0f || density <= 0f || naturalLinePx <= 0) return 0f
+    return ((lineHeightDp * density).roundToInt() - naturalLinePx).toFloat()
 }
 
 /**
@@ -105,11 +100,10 @@ internal fun computeLineSpacingAddPx(
 internal fun resolveTightLineHeightPx(
     lineHeightDp: Float,
     density: Float,
-    ascentPx: Float,
-    descentPx: Float,
+    naturalLinePx: Int,
 ): Int {
-    val addPx = computeLineSpacingAddPx(lineHeightDp, density, ascentPx, descentPx)
-    if (addPx >= -0.5f) return 0
+    val addPx = computeLineSpacingAddPx(lineHeightDp, density, naturalLinePx)
+    if (addPx >= 0f) return 0
     return (lineHeightDp * density).roundToInt().coerceAtLeast(1)
 }
 
@@ -147,82 +141,6 @@ internal fun resolveGrowingHintUpdate(
         return placeholder
     }
     return null
-}
-
-/**
- * Convert `[top, right, bottom, left]` `FieldInsets` in dp to pixel padding `[left, top, right, bottom]`.
- * An absent row and explicit zero edges both produce `[0, 0, 0, 0]` (`LLP 1245.001` D2).
- */
-internal fun resolveGrowingPaddingPx(insetsDp: FloatArray?, density: Float): IntArray {
-    if (insetsDp == null || insetsDp.size < 4) return intArrayOf(0, 0, 0, 0)
-    val top = (insetsDp[0] * density).roundToInt().coerceAtLeast(0)
-    val right = (insetsDp[1] * density).roundToInt().coerceAtLeast(0)
-    val bottom = (insetsDp[2] * density).roundToInt().coerceAtLeast(0)
-    val left = (insetsDp[3] * density).roundToInt().coerceAtLeast(0)
-    return intArrayOf(left, top, right, bottom)
-}
-
-open class GrowingFieldState : ExactPickerHost() {
-    internal var fieldInsetsState: HashMap<Int, FloatArray>? = null
-}
-
-internal fun fieldInsetsOf(scene: SceneState, id: Int): FloatArray? =
-    scene.fieldInsetsState?.get(id)
-
-internal fun growingFieldStateClear(scene: SceneState) {
-    scene.fieldInsetsState?.clear()
-}
-
-internal fun growingFieldStateRemove(scene: SceneState, id: Int) {
-    scene.fieldInsetsState?.remove(id)
-}
-
-/**
- * Decode an optional `EXFI` (`Table::FieldInsets`) delta tail into [scene] (`LLP 1245.001` D2).
- * Validates the complete tail before mutating [scene] so a malformed frame fails closed (`P13`).
- */
-internal fun growingFieldStateApplyTail(scene: SceneState, buf: ByteBuffer) {
-    if (buf.remaining() < 4) return
-    val pos = buf.position()
-    if (buf.int != FIELD_INSETS_TAIL_MAGIC) {
-        buf.position(pos)
-        return
-    }
-    check(buf.remaining() >= 9) { "truncated EXFI field-insets tail header" }
-    val wholeByte = buf.get().toInt() and 0xFF
-    check(wholeByte == 0 || wholeByte == 1) { "invalid EXFI whole flag $wholeByte" }
-    val remCount = buf.int
-    check(remCount >= 0 && remCount <= buf.remaining() / 4) {
-        "invalid EXFI removal count $remCount (remaining=${buf.remaining()})"
-    }
-    val removals = if (remCount == 0) null else IntArray(remCount) { buf.int }
-    check(buf.remaining() >= 4) { "truncated EXFI upsert count" }
-    val upsertCount = buf.int
-    check(upsertCount >= 0 && upsertCount <= buf.remaining() / 20) {
-        "invalid EXFI upsert count $upsertCount (remaining=${buf.remaining()})"
-    }
-    val upsertIds = if (upsertCount == 0) null else IntArray(upsertCount)
-    val upsertEdges = if (upsertCount == 0) null else Array(upsertCount) { FloatArray(4) }
-    for (i in 0 until upsertCount) {
-        upsertIds!![i] = buf.int
-        val edges = upsertEdges!![i]
-        for (e in 0 until 4) {
-            val v = buf.float
-            check(v.isFinite() && v >= 0f) { "invalid EXFI edge $v for node ${upsertIds[i]}" }
-            edges[e] = v
-        }
-    }
-    if (upsertCount > 0 && scene.fieldInsetsState == null) scene.fieldInsetsState = HashMap(4)
-    val map = scene.fieldInsetsState
-    if (wholeByte == 1) map?.clear()
-    if (removals != null && map != null) {
-        for (id in removals) map.remove(id)
-    }
-    if (upsertIds != null && upsertEdges != null && map != null) {
-        for (i in 0 until upsertCount) {
-            map[upsertIds[i]] = upsertEdges[i]
-        }
-    }
 }
 
 /**
@@ -333,8 +251,8 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
         val decision = decideGrowingScroll(
             contentHeightPx = textLayout.height,
             viewHeightPx = height,
-            paddingTopPx = paddingTop,
-            paddingBottomPx = paddingBottom,
+            paddingTopPx = extendedPaddingTop,
+            paddingBottomPx = extendedPaddingBottom,
             currentScrollY = scrollY,
             lineCount = textLayout.lineCount,
             explicitLineHeightPx = explicitLineHeightPx,
@@ -364,15 +282,13 @@ internal fun <T : EditText> createGrowingEditText(
 ): T = GrowingEditText(context) as T
 
 internal fun syncGrowingField(
-    scene: SceneState,
     node: SceneNode,
     edit: EditText,
     density: Float,
 ) {
     val growing = edit as? GrowingEditText ?: return
     val contentSized = node.isFieldMultiline &&
-        node.hasFieldHints &&
-        (node.fieldHints and CONTENT_SIZING_BIT) != 0
+        ((node.fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
     if (!contentSized) {
         if (growing.contentSized) {
             growing.contentSized = false
@@ -382,7 +298,6 @@ internal fun syncGrowingField(
             growing.appliedFontSize = -1f
             growing.appliedTypeface = -1L
             growing.appliedTextAlign = -1
-            growing.includeFontPadding = true
             growing.isFallbackLineSpacing = growing.savedFallbackLineSpacing
             growing.isElegantTextHeight = growing.savedElegantTextHeight
             growing.clearTightLineHeightSpan()
@@ -390,9 +305,6 @@ internal fun syncGrowingField(
             growing.setLineSpacing(0f, 1f)
             growing.isVerticalScrollBarEnabled = node.isFieldMultiline
             growing.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            val padH = (10 * density).roundToInt()
-            val padV = if (node.isFieldMultiline) (8 * density).roundToInt() else 0
-            growing.setPadding(padH, padV, padH, padV)
             growing.gravity = if (node.isFieldMultiline) {
                 Gravity.TOP or Gravity.START
             } else {
@@ -403,7 +315,6 @@ internal fun syncGrowingField(
     }
     val wasContentSized = growing.contentSized
     growing.contentSized = true
-    growing.appliedDensity = density
     if (!wasContentSized) {
         growing.savedFallbackLineSpacing = growing.isFallbackLineSpacing
         growing.savedElegantTextHeight = growing.isElegantTextHeight
@@ -419,12 +330,6 @@ internal fun syncGrowingField(
             setElegantTextHeight = { growing.isElegantTextHeight = it },
         )
     }
-    val pad = resolveGrowingPaddingPx(fieldInsetsOf(scene, node.id), density)
-    if (growing.paddingLeft != pad[0] || growing.paddingTop != pad[1] ||
-        growing.paddingRight != pad[2] || growing.paddingBottom != pad[3]
-    ) {
-        growing.setPadding(pad[0], pad[1], pad[2], pad[3])
-    }
     val horiz = when (node.textAlign) {
         1 -> Gravity.CENTER_HORIZONTAL
         2 -> Gravity.END
@@ -438,15 +343,17 @@ internal fun syncGrowingField(
     val fSize = if (node.fontSize > 0f) node.fontSize else 14f
     val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
+        growing.appliedDensity != density ||
         growing.appliedLineHeight != node.lineHeight ||
         growing.appliedFontSize != fSize ||
         growing.appliedTypeface != face
     ) {
+        growing.appliedDensity = density
         growing.appliedLineHeight = node.lineHeight
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
-        val fm = growing.paint.fontMetrics
-        val tightPx = resolveTightLineHeightPx(node.lineHeight, density, fm.ascent, fm.descent)
+        val natural = growing.paint.getFontMetricsInt(null)
+        val tightPx = resolveTightLineHeightPx(node.lineHeight, density, natural)
         if (tightPx > 0) {
             growing.setLineSpacing(0f, 1f)
             if (growing.tightLineHeightPx != tightPx || growing.tightLineHeightSpan == null) {
@@ -456,11 +363,23 @@ internal fun syncGrowingField(
             }
         } else {
             growing.clearTightLineHeightSpan()
-            val addPx = computeLineSpacingAddPx(node.lineHeight, density, fm.ascent, fm.descent)
+            val addPx = computeLineSpacingAddPx(node.lineHeight, density, natural)
             growing.setLineSpacing(addPx, 1f)
         }
     }
     growing.ensureTightLineHeightSpan()
     growing.syncTightHint(node.placeholder, contentSized = true, tightPx = growing.tightLineHeightPx)
     growing.refreshScrollState()
+}
+
+internal fun textareaLineLimit(edit: EditText, innerHeight: Int): Int {
+    val growing = edit as? GrowingEditText
+    val pitch = if (growing != null && growing.contentSized) growing.appliedLineHeight * growing.appliedDensity else 0f
+    return growingLineLimit(innerHeight, edit.lineHeight, pitch)
+}
+
+internal fun growingLineLimit(innerHeight: Int, lineHeight: Int, pitch: Float): Int {
+    // The frame and its opposing insets round separately. Use the same tolerance as scrolling.
+    val fits = if (pitch > 0f) innerHeight + 1 >= (2 * pitch).roundToInt() else innerHeight >= 2 * lineHeight
+    return if (fits) Int.MAX_VALUE else 1
 }

@@ -201,8 +201,6 @@ pub struct Session {
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(all(exact_native, exact_field_sizing))]
-    pub(crate) live_field_insets: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -222,6 +220,8 @@ pub struct Session {
 /// Optional inputs owned or borrowed by one attempt to open a session.
 #[derive(Default)]
 pub struct BootInputs<'a> {
+    #[cfg(exact_material_type)]
+    pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
@@ -331,6 +331,8 @@ impl Session {
         let BootInputs { kept, ibc, .. } = inputs;
         #[cfg(any(exact_wall_clock, not(exact_core_product)))]
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
+        #[cfg(exact_material_type)]
+        engine.stage_window_font(inputs.material);
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
@@ -450,8 +452,6 @@ impl Session {
                 dialog_commands_enabled,
                 ..Default::default()
             },
-            #[cfg(all(exact_native, exact_field_sizing))]
-            live_field_insets: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]

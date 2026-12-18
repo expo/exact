@@ -20,7 +20,6 @@ const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
 const VECTOR_TAIL_MAGIC: u32 = 0x4558_5643;
 const TRANSFORM_TAIL_MAGIC: u32 = 0x4558_5446;
 const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
-const FIELD_INSETS_TAIL_MAGIC: u32 = exact_android::fields::FIELD_INSETS_TAIL_MAGIC;
 const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
 
 pub const PRESSABLE: u32 = 1 << 0;
@@ -40,6 +39,7 @@ pub struct Node {
     pub parent: u32,
     pub frame: [f32; 4],
     pub inert: bool,
+    pub autofocus: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub ax_value: u32,
@@ -60,6 +60,7 @@ pub struct Node {
     pub test_id: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
+    pub field_insets: [f32; 4],
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
 
@@ -90,7 +91,6 @@ pub struct Mirror {
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
     pub glyph_lines: HashMap<u32, String>,
-    pub field_insets: HashMap<u32, [f32; 4]>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -158,7 +158,6 @@ impl Mirror {
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();
-            self.field_insets.clear();
             #[cfg(all(exact_native, exact_dialogs))]
             {
                 self.dialogs = None;
@@ -170,7 +169,6 @@ impl Mirror {
         for id in &removed {
             self.nodes.remove(id);
             self.glyph_lines.remove(id);
-            self.field_insets.remove(id);
         }
         let _renewed = r.ids();
         let count = r.u32() as usize;
@@ -207,6 +205,7 @@ impl Mirror {
                 node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];
                 let geometry = r.u8();
                 node.inert = geometry & 1 != 0;
+                node.autofocus = geometry & 16 != 0;
                 node.reports_scroll_x = geometry & 2 != 0;
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
@@ -260,11 +259,15 @@ impl Mirror {
                 node.placeholder = r.string();
                 let has_hints = r.u8();
                 node.picker = None;
+                node.field_insets = [0.; 4];
                 node.field_hints = match has_hints {
                     0 => None,
-                    1 => {
+                    1 | 3 => {
                         let packed = r.u32();
                         let color = r.u32();
+                        if has_hints == 3 {
+                            node.field_insets = std::array::from_fn(|_| r.f32());
+                        }
                         Some(exact_android::fields::unpack_traits(packed, color))
                     }
                     2 => {
@@ -445,24 +448,6 @@ impl Mirror {
                 exact_android::dialogs::decode_dialog_tail_prefix(&bytes[r.at..])
                     .expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
-            r.at += consumed;
-        }
-        if r.at + 4 <= bytes.len()
-            && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
-                == FIELD_INSETS_TAIL_MAGIC
-        {
-            let (tail, consumed) =
-                exact_android::fields::decode_field_insets_tail_prefix(&bytes[r.at..])
-                    .expect("valid EXFI field-insets tail");
-            if tail.whole {
-                self.field_insets.clear();
-            }
-            for id in tail.removals {
-                self.field_insets.remove(&id);
-            }
-            for (id, edges) in tail.upserts {
-                self.field_insets.insert(id, edges);
-            }
             r.at += consumed;
         }
         #[cfg(all(exact_native, exact_native_views))]

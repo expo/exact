@@ -189,9 +189,7 @@ class SceneNode(var id: Int) {
     var testId: String = ""
     var imageUrl: String = ""
     var placeholder: String = ""
-    var hasFieldHints: Boolean = false
-    var fieldHints: Int = 0
-    var placeholderColor: Int = 0
+    internal var fieldHints: FieldHints? = null
     internal var mountedAt = 0L
     internal var motion: CanvasMotion? = null
     var gestureSpec: String = ""
@@ -275,7 +273,7 @@ class SceneNode(var id: Int) {
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
-        hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        fieldHints = null
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
@@ -291,7 +289,7 @@ class SceneNode(var id: Int) {
     }
 }
 
-class SceneState : GrowingFieldState() {
+class SceneState : ExactPickerHost() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     var revision: Long = 0L
@@ -300,6 +298,7 @@ class SceneState : GrowingFieldState() {
     val nodes = HashMap<Int, SceneNode>(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
+    internal var autofocusRequests: ArrayList<Int>? = null
     private var _liveRegionIds: HashSet<Int>? = null
     private var _axTouchedIds: HashSet<Int>? = null
     private var _axStateChanged: HashMap<Int, Int>? = null
@@ -402,6 +401,7 @@ class SceneState : GrowingFieldState() {
     }
 
     private fun clearNodes(hardReset: Boolean) {
+        autofocusRequests = null
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
         if (DATE_PICKERS) {
@@ -423,7 +423,6 @@ class SceneState : GrowingFieldState() {
         gestureNodeIds.clear()
         gestureAncestors.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowClear(this)
-        if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateClear(this)
         reorderLists.clear()
         reorderHandles.clear()
         tier2.clear()
@@ -486,6 +485,7 @@ class SceneState : GrowingFieldState() {
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !oldRoots.contentEquals(roots)
 
         var savedScrolls: HashMap<Int, SavedScroll>? = null
+        val priorFields = beginFieldMounts(whole)
         if (whole) {
             if (scrollableIds.isNotEmpty()) {
                 val renewedSet = if (renewedIds.isNotEmpty()) renewedIds.toHashSet() else null
@@ -514,7 +514,6 @@ class SceneState : GrowingFieldState() {
                     if (trackNativeViews) nativeViewIds?.remove(id)
                     sceneOverflowOnRemove(this, id)
                 }
-                if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateRemove(this, id)
                 if (scrollableIds.remove(id)) scrollableTopologyChanged = true
                 if (motionIds.remove(id)) gesturesChanged = true
                 if (gestureNodeIds.remove(id)) gesturesChanged = true
@@ -648,6 +647,12 @@ class SceneState : GrowingFieldState() {
                 val geometry = buf.get().toInt()
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
+                if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
+                    val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
+                    if (previous != nextGeneration) {
+                        (autofocusRequests ?: ArrayList<Int>(1).also { autofocusRequests = it }).add(id)
+                    }
+                }
                 request = readScrollRequest(node, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
@@ -769,22 +774,17 @@ class SceneState : GrowingFieldState() {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
-                val hasHints = buf.get().toInt() and 0xFF
                 if (DATE_PICKERS) removePicker(id)
-                if (hasHints == 1) {
-                    node.hasFieldHints = true
-                    node.fieldHints = buf.int
-                    node.placeholderColor = buf.int
-                } else {
-                    if (DATE_PICKERS && hasHints == 2) {
-                        check(mask and MASK_TEXT_STR != 0)
+                node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
+                    0 -> null
+                    1 -> FieldHints(buf.int, buf.int)
+                    2 -> {
+                        check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
                         readPicker(node, buf)
-                    } else {
-                        check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
+                        null
                     }
-                    node.hasFieldHints = false
-                    node.fieldHints = 0
-                    node.placeholderColor = 0
+                    3 -> FieldHints(buf.int, buf.int, buf.float, buf.float, buf.float, buf.float)
+                    else -> error("unexpected field_hints tag $tag")
                 }
             }
 
@@ -1228,7 +1228,6 @@ class SceneState : GrowingFieldState() {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
-        if (EXACT_FIELD_SIZING_ENABLED) growingFieldStateApplyTail(this, buf)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

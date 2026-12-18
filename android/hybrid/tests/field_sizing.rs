@@ -314,7 +314,7 @@ mod live_layout {
         let pad_btn = mirror.by_test_id("pad").expect("pad button");
 
         // 1. Single-line initial height: 1 line (20) + vertical padding (3 + 7) = 30.
-        //    CONTENT_SIZING_BIT set on composer, absent on fixed textarea; EXFI carries [3, 8, 7, 8].
+        //    CONTENT_SIZING_BIT set on composer, absent on fixed textarea; tag 3 carries [3, 8, 7, 8].
         let check_composer_wire = |m: &Mirror| -> Result<(), String> {
             let hints = m.nodes[&composer]
                 .field_hints
@@ -328,9 +328,6 @@ mod live_layout {
             if fixed_hints.content_sizing {
                 return Err("fixed textarea must not set CONTENT_SIZING_BIT".into());
             }
-            if m.field_insets.contains_key(&fixed) {
-                return Err("fixed textarea must not emit EXFI FieldInsets".into());
-            }
             Ok(())
         };
         check_composer_wire(&mirror).unwrap();
@@ -343,9 +340,9 @@ mod live_layout {
             "sibling placed below 1-line composer"
         );
         assert_eq!(
-            mirror.field_insets.get(&composer).copied(),
-            Some([3.0, 8.0, 7.0, 8.0]),
-            "asymmetric FieldInsets carried in EXFI tail"
+            mirror.nodes[&composer].field_insets,
+            [3.0, 8.0, 7.0, 8.0],
+            "asymmetric FieldInsets carried in FieldHints"
         );
 
         // W1 negative control: clearing CONTENT_SIZING_BIT fails wire check.
@@ -449,7 +446,7 @@ mod live_layout {
             "narrowing viewport re-wraps identical text to 3 lines"
         );
 
-        // 8. Removing padding clears EXFI FieldInsets row and widens inner width from 50 to 66 dp
+        // 8. Removing padding clears FieldInsets row and widens inner width from 50 to 66 dp
         //    (6 chars/line -> 12 chars fit on 2 lines -> 2 * 20 = 40).
         let pad_gen = mirror.nodes[&pad_btn].generation;
         assert!(session.press(mirror.revision, pad_btn, pad_gen, 70));
@@ -459,9 +456,8 @@ mod live_layout {
                 .expect("zero-pad delta"),
         );
         assert_eq!(
-            mirror.field_insets.get(&composer),
-            None,
-            "zeroed padding removes EXFI FieldInsets row"
+            mirror.nodes[&composer].field_insets, [0.; 4],
+            "zeroed padding clears all four edges"
         );
         assert_eq!(
             mirror.nodes[&composer].frame[3], 40.0,
@@ -470,7 +466,7 @@ mod live_layout {
     }
 
     #[test]
-    fn growing_textarea_enforces_min_height_floor_above_one_line_and_removes_exfi_on_unmount() {
+    fn growing_textarea_enforces_min_height_floor_above_one_line_and_removes_insets_on_unmount() {
         let src = r#"component App:
   state draft = ""
   state shown = true
@@ -529,9 +525,9 @@ mod live_layout {
         );
         assert_eq!(mirror.nodes[&footer].frame[1], 54.0);
         assert_eq!(
-            mirror.field_insets.get(&composer).copied(),
-            Some([3.0, 8.0, 7.0, 8.0]),
-            "mounted composer carries EXFI FieldInsets"
+            mirror.nodes[&composer].field_insets,
+            [3.0, 8.0, 7.0, 8.0],
+            "mounted composer carries FieldInsets"
         );
 
         // 3 lines (3 * 20 + 10 = 70) grows past min-height = 54.
@@ -551,34 +547,12 @@ mod live_layout {
         );
         assert_eq!(mirror.nodes[&footer].frame[1], 54.0);
 
-        // Unmounting the growing textarea emits an explicit EXFI removal in the delta
-        // before node-removal cleanup runs on the mirror.
         let hide_gen = mirror.nodes[&hide_btn].generation;
         assert!(session.press(mirror.revision, hide_btn, hide_gen, 30));
         let unmount_delta = session.take_and_acknowledge_delta().expect("unmount delta");
-        let magic = exact_android::fields::FIELD_INSETS_TAIL_MAGIC.to_le_bytes();
-        let exfi_offset = unmount_delta
-            .windows(4)
-            .rposition(|w| w == magic)
-            .expect("unmount delta must carry EXFI tail");
-        let (exfi_tail, consumed) =
-            exact_android::fields::decode_field_insets_tail_prefix(&unmount_delta[exfi_offset..])
-                .expect("valid EXFI tail on unmount");
-        assert_eq!(exfi_offset + consumed, unmount_delta.len());
-        assert!(!exfi_tail.whole, "unmount EXFI tail should be incremental");
-        assert_eq!(
-            exfi_tail.removals,
-            vec![composer],
-            "unmount EXFI tail must explicitly remove the unmounted composer"
-        );
-        assert!(exfi_tail.upserts.is_empty());
         mirror.apply(&unmount_delta);
         assert!(mirror.by_test_id("composer").is_none());
-        assert_eq!(
-            mirror.field_insets.get(&composer),
-            None,
-            "unmounting growing textarea removes EXFI FieldInsets"
-        );
+        assert!(!mirror.nodes.contains_key(&composer));
         assert_eq!(mirror.nodes[&footer].frame[1], 0.0);
     }
 }
