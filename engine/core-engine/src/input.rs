@@ -197,9 +197,7 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        if self.inspect.dev.as_ref().is_some_and(|dev| dev.authored)
-            && self.visible_mount(first).is_none()
-        {
+        if self.authored_test() && self.visible_mount(first).is_none() {
             // Visits can repeat an ID. Keep a covered match for inspection and
             // explicit refusal when the active surface has no copy.
             let mut active = None;
@@ -380,6 +378,21 @@ where
             .find(|&kind| session.handler(id, kind).is_some())
     }
 
+    pub(super) fn hostless_input(&self) -> bool {
+        !cfg!(exact_native) || self.authored_test()
+    }
+
+    pub(super) fn authored_test(&self) -> bool {
+        #[cfg(all(
+            feature = "development",
+            not(any(exact_core_no_std, exact_core_product))
+        ))]
+        if let Some(dev) = &self.inspect.dev {
+            return dev.authored;
+        }
+        false
+    }
+
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
@@ -447,9 +460,7 @@ where
                         not(exact_core_product)
                     ))]
                     let kind = {
-                        if matches!(site, Some((Kind::Field, _)))
-                            && self.inspect.dev.as_ref().is_some_and(|dev| dev.authored)
-                        {
+                        if matches!(site, Some((Kind::Field, _))) && self.authored_test() {
                             return self.authored_text(id, kind, props, text, paste, writes);
                         }
                         self.authored_kind(id, kind)
@@ -519,7 +530,7 @@ where
                                 session, &cmd, &target_id,
                             );
                         }
-                        #[cfg(all(not(exact_core_product), not(exact_native)))]
+                        #[cfg(not(exact_core_product))]
                         if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
                             return verdict;
                         }

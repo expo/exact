@@ -94,7 +94,7 @@ pub(crate) const WAKE_ROWS: bool = cfg!(any(
         target_os = "ios",
         target_os = "android",
         target_family = "wasm",
-        exact_host_appkit
+        all(exact_host_appkit, exact_core_product)
     ))
 ));
 

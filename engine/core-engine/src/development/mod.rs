@@ -448,7 +448,6 @@ impl CoreEngine {
         };
         let portable = start(StyleColumn::Web, links(StyleColumn::Web));
         let mut engine = match (portable, test) {
-            #[cfg(not(exact_native))]
             (Err(_), true) => {
                 let writer = exact_core_link::app_clipboard_writer(&app.plan, &app.manifest)?;
                 let ios = Links {
@@ -462,6 +461,12 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            #[cfg(exact_native)]
+            {
+                engine.select_declared_back_guards();
+                // The authored menu driver owns popovers, even without a UIKit presenter.
+                engine.view.sites.dialogs = false;
+            }
             dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
             if app
                 .plan
@@ -609,14 +614,15 @@ where
         if listens(kind) {
             return kind;
         }
-        let authored = self.inspect.dev.as_ref().is_some_and(|dev| dev.authored);
+        let authored = self.authored_test();
         let root = self.view.sites.roots.first() == Some(&id);
         let control = self.view.sites.site(session.core(), id).map(|(k, _)| k);
         match (kind, control) {
             (Input, _) if authored && root && listens(Navigate) => Navigate,
             (Press, Some(Kind::Field)) if authored => Focus,
-            #[cfg(not(exact_native))]
-            (Press, Some(Kind::Checkbox | Kind::Switch)) => self.edit_kind(id).unwrap_or(kind),
+            (Press, Some(Kind::Checkbox | Kind::Switch)) if self.hostless_input() => {
+                self.edit_kind(id).unwrap_or(kind)
+            }
             _ => kind,
         }
     }
@@ -1157,6 +1163,10 @@ where
         let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.links)?;
         let mut sites = publication::Sites::new(shared.clone(), admitted.used(), self.links)?;
         sites.back_guards = self.view.sites.back_guards;
+        #[cfg(exact_native)]
+        if self.authored_test() {
+            sites.dialogs = false;
+        }
         sites.drawn_bars = self.view.sites.drawn_bars;
         #[cfg(exact_canvas_images)]
         {

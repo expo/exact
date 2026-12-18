@@ -18,9 +18,7 @@ enum WindowTarget {
 #[derive(Clone, Copy)]
 struct ScrollOutcome {
     position: ScrollPosition,
-    #[cfg(not(exact_native))]
     prior_action: bool,
-    #[cfg(not(exact_native))]
     scrollend_generation: Option<u32>,
 }
 
@@ -199,12 +197,10 @@ where
         motion: ScrollMotion,
         writes: &mut Vec<Write>,
     ) -> Result<Option<ScrollPosition>, Verdict> {
-        #[cfg(not(exact_native))]
         let writes_before = writes.len();
         let Some(outcome) = self.scroll(node, motion, None, writes)? else {
             return Ok(None);
         };
-        #[cfg(not(exact_native))]
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
             if let Some(generation) = outcome.scrollend_generation {
                 let kind = exact_plan::EventKind::Scrollend;
@@ -224,14 +220,11 @@ where
                     let refused_before = self.log.refused.len();
                     let verdict = self.deliver_action(id, kind, None, writes);
                     if verdict != Verdict::Accepted {
-                        // A prior `scroll` or list edge handler already committed in this turn, so
-                        // a refused `scrollend` must not downgrade the turn verdict and drop the
-                        // committed writes from checkpoint replay.
-                        if outcome.prior_action || writes.len() > writes_before {
-                            self.log.refused.truncate(refused_before);
-                        } else {
+                        // Reopening a checkpoint must retain an earlier scroll or edge commit.
+                        if !outcome.prior_action && writes.len() <= writes_before {
                             return Err(verdict);
                         }
+                        self.log.refused.truncate(refused_before);
                     }
                 }
             }
@@ -286,9 +279,9 @@ where
             }
         }
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
-        #[cfg(not(exact_native))]
         // Handlers are site-static per mounted generation, so skip reader lookups without scrollend.
         let scrollend_generation = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
+            && self.hostless_input()
             && session
                 .handler(id, exact_plan::EventKind::Scrollend)
                 .is_some()
@@ -378,7 +371,6 @@ where
                     }
                 }
                 let position = self.scroll_window(id, target, at.clamp(0., maximum), writes)?;
-                #[cfg(not(exact_native))]
                 let (mut moved, mut prior_action) = (false, false);
                 if let Some(current) = position {
                     // The index settles a window of real rows. The host can travel
@@ -406,20 +398,12 @@ where
                             .observe_native_offset(id, shown.offset);
                         self.view.forget_frames();
                     }
-                    let dispatched = self.scroll_action(id, offset, shown, false, writes)?;
-                    #[cfg(not(exact_native))]
-                    {
-                        moved = shown.offset != offset;
-                        prior_action = dispatched;
-                    }
-                    #[cfg(exact_native)]
-                    let _ = dispatched;
+                    prior_action = self.scroll_action(id, offset, shown, false, writes)?;
+                    moved = shown.offset != offset;
                 }
                 return Ok(position.map(|position| ScrollOutcome {
                     position,
-                    #[cfg(not(exact_native))]
                     prior_action,
-                    #[cfg(not(exact_native))]
                     scrollend_generation: scrollend_generation.filter(|_| moved),
                 }));
             }
@@ -489,13 +473,9 @@ where
             maximum,
         };
         let prior_action = self.scroll_action(id, previous, observed, horizontal, writes)?;
-        #[cfg(exact_native)]
-        let _ = prior_action;
         Ok(Some(ScrollOutcome {
             position: ScrollPosition { offset, maximum },
-            #[cfg(not(exact_native))]
             prior_action,
-            #[cfg(not(exact_native))]
             scrollend_generation: scrollend_generation.filter(|_| previous.max(0.) != offset),
         }))
     }

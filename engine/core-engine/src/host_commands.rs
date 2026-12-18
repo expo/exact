@@ -189,6 +189,8 @@ where
         if const { SELECT & exact_core_plan::HOST_COMMANDS == 0 } {
             return;
         }
+        // The authored viewport settles element reveals against its own clip chain.
+        let authored = self.authored_test();
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -199,7 +201,7 @@ where
                     && (matches!(name, "selectText" | "setRangeText")
                         || (name == "openURL" && n == 1)))
                 || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)
-                || (Self::HOST_REVEALS && name == "scrollIntoView")
+                || (Self::HOST_REVEALS && name == "scrollIntoView" && (!authored || n != 4))
                 || (cfg!(exact_host_appkit) && exact_core_plan::appkit_command(name))
         });
         let session_id = self.view.scene.session();

@@ -206,8 +206,8 @@ pub struct NativeTables {
     #[cfg(feature = "gtk-live")]
     pub(crate) live_delivery: bool,
     mask: u8,
-    #[cfg(any(not(exact_native), target_os = "linux"))]
-    pub(crate) host: crate::AdmissionHost,
+    #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+    pub(crate) host: Option<crate::AdmissionHost>,
     #[cfg(exact_native)]
     check: Option<fn(&Plan, bool, &mut crate::Admission)>,
     #[cfg(exact_native)]
@@ -231,8 +231,8 @@ pub struct NativeTables {
 impl NativeTables {
     /// The desktop resolves scroll spacing on the same computed boxes as native hosts.
     pub const GTK: Self = Self {
-        #[cfg(any(not(exact_native), target_os = "linux"))]
-        host: crate::AdmissionHost::Gtk,
+        #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+        host: Some(crate::AdmissionHost::Gtk),
         ..Self::select::<{ u8::MAX }>()
     };
 
@@ -244,9 +244,11 @@ impl NativeTables {
     };
 
     /// The test runner can admit a native scene without installing a presenter.
-    #[cfg(not(exact_native))]
+    #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub const UIKIT_TEST: Self = Self {
-        host: crate::AdmissionHost::UIKit,
+        host: Some(crate::AdmissionHost::UIKit),
+        #[cfg(exact_native)]
+        check: Some(rows::check::<{ u8::MAX }, true>),
         ..Self::select::<{ u8::MAX }>()
     };
 
@@ -255,8 +257,8 @@ impl NativeTables {
             #[cfg(feature = "gtk-live")]
             live_delivery: false,
             mask: MASK,
-            #[cfg(any(not(exact_native), target_os = "linux"))]
-            host: crate::AdmissionHost::CURRENT,
+            #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+            host: None,
             #[cfg(exact_native)]
             presentation: if MASK & PRESENTATION != 0 {
                 Some(crate::presentation::resolve)
@@ -265,7 +267,7 @@ impl NativeTables {
             },
             #[cfg(exact_native)]
             check: if MASK & (FIELD | VIEWPORT | DIALOG | DIALOG_PART) != 0 {
-                Some(rows::check::<MASK>)
+                Some(rows::check::<MASK, false>)
             } else {
                 None
             },
@@ -414,7 +416,7 @@ mod rows {
     use exact_scene::{FieldHints, Side, Sides};
     use exact_schema::{NodeType, PropId};
 
-    pub(super) fn check<const MASK: u8>(
+    pub(super) fn check<const MASK: u8, const AUTHORED: bool>(
         plan: &super::Plan,
         apple: bool,
         admission: &mut crate::Admission,
@@ -430,7 +432,7 @@ mod rows {
                 let validate: fn(&str) -> bool = match PropId::from_wire(binding.id) {
                     Some(PropId::Command) if MASK & super::DIALOG_PART != 0 => {
                         let ok = crate::code::word_domain::<true>(plan, &binding, |s| {
-                            (cfg!(exact_host_appkit) || !super::is_popover_command(s))
+                            (AUTHORED || cfg!(exact_host_appkit) || !super::is_popover_command(s))
                                 && exact_scene::native_command(s).is_ok()
                         });
                         if !ok {
