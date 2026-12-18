@@ -768,23 +768,23 @@ pub(super) fn metric_with_roles(
 ) -> Option<Declaration> {
     let id = exact_kernel_style::StyleId::from_bit(u32::from(b.id))?;
     let is_paint = super::paint::field(id.name()).is_some();
-    if !is_paint {
-        super::style_operand(id)?;
-    }
-    let written = in_column(plan, b, value, column)?;
-    // Keep authored scale tokens separate from compiler-selected row metrics.
-    let row_length = !b.written
-        && value
-            .as_str()
-            .and_then(exact_kernel_style::style::metrics::named)
-            .is_some()
-        && super::style_operand(id).is_some_and(|p| p.font_relative_length());
-    if row_length {
+    let length = !is_paint && super::style_operand(id)?.font_relative_length();
+    let written = in_column(plan, b, value, column);
+    // A ramp can be written directly or supplied by the selected column.
+    if length {
         use exact_kernel_style::style::relative::{named_length, Unit};
-        if let Some(Unit::Ramp(index)) = written.as_str().and_then(named_length) {
+        let text = written.as_ref().unwrap_or(value).as_str();
+        if let Some(Unit::Ramp(index)) = text.and_then(named_length) {
             return Some(Declaration::Set(StyleValue::LengthRamp(index)));
         }
     }
+    let written = written?;
+    let row_length = length
+        && !b.written
+        && value
+            .as_str()
+            .and_then(exact_kernel_style::style::metrics::named)
+            .is_some();
     match parse_metric(plan, b, value, &written, column, allow_roles)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
