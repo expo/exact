@@ -27,5 +27,8 @@ extension SessionView {
     targetContentOffset: UnsafeMutablePointer<CGPoint>
   ) {
     targetContentOffset.pointee = snapped(scrollView, targetContentOffset.pointee)
+    armDeleteDismissal(self, scrollView, targetContentOffset.pointee.x)
   }
 }
+
+@inline(__always) private func armDeleteDismissal<T: UIView>(_: T, _: UIScrollView, _: CGFloat) {}
