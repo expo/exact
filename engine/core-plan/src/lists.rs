@@ -33,9 +33,11 @@ pub const EXTENT: &str = "list.extent-range. Reduce the number or height of list
 pub const VIEW: u32 = u32::MAX;
 
 pub fn uses_window(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        option(&b, PropId::Virtualized) && crate::literal_value(p, &b) == Some(Value::Bool(true))
-    })
+    p.bindings.iter().any(|b| sets_virtualized(p, &b, true))
+}
+
+fn sets_virtualized(p: &Plan, b: &BindingsRow, value: bool) -> bool {
+    option(b, PropId::Virtualized) && crate::literal_value(p, b) == Some(Value::Bool(value))
 }
 
 /// Every windowed list can move its visible key when rows are edited or measured
@@ -47,7 +49,9 @@ pub fn places(p: &Plan) -> bool {
 /// Whether a windowed list opens at its end.
 pub fn starts_at_end(p: &Plan) -> bool {
     (0..p.nodes.len()).map(|i| NodesId(i as u32)).any(|id| {
-        enabled(p, id) && Options::read(p, id, AdmissionHost::CURRENT).is_ok_and(|o| o.start_end)
+        enabled(p, id)
+            && Options::read(p, id, AdmissionHost::CURRENT, exact_core_eval::lower)
+                .is_ok_and(|o| o.start_end)
     })
 }
 
@@ -63,36 +67,37 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 
 #[inline(always)]
 fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static str> {
-    let (expected, gap) = if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
-        ("block", "list.window-axis")
-    } else if option(b, PropId::ScrollStart) {
-        return match Scan::default().literal(&p.code_at(b.expr)) {
-            Ok(Literal::Str(id)) if p.str(id) == "start" || (end && p.str(id) == "end") => None,
-            _ => Some("list.window-policy"),
-        };
-    } else if option(b, PropId::ScrollRestoration)
-        || option(b, PropId::KeepMounted)
-        || option(b, PropId::EstimatedItemWidth)
-    {
-        return Some("list.window-policy");
-    } else {
-        return None;
+    let word = || match Scan::default().literal(&p.code_at(b.expr)) {
+        Ok(Literal::Str(id)) => Some(p.str(id)),
+        _ => None,
     };
-    match Scan::default().literal(&p.code_at(b.expr)) {
-        Ok(Literal::Str(id)) if p.str(id) == expected => None,
-        _ => Some(gap),
+    if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
+        return (word() != Some("block")).then_some("list.window-axis");
+    }
+    if option(b, PropId::ScrollStart) {
+        let allowed = matches!(word(), Some(s) if s == "start" || (end && s == "end"));
+        return (!allowed).then_some("list.window-policy");
+    }
+    (option(b, PropId::ScrollRestoration)
+        || option(b, PropId::KeepMounted)
+        || option(b, PropId::EstimatedItemWidth))
+    .then_some("list.window-policy")
+}
+
+fn window_option(b: &BindingsRow) -> Option<&'static str> {
+    if option(b, PropId::Virtualized) {
+        Some("virtualized")
+    } else if option(b, PropId::InitialItemCount) {
+        Some("initialItemCount")
+    } else if option(b, PropId::ReachMargin) {
+        Some("reachMargin")
+    } else {
+        None
     }
 }
 
 pub(crate) fn owned_option(b: &BindingsRow) -> bool {
-    [
-        PropId::Virtualized,
-        PropId::InitialItemCount,
-        PropId::ReachMargin,
-        PropId::ScrollFollowEnd,
-    ]
-    .into_iter()
-    .any(|id| option(b, id))
+    option(b, PropId::ScrollFollowEnd) || window_option(b).is_some()
 }
 
 fn bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = BindingsRow> + '_ {
@@ -140,10 +145,7 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
 
 pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
     p.node(id).node_type == NodeType::List as u8
-        && bindings(p, id).any(|b| {
-            option(&b, PropId::Virtualized)
-                && crate::literal_value(p, &b) == Some(Value::Bool(true))
-        })
+        && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }
 
 pub(crate) struct FollowReader {
@@ -175,7 +177,12 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 }
 
 impl Options {
-    pub fn read(p: &Plan, id: NodesId, host: AdmissionHost) -> Result<Self, &'static str> {
+    pub fn read(
+        p: &Plan,
+        id: NodesId,
+        host: AdmissionHost,
+        lower: impl Fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>,
+    ) -> Result<Self, &'static str> {
         use PropId::{
             EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd, ScrollStart,
         };
@@ -221,7 +228,7 @@ impl Options {
                         || host == AdmissionHost::Portable && !cfg!(target_family = "wasm"))
                         && crate::code::boolean_choice(p, p.node(id).arm, &b) =>
                 {
-                    let body = exact_core_eval::lower(&bytes).map_err(|_| "list.follow-end")?;
+                    let body = lower(&bytes).map_err(|_| "list.follow-end")?;
                     follow_reader = Some(Rc::new(FollowReader {
                         body: body.into(),
                         reads: BTreeSet::new(),
@@ -834,32 +841,20 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.window-unlinked".into(), AdmissionSite::Node(id));
         return;
     }
-    for (site, b) in binding_sites(p, id) {
-        let name = if option(&b, PropId::Virtualized) {
-            "virtualized"
-        } else if option(&b, PropId::InitialItemCount) {
-            "initialItemCount"
-        } else if option(&b, PropId::ReachMargin) {
-            "reachMargin"
-        } else {
-            continue;
-        };
-        if !virtualized
-            && !(list
-                && name == "virtualized"
-                && crate::literal_value(p, &b) == Some(Value::Bool(false)))
-        {
-            count(format!("value.prop.{name}"), site);
+    if !virtualized {
+        for (site, b) in binding_sites(p, id) {
+            if list && sets_virtualized(p, &b, false) {
+                continue;
+            }
+            if let Some(name) = window_option(&b) {
+                count(format!("value.prop.{name}"), site);
+            }
         }
-    }
-    if n.handlers.iter().any(|h| {
-        matches!(
-            p.handler(h).event,
-            EventKind::Reachstart | EventKind::Reachend
-        )
-    }) && !virtualized
-    {
-        count("list.edge-without-window".into(), AdmissionSite::Node(id));
+        use EventKind::{Reachend, Reachstart};
+        let edge = |h| matches!(p.handler(h).event, Reachstart | Reachend);
+        if n.handlers.iter().any(edge) {
+            count("list.edge-without-window".into(), AdmissionSite::Node(id));
+        }
     }
     if list {
         let images = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
@@ -874,7 +869,7 @@ pub(super) fn inspect<const SELECT: u32>(
     if !virtualized {
         return;
     }
-    if let Err(reason) = Options::read(p, id, host) {
+    if let Err(reason) = Options::read(p, id, host, links.body.lower) {
         count(reason.into(), AdmissionSite::Node(id));
     }
     if links.regions.is_none_or(|r| r.kept.is_none()) {
