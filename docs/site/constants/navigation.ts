@@ -2,6 +2,7 @@ export type NavPage = {
   route: string;
   path: string;
   source: string;
+  movedSectionsFrom?: string;
   description?: string;
   split?: boolean;
   sectionDescriptions?: Record<string, string>;
@@ -87,14 +88,64 @@ export const sections: NavSection[] = [
         },
       },
       {
-        route: 'webData',
+        route: 'typescript',
+        path: '/docs/learn/typescript',
+        source: 'site/pages/typescript.md',
+        description: 'Export TypeScript functions to Contract, return failures with codes and see what ibex allows.',
+      },
+      {
+        route: 'forma',
+        path: '/docs/learn/forma',
+        source: 'site/pages/forma.md',
+        description: 'Name colours, lengths and app modes in app.forma, check them on each host and edit them while the app runs.',
+      },
+      {
+        route: 'styles',
+        path: '/docs/learn/styles',
+        source: 'site/pages/styles.md',
+        description: 'Reuse styles, style states and parts, bundle fonts, draw symbols and lay out around safe areas and folds.',
+      },
+      {
+        route: 'motion',
+        path: '/docs/learn/motion',
+        source: 'site/pages/motion.md',
+        description: 'Animate changes with transitions and keyframes, respect reduced motion, and add drag, swipe and photo gestures.',
+      },
+      {
+        route: 'studio',
+        path: '/docs/learn/studio',
+        source: 'site/pages/studio.md',
+        description: 'Declare app states in a scenarios file, open them side by side and change a design token on all of them.',
+      },
+      {
+        route: 'data',
         path: '/docs/learn/data',
+        source: 'site/pages/data.md',
+        description: 'Save settings across launches, keep records in a collection and see which hosts store them.',
+      },
+      {
+        route: 'webData',
+        path: '/docs/learn/data-on-the-web',
+        movedSectionsFrom: '/docs/learn/data',
         source: '@main/web/DATA.md',
         description: 'Connect a page to files, TypeScript, collections and network requests.',
       },
       {
-        route: 'webInteractions',
+        route: 'signIn',
+        path: '/docs/learn/sign-in',
+        source: 'site/pages/sign-in.md',
+        description: 'Sign in with OAuth on iOS or a cookie session on the web, and send a token with a request.',
+      },
+      {
+        route: 'interactions',
         path: '/docs/learn/interactions',
+        source: 'site/pages/interactions.md',
+        description: 'Handle forms, focus, keys, dialogs, menus, scrolling, lists, drags and gestures on each host.',
+      },
+      {
+        route: 'webInteractions',
+        path: '/docs/learn/browser-interactions',
+        movedSectionsFrom: '/docs/learn/interactions',
         source: '@main/web/INTERACTIONS.md',
         description: 'Build interactive controls with events, state and browser navigation.',
       },
@@ -109,12 +160,6 @@ export const sections: NavSection[] = [
         path: '/docs/learn/games',
         source: '@main/game/GUIDE.md',
         description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
-      },
-      {
-        route: 'typescript',
-        path: '/docs/learn/typescript',
-        source: 'site/pages/typescript.md',
-        description: 'Call a TypeScript function from a Contract resource and display the result on a web page.',
       },
     ],
   },
@@ -177,6 +222,12 @@ export const sections: NavSection[] = [
         description: 'Check the elements, attributes and styles the web compiler accepts.',
       },
       {
+        route: 'controls',
+        path: '/docs/reference/controls',
+        source: 'site/pages/controls.md',
+        description: 'See which native control each host draws for a button, switch, select or slider, and how to name it.',
+      },
+      {
         route: 'webBuild',
         path: '/docs/reference/web',
         source: '@main/web/README.md',
@@ -214,8 +265,8 @@ export const sections: NavSection[] = [
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
-  { title: 'Learn', routes: ['contractForHumans', 'webData', 'modules', 'game'] },
-  { title: 'Reference', routes: ['commands', 'diagnostics', 'elements'] },
+  { title: 'Learn', routes: ['contractForHumans', 'data', 'interactions', 'forma', 'motion', 'modules'] },
+  { title: 'Reference', routes: ['commands', 'diagnostics', 'elements', 'controls'] },
 ];
 
 export const headTitles: Record<string, string> = {
