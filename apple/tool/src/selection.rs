@@ -511,6 +511,7 @@ pub fn native_hints(plan: &exact_plan::Plan) -> bool {
             .iter()
             .any(|b| exact_core_plan::presentation::rotates(&b))
         || press_haptics(plan)
+        || scroll_drag_start(plan)
         || exact_apple_stamp::classify::system_bars(plan)
         || authored_native_hints(plan)
         // The placement table is native (LLP 1172.002.001).
@@ -870,6 +871,12 @@ pub(crate) fn style_refusals_for_product(
         .collect()
 }
 
+pub(crate) fn scroll_drag_start(plan: &exact_plan::Plan) -> bool {
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Scrolldragstart)
+}
+
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
 /// only for authored callbacks (LLP 1172.005 E2).
 pub fn reports(plan: &exact_plan::Plan) -> bool {
@@ -879,7 +886,9 @@ pub fn reports(plan: &exact_plan::Plan) -> bool {
         || plan.handlers.iter().any(|handler| {
             matches!(
                 handler.event,
-                exact_plan::EventKind::Scroll | exact_plan::EventKind::Scrollend
+                exact_plan::EventKind::Scroll
+                    | exact_plan::EventKind::Scrollend
+                    | exact_plan::EventKind::Scrolldragstart
             )
         })
 }

@@ -541,7 +541,7 @@ where
     }
 
     #[cfg(exact_native)]
-    pub(super) fn validate_refresh_input(
+    pub(super) fn validate_scroll_action(
         &self,
         target: Option<Target>,
         request: u64,
@@ -560,14 +560,15 @@ where
     }
 
     #[cfg(exact_native)]
-    pub(super) fn dispatch_native_refresh(
+    pub(super) fn dispatch_scroll_action(
         &mut self,
         target: Target,
+        event: EventKind,
         request: u64,
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if let Some(verdict) = self.validate_refresh_input(Some(target), request, value) {
+        if let Some(verdict) = self.validate_scroll_action(Some(target), request, value) {
             return verdict;
         }
         let Some(id) = self.live_native_slot(target, true) else {
@@ -578,12 +579,12 @@ where
                 .sites
                 .site(s.core(), id)
                 .is_some_and(|(k, _)| k == Kind::Scroll)
-                && s.handler(id, exact_plan::EventKind::Refresh).is_some()
+                && s.handler(id, event).is_some()
         });
         if !accepts {
             return Verdict::Dropped;
         }
-        self.deliver_action(id, exact_plan::EventKind::Refresh, None, writes)
+        self.deliver_action(id, event, None, writes)
     }
 
     /// Dispatch an input already checked against a companion scene publisher.
@@ -635,9 +636,12 @@ where
                 {
                     return Verdict::AppRefused;
                 }
-                if *kind == exact_scene::NativeEvent::Refresh {
+                if matches!(
+                    kind,
+                    exact_scene::NativeEvent::Refresh | exact_scene::NativeEvent::ScrollDragStart
+                ) {
                     if let Some(verdict) =
-                        self.validate_refresh_input(Some(target), *request, value)
+                        self.validate_scroll_action(Some(target), *request, value)
                     {
                         return verdict;
                     }
@@ -690,11 +694,11 @@ where
             }
             #[cfg(exact_native)]
             Event::Native {
-                kind: exact_scene::NativeEvent::Refresh,
+                kind: exact_scene::NativeEvent::Refresh | exact_scene::NativeEvent::ScrollDragStart,
                 request,
                 ref value,
                 ..
-            } if self.validate_refresh_input(None, request, value).is_some() => {
+            } if self.validate_scroll_action(None, request, value).is_some() => {
                 return Verdict::AppRefused;
             }
             Event::Observed { record, .. } => {
@@ -742,14 +746,13 @@ where
             }
             if let Event::Native {
                 target,
-                kind: exact_scene::NativeEvent::Refresh,
+                kind:
+                    kind @ (exact_scene::NativeEvent::Refresh
+                    | exact_scene::NativeEvent::ScrollDragStart),
                 ..
             } = &event
             {
-                if self
-                    .navigable(*target, exact_scene::NativeEvent::Refresh)
-                    .is_none()
-                {
+                if self.navigable(*target, *kind).is_none() {
                     return Err(Verdict::Dropped);
                 }
             }
@@ -838,6 +841,7 @@ where
                         | exact_scene::NativeEvent::Message
                         | exact_scene::NativeEvent::Submit
                         | exact_scene::NativeEvent::Refresh
+                        | exact_scene::NativeEvent::ScrollDragStart
                 ) || field_event(kind);
                 if revision != target.revision || generation != target.generation || !allowed {
                     return Err(Verdict::Dropped);

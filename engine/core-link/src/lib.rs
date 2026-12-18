@@ -741,7 +741,9 @@ fn emit_for_with_sites(
     if p.handlers.iter().any(|h| {
         matches!(
             h.event,
-            exact_plan::EventKind::Scroll | exact_plan::EventKind::Scrollend
+            exact_plan::EventKind::Scroll
+                | exact_plan::EventKind::Scrollend
+                | exact_plan::EventKind::Scrolldragstart
         )
     }) {
         property_mask |= exact_core_plan::SCROLL_ACTIONS;

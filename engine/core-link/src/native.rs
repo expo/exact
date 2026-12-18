@@ -383,6 +383,13 @@ pub(super) fn require_presenters(
     native_target: Option<NativeTarget>,
 ) -> Result<(), String> {
     let scene = native_target.and_then(|target| target.scene_admission);
+    if scene.is_none()
+        && p.handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Scrolldragstart)
+    {
+        return Err("scrolldragstart requires the native UIKit scroll delegate".into());
+    }
     if scene.is_none() && exact_core_plan::uses_text_selection(p) {
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }

@@ -455,6 +455,7 @@ pub(crate) struct OwnerPolicy {
     pub controller_margins: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
+    pub scroll_drag_start: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
     pub routed: bool,
@@ -586,6 +587,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             }),
         scroll_geometry: crate::selection::geometry_scroll(plan),
         scroll_indicators: crate::selection::scroll_indicators(plan),
+        scroll_drag_start: crate::selection::scroll_drag_start(plan),
         scroll_changes: plan
             .handlers
             .iter()
