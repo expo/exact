@@ -1,8 +1,7 @@
 //! The `#[test]` functions of a package's own targets, each by the name the
 //! test harness gives it: its module path from the target's root, then the
 //! function. Modules are followed from each target's root file through its
-//! `mod` declarations, as the compiler finds them, so a file of a nested
-//! package or a file no target declares is never read.
+//! `mod` declarations and literal `include!("…")` paths.
 //!
 //! The sources are read with a small lexer that skips comments, strings and
 //! character literals. A test a macro generates is not found, so a check
@@ -186,76 +185,64 @@ fn read_module(
         }
     });
     let tokens = lex(&text);
-    let mut inline: Vec<(String, usize)> = Vec::new();
-    let mut attrs: Vec<String> = Vec::new();
+    let mut path = prefix.to_vec();
+    let mut inline = Vec::new();
+    let mut attrs = Vec::new();
     let mut braces = 0usize;
-    let mut i = 0;
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Attr(a) => attrs.push(a.clone()),
-            Token::Open => {
-                braces += 1;
-                attrs.clear();
+    for i in 0..tokens.len() {
+        match &tokens[i..] {
+            [Token::Attr(a), ..] => {
+                attrs.push(a.clone());
+                continue;
             }
-            Token::Close => {
-                braces = braces.saturating_sub(1);
-                while inline.last().is_some_and(|(_, at)| *at > braces) {
+            [Token::Open, ..] => braces += 1,
+            [Token::Close, ..] => {
+                if inline.last() == Some(&braces) {
                     inline.pop();
+                    path.pop();
                 }
-                attrs.clear();
+                braces = braces.saturating_sub(1);
             }
-            Token::Semi | Token::Other => attrs.clear(),
-            Token::Ident(word) if word == "mod" => {
-                if let Some(Token::Ident(name)) = tokens.get(i + 1) {
-                    let mut path: Vec<String> = prefix.to_vec();
-                    path.extend(inline.iter().map(|(n, _)| n.clone()));
+            [Token::Include(file), ..] => {
+                let target = parent.join(file);
+                let dir = target.parent().map(Path::to_path_buf);
+                read_module(&target, &path, dir, out, depth + 1);
+            }
+            [Token::Ident(word), Token::Ident(name), Token::Open, ..] if word == "mod" => {
+                inline.push(braces + 1);
+                path.push(name.clone());
+            }
+            [Token::Ident(word), Token::Ident(name), Token::Semi, ..] if word == "mod" => {
+                let here = path[prefix.len()..]
+                    .iter()
+                    .fold(children.clone(), |d, n| d.join(n));
+                let (target, dir) = if let Some(p) = path_attribute(&attrs) {
+                    let target = if inline.is_empty() { &parent } else { &here }.join(p);
+                    let dir = target.parent().map(Path::to_path_buf);
+                    (target, dir)
+                } else {
+                    let flat = here.join(format!("{name}.rs"));
+                    let nested = here.join(name).join("mod.rs");
+                    (if flat.is_file() { flat } else { nested }, None)
+                };
+                path.push(name.clone());
+                read_module(&target, &path, dir, out, depth + 1);
+                path.pop();
+            }
+            [Token::Ident(word), Token::Ident(name), ..] if word == "fn" => {
+                if attrs.iter().any(|a| is_test(a)) {
                     path.push(name.clone());
-                    match tokens.get(i + 2) {
-                        Some(Token::Open) => {
-                            braces += 1;
-                            inline.push((name.clone(), braces));
-                            i += 2;
-                        }
-                        Some(Token::Semi) => {
-                            let here = inline.iter().fold(children.clone(), |d, (n, _)| d.join(n));
-                            match path_attribute(&attrs) {
-                                Some(p) => {
-                                    let base = if inline.is_empty() { &parent } else { &here };
-                                    let target = base.join(p);
-                                    let dir = target.parent().map(Path::to_path_buf);
-                                    read_module(&target, &path, dir, out, depth + 1);
-                                }
-                                None => {
-                                    let flat = here.join(format!("{name}.rs"));
-                                    let nested = here.join(name).join("mod.rs");
-                                    let found = if flat.is_file() { flat } else { nested };
-                                    read_module(&found, &path, None, out, depth + 1);
-                                }
-                            }
-                            i += 2;
-                        }
-                        _ => {}
-                    }
+                    out.push(Test {
+                        name: path.join("::"),
+                        ignored: attrs.iter().any(|a| attr_path(a) == "ignore"),
+                    });
+                    path.pop();
                 }
-                attrs.clear();
             }
-            Token::Ident(word) if word == "fn" => {
-                if let Some(Token::Ident(name)) = tokens.get(i + 1) {
-                    if attrs.iter().any(|a| is_test(a)) {
-                        let mut path: Vec<String> = prefix.to_vec();
-                        path.extend(inline.iter().map(|(n, _)| n.clone()));
-                        path.push(name.clone());
-                        out.push(Test {
-                            name: path.join("::"),
-                            ignored: attrs.iter().any(|a| attr_path(a) == "ignore"),
-                        });
-                    }
-                }
-                attrs.clear();
-            }
-            Token::Ident(_) => {}
+            [Token::Ident(_), ..] => continue,
+            _ => {}
         }
-        i += 1;
+        attrs.clear();
     }
 }
 
@@ -290,6 +277,7 @@ enum Token {
     Ident(String),
     /// An outer attribute's text, between `#[` and `]`.
     Attr(String),
+    Include(String),
     Open,
     Close,
     Semi,
@@ -336,14 +324,17 @@ fn lex(text: &str) -> Vec<Token> {
                 i += 1;
             }
             let word: String = s[start..i].iter().collect();
-            let raw_prefix = matches!(word.as_str(), "r" | "br" | "cr");
-            if raw_prefix && (s.get(i) == Some(&'"') || s.get(i) == Some(&'#')) {
-                let mut hashes = 0;
-                let mut j = i;
-                while s.get(j) == Some(&'#') {
-                    hashes += 1;
-                    j += 1;
+            if word == "include" && s[i..].starts_with(&['!', '(', '"']) {
+                let end = skip_string(&s, i + 3);
+                if s.get(end) == Some(&')') {
+                    out.push(Token::Include(s[i + 3..end - 1].iter().collect()));
+                    i = end + 1;
+                    continue;
                 }
+            }
+            if matches!(word.as_str(), "r" | "br" | "cr") {
+                let hashes = s[i..].iter().take_while(|&&c| c == '#').count();
+                let j = i + hashes;
                 if s.get(j) == Some(&'"') {
                     i = skip_raw_string(&s, j + 1, hashes);
                     continue;
@@ -520,7 +511,8 @@ name = "p"
 edition = "2021"
 "#,
             ),
-            ("actual.rs", "#[test] fn actual() {}"),
+            ("actual.rs", "mod suite { include!(\"support/cases.rs\"); }"),
+            ("support/cases.rs", "#[test] fn actual() {}"),
             ("examples/alt.rs", "#[test] fn shadowed() {}"),
             ("examples/demo/main.rs", "#[test] fn scheduled() {}"),
             ("examples/extra.rs", "#[test] fn optional() {}"),
@@ -557,14 +549,18 @@ edition = "2021"
         assert_eq!(lib, ["a::b::waits", "a::inline::deep", "tests::root_case"]);
         assert_eq!(names(&targets, Kind::Test), ["part::integration"]);
         let examples = names(&targets, Kind::Example);
-        assert_eq!(examples, ["scheduled", "actual", "scheduled", "optional"]);
+        assert_eq!(
+            examples,
+            ["scheduled", "suite::actual", "scheduled", "optional"]
+        );
         let workspace = crate::checks::Workspace::read(&dir).unwrap();
         let check = |args: &str| workspace.resolve(&format!("cargo test -p p {args}"));
         assert!(check("--all-features --example alt shadowed").is_err());
         assert!(check("--all-features actual").is_err());
         assert!(check("--no-default-features scheduled").is_err());
         assert!(check("--examples actual").is_err());
-        assert!(check("--example alt actual").is_err());
+        let missing = check("--example alt actual").unwrap_err();
+        assert!(missing.contains("--features base,trial"), "{missing}");
         assert!(check("--example alt --lib root_case").is_err());
         assert!(check("--no-default-features -F trial --examples actual").is_err());
         check("--features trial --example alt actual").unwrap();
@@ -582,7 +578,8 @@ edition = "2021"
         check("--example extra optional").unwrap();
         assert!(check("optional").is_err());
         assert!(check("--tests optional").is_err());
-        assert!(check("--example missing").is_err());
+        let missing = check("--example missing").unwrap_err();
+        assert!(missing.contains("no example target `missing`"), "{missing}");
         assert!(check("--example demo optional").is_err());
         assert!(targets[0]
             .tests
