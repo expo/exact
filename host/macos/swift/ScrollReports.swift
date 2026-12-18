@@ -77,6 +77,50 @@ struct MacAppliedPlacement {
 }
 
 extension SessionView {
+  var scrollReports: MacScrollReports {
+    if let existing = scrollReportsStorage as? MacScrollReports { return existing }
+    let created = MacScrollReports()
+    scrollReportsStorage = created
+    return created
+  }
+
+  func clearMacScrollReports(for id: UInt32) {
+    (scrollReportsStorage as? MacScrollReports)?.removeNode(id)
+  }
+
+  /// Answer after the revision that carried the request is accepted, before the
+  /// position reports its move causes.
+  func answerMacPlacement(_ answer: MacPlacementAnswer) {
+    scrollReports.answers.append(answer)
+    armMacScrollFlush()
+  }
+
+  func armMacScrollFlush() {
+    guard scrollReports.observer == nil else { return }
+    // A busy loop can skip sleep for several clip movements. Give the
+    // worker the latest offset before the next batch of sources in that case.
+    let activities: CFRunLoopActivity =
+      macCoreOffMain ? [.beforeSources, .beforeWaiting] : .beforeWaiting
+    let obs = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, false, 1_000_000) {
+      [weak self] _, _ in
+      self?.flushMacScrollReports()
+    }
+    scrollReports.observer = obs
+    CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
+  }
+
+  func flushMacScrollSettled(_ scroll: SceneScrollView) {
+    let id = scroll.nodeId
+    if scrollReports.skipped.contains(id) || scrollReports.settle.contains(id)
+      || scroll.movedGeneration != nil
+    {
+      enqueueMacScroll(scroll, allowQuiet: false, interactive: false)
+      flushMacScrollReports(finishedOnly: true)
+    }
+    // Re-hit-test hover/cursor once scrolling rests under a stationary pointer (`Exact2 Trap 31`).
+    refreshPointerTarget()
+  }
+
   /// Send placement answers in order with the offset a report of each list carries,
   /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
   func flushMacListPlacements() -> Bool {

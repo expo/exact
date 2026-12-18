@@ -11,21 +11,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// One structured macOS target admission refusal with actionable guidance.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacosAdmissionRefusal {
     pub key: Option<String>,
     pub sites: BTreeSet<AdmissionSite>,
     pub message: String,
     pub guidance: Option<String>,
-}
-
-fn refusal(key: Option<&str>, message: String) -> MacosAdmissionRefusal {
-    MacosAdmissionRefusal {
-        key: key.map(str::to_owned),
-        sites: BTreeSet::new(),
-        message,
-        guidance: None,
-    }
 }
 
 /// The AppKit product starts a collection with an installation-scoped directory.
@@ -114,24 +105,6 @@ pub fn admit_plan(
     check_macos_plan(plan, app_dir, is_origin, true)
 }
 
-fn check_clipboard(
-    plan: &Plan,
-    app_dir: &Path,
-    is_origin: bool,
-) -> Result<(), MacosAdmissionRefusal> {
-    if !exact_core_plan::clipboard_writer_required(plan) {
-        return Ok(());
-    }
-    let result = if is_origin {
-        Err("copyText requires a standalone AppKit product with the clipboard writer linked".into())
-    } else {
-        contract::Manifest::read(app_dir).and_then(|manifest| {
-            exact_apple_tool::build::clipboard::clipboard_writer(plan, &manifest.json).map(|_| ())
-        })
-    };
-    result.map_err(|message| refusal(Some("command.copyText"), message))
-}
-
 /// Opening a list at its end needs the scene consumer of placement requests, which only a
 /// standalone product with a captured session links (LLP 1172.002.001). Following later
 /// appends needs no consumer.
@@ -143,10 +116,11 @@ pub(crate) fn check_list_placement(
     if (linked && !is_origin) || !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
-    Err(refusal(
-        Some("list.window-policy"),
-        r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#.into(),
-    ))
+    Err(MacosAdmissionRefusal {
+        key: Some("list.window-policy".into()),
+        message: r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#.into(),
+        ..Default::default()
+    })
 }
 
 pub(super) fn plan_refusals(
@@ -216,9 +190,40 @@ pub(super) fn plan_refusals(
     }
     let (mut out, has_motion) = presentation_refusals(plan);
     out.extend(refusals.into_values());
-    out.extend(check_clipboard(plan, app_dir, is_origin).err());
+    if exact_core_plan::clipboard_writer_required(plan) {
+        use exact_apple_tool::build::clipboard::clipboard_writer;
+        let result = if is_origin {
+            let why =
+                "copyText requires a standalone AppKit product with the clipboard writer linked";
+            Err(why.into())
+        } else {
+            contract::Manifest::read(app_dir)
+                .and_then(|m| clipboard_writer(plan, &m.json).map(|_| ()))
+        };
+        if let Err(message) = result {
+            out.push(MacosAdmissionRefusal {
+                key: Some("command.copyText".into()),
+                message,
+                ..Default::default()
+            });
+        }
+    }
     if is_origin {
         out.extend(check_list_placement(plan, true, false).err());
+    }
+    if exact_core_plan::wakelock_required(plan) {
+        let message = match crate::build::app_has_worlds(app_dir) {
+            Ok(false) if !is_origin => return (out, has_motion),
+            Ok(_) => "This macOS host has no screen wake reader".into(),
+            Err(error) => error,
+        };
+        let fix = "Omit `wakelock` or build a standalone AppKit app without a world.";
+        out.push(MacosAdmissionRefusal {
+            key: Some("prop.wakelock".into()),
+            message,
+            guidance: Some(fix.into()),
+            ..Default::default()
+        });
     }
     (out, has_motion)
 }
@@ -230,22 +235,21 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<(), Vec<MacosAdmissionRefusal>> {
-    let validation = MacosAppConfig::load(app_dir).and_then(|config| {
-        config.validate_workspace(plan)?;
-        crate::resources::plan(app_dir)?;
-        crate::launch::sources(app_dir, &config.launch)?;
-        crate::reader::documents(plan, app_dir, is_origin)?;
-        Ok(config)
-    });
-    let general = |message| vec![refusal(None, message)];
-    let config = validation.map_err(general)?;
+    let refusal = |message, node: Option<_>| MacosAdmissionRefusal {
+        sites: node.into_iter().map(AdmissionSite::Node).collect(),
+        message,
+        ..Default::default()
+    };
+    let general = |message| vec![refusal(message, None)];
+    let config = MacosAppConfig::load(app_dir).map_err(general)?;
+    config.validate_workspace(plan).map_err(general)?;
+    crate::resources::plan(app_dir).map_err(general)?;
+    crate::launch::sources(app_dir, &config.launch).map_err(general)?;
+    crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
     exact_apple_tool::build::native_views::local::check_macos(plan, app_dir).map_err(|errors| {
         errors
             .into_iter()
-            .map(|error| MacosAdmissionRefusal {
-                sites: error.node.into_iter().map(AdmissionSite::Node).collect(),
-                ..refusal(None, error.message)
-            })
+            .map(|e| refusal(e.message, e.node))
             .collect::<Vec<_>>()
     })?;
     crate::calls::compile(plan, app_dir, &config, is_origin, false).map_err(general)?;

@@ -86,6 +86,29 @@ MainActor.assumeIsolated {
   precondition(offset() == 120, "an append lost the requested end")
   _ = answers()
 
+  // AppKit can move the clip at mouse-up without a drag. Only movement
+  // along a held scrollbar cancels the end requested during an append.
+  let window = NSWindow(
+    contentRect: list.frame, styleMask: [.titled], backing: .buffered, defer: false)
+  for drag in [false, true] {
+    let saved = list.verticalScroller
+    if drag { list.verticalScroller = HeldScroller(frame: NSMakeRect(0, 0, 12, 200)) }
+    knobEvent(.leftMouseDown, in: window)
+    center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+    epoch += 1
+    _ = answers()
+    knobEvent(.leftMouseDragged, in: window)
+    host.publish(8, kind: 0, epoch: epoch)
+    update(drag ? 18 : 17)
+    precondition(offset() == (drag ? 140 : 120))
+    knobEvent(.leftMouseUp, in: window, at: CGPoint(x: 0, y: drag ? 10 : 0))
+    move(80)
+    center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+    precondition(offset() == (drag ? 80 : 140), "wrong appended end on release, drag=\(drag)")
+    precondition(answers().contains(answer(host.sequence, cancelled: drag)))
+    if drag { list.verticalScroller = saved }
+  }
+
   // A run's totals of 20 then 35 move the reader 35 points, whichever snapshots arrive.
   update(20)
   moveAway(100)

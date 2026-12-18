@@ -212,6 +212,7 @@ type Report = exact_partition_writer::Report<CollectionCapability>;
 pub(super) struct PreparedCollection {
     compiled: contract::CompiledCollection,
     authored: bool,
+    pub(super) offline_images: bool,
     app_id: String,
     path: PathBuf,
     default_path: bool,
@@ -294,6 +295,7 @@ impl PreparedCollection {
         Ok(Self {
             compiled,
             authored: false,
+            offline_images: false,
             app_id,
             path,
             default_path,
@@ -549,6 +551,7 @@ pub(crate) fn launch_prepared<D: Door>(
     let PreparedCollection {
         compiled,
         authored,
+        offline_images,
         app_id,
         path,
         default_path,
@@ -585,7 +588,15 @@ pub(crate) fn launch_prepared<D: Door>(
             epoch: launched.epoch,
             draws: Draws::Live(Box::new(draw)),
         };
-        compiled_with_application(&compiled, identity, origin, selection, authored).map(Opened)
+        compiled_with_application(
+            &compiled,
+            identity,
+            origin,
+            selection,
+            authored,
+            offline_images,
+        )
+        .map(Opened)
     };
     let refused = |why| rendered(app, &app_id, why);
     let directory = collection_directory(&app_id, &name);
@@ -907,6 +918,12 @@ impl<D: Door> Engine for Collected<D> {
 /// Journal replay rebuilds an engine, which an origin session refuses ([`NO_REMAKE`]): its
 /// replay entries are reached only past that refusal, and refuse.
 impl<D: Door> Carries for Collected<D> {
+    fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
+        let result = self.engine.test_clock(step);
+        self.post_released();
+        result
+    }
+
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
         self.engine.take_calls()
     }
@@ -959,26 +976,11 @@ impl<D: Door> Resolved for Collected<D> {
     fn state_schema(&self) -> Result<String, String> {
         self.engine.engine().state_schema()
     }
-    fn test_value(&self, path: &str) -> Result<api::TestValue, String> {
-        self.engine.engine().test_value(path)
-    }
-    fn test_matches(&self, path: &str, comparison: &api::TestComparison) -> Result<(), String> {
-        self.engine.engine().test_matches(path, comparison)
-    }
-    fn test_failure(&self, work: &state::Seen) -> Result<Option<api::TestFailure>, String> {
-        self.engine.engine().test_failure(work)
+    fn read_engine(&self) -> Result<&CoreEngine, String> {
+        Ok(self.engine.engine())
     }
     fn screen(&self) -> Result<Vec<String>, String> {
         self.engine.engine().screen()
-    }
-    fn test_focus(&self) -> Result<Option<u32>, String> {
-        Ok(self.engine.engine().authored_focus())
-    }
-    fn drag_offer(&self, node: u32) -> Result<Vec<exact_core_engine::Offered>, String> {
-        self.engine.engine().offered(node)
-    }
-    fn named(&self, name: &str) -> Result<Vec<u32>, String> {
-        self.engine.engine().named_controls(name)
     }
     fn resolved(&self) -> Result<Option<Tables>, String> {
         self.engine.engine().walk()
