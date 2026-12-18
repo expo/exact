@@ -424,9 +424,20 @@ assert!(!stalled(start, lane, [(Vec3::Z * 0.1, 0.1)]));
 let clear = (1..=60).map(|i| (Vec3::X * (i as f32 * 0.02), 0.02));
 assert!(!stalled(start, lane, clear));
 assert!(!stalled(start, lane, [(start, 0.0); 60]));
+
+let turn = start + lane;
+let detour = |forward: f32| {
+    let side = 0.5 - forward;
+    let at = turn + Vec3::Z * side;
+    [(at, side), (at - Vec3::X * forward, forward)]
+};
+assert!(stalled(turn, -lane, detour(0.1)));
+assert!(!stalled(turn, -lane, detour(0.125)));
 ```
 
-Check one second at a time. This example runs at 60 Hz and ignores walks shorter than half a metre. To allow for detours it requires only a quarter of the distance along the lane. Choose the limits for your route. Reset the check at each planned turn so a return trip cannot cancel the outward walk. On failure, log the character, tick and both distances.
+Check one second at a time (60 ticks here). This example flags a stall when the walker covers at least half a metre but advances less than a quarter of that distance along the lane. Choose the limits for your route. On failure, log the character, tick and both distances.
+
+Reset the check at each planned turn so a return trip cannot cancel the outward walk. Both detours on the way back cover half a metre. The first advances only 10 cm along the lane. The second advances 12.5 cm and passes.
 
 ## Layer a gesture over a run
 
