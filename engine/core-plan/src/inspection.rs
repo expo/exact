@@ -563,7 +563,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             continue;
         }
         if host != AdmissionHost::UIKit && key == "style.press_haptic" {
-            c.check_press_target = crate::active_press_cue(p, &b);
+            c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(p.code(b.expr)) {
                 Ok(value) => {
