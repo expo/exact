@@ -215,17 +215,12 @@ fn seeded_device_routes_keep_the_origin_boundary() {
         assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
     }
     let link = compile("link href=path(\"home\"):\n          text \"Home\"");
-    let result = origin::describe(dir, link.clone(), true);
-    if cfg!(feature = "commands") {
-        let (linked, routes) = result.unwrap();
-        assert!(linked
-            .provider(&routes)
-            .protocol()
-            .ends_with("/origin-commands-v5"));
-        origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
-    } else {
-        assert!(result.is_err());
-    }
+    let (linked, routes) = origin::describe(dir, link.clone(), true).unwrap();
+    assert!(linked
+        .provider(&routes)
+        .protocol()
+        .ends_with("/origin-commands-v5"));
+    origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
     app.payload = Some(Payload::Device(link));
     assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
 }
