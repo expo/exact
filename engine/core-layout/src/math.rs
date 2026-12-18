@@ -140,6 +140,14 @@ impl MathEnv<'_> {
         }))
     }
 
+    fn title_bar(&self, var: u8, fallback: Option<(f32, f32)>) -> Option<CalcExpression> {
+        let (percent, px) = match self.titlebar_area {
+            Some(area) => (0., *area.get(usize::from(var))?),
+            None => fallback?,
+        };
+        Some(linear(f64::from(percent), f64::from(px)))
+    }
+
     fn region_depth(&self, region: u8, edge: u8) -> Option<f64> {
         let edge = usize::from(edge);
         let extension = *self.extension.get(edge)?;
@@ -217,10 +225,8 @@ pub enum MathOp {
     Segment(u8, u8, u8),
     /// `env(viewport-segment-<var> <x> <y>) + plus`: compact form `(var, x, y, plus)`.
     SegmentPlus(u8, u8, u8, f32),
-    /// `env(titlebar-area-<var>)`: `(var, percent, px)`, `var` `0=x, 1=y,
-    /// 2=width, 3=height`. An undefined area reads the fallback `percent +
-    /// px`, as [`MathOp::Calc`] does: zero when none was written.
-    TitleBar(u8, f32, f32),
+    /// Index into `[x, y, width, height]` and optional `(percent, px)` fallback.
+    TitleBar(u8, Option<(f32, f32)>),
     Sum(u16, u16),
     Product(u16, u16),
     Negate(u16),
@@ -327,10 +333,7 @@ fn eval_scalar(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<f64> {
         MathOp::SegmentPlus(var, x, y, plus) => {
             Some(segment_wide(env, var, x, y)? + f64::from(plus))
         }
-        // A percentage fallback reads its basis, so only `eval_calc` reaches it
-        MathOp::TitleBar(var, _, px) => Some(f64::from(
-            env.titlebar_area.map_or(px, |a| a[usize::from(var & 3)]),
-        )),
+        MathOp::TitleBar(var, fallback) => Some(env.title_bar(var, fallback)?.px),
         MathOp::Sum(start, len) => {
             let mut total = 0.0;
             for i in start..start.checked_add(len)? {
@@ -411,12 +414,17 @@ impl MathTable {
 }
 
 #[inline]
-fn linear_px(px: f64) -> CalcValue {
-    CalcValue::Linear(CalcExpression {
+fn linear(percent: f64, px: f64) -> CalcExpression {
+    CalcExpression {
         px,
-        fraction: 0.0,
+        fraction: percent / 100.,
         percent: AuthoredPercentage::from_basis_points(0),
-    })
+    }
+}
+
+#[inline]
+fn linear_px(px: f64) -> CalcValue {
+    CalcValue::Linear(linear(0., px))
 }
 
 fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
@@ -425,16 +433,8 @@ fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
         MathOp::InputPx => Some(linear_px(env.input_px)),
         MathOp::Px(v) => Some(linear_px(v)),
         MathOp::Points(v) => Some(linear_px(f64::from(v))),
-        MathOp::Percent(p) => Some(CalcValue::Linear(CalcExpression {
-            px: 0.0,
-            fraction: f64::from(p) / 100.0,
-            percent: AuthoredPercentage::from_basis_points(0),
-        })),
-        MathOp::PercentF64(p) => Some(CalcValue::Linear(CalcExpression {
-            px: 0.0,
-            fraction: p / 100.0,
-            percent: AuthoredPercentage::from_basis_points(0),
-        })),
+        MathOp::Percent(p) => Some(CalcValue::Linear(linear(f64::from(p), 0.))),
+        MathOp::PercentF64(p) => Some(CalcValue::Linear(linear(p, 0.))),
         MathOp::Number(v) => Some(CalcValue::Number(v)),
         MathOp::Rem(v) => Some(linear_px(env.rem(v))),
         MathOp::Viewport(axis, n) => Some(linear_px(
@@ -464,15 +464,8 @@ fn eval_calc(ops: &[MathOp], idx: u16, env: &MathEnv<'_>) -> Option<CalcValue> {
         MathOp::SegmentPlus(var, x, y, plus) => {
             Some(linear_px(segment_wide(env, var, x, y)? + f64::from(plus)))
         }
-        MathOp::TitleBar(var, p, px) => match env.titlebar_area {
-            Some(area) => Some(linear_px(f64::from(area[usize::from(var & 3)]))),
-            None => eval_calc(&[MathOp::Calc(p, px)], 0, env),
-        },
-        MathOp::Calc(p, v) => Some(CalcValue::Linear(CalcExpression {
-            px: f64::from(v),
-            fraction: f64::from(p) / 100.0,
-            percent: AuthoredPercentage::from_basis_points(0),
-        })),
+        MathOp::TitleBar(var, fallback) => Some(CalcValue::Linear(env.title_bar(var, fallback)?)),
+        MathOp::Calc(p, v) => Some(CalcValue::Linear(linear(f64::from(p), f64::from(v)))),
         MathOp::Sum(start, len) => {
             let end = start.checked_add(len)?;
             if start >= end {
@@ -569,11 +562,7 @@ pub fn eval_ops<'a>(
             }
         }
         MathOp::Calc(p, v) => {
-            let expr = CalcExpression {
-                px: f64::from(v),
-                fraction: f64::from(p) / 100.0,
-                percent: AuthoredPercentage::from_basis_points(0),
-            };
+            let expr = linear(f64::from(p), f64::from(v));
             let val = if signed {
                 CalcValue::Linear(expr)
             } else {

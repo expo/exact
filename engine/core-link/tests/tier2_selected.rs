@@ -867,77 +867,81 @@ component App
       view width="10px" height="env(titlebar-area-height, 0px)"
       view height="calc(env(titlebar-area-height, 0px) + 8px)"
       view width="env(titlebar-area-width, 100%)"
+      view width="env(titlebar-area-width)" height="env(titlebar-area-y, 0)"
 "#,
     )
     .unwrap();
-    let emitted = exact_core_link::emit(&plan).unwrap();
-    assert!(!emitted.contains("styles: None"));
-    assert!(emitted.contains("Some(&exact_core_plan::StyleUnit {"));
-    for var in [2, 3] {
-        assert!(emitted.contains(&format!("Op::TitleBar({var}, ")));
+    let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    for emitted in [
+        exact_core_link::emit(&decoded),
+        exact_core_link::emit_appkit(&decoded, false, false, true, false),
+        exact_core_link::emit_uikit(&decoded, false, false, true, false),
+    ] {
+        let links = emitted.unwrap();
+        assert!(links.contains("Some(&exact_core_plan::StyleUnit {"));
+        assert!(links.contains("Op::TitleBar(2, None)"));
+        for var in [1, 2, 3] {
+            assert!(links.contains(&format!("Op::TitleBar({var}, Some(")));
+        }
+        assert!(links.contains("enable_insets"));
     }
-    assert!(emitted.contains("enable_insets"));
 }
 
 #[test]
 fn title_bar_area_reads_the_reported_area_or_the_authored_fallback() {
-    use exact_core::layout_seam::LayoutEnv;
-    use exact_core_layout::math::LengthValue;
-    use exact_core_plan::{Declaration, StyleValue};
+    use exact_core::layout_seam::{Constraints, LayoutEnv};
+    use exact_core_plan::{viewport_data::Sample, StyleColumn};
 
-    let resolve = |width: &str, env: &LayoutEnv| {
-        let source = format!("component App\n  view\n    view width=\"{width}\"\n");
-        let plan = contract::compile(&source).unwrap();
-        let id = plan
-            .bindings
-            .iter()
-            .find_map(|b| {
-                let value = exact_core_plan::literal_value(&plan, &b)?;
-                match exact_core_link::parse_style(&plan, &b, &value)? {
-                    Declaration::Set(StyleValue::Math(id)) => Some(id),
-                    _ => None,
-                }
-            })
-            .unwrap();
-        let mut interned = None;
-        let length = exact_core_link::resolve_math(id, env, false, &mut |calc| {
-            interned = Some(calc);
-            exact_core_layout::math::CalcId(0)
-        });
-        (length, interned)
+    let plan = contract::compile(
+        r#"
+component App
+  view
+    view testId="root" width="100%"
+      view width=900
+        view testId="bar" width="env(titlebar-area-width, 50%)" height="calc(env(titlebar-area-height, 0px) + 8px)"
+        view testId="offset" width="env(titlebar-area-x, 12px)" height="env(titlebar-area-y, 17px)"
+        view testId="bare" width="env(titlebar-area-width)" height="env(titlebar-area-height, 0)"
+        view testId="sum" width="calc(env(titlebar-area-x) + env(titlebar-area-width))" height=10
+        view testId="mixed" width="calc(env(titlebar-area-x, 0px) + env(viewport-segment-width 1 0, 17px))" height=10
+"#,
+    )
+    .unwrap();
+    let space = Constraints::from_points(1024., 600.).unwrap();
+    let mut session = exact_core_link::boot(plan, 1, space, StyleColumn::Web).unwrap();
+    let root = session.target("root").unwrap();
+    let mut update = |titlebar_area| {
+        let env = LayoutEnv {
+            viewport: [1024., 600.],
+            titlebar_area,
+            ..Default::default()
+        };
+        session.resize_env_sample(
+            &[root],
+            space,
+            Default::default(),
+            Sample::from_env(&env),
+            Some(env),
+            None,
+        )?;
+        let size = |name| {
+            let node = session.target(name).unwrap();
+            let [_, _, width, height] = session.reader().get(node).unwrap().frame();
+            (width, height)
+        };
+        Ok::<_, exact_core_plan::ActionError>(["bar", "offset", "bare", "sum", "mixed"].map(size))
     };
-    let px = |v: f32| (Some(LengthValue::Px(v)), None);
-
-    let none = LayoutEnv::default();
-    assert_eq!(resolve("env(titlebar-area-height, 0px)", &none), px(0.));
-    assert_eq!(resolve("env(titlebar-area-x, 12px)", &none), px(12.));
-    assert_eq!(resolve("env(titlebar-area-y)", &none), px(0.));
+    let absent = [(450., 8.), (12., 17.), (900., 0.), (900., 10.), (17., 10.)];
+    assert_eq!(update(None).unwrap(), absent);
     assert_eq!(
-        resolve("calc(env(titlebar-area-height, 0px) + 8px)", &none),
-        px(8.)
+        update(Some([78., 0., 822., 32.])).unwrap(),
+        [(822., 40.), (78., 0.), (822., 32.), (900., 10.), (95., 10.)]
     );
-    let (length, calc) = resolve("env(titlebar-area-width, 100%)", &none);
-    assert!(matches!(length, Some(LengthValue::Calc(_))));
-    // The percentage stays relative to the box's basis: all of it, no px
-    assert!(format!("{calc:?}").contains("fraction: 1.0"), "{calc:?}");
-
-    let area = LayoutEnv {
-        titlebar_area: Some([78., 0., 822., 32.]),
-        ..LayoutEnv::default()
-    };
-    assert_eq!(resolve("env(titlebar-area-x, 12px)", &area), px(78.));
-    assert_eq!(resolve("env(titlebar-area-y)", &area), px(0.));
-    assert_eq!(resolve("env(titlebar-area-width, 100%)", &area), px(822.));
-    assert_eq!(resolve("env(titlebar-area-height, 0px)", &area), px(32.));
+    for invalid in [-1., f32::NAN, f32::MAX] {
+        assert!(update(Some([0., 0., invalid, 0.])).is_err());
+    }
     assert_eq!(
-        resolve("calc(env(titlebar-area-height, 0px) + 8px)", &area),
-        px(40.)
+        update(Some([0., 4.5, 0., 0.])).unwrap(),
+        [(0., 8.), (0., 4.5), (0., 0.), (0., 10.), (17., 10.)]
     );
-    assert_eq!(
-        resolve(
-            "calc(env(titlebar-area-x) + env(titlebar-area-width))",
-            &area
-        ),
-        px(900.)
-    );
+    assert_eq!(update(None).unwrap(), absent);
 }

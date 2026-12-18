@@ -209,11 +209,11 @@ fn lower_node(node: &Node, ops: &mut Vec<MathOp>) -> Option<u16> {
             Op::WindowInset(*screen, *edge as u8, fallback.map(f32::from_bits)),
         ),
         Node::Env(EnvTerm::KeyboardBottom) => push(ops, Op::KeyboardBottom),
-        Node::Env(EnvTerm::TitleBar(var)) => push(ops, Op::TitleBar(*var as u8, 0., 0.)),
-        Node::Env(EnvTerm::TitleBarOr(var, p, px)) => push(
-            ops,
-            Op::TitleBar(*var as u8, f32::from_bits(*p), f32::from_bits(*px)),
-        ),
+        Node::Env(EnvTerm::TitleBar(var)) => push(ops, Op::TitleBar(*var as u8, None)),
+        Node::Env(EnvTerm::TitleBarOr(var, p, px)) => {
+            let fallback = (f32::from_bits(*p), f32::from_bits(*px));
+            push(ops, Op::TitleBar(*var as u8, Some(fallback)))
+        }
         Node::Negate(inner) => {
             let child = lower_node(inner, ops)?;
             push(ops, Op::Negate(child))
@@ -366,8 +366,7 @@ pub fn lower_dimension(dim: &Dimension, ops: &mut Vec<MathOp>) -> Option<u16> {
     }
 }
 
-/// Whether a lowered slice of `MathOp`s reads any environment-dependent term (safe area,
-/// layout region, or viewport segment) that must arm `StyleUnit::insets` invalidation.
+/// Whether a change to the layout environment can invalidate this expression.
 #[allow(dead_code)]
 pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
     ops.iter().any(|op| {
@@ -427,7 +426,7 @@ pub(crate) fn format_op(op: MathOp) -> String {
         Op::SegmentPlus(var, x, y, v) => {
             format!("Op::SegmentPlus({var}, {x}, {y}, {})", f32_lit(v))
         }
-        Op::TitleBar(var, p, px) => format!("Op::TitleBar({var}, {}, {})", f32_lit(p), f32_lit(px)),
+        Op::TitleBar(var, fallback) => format!("Op::TitleBar({var}, {fallback:?})"),
         Op::Sum(s, l) => format!("Op::Sum({s}, {l})"),
         Op::Product(s, l) => format!("Op::Product({s}, {l})"),
         Op::Negate(i) => format!("Op::Negate({i})"),
