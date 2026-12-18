@@ -339,3 +339,46 @@ fn seeded_file_input_delivers_one_ordered_list_to_the_current_field() {
     staged.stage(controls(&host), 0);
     assert!(!staged.current(t, &field));
 }
+
+#[test]
+fn seeded_collection_files_recheck_the_displayed_filter_before_dispatch() {
+    use exact_engine_api::{Engine, Event, FieldAction, FileSelection, ShownInputs, Verdict};
+    let mut host = attach();
+    let (target, _) = selected(&controls(&host), "Attach");
+    let identity = host.engine.shown_identity();
+    let revision = host.snapshot().header.revision;
+    let mut deliver = |accept: &str, multiple, generation| {
+        let selection = FileSelection {
+            accept: accept.into(),
+            multiple,
+            wire: ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0"),
+        };
+        let field = Event::Field {
+            node: target.node,
+            action: FieldAction::Files(Box::new(selection)),
+        };
+        assert_eq!(
+            host.engine
+                .post_shown(identity, revision, generation, field),
+            Verdict::Queued
+        );
+        host.engine.run()
+    };
+    assert_eq!(deliver("", true, target.generation), Verdict::Dropped);
+    assert_eq!(
+        deliver("image/*", false, target.generation),
+        Verdict::Dropped
+    );
+    assert_eq!(
+        deliver("image/*", true, target.generation + 1),
+        Verdict::Dropped
+    );
+    // The filter is advisory. Input disables the field before change.
+    assert_eq!(
+        deliver("image/*", true, target.generation),
+        Verdict::Accepted
+    );
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert!(controls(&host).iter().any(|c| c.title == "Input lock"));
+}
