@@ -342,7 +342,7 @@ extension CollectionHost {
             guard let self, self.pendingToken[id] == token else { return }
             self.startOwed.remove(id); self.pendingToken[id] = nil
             let serial = self.pendingSerial.removeValue(forKey: id)
-            guard self.animationSerial[id] == serial, let latest = self.animationTargets[id] else { return }
+            guard self.animationSerial[id] == serial, let requested = self.animationTargets[id] else { return }
             guard let scroll, scroll.window != nil, self.presenter?.views[id]?.scroll === scroll,
                   !Self.activelyMoving(scroll) else {
                 // Its view went away or UIKit started moving it before it began: stop and report where it is
@@ -350,8 +350,9 @@ extension CollectionHost {
                 self.reportAgain(id)
                 return
             }
-            // Its target folded to where the port already is (an estimate,
-            // then the measured row): no motion.
+            // A measurement can shorten the content before this turn.
+            let latest = Self.reachable(requested, in: scroll)
+            if latest != requested { self.animationTargets[id] = latest }
             if !OffsetDriver.needsMotion(from: scroll.contentOffset, to: latest) {
                 if !PixelGrid.same(scroll.contentOffset, latest, in: scroll) {
                     ScrollView.writingOffset { scroll.setContentOffset(latest, animated: false) }
@@ -533,10 +534,9 @@ extension CollectionHost {
 #endif
 
 #if os(iOS) || os(tvOS)
-/// One smooth correction's frames: ease-in-out from where the port was to
-/// where it is headed, the offset set each display frame. A retarget once a
-/// frame has shown begins a fresh ease from where the port is; one before
-/// is still the motion's one target (`retarget`).
+/// A retarget within half a point lands immediately. For longer moves,
+/// the first frame uses the latest target. A later retarget starts a new
+/// ease from the displayed offset.
 /// Workaround: animates `contentOffset` frame-by-frame only because UIKit's
 /// `setContentOffset(_:animated: true)` cannot change its destination mid-flight
 /// as row measurements arrive; relying on UIKit's animated scroll is the goal.
@@ -576,7 +576,7 @@ final class OffsetDriver: NSObject {
             return
         }
         // Before the first frame a measured row replacing its estimate is
-        // still the same motion (LLP 1010 §6.8), unless the port was clamped.
+        // still the same motion (LLP 1010 §6.8), unless the port moved.
         if !drawn, PixelGrid.same(shown, from, in: scroll) {
             to = target
             return
@@ -601,8 +601,8 @@ final class OffsetDriver: NSObject {
         // (within a hundredth of a pixel: UIKit's read-back is a ULP off the grid; PixelGrid.same)
         if !PixelGrid.same(reached, to, in: scroll) || !PixelGrid.same(here, scroll.contentOffset, in: scroll) {
             from = here; to = reached; began = link.targetTimestamp; reclamp(reached)
-            if PixelGrid.same(here, reached, in: scroll) {
-                ScrollView.writingOffset { scroll.contentOffset = here }
+            if !Self.needsMotion(from: here, to: reached) {
+                ScrollView.writingOffset { scroll.contentOffset = reached }
                 cancel(); done(serial, true); return
             }
         }
