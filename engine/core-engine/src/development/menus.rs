@@ -135,30 +135,34 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Whether the node is on a surface a person can press now: the open dialog when one
-    /// is open, else outside every dialog, and in no menu an authored test holds closed.
-    pub(super) fn on_open_surface(&self, reader: &ReaderProjection, id: SlotId) -> bool {
-        let session = self.session.as_ref();
-        let modal = session
-            .and_then(|session| session.open_modals())
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        let from = Surface::at(reader, id, modal);
+    fn active_modal(&self) -> Option<&str> {
+        let stack = self.session.as_ref()?.open_modals()?;
+        stack.last().map(String::as_str)
+    }
+
+    /// Names and focus both require a displayed node on the open dialog or page.
+    pub(super) fn shown_mount(
+        &self,
+        reader: &ReaderProjection,
+        shown: &crate::wake::Shown,
+        id: SlotId,
+    ) -> Option<u32> {
+        let row = self.judge_wake(reader, shown, id)?;
+        let from = Surface::at(reader, id, self.active_modal());
         let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored);
-        from.active() && !dev.is_some_and(|dev| from.closed(dev))
+        (row.eligible && from.active() && !dev.is_some_and(|dev| from.closed(dev)))
+            .then_some(row.mount)
     }
 
     fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
-        let row = self.judge_wake(&reader, &shown, id)?;
-        (row.eligible
-            && self.on_open_surface(&reader, id)
-            && !self.view.slot_inert(&reader, id)
+        let mount = self.shown_mount(&reader, &shown, id)?;
+        (!self.view.slot_inert(&reader, id)
             && !self.view.slot_disabled(&reader, id)
             && !self.covers(id, reader.get(id)?.number))
-        .then_some(row.mount)
+        .then_some(mount)
     }
 
     /// A field mounted again in the same slot has a new focus lifetime.
@@ -230,11 +234,7 @@ where
         }
         let reader = session.reader();
         let button = reader.get(id)?;
-        let modal = session
-            .open_modals()
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        let from = Surface::at(&reader, id, modal);
+        let from = Surface::at(&reader, id, self.active_modal());
         if from.closed(dev) {
             return Some(Verdict::Dropped);
         }
