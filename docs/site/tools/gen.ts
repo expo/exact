@@ -809,23 +809,30 @@ const allPages = builtVersions.flatMap(built => built.pages);
 const allListed = builtVersions.flatMap(built => built.listed);
 const allDocs = builtVersions.flatMap(built => built.docs);
 
-// A bookmark made before a reference was split uses the original document's heading IDs.
-function movedHeadings(built: BuiltVersion, page: SitePage) {
-  if (page.part || !mainPath(page.source)) return;
-  const doc = built.bySource.get(page.source)!;
-  if (!doc.nav.split) return;
-  return [...doc.anchors].filter(([, target]) => target.fragment && target.path !== page.path);
+// Bookmarks use the original document's heading IDs. Headings still on that page take precedence.
+const movedHeadings = new Map<string, [string, AnchorTarget][]>();
+for (const doc of latestBuilt.docs) {
+  const { path, source, split, movedSectionsFrom: from } = doc.nav;
+  if (split && mainPath(source)) {
+    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => target.fragment && target.path !== path));
+  }
+  if (!from) continue;
+  const current = latestBuilt.docs.find(d => d.nav.path === from);
+  if (!current || current === doc || split || current.nav.split || movedHeadings.has(from)) {
+    throw new Error(`Cannot forward sections from ${from} to ${path}. Use two distinct, unsplit guides and one destination per path.`);
+  }
+  movedHeadings.set(from, [...doc.anchors].filter(([id]) => !current.anchors.has(id)));
 }
 
 const toListedEntry = (built: BuiltVersion) => (p: SitePage) => ({
   version: p.version,
   path: p.path,
+  movedHeadings: movedHeadings.get(p.path),
   route: p.route,
   title: p.title,
   headTitle: built.headTitleOf(p),
   description: p.description,
   source: p.source,
-  movedHeadings: movedHeadings(built, p),
   section: built.input.sections.find(x => x.pages.some(n => n.source === p.source))?.title ?? '',
   updated: isoDateOf(p.repoSource),
   breadcrumbs: built.trailOf(p).filter(c => c.path).map(({ title, path }) => ({ name: title, path })),

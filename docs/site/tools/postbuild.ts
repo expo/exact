@@ -15,12 +15,12 @@ const ORIGIN = site.origin;
 type Page = {
   version?: string;
   path: string;
+  movedHeadings?: [string, AnchorTarget][];
   route: string;
   title: string;
   headTitle: string;
   description: string;
   source: string;
-  movedHeadings?: [string, AnchorTarget][];
   section: string;
   updated: string;
   breadcrumbs: { name: string; path: string }[];
@@ -280,7 +280,7 @@ function shareMetaFor(p: Page | undefined): string {
   return tags.join('');
 }
 
-// Fragments never reach the server. Only a split overview needs the lookup.
+// Fragments never reach the server. Only pages with moved headings need the lookup.
 function followBookmark(page: Page): string {
   if (!page.movedHeadings?.length) return '';
   return `<script>(()=>{
@@ -359,7 +359,7 @@ checkSitemapSectionTypes(latestPages.map(p => p.section));
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
 const startSite = latestPages.find(p => p.path === '/docs/start-site');
-const WEB_GUIDE_PAGES = new Set(['/docs/learn/data', '/docs/learn/interactions', '/docs/reference/elements', '/docs/reference/web']);
+const WEB_GUIDE_PAGES = new Set(['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web']);
 function prerequisites(p: Page): string {
   const parent = parentOf(p);
   if (parent) return `[${parent.title}](${mdUrl(parent)})`;
