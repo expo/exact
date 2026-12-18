@@ -1,6 +1,7 @@
 //! Test-harness `TestKernel` facade over `StyleTree` + `exact-layout` frames.
 #![allow(dead_code)]
 
+use super::{DevStyleSnapshot, Engine, EngineViewport, Plan};
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{
     ColorValue, Env, NodeType, PropList, Rect, RowValue, StyleId, StyleMask, StyleProps,
@@ -28,6 +29,26 @@ impl Offer {
     pub fn definite(width: f32, height: f32) -> Self {
         Self { width, height }
     }
+}
+
+/// Read measured boxes from the published scene using the same revision's style IDs.
+pub fn first_scene(
+    plan: Plan,
+    width: f32,
+    height: f32,
+) -> (DevStyleSnapshot, exact_scene::Snapshot) {
+    let viewport = EngineViewport {
+        width,
+        height,
+        font: 16.,
+    };
+    let mut engine = super::from_plan_viewport(plan, 1, viewport).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    scene
+        .apply(&engine.take_revision().unwrap().unwrap())
+        .unwrap();
+    (engine.style_snapshot().unwrap(), scene)
 }
 
 /// Test-harness facade wrapping `StyleTree` + cached `exact-layout` frames so

@@ -43,7 +43,9 @@ use std::collections::BTreeMap;
 mod test_kernel;
 #[path = "window.rs"]
 mod window;
-pub use test_kernel::{Frame, Kernel, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId};
+pub use test_kernel::{
+    first_scene, Frame, Kernel, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId,
+};
 
 pub struct Mono;
 impl StyledPlatform for Mono {
@@ -75,26 +77,6 @@ pub fn from_plan_viewport(
     viewport: EngineViewport,
 ) -> Result<CoreEngine, String> {
     build_engine(plan, session, viewport, None)
-}
-
-/// Read measured boxes from the published scene using the same revision's style IDs.
-pub fn first_scene(
-    plan: Plan,
-    width: f32,
-    height: f32,
-) -> (DevStyleSnapshot, exact_scene::Snapshot) {
-    let viewport = EngineViewport {
-        width,
-        height,
-        font: 16.,
-    };
-    let mut engine = from_plan_viewport(plan, 1, viewport).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = exact_scene::Snapshot::default();
-    scene
-        .apply(&engine.take_revision().unwrap().unwrap())
-        .unwrap();
-    (engine.style_snapshot().unwrap(), scene)
 }
 
 fn build_engine(
