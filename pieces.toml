@@ -3053,6 +3053,7 @@ seeded = "cargo test -p exact-layout-block -p exact-layout-grid --tests -- --exa
 interface = "layout/api/src/lib.rs"
 ceiling = 59000
 grow = [
+  [77, "Translate independent scroll rows and recompute the range after vertical padding changes (LLP 1186.001 W8D)."],
   [375, "Add no_std + alloc support and single-pass natural block-row layout (LLP 1190 C8/C9)."],
   [84, "Resume deterministic shaping after a failed reply and keep atomic fragments in a tree."],
   [32, "Bound font fallback requests and resume the line cursor across failed shape replies."],
