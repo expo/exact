@@ -44,6 +44,9 @@ fn compact_rows_matches_btree_oracle_across_splits_merges_and_serde() {
         .entry(250)
         .or_insert_with(|| (Text { node: 250, ..Text::default() }, "via-entry".into()));
     assert_eq!(e_actual, e_oracle);
+    for key in [251, 250] {
+        assert_eq!(rows.entry(key).or_default(), oracle.entry(key).or_default());
+    }
     assert!(rows.iter().eq(oracle.iter()));
 
     // Serde round-trip produces exact map JSON compatible with BTreeMap.
