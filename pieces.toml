@@ -3907,6 +3907,7 @@ grow = [
   [23, "Keep one copy of identical installed raster files and preserve each node’s source (LLP 1231.000 D3)."],
   [28, "Use the default GTK title bar for fixed plans without routes or dialogs and keep Back for other windows (LLP 1231.000 D3)."],
   [52, "Reuse a bounded reduction of a shared raster for identical allocations at unit scale (LLP 1231.000 D3)."],
+  [-2, "Reuse the native handoff for both checked and on-demand images (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -3973,6 +3974,7 @@ grow = [
   [4, "Return the verified account plan to check the requested launch URL (LLP 1231.000 D1)."],
   [10, "Validate each distinct PNG once and charge each path against both bundle limits (LLP 1231.000 D3)."],
   [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
+  [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
