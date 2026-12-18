@@ -155,6 +155,13 @@ fn interactions(plan: &Plan) -> (bool, bool) {
     presenter_interactions(plan, false)
 }
 
+fn command_control(name: &str) -> bool {
+    matches!(
+        name,
+        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+    ) || (cfg!(feature = "commands") && name == "file")
+}
+
 fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
     use PropId::*;
     let mut motion = false;
@@ -169,10 +176,7 @@ fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
                 if let Some(id) =
                     exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
                 {
-                    commands |= matches!(
-                        plan.str(exact_plan::StrId(id)),
-                        "select" | "checkbox" | "switch" | "range" | "date" | "time"
-                    );
+                    commands |= command_control(plan.str(exact_plan::StrId(id)));
                 }
             }
             _ => {}
@@ -816,20 +820,21 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                 _ => {}
             }
         }
+        #[cfg(feature = "commands")]
+        if control == Some("file") {
+            checked_bindings.extend(n.bindings.iter().filter_map(|id| {
+                let b = p.binding(id);
+                (b.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(b.id),
+                        Some(PropId::Accept | PropId::Multiple)
+                    ))
+                .then_some(id.0)
+            }));
+        }
         if kind == NodeType::Control
-            && !matches!(
-                control,
-                Some(
-                    "button"
-                        | "progress"
-                        | "select"
-                        | "checkbox"
-                        | "switch"
-                        | "range"
-                        | "date"
-                        | "time"
-                )
-            )
+            && !control
+                .is_some_and(|name| matches!(name, "button" | "progress") || command_control(name))
         {
             return Err("unsupported Linux control type".into());
         }
@@ -1323,12 +1328,27 @@ struct Header<A = App> {
     photos: Vec<(String, usize)>,
 }
 
+fn package_protocol(app: &App, plan: &Plan) -> String {
+    let provider = app.provider(plan);
+    let collection = match provider {
+        Provider::Origin => true,
+        #[cfg(feature = "account")]
+        Provider::Account => true,
+        _ => false,
+    };
+    let mut protocol = provider.protocol();
+    if collection && origin::field_actions(plan) {
+        protocol.push_str("-fields");
+    }
+    protocol
+}
+
 pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     let mut body = vec![0; 32];
     serde_json::to_writer(
         &mut body,
         &Header {
-            protocol: app.provider(plan).protocol(),
+            protocol: package_protocol(app, plan),
             schema: app
                 .regions
                 .map(|p| p.digest().to_string())
@@ -1436,7 +1456,7 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
     header: Header,
     p: &Plan,
 ) -> Result<App, String> {
-    if header.protocol != header.app.provider(p).protocol()
+    if header.protocol != package_protocol(&header.app, p)
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {
         return Err("incompatible Linux application".into());

@@ -5,6 +5,7 @@
 use crate::vocab::no_std_prelude::*;
 use crate::{translate, Links, PlanRef};
 use alloc::collections::{BTreeMap, BTreeSet};
+use exact_core::scene_delta::Field;
 use exact_core::style_ir::{literal::Literal, StylePropId, StyleValue};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
@@ -110,7 +111,7 @@ pub(crate) fn mount_operands(
                 // The last binding wins. A literal removes the earlier dynamic entry.
                 let slot = (index as u32, prop, b.written);
                 if crate::computed::open_style_supported(prop)
-                    && crate::literal_value(p, &b).is_none()
+                    && crate::code::Scan::scalar(p.code(b.expr)).is_none()
                     && (links.product.is_none() || unit.prepare(p, &b, false).is_some())
                 {
                     map.insert(slot, b);
@@ -249,6 +250,12 @@ pub(crate) fn region_value(
 }
 
 impl Values {
+    fn insert_clear(&mut self, prop: StylePropId, written: bool, s: &str) {
+        self.clears
+            .entry((prop, written))
+            .or_default()
+            .insert(s.to_owned());
+    }
     fn insert(
         &mut self,
         prop: StylePropId,
@@ -290,14 +297,22 @@ pub fn prepare_with<const SELECT: u32>(
     links: Links,
 ) -> Option<Box<dyn exact_core::style_ir::literal::Baked>> {
     let mut table = Values::default();
+    let (slots, slot_of) = p.bindings.fact_slots();
+    let mut seen = alloc::vec![0u8; slots];
     let span = links.regions.and_then(|r| (r.interval)(p));
     for node in p.nodes.iter() {
-        for b in node
-            .bindings
-            .iter()
-            .map(|id| p.binding(id))
-            .filter(|b| b.kind == BindingKind::Style)
-        {
+        let forest = crate::regions::in_forest(p, span, node);
+        let mask = 1u8 | (u8::from(forest) << 1);
+        for id in node.bindings.iter() {
+            let entry = &mut seen[slot_of(id)];
+            if *entry & mask == mask {
+                continue;
+            }
+            *entry |= mask;
+            let b = p.binding(id);
+            if b.kind != BindingKind::Style {
+                continue;
+            }
             let Some(prop) = crate::rule_of(&b, None).and_then(|r| r.style()) else {
                 continue;
             };
@@ -305,11 +320,7 @@ pub fn prepare_with<const SELECT: u32>(
             if let Some(crate::Declaration::Set(typed)) = declaration {
                 let raw = crate::literal_value(p, &b)?;
                 if let Some(theme) = links.theme {
-                    let themed = (theme.themed)(
-                        p,
-                        exact_core::scene_delta::Field::Style(prop, b.written),
-                        raw.clone(),
-                    );
+                    let themed = (theme.themed)(p, Field::Style(prop, b.written), raw.clone());
                     if themed != raw {
                         table.insert(prop, b.written, themed, typed)?;
                     }
@@ -321,40 +332,31 @@ pub fn prepare_with<const SELECT: u32>(
                         continue;
                     }
                     if let Some(s) = raw.as_str() {
-                        table
-                            .clears
-                            .entry((prop, b.written))
-                            .or_default()
-                            .insert(s.to_owned());
+                        table.insert_clear(prop, b.written, s);
                     }
                     if let Some(theme) = links.theme {
-                        let themed = (theme.themed)(
-                            p,
-                            exact_core::scene_delta::Field::Style(prop, b.written),
-                            raw,
-                        );
+                        let themed = (theme.themed)(p, Field::Style(prop, b.written), raw);
                         if let Some(s) = themed.as_str() {
-                            table
-                                .clears
-                                .entry((prop, b.written))
-                                .or_default()
-                                .insert(s.to_owned());
+                            table.insert_clear(prop, b.written, s);
                         }
                     }
                 }
-            } else if crate::literal_value(p, &b).is_none()
-                && crate::regions::in_forest(p, span, node)
-            {
+            } else if forest && crate::code::Scan::scalar(p.code(b.expr)).is_none() {
                 let unit = links.styles?;
+                // A closed set of scalar numbers needs no mounted declarations.
+                if crate::code::guarded_values::<SELECT>(p, &b, |v| match v {
+                    exact_plan::Value::Number(_) => scalar(prop, &v, unit.named).map(drop),
+                    _ => None,
+                })
+                .is_some()
+                {
+                    continue;
+                }
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {
                         if matches!(d, crate::Declaration::Clear) {
                             if let Some(s) = table_clear(&v) {
-                                table
-                                    .clears
-                                    .entry((prop, b.written))
-                                    .or_default()
-                                    .insert(s.to_owned());
+                                table.insert_clear(prop, b.written, s);
                             }
                         } else if let Some(typed) = selected_in(prop, &v, &d, unit.named) {
                             table.insert(prop, b.written, v, typed)?;
