@@ -1342,6 +1342,28 @@ component W1:
 }
 
 #[test]
+fn uikit_text_fields_admit_only_a_literal_outline_reset() {
+    for (node, accepted) in [
+        (r#"textarea aria-label="Note" outline="none""#, true),
+        (r#"input aria-label="Title" outline-style="none""#, true),
+        (r#"textarea aria-label="Note" outline-style="solid""#, false),
+        (r#"input aria-label="Title" outline="2px solid red""#, false),
+        (r#"textarea aria-label="Note" outline-style=ring"#, false),
+        (r#"input aria-label="Title" user-select="none""#, false),
+        (r#"button "Save" outline="none""#, false),
+    ] {
+        let source = format!("component App:\n  state ring = \"none\"\n  view:\n    {node}\n");
+        let plan = contract::compile(&source).unwrap();
+        let core = exact_core_link::admit_ios(&plan, false);
+        let product = exact_core_link::emit_uikit(&plan, false, false, true, false);
+        let refused = exact_apple_stamp::classify::uikit_style_refusals(&plan);
+        assert_eq!(core.is_ok(), accepted, "{node}: {core:?}");
+        assert_eq!(product.is_ok(), accepted, "{node}: {:?}", product.err());
+        assert_eq!(refused.is_empty(), accepted, "{node}: {refused:?}");
+    }
+}
+
+#[test]
 fn module_link_checks_the_plan_and_publishes_the_linked_binary_and_ipa_together() {
     use exact_apple_stamp::stamp::{assemble, Tools};
     let app = TempDir::new().unwrap();
