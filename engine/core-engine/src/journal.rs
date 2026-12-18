@@ -48,14 +48,7 @@ where
                 not(exact_core_no_std),
                 not(exact_core_product)
             ))]
-            let row = Write {
-                source: self
-                    .inspect
-                    .dev
-                    .as_mut()
-                    .and_then(|dev| dev.source(1, session.last_write_pc(slot)?)),
-                ..row
-            };
+            let row = self.inspect.locate_write(row, session.last_write_pc(slot));
             row
         }));
     }
@@ -88,10 +81,10 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        let (verdict, write_count, writes) = {
+        let (verdict, writes) = {
             let mut writes = writes;
             let verdict = self.present_authored(verdict, &mut writes);
-            (verdict, writes.len(), writes)
+            (verdict, writes)
         };
         let effects = self.work_events();
         let index = self.recorded();
@@ -111,7 +104,7 @@ where
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
-        self.record_dev_detail(index, write_count);
+        self.record_dev_detail();
         verdict
     }
 }

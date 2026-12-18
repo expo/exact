@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod authored_scroll;
 mod menus;
 mod named;
+mod offline_images;
 mod viewport;
 
 /// One turn's detail, beside the turn of the same index.
@@ -191,6 +192,7 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    offline_images: Option<Box<offline_images::Images>>,
     sizes: Option<Box<viewport::Sizes>>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
@@ -210,6 +212,7 @@ impl DevState {
             details: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            offline_images: None,
             sizes: None,
             #[cfg(debug_assertions)]
             visits: Default::default(),
@@ -220,6 +223,9 @@ impl DevState {
         self.focused_field = None;
         self.tracks_context = false;
         self.open_menu = None;
+        if let Some(images) = self.offline_images.as_mut() {
+            **images = Default::default();
+        }
         if let Some(sizes) = self.sizes.as_mut() {
             **sizes = Default::default();
         }
@@ -228,13 +234,20 @@ impl DevState {
         }
     }
 
-    pub(super) fn source(&mut self, kind: u8, key: u64) -> Option<Source> {
+    fn source(&mut self, kind: u8, key: u64) -> Option<Source> {
         let site = self.locations.table.get(kind, key)?;
         Some(intern_location(
             Path::new(&site.path),
             site.range,
             &mut self.files,
         ))
+    }
+}
+
+impl InspectionState {
+    pub(super) fn locate_write(&mut self, mut write: Write, pc: Option<u64>) -> Write {
+        write.source = pc.and_then(|key| self.dev.as_mut()?.source(1, key));
+        write
     }
 }
 
@@ -408,16 +421,18 @@ impl CoreEngine {
         };
         let mut dev = app.dev.clone();
         dev.authored = test;
-        if test
-            && app
+        if test {
+            dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
+            dev.offline_images = offline_images::configured(&app.plan);
+            if app
                 .plan
                 .handlers
                 .iter()
                 .any(|h| h.event == EventKind::Resize)
-        {
-            dev.sizes = Some(Box::default());
+            {
+                dev.sizes = Some(Box::default());
+            }
         }
-        dev.scroll_requests = (test && authored_scroll::bound(&app.plan)).then(BTreeMap::new);
         engine.inspect.dev = Some(Box::new(dev));
         Ok(engine)
     }
@@ -664,46 +679,40 @@ where
             }
             _ => (None, None),
         };
-        let old = self.dev_snapshot_slots().unwrap_or_default();
-        Some((target, handler, old))
+        Some((target, handler, Self::snapshot_slots(&self.plan, session)))
     }
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
         self.inspect.dev.as_ref()?;
-        let session = self.session.as_ref()?;
-        Some(
-            self.plan
-                .slots
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.owner.is_none())
-                .filter_map(|(i, s)| {
-                    let val = session.slot(SlotsId(i as u32))?;
-                    let mut text = String::new();
-                    exact_core_plan::untyped(val, &mut text);
-                    Some((self.plan.str(s.name).to_string(), text))
-                })
-                .collect(),
-        )
+        Some(Self::snapshot_slots(&self.plan, self.session.as_ref()?))
     }
 
-    pub(super) fn record_dev_detail(&mut self, index: u64, write_count: usize) {
+    fn snapshot_slots(plan: &Plan, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
+        (0..plan.slots.len())
+            .filter_map(|i| {
+                let slot = SlotsId(i as u32);
+                let write = journal::write(plan, slot, session.slot(slot)?);
+                Some((write.slot, write.value))
+            })
+            .collect()
+    }
+
+    pub(super) fn record_dev_detail(&mut self) {
         let Some(dev) = &mut self.inspect.dev else {
             return;
         };
-        let refusal = self.log.reason(index).map(|reason| match reason {
+        let turn = self.log.turns.last().expect("recorded turn");
+        let refusal = self.log.reason(turn.index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
             refusal::Reason::Action(action) => action.message(&self.plan),
         });
-        dev.details.insert(
-            index,
-            Detail {
-                old: vec![None; write_count],
-                refusal,
-                ..Default::default()
-            },
-        );
+        let detail = Detail {
+            old: vec![None; turn.writes.len()],
+            refusal,
+            ..Detail::default()
+        };
+        dev.details.insert(turn.index, detail);
     }
 
     pub(super) fn describe_last_turn(
@@ -722,21 +731,15 @@ where
         detail.target = target;
         detail.handler = handler;
         let mask = cfg!(exact_native) && secure;
-        detail.old = turn
-            .writes
-            .iter()
-            .map(|write| {
-                let before = old_slots
-                    .iter()
-                    .find(|(slot, _)| slot == &write.slot)
-                    .map(|(_, val)| val.clone());
-                if mask && before.is_some() {
-                    Some("\"•••\"".into())
+        for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
+            if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
+                *old = Some(if mask {
+                    "\"•••\"".into()
                 } else {
-                    before
-                }
-            })
-            .collect();
+                    value.clone()
+                });
+            }
+        }
         if mask && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }

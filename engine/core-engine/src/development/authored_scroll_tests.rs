@@ -181,9 +181,18 @@ fn a_clock_step_applies_each_timers_request_as_its_turn_ends() {
     assert_eq!(travelled(&mut engine, "across"), [50., 0.]);
     // One step fires both timers, each in a turn of its own. The first request moves the
     // port, so the second, which repeats the opening request, moves it back.
-    let turns = engine.turns(0).len();
+    let first = engine.next_turn_index();
+    engine.forget_turns(first);
     run(&mut engine, Event::Clock { by_ms: Some(300.) });
-    assert!(engine.turns(0).len() >= turns + 2);
+    let turns = engine.turns(first);
+    assert!(turns.len() >= 2);
+    for (turn, (handler, old, line)) in turns.iter().zip([("near", "200", 4), ("back", "40", 6)]) {
+        let detail = engine.detail(turn.index).unwrap();
+        assert_eq!(detail.handler.as_deref(), Some(handler));
+        assert_eq!(detail.old[0].as_deref(), Some(old));
+        let source = turn.writes[0].source.unwrap();
+        assert_eq!(engine.source_place(source).unwrap().line, line);
+    }
     assert_eq!(travelled(&mut engine, "across"), [200., 0.]);
 }
 
@@ -500,6 +509,35 @@ component App:
             fired: 1
         })
     );
+}
+
+#[test]
+fn a_resize_can_mount_an_image_whose_error_changes_the_size_again() {
+    let source = r#"component App:
+  state mounted = false
+  state h = 0
+  state failed = false
+  action show:
+    mounted = true
+  action sized(width: number, height: number):
+    h = height
+  action fail(message: string):
+    failed = true
+  view:
+    column:
+      button "Show" press=show testId="show"
+      if mounted:
+        column resize=sized width=200 height=(failed ? 120 : 40)
+      if h > 0:
+        image "https://unserved.invalid/icon.jpg" width=20 height=20 error=fail
+"#;
+    let (_dir, mut engine) = open(source, true);
+    engine.inspect.dev.as_mut().unwrap().offline_images = Some(Box::default());
+    press(&mut engine, "show");
+    assert_eq!(engine.state(&["h".into()]).unwrap(), ["120"]);
+    let turns = engine.turns(1);
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].writes.last().unwrap().value, "120");
 }
 
 #[test]

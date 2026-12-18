@@ -53,9 +53,14 @@ where
         {
             return verdict;
         }
+        let mut image_rounds = 0;
         // Allow even a chain that mounts one listener at each level. A cyclic
         // size binding must fail the test instead of hanging the test worker.
         for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+            let verdict = self.settle_offline_images(writes, &mut image_rounds);
+            if verdict != Verdict::Accepted {
+                return verdict;
+            }
             self.apply_authored_offsets();
             if let Some(mut sizes) = self.inspect.dev.as_mut().unwrap().sizes.take() {
                 let resized = self.resize_listeners(&mut sizes, writes);
