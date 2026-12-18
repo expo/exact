@@ -4,6 +4,7 @@
 
 use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
+use crate::style_host::{node, project};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_motion::{Direction, Easing, FillMode, Property};
 use exact_plan::Value;
@@ -613,9 +614,8 @@ component Tick
 #[test]
 fn stage_one_geometry_transforms_and_classes() {
     use exact_kernel_style::Dimension::{Percent, Points};
-    let r = boot(STAGE1);
-    let k = r.kernel();
-    let node = |id: &str| k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+    let r = project(STAGE1);
+    let node = |id: &str| node(&r, id);
     let e = node("e");
     assert_eq!(e.node_type, NodeType::SvgEllipse);
     assert_eq!(
