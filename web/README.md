@@ -105,6 +105,20 @@ Keep each hash available while any document that references it can still be
 served, including from a cache. An older document otherwise points to a file
 it can no longer load.
 
+## Results and provenance
+
+With `--json`, the build lists each file's raw and Brotli sizes in
+`result.files` and its SHA-256 revision in `artifacts`. The input hash in
+`receipt.input.inputs_sha256` covers the sources, manifest, compiled plan and
+options that affect the output. Changing only the output directory leaves
+this hash unchanged.
+
+With `--dev`, the build also writes `provenance.json`. Its `elements` table
+maps each element to the source range of its declaration, including its
+children. A key starts with the route URL and `#`, followed by zero-based
+child indices from the route root. For example, `/#0` identifies the first
+child on the home page. Release builds omit this file.
+
 ## Grouped lists
 
 Contract's grouped sheet supplies the section and action layout. Publication
@@ -209,6 +223,10 @@ The runner boots each URL, consumes the declared GET replies and evaluates the
 plan's filter and keyed loop. Invalid, missing or repeated requests refuse the
 build. Snapshot bytes participate in the receipt's input hash. The browser supplies fragments to live URL bindings after the build-time snapshot.
 
+Read a query value with `searchParam(top(nav), "category")`. If the products
+route declares `?category: string = ""`, you can build a link to
+`/products?category=storage` with `path("products", category="storage")`.
+
 `routes.json` maps each complete URL, including its query, to its emitted file.
 A static host must use this mapping when selecting a document and serve the
 emitted 404 for unknown states. The browser fetches only the selected document;
@@ -284,18 +302,15 @@ request, adopts the document nodes and updates list rows by their declared key.
 No scene, engine or loader code ships. Pages with no live resource include none
 of the resource runtime. Build snapshots keep their document-only path.
 
-`src/resource.rs` prints the reached view, handler bodies, gates, shape decoder
-and declared request records from the plan. This slice admits unseeded list
-resources with an empty placeholder, nonpersisted scalar literal state, scalar
-record fields, constant string
-source arguments, presses with scalar arguments and one assignment or refresh, keyed
-loops and failure-code option matches. Non-scalar text, non-list lengths and
-other failure fields need additional lowering. Unreached state, actions and sources are omitted; reached state uses dense names
-so inserting an unused declaration preserves the output bytes. Source headers,
-request bodies and JSON pointers,
-routes, mutations and other operators are refused before publication.
+The feed uses unseeded list resources with an empty placeholder, scalar
+record fields and constant string arguments. A press can pass scalar arguments
+to an action that assigns a value or refreshes a resource. You can match
+`failure(feed)` inside a keyed loop or put the loop inside a match arm.
+Show the failure's `code` and the list's `length`. The build refuses the
+host-specific failure message and a whole list interpolated as text.
+The build omits unused state, actions and sources.
 
-`src/resource.js` keeps at most the last 64 entries of each diagnostic list.
+The page keeps at most the last 64 entries of each diagnostic list.
 Use a capability's ticket for its identity, as positions in the list change.
 The request table holds capability keys weakly. A caller that retained a
 capability can still check a duplicate or late reply after it leaves the list.
@@ -398,10 +413,10 @@ data attributes on the same element still appear in the document.
 A pressable is the platform's button: role `button`, pressable and
 focusable. Both the static projection and the live templates emit
 `<button type="button">`; one with a destination stays an anchor.
-`appearance="none"` removes the look, not the behaviour: the 62-byte
-reset `background:none;border:0;padding:0;font:inherit;color:inherit;` precedes
-the authored styles, so Tab, Enter, Space, focus and the button role are the
-browser's. A constant `disabled` is the `disabled` attribute; a computed one is
+`appearance="none"` clears the background, border and padding and inherits
+the font and color. Authored styles override these defaults. The browser
+still handles Tab, Enter, Space, focus and the button role.
+A constant `disabled` is the `disabled` attribute; a computed one is
 refused. A covered entry's content is `inert`, as the scene reads it: its
 navigation key differs from its outlet's. Only documents with entries carry the
 patch's `inert` assignment.
@@ -489,6 +504,8 @@ A committed refresh reconciles with the next frame even if the platform returns
 to its last sampled facts.
 Adoption names the baked DOM. Viewport-dependent state starts from the first
 accepted observation and keeps its value on later viewport changes.
+If the host inserts an element before a retained list, the element stays
+before the list through edits and viewport changes.
 The screen-only rule uses visibility:hidden and preserves the snapshot's box. Its
 style lives in the head, outside the patcher's children. The first turn's return,
 an activation error, or a 1,000 ms timer removes the rule. Without script and in

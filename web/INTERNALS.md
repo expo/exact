@@ -1,6 +1,9 @@
 # Web emitter internals
 
-This file records how the web emitter is built and checked: its comparisons, byte ceilings, seeded failures, census and lowering. The [web emitter reference](README.md) describes what a build publishes.
+The [web emitter reference](README.md) describes what a build publishes.
+This guide covers the emitter and its checks. The byte measurements below
+describe individual comparisons. See [the ratchets](ratchets/) for the
+current ceilings.
 
 ## Results and provenance
 
@@ -21,22 +24,13 @@ emitted table instead of the presented node. This surface ships only in
 development. Release publications retain their bytes.
 
 `build(&Build)` returns `exact_op::Envelope`. The verdict and exit status
-come from `exact-diag` findings. Each artifact has its raw bytes and SHA-256
-revision; `result.files` adds raw and Brotli sizes by filename. The builder measures Brotli at quality 11 and window 22. Tests measure the
-same files with the `brotli` dev dependency.
+come from `exact-diag` findings. The builder measures Brotli at quality 11
+and window 22. Tests measure the same files with the `brotli` dev dependency.
 
-`receipt.input.inputs_sha256` hashes length-delimited source names and
-contents, the manifest, encoded plan and content-affecting build options.
-An unresolved graph or an input outside the app directory is refused.
-The output directory does not affect this hash.
-
-A development build writes `provenance.json`, unreferenced by the page.
-`why(site, "/#0")` returns hello's declaration. Paths are route URL, `#`,
-then zero-based child indices from the route root. Each element's place is
-its declaration's whole range, from the compiler's node map: byte offsets and
-the line and column at both ends, from its first token through its last, its
-children included, on one line or several. A Studio edit replaces exactly
-that text, and an inspector highlights it. Release output omits the table and the development inspection surface.
+The input hash includes length-delimited source names and contents.
+The compiler's node map supplies each declaration's source range for the
+[development build](README.md#results-and-provenance). For example,
+`why(site, "/#0")` returns the range of hello's text declaration.
 
 ## Diagnostic records
 
@@ -83,9 +77,9 @@ expression; no counter transition is authored in the emitter. Numeric addition
 and number-to-text conversion are target primitive boundaries checked by the
 shared engine trace. Resource settlement and URL spelling run through the existing runner and router; no new resource or router rule source is introduced.
 
-The counter's one document is held at 1,009 raw and 375 Brotli bytes. Its script
-payload is held at 260 raw and 150 Brotli bytes (`ratchets/counter.toml`). Each
-press stops propagation at its innermost handler, matching the engine. Hello
+The counter's document and script have separate raw and Brotli ceilings
+in `ratchets/counter.toml`. Each press stops propagation at its innermost
+handler, matching the engine. Hello
 is held at 286 raw and 118 Brotli bytes, and two static copies at 466 raw and
 170 Brotli bytes, both with zero script (`ratchets/hello.toml` and
 `ratchets/two_copies.toml`). Brotli uses quality 11, window 22.
@@ -110,7 +104,7 @@ comparison; its own unit runs hourly.
 Fragment support needs router-encoded fragment preservation, projected target
 identities, and a navigation/anchor agreement test including Back.
 
-The shared `products/slice.toml` runs through the interim engine and Chrome:
+The shared `products/slice.toml` runs through `CoreEngine` and Chrome:
 open all four URLs, inspect the list, follow Storage, Back, and follow Light.
 The browser seeds replace a filtered list with all products, give Storage the
 wrong href, and insert a script element; the same acceptance refuses each.
@@ -125,11 +119,10 @@ uses quality 11, window 22. The bar retains its existing total-closure meaning:
 294 bytes is the maximum HTML/CSS closure; `script_closure_ceiling_brotli_bytes`
 is zero. No JavaScript, serialized answers, runtime or activation marker ships.
 
-Contract currently reads query values with `searchParam` and constructs link
-expressions from `path`; typed query constructors from the location model are
-not connected to this compiler interface. That admission belongs to the compiler
-lane. This emitter neither invents a second query codec nor claims typed query
-validation. The shared engine steps check the current URL behaviour.
+The products fixture reads the category with `searchParam` and appends the
+query string to `path("products")`. The typed query test in
+`tests/declarative_routing_1209.rs` checks the encoding of a named argument
+to `path`.
 
 ## Admission census
 
@@ -163,7 +156,7 @@ arguments for LoadParam and prints scalar assignments in plan order. Only reache
 handlers, state and dependent text/value bindings enter the script.
 
 The sixteen committed checkpoints in `draft/slice.toml` run through
-`exact-engine-slice` over the interim and Chrome. Chrome uses
+`exact-engine-slice` over `CoreEngine` and Chrome. Chrome uses
 `Input.imeSetComposition` for marked values and `Input.insertText` for the commit;
 it also dispatches compositionend followed by a final non-composing input.
 Every checkpoint checks the bound fields and text against the engine slice.
@@ -179,6 +172,13 @@ clipboard paste. The browser checks the field and the accepted text after
 each edit. Draft’s document and script ceilings are in `ratchets/draft.toml`.
 
 ## Asynchronous list resources
+
+`src/resource.rs` prints the reached view, handler bodies, gates, shape decoder
+and declared requests from the plan. It assigns dense names to reachable state
+so an unused declaration leaves the output unchanged. The feed comparison
+covers scalar state without persistence. It excludes source headers, request
+bodies, JSON pointers, routes and mutations. `src/resource.js` bounds the
+diagnostic lists.
 
 The replacement definition under LLP 1172.011 step 3a must cover issuance and
 capability authority, one-shot consumption, refresh supersession, gate transitions,
@@ -212,15 +212,15 @@ method, URL and body in order; server-side connection closure observes aborts.
 Network failure is injected by DevTools at the held response; Timeout and Refused
 reject the real fetch promise with named platform errors after its response.
 Other outcomes use server status and body. The same ordered replies go through
-Engine::deliver over the interim. After every event the comparison checks texts,
+`Engine::deliver` on `CoreEngine`. After every event the comparison checks texts,
 released work, cancellations and every delivery verdict, including aborts.
 Retained keyed rows keep DOM identity when replies change order. Equal keys
 carry a per-key ordinal, so every duplicate is removed by an empty reply.
 Gate status settles to a fixed point before requests receive capabilities;
 releases follow declaration order. Refresh checks its gate before issuing work.
-Explicit refresh uses `cache: "reload"`; initial and gate-opened requests use
-the default mode. The interim engine currently marks gate-opened work forced.
-The literal comparison reports that discrepancy without normalizing it.
+An initially open request uses the default cache mode. Explicit refresh and
+reopening a closed gate use `cache: "reload"`. The comparison checks each
+fetch against the engine's forced flag.
 
 Mutations accept cancelled work, accept duplicates, let an old refresh overwrite
 a newer reply, skip transport abort, lose Timeout's kind, retain failure after
@@ -262,8 +262,8 @@ Constant live styles use the same typed CSS conversion as server projection;
 other live style expressions are refused before publication. Multiple handlers
 on one node use the same refusal in static and live projection. The handler
 census separately counts emitted nodes against recorded and planned handlers.
-Match-in-loop is currently refused at build with `resource LoadItem lowering`;
-the product checks that refusal, while loop-in-match runs through Chrome.
+The generated cases put a failure match inside a keyed loop and the loop
+inside a match arm.
 
 The forced flag is compared literally.
 The retained waking-default and first-reload mutations fail the same browser
@@ -307,11 +307,9 @@ emitted pages and aggregate every failure. Five primary artifact seeds change du
 consumption, failed-reply continuation, refresh release order, argument capture
 and queue admission; each comparison requires the original page to pass first.
 
-The runner reconciles after a failed or rolled-back mutation write when no
-other pending write shows in the refreshed resource (`runner/src/runner/writes.rs`
-lines 200–235). That is a forced request even though the answer did not land;
-the comparison follows it. Slot writes are buffered until the action finishes
-(`runner/src/vm.rs` lines 859 and 1190), so both sends in one action capture the
+The engine forces a refresh after a failed or rolled-back mutation write when
+no other pending write shows in the refreshed resource. Slot writes are
+buffered until the action finishes, so both sends in one action capture the
 original input even with a slot assignment between them. Across actions, each
 send captures that action's current values.
 
@@ -334,8 +332,8 @@ comparison can count a refusal. The extended Chrome seeds run hourly; all 28
 behavioral seeds run hostlessly in the blocking suite.
 
 An action reads the mutation's failure from its starting snapshot even after a
-send statement (`runner/src/vm.rs` lines 1041–1070). Failure clears when the
-send's turn commits. The action-status fixture and seed hold that boundary.
+send statement. Failure clears when the send's turn commits. The action-status
+fixture and seed hold that boundary.
 
 ## Notes publication
 
@@ -350,9 +348,9 @@ both the emitted hostless document and Chrome against the runner over nine
 schedules and 72 checkpoints. It reads the slice's replies and the Apple drive's
 eleven selected checkpoints, then covers edits, refused saves, forced refresh,
 Back cancellation and a save reply after departure with the list reply later.
-The same comparison rejects four mutations injected into the emitted documents:
-an abandoned detail overwritten by a save, a dropped refresh, a detail request
-kept after Back and a URL/detail identity mismatch. Page lifecycle comparisons
+The comparison rejects four Notes-specific mutations. A save overwrites an
+abandoned detail, a refresh is dropped, a detail request survives Back or
+the detail ID differs from the URL. Page lifecycle comparisons
 remain awaited; routed links and the separate gates subject have no listed disagreements.
 
 Chrome also drives the release page at `/notes/1`. Before the detail arrives,
@@ -379,8 +377,11 @@ the emitted publication through the one comparison, described in
 
 ## Pressables and the keyboard
 
-The patch
-reads a layout marker at most once per qualifying element it visits and
+For `appearance="none"`, the emitter writes the 62-byte reset
+`background:none;border:0;padding:0;font:inherit;color:inherit;` before
+the authored styles.
+
+The patch reads a layout marker at most once per qualifying element it visits and
 sets it at most once per new qualifying element. The browser check counts
 these operations with 8 and 64 retained rows and refuses a repeated write.
 
@@ -397,6 +398,8 @@ focus with `tabindex`, leave an anchor clickable only by pointer, and let
 a disabled pressable activate. Notes' documents grow 243 raw bytes (48 to
 55 Brotli). Screenshots of the list, detail and not-found states at 390 and
 1200 wide are byte-identical before and after.
+
+## Arithmetic and refused turns
 
 The refused-turn comparison (`tests/refusals.rs`) runs 211 programs through the
 engine and the emitted development and release documents: 2,462 checkpoints
@@ -464,6 +467,8 @@ a ceiling of 3,473 in `pieces.toml`. Removing the duplicate decoder and operand
 reader first brought the unformatted change to 3,299 lines; the 173-line net
 ceiling increase buys the refusal preflight and transaction boundaries above.
 
+## Publication checks
+
 Published artifact hashes live in `web/tests/events-baseline/`, one file per app
 with paths sorted inside each record. After merging page changes, regenerate
 them on the merged tree with:
@@ -505,6 +510,8 @@ directly. Fragment selection follows the initializers of slots read by a link;
 only a page selecting multi-event attachment and list edges adds its edge
 callback field.
 
+## Request bodies
+
 The request comparison holds raw body strings against the runner and an explicit
 number-text reference. Chrome sends them to a local typed server that refuses a
 float-spelled Int, wrong scalar kinds and wrong list element kinds. Retained
@@ -516,6 +523,8 @@ the real transport's three-leaf request. The native writer visits every JSON
 node once: N array elements beside one scalar cost N+3 visits (11 and 67).
 Repeated traversal is refused even when its extra output is discarded. Native
 counters compile only in tests; browser counters exist only in test documents.
+
+## Viewport
 
 The cost law counts turns, generated binding evaluations, row construction and
 real DOM mutation primitives in release and development test publications.
