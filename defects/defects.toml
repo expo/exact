@@ -338,10 +338,9 @@ expect = "mixed-direction composition leaked mid-batch commit and clobbered BiDi
 id = "multi-browser-divergence-web-chrome"
 class = "multi-browser-divergence"
 platform = "web-chrome"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a scheduled cross-browser comparison that refuses a platform-specific divergence on web-chrome."
+unit = "web-multi-browser-divergence-browser"
+seed = "chrome-platform-divergence"
+expect = "cross-browser divergence: chromium diverged from peer"
 
 [[defect]]
 id = "multi-browser-divergence-web-safari"
@@ -496,10 +495,9 @@ expect = "Android probe skipped while check exited 0"
 id = "verifier-fail-open-and-dishonest-receipts-web-chrome"
 class = "verifier-fail-open-and-dishonest-receipts"
 platform = "web-chrome"
-unit = ""
-seed = ""
-expect = ""
-awaited = "Add a verifier seed on this platform that makes a deficient receipt look successful on web-chrome."
+unit = "web-verifier-fail-open-browser"
+seed = "bar-verifier-accepts-invisible-outcome"
+expect = "bar verifier accepted invisible counter outcome in Chrome (release)"
 
 [[defect]]
 id = "verifier-fail-open-and-dishonest-receipts-web-safari"
