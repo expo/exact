@@ -90,6 +90,7 @@ fn visible_windows_share_one_display_assertion() {
     let binary = dir.path().join("wake");
     let status = Command::new("xcrun")
         .args(["swiftc", "-parse-as-library", "-swift-version", "5"])
+        .arg("-whole-module-optimization")
         .arg(root.join("../../apple/wakelock/WakeCombiner.swift"))
         .arg(root.join("swift/Wakelock.swift"))
         .arg(root.join("tests/WakelockWindow.swift"))
