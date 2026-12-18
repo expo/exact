@@ -5,7 +5,7 @@ fn ios_refuses_launch_modules_before_selecting_a_host() {
     let app = App::new();
     app.write(
         "app.contract",
-        include_str!("../../../../apps/hello/app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
     );
     let mut manifest = json!({
         "app": {"id": "example.launch", "name": "Launch"},
