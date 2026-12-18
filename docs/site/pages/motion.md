@@ -70,7 +70,7 @@ component Save:
 
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on the web, iOS, macOS and Linux.
 - Android does not play keyframes, exit animations or `:active` press feedback yet, although `exact check android` accepts them.
-- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity` tracks only, and refuses others with `host.macos.keyframe-animations`. Linux refuses an app that declares any `keyframes`.
+- The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate` and planar `rotate` tracks. Linux refuses an app that declares any `keyframes`.
 
 ## Exit and layout animations
 
@@ -99,7 +99,7 @@ component Banner:
 | `-exact-exit-animation` | Refused | Yes | Yes | Not yet | Refused |
 | `-exact-layout-transition` | Refused | Yes | Yes | Yes | Refused |
 
-- macOS plays only `opacity` in an exit animation. iOS skips one under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
+- macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - Android plays a layout transition only on an element with no children, such as the `box` above, and refuses it elsewhere with `value.style.layout_transition`. `sharedElement` passes `exact check` on iOS, macOS and Android, but no host animates it yet.
 
 ## Press feedback
@@ -147,7 +147,7 @@ component Welcome:
 
 - **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. Gesture springs ignore it. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant. Gesture springs still play.
-- **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end, keyframes jump to their last frame, and exit animations are skipped.
+- **macOS** always reports `false` from `exactViewport()`. With Reduce motion on, transitions jump to their end and the host skips keyframe and exit playback. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** always reports `false`. With Remove animations on, `scale` and layout transitions jump to their end.
 - **Linux** always reports `false`, and refuses this example for its `keyframes`. With GTK animations off, a sheet skips its settle.
 
@@ -191,7 +191,9 @@ component Photo:
 - **Scroll:** `scroll=` takes `yield`, `block`, `simultaneous`, `directional` or `handoff`, and sets how the gesture shares a touch with an enclosing scroll view.
 - **Limits:** 16 detents in a clause, 16 touches at once, and `sequence` and `require-failure` chains at most 8 deep. On release, the host settles the element with its own spring (stiffness, damping, mass): 300, 32, 1 on iOS, 320, 34, 1 on Android and 280, 30, 1 on the web.
 
-The web runs every gesture that parses in a WebAssembly runtime, `motion.wasm`. `exact check web` and web builds compile it with `cargo` for the `wasm32-unknown-unknown` target, so `cargo` must be on `PATH` with that target installed, or `EXACT_WEB_MOTION_WASM` must name a runtime you built. iOS runs gestures in a standalone app build, not in the shared Simulator host. Android runs every clause with the system's touch slop. macOS accepts gestures but does not deliver them yet.
+The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can supply the `web-motion` part. In a checkout, `exact check web` and web builds reuse a compatible runtime or build it offline with Cargo for `wasm32-unknown-unknown`. You can also set `EXACT_WEB_MOTION_WASM` to a matching `exact_web_motion.wasm`. See [Publish gestures](../../@main/web/AUTHORING.md#publish-gestures).
+
+On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS accepts gestures but does not deliver them yet.
 
 Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
 
@@ -279,6 +281,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
-| `host.macos.keyframe-animations` | macOS | A keyframe track other than `opacity`. |
+| `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `scale` or `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "unsupported Linux style Transition".

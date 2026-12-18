@@ -1,12 +1,12 @@
 # Compare app states with Exact Studio
 
-Exact Studio keeps a board of scenarios. A scenario is one state of your app: a URL to open, the inputs that lead to the state, answers for its network requests, and the values to read back. You open a few scenarios side by side, change a design token on all of them at once, and refresh the others in the background. Every `exact studio` command prints the board as JSON, so a coding agent can check a design change against each state of an app.
+Exact Studio keeps a board of scenarios. Each scenario describes one state of your app with a URL to open, the inputs that lead to the state, answers for its network requests and the values to read back. You can open a few scenarios side by side, change a design token on all of them at once, and refresh the others in the background. Use `exact studio show` to read the whole board as JSON after an edit or refresh.
 
 The commands need an app session, which runs on macOS and Linux. On Windows, every `exact studio` command refuses.
 
 ## Write a scenarios file
 
-A scenarios file is a JSON array with one object per scenario. Put it in the app's directory, next to `app.contract`.
+A scenarios file is a JSON array with one object per scenario. Save the example as `board.json` next to `app.contract` in a copy of the Notes app. The token edit below changes that copy's `app.forma`.
 
 | Key | Required | Value |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ A scenarios file is a JSON array with one object per scenario. Put it in the app
 | `prefix` | Yes | The inputs to replay after the route opens: `{"press": "<testId>"}`, `{"type": {"test_id": "<testId>", "text": "<text>"}}` or `"back"`. Use `[]` for none. |
 | `fixture` | Yes | Answers for the app's network requests, each with `method`, `url` and `reply`. A reply is `{"response": {"status": 200, "body": "<text>"}}` or `{"failed": "<message>"}`. Use `[]` for none. |
 | `reads` | Yes | What to read from the running copy: `{"texts": "<testId>"}` reads the text under an element, and `{"style": {"test_id": "<testId>", "property": "text_color"}}` reads one resolved style. |
+| `cached` | No | An earlier card's `preview` to show until a live copy or refresh replaces it. |
 
 Each fixture answers the requests that match its method and URL, after the route opens and after each input. A request that no fixture names gets no answer, so the screen stays in its loading state.
 
@@ -71,7 +72,7 @@ exact studio declare board.json --live 2
 
 ## Open scenarios side by side
 
-`select` launches a copy of the app for a scenario, replays its prefix with its fixtures, and reads the result. The copy stays live. Each command prints the whole board, and this is its `detail` card after the second `select`:
+`select` launches a copy of the app for a scenario, replays its prefix with its fixtures, and reads the result. The copy stays live. Each `select` prints the whole board. The second includes the `detail` card shown below.
 
 ```sh
 exact studio select list
@@ -122,7 +123,7 @@ exact studio tick --wait 3000
 ```
 
 ```json
-{"ticked": {"started": [], "finished": ["offline"], "running": 0}}
+{"ticked": {"started": ["offline"], "finished": ["offline"], "running": 0}}
 ```
 
 The session refreshes nothing by itself: only `tick` starts a refresh. A scenario whose refresh failed at the current design is not tried again until the design changes.

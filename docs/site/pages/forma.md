@@ -1,6 +1,6 @@
 # Design tokens with Forma
 
-An app's colours, lengths and other design values can live in `app.forma`, next to `app.contract`. A view names a token instead of writing a value, so one change in `app.forma` reaches every element that uses it. `contract forma check` checks the design, and `exact check <host>` checks that the host can draw it.
+An app's colours, lengths and other design values can live in `app.forma`, next to `app.contract`. A view names a token instead of writing a value, so one change in `app.forma` reaches every element that uses it. `contract forma check` checks the design, and `exact check <host>` reports styles the host refuses.
 
 Forma's commands are in the `contract` executable. From the checkout, `cargo build --locked -p contract --bin contract` writes `target/debug/contract`.
 
@@ -118,7 +118,7 @@ Modes run on the web only. `exact check` refuses `axes`, `setMode` and `-exact-m
 
 ## Dials
 
-A dial is a value that a person tunes, such as a corner radius or an accent colour, and that tokens read. A length or number dial needs a range: `roundness: length = 12px  in 0px..24px  step=1`. A value outside the range is refused, not clamped. A colour dial has no range. Every dial must be read by at least one token.
+A dial lets you tune a value that tokens read, such as a corner radius or an accent colour. When you give a length or number dial a numeric value, declare its range, as in `roundness: length = 12px  in 0px..24px  step=1`. Forma refuses values outside the range. A colour dial has no range. Every dial must be read by at least one token.
 
 A dial set to `inherit` leaves the host's own value in place: an attribute that reads it is left out, so a native control keeps its platform look until the dial gets a value.
 
@@ -136,19 +136,25 @@ theme
 
 ## Component parameters
 
-A component can declare design parameters under `params:`, each with a token as its default, and read them as `param.<name>`. The design's `params` block sets them for this app.
+A component can declare design parameters under `params:`, each with a token as its default, and read them as `param.<name>`. This component uses two tokens from the `pulse` design above.
 
 ```contract
+component App:
+  view:
+    PostButton(label="Post")
+
 component PostButton:
   props:
     label: string
   params:
-    fill: color = "accent.fill"  control="color"  priority=1
-    radius: length = "radius.md"  range="0..40"  step=1  control="slider"
+    fill: color = "brand.fill"  control="color"  priority=1
+    radius: length = "radius.card"  range="0..40"  step=1  control="slider"
   view:
     button background-color="param.fill" border-radius="param.radius" testId="post":
       text label
 ```
+
+Append this block to `app.forma` to give `PostButton` a 20 px radius while other elements keep using `radius.card`.
 
 ```forma
 params
@@ -157,23 +163,23 @@ params
 
 ## Check a design
 
-`contract forma check` reads the design and prints a summary:
+Run `contract forma check .` in the app directory. The original `pulse` design gives this summary.
 
 ```text
 ./app.forma: 7 tokens, 0 axes (1 tuple): checked
 ```
 
-A warning prints before the summary, with its place:
+If you change the dark value of `text.muted` to `#333333`, the checker prints a warning before the summary.
 
 ```text
-./app.forma:9:3: forma-contrast: `text.muted` on `surface.card` is 1.37:1 in dark: below 4.5:1, WCAG's ratio for text
+./app.forma:9:3: forma-contrast: `text.muted` on `surface.card` is 1.35:1 in dark: below 4.5:1, WCAG's ratio for text
 ```
 
-A refusal has the same form and exits with status 1. Run `exact check <host>` as well: it reports what the host cannot draw.
+A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
 
 ## Commands
 
-Each command takes an app directory, an `app.contract` or a `.forma` file.
+For `<app>`, give an app directory, an `app.contract` or a `.forma` file.
 
 | Command | What it does |
 | --- | --- |
@@ -185,7 +191,7 @@ Each command takes an app directory, an `app.contract` or a `.forma` file.
 | `contract forma export dtcg <app> [-o file]` | Writes the design as [Design Tokens](https://www.designtokens.org/tr/2025.10/format/) JSON. |
 | `contract forma import css <file> [--app dir]` | Copies a stylesheet's custom properties into the design, between `// forma:import <file>` and `// forma:end`. A second import rewrites that block. |
 | `contract forma import shadcn\|tailwind <file>`, `dtcg <file or dir>`, `pen <file>`, `astryx <file>` (`[--app dir] [--prefix prefix]`) | Prints the tokens it would add as JSON, without writing the design. |
-| `contract forma serve --stdio <app>` | Serves the design to an editor as JSON lines on standard input and output. |
+| `contract forma serve --stdio <app dir>` | Serves the design to an editor as JSON lines on standard input and output. |
 
 `eval` prints the folded values:
 
@@ -201,12 +207,16 @@ space.row = 12px
 
 ## Edit a running app
 
-`exact set-token` and `exact set-style` change the source of an app that is running in a session, and print the changed lines. Start the session from the app's directory with `exact open /`.
+`exact set-style` and `exact set-token` change a running app's source and print the changed lines. Run these commands in the directory of the [first example](#write-a-design). In the engine session, edit the card's padding first. Editing the dial first can cause the style edit to fail with `session.refused` during replay.
 
 ```sh
 exact open /
-exact set-token roundness --value 16px
 exact set-style card --property padding --value 16
+exact set-token roundness --value 16px
 ```
 
-`set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range; on the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value. `set-style` writes a literal on the element with that test ID in `app.contract` (or the held selection if you omit the test ID), adds the property, or deletes it with `--remove`; `--expect` guards the current spelling. It refuses a token name: change the token with `set-token` instead. Both take `web` or `ios` to edit the app on that host, or no host for the session's engine. To change a token in several states of an app at once, use [Exact Studio](studio.md).
+`set-style` adds or replaces a literal on the element with that test ID in `app.contract`. Omit the test ID to edit the held selection. Use `--remove` to delete an attribute or `--expect` to check its current spelling. To change a token, use `set-token`.
+
+`set-token` writes a token's or a dial's new value in `app.forma`. A dial's value must fit its range. On the web, `--in low..high` (with optional `--step`) supplies a range when giving an `inherit` numeric dial its first value.
+
+Both commands take `web` or `ios` to edit the app on that host, or no host for the session's engine. To change a token in several states of an app at once, use [Exact Studio](studio.md).

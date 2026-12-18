@@ -1,6 +1,6 @@
 # Controls on each host
 
-You write a control once in Contract, with its HTML name, such as `button`, `select` or `input type="range"`, and an ARIA role where it needs one, such as `role="tablist"`. Each host draws its own native control for it, or `exact check <host>` refuses it. This page lists what the five hosts `exact check` runs on draw (leaving out Windows), the limits of each control, and the rules for accessible names and roles. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
+Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. A host can accept a control before it can draw it. The table shows both results for the five hosts that `exact check <host>` supports. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
 
 ## Which control each host draws
 
@@ -14,10 +14,10 @@ You write a control once in Contract, with its HTML name, such as `button`, `sel
 | Radio button (`input type="radio"`) | Refused | Refused | Not yet | Not yet | Refused |
 | Picker (`select`) | Yes | Yes | Yes | Not yet | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Not yet | Yes |
-| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Not yet | Not yet | Refused |
+| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes |
 | Date and time (`input type="datetime-local"`) | Yes | Refused | Not yet | Not yet | Refused |
 | Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet |
-| File (`input type="file"`) | Refused | Yes | Not yet | Refused | Refused |
+| File (`input type="file"`) | Refused | Yes | Not yet | Refused | Yes |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Not yet | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Not yet | Yes |
 
@@ -25,13 +25,13 @@ You write a control once in Contract, with its HTML name, such as `button`, `sel
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, and canvas-drawn buttons. On controls marked "Not yet", TalkBack still reads the control's role and state.
-- **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`.
+- **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 
 ## Buttons
 
-A `button` is the platform's own button. Styles that place or size it, such as `width`, `margin`, `opacity` or `flex-grow`, keep it native. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box with no styles. `appearance="auto"` asks for the native button, and `exact check` refuses it with a background (`lower-button-style-attr`).
+A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
 ```contract
 component App:
@@ -50,7 +50,7 @@ component App:
       button "Reset" destructive=true press=reset
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" are native buttons, and "Add five" is a plain box.
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
 `destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style.
 

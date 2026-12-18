@@ -1,6 +1,6 @@
 # Styles, fonts and icons
 
-An attribute such as `padding=16` styles one element. This page covers the rest: styles you reuse, looks for states such as hover and press, parts of a control such as a placeholder, bundled fonts, icons, and layout around safe areas and folds. `exact check <host>` refuses what a host cannot draw, and the tables below name each of its five hosts' support (leaving out Windows). Named colours and lengths are in [Design tokens with Forma](forma.md), and transitions and animations are in [Motion and gestures](motion.md).
+An attribute such as `padding=16` styles one element. A named style lets you share the same padding across cards and change their appearance on hover or press. The tables show which styles each host draws and which `exact check <host>` refuses. For named colours and lengths, see [Design tokens with Forma](forma.md). For transitions and animations, see [Motion and gestures](motion.md).
 
 ## Reusable styles
 
@@ -157,8 +157,8 @@ The web loads each face with `@font-face` and `font-display: swap`. iOS and macO
 
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
-- `symbol:<role>` is one of 98 roles, such as `add`, `search` or `heart-fill`, which each host draws from its own set. `contract vocab symbol` lists them. An unknown role is refused with `lower-attr-value`, and another name for a role, such as `gearshape`, warns with `lower-symbol-alias`.
-- `symbol:sf/<name>` is an SF Symbol. When `app.json` lists hosts under `host`, `exact check` warns with `lower-symbol-platform` about each host that leaves it blank.
+- `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role is refused with `lower-attr-value`, and another name for a role, such as `gearshape`, warns with `lower-symbol-alias`.
+- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
 ```contract
@@ -176,7 +176,7 @@ With that token in `app.forma` and a template SVG at `assets/icons/split.svg`, t
 | --- | --- | --- | --- | --- | --- |
 | `symbol:<role>` | Yes | Yes | Yes | Yes | Yes |
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes |
-| `symbol:sf/<name>` | Refused | Yes | Yes | Not yet | Refused |
+| `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused |
 
 ## Safe areas and layout regions
 
