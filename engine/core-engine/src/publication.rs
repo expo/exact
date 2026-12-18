@@ -25,7 +25,7 @@ pub(super) struct Sites<const SELECT: u32> {
     presentation: exact_core_plan::presentation::Policies,
     pub roots: Vec<SlotId>,
     root_font: bool,
-    hidden_text: bool,
+    pub(super) hidden_text: bool,
     pub stacking: bool,
     /// Development only: stacking inputs written into, or copied by a clone of, a
     /// retained map.
@@ -218,7 +218,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             defects: Defects::default(),
         })
     }
-    fn kind(
+    #[cfg(feature = "development")]
+    pub(super) fn has_unsupported_colour(&self, decl: u32) -> bool {
+        self.unsupported_colours.iter().any(|(d, _, _)| *d == decl)
+    }
+    pub(super) fn kind(
         plan: &Plan,
         s: Site,
         row: Option<&TextNode>,
@@ -1059,15 +1063,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
                 let external = !href.starts_with('/') || href.starts_with("//");
-                if external
-                    && !href.split_once(':').is_some_and(|(scheme, _)| {
-                        !scheme.is_empty()
-                            && scheme.chars().enumerate().all(|(i, c)| {
-                                c.is_ascii_alphabetic()
-                                    || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-                            })
-                    })
-                {
+                if external && !crate::covered::valid_href_scheme(&href) {
                     return Err(format!(
                         "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
                     ));

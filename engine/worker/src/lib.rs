@@ -101,6 +101,42 @@ impl<C> Call<C> {
             .then_some(record)
     }
 
+    #[cfg(exact_host_appkit)]
+    fn motion_observer(&self) -> bool {
+        match self {
+            Self::Deliver(..)
+            | Self::Window(
+                WindowEvent::ScrollGeometry(..)
+                | WindowEvent::Owner(..)
+                | WindowEvent::Sheet(..)
+                | WindowEvent::Column(..)
+                | WindowEvent::Inspector(..),
+            ) => true,
+            Self::Post(Event::Observed { record, .. }, _) => {
+                record.kind == Observed::Placement as u32
+            }
+            #[cfg(exact_native)]
+            Self::Post(event, _) => matches!(
+                match event {
+                    Event::Shown { input, .. } => &**input,
+                    other => other,
+                },
+                Event::Native {
+                    kind: exact_scene::NativeEvent::PointerMove
+                        | exact_scene::NativeEvent::HoverEnter
+                        | exact_scene::NativeEvent::HoverLeave,
+                    ..
+                }
+            ),
+            _ => false,
+        }
+    }
+
+    #[cfg(exact_host_appkit)]
+    fn motion_tail(&self, active: Option<&Observation>) -> bool {
+        active.is_some_and(|o| self.follows_scroll(Some(o))) || self.motion_observer()
+    }
+
     fn follows_scroll(&self, previous: Option<&Observation>) -> bool {
         let (Some(next), Some(held)) = (self.changed_scroll(), previous) else {
             return false;
@@ -135,6 +171,7 @@ struct State<C> {
     capacity: usize,
     reserved_ends: usize,
     next: Sequence,
+    completed: Sequence,
     active: Option<Sequence>,
     in_turn: bool,
     stopping: bool,
@@ -343,6 +380,7 @@ where
                 capacity,
                 reserved_ends: 0,
                 next: 0,
+                completed: 0,
                 active: None,
                 in_turn: true,
                 stopping: false,
@@ -364,10 +402,12 @@ where
                     let mut e = construct(Mailbox {
                         shared: thread.clone(),
                     });
-                    let publish = |e: &mut E, notification, motion: Option<&Observation>| {
+                    let publish = |e: &mut E, notification, motion: Option<Option<Observation>>| {
                         publish(&thread, e, notification, motion, &wake, &output)
                     };
                     publish(&mut e, None, None);
+                    #[cfg(exact_host_appkit)]
+                    let mut active_scroll: Option<Observation> = None;
                     loop {
                         let next = {
                             let mut s = thread.state.lock().unwrap();
@@ -397,11 +437,25 @@ where
                             publish(&mut e, None, None);
                             continue;
                         };
-                        let motion = if cfg!(exact_host_appkit) {
-                            call.changed_scroll().copied()
+                        #[cfg(exact_host_appkit)]
+                        let motion = if let Some(obs) = call.changed_scroll().copied() {
+                            active_scroll = Some(obs);
+                            Some(Some(obs))
+                        } else if matches!(call, Call::ReservedScrollEnd(..))
+                            || matches!(call, Call::Post(Event::Observed { record, .. }, _)
+                                if record.kind == Observed::Scroll as u32
+                                    && record.phase == Phase::Completed as u32)
+                        {
+                            active_scroll = None;
+                            Some(None)
+                        } else if matches!(call, Call::Acknowledge(_)) || call.motion_observer() {
+                            active_scroll.map(Some)
                         } else {
+                            active_scroll = None;
                             None
                         };
+                        #[cfg(not(exact_host_appkit))]
+                        let motion = None;
                         let verdict = match call {
                             Call::Post(event, arrival)
                             | Call::ReservedScrollEnd(event, arrival) => {
@@ -450,7 +504,7 @@ where
                         publish(
                             &mut e,
                             Some(Notification::Verdict { sequence, verdict }),
-                            motion.as_ref(),
+                            motion,
                         );
                     }
                     while !e.retire_step() {
@@ -745,7 +799,7 @@ fn publish<E: Engine>(
     shared: &Shared<E::Capability>,
     e: &mut E,
     notification: Option<Notification>,
-    motion: Option<&Observation>,
+    motion: Option<Option<Observation>>,
     wake: &impl Fn(),
     output: &impl Fn(&mut E) -> bool,
 ) {
@@ -753,15 +807,23 @@ fn publish<E: Engine>(
     // marks pending_revision so draining the occupied slot wakes a deferred take.
     let take = {
         let mut s = shared.state.lock().unwrap();
-        // Live AppKit motion can keep the queue nonempty indefinitely.
-        // Only the active sample belongs to this frame. The queued sample
-        // keeps its sequence and can still coalesce before its turn.
+        // Live AppKit motion can keep the queue nonempty with scroll continuations,
+        // pointer/hover motion, geometry observers, and async deliveries. Only the
+        // active call belongs to this frame; queued calls keep their sequences.
+        if let Some(seq) = s.active {
+            s.completed = seq;
+        }
+        #[cfg(not(exact_host_appkit))]
+        let _ = motion;
         let through = if s.queue.is_empty() {
             Some(s.next)
-        } else if motion.is_some() && s.queue.len() == 1 && s.queue[0].1.follows_scroll(motion) {
-            s.active
         } else {
-            None
+            #[cfg(exact_host_appkit)]
+            let allow =
+                motion.is_some_and(|m| s.queue.iter().all(|(_, c)| c.motion_tail(m.as_ref())));
+            #[cfg(not(exact_host_appkit))]
+            let allow = false;
+            allow.then_some(s.completed)
         };
         if through.is_some() {
             s.pending_revision = !matches!(s.published.revision, Ok(None));
