@@ -685,6 +685,7 @@ fn run_lines(
                 let target = match step {
                     Step::Tap { target, .. }
                     | Step::TapRefusal { target, .. }
+                    | Step::Clipboard { target, .. }
                     | Step::Type { target, .. }
                     | Step::TypeRefusal { target, .. } => Some(target.as_str()),
                     _ => None,
@@ -775,6 +776,9 @@ fn resize(client: &Client, width: f64, height: f64) -> Result<(), String> {
 
 /// The steps shared by the authored test runner and the verifier's replays.
 pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
+    let field = |target: &str| {
+        find(client, target)?.ok_or_else(|| format!("the Contract test found no field {target:?}"))
+    };
     let event = match step {
         Step::At { location, .. } => return open(client, location),
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
@@ -806,6 +810,12 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
                 Event::Press { node }
             }
         }
+        Step::Clipboard {
+            target, edit, text, ..
+        } if edit == "paste" => Event::Paste {
+            node: field(target)?,
+            text: text.clone(),
+        },
         Step::Type {
             target,
             text,
@@ -818,8 +828,7 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
             append,
             ..
         } => {
-            let node = find(client, target)?
-                .ok_or_else(|| format!("the Contract test found no field {target:?}"))?;
+            let node = field(target)?;
             let text = if *append {
                 let current = read_text(client, node, target)?;
                 format!("{current}{text}")
