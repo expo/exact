@@ -149,6 +149,11 @@ fn plain_dialog_header_centres_its_heading_and_grows_with_text() {
             assert_eq!(title.1 * 2. + title.3, header.3);
             assert!(title.0 >= 20.);
             assert_eq!(title.3 > 56., font >= 40.);
+            let id = node_id(&mut engine, "title");
+            let alignment = scene
+                .row::<exact_scene::TextStyle>(id)
+                .map(|(s, _)| s.alignment);
+            assert_eq!(alignment, Some(2), "centre each line of the heading");
             assert_eq!(body.1, header.3);
             assert_eq!(sheet.3, body.1 + body.3);
         }

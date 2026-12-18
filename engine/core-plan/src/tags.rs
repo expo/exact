@@ -285,13 +285,15 @@ pub(crate) fn prepare_headers(p: &Plan) -> Option<Box<SheetHeaders>> {
     if declarations.is_empty() {
         return None;
     }
-    const CENTER: V = V::Keyword(3);
+    const JUSTIFY_CENTER: V = V::Keyword(3);
+    const TEXT_CENTER: V = V::Keyword(2);
     const BORDER_BOX: V = V::Keyword(1);
     // Keep the heading clear of the corners when it wraps past the minimum height.
     let rules = [
         (P::DISPLAY, V::Display(Display::Flex)),
         (P::ALIGN, V::Align(Align::Center)),
-        (P::JUSTIFY, CENTER),
+        (P::JUSTIFY, JUSTIFY_CENTER),
+        (P::TEXT_ALIGN, TEXT_CENTER),
         (P::BOX_SIZING, BORDER_BOX),
         (P::MIN_HEIGHT, V::Length(56 * 64)),
         (P::PAD_LEFT, V::Length(20 * 64)),
@@ -301,7 +303,8 @@ pub(crate) fn prepare_headers(p: &Plan) -> Option<Box<SheetHeaders>> {
     ]
     .map(|(property, value)| StyleRule {
         property,
-        operand: StyleOperand::Implied(value),
+        // UIKit needs the alignment in the text row to centre wrapped lines.
+        operand: StyleOperand::binding(value, property == P::TEXT_ALIGN),
         ..StyleRule::initial_content_box()
     });
     let style = StyleSite::new(StyleIr::compile(&rules).expect("sheet header defaults"));

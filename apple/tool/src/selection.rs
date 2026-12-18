@@ -707,7 +707,7 @@ fn gesture_carried_style(id: u32) -> bool {
         || id == exact_schema::StyleId::Opacity as u32
         || id == exact_schema::StyleId::TouchAction as u32
 }
-/// Translation styles select the styled measurement and presentation link.
+/// A wrapped sheet heading needs the styled presenter to centre each line.
 pub fn text_styles(plan: &exact_plan::Plan) -> bool {
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
@@ -715,7 +715,7 @@ pub fn text_styles(plan: &exact_plan::Plan) -> bool {
                 && exact_scene_images::uikit_style(b.id.into())
                     .is_some_and(|r| r.3 && !(r.2 && !b.written && has_heading(plan, &n)))
         })
-    })
+    }) || exact_core_plan::native_tables::needs_sheet_headers(plan)
 }
 pub use exact_core_plan::{format_tier2_promotion_diagnostic, tier2_carried_style, Tier2Promotion};
 

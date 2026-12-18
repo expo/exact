@@ -327,7 +327,9 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
     var heights: String?
   }
 
-  private func configure(_ controller: SheetController, _ row: ExactSceneDialog) {
+  private func configure(
+    _ controller: SheetController, _ row: ExactSceneDialog, resized: Bool = false
+  ) {
     guard let sheet = controller.sheetPresentationController else { return }
     let id = row.node
     let heights = row.has_detents == 0 ? "" : text(id)
@@ -364,6 +366,10 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       }
       sheet.detents = detents
       controller.heights = heights
+    } else if resized, controller.presentingViewController != nil, !controller.isBeingDismissed,
+      heights.isEmpty || heights.contains("fit-content")
+    {
+      sheet.invalidateDetents()
     }
     let visible = row.grabber == 1 || (row.grabber == 0 && sheet.detents.count > 1)
     if sheet.prefersGrabberVisible != visible { sheet.prefersGrabberVisible = visible }
@@ -533,7 +539,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       host.departingLayers.insert(view.layer)
     }
   }
-  func refresh(replaced: Set<UInt32>, animated: Bool? = nil) {
+  func refresh(replaced: Set<UInt32>, reframed: Set<UInt32> = [], animated: Bool? = nil) {
     guard let host = host, let s = host.snapshot else { return }
     let ids = activeDialogIDs(in: s, host: host)
     handlers = handlers.filter { key, _ in
@@ -715,7 +721,7 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
         DialogHost.scheduleAlertActionDeduplication(alert)
       } else if let sheet = controllers[id] as? SheetController, let r = row(id), r.kind == 1 {
         sheet.viewIfLoaded?.accessibilityLabel = s.name(id)
-        if !fresh { configure(sheet, r) }
+        if !fresh { configure(sheet, r, resized: reframed.contains(id)) }
       }
       if fresh && row(id)?.commanded == 0 { show(id, animated: animated) }
     }

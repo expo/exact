@@ -311,6 +311,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           && !sheetVC.isBeingPresented
       }
 
+      let originalHeight = sheetVC.view.bounds.height
+      for growth: CGFloat in [80, 0] {
+        s.nodes[10]!.height = Float(240 + growth)
+        d.refresh(replaced: [], reframed: [10], animated: false)
+        let resized = await waitUntil {
+          abs(sheetVC.view.bounds.height - originalHeight - growth) < 1
+        }
+        check(resized, "An open sheet must follow a change of \(growth) points in content height")
+      }
+
       let childView = UILabel(frame: CGRect(x: 12, y: 12, width: 100, height: 24))
       childView.text = "Dialog content"
       sheetVC.view.addSubview(childView)
