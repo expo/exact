@@ -478,16 +478,16 @@ fn compare<'a>(held: &Tables, tables: &'a Tables) -> Change<'a> {
 }
 
 /// Each node's record and parent, by id.
-fn placed(t: &Tables) -> alloc::collections::BTreeMap<u32, (&Item, Option<u32>)> {
-    let parents = t
-        .items
-        .iter()
-        .flat_map(|i| i.children.iter().map(|&c| (c, i.node.node)));
-    let parents: alloc::collections::BTreeMap<u32, u32> = parents.collect();
-    t.items
-        .iter()
-        .map(|i| (i.node.node, (i, parents.get(&i.node.node).copied())))
-        .collect()
+fn placed(t: &Tables) -> BTreeMap<u32, (&Item, Option<u32>)> {
+    let mut placed: BTreeMap<_, _> = t.items.iter().map(|i| (i.node.node, (i, None))).collect();
+    for item in &t.items {
+        for child in &item.children {
+            if let Some((_, parent)) = placed.get_mut(child) {
+                *parent = Some(item.node.node);
+            }
+        }
+    }
+    placed
 }
 
 struct Diff<'a> {
