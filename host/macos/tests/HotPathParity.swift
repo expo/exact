@@ -17,7 +17,6 @@ enum SceneTable: UInt32 {
   case authored = 12
   case label = 13
   case slop = 14
-  case material = 15
   case site = 16
 }
 
@@ -183,7 +182,6 @@ struct ExactSceneEffect {
   var interactive: UInt32 = 1
 }
 
-struct ExactSceneMaterial {}
 struct ExactSceneSite {
   var grouped_edges: UInt32 = 0
 }
@@ -678,6 +676,7 @@ func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { false }
   _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?, _ axHidden: Bool
 ) -> Bool { v is SceneScrollView }
 func appContextTarget(_ s: Snapshot, _ n: ExactSceneNode) -> Bool { false }
+func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 func applyAppMaterialOnBox(
   _ b: SceneBoxView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, closed: Bool
 ) {}
