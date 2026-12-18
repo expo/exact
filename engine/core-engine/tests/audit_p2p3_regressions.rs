@@ -1,4 +1,4 @@
-//! Deterministic regression tests for LLP 1184 Engine / Scene / Session P2 and P3 fixes.
+//! Engine regressions across input, session state and scene publication (LLP 1190).
 use exact_core_engine::{CoreEngine, HostInputs, Lifecycle};
 use exact_engine_api::*;
 use exact_scene::Snapshot;
