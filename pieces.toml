@@ -3696,6 +3696,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [36, "Check large launch packages while GTK connects to the display and preserve the first refusal (LLP 1231.000 D2)."],
   [-1, "Let a retired field release its edit while GTK retains the entry (LLP 1231.000 D27)."],
   [133, "Order collection field actions by focus and check the edit again after a change (LLP 1231.000 D10)."],
   [9, "Check a routed collection without opening its store and exercise navigation against isolated data (LLP 1231.000 D10)."],

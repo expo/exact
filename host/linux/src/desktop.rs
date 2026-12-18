@@ -872,13 +872,7 @@ pub fn run<const MOTION: bool, H: Http + 'static>(
     let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
-    let (app, plan) = bundle.decode(
-        api::decode_desktop::<MOTION, { cfg!(any(feature = "reads", feature = "local")) }>,
-    )?;
-    if provider != app.provider(&plan) || (dev && !app.dev) {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    entry.check(&plan)?;
+    let (app, plan) = bundle.open::<MOTION>(provider, dev, &entry)?;
     #[cfg(feature = "commands")]
     if provider.base() == api::Provider::Commands {
         return windows::run::<MOTION, _>(app, plan, entry, dev, |_| Ok(()));
