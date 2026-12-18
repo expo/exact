@@ -7,6 +7,9 @@ pub(crate) mod exact_runner;
 #[path = "it/corpus.rs"]
 mod corpus;
 
+#[path = "it/app_json.rs"]
+mod app_json;
+
 #[path = "read_after_write.rs"]
 mod read_after_write;
 
