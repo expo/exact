@@ -83,6 +83,9 @@ fn build_engine(
 ) -> Result<CoreEngine, String> {
     let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
+    if native.is_none() && !plan.keyframes.is_empty() {
+        links.styles = Some(test_kernel::snapshot_styles(column));
+    }
     links.native = native.or(links.native);
     links.property_mask = (links.property_mask & !exact_core_plan::TABS)
         | exact_core_plan::tabs(&plan)
@@ -674,6 +677,10 @@ impl<D: DataSource> Runner<D> {
 
     pub fn plan(&self) -> &Plan {
         self.engine.plan()
+    }
+
+    pub fn snapshot(&self) -> &DevStyleSnapshot {
+        &self.snapshot
     }
 
     pub fn kernel(&self) -> &TestKernel {
