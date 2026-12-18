@@ -747,6 +747,24 @@ component LinkTool:
     await field.press('ControlOrMeta+Shift+z');
     expect(await value()).toBe(bold);
     expect(await edits()).toBe(before+3);
+    if(!styled&&!dev){
+      // Assigning the final value can hide a lost undo step on either fallback.
+      for(const [line,refuse] of [['a\0b',false],['ab',true]]){
+        await field.fill(line+'\nc');
+        await field.press('ControlOrMeta+a');
+        const count=await edits();
+        if(refuse)await page.evaluate(()=>{
+          const exec=document.execCommand.bind(document);
+          document.execCommand=(name,...args)=>name!=='insertHTML'&&exec(name,...args);
+        });
+        try{await field.press('ControlOrMeta+b')}
+        finally{if(refuse)await page.evaluate(()=>delete document.execCommand)}
+        expect(await value()).toBe('**'+line+'**\n**c**');
+        expect(await edits()).toBe(count+1);
+        await field.press('ControlOrMeta+z');
+        expect(await value()).toBe(line+'\nc');
+      }
+    }
     await field.fill('1. one\n2. two\n3. three');
     await field.evaluate(n=>n.setSelectionRange(6,6));
     const listed=await edits();
