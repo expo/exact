@@ -242,8 +242,12 @@ across split blocks and rows with no rendered width. A reconciliation
 reuses one buffer of child slots across the sibling groups it visits.
 
 A placement takes only the receipt fields from each edit before
-applying the keyed receipt. It then reads the bindings and children
-from the same edits in order. When updates change only the text of
+applying the keyed receipt. Record each new slot at insertion. A later
+edit can put another row at the same index. Publish bindings and children
+against the slots in edit order, even for two insertions at the front
+(`a_second_insert_at_the_front_keeps_each_binding_with_its_row`). A new
+collection also uses these slots for its first walk, in insertion order.
+When updates change only the text of
 declared rows without test identifiers, validate the shape and identity
 of every row before projecting any labels. Borrow the labels through
 publication and retain the text installed by each changed row. Advance
