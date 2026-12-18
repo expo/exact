@@ -1064,7 +1064,8 @@ pub(crate) fn runtime(
             // https://drafts.csswg.org/css-scroll-anchoring/#suppression-triggers
             ("anchor-active", anchor_active),
             ("key-offset", if kept {
-                "offset=windowOffset(state,key,offset-top)??offset;"
+                // A fresh document has a saved pixel but no measured row to anchor yet.
+                "if(state.pixelEntry!==routeScrollWaiting){offset=windowOffset(state,key,offset-top)??offset;}"
             } else if record_scroll {
                 "offset=windowOffset(state,key,offset-top,rows)??offset;"
             } else {
