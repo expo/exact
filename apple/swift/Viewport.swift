@@ -253,7 +253,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     }
     var applied: [UInt32: Contribution] = [:]
     var beforeWindowChange: [UInt32: Position] = [:]
-    var inspectorReader: (id: UInt32, visit: UInt64, y: CGFloat)?
+    var inspectorReader: (id: UInt32, visit: UInt64, y: CGFloat, limit: CGFloat)?
     var floatingSearch: [UInt32: SearchListOrigin] = [:]
     // A nil route names scrolls directly in the window's viewport.
     var routes: [UInt32: UInt32?] = [:]
@@ -392,8 +392,13 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           let entry = entryByNode[route], chrome(route)?.scroll == id,
           !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating
         else { return nil }
+        // UIKit may already have changed the adjusted inset. A reader at
+        // the previous end can now look like an interior reader.
+        let distance = prior.offset.y + prior.leading.y
+        let atPreviousEnd = !resized && held.map { abs(distance - $0.limit) < 0.5 } == true
         let saved =
-          held?.id == id && held?.visit == entry.visit && prior.atBottom ? held : nil
+          held?.id == id && held?.visit == entry.visit && (prior.atBottom || atPreviousEnd)
+          ? held : nil
         if !reflow {
           let growth = padding.top - old.top + padding.bottom - old.bottom
           guard scroll.contentSize.height == prior.size.height + growth else { return nil }
@@ -402,20 +407,21 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           guard entry.column == 3 else { return nil }
           scrollInsets.inspectorReader = saved
         } else if entry.column == 3 {
-          let y = saved?.y ?? (prior.offset.y + prior.leading.y)
+          let y = saved?.y ?? distance
           let inset = scroll.adjustedContentInset
           let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
-          if y > max(0, end + inset.top) + 0.5,
+          let limit = max(0, end + inset.top)
+          if y > limit + 0.5,
             saved != nil || scroll.contentOffset.y >= end - 0.5
           {
-            scrollInsets.inspectorReader = (id, entry.visit, y)
+            scrollInsets.inspectorReader = (id, entry.visit, y, limit)
           }
         } else if entry.modal_group == 0 {
           return nil
         }
-        // Padding keeps a clamped reader at the end. A list that fit touched
-        // both edges, so the saved reader breaks the tie in favor of the end.
-        guard let held = saved, resized || prior.top else { return nil }
+        // A list already pinned to the bottom follows clearance on its own.
+        // A list that fit touched both edges and needs the saved reader.
+        guard let held = saved, resized || !prior.bottom else { return nil }
         var target = prior
         target.top = false
         target.offset.y = held.y - prior.leading.y
@@ -510,10 +516,22 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           updatePolicy || modeChanged
           ? setScrollPolicy(scroll, id, route, positions[id], policy?.mode, modeChanged) : nil
         #if NAV_CHROME
-          if let prior = positions[id],
+          // A sheet can report its insets before it has received its width.
+          // Only the attached column can recover travel from clearance alone.
+          let attached =
+            scrollInsets.inspectorReader?.id == id
+            && route.flatMap({ entryByNode[$0] })?.column == 3
+          if let prior = positions[id] ?? (attached ? .init(scroll) : nil),
             let target = inspectorPosition(id, scroll, route, prior, old.padding, padding)
           {
             returning = target
+          }
+          defer {
+            if scrollInsets.inspectorReader?.id == id, attached || positions[id] != nil {
+              let inset = scroll.adjustedContentInset
+              scrollInsets.inspectorReader?.limit =
+                max(0, scroll.contentSize.height + inset.top + inset.bottom - scroll.bounds.height)
+            }
           }
         #endif
         if marginChanged, returning == nil {
