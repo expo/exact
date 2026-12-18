@@ -278,7 +278,7 @@ fn press_supplies_the_mouse_record_after_resolving_the_component_action() {
     let source = r#"component App:
   state chosen = "no"
   action pick(id: string, e: MouseEvent):
-    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
+    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString() + "/" + e.detail.toString()
   action plain(id: string):
     chosen = id
   view:
@@ -305,17 +305,18 @@ component Choice(id: string, choose: action):
             Value::Bool(true),
             Value::Number(17.5),
             Value::Number(9.),
+            Value::Number(2.),
         ]);
         live.dispatch(one, EventKind::Press, Some(record.clone()))
             .unwrap();
         assert_eq!(
             live.slot_by_name("chosen"),
-            Some(&Value::str("oneMS17.5/9"))
+            Some(&Value::str("oneMS17.5/9/2"))
         );
         live.dispatch(two, EventKind::Press, Some(record)).unwrap();
         assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
         live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0")));
+        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
     }
 }
 

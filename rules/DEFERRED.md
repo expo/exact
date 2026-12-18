@@ -112,7 +112,13 @@ Without one of the two, a reviewer refuses the change.
   waiver. A package directory that is a schema and a reducer double with no native code is not a
   package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-14)
+## Recorded beta waivers (2026-12-04, amended 2026-12-18)
+
+- **Press click counts on web and AppKit** (LLP 1190 C10, LLP 1252 D3).
+  Granted on 2026-12-18 under the owner’s delegation for the backlog run,
+  pending the owner’s ratification. Expose numeric `MouseEvent.detail` on
+  `press`. Refuse reads on UIKit and Android until they can distinguish
+  pointer clicks from keyboard and assistive activation.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.

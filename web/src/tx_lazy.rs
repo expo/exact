@@ -130,7 +130,7 @@ pub(crate) fn maybe_wrap_documents(
                 cand.is_startup,
                 external,
                 kept_prefix.as_deref(),
-                plan.router.is_some(),
+                plan,
             )
         });
         let Some(payload) = entry.as_ref() else {
@@ -300,7 +300,7 @@ fn build_wrap_payload(
     is_startup: bool,
     external: bool,
     kept_prefix: Option<&str>,
-    routed: bool,
+    plan: &Plan,
 ) -> Option<BuiltWrap> {
     let mut boot_body = raw_body
         .replacen("const r=document.currentScript.parentElement;", "", 1)
@@ -351,7 +351,8 @@ fn build_wrap_payload(
 
     // A reload or a return after eviction must restore the entry before a
     // traversal can move the browser to another record.
-    let resume = if routed {
+    let click = crate::active::events::replay_click(plan.takes_mouse_record());
+    let resume = if plan.router.is_some() {
         "if(!aw&&(nv?nv.currentEntry?.getState()?.router:history.state?.router))wake();"
     } else {
         ""
@@ -388,6 +389,7 @@ for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
             &format!("{settle_hook}{resume}"),
+            click,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
         let boot_path = format!(
@@ -406,6 +408,7 @@ for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
         resume,
+        click,
     );
     Some(BuiltWrap::Inline { door_body })
 }
@@ -469,7 +472,7 @@ pub(crate) fn wrap_document(
         cand.is_startup,
         cand.is_startup,
         None,
-        plan.router.is_some(),
+        plan,
     )?;
     match payload {
         BuiltWrap::External {
@@ -520,7 +523,12 @@ fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
     best
 }
 
-fn build_lazy_door_body(root_init: &str, boot_body: &str, settle_hook: &str) -> String {
+fn build_lazy_door_body(
+    root_init: &str,
+    boot_body: &str,
+    settle_hook: &str,
+    click: &str,
+) -> String {
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let tail = format!(
         "}}let api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
@@ -534,7 +542,7 @@ for(const[n,v]of vs){{if(!r.contains(n))continue;\
 if(n.type==='checkbox'||n.type==='radio'){{if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}}\
 else{{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change':'input');}}}}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.click();}}\
+if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.{click};}}\
 return api;}}\
 on(r,'pointerdown',e=>{{if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
