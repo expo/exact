@@ -369,6 +369,32 @@ direction. Keep the logical edge of that grapheme for the next paint.
 Test Latin surrounding Hebrew and Arabic, a combining mark, selection
 collapse, deletion, undo and two right-to-left lines separated by CRLF.
 
+Far along a scrolled line, rounding can put both side probes at
+the caret. Use at least a quarter pixel and at least one step
+between representable layout coordinates. When that step reaches
+a quarter pixel in a single-line field, the probe can also skip
+a narrow space. [Check the logical neighbor](../host/windows/editor/src/tsf/viewport.rs)
+in the caret's direction first. Require positive width, the same
+bidi level and an edge within one step of the caret. Otherwise,
+prefer the glyph at the caret itself if its edge faces the requested
+direction. Fall back to the side probe.
+
+[Move both ways](../host/windows/tests/multiline/bidi.rs) over a hair
+space, an emoji and an accented letter after 524,288 to 1,650,000
+UTF-16 units. Check the system caret after each key. Select the
+accented letter with Shift+Left and type Q. Check its position
+through TSF and restore the selection and its accessible rectangle
+with Undo. Use Shift+Right to select each of the two hair spaces
+surrounding a Hebrew word.
+
+On Windows 11 x64 compare Left, Right, Shift+Left and Shift+Right
+at every grapheme boundary of 19 samples in a short field and after
+13 English prefixes of 65,536 to 1,650,000 units. Include numbers,
+combining marks, joined emoji, hair spaces and direction changes.
+At 96, 120, 144 and 192 DPI, a fixed quarter-pixel probe gave a
+different selection or active end in 8,656 of 36,816 comparisons.
+The edge checks matched the short field in all 36,816.
+
 When a glyph cluster ends inside a [grapheme](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules),
 align a host hit to the whole character. Use the hit side for a click,
 Home, End and vertical movement. When an arrow crosses a visual row,

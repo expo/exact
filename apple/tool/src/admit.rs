@@ -306,33 +306,34 @@ pub fn check_ios_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<(), Vec<IosAdmissionRefusal>> {
+    let app_error = |key, message, guidance| IosAdmissionRefusal {
+        nodes: Vec::new(),
+        binding: None,
+        key,
+        message,
+        guidance,
+    };
     let manifest = contract::Manifest::read(app_dir).map_err(|message| {
-        vec![IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: None,
+        vec![app_error(
+            None,
             message,
-            guidance: Some("repair app.json before checking iOS".into()),
-        }]
+            Some("repair app.json before checking iOS".into()),
+        )]
     })?;
     let mut refusals = Vec::new();
     if let Err(message) = fresh_entry(plan, &manifest.json) {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some("start_url".into()),
+        refusals.push(app_error(
+            Some("start_url".into()),
             message,
-            guidance: Some("use a path declared in the app's routes".into()),
-        });
+            Some("use a path declared in the app's routes".into()),
+        ));
     }
     if let Err(message) = crate::build::haptics::Patterns::for_plan(app_dir, &manifest.json, plan) {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some("apple.haptics".into()),
+        refusals.push(app_error(
+            Some("apple.haptics".into()),
             message,
-            guidance: Some("check the cue and bundle-relative resource paths in app.json".into()),
-        });
+            Some("check the cue and bundle-relative resource paths in app.json".into()),
+        ));
     }
     let tier2 = !is_origin && crate::selection::needs_tier2_text(plan);
     let has_world = manifest
@@ -343,23 +344,11 @@ pub fn check_ios_plan(
     let canvas = !has_world && crate::selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
     if let Err(message) = crate::build::clipboard::select(plan, &manifest.json, standalone) {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some("command.copyText".into()),
-            message,
-            guidance: None,
-        });
+        refusals.push(app_error(Some("command.copyText".into()), message, None));
     }
     let mut check = |refusal: Option<(&str, &str)>| {
         if let Some((key, message)) = refusal {
-            refusals.push(IosAdmissionRefusal {
-                nodes: Vec::new(),
-                binding: None,
-                key: Some(key.into()),
-                message: message.into(),
-                guidance: None,
-            });
+            refusals.push(app_error(Some(key.into()), message.into(), None));
         }
     };
     check(crate::build::sharing::command_refusal(
@@ -373,10 +362,11 @@ pub fn check_ios_plan(
         check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
     }
     if let Some((node, message)) = crate::build::button_metrics::target_error(plan, &manifest) {
-        let binding = plan.node(node).bindings.iter().find(|&id| {
-            let b = plan.binding(id);
-            b.kind == BindingKind::Style && b.id == exact_schema::StyleId::ControlSize as u16
-        });
+        let binding = plan
+            .node(node)
+            .bindings
+            .iter()
+            .find(|&id| exact_core_plan::button_size_binding(&plan.binding(id)));
         refusals.push(IosAdmissionRefusal {
             nodes: vec![node],
             binding,
@@ -386,13 +376,11 @@ pub fn check_ios_plan(
         });
     }
     if !standalone && crate::build::button_metrics::sized(plan) {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some("style.control_size".into()),
-            message: crate::build::button_metrics::UNSUPPORTED.into(),
-            guidance: Some("omit -exact-control-size or use a standalone UIKit product".into()),
-        });
+        refusals.push(app_error(
+            Some("style.control_size".into()),
+            crate::build::button_metrics::UNSUPPORTED.into(),
+            Some("omit -exact-control-size or use a standalone UIKit product".into()),
+        ));
     }
     for r in crate::selection::kind_refusals(plan, canvas || has_world) {
         refusals.push(IosAdmissionRefusal {
@@ -544,13 +532,7 @@ pub fn check_ios_plan(
             Some(hint) => format!("exact-core-link did not admit plan whole: {raw}; fix: {hint}"),
             None => format!("exact-core-link did not admit plan whole: {raw}"),
         };
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key,
-            message,
-            guidance,
-        });
+        refusals.push(app_error(key, message, guidance));
     }
 
     refusals.is_empty().then_some(()).ok_or(refusals)
