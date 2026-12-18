@@ -21,6 +21,8 @@ pub(super) struct Placement {
     revealed: bool,
     /// A reveal ran since the last host report.
     directed: bool,
+    /// AppKit can reuse mounted rows when it measures the next nearest reveal.
+    nearest: bool,
     /// The offset an acknowledgement observed: its echo starts nothing.
     echo: Option<f64>,
 }
@@ -40,13 +42,19 @@ impl Placement {
             published: None,
             revealed: false,
             directed: false,
+            nearest: false,
             echo: None,
         }
     }
 
-    pub(super) fn reveal(&mut self) {
+    pub(super) fn reveal(&mut self, nearest: bool) {
         self.revealed = true;
         self.directed = true;
+        self.nearest = cfg!(exact_host_appkit) && nearest;
+    }
+
+    pub(super) fn take_mac_reveal(&mut self) -> bool {
+        cfg!(exact_host_appkit) && core::mem::take(&mut self.nearest)
     }
 }
 

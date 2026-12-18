@@ -1,5 +1,10 @@
 import AppKit
 
+// These scroll views have no mounted route changing its safe area.
+struct TestRouteOwners {
+  func topInsetChanged(_ id: UInt32) -> Bool { false }
+}
+
 class RecordingScrollView: NSScrollView {
   var insetWrites = 0
   override var contentInsets: NSEdgeInsets { didSet { insetWrites += 1 } }

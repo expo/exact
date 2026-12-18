@@ -1471,3 +1471,6 @@ component Choice(id: string, choose: action):
         }
     }
 }
+
+#[path = "worker/viewport.rs"]
+mod viewport;

@@ -1,5 +1,15 @@
 import AppKit
 
+struct MacWheelState {
+  var unsentBegan: NSEvent?
+  var pendingBeganDecision: Bool { unsentBegan != nil }
+  var dragging = false
+  weak var parent: SceneScrollView?
+  // A retired parent must not hand its remaining events to a different list.
+  var parentIncarnation: UInt64?
+  var momentumChained: Bool { parentIncarnation != nil }
+}
+
 /// A list's answer to a placement request, or with sequence 0 a notice of its gesture's
 /// input epoch. The offset is sampled when it is sent.
 struct MacPlacementAnswer {

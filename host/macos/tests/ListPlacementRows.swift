@@ -252,6 +252,8 @@ MainActor.assumeIsolated {
         let pane = CGSize(width: width, height: height)
         let document = CGSize(width: width, height: CGFloat(host.rowCount * 20))
         list.updateExtent(document, paneSize: pane) { list.setFrameSize(pane) }
+        // A named inspector list gets its final range with the navigation insets.
+        list.setNavigationInsets(primary: true, creditLimit: NSEdgeInsets())
       }
       resize(width, 200)
       list.contentView.scrollToPosition(CGPoint(x: 0, y: 320))

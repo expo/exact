@@ -20,16 +20,6 @@ import QuartzCore
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
 
-struct MacWheelState {
-  var unsentBegan: NSEvent?
-  var pendingBeganDecision: Bool { unsentBegan != nil }
-  var dragging = false
-  weak var parent: SceneScrollView?
-  // A retired parent must not hand its remaining events to a different list.
-  var parentIncarnation: UInt64?
-  var momentumChained: Bool { parentIncarnation != nil }
-}
-
 /// Flipped document view inside `SceneScrollView`.
 final class FlippedDocumentView: NSView {
   weak var scrollOwner: SceneScrollView?
@@ -609,6 +599,9 @@ final class SceneScrollView: NSScrollView {
     let adjusting = adjustingGeometry
     adjustingGeometry = true
     defer { adjustingGeometry = adjusting }
+    if primary, !adjusting, beforeResize == nil, automaticallyAdjustsContentInsets {
+      inspectorReader.beforeInsetChange(self)
+    }
     // AppKit tiles the tracks during layout. When it supplies the content
     // inset, cancel the incoming band before it positions a fixed track.
     if !policyPending, primary, automaticallyAdjustsContentInsets, let authored = scrollPolicy,
@@ -714,7 +707,12 @@ final class SceneScrollView: NSScrollView {
     policyCredit = scrollPolicy == nil ? nil : credit
     if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
     if policy { automaticallyAdjustsContentInsets = automatic }
-    if update { contentInsets = inset }
+    if update {
+      if primary, beforeResize == nil, inset.bottom < clip.bottom {
+        inspectorReader.beforeInsetChange(self, bottom: inset.bottom)
+      }
+      contentInsets = inset
+    }
     guard let previous, var saved else { return }
     let left = documentPadding.left - previous.left
     let top = documentPadding.top - previous.top

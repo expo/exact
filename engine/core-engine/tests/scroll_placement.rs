@@ -323,6 +323,21 @@ fn a_reveal_from_the_end_of_a_pinned_list_keeps_its_destination() {
 
 #[cfg(exact_host_appkit)]
 #[test]
+fn a_reveal_to_the_last_row_resumes_following_at_the_reported_end() {
+    let app = source("scrollFollowEnd=true", 200).replace(
+        r#"scrollIntoView("feed", 0, block="start")"#,
+        r#"scrollIntoView("feed", 199, block="end")"#,
+    );
+    let mut lab = Lab::from_source(&app, Some(0.5));
+    lab.press("jump");
+    assert_ne!(lab.find("item-199"), 0);
+    lab.scroll(7800., 7800.);
+    lab.press("add");
+    assert_eq!(lab.row().map(|row| row.kind), Some(0));
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
 fn an_element_reveal_supersedes_a_deferred_end_even_when_already_visible() {
     use exact_core_engine::{HostCommand, RevealPosition};
 
