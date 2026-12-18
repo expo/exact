@@ -150,12 +150,6 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
-        route: 'modules',
-        path: '/docs/modules',
-        source: '@main/modules/AUTHORING.md',
-        description: 'Define an interface in Contract and implement it on each host.',
-      },
-      {
         route: 'game',
         path: '/docs/learn/games',
         source: '@main/game/GUIDE.md',
@@ -220,6 +214,30 @@ export const sections: NavSection[] = [
         path: '/docs/platforms/terminal',
         source: 'site/pages/platforms/terminal.md',
         description: 'Write a view in character cells, run it in a terminal with live reload and build one executable.',
+      },
+    ],
+  },
+  {
+    title: 'Modules',
+    tab: 'learn',
+    pages: [
+      {
+        route: 'packages',
+        path: '/docs/packages',
+        source: '@main/modules/PACKAGES.md',
+        description: 'Add a standard @exact package to an app and call its operations from Contract.',
+      },
+      {
+        route: 'builtins',
+        path: '/docs/builtins',
+        source: '@main/modules/BUILTINS.md',
+        description: 'Read the time and screen size, open links, copy text and keep the screen on without a package.',
+      },
+      {
+        route: 'modules',
+        path: '/docs/modules',
+        source: '@main/modules/AUTHORING.md',
+        description: 'Define an interface in Contract and implement it on each host.',
       },
     ],
   },
@@ -361,7 +379,7 @@ export const sections: NavSection[] = [
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
-  { title: 'Learn', routes: ['contractForHumans', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
+  { title: 'Learn', routes: ['contractForHumans', 'platforms', 'data', 'interactions', 'forma', 'motion', 'packages', 'modules'] },
   { title: 'Reference', routes: ['commands', 'diagnostics', 'elements', 'controls'] },
 ];
 
