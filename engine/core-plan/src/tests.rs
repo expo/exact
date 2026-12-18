@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "admission_tests.rs"]
+mod admission_tests;
 #[path = "../../core-link/src/style.rs"]
 mod dynamic_style;
 #[path = "../../core-link/src/grid.rs"]
@@ -280,6 +282,7 @@ fn seeded_opcode_claim_is_refused_by_translation() {
 
 #[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
+    use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
         serde_json::from_str(include_str!("../../../plan/tables/format.json")).unwrap();
     let p = hello();
@@ -570,22 +573,16 @@ component App:
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if !apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-            assert!(
-                expected.remove("style.background_image"),
-                "style.background_image"
-            );
-            assert!(
-                lookup("style.background_image").is_none(),
-                "style.background_image"
-            );
+            let key = "style.background_image";
+            assert!(expected.remove(key), "{key}");
+            assert!(lookup(key).is_none(), "{key}");
         } else {
             expected.extend(pan.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
-            assert!(expected.remove("style.field_sizing"), "style.field_sizing");
-            assert!(lookup("style.field_sizing").is_none(), "style.field_sizing");
             for key in [
+                "style.field_sizing",
                 "style.layout_transition",
                 "style.rotate",
                 "style.rotate_axis",
@@ -596,9 +593,7 @@ component App:
         } else {
             assert!(matches!(
                 lookup("style.field_sizing"),
-                Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::FIELD_SIZING
-                ))
+                Some(Lower::Style(StylePropId::FIELD_SIZING))
             ));
             for key in ["style.layout_transition", "style.rotate"] {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
@@ -617,9 +612,7 @@ component App:
         } else {
             assert!(matches!(
                 lookup("style.control_size"),
-                Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::CONTROL_SIZE
-                ))
+                Some(Lower::Style(StylePropId::CONTROL_SIZE))
             ));
         }
         if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
@@ -713,13 +706,13 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             "{} probes for {n} bindings",
             probes.get()
         );
-        let within_admission = |scan: &code::Scan| scan.instructions <= 4 * n;
+        let within_admission = |scan: &code::Scan| scan.instructions <= 2 + 2 * n;
         assert!(within_admission(&scan));
-        assert_eq!(scan.instructions, 4 * n);
+        assert_eq!(scan.instructions, 2 + 2 * n);
         p.each_code(&mut |c| scan.walk(p.code(c), |_| {}));
         assert!(
             !within_admission(&scan),
-            "a second census of every body exceeds I+B"
+            "a second census of every body exceeds distinct code + B"
         );
         let mut scan = code::Scan::default();
         translate::with_support(
@@ -730,7 +723,7 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             DYNAMIC,
         )
         .unwrap();
-        assert_eq!(scan.instructions, 6 * n);
+        assert_eq!(scan.instructions, 2 + 4 * n);
     }
 }
 
@@ -1270,6 +1263,11 @@ fn bundled_actions_borrow_the_validated_pool_through_dispatch() {
     let decoded = admitted.plan();
     assert!(bytes.as_ptr_range().contains(&decoded.code.as_ptr()));
     assert!(bytes.as_ptr_range().contains(&decoded.data.as_ptr()));
+    assert!(decoded.strings.is_lent());
+    assert!(decoded
+        .strings
+        .iter()
+        .all(|s| bytes.as_ptr_range().contains(&s.as_ptr())));
     assert!(!decoded.nodes.is_lent() && !decoded.bindings.is_lent());
     assert_eq!(decoded.encode(), bytes);
     plan.each_code(&mut |range| {
@@ -1432,4 +1430,65 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn regional_paint_keeps_key_ranges_and_exact_spellings() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, RegionKind};
+    use vocab::StyleId;
+    let mut b = PlanBuilder::new(1, 1);
+    let flag = b.primitive(exact_plan::TypeKind::Bool);
+    let yes = b.constant(&Value::Bool(true));
+    let slot = b.slot("enabled", flag, yes);
+    let unit = b.constant(&Value::Unit);
+    b.region(RegionKind::When, None, None, 0, yes, unit, 2);
+    b.theme_entry("ink", "", "#001122");
+    b.theme_entry("accent", "", "#334455");
+    let field = StyleId::BackgroundColor as u16;
+    for (i, pair) in [["ink", "#001122"], ["accent", "é"], ["", "ink"]]
+        .iter()
+        .enumerate()
+    {
+        let mut asm = Asm::new();
+        let no = asm.label();
+        let end = asm.label();
+        asm.load_slot(slot)
+            .jump_if_false(no)
+            .str(b.str(pair[0]))
+            .jump(end)
+            .place(no)
+            .str(b.str(pair[1]))
+            .place(end);
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: field,
+            expr: b.code(asm),
+            written: true,
+        };
+        b.node(0, None, None, i as u32 + 1, &[binding], &[], None);
+    }
+    let p = b.finish().unwrap();
+    let rows = (paint::BOUND.prepare)(
+        &p,
+        |_, _, v| {
+            let color = match v.as_str()? {
+                "ink" => 1,
+                "accent" | "é" => 2,
+                _ => 3,
+            };
+            Some(Declaration::Paint(paint::PaintOp::background([color; 2])))
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let find = |node, s: &str| rows.choice_index(&p, node, field, &Value::str(s));
+    assert_eq!(find(0, "#001122"), Some(0));
+    assert_eq!(find(0, "ink"), Some(1));
+    assert_eq!(find(1, "#334455"), Some(0));
+    assert_eq!(find(1, "é"), Some(0));
+    assert_eq!(find(1, "ink"), None);
+    assert_eq!(find(2, ""), Some(0));
+    assert_eq!(find(2, "#001122"), Some(1));
+    assert_eq!(find(3, "ink"), None);
 }
