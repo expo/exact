@@ -51,6 +51,7 @@ object AndroidHybridRegressionTest {
             println("Owner delivery passed")
             return
         }
+        testMeasurementKeepRules(java.io.File(args.single()).readText())
         testOwnerGateCommands()
         testOwnerResultsBeforeDraw()
         val raw = "demo://open/a?token=+&next=%2F#é"
@@ -501,6 +502,22 @@ object AndroidHybridRegressionTest {
         style(0x0f)
         check(!label.singleLine && !label.ellipsize)
         requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")
+    }
+
+    // JNI looks these methods up by name. R8 sees no caller in a plain app.
+    private fun testMeasurementKeepRules(source: String) {
+        val rules = source.lineSequence().joinToString(" ") { it.substringBefore('#') }
+        fun checkMethod(owner: Class<*>, name: String) {
+            val method = owner.declaredMethods.single { it.name == name }
+            val arguments = method.parameterTypes.joinToString { it.typeName }
+            val signature = "public void $name($arguments);"
+            val members = rules.substringAfter("class ${owner.name} {", "").substringBefore('}')
+            requireHybridTrue(signature.filterNot(Char::isWhitespace) in members.filterNot(Char::isWhitespace)) {
+                "R8 must keep $signature in ${owner.name}"
+            }
+        }
+        checkMethod(TextMeasurer::class.java, "measure")
+        checkMethod(PlanTextMeasurer::class.java, "measureRuns")
     }
 
     private fun testParagraphRuns() {
