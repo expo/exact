@@ -602,6 +602,7 @@ internal class ExactDialogHost(
                     if (held.isAlert) {
                         updateAlert(held, spec, darkMode)
                     } else {
+                        held.sheetCanvas?.applyAuthoredScroll()
                         updateSheet(held, spec, darkMode)
                     }
                     if (!hostPaused && held.dialog.isShowing && held.backCallback == null) {

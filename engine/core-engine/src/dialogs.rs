@@ -162,10 +162,7 @@ where
     }
 
     pub(super) fn bind_dialog_revision(&mut self, revision: Option<&Revision>) {
-        if !self.view.dialogs.selected {
-            return;
-        }
-        if let Some(rev) = revision {
+        if let Some(rev) = revision.filter(|_| self.view.dialogs.selected) {
             let h = rev.header;
             let ack = Acknowledgement::new(h.session, h.revision, h.generation);
             let commands = core::mem::take(&mut self.view.dialogs.pending);
@@ -175,11 +172,7 @@ where
 
     /// The host applies the current scene's dialog transitions only after acceptance.
     pub fn has_frame_dialog_commands(&self) -> bool {
-        self.view
-            .dialogs
-            .in_flight
-            .as_ref()
-            .is_some_and(|(_, batch)| !batch.is_empty())
+        matches!(&self.view.dialogs.in_flight, Some((_, batch)) if !batch.is_empty())
     }
 
     /// True when an imperative `showModal` command is staged or in flight to the host.
@@ -209,10 +202,8 @@ where
         if verdict != Verdict::Accepted {
             return Err(verdict);
         }
-        Ok(state::take_commands(
-            &mut self.view.dialogs.in_flight,
-            shown,
-        ))
+        let flight = &mut self.view.dialogs.in_flight;
+        Ok(state::take_commands(flight, shown))
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {

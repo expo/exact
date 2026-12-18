@@ -5,7 +5,7 @@ use exact_scene::{
     Table, Text, TextColour, TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints, Gesture, Material};
+use exact_scene::{Effect, FieldHints, Gesture, Material, ScrollPosition};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -137,23 +137,13 @@ impl Session {
         node_ids
     }
 
-    pub(crate) fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_whole_from_snapshot(&mut self, rev: u64, generation: u32) {
         self.cover_roots = self.snapshot.cover_roots().collect();
         let mut gestures = Vec::new();
-        let node_ids = self.whole_entries(&mut gestures);
+        let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
         let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
-        self.encode_nodes(
-            revision,
-            generation,
-            true,
-            None,
-            &[],
-            &[],
-            &node_ids,
-            &gestures,
-            &[],
-        );
+        self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
     pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
@@ -379,6 +369,10 @@ impl Session {
             if self.sent_inert.is_empty() && !snapshot.has_authored_inert() {
                 self.sent_entry_nodes.clear();
             }
+            #[cfg(exact_native)]
+            for row in &rev.scroll_positions {
+                add_mask(row.node, MASK_GEOM);
+            }
             for row in &rev.roles {
                 add_mask(row.node, MASK_GEOM);
             }
@@ -541,6 +535,8 @@ impl Session {
                 let id = r.key as u32;
                 let bit = match r.table {
                     t if t == Table::Authored as u32 => MASK_GEOM,
+                    #[cfg(exact_native)]
+                    t if t == Table::ScrollPosition as u32 => MASK_GEOM,
                     t if t == Table::Paint as u32 => MASK_PAINT,
                     t if t == Table::TextColour as u32
                         || t == Table::Font as u32
@@ -825,9 +821,25 @@ impl Session {
                 push_f32(&mut buf, n.height);
                 let authored_inert = self.sent_inert.contains(&id);
                 debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
-                // Geometry byte, bit 0 inert and bit 1 horizontal scroll reports.
                 let across = feedback.is_some_and(|(_, _, across)| across);
-                buf.push(u8::from(covered || authored_inert) | (u8::from(across) << 1));
+                let geometry = u8::from(covered || authored_inert) | (u8::from(across) << 1);
+                // Only requested coordinates follow the geometry byte, left before top.
+                #[cfg(not(exact_native))]
+                buf.push(geometry);
+                #[cfg(exact_native)]
+                if let Some((request, _)) =
+                    feedback.and_then(|_| self.snapshot.row::<ScrollPosition>(id))
+                {
+                    buf.push(geometry | ((request.axes as u8) << 2));
+                    if request.axes & 1 != 0 {
+                        push_f32(&mut buf, request.left);
+                    }
+                    if request.axes & 2 != 0 {
+                        push_f32(&mut buf, request.top);
+                    }
+                } else {
+                    buf.push(geometry);
+                }
                 if valued {
                     valued_entries.push((id, ax_value.min(AX_VALUE_MAX)));
                 }
@@ -1252,18 +1264,13 @@ impl Session {
             &mut self.live_transforms,
         );
         #[cfg(all(exact_native, exact_dialogs))]
-        {
-            let force_emit = self.dialogs.pending_tail_sync;
-            self.dialogs.pending_tail_sync = false;
-            crate::dialogs::encode_dialog_tail(
-                &mut buf,
-                whole,
-                force_emit,
-                &self.snapshot,
-                &self.test_ids,
-                &mut self.dialogs,
-            );
-        }
+        crate::dialogs::encode_dialog_tail(
+            &mut buf,
+            whole,
+            &self.snapshot,
+            &self.test_ids,
+            &mut self.dialogs,
+        );
         #[cfg(any(exact_list_reveals, exact_field_commands))]
         if !self.host_commands.is_empty() {
             use exact_core_engine::{HostCommand as Command, RevealPosition::*};
@@ -1362,11 +1369,7 @@ pub fn wire_role(role: Role) -> u8 {
 
 #[inline]
 pub(crate) fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
+    rgba.rotate_right(8)
 }
 
 #[inline]
