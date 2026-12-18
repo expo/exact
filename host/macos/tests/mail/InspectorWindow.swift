@@ -17,8 +17,8 @@ extension ExactMacAppDelegate {
       until("mount " + key) { view(key)?.window != nil && !host.routeSheets.transitioning }
       precondition(host.performAccessiblePress(find(key)!))
     }
-    func resize(_ width: CGFloat) {
-      window.setContentSize(NSSize(width: width, height: 700))
+    func resize(_ width: CGFloat, _ height: CGFloat = 700) {
+      window.setContentSize(NSSize(width: width, height: height))
       window.layoutIfNeeded()
     }
     resize(1024)
@@ -58,7 +58,6 @@ extension ExactMacAppDelegate {
     precondition(host.hitTest(point)?.isDescendant(of: choice) == true)
     press("choose")
     until("missing selection") { host.snapshot?.text(find("selection")!) == "Activities" }
-    resize(390)
     func checkSheet(_ page: NSView) {
       until("compact inspector did not move to a sheet") {
         guard let sheet = host.routeSheets.front else { return false }
@@ -70,9 +69,72 @@ extension ExactMacAppDelegate {
         return abs(sheet.bounds.width - host.bounds.width) < 1
       }
     }
-    checkSheet(panel)
+    func reader() -> SceneScrollView { view("reader") as! SceneScrollView }
+    func move(_ offset: CGFloat) {
+      let scroll = reader()
+      let clip = scroll.contentView
+      clip.scroll(to: CGPoint(x: 0, y: clip.scrollRange.minY + offset))
+      scroll.reflectScrolledClipView(clip)
+      precondition(abs(distance() - offset) < 1)
+    }
+    func distance() -> CGFloat {
+      let clip = reader().contentView
+      return clip.bounds.minY - clip.scrollRange.minY
+    }
+    func compact() {
+      resize(390, 430)
+      checkSheet(panel)
+      until("short sheet never settled") {
+        reader().bounds.width > 300 && reader().contentView.scrollRange.height > 160
+      }
+    }
+    func expand() {
+      resize(1024)
+      until("inspector did not return to the split", attached)
+      until("expected a shorter range") {
+        let range = reader().contentView.scrollRange
+        return reader().bounds.width < 300 && range.height > 10 && range.height < 300
+      }
+    }
+    compact()
+    let list = reader()
+    move(69)
     resize(1024)
-    until("inspector did not return to the split", attached)
+    until("whole list did not fit") { attached() && list.contentView.scrollRange.height == 0 }
+    compact()
+    until("lost position through a zero range") { abs(distance() - 69) < 1 }
+    press("append")
+    until("expected overflow in both presentations") { list.contentView.scrollRange.height > 350 }
+    precondition(scriptAppScroll(host, find("reader")!, 320))
+    expand()
+    precondition(scriptAppScrollSettle(host, find("reader")!))
+    let released = distance()
+    compact()
+    until("restored a position from a live scroll") { abs(distance() - released) < 1 }
+    for offset in [0, 26, 320, list.contentView.scrollRange.height] {
+      move(offset)
+      expand()
+      let expected = min(offset, list.contentView.scrollRange.height)
+      precondition(abs(distance() - expected) < 1)
+      compact()
+      precondition(reader() === list)
+      until("lost inspector position at \(offset)") { abs(distance() - offset) < 1 }
+    }
+    expand()
+    move(7)
+    compact()
+    until("restored over a user scroll") { abs(distance() - 7) < 1 }
+    move(320)
+    expand()
+    let limit = list.contentView.scrollRange.height
+    press("append")
+    until("missing new row") { list.contentView.scrollRange.height > limit + 30 }
+    move(list.contentView.scrollRange.height)
+    let end = distance()
+    compact()
+    until("restored across an append") { abs(distance() - end) < 1 }
+    move(320)
+    expand()
     precondition(view("panel") === panel && host.snapshot?.text(find("selection")!) == "Activities")
     let previous = panel.superview!
     resize(900)
@@ -84,8 +146,11 @@ extension ExactMacAppDelegate {
     press("inspect")
     until("could not reopen", attached)
     let reopened = view("panel")!
-    resize(390)
+    resize(390, 430)
     checkSheet(reopened)
+    until("another visit inherited the reader") {
+      reader().contentView.scrollRange.height > 350 && abs(distance()) < 1
+    }
     precondition(host.performNavigationBack())
     until("compact Back should leave the detail") {
       view("panel") == nil && host.routeSheets.front == nil && view("detail")?.window === window

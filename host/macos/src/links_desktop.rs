@@ -47,6 +47,13 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
 }
 
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.scroll {
+        swift.push_str(if selected.route_inspectors {
+            include_str!("../swift/InspectorReader.swift")
+        } else {
+            include_str!("../swift/NoInspectorReader.swift")
+        });
+    }
     if selected.archive_plan.clipboard_writer {
         let prefix = if selected.worker_engine {
             "exact_worker_"
