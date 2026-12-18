@@ -24,9 +24,9 @@ use exact_plan::{
 };
 use exact_plan_kernel_helpers::bridge;
 pub(crate) use helpers::row_keys_for;
-use helpers::{static_resources, viewport_record};
+use helpers::static_resources;
 pub use index::PlanIndex;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -118,7 +118,7 @@ impl DevFrame {
 /// Snapshot of committed session values used by [`DevScope`] during projection and `eval_at`.
 pub(super) struct EvalState {
     pub(super) slots: Vec<Value>,
-    pub(super) resources: Vec<Option<Value>>,
+    resources: Vec<OnceCell<Option<Value>>>,
     pub(super) resource_is_placeholder: Vec<bool>,
     tail: HashMap<usize, [Value; 5]>,
     pub(super) pending_resources: Vec<bool>,
@@ -133,6 +133,14 @@ pub(super) struct EvalState {
 }
 
 impl EvalState {
+    fn resource(&self, i: usize) -> Option<&Value> {
+        let plan = &self.index.plan;
+        self.resources
+            .get(i)?
+            .get_or_init(|| Value::from_bytes(plan.bytes(plan.resources[i].initial)).ok())
+            .as_ref()
+    }
+
     pub(super) fn eval_in(
         &self,
         plan: &Plan,
@@ -366,6 +374,7 @@ impl Scope for DevScope<'_> {
             reads.push((op, u64::from(index)));
         }
         let i = index as usize;
+        let flag = |values: &[bool]| Ok(Value::Bool(values.get(i).copied().unwrap_or(false)));
         match part {
             ResourcePart::HasMore
             | ResourcePart::Capped
@@ -386,26 +395,9 @@ impl Scope for DevScope<'_> {
                         }
                     }))
             }
-            ResourcePart::Value => Ok(self
-                .state
-                .resources
-                .get(i)
-                .and_then(|v| v.clone())
-                .unwrap_or(Value::Unit)),
-            ResourcePart::Current => Ok(Value::Bool(
-                self.state
-                    .current_resources
-                    .get(i)
-                    .copied()
-                    .unwrap_or(false),
-            )),
-            ResourcePart::Pending => Ok(Value::Bool(
-                self.state
-                    .pending_resources
-                    .get(i)
-                    .copied()
-                    .unwrap_or(false),
-            )),
+            ResourcePart::Value => Ok(self.state.resource(i).cloned().unwrap_or(Value::Unit)),
+            ResourcePart::Current => flag(&self.state.current_resources),
+            ResourcePart::Pending => flag(&self.state.pending_resources),
             ResourcePart::Failed => Ok(Value::Bool(
                 self.state
                     .failed_resources
@@ -812,7 +804,7 @@ impl DevStyleSnapshot {
             .resources
             .iter()
             .position(|r| self.plan.str(r.name) == name)?;
-        self.eval.resources.get(idx).and_then(|v| v.as_ref())
+        self.eval.resource(idx)
     }
 
     /// Whether a named resource currently holds a placeholder rather than a settled answer.
@@ -959,84 +951,53 @@ where
             .ok_or("open a URL before reading development facts")?;
         let authored = self.plan().clone();
 
-        // Map committed root slots by name from the runtime session into authored slot indices.
-        let mut runtime_slots: HashMap<&str, Value> = HashMap::new();
-        for (i, slot) in self.plan.slots.iter().enumerate() {
-            if slot.owner.is_none() {
-                if let Some(v) = session.slot(SlotsId(i as u32)) {
-                    runtime_slots.insert(self.plan.str(slot.name), v.clone());
-                }
-            }
-        }
-        let slots: Vec<Value> = authored
-            .slots
-            .iter()
-            .map(|s| {
-                if s.owner.is_none() {
-                    runtime_slots
-                        .get(authored.str(s.name))
-                        .cloned()
-                        .unwrap_or(Value::Unit)
-                } else {
-                    Value::Unit
-                }
+        let slots = (0..authored.slots.len())
+            .map(|i| {
+                session
+                    .slot(SlotsId(i as u32))
+                    .cloned()
+                    .unwrap_or(Value::Unit)
             })
             .collect();
 
-        let mut resources = Vec::with_capacity(authored.resources.len());
-        let mut resource_is_placeholder = Vec::with_capacity(authored.resources.len());
-        let mut pending_resources = Vec::with_capacity(authored.resources.len());
-        let mut current_resources = Vec::with_capacity(authored.resources.len());
-        let mut failed_resources = Vec::with_capacity(authored.resources.len());
-        let viewport = exact_plan_analysis::viewport::Viewport::default();
-        for r in &authored.resources {
-            let name = authored.str(r.name);
-            let source = authored.str(r.source);
-            if let Some((pending, _failed, current, value, failure)) =
-                session.resource_snapshot(name)
-            {
-                let is_settled = session.resource_settled_value(name).is_some();
-                resources.push(Some(value));
-                resource_is_placeholder.push(!is_settled && failure.is_none());
-                pending_resources.push(pending);
-                current_resources.push(current);
-                failed_resources.push(failure);
-            } else if r.initial.len != 0 {
-                resources.push(Value::from_bytes(authored.bytes(r.initial)).ok());
-                resource_is_placeholder.push(false);
-                pending_resources.push(false);
-                current_resources.push(true);
-                failed_resources.push(None);
-            } else if source == exact_plan_analysis::viewport::SOURCE {
-                let val = viewport_record(&authored, r.ty, viewport);
-                resources.push(val);
-                resource_is_placeholder.push(false);
-                pending_resources.push(false);
-                current_resources.push(true);
-                failed_resources.push(None);
-            } else {
-                let placeholder =
-                    exact_plan_analysis::resource_placeholder(&authored, r, &resources, false);
-                let has_placeholder = placeholder.is_some();
-                resources.push(placeholder);
-                resource_is_placeholder.push(has_placeholder);
-                pending_resources.push(false);
-                current_resources.push(false);
-                failed_resources.push(None);
-            }
+        let n = authored.resources.len();
+        let mut resources = Vec::with_capacity(n);
+        let mut resource_is_placeholder = Vec::with_capacity(n);
+        let mut pending_resources = vec![false; n];
+        let mut current_resources = vec![false; n];
+        let mut failed_resources = vec![None; n];
+        for i in 0..n {
+            let Some((pending, placeholder, current, value, failure)) =
+                session.resource_snapshot_at(i)
+            else {
+                let (values, placeholders) = static_resources(&authored);
+                resources = values.into_iter().map(OnceCell::from).collect();
+                resource_is_placeholder = placeholders;
+                current_resources = authored
+                    .resources
+                    .iter()
+                    .map(|r| {
+                        r.initial.len != 0
+                            || authored.str(r.source) == exact_plan_analysis::viewport::SOURCE
+                    })
+                    .collect();
+                break;
+            };
+            resources.push(value.map(|v| OnceCell::from(Some(v))).unwrap_or_default());
+            resource_is_placeholder.push(placeholder);
+            pending_resources[i] = pending;
+            current_resources[i] = current;
+            failed_resources[i] = failure;
         }
-        let mut pending_mutations = Vec::with_capacity(authored.mutations.len());
-        let mut mutation_failures = Vec::with_capacity(authored.mutations.len());
-        for m in &authored.mutations {
-            let name = authored.str(m.name);
-            if let Some((pending, failure)) = session.mutation_snapshot(name) {
-                pending_mutations.push(pending);
-                mutation_failures.push(failure);
-            } else {
-                pending_mutations.push(false);
-                mutation_failures.push(Value::NONE);
-            }
-        }
+        let (pending_mutations, mutation_failures) = authored
+            .mutations
+            .iter()
+            .map(|m| {
+                session
+                    .mutation_snapshot(authored.str(m.name))
+                    .unwrap_or((false, Value::NONE))
+            })
+            .unzip();
 
         let routes = authored
             .router
@@ -1077,21 +1038,6 @@ where
                 }
             }
         }
-        // Also populate local slots inside expanded component uses or regions from
-        // their live session slots if available by name.
-        for (i, slot) in self.plan.slots.iter().enumerate() {
-            if slot.owner.is_some() {
-                if let Some(v) = session.slot(SlotsId(i as u32)) {
-                    let name = self.plan.str(slot.name);
-                    for (ai, aslot) in authored_arc.slots.iter().enumerate() {
-                        if aslot.owner.is_some() && authored_arc.str(aslot.name) == name {
-                            eval.slots[ai] = v.clone();
-                        }
-                    }
-                }
-            }
-        }
-
         let mut builder = Builder::new(&authored_arc, &index, &eval);
         builder.build_roots();
 
@@ -1251,7 +1197,7 @@ pub fn project_static_snapshot_indexed(
     let current_resources = resource_is_placeholder.iter().map(|p| !*p).collect();
     let mut eval = EvalState {
         slots: vec![Value::Unit; plan.slots.len()],
-        resources,
+        resources: resources.into_iter().map(OnceCell::from).collect(),
         resource_is_placeholder,
         pending_resources,
         current_resources,

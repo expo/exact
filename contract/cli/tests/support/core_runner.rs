@@ -427,7 +427,7 @@ pub struct Runner<D: DataSource = ()> {
     pub engine: CoreEngine,
     pub data: D,
     roles: roles::Installed,
-    snapshot: DevStyleSnapshot,
+    snapshot: Option<DevStyleSnapshot>,
     kernel: TestKernel,
     store: Store,
     pending_http: Vec<PendingRequest>,
@@ -522,8 +522,6 @@ impl<D: DataSource> Runner<D> {
             }
         }
         let store = Store::new(data.grants(), store_entries);
-        let snapshot = engine.style_snapshot()?;
-        let kernel = TestKernel::from_tree(snapshot.tree().clone());
         let last_url = engine.url();
         let last_top = engine
             .committed_router()
@@ -533,8 +531,8 @@ impl<D: DataSource> Runner<D> {
             roles,
             engine,
             data,
-            snapshot,
-            kernel,
+            snapshot: None,
+            kernel: TestKernel::default(),
             store,
             pending_http: Vec::new(),
             in_flight: BTreeMap::new(),
@@ -549,14 +547,18 @@ impl<D: DataSource> Runner<D> {
             stalled_queues: BTreeMap::new(),
             presenting_frames: false,
         };
-        runner.pump_data();
-        runner.refresh();
+        runner.try_refresh()?;
         runner.roles.install();
         Ok(runner)
     }
 
     fn refresh(&mut self) {
+        self.try_refresh().expect("style snapshot");
+    }
+
+    fn try_refresh(&mut self) -> Result<(), String> {
         let _scope = self.bind_roles();
+        self.snapshot = None;
         self.pump_data();
         // Flush any pending CoreEngine delta so `numbers` / `sites` reflect newly mounted nodes.
         while let Ok(Some(rev)) = self.engine.take_revision() {
@@ -566,10 +568,10 @@ impl<D: DataSource> Runner<D> {
                 revision: rev.header.revision,
             });
         }
-        self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
+        self.snapshot = Some(self.engine.style_snapshot()?);
         let prev_env = self.kernel.env();
         let prev_bold = self.kernel.bold_text;
-        self.kernel = TestKernel::from_tree(self.snapshot.tree().clone());
+        self.kernel = TestKernel::from_tree(self.snapshot().tree().clone());
         if prev_env != Env::default() {
             let _ = self.kernel.set_env(prev_env);
         }
@@ -591,10 +593,13 @@ impl<D: DataSource> Runner<D> {
             self.last_top = top;
             self.route_changed = true;
         }
+        Ok(())
     }
 
     fn pump_data(&mut self) {
         for _ in 0..32 {
+            self.engine
+                .visit_baked(|source, args, value| self.data.adopt(source, args, value));
             for ticket in self.engine.take_cancelled() {
                 self.in_flight.remove(&ticket);
             }
@@ -680,7 +685,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn snapshot(&self) -> &DevStyleSnapshot {
-        &self.snapshot
+        self.snapshot.as_ref().expect("refreshed at boot")
     }
 
     pub fn kernel(&self) -> &TestKernel {
@@ -693,7 +698,7 @@ impl<D: DataSource> Runner<D> {
 
     /// Map a snapshot `ViewId` back to its stable live `CoreEngine` node ID.
     pub fn core_node(&self, view: ViewId) -> exact_engine_api::Node {
-        self.snapshot.map_back(view)
+        self.snapshot().map_back(view)
     }
 
     pub fn roots(&self) -> Vec<ViewId> {
@@ -709,7 +714,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn site_of(&self, view: ViewId) -> Option<(exact_plan::NodesId, ())> {
-        self.snapshot.view_site(view).map(|s| (s, ()))
+        self.snapshot().view_site(view).map(|s| (s, ()))
     }
 
     pub fn handlers(&self) -> SortedMap<ViewId, Vec<EventKind>> {
@@ -717,7 +722,7 @@ impl<D: DataSource> Runner<D> {
         let k = &self.kernel;
         let mut stack = k.roots();
         while let Some(view) = stack.pop() {
-            let events = self.snapshot.handlers_of_view(view);
+            let events = self.snapshot().handlers_of_view(view);
             if !events.is_empty() {
                 map.insert(view, events);
             }
@@ -743,7 +748,7 @@ impl<D: DataSource> Runner<D> {
     pub fn collections(&self) -> Vec<CollectionSnapshot> {
         let mut out = Vec::new();
         for row in self.kernel.tree().preorder_nodes() {
-            if let Some(c) = self.snapshot.collection(row.id) {
+            if let Some(c) = self.snapshot().collection(row.id) {
                 out.push(CollectionSnapshot {
                     view: row.id,
                     count: c.count,
@@ -757,7 +762,7 @@ impl<D: DataSource> Runner<D> {
         let mut out = Vec::new();
         for row in self.kernel.tree().preorder_nodes() {
             if self
-                .snapshot
+                .snapshot()
                 .handlers_of_view(row.id)
                 .contains(&EventKind::Intersect)
             {
@@ -802,19 +807,19 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn head(&self) -> Head {
-        self.snapshot.head()
+        self.snapshot().head()
     }
 
     pub fn inactive(&self, view: ViewId) -> bool {
-        self.snapshot.inactive(view)
+        self.snapshot().inactive(view)
     }
 
     pub fn handlers_of(&self, view: ViewId) -> Vec<EventKind> {
-        self.snapshot.handlers_of_view(view)
+        self.snapshot().handlers_of_view(view)
     }
 
     pub fn journal(&self) -> impl Iterator<Item = &str> {
-        self.snapshot.journal()
+        self.snapshot().journal()
     }
 
     pub fn now_ms(&self) -> f64 {
@@ -1124,7 +1129,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn handler_extra_arity(&self, view: ViewId, kind: EventKind) -> usize {
-        let Some(site) = self.snapshot.view_site(view) else {
+        let Some(site) = self.snapshot().view_site(view) else {
             return 0;
         };
         let plan = self.engine.plan();
@@ -1148,7 +1153,7 @@ impl<D: DataSource> Runner<D> {
         kind: EventKind,
         payload: Option<Value>,
     ) -> Result<(), String> {
-        let node = self.snapshot.map_back(view);
+        let node = self.snapshot().map_back(view);
         let res = self.engine.dispatch_node_event(node, kind, payload.clone());
         if res.is_err() {
             if let Some(tid) = self
@@ -1189,7 +1194,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, String> {
-        let node = self.snapshot.map_back(view);
+        let node = self.snapshot().map_back(view);
         let result = match event {
             Event::Press => self.dispatch_event(view, EventKind::Press, None),
             Event::Longpress => self.dispatch_event(view, EventKind::Longpress, None),
@@ -1375,40 +1380,48 @@ pub mod agent {
     use serde_json::{json, Map, Value as Json};
 
     pub fn state<D: DataSource>(r: &Runner<D>) -> String {
-        let mut slots = Map::new();
-        for s in &r.plan().slots {
-            if s.owner.is_none() {
-                let name = r.plan().str(s.name);
-                if let Some(v) = r.slot(name) {
-                    let mut text = String::new();
-                    exact_plan_observe::encode(v, &mut text);
-                    slots.insert(
-                        name.to_owned(),
-                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
-                    );
-                }
-            }
-        }
-        let mut derives = Map::new();
-        for d in &r.plan().derives {
-            if d.owner.is_none() {
-                let name = r.plan().str(d.name);
-                if let Some(v) = r.derive(name) {
-                    let mut text = String::new();
-                    exact_plan_observe::encode(v, &mut text);
-                    derives.insert(
-                        name.to_owned(),
-                        serde_json::from_str(&text).unwrap_or(Json::String(text)),
-                    );
-                }
-            }
-        }
+        let plan = r.plan();
+        let encode = |name: &str, v: &exact_plan::Value| {
+            let mut text = String::new();
+            exact_plan_observe::encode(v, &mut text);
+            (
+                name.to_owned(),
+                serde_json::from_str(&text).unwrap_or(Json::String(text)),
+            )
+        };
+        let slots: Map<_, _> = plan
+            .slots
+            .iter()
+            .filter(|s| s.owner.is_none())
+            .filter_map(|s| {
+                let name = plan.str(s.name);
+                Some(encode(name, r.slot(name)?))
+            })
+            .collect();
+        let derives: Map<_, _> = plan
+            .derives
+            .iter()
+            .filter(|d| d.owner.is_none())
+            .filter_map(|d| {
+                let name = plan.str(d.name);
+                Some(encode(name, r.derive(name)?))
+            })
+            .collect();
+        let resources: Map<_, _> = plan
+            .resources
+            .iter()
+            .filter_map(|row| {
+                let name = plan.str(row.name);
+                Some(encode(name, r.resource(name)?))
+            })
+            .collect();
         let head = r.head();
         let mut fields = json!({"status": head.status, "edited": head.edited});
         for (name, value) in head.fields() {
             fields[name] = json!(value);
         }
-        json!({ "slots": slots, "derives": derives, "head": fields }).to_string()
+        json!({ "slots": slots, "derives": derives, "resources": resources, "head": fields })
+            .to_string()
     }
 
     pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
