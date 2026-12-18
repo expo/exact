@@ -59,15 +59,18 @@ extension ExactMacAppDelegate {
     press("choose")
     until("missing selection") { host.snapshot?.text(find("selection")!) == "Activities" }
     resize(390)
-    until("compact inspector did not move to a sheet") {
-      guard let sheet = host.routeSheets.front else { return false }
-      return sheet.sheetParent === window && panel.window === sheet
-        && !host.routeSheets.transitioning
+    func checkSheet(_ page: NSView) {
+      until("compact inspector did not move to a sheet") {
+        guard let sheet = host.routeSheets.front else { return false }
+        return sheet.sheetParent === window && page.window === sheet
+          && !host.routeSheets.transitioning
+      }
+      until("sheet reused the old column width") {
+        guard let sheet = host.routeSheets.front?.contentView else { return false }
+        return abs(sheet.bounds.width - host.bounds.width) < 1
+      }
     }
-    until("sheet reused the old column width") {
-      guard let sheet = host.routeSheets.front?.contentView else { return false }
-      return abs(sheet.bounds.width - host.bounds.width) < 1
-    }
+    checkSheet(panel)
     resize(1024)
     until("inspector did not return to the split", attached)
     precondition(view("panel") === panel && host.snapshot?.text(find("selection")!) == "Activities")
@@ -80,6 +83,20 @@ extension ExactMacAppDelegate {
     until("detail lost on close") { view("panel") == nil && view("detail")?.window === window }
     press("inspect")
     until("could not reopen", attached)
+    let reopened = view("panel")!
+    resize(390)
+    checkSheet(reopened)
+    precondition(host.performNavigationBack())
+    until("compact Back should leave the detail") {
+      view("panel") == nil && host.routeSheets.front == nil && view("detail")?.window === window
+    }
+    resize(1024)
+    until("detail did not expand") {
+      guard let id = find("detail") else { return false }
+      return host.snapshot?.entries.contains { $0.node == id && $0.column == 1 } == true
+    }
+    press("inspect")
+    until("could not attach after compact Back", attached)
     precondition(host.performNavigationBack())
     until("Back did not close detail and its inspector") {
       view("detail") == nil && view("panel") == nil && view("home")?.window === window
