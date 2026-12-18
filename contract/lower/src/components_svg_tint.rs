@@ -1,62 +1,44 @@
-//! Safe direct string-prop tint admission for self-contained `<svg>`/`<path>` components
-//! (`LLP 1191` S4a, `LLP 1243.002` D4).
-//!
-//! Pure-display components like `Icon(size, color)` / `ShellIcon(size, color)` carry constant
-//! baked vector geometry (`svg` + `path`/SVG primitives, no conditional children) and bind a
-//! direct `Ty::String` prop to `color` (`StyleId::TextColor`). This module isolates the strict
-//! eligibility and per-caller argument proof predicates so all other literal checks stay strict
-//! and any unproved caller or use falls back cleanly to inline expansion.
+//! Direct string tints on static SVG components (LLP 1243.002 D4).
+//! Expanded style checks validate each color. Admission also needs a finite
+//! set of strings so web factories can format every alternative at build time.
 
 use contract_syntax::{Attr, Component, Expr, Node};
 use contract_types::Ty;
 use exact_kernel_style::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// SVG geometry child tags allowed inside a self-contained static `<svg>` component.
-const SVG_STATIC_INNER_TAGS: &[&str] =
-    &["g", "path", "circle", "rect", "line", "polyline", "polygon"];
-
-/// Vector-baking geometry attributes that must stay literal string constants so baked vector
-/// geometry is preserved unchanged.
-const LITERAL_SVG_GEOMETRY_ATTRS: &[&str] = &["viewBox", "preserveAspectRatio", "d", "points"];
-
-/// Whether `c` is a single self-contained stateless `<svg>` component with static SVG geometry
-/// (no conditional children, nested uses, slots, or dynamic vector geometry attributes).
+/// The SVG viewport may resize, but the vector compiler bakes the shapes
+/// and inherited paint metrics before it has access to caller arguments.
 pub(crate) fn is_self_contained_svg_component(c: &Component) -> bool {
-    if !c.states.is_empty() || !c.actions.is_empty() || c.view.len() != 1 {
-        return false;
-    }
-    let Node::Element {
+    let [Node::Element {
         tag,
         attrs,
         children,
         ..
-    } = &c.view[0]
+    }] = c.view.as_slice()
     else {
         return false;
     };
-    if tag != "svg" || !geometry_attrs_literal(attrs) {
-        return false;
-    }
-    Node::walk(children).all(|node| match node {
-        Node::Element {
-            tag, attrs: inner, ..
-        } => SVG_STATIC_INNER_TAGS.contains(&tag.as_str()) && geometry_attrs_literal(inner),
-        _ => false,
-    })
+    let fixed = |a: &Attr| {
+        a.name == "color" || matches!(a.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..))
+    };
+    c.states.is_empty()
+        && c.actions.is_empty()
+        && tag == "svg"
+        && attrs
+            .iter()
+            .all(|a| matches!(a.name.as_str(), "width" | "height") || fixed(a))
+        && Node::walk(children).all(|node| match node {
+            Node::Element { tag, attrs, .. } => {
+                crate::components_frames::SVG_INNER_TAGS.contains(&tag.as_str())
+                    && attrs.iter().all(fixed)
+            }
+            _ => false,
+        })
 }
 
-fn geometry_attrs_literal(attrs: &[Attr]) -> bool {
-    attrs.iter().all(|a| {
-        !LITERAL_SVG_GEOMETRY_ATTRS.contains(&a.name.as_str()) || matches!(a.value, Expr::Str(..))
-    })
-}
-
-/// If `a` is an unprefixed `color=<prop>` (`StyleId::TextColor`) on a `svg` or `path` element
-/// inside a single self-contained `<svg>`/`<path>` component, where `<prop>` directly names a
-/// `Ty::String` prop not shadowed by a component derive, return that prop's name.
+/// Only a direct read preserves the caller's validated string unchanged.
 pub(crate) fn direct_svg_tint_prop<'a>(
-    c: &'a Component,
     node_tag: &str,
     a: &'a Attr,
     rows: &[StyleId],
@@ -66,7 +48,7 @@ pub(crate) fn direct_svg_tint_prop<'a>(
     if a.name != "color" || rows != [StyleId::TextColor] {
         return None;
     }
-    if !matches!(node_tag, "svg" | "path") || !is_self_contained_svg_component(c) {
+    if !matches!(node_tag, "svg" | "path") {
         return None;
     }
     let Expr::Ident(prop_name, _) = strip_typed(&a.value) else {
@@ -92,9 +74,8 @@ fn strip_typed(mut e: &Expr) -> &Expr {
 /// Whether a caller's tint argument expression is proved to evaluate exclusively to static
 /// color string leaves (literal hex, design token, `light-dark(...)`, `currentColor`, role,
 /// or conditional branches over them) with no unrewritten composite `var(...)` call.
-pub(crate) fn proved_tint_expr(expr: &Expr) -> bool {
-    let mut saw_leaf = false;
-    let mut pending = vec![strip_typed(expr)];
+fn proved_tint_expr(expr: &Expr) -> bool {
+    let mut pending = vec![expr];
     while let Some(cur) = pending.pop() {
         match strip_typed(cur) {
             Expr::Ternary(_, yes, no, _)
@@ -118,12 +99,11 @@ pub(crate) fn proved_tint_expr(expr: &Expr) -> bool {
                 {
                     return false;
                 }
-                saw_leaf = true;
             }
             _ => return false,
         }
     }
-    saw_leaf
+    true
 }
 
 /// Whether all admitted SVG tint props of `name` have proved caller argument expressions in `args`.

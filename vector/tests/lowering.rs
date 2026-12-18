@@ -126,6 +126,31 @@ fn compiled_svg_tint_component_bakes_geometry_with_dynamic_color_row() {
     assert_eq!(r.nodes[0].shape.as_ref().unwrap().fill, Paint::Row(0));
 }
 
+#[test]
+fn tinted_rect_keeps_each_callers_literal_geometry() {
+    let source = r##"component App:
+  view:
+    column:
+      Tile(x=2, tint="#123456")
+      Tile(x=8, tint="#abcdef")
+
+component Tile(x: number, tint: string):
+  view:
+    svg width=24 height=24 viewBox="0 0 24 24" color=tint:
+      rect x=x y=2 width=8 height=10 fill="currentColor"
+"##;
+    let plan = contract::compile(source).unwrap();
+    let (records, refusals) = lower_plan(&plan, None);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    assert_eq!(records.len(), 2);
+    for (record, expected) in records.iter().zip([2., 8.]) {
+        let Geometry::Rect { x, .. } = record.record.nodes[0].shape.as_ref().unwrap().geometry else {
+            panic!("expected a rectangle");
+        };
+        assert_eq!(x, expected);
+    }
+}
+
 /// Each arc becomes cubics of at most 90°, whose radial error is at most
 /// 2.8e-4 of the radius (the bound of a 90° cubic is 2.73e-4).
 #[test]

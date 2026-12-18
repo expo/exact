@@ -26,14 +26,17 @@ pub(crate) struct ContextKey {
 }
 
 impl ContextKey {
-    /// Deterministic unique suffix for non-default context variants.
-    pub(crate) fn def_name(self, base: &str) -> String {
+    pub(crate) fn suffix(self) -> &'static str {
         match (self.popover_child, self.a11y_merged) {
-            (false, false) => base.to_owned(),
-            (true, false) => format!("{base}$pop"),
-            (false, true) => format!("{base}$a11y"),
-            (true, true) => format!("{base}$pop$a11y"),
+            (false, false) => "",
+            (true, false) => "$pop",
+            (false, true) => "$a11y",
+            (true, true) => "$pop$a11y",
         }
+    }
+
+    pub(crate) fn def_name(self, base: &str) -> String {
+        format!("{base}{}", self.suffix())
     }
 }
 

@@ -2,7 +2,7 @@
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
 use crate::components::{component_reads, ContextKey};
-use crate::components_frames::{bundled_family, style_prop_reads, style_results};
+use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 #[cfg(test)]
 use contract_types::Checked;
@@ -25,8 +25,6 @@ const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
 ];
-/// SVG child tags allowed only inside a component-local `<svg>` root.
-const SVG_INNER_TAGS: &[&str] = &["g", "path", "circle", "rect", "line", "polyline", "polygon"];
 /// What each use's nearest enclosing element must be (including bare `button`).
 const PLAIN: &[&str] = &["view", "column", "row", "button"];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
@@ -221,7 +219,7 @@ fn literal_inputs<'a>(
                 {
                     if let AttrTarget::Styles(rows) = target {
                         if let Some(prop) = crate::components_svg_tint::direct_svg_tint_prop(
-                            c, tag, a, rows, &props, &derives,
+                            tag, a, rows, &props, &derives,
                         ) {
                             svg_tint_props.insert(prop);
                         } else {
@@ -256,7 +254,7 @@ fn literal_inputs<'a>(
             }
         }
     }
-    false
+    !svg_tint_props.is_empty() && !crate::components_svg_tint::is_self_contained_svg_component(c)
 }
 
 fn expanded_style_refusals<'a>(
@@ -593,39 +591,32 @@ pub(crate) fn prepare_with_expanded_tier(
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
+        let candidate = if own && typed && display_only(c, classes) {
+            Ok(false)
+        } else if allow_frames {
+            crate::components_frames::framed_candidate(c, ct, classes)
+        } else if !own {
+            Err("has-state-action-or-host-decls")
+        } else if !typed {
+            Err("incomplete-or-action-prop-types")
+        } else {
+            Err("non-display-view")
+        };
         let mut rows = BTreeMap::new();
         let mut tint_props = BTreeSet::new();
-        let display_ok = own && typed && display_only(c, classes);
-        let depth_ok = derive_depth(c) <= DERIVE_DEPTH;
-        if display_ok
-            && depth_ok
-            && !literal_inputs(c, ct, file, &family_tokens, &mut rows, &mut tint_props)
-        {
-            keep.insert(c.name.clone());
-            if !tint_props.is_empty() {
-                svg_tint_props.insert(
-                    c.name.clone(),
-                    tint_props.into_iter().map(str::to_owned).collect(),
-                );
+        let admission = candidate.and_then(|framed| {
+            if derive_depth(c) > DERIVE_DEPTH {
+                Err("derive-depth-exceeded")
+            } else if literal_inputs(c, ct, file, &family_tokens, &mut rows, &mut tint_props) {
+                Err("literal-input")
+            } else {
+                Ok(framed)
             }
-            candidates.append(&mut rows);
-            if let Some(cs) = census.as_deref_mut() {
-                cs.admit(&c.name, crate::FramingStage::Display);
-            }
-            continue;
-        }
-        if allow_frames {
-            rows.clear();
-            tint_props.clear();
-            let mut is_framed = false;
-            let framed_ok =
-                crate::components_frames::framed_candidate(c, ct, classes, &mut is_framed);
-            if framed_ok
-                && depth_ok
-                && !literal_inputs(c, ct, file, &family_tokens, &mut rows, &mut tint_props)
-            {
+        });
+        match admission {
+            Ok(framed) => {
                 keep.insert(c.name.clone());
-                if is_framed {
+                if framed {
                     framed_set.insert(c.name.clone());
                 }
                 if !tint_props.is_empty() {
@@ -635,39 +626,12 @@ pub(crate) fn prepare_with_expanded_tier(
                     );
                 }
                 candidates.append(&mut rows);
-                if let Some(cs) = census.as_deref_mut() {
-                    cs.admit(
-                        &c.name,
-                        if is_framed {
-                            crate::FramingStage::Frame
-                        } else {
-                            crate::FramingStage::Display
-                        },
-                    );
-                }
-            } else if let Some(cs) = census.as_deref_mut() {
-                let reason = if !framed_ok {
-                    crate::components_frames::framed_rejection_reason(c, ct, classes)
-                } else if !depth_ok {
-                    "derive-depth-exceeded"
-                } else {
-                    "literal-input"
-                };
-                cs.reject(&c.name, reason);
             }
-        } else if let Some(cs) = census.as_deref_mut() {
-            let reason = if !own {
-                "has-state-action-or-host-decls"
-            } else if !typed {
-                "incomplete-or-action-prop-types"
-            } else if !display_ok {
-                "non-display-view"
-            } else if !depth_ok {
-                "derive-depth-exceeded"
-            } else {
-                "literal-input"
-            };
-            cs.reject(&c.name, reason);
+            Err(reason) => {
+                if let Some(cs) = census.as_deref_mut() {
+                    cs.reject(&c.name, reason);
+                }
+            }
         }
     }
     for refused in expanded_style_refusals(
@@ -730,8 +694,7 @@ pub(crate) fn prepare_with_expanded_tier(
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(&ex.root.view, &style_map, allow_frames, &svg_tint_props);
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
-        let mut body_sites: BTreeSet<(&str, Span)> = BTreeSet::new();
-        let mut body_site_owners: BTreeMap<(&str, Span), BTreeSet<String>> = BTreeMap::new();
+        let mut body_sites: BTreeMap<(&str, Span), BTreeSet<&str>> = BTreeMap::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
@@ -739,11 +702,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
                         for &(sp, _, _) in &list {
-                            body_sites.insert((name, sp));
-                            body_site_owners
-                                .entry((name, sp))
-                                .or_default()
-                                .insert(c.name.clone());
+                            body_sites.entry((name, sp)).or_default().insert(&c.name);
                         }
                         let own = contexts.entry(name).or_default();
                         own.extend(list);
@@ -847,49 +806,36 @@ pub(crate) fn prepare_with_expanded_tier(
             next_sites.retain(|(name, _)| next_keep.contains(name));
             site_contexts.retain(|(name, _), _| next_keep.contains(name));
         }
-        // A retained body cannot inline individual nested uses. If context pruning left one
-        // uncovered, drop ONLY the offending nested parent(s) (re-pruning the DAG) and recompute
-        // sites to a fixed point rather than abandoning unrelated valid definitions.
-        if next_keep == keep
-            && body_sites
+        if next_keep == keep && !body_sites.is_empty() {
+            let dropped = crate::components_frames::drop_uncovered_nested_parents(
+                file,
+                &mut next_keep,
+                &body_sites,
+                &site_contexts,
+            );
+            if dropped
                 .iter()
-                .any(|(name, span)| !site_contexts.contains_key(&((*name).to_owned(), *span)))
-        {
-            let dropped = if allow_frames {
-                crate::components_frames::drop_uncovered_nested_parents(
-                    file,
-                    &mut next_keep,
-                    &body_sites,
-                    &body_site_owners,
-                    &site_contexts,
-                )
-            } else {
-                Vec::new()
-            };
-            if dropped.is_empty()
-                || dropped
-                    .iter()
-                    .any(|(name, _)| expanded.unexpanded.contains(name))
+                .any(|(name, _)| expanded.unexpanded.contains(name))
             {
                 if let Some(cs) = census.as_deref_mut() {
                     cs.reject_all_unset("uncovered-body-site-fallback");
                 }
                 return None;
             }
-            if let Some(cs) = census.as_deref_mut() {
-                for (name, reason) in dropped {
-                    cs.drop_candidate(&name, reason);
+            if !dropped.is_empty() {
+                if let Some(cs) = census.as_deref_mut() {
+                    for (name, reason) in dropped {
+                        cs.drop_candidate(&name, reason);
+                    }
                 }
+                keep = next_keep;
+                allowed_sites = None;
+                continue;
             }
-            keep = next_keep;
-            allowed_sites = None;
-            continue;
         }
         let all_retained = contexts.iter().all(|(name, list)| {
-            list.iter().all(|(sp, _, _)| {
-                body_sites.contains(&(*name, *sp))
-                    || next_sites.contains(&((*name).to_owned(), *sp))
-            })
+            list.iter()
+                .all(|(sp, _, _)| next_sites.contains(&((*name).to_owned(), *sp)))
         });
         if next_keep == keep && all_retained {
             let full = &expanded.root;

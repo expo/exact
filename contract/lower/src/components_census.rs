@@ -4,7 +4,7 @@
 //! Collects per-component admission stages, rejection reasons, observed context counts,
 //! final emitted definitions, remaining inline uses, and final plan node count only when
 //! explicitly requested via [`crate::LowerOptions::capture_framing_census`] or the
-//! `EXACT_FRAMING_CENSUS` environment variable. Zero cost when disabled.
+//! `EXACT_FRAMING_CENSUS` environment variable.
 
 use crate::components::ContextKey;
 use contract_syntax::{Expanded, File, Node, Span};
@@ -124,14 +124,6 @@ impl FramingCensus {
         }
     }
 
-    /// Record candidate stage (`Display` or `Frame`) once initial eligibility succeeds.
-    pub(crate) fn admit(&mut self, name: &str, stage: FramingStage) {
-        if let Some(c) = self.entry_mut(name) {
-            c.stage = stage;
-            c.rejection_reason = None;
-        }
-    }
-
     /// Record observed context counts for `name` from the latest site-classification pass.
     pub(crate) fn set_contexts(
         &mut self,
@@ -144,7 +136,10 @@ impl FramingCensus {
         c.context_counts.clear();
         for &(_, ctx, bad_kind) in entries {
             let label = match (ctx, bad_kind) {
-                (Some(ctx), _) => context_label(ctx),
+                (Some(ctx), _) => match ctx.suffix() {
+                    "" => "default",
+                    suffix => suffix,
+                },
                 (None, Some(kind)) => kind,
                 (None, None) => "tainted",
             };
@@ -252,15 +247,6 @@ impl FramingCensus {
     }
 }
 
-fn context_label(ctx: ContextKey) -> &'static str {
-    match (ctx.popover_child, ctx.a11y_merged) {
-        (false, false) => "default",
-        (true, false) => "$pop",
-        (false, true) => "$a11y",
-        (true, true) => "$pop$a11y",
-    }
-}
-
 fn count_remaining_inline_uses(
     full_ex: &Expanded,
     selective: Option<&crate::components::Prepared>,
@@ -307,7 +293,7 @@ fn count_remaining_inline_uses(
     counts
 }
 
-/// Whether opt-in environment-gated framing census reporting is active (`P9`: zero cost when off).
+/// Whether the compiler should print a census.
 pub(crate) fn env_enabled() -> bool {
     std::env::var_os("EXACT_FRAMING_CENSUS").is_some_and(|v| !v.is_empty() && v != "0")
 }
@@ -327,13 +313,10 @@ pub(crate) fn site_drop_reason(
         return "no-reachable-uses";
     }
     if !had_valid_ctx {
-        let saw_unproved = all
+        return if all
             .iter()
-            .any(|&(_, _, kind)| kind == Some("unproved_tint"));
-        let saw_other = all
-            .iter()
-            .any(|&(_, ctx, kind)| ctx.is_some() || kind != Some("unproved_tint"));
-        return if saw_unproved && !saw_other {
+            .all(|&(_, _, kind)| kind == Some("unproved_tint"))
+        {
             "unproved-svg-tint"
         } else {
             "tainted-or-missing-a11y-template"
