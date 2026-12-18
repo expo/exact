@@ -77,8 +77,10 @@ pub(crate) fn viewport_admit(
             {
                 return Err((row.name, format!("declare viewport.{name} as number")));
             }
-            if matches!(name, "prefersColorScheme" | "displayMode" | "screenReader")
-                && plan.type_(plan.field(field).ty).kind != TypeKind::String
+            if matches!(
+                name,
+                "prefersColorScheme" | "prefersContrast" | "displayMode" | "screenReader"
+            ) && plan.type_(plan.field(field).ty).kind != TypeKind::String
             {
                 return Err((row.name, format!("declare viewport.{name} as string")));
             }
