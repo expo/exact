@@ -424,14 +424,16 @@ pub const DECODE_COMPONENTS: u32 = 2;
 /// The product links a module writer for committed clipboard calls. The
 /// run link independently selects STATEFUL at this position in the engine mask.
 pub const CLIPBOARD_WRITER: u32 = 4;
-/// The product links a consumer of the session's wake result: a UIKit host, or a hostless
-/// test that asserts it (LLP 1172.008.001 D2). Admission-only; the style link selects
+/// The product links a consumer of the session's wake result (LLP 1172.008.001 D2).
+/// This bit controls admission only. The style link selects
 /// STYLED at this position in the engine mask.
 pub const WAKELOCK: u32 = 8;
 /// Admission only. BOUND_STYLE takes this position in the executable selection.
 pub const TEXT_ROOT: u32 = 16;
-/// Admission only. The executable selection derives MOUNTED_STYLE independently.
-pub const ORIENTATIONLOCK: u32 = 32;
+/// The hostless test driver supplies image failures. MOUNTED_STYLE uses this bit at runtime.
+pub const IMAGE_ERRORS: u32 = 32;
+/// Admission only. The executable selection derives BORDERS independently.
+pub const ORIENTATIONLOCK: u32 = 64;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -507,10 +509,15 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         mask |= properties[i];
         i += 1;
     }
-    assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
-    let providers = CLIPBOARD_WRITER | WAKELOCK | ORIENTATIONLOCK;
-    assert!(providers & TEXT_ROOT == 0);
-    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | TEXT_ROOT | providers) == 0);
+    let admission = LITERAL_COLOURS
+        | DECODE_COMPONENTS
+        | CLIPBOARD_WRITER
+        | WAKELOCK
+        | TEXT_ROOT
+        | IMAGE_ERRORS
+        | ORIENTATIONLOCK;
+    assert!(admission.count_ones() == 7);
+    assert!(mask & admission == 0);
     assert!(
         mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0

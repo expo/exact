@@ -16,12 +16,14 @@ enum InterfaceDirections {
   }
 
   static func bits(_ mask: UIInterfaceOrientationMask) -> UInt8 {
-    rows.reduce(0) { $0 | (mask.contains($1.2) ? observed($1.1) : 0) }
+    rows.enumerated().reduce(0) { bits, entry in
+      mask.contains(entry.element.2) ? bits | (1 << entry.offset) : bits
+    }
   }
 
   static func mask(_ bits: UInt8) -> UIInterfaceOrientationMask {
-    rows.reduce(into: UIInterfaceOrientationMask()) { result, row in
-      if bits & observed(row.1) != 0 { result.insert(row.2) }
+    rows.enumerated().reduce(into: UIInterfaceOrientationMask()) { result, entry in
+      if bits & (1 << entry.offset) != 0 { result.insert(entry.element.2) }
     }
   }
 
@@ -45,8 +47,8 @@ enum InterfaceDirections {
 @MainActor
 private final class WindowOrientation {
   weak var window: UIWindow?
-  let manifest: UIInterfaceOrientationMask
-  let platform: UIInterfaceOrientationMask
+  let manifest: UInt8
+  let platform: UInt8
   var policy: OrientationPolicy
 
   static func declared(_ window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -56,9 +58,10 @@ private final class WindowOrientation {
 
   init(_ window: UIWindow) {
     self.window = window
-    manifest = Self.declared(window)
-    platform = window.rootViewController?.supportedInterfaceOrientations ?? .all
-    policy = OrientationPolicy(base: InterfaceDirections.bits(manifest.intersection(platform)))
+    manifest = InterfaceDirections.bits(Self.declared(window))
+    platform = InterfaceDirections.bits(
+      window.rootViewController?.supportedInterfaceOrientations ?? .all)
+    policy = OrientationPolicy(base: manifest & platform)
   }
 
   static func supported(_ window: UIWindow?) -> UIInterfaceOrientationMask {
@@ -90,17 +93,15 @@ private final class WindowOrientation {
       objc_setAssociatedObject(view, orientationKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     let sample = ExactOrientationSample(
-      manifest: InterfaceDirections.bits(host.manifest),
-      platform: InterfaceDirections.bits(host.platform),
+      manifest: host.manifest,
+      platform: host.platform,
       natural: InterfaceDirections.observed(.portrait),
       observed: InterfaceDirections.observed(scene.effectiveGeometry.interfaceOrientation))
     var record = ExactOrientationRecord()
     guard observeOrientation(session, sample, &record) else { return }
-    let change = host.policy.receive(
-      view.identity,
-      .init(
-        incarnation: record.incarnation, revision: record.revision, mask: record.mask))
-    host.apply(change)
+    let delivery = OrientationPolicy.Delivery(
+      incarnation: record.incarnation, revision: record.revision, mask: record.mask)
+    host.apply(host.policy.receive(view.identity, delivery))
   }
 
   func apply(_ bits: UInt8?) {
@@ -192,8 +193,8 @@ extension SceneDelegate {
     }
     let controller = screen.supportedInterfaceOrientations
     write([
-      "manifest": InterfaceDirections.bits(host.manifest),
-      "platform": InterfaceDirections.bits(host.platform),
+      "manifest": host.manifest,
+      "platform": host.platform,
       "mask": host.policy.mask,
       "controller": InterfaceDirections.bits(controller),
       "supported": InterfaceDirections.bits(supported.intersection(controller)),

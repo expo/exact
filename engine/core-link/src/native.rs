@@ -429,10 +429,13 @@ pub(super) fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
     use exact_core_plan as core;
     use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
     let mut mask = 0;
-    if matches!(host, UIKit | AppKit | AndroidCanvas) && core::clipboard_writer_required(plan) {
+    if !matches!(host, UIKit | AppKit | AndroidCanvas) {
+        return 0;
+    }
+    if core::clipboard_writer_required(plan) {
         mask |= core::CLIPBOARD_WRITER;
     }
-    if matches!(host, UIKit | AndroidCanvas) && core::wakelock_required(plan) {
+    if core::wakelock_required(plan) {
         mask |= core::WAKELOCK;
     }
     if host == UIKit && core::orientationlock_required(plan) {
