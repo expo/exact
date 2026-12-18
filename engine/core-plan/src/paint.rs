@@ -519,7 +519,7 @@ struct Scalar {
 
 enum Source {
     Fixed(u32),
-    Choice { ordinal: u16, start: u32, len: u32 },
+    Choice(u16, core::ops::Range<u32>, u32),
     Dynamic(u16),
     InlineTranslate(u16, InlineTranslateKind),
 }
@@ -822,11 +822,7 @@ impl PaintRows {
         field: u16,
         value: &exact_plan::Value,
     ) -> Option<u32> {
-        if let Some((keys, range)) = self
-            .regional
-            .as_ref()
-            .and_then(|r| r.get(declaration, field))
-        {
+        if let Some((keys, range)) = self.regional_choices(declaration, field) {
             return keys.index(range, value);
         }
         self.dynamic
@@ -906,13 +902,9 @@ fn read<'a, const BOUND: bool>(
         work.count(|c| c.entries_compared += 1);
         let op = match source {
             Source::Fixed(i) => &rows.ops[*i as usize],
-            Source::Choice {
-                ordinal,
-                start,
-                len,
-            } if BOUND => {
+            Source::Choice(ordinal, range, _) if BOUND => {
                 let Some(op) = row.properties.style_choice(*ordinal).and_then(|i| {
-                    rows.ops[*start as usize..(*start as usize + *len as usize)].get(i as usize)
+                    rows.ops[range.start as usize..range.end as usize].get(i as usize)
                 }) else {
                     continue;
                 };
@@ -956,7 +948,7 @@ fn read<'a, const BOUND: bool>(
                 }
                 continue;
             }
-            Source::Choice { .. } | Source::Dynamic(..) | Source::InlineTranslate(..) => {
+            Source::Choice(..) | Source::Dynamic(..) | Source::InlineTranslate(..) => {
                 unreachable!("fixed paint contains only literals")
             }
         };
@@ -977,21 +969,20 @@ type Literal<'a> = exact_core::style_ir::literal::Literal<'a>;
 
 #[derive(Default)]
 struct Regional {
-    choices: Vec<(u64, Choices)>,
+    choices: Vec<Choices>,
     keys: Keys,
 }
-impl Regional {
-    fn key(id: u32, field: u16) -> u64 {
-        (u64::from(id) << 16) | u64::from(field)
-    }
-    fn get(&self, id: u32, field: u16) -> Option<(&Keys, &Choices)> {
-        let key = Self::key(id, field);
-        let end = self.choices.partition_point(|(k, _)| *k <= key);
-        let (k, range) = self.choices[..end].last()?;
-        (*k == key).then_some((&self.keys, range))
-    }
-}
 impl PaintRows {
+    fn regional_choices(&self, declaration: u32, field: u16) -> Option<(&Keys, &Choices)> {
+        let regional = self.regional.as_ref()?;
+        self.sources(declaration)?.iter().find_map(|s| match *s {
+            Source::Choice(ordinal, _, at) if ordinal == field => {
+                Some((&regional.keys, regional.choices.get(at as usize)?))
+            }
+            _ => None,
+        })
+    }
+
     fn sources(&self, id: u32) -> Option<&[Source]> {
         let &[start, end] = self.starts.get(id as usize..)?.first_chunk::<2>()?;
         (start != end).then(|| &self.sources[start..end])
@@ -1002,8 +993,7 @@ impl PaintRows {
         self.sources(id).is_some_and(|sources| {
             sources.iter().any(|source| match source {
                 Source::Fixed(i) => reads(&self.ops[*i as usize]),
-                Source::Choice { start, len, .. } => self.ops
-                    [*start as usize..(*start as usize + *len as usize)]
+                Source::Choice(_, range, _) => self.ops[range.start as usize..range.end as usize]
                     .iter()
                     .any(reads),
                 Source::Dynamic(ordinal) => crate::vocab::StyleId::from_bit(u32::from(*ordinal))
@@ -1043,11 +1033,7 @@ impl PaintRows {
         ordinal: u16,
         value: Literal<'_>,
     ) -> Option<u32> {
-        if let Some((keys, range)) = self
-            .regional
-            .as_ref()
-            .and_then(|r| r.get(declaration, ordinal))
-        {
+        if let Some((keys, range)) = self.regional_choices(declaration, ordinal) {
             return match value {
                 Literal::Number(n) => keys.number(range, n),
                 Literal::Str(s) => keys.string(range, s),
@@ -1134,7 +1120,7 @@ fn bind<const ROWS: u32>(
     parse: StyleLink,
 ) -> Option<Box<dyn crate::BoundStyle>> {
     let mut keys = Keys::default();
-    let (range, _) = keys.add::<ROWS>(p, b, parse)?;
+    let (range, _) = keys.add::<ROWS>(p, b, parse, true)?;
     Some(Box::new((keys, range)))
 }
 
@@ -1170,76 +1156,70 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
     let mut starts = Vec::new();
     let mut sources = Vec::new();
     let mut ops = Vec::new();
-    // A repeated binding has the same parser, metric column and literal.
-    let mut last = BTreeMap::new();
-    let mut previous = None::<(exact_plan::BindingsRow, u32, u32)>;
+    let mut regional = Regional::default();
     let mut winners = Vec::<(u16, Source)>::new();
-    let mut regional = None::<Box<Regional>>;
+    let mut fixed = BTreeMap::new();
+    let mut bound = BTreeMap::new();
     let mut declarations = 0;
     let mut dynamic = None::<Box<DynamicPaint>>;
     let mut scoped = false;
+    let mounted = !p.regions.is_empty();
     for (i, node) in p.nodes.iter().enumerate() {
         for id in node.bindings.iter() {
             let b = p.binding(id);
             // The table says which rows are read: one with no unit has no literal made
             // of it, and no parser is asked about it.
-            if b.kind != BindingKind::Style || crate::support::unread_style::<ROWS>(b.id) {
+            if b.kind != BindingKind::Style
+                || crate::support::unread_style::<ROWS>(b.id)
+                || matches!(
+                    crate::support::binding(b.kind, b.id),
+                    Some(crate::support::Lower::Style(_))
+                )
+            {
                 continue;
             }
             scoped |= b.id == crate::vocab::StyleId::ColorScheme as u16
                 || b.id == crate::vocab::StyleId::AccentColor as u16;
-            let source = if let Some(&(_, index)) = last.get(&b.id).filter(|&&(prev, _)| prev == b)
-            {
-                Some(Source::Fixed(index))
-            } else if let Some(v) = crate::literal_value(p, &b) {
-                let resolved = v
-                    .as_str()
-                    .and_then(|name| crate::theme::any_token(p, name))
-                    .map(exact_plan::Value::str);
-                let effective = resolved.as_ref().unwrap_or(&v);
-                metric
-                    .zip(column)
-                    .and_then(|(m, col)| m(p, &b, effective, col))
-                    .or_else(|| parse(p, &b, effective))
-                    .and_then(Op::from)
-                    .and_then(|op| {
+            let key = (b.id, b.written, b.expr.offset, b.expr.len);
+            let source = if let Some(v) = crate::literal_value(p, &b) {
+                fixed
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let resolved = v
+                            .as_str()
+                            .and_then(|name| crate::theme::any_token(p, name))
+                            .map(exact_plan::Value::str);
+                        let effective = resolved.as_ref().unwrap_or(&v);
+                        let op = metric
+                            .zip(column)
+                            .and_then(|(m, col)| m(p, &b, effective, col))
+                            .or_else(|| parse(p, &b, effective))
+                            .and_then(Op::from)?;
                         let index = u32::try_from(ops.len()).ok()?;
-                        last.insert(b.id, (b, index));
                         ops.push(op);
-                        Some(Source::Fixed(index))
+                        Some(index)
                     })
+                    .map(Source::Fixed)
             } else if BOUND {
-                let mounted = node.arm.is_some() || !p.regions.is_empty();
-                // The plan interns expression bodies. Repeated bindings can share
-                // their operations, but each regional row needs its own lookup.
-                previous
-                    .filter(|&(prev, _, _)| !mounted && prev == b)
-                    .map(|(_, start, len)| (start, len))
-                    .or_else(|| {
-                        let mut local = Keys::default();
-                        let keys = if mounted {
-                            &mut regional.get_or_insert_with(Default::default).keys
-                        } else {
-                            &mut local
-                        };
-                        let (choices, choice_ops) = keys.add::<ROWS>(p, &b, parse)?;
+                bound
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let (choices, choice_ops) =
+                            regional.keys.add::<ROWS>(p, &b, parse, mounted)?;
                         let start = u32::try_from(ops.len()).ok()?;
-                        let len = u32::try_from(choice_ops.len()).ok()?;
                         ops.extend(choice_ops);
-                        if mounted {
-                            if let Some(r) = regional.as_mut() {
-                                r.choices.push((Regional::key(i as u32, b.id), choices));
-                            }
+                        let end = u32::try_from(ops.len()).ok()?;
+                        let at = if mounted {
+                            let at = u32::try_from(regional.choices.len()).ok()?;
+                            regional.choices.push(choices);
+                            at
                         } else {
-                            previous = Some((b, start, len));
-                        }
-                        Some((start, len))
+                            u32::MAX
+                        };
+                        Some((start..end, at))
                     })
-                    .map(|(start, len)| Source::Choice {
-                        ordinal: b.id,
-                        start,
-                        len,
-                    })
+                    .clone()
+                    .map(|(range, at)| Source::Choice(b.id, range, at))
                     .or_else(|| {
                         if !DYNAMIC || !dynamic_paint::<ROWS>(p, &b) {
                             return None;
@@ -1287,11 +1267,10 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         return None;
     }
     starts.push(sources.len());
-    let regional = regional.filter(|r| !r.choices.is_empty()).map(|mut r| {
-        r.choices.sort_by_key(|e| e.0);
-        r.choices.shrink_to_fit();
-        r.keys.compact();
-        r
+    let regional = (!regional.choices.is_empty()).then(|| {
+        regional.choices.shrink_to_fit();
+        regional.keys.compact();
+        Box::new(regional)
     });
     Some(PaintRows {
         link_body: if ROWS & crate::ROOT_FONT != 0 {

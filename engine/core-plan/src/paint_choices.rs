@@ -53,6 +53,7 @@ impl Keys {
         p: &Plan,
         b: &exact_plan::BindingsRow,
         parse: StyleLink,
+        index_literals: bool,
     ) -> Option<(Choices, Vec<Op>)> {
         let mut none = None;
         let numbers = self.numbers.len();
@@ -70,6 +71,9 @@ impl Keys {
                     declarations.push(d);
                     declarations.len() - 1
                 });
+            if !index_literals {
+                continue;
+            }
             let i = u32::try_from(i).ok()?;
             match v {
                 exact_plan::Value::Option(None) => none = Some(i),
