@@ -367,6 +367,16 @@ try {
   await delayed.keyboard.press('KeyD');
   assert.deepEqual(await delayed.evaluate(() => window.inputs.map(input => input.name)),
     ['Pressed', 'Released', 'Pressed', 'Released']);
+  // Finishing on pointer-up can close the session before the worker replies.
+  await delayed.evaluate(async () => {
+    const game = await window.game;
+    document.addEventListener('pointerup', () => {
+      game.close();
+      document.querySelector('#status').textContent = 'Finished';
+    }, { once: true });
+  });
+  await delayed.locator('canvas').first().click();
+  assert.equal(await delayed.locator('#status').textContent(), 'Finished');
   await delayed.close();
 
   // 7. Verify `/tune/` route coexists on the same loopback dev server.

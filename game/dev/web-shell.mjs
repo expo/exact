@@ -168,6 +168,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   };
 
   const failure = error => {
+    if (closed) return;
     setStatus(String(error));
     options.onError?.(String(error));
   };
