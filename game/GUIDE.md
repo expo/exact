@@ -704,7 +704,7 @@ fn send_outputs(world: &mut World, input: &Input, entity: Entity) {
 }
 ```
 
-What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”.
+What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”. A mix can also clip on every replay and still match its digest. After `Mixer::render`, check `peak_dbfs` and `clipped_samples` on `AudioFacts::from_rendered(&mix)`. To [find the sounds playing at the peak](audio/src/mixer.rs), replay the same commands with `Mixer::render_unclamped`.
 
 ## 12. Saves, checkpoints, and replays
 
