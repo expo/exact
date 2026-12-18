@@ -2,15 +2,6 @@ use super::SwiftHooks;
 use std::fmt::Write;
 
 impl SwiftHooks {
-    pub(super) fn emit_textarea_type(&self, out: &mut String) {
-        let class = if self.growing_textarea {
-            "GrowingTextArea"
-        } else {
-            "SceneTextArea"
-        };
-        let _ = writeln!(out, "@MainActor @inline(__always) func textAreaViewType(_ view: SessionView) -> UIView.Type? {{ {class}.self }}");
-    }
-
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         if self.select_control {
             let deliver = if self.captured_shown || self.canvas_field_events {
@@ -24,14 +15,16 @@ impl SwiftHooks {
             );
         }
         enum Face {
-            Button,
+            View,
             Control,
             Picker,
         }
         use Face::*;
         let system = Some("type: .system");
         let controls = [
-            (self.button, "button", "Button", system, Button),
+            (self.images, "image", "ImageView", None, View),
+            (self.vectors, "svg", "VectorView", None, View),
+            (self.button, "button", "Button", system, View),
             (self.slider, "range", "Slider", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
@@ -70,13 +63,32 @@ impl SwiftHooks {
                 Control => {
                     let _ = writeln!(faces, "{case} view.sync{class}Face(id)");
                 }
-                // Buttons and fields also update through controlFace outside a revision.
-                Button => {}
+                View => {}
             }
         }
+        if self.field {
+            types.push_str("  case SceneKind.field.rawValue:\n");
+            out.push_str("@MainActor func installEditor(_ view: SessionView, _ child: UIView) {\n  if let field = child as? UITextField { view.installField(field) }\n");
+            if self.textarea {
+                let area = if self.growing_textarea {
+                    "GrowingTextArea"
+                } else {
+                    "SceneTextArea"
+                };
+                let _ = writeln!(
+                    types,
+                    "    if node.flags & SceneFlag.fieldMultiline != 0 {{ return {area}.self }}"
+                );
+                out.push_str(
+                    "  if let area = child as? SceneTextArea { view.installTextArea(area) }\n",
+                );
+            }
+            types.push_str("    return (view.views[node.node] as? UITextField).map { Swift.type(of: $0) } ?? SessionView.PlatformTextField.self\n");
+            out.push_str("}\n");
+        }
         if !types.is_empty() {
-            let _ = writeln!(out, "@MainActor func controlViewType(_ view: SessionView, _ kind: UInt32) -> UIView.Type? {{
-  switch kind {{
+            let _ = writeln!(out, "@MainActor func selectedViewType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type? {{
+  switch node.kind {{
 {types}  default: return nil
   }}
 }}");

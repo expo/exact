@@ -126,10 +126,13 @@ fn file_picker_copies_all_files_or_none() {
     let source = dir.path().join("main.swift");
     let picker =
         fs::read_to_string(exact_apple_tool::root().join("apple/swift/FilePicker.swift")).unwrap();
-    let (copy, _) = picker.split_once("final class SceneFilePicker").unwrap();
+    let (request, _) = picker.split_once("final class SceneFilePicker").unwrap();
     fs::write(
         &source,
-        copy.replace("import UIKit", "import Foundation") + include_str!("FilePickerHarness.swift"),
+        request.replace(
+            "import UIKit",
+            include_str!("../../scene/PickedFiles.swift"),
+        ) + include_str!("FilePickerHarness.swift"),
     )
     .unwrap();
     assert!(Command::new("xcrun")
