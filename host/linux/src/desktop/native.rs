@@ -730,6 +730,8 @@ impl FieldEdit {
         move |text| {
             let Some(edit) = weak.upgrade() else { return };
             preedit(!text.is_empty());
+            #[cfg(feature = "commands")]
+            history::invalidate(&edit);
             let ended = edit.marked.replace(!text.is_empty()) && text.is_empty();
             if !ended || edit.settling.replace(true) {
                 return;
@@ -1375,6 +1377,8 @@ impl Native {
             let differs = || field.text().as_str() != c.title;
             if edit.ready(ack, differs) && differs() {
                 self.applying.set(true);
+                #[cfg(feature = "commands")]
+                history::invalidate(edit);
                 replace_entry(field, &c.title);
                 self.applying.set(false);
             }

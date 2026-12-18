@@ -23,12 +23,18 @@ pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     let Some(context) = scroll::input_context(text.upcast_ref()) else {
         return false;
     };
+    if !context.preedit_string().0.is_empty() {
+        return true;
+    }
     let live = text
         .selection_bounds()
         .unwrap_or_else(|| (text.position(), text.position()));
     let matching = live == (a, z);
-    if text.is_overwrite_mode() && (a == z || !matching) {
-        return false;
+    // An explicit insertion consumes no following character, even when
+    // the keyboard would overtype it.
+    let overwrite = text.is_overwrite_mode() && (a == z || !matching);
+    if overwrite {
+        text.set_overwrite_mode(false);
     }
     if !matching {
         text.set_position(a);
@@ -41,6 +47,9 @@ pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     if let Some(id) = remove {
         text.disconnect(id);
     }
+    if overwrite {
+        text.set_overwrite_mode(true);
+    }
     true
 }
 
@@ -48,7 +57,7 @@ fn composing(edit: &FieldEdit) -> bool {
     edit.marked.get() || edit.settling.get()
 }
 
-fn invalidate(edit: &FieldEdit) -> u64 {
+pub(super) fn invalidate(edit: &FieldEdit) -> u64 {
     let next = edit.selection.get().wrapping_add(1);
     edit.selection.set(next);
     next
@@ -120,38 +129,36 @@ fn shortcuts(text: &Text, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
         glib::Propagation::Proceed
     });
     text.add_controller(events);
-    let keys = gtk4::ShortcutController::new();
+    let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    for (key, mods, action) in [
-        (Key::z, M::CONTROL_MASK, "text.undo"),
-        (Key::z, M::CONTROL_MASK | M::SHIFT_MASK, "text.redo"),
-        (Key::y, M::CONTROL_MASK, "text.redo"),
-    ] {
-        let edit = Rc::downgrade(edit);
-        let applying = applying.clone();
-        keys.add_shortcut(gtk4::Shortcut::new(
-            Some(gtk4::KeyvalTrigger::new(key, mods)),
-            Some(gtk4::CallbackAction::new(move |widget, _| {
-                let Some(edit) = edit.upgrade() else {
-                    return glib::Propagation::Proceed;
-                };
-                let text = widget.downcast_ref::<Text>().unwrap();
-                if !available(text) || applying.get() || composing(&edit) {
-                    return glib::Propagation::Proceed;
-                }
-                let before = text.text();
-                applying.set(true);
-                let result = text.activate_action(action, None);
-                applying.set(false);
-                let after = text.text();
-                if after != before {
-                    edit.publish(after.into());
-                    selection(text, &edit);
-                }
-                result.is_ok().into()
-            })),
-        ));
-    }
+    let weak = Rc::downgrade(edit);
+    let applying = applying.clone();
+    keys.connect_key_pressed(move |controller, key, _, state| {
+        let mods = state & gtk4::accelerator_get_default_mod_mask();
+        let action = match key.to_lower() {
+            Key::z if mods == M::CONTROL_MASK => "text.undo",
+            Key::z if mods == M::CONTROL_MASK | M::SHIFT_MASK => "text.redo",
+            Key::y if mods == M::CONTROL_MASK => "text.redo",
+            _ => return glib::Propagation::Proceed,
+        };
+        let Some(edit) = weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        let text = controller.widget().and_downcast::<Text>().unwrap();
+        if !available(&text) || applying.get() || composing(&edit) {
+            return glib::Propagation::Proceed;
+        }
+        let before = text.text();
+        applying.set(true);
+        let result = text.activate_action(action, None);
+        applying.set(false);
+        let after = text.text();
+        if after != before {
+            edit.publish(after.into());
+            selection(&text, &edit);
+        }
+        result.is_ok().into()
+    });
     text.add_controller(keys);
 }
 
