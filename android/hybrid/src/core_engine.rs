@@ -2,9 +2,15 @@
 use exact_core_engine::HostInputs;
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{StyledPlatform, Viewport};
+use exact_plan::Plan;
 
 #[cfg(exact_core_product)]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+
+#[cfg(all(exact_native, exact_core_product))]
+pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap.is_some());
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) const SNAP: bool = true;
 
 #[cfg(exact_core_product)]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
@@ -50,13 +56,11 @@ pub(crate) fn boot_with_plan(
     viewport: Viewport,
 ) -> Result<(CoreEngine, exact_plan::Plan), String> {
     #[cfg(exact_core_product)]
-    let plan = exact_plan::Plan::decode_product::<
-        { LINKS.admitted_tables_mask() },
-        { LINKS.paged_code() },
-    >(bytes)
-    .map_err(|e| e.to_string())?;
+    let plan =
+        Plan::decode_product::<{ LINKS.admitted_tables_mask() }, { LINKS.paged_code() }>(bytes)
+            .map_err(|e| e.to_string())?;
     #[cfg(not(exact_core_product))]
-    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
     let engine = from_plan(&plan, session_id, platform, viewport)?;
     Ok((engine, plan))
 }

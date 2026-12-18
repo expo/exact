@@ -112,34 +112,17 @@ fn plan_alerts(plan: &exact_plan::Plan) -> bool {
 }
 
 fn code_names_role(plan: &exact_plan::Plan, code: exact_plan::Code, role: &str) -> bool {
-    use exact_plan::{Opcode, Operand, StrId};
-    let bytes = plan.code_at(code);
-    let mut at = 0;
-    while at < bytes.len() {
-        let Some(op) = Opcode::from_wire(bytes[at]) else {
-            return true;
-        };
-        at += 1;
-        for operand in op.operands() {
-            let width = match operand {
-                Operand::U8 | Operand::Enum(_) => 1,
-                Operand::U16 => 2,
-                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
-                Operand::F64 => 8,
-            };
-            if let (Operand::Str, Some(word)) = (operand, bytes.get(at..at + 4)) {
-                let text = plan.str(StrId(u32::from_le_bytes(word.try_into().unwrap())));
-                if text
+    use exact_plan::{bytecode::instructions, Operand, StrId};
+    instructions(&plan.code_at(code)).any(|decoded| {
+        let Ok(i) = decoded else { return true };
+        i.op.operands().iter().zip(i.args).any(|(kind, arg)| {
+            matches!(kind, Operand::Str)
+                && plan
+                    .str(StrId(arg as u32))
                     .split_ascii_whitespace()
                     .any(|t| t.eq_ignore_ascii_case(role))
-                {
-                    return true;
-                }
-            }
-            at = at.saturating_add(width);
-        }
-    }
-    false
+        })
+    })
 }
 
 /// # Safety

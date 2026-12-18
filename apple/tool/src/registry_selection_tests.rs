@@ -40,3 +40,23 @@ fn list_rows_are_selected_after_every_other_link() {
     let at = order(&plain, &["router", "format", "keyframes"]);
     assert!(at.windows(2).all(|w| w[0] < w[1]), "{plain}");
 }
+
+#[test]
+fn paged_role_and_style_selection_reads_only_the_binding_bodies() {
+    use exact_plan::{table_id, Opcode, Plan};
+    let mut plan = contract::compile(
+        r#"component App
+  view
+    column padding-top="env(safe-area-inset-top)" box-shadow="0 2px 6px black"
+      text "Loading item" role="status"
+"#,
+    )
+    .unwrap();
+    plan.code_mut().resize(65_537, Opcode::Return as u8);
+    let paged = Plan::decode_admitted::<{ table_id::ALL_MASK }>(&plan.encode()).unwrap();
+    assert!(paged.is_code_paged());
+    assert!(super::super::status_announcements(&paged));
+    assert!(super::super::appkit_viewport(&paged));
+    assert!(exact_core_link::plan_uses_box_shadow(&paged));
+    assert!(!paged.is_code_materialized());
+}
