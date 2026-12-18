@@ -232,64 +232,9 @@ impl<T: Copy> NumberIndex<T> {
     }
 }
 
-const SLOT_MAP_CHUNK: usize = 256;
-
-#[derive(Clone, Debug)]
-struct SlotMap<T>(Vec<Vec<Option<T>>>);
-
-impl<T> Default for SlotMap<T> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<T: PartialEq> PartialEq for SlotMap<T> {
-    fn eq(&self, other: &Self) -> bool {
-        let len = self.0.len().max(other.0.len());
-        for c in 0..len {
-            let a = self.0.get(c).map(Vec::as_slice).unwrap_or(&[]);
-            let b = other.0.get(c).map(Vec::as_slice).unwrap_or(&[]);
-            let n = a.len().max(b.len());
-            for i in 0..n {
-                if a.get(i).and_then(Option::as_ref) != b.get(i).and_then(Option::as_ref) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-}
-
-impl<T: Copy> SlotMap<T> {
-    #[inline]
-    fn get(&self, slot: u32) -> Option<T> {
-        let s = slot as usize;
-        self.0
-            .get(s / SLOT_MAP_CHUNK)?
-            .get(s % SLOT_MAP_CHUNK)
-            .copied()
-            .flatten()
-    }
-
-    #[inline]
-    fn insert(&mut self, slot: u32, value: T) -> Option<T> {
-        let s = slot as usize;
-        let c = s / SLOT_MAP_CHUNK;
-        let at = s % SLOT_MAP_CHUNK;
-        if c >= self.0.len() {
-            self.0.resize_with(c + 1, Vec::new);
-        }
-        let chunk = &mut self.0[c];
-        if at >= chunk.len() {
-            chunk.resize(at + 1, None);
-        }
-        chunk[at].replace(value)
-    }
-}
-
 #[derive(Default, Clone, Debug, PartialEq)]
 struct ReusedNumbers {
-    rebound: SlotMap<(SlotId, u32)>,
+    rebound: NumberIndex<(SlotId, u32)>,
     by_number: NumberIndex<SlotId>,
 }
 
