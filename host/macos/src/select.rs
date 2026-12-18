@@ -58,6 +58,7 @@ pub struct SelectedPlan {
     pub test_identifiers: bool,
     pub router: bool,
     pub route_sheets: bool,
+    pub route_inspectors: bool,
     pub menus: bool,
     pub dock: bool,
     pub status_items: bool,
@@ -80,6 +81,7 @@ pub struct SelectedPlan {
     pub reveal: bool,
     pub window_commands: bool,
     pub nav_chrome: bool,
+    pub navigation_scroll: bool,
     pub header_search: bool,
     pub hrefs: bool,
     pub drag_links: bool,
@@ -477,6 +479,7 @@ pub(crate) fn select_with_modules(
         .any(|&key| plan_uses_prop(plan, key));
     let scroll_geometry = selection::geometry_scroll(plan);
     let native_hints = native_views
+        || !plan.route_inspectors.is_empty()
         || scroll_geometry
         || scroll_policy
         || image_events.any()
@@ -704,6 +707,7 @@ pub(crate) fn select_with_modules(
         heading,
         test_identifiers,
         router,
+        route_inspectors: !plan.route_inspectors.is_empty(),
         route_sheets: router
             && plan.routes.iter().any(|row| {
                 matches!(
@@ -734,6 +738,9 @@ pub(crate) fn select_with_modules(
         reveal,
         window_commands: exact_core_link::plan_uses_window_commands(plan),
         nav_chrome,
+        navigation_scroll: nav_chrome
+            && scroll
+            && (viewport || plan_uses_prop(plan, PropId::NavigationScroll)),
         header_search: nav_chrome && field && selection::header_search(plan),
         hrefs,
         drag_links: selection::drag_links(plan),
@@ -861,6 +868,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         heading: true,
         test_identifiers: true,
         router: true,
+        route_inspectors: false,
         route_sheets: true,
         menus: true,
         dock: true,
@@ -884,6 +892,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         reveal: true,
         window_commands: true,
         nav_chrome: true,
+        navigation_scroll: true,
         header_search: true,
         hrefs: true,
         drag_links: true,
