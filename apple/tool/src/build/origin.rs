@@ -89,15 +89,9 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         ));
     }
-    if !app.join("rust").is_dir() {
-        return Ok(plan);
-    }
-    let Some(package) = rust_snapshot::package(app).map_err(|e| e.detail)? else {
+    let Some(package) = rust_snapshot::fixed_package(app).map_err(|e| e.detail)? else {
         return Ok(plan);
     };
-    if app.join("app.ibc").exists() || app.join("logic").exists() {
-        return Err("A Rust snapshot cannot supply calls alongside app.ibc or live logic".into());
-    }
     rust_snapshot::apply(app, &package, &plan).map_err(|error| {
         format!(
             "Rust snapshot failed. {}. Prepare rust/answers.json with exact-web-bake snapshot APP.",
