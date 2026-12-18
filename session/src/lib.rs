@@ -74,7 +74,9 @@ pub use exact_session_api as api;
 
 use api::{send, Code, Op, Refused, Reply, Request};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict};
+use exact_engine_api::{
+    Arrival, Call, Calls, Engine, Event, SafeAreaInsets, TestClock, Verdict, Viewport,
+};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
 use std::collections::BTreeMap;
@@ -164,6 +166,8 @@ pub trait Carries: Engine {
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
+    /// Commit an authored size and its safe area in one layout transaction.
+    fn test_viewport(&mut self, size: Viewport, edges: SafeAreaInsets) -> Verdict;
     /// Execute an ordinary journaled event and restore its original recording.
     fn replay_event(
         &mut self,
@@ -233,6 +237,11 @@ impl Carries for CoreEngine {
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict {
         CoreEngine::test_preference(self, name, value)
     }
+
+    fn test_viewport(&mut self, size: Viewport, edges: SafeAreaInsets) -> Verdict {
+        exact_engine_api::InsetViewport::resize_with_insets(self, size, edges)
+    }
+
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict> {
         self.type_from_host(test_id, text)
     }

@@ -5,16 +5,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if self.test_work.is_none() {
             return Answer::Verdict(Verdict::AppRefused);
         }
-        match &op {
-            Op::TestSize(width, height) => {
-                let font = self.engine.read_engine().viewport_sample().font;
-                self.resize(Viewport {
-                    width: *width,
-                    height: *height,
-                    font,
-                })
+        match op {
+            Op::TestViewport(mut size, edges) => {
+                size.font = self.engine.read_engine().viewport_sample().font;
+                self.resize(Op::TestViewport(size, edges))
             }
-            Op::TestPreference { name, value } => {
+            Op::TestPreference {
+                ref name,
+                ref value,
+            } => {
                 let verdict = self.engine.test_preference(name, value);
                 self.absorb(None);
                 if verdict == Verdict::Accepted {
@@ -26,11 +25,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
-    pub(super) fn resize(&mut self, viewport: Viewport) -> Answer {
-        let (verdict, arrival) = self.engine.resize_recorded(viewport, None);
+    pub(super) fn resize(&mut self, op: Op) -> Answer {
+        let (verdict, arrival) = between::resize(&mut self.engine, &op, None);
         self.absorb(None);
         if verdict == Verdict::Accepted {
-            let record = Between::Resize(Op::Resize(viewport), arrival);
+            let record = Between::Resize(op, arrival);
             self.between.push((self.journal.len(), record));
         }
         Answer::Verdict(verdict)

@@ -96,8 +96,6 @@ pub enum Op {
         name: String,
         value: String,
     },
-    /// Set width and height without resetting the host's font size.
-    TestSize(f32, f32),
     /// Read the next deadline without advancing the authored test's clock.
     TestDeadline,
     /// Advance through the next release or the end of the authored interval.
@@ -132,6 +130,9 @@ pub enum Op {
     TakeCancelled,
     TakeRevision,
     Resize(Viewport),
+    /// Set the authored size and optional top, right, bottom and left insets.
+    /// The host preference supplies the font size.
+    TestViewport(Viewport, Option<[f32; 4]>),
     Acknowledge(Acknowledgement),
     Refuse(Acknowledgement),
     Open(String),

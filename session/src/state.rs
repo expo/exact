@@ -18,7 +18,7 @@ use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
 use exact_engine_api::{
     Answered, Arrival, CallFailure, CapabilityInfo, Cause, Deadlines, Engine, Event, Question,
-    Reply, Ticket, Turn, Verdict, Viewport, Work,
+    Reply, Ticket, Turn, Verdict, Work,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -477,7 +477,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
-            Op::TestPreference { .. } | Op::TestSize(..) => return Ok(self.configure_test(op)),
+            Op::TestPreference { .. } | Op::TestViewport(..) => return Ok(self.configure_test(op)),
             Op::TestDeadline => {
                 let engine = self.require_test().map(|()| self.engine.read_engine());
                 return Ok(Answer::TestDeadline(engine.map(Deadlines::deadline)));
@@ -511,7 +511,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 Ok(secure) => Answer::Typed(secure),
                 Err(verdict) => Answer::Verdict(verdict),
             },
-            Op::Resize(viewport) => return Ok(self.resize(viewport)),
+            Op::Resize(_) => return Ok(self.resize(op)),
             Op::Refuse(shown) => Answer::Verdict(self.engine.refuse(shown)),
             Op::Acknowledge(shown) => Answer::Verdict(self.engine.acknowledge(shown)),
             Op::Run => Answer::Verdict(self.engine.run()),
@@ -1239,11 +1239,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             ));
                         }
                     }
-                    Op::Resize(v) => {
+                    Op::Resize(_) | Op::TestViewport(..) => {
                         let Between::Resize(_, arrival) = record else {
                             unreachable!("a viewport record")
                         };
-                        let (verdict, _) = engine.resize_recorded(*v, *arrival);
+                        let (verdict, _) = between::resize(&mut engine, op, *arrival);
                         if verdict != Verdict::Accepted {
                             return Err(format!("resize before turn {i} replays as {verdict:?}"));
                         }
@@ -1469,21 +1469,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if property == "row_gap" {
             // A length is read from the scene laid out at the viewport the engine stands at,
             // which nothing else lays out until a client takes a revision.
-            let valid = |v: &Viewport| {
-                [v.width, v.height, v.font]
-                    .iter()
-                    .all(|n| n.is_finite() && *n > 0.)
-            };
-            let resized = self
-                .between
-                .iter()
-                .rev()
-                .find_map(|(_, record)| match record.call() {
-                    Some(Op::Resize(v)) if valid(v) => Some(*v),
-                    _ => None,
-                });
-            self.engine
-                .resize(resized.unwrap_or(exact_engine_api::DEFAULT_VIEWPORT));
+            let viewport = self.engine.read_engine().viewport_sample().viewport();
+            self.engine.resize(viewport);
         }
         let refused = |e: String| Refused::new(Code::Malformed, format!("the scene: {e}"));
         let scene = self.engine.resolved().map_err(refused)?;

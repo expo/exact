@@ -5,7 +5,9 @@ use crate::startup::AppPlan;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, StateComparison, Step, TapForm, TestDecl};
-use exact_engine_api::{Answered, Event, Question, Reply, TestClock, Verdict};
+use exact_engine_api::{
+    Answered, Event, Question, Reply, TestClock, Verdict, Viewport, DEFAULT_VIEWPORT,
+};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe::{decode, encode, PERSIST_LIMIT};
@@ -527,6 +529,8 @@ fn run_lines(
     let assertions = &mut result.assertions;
     let mut location = "/";
     let mut environment = std::collections::BTreeMap::new();
+    let mut viewport = DEFAULT_VIEWPORT;
+    let mut edges = None;
     for step in launch {
         match step {
             Step::At { location: at, .. } => location = at,
@@ -534,8 +538,10 @@ fn run_lines(
             | Step::Stored { .. }
             | Step::Epoch { .. }
             | Step::TimeZone { .. } => {}
-            Step::Size { .. } | Step::Prefer { .. } => {
-                environment.insert(setting(step), step);
+            Step::Size { width, height, .. } => viewport = size(*width, *height),
+            Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),
+            Step::Prefer { name, .. } => {
+                environment.insert(name, step);
             }
             _ if faults.lock().arm(step) => {}
             _ => {
@@ -546,13 +552,20 @@ fn run_lines(
             }
         }
     }
-    let launch = |client: &Client, settings: &std::collections::BTreeMap<Option<&str>, &Step>| {
+    let launch = |client: &Client,
+                  viewport,
+                  edges: Option<[f32; 4]>,
+                  settings: &std::collections::BTreeMap<&String, &Step>| {
+        if viewport != DEFAULT_VIEWPORT || edges.is_some() {
+            resize(client, viewport, edges)?;
+        }
         for step in settings.values() {
             configure(client, step)?;
         }
         open(client, location)
     };
-    launch(client, &environment)?;
+    launch(client, viewport, edges, &environment)?;
+    let mut rotation = usize::from(viewport.width > viewport.height);
     let has_request_assertions = checks_requests(steps);
     let mut observed_hits = 0;
     let known_ids = std::cell::LazyCell::new(|| authored_test_ids(app));
@@ -572,11 +585,45 @@ fn run_lines(
                 *client = restart()?;
                 observed_hits = faults.lock().hits.len();
                 watch.reload(observed_hits);
-                launch(client, &environment)?;
+                launch(client, viewport, edges, &environment)?;
             }
-            Step::Resize { .. } | Step::Prefer { .. } => {
+            Step::Prefer { name, value, .. } if name == "safe-area" => {
+                let next = insets(value)?;
+                if next != edges.unwrap_or_default() {
+                    edges = Some(next);
+                    resize(client, viewport, edges)?;
+                    settle(client)?;
+                }
+            }
+            Step::Rotate { orientation, .. } => {
+                let next = match orientation.as_str() {
+                    "portrait" => 0,
+                    "landscapeLeft" => 1,
+                    "portraitUpsideDown" => 2,
+                    "landscapeRight" => 3,
+                    _ => return Err(format!("unsupported orientation {orientation}")),
+                };
+                let before = (viewport, edges);
+                if let Some(edges) = &mut edges {
+                    edges.rotate_left((next + 4 - rotation) % 4);
+                }
+                rotation = next;
+                // A window resize can change the aspect ratio without turning the edges.
+                if (viewport.width > viewport.height) != (next % 2 == 1) {
+                    std::mem::swap(&mut viewport.width, &mut viewport.height);
+                }
+                if before != (viewport, edges) {
+                    resize(client, viewport, edges)?;
+                    settle(client)?;
+                }
+            }
+            Step::Resize { width, height, .. } => {
+                viewport = size(*width, *height);
+                resize(client, viewport, edges)?;
+            }
+            Step::Prefer { name, .. } => {
                 run_step(client, step)?;
-                environment.insert(setting(step), step);
+                environment.insert(name, step);
             }
             Step::ExpectTree {
                 target, present, ..
@@ -871,41 +918,59 @@ fn open(client: &Client, location: &str) -> Result<(), String> {
     }
 }
 
-fn setting(step: &Step) -> Option<&str> {
-    match step {
-        Step::Prefer { name, .. } => Some(name),
-        _ => None,
+fn size(width: f64, height: f64) -> Viewport {
+    Viewport {
+        width: width as f32,
+        height: height as f32,
+        ..DEFAULT_VIEWPORT
+    }
+}
+
+fn insets(value: &str) -> Result<[f32; 4], String> {
+    let mut parts = value.split_whitespace();
+    let mut edges = [0.; 4];
+    let why =
+        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order";
+    for edge in &mut edges {
+        *edge = parts
+            .next()
+            .and_then(|n| n.parse::<f32>().ok())
+            .filter(|n| n.is_finite() && *n >= 0.)
+            .ok_or(why)?;
+    }
+    if parts.next().is_some() {
+        return Err(why.into());
+    }
+    Ok(edges)
+}
+
+fn resize(client: &Client, viewport: Viewport, edges: Option<[f32; 4]>) -> Result<(), String> {
+    match call(client, Op::TestViewport(viewport, edges))? {
+        Answer::Verdict(Verdict::Accepted) => Ok(()),
+        _ => Err(format!(
+            "the session refused the {} by {} viewport",
+            viewport.width, viewport.height
+        )),
     }
 }
 
 fn configure(client: &Client, step: &Step) -> Result<(), String> {
-    match step {
-        Step::Size { width, height, .. } | Step::Resize { width, height, .. } => {
-            match call(client, Op::TestSize(*width as f32, *height as f32))? {
-                Answer::Verdict(Verdict::Accepted) => Ok(()),
-                _ => Err(format!(
-                    "the session refused the {width} by {height} viewport"
-                )),
-            }
-        }
-        Step::Prefer { name, value, span } => {
-            let op = Op::TestPreference {
-                name: name.clone(),
-                value: value.clone(),
-            };
-            match call(client, op)? {
-                Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
-                Answer::Verdict(Verdict::AppRefused) => Err(format!(
-                    "line {}: unsupported test preference `prefer {name} {value}`",
-                    span.line
-                )),
-                other => Err(format!(
-                    "line {}: `prefer {name} {value}` returned {other:?}",
-                    span.line
-                )),
-            }
-        }
-        _ => unreachable!(),
+    let Step::Prefer { name, value, span } = step else {
+        unreachable!()
+    };
+    let op = Op::TestPreference {
+        name: name.clone(),
+        value: value.clone(),
+    };
+    let line = span.line;
+    match call(client, op)? {
+        Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
+        Answer::Verdict(Verdict::AppRefused) => Err(format!(
+            "line {line}: unsupported test preference `prefer {name} {value}`"
+        )),
+        other => Err(format!(
+            "line {line}: `prefer {name} {value}` returned {other:?}"
+        )),
     }
 }
 
@@ -965,7 +1030,7 @@ fn drive(client: &Client, step: &Step, fixtures: Option<&Path>) -> Result<(), St
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
             points: points.map(|n| n as f32),
         },
-        Step::Resize { .. } => return configure(client, step),
+        Step::Resize { width, height, .. } => return resize(client, size(*width, *height), None),
         Step::Prefer { .. } => {
             configure(client, step)?;
             return settle(client);

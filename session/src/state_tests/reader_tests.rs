@@ -55,6 +55,17 @@ component App:
 }
 
 #[test]
+fn a_test_viewport_cannot_change_a_live_session() {
+    let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
+    let before = state.checkpoint();
+    let sample = state.engine.viewport_sample();
+    let op = Op::TestViewport(sample.viewport(), Some([47., 0., 34., 0.]));
+    assert_eq!(wired_verdict(&mut state, op), Verdict::AppRefused);
+    assert_eq!(state.checkpoint(), before);
+    assert_eq!(state.engine.viewport_sample(), sample);
+}
+
+#[test]
 fn resize_reopens_at_its_recorded_key() {
     use exact_engine_api::Deadlines;
     let (_app, mut state) = clock_fixture(
@@ -155,7 +166,12 @@ component App:
         value: "reduce".into(),
     };
     let initial = state.checkpoint();
-    for op in [prefer.clone(), Op::TestSize(640., 800.)] {
+    let size = exact_engine_api::Viewport {
+        width: 640.,
+        height: 800.,
+        ..state.engine.viewport_sample().viewport()
+    };
+    for op in [prefer.clone(), Op::TestViewport(size, None)] {
         assert_eq!(wired_verdict(&mut state, op), Verdict::AppRefused);
     }
     assert_eq!(state.checkpoint(), initial);
