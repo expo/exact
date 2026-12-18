@@ -625,11 +625,26 @@ pub(super) fn restack<'a>(
 ) {
     for gone in retired {
         editors.fields.borrow_mut().remove(gone);
-        if gone.parent().as_ref() == Some(root.upcast_ref()) {
+        let parent = gone.parent();
+        if parent.as_ref() == Some(root.upcast_ref()) {
             root.remove_overlay(gone);
             continue;
         }
-        if let Some(parent) = gone.parent().and_then(|w| w.downcast::<Fixed>().ok()) {
+        if let Some(parent) = parent.and_downcast::<Fixed>() {
+            // GTK picks a new pointer target when the old widget unmaps. Give the
+            // replacement its bounds first, unless a press is already in progress.
+            let flags = gone.state_flags();
+            if flags.contains(gtk4::StateFlags::PRELIGHT)
+                && !flags.contains(gtk4::StateFlags::ACTIVE)
+                && siblings.contains_key(&parent)
+            {
+                parent.layout_manager().unwrap().allocate(
+                    &parent,
+                    parent.width(),
+                    parent.height(),
+                    parent.baseline(),
+                );
+            }
             parent.remove(gone);
         }
     }
