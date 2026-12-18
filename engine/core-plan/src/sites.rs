@@ -935,7 +935,8 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
     n: &exact_plan::NodesRow,
 ) -> Option<LayoutKind> {
-    let special = match NodeType::from_wire(n.node_type) {
+    let ty = NodeType::from_wire(n.node_type);
+    let special = match ty {
         Some(NodeType::Control) => button(p, n)
             .then_some(LayoutKind::Button)
             .or_else(|| progress(p, n))
@@ -944,18 +945,21 @@ pub(super) fn selected_layout_kind<const LISTS: bool, const ROWS: u32>(
         Some(NodeType::View) => view_kind(p, n),
         _ => None,
     };
-    if let Some(kind) = special {
-        return Some(kind);
+    if special.is_some() {
+        return special;
     }
-    if let Some(crate::support::Lower::Node(kind)) = crate::support::node(n.node_type) {
-        return Some(kind);
-    }
-    match NodeType::from_wire(n.node_type) {
-        Some(NodeType::Image) if p.surface == "terminal" => Some(LayoutKind::Container),
-        Some(NodeType::Image) if crate::IMAGE_NODES || ROWS & crate::IMAGES != 0 => {
-            Some(LayoutKind::Image)
+    let rule = crate::support::node(n.node_type).or_else(|| match ty {
+        Some(NodeType::Image) if p.surface == "terminal" => {
+            Some(crate::support::Lower::Node(LayoutKind::Container))
         }
-        Some(NodeType::List) if LISTS => Some(LayoutKind::Scroll),
+        Some(NodeType::Image) if crate::IMAGE_NODES || ROWS & crate::IMAGES != 0 => {
+            Some(crate::support::Lower::Node(LayoutKind::Image))
+        }
+        Some(NodeType::List) if LISTS => crate::lists::lookup("node.List"),
+        _ => None,
+    });
+    match rule {
+        Some(crate::support::Lower::Node(kind)) => Some(kind),
         _ if ROWS & crate::CONTROLS != 0 => Some(LayoutKind::Container),
         _ => None,
     }

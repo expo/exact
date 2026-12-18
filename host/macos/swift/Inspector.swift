@@ -129,6 +129,11 @@ private final class MacInspector {
   func retire() {
     size = nil
     observations.removeAll()
+    if let host, let pane = panes.last, let panel = pane.splitOwner,
+      host.routeOwners.pane(panel.node, panel.generation) === pane
+    {
+      saveMacInspectorReader(host, panel)
+    }
     for pane in panes {
       pane.onLayout = nil
       if let host, let id = pane.splitOwner, host.detachRoute(id, from: pane) {
