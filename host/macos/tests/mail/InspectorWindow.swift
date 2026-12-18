@@ -239,7 +239,7 @@ extension ExactMacAppDelegate {
       precondition(spare > 0 && spare < 34)
       for (top, depth): (CGFloat, CGFloat) in [
         (0, 34), (0, 15), (0, 34), (0, 100), (0, 0), (34, 0), (15, 0), (0, 0), (34, 0),
-        (19, 15), (0, 34), (34, 0), (0, 34),
+        (19, 15), (0, 34), (19, 15), (0, 34), (1, 33), (34, 0), (0, 34),
       ] {
         let expected = min(offset, max(0, top + depth - spare))
         // The final position can hide a trip to the end and back.

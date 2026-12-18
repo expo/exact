@@ -5,14 +5,14 @@ struct MacInspectorReader {
     (route: UInt32, visit: UInt64, generation: UInt32, distance: CGFloat, expected: CGFloat)?
 
   // AppKit can withdraw the bottom inset before the pane moves below
-  // its new top edge. Save only a reader the shorter range would clamp.
-  @MainActor mutating func beforeLayout(_ scroll: SceneScrollView) {
+  // its new top edge. Save a reader who would reach the temporary end.
+  @MainActor mutating func beforeInsetChange(_ scroll: SceneScrollView, bottom: CGFloat? = nil) {
     guard held == nil, !scroll.isLiveScrolling else { return }
     let clip = scroll.contentView
-    let bottom = clip.contentInsets.bottom
-    guard bottom > 0 else { return }
-    let loss = bottom - scroll.safeAreaInsets.bottom
-    if loss > 0, clip.scrollPosition.y + loss > clip.scrollRange.height {
+    let current = clip.contentInsets.bottom
+    guard current > 0 else { return }
+    let loss = current - (bottom ?? scroll.safeAreaInsets.bottom)
+    if loss > 0, clip.scrollPosition.y + loss >= clip.scrollRange.height {
       _ = beforeResize(scroll)
     }
   }
