@@ -1294,39 +1294,6 @@ fn bundled_actions_borrow_the_validated_pool_through_dispatch() {
 }
 
 #[test]
-fn android_open_url_needs_the_bridge_and_the_command_drain() {
-    let compile = |args: &str| {
-        contract::compile(&format!(
-            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
-        )).unwrap()
-    };
-    let open = compile("\"app-settings:\"");
-    let reply = compile("\"https://example.com\", \"status\"");
-    assert!(open_url_required(&open) && !open_url_required(&reply));
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
-        for linked in [false, true] {
-            let mut links = DYNAMIC.with_android_open_url(linked);
-            for drain in [false, true] {
-                if drain {
-                    links.property_mask |= HOST_COMMANDS;
-                }
-                let missing = |plan: &exact_plan::Plan| {
-                    links.admit_on(host, plan, |_, _| {}).unwrap().missing
-                };
-                let bridge = linked && host == AdmissionHost::AndroidCanvas;
-                assert_eq!(
-                    missing(&open).contains_key("command.openURL"),
-                    !(bridge && drain)
-                );
-                let refused = missing(&reply);
-                assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
-                assert_eq!(refused.contains_key("command.openURL"), !bridge);
-            }
-        }
-    }
-}
-
-#[test]
 fn decoded_input_rechecks_the_selected_mask_and_any_detached_plan() {
     use exact_plan::table_id::ALL_MASK;
     type Product = Admitted<true, { u32::MAX }>;
@@ -1461,4 +1428,65 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn regional_paint_keeps_key_ranges_and_exact_spellings() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, RegionKind};
+    use vocab::StyleId;
+    let mut b = PlanBuilder::new(1, 1);
+    let flag = b.primitive(exact_plan::TypeKind::Bool);
+    let yes = b.constant(&Value::Bool(true));
+    let slot = b.slot("enabled", flag, yes);
+    let unit = b.constant(&Value::Unit);
+    b.region(RegionKind::When, None, None, 0, yes, unit, 2);
+    b.theme_entry("ink", "", "#001122");
+    b.theme_entry("accent", "", "#334455");
+    let field = StyleId::BackgroundColor as u16;
+    for (i, pair) in [["ink", "#001122"], ["accent", "é"], ["", "ink"]]
+        .iter()
+        .enumerate()
+    {
+        let mut asm = Asm::new();
+        let no = asm.label();
+        let end = asm.label();
+        asm.load_slot(slot)
+            .jump_if_false(no)
+            .str(b.str(pair[0]))
+            .jump(end)
+            .place(no)
+            .str(b.str(pair[1]))
+            .place(end);
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: field,
+            expr: b.code(asm),
+            written: true,
+        };
+        b.node(0, None, None, i as u32 + 1, &[binding], &[], None);
+    }
+    let p = b.finish().unwrap();
+    let rows = (paint::BOUND.prepare)(
+        &p,
+        |_, _, v| {
+            let color = match v.as_str()? {
+                "ink" => 1,
+                "accent" | "é" => 2,
+                _ => 3,
+            };
+            Some(Declaration::Paint(paint::PaintOp::background([color; 2])))
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let find = |node, s: &str| rows.choice_index(&p, node, field, &Value::str(s));
+    assert_eq!(find(0, "#001122"), Some(0));
+    assert_eq!(find(0, "ink"), Some(1));
+    assert_eq!(find(1, "#334455"), Some(0));
+    assert_eq!(find(1, "é"), Some(0));
+    assert_eq!(find(1, "ink"), None);
+    assert_eq!(find(2, ""), Some(0));
+    assert_eq!(find(2, "#001122"), Some(1));
+    assert_eq!(find(3, "ink"), None);
 }

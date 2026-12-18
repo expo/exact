@@ -71,6 +71,53 @@ extension ExactMacAppDelegate {
         return abs(sheet.bounds.width - host.bounds.width) < 1
       }
     }
+    guard let draft = (view("draft") as? SceneTextAreaScroll)?.textArea,
+      window.makeFirstResponder(draft)
+    else { fatalError("cannot focus inspector editor") }
+    draft.setSelectedRange(NSRange(location: 2, length: 1))
+    draft.setMarkedText(
+      "あ", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: draft.selectedRange())
+    let marked = draft.markedRange()
+    let selection = draft.selectedRange()
+    let value = draft.string
+    precondition(draft.hasMarkedText())
+    func checkEditor(_ owner: NSWindow) {
+      until("lost inspector editing session") {
+        owner.firstResponder === draft && draft.hasMarkedText() && draft.markedRange() == marked
+          && draft.selectedRange() == selection && draft.string == value
+      }
+    }
+    checkEditor(window)
+    resize(390, 430)
+    checkSheet(panel)
+    checkEditor(host.routeSheets.front!)
+    resize(1024)
+    until("could not restore the editing column", attached)
+    checkEditor(window)
+    draft.insertText("愛", replacementRange: draft.markedRange())
+    until("inspector did not commit the replacement") { draft.string == "ab愛d" }
+    guard let title = view("title") as? NSTextField, window.makeFirstResponder(title),
+      let editor = title.currentEditor() as? NSTextView
+    else { fatalError("cannot focus inspector title") }
+    func checkTitle(_ owner: NSWindow, _ range: NSRange) {
+      until("lost inspector title or its selection") {
+        guard let current = title.currentEditor() as? NSTextView else { return false }
+        return owner.firstResponder === current && current.selectedRange() == range
+          && current.string == "North"
+      }
+    }
+    let span = NSRange(location: 1, length: 3)
+    editor.setSelectedRange(span)
+    resize(390, 430)
+    checkSheet(panel)
+    checkTitle(host.routeSheets.front!, span)
+    let caret = NSRange(location: 4, length: 0)
+    (title.currentEditor() as! NSTextView).setSelectedRange(caret)
+    resize(1024)
+    until("title did not return", attached)
+    checkTitle(window, caret)
+    precondition(window.makeFirstResponder(host))
     func reader() -> SceneScrollView { view("reader") as! SceneScrollView }
     func move(_ offset: CGFloat) {
       let scroll = reader()
@@ -133,6 +180,21 @@ extension ExactMacAppDelegate {
     }
     compact()
     let list = reader()
+    if !padded {
+      let clip = list.contentView
+      let initial = clip.scrollRange.height
+      press("trade")
+      until("missing native margin") { clip.contentInsets.bottom == 84 }
+      let end = initial + 84
+      move(end - 21)
+      press("trade")
+      until("spacing did not reach the document") {
+        clip.contentInsets.bottom == 0 && abs(clip.scrollRange.height - end) < 1
+      }
+      precondition(abs(distance() - (end - 21)) < 1, "the sheet lost its reader at \(distance())")
+      press("trade")
+      until("spacing did not clear") { abs(clip.scrollRange.height - initial) < 1 }
+    }
     checkClearance(host.routeSheets.front!.contentView!, at: 69)
     resize(1024)
     until("whole list did not fit") { attached() && list.contentView.scrollRange.height == 0 }
