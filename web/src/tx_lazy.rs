@@ -9,7 +9,7 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
-use crate::{census::Census, plan::Plan};
+use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -169,6 +169,14 @@ pub(crate) fn maybe_wrap_documents(
             BuiltWrap::Inline { door_body } => {
                 let mut out = String::with_capacity(html.len() + 1024);
                 out.push_str(&html[..cand.body_start]);
+                // The cold patch adopts these buttons by position and assigns
+                // their full keys before the first input reaches the app.
+                for &id in &census.shared_buttons {
+                    let site = exact_plan::NodesId(id as u32);
+                    if plain_label(plan, site, "button").is_some_and(|l| l.fixed) {
+                        out = out.replace(&format!(r#"<button data-k="n{id}""#), "<button");
+                    }
+                }
                 out.push_str(door_body);
                 out.push_str(&html[cand.body_end..]);
                 pending.push((cand.file, out.into_bytes()));
