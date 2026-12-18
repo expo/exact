@@ -58,24 +58,19 @@ where
         (!pending.is_empty()).then_some(pending)
     }
 
-    pub(super) fn settle_offline_images(&mut self, index: u64) -> Option<usize> {
-        // The last turn of a clock batch owns the projection after its timers fire.
-        let turn = self.log.turns.last()?;
-        if turn.index != index || turn.verdict != Verdict::Accepted {
-            return None;
-        }
-        let pending = self.pending_images()?;
+    pub(super) fn settle_offline_images(&mut self) {
+        let Some(pending) = self.pending_images() else {
+            return;
+        };
         // Complete the projecting input at its original journal index so that
         // handler writes, issued requests and refusals stay with that input.
-        let mut turn = self.log.turns.pop()?;
+        let mut turn = self.log.turns.pop().expect("recorded projection");
         turn.verdict = self.report_images(pending, &mut turn.writes);
         let effects = self.work_events();
         turn.released.extend(effects.released);
         turn.cancelled.extend(effects.cancelled);
         turn.url.clone_from(&self.url);
-        let count = turn.writes.len();
         self.log.turns.push(turn);
-        Some(count)
     }
 
     fn report_images(
