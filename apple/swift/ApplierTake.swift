@@ -99,6 +99,7 @@ extension SessionView {
         syncTestIdentifiers(session)
         // Equal padding can change which safe edge it pays for without moving a row.
         refreshUnpublishedPadding(self)
+        drainWorldCommands()
       }
       #if FIELD
         settleFields(queuedEdits)
@@ -269,6 +270,7 @@ extension SessionView {
       #endif
       self.acknowledgement = nil
       if accepted {
+        self.drainWorldCommands()
         sampleScrollGeometry(self)
         _ = sampleViewGeometry(self)
       }
@@ -439,13 +441,13 @@ extension SessionView {
         } else {
           drainHapticCommands(self)
           drainClipboardWrites(self)
+          if ready && accepted { self.drainWorldCommands() }
         }
         if accepted && publish && observeClose { self.recordListCloseWake() }
       #else
         self.take()
       #endif
       self.drainWindowIntents()
-      self.drainWorldCommands()
       reconcileRefreshHost(self, refreshTurn)
       completion?(ready && accepted && publish && self.session == session)
       #if FIELD

@@ -323,6 +323,11 @@ fn seeded_end_placement_and_wakelock_require_a_per_app_host() {
             ),
             (
                 "start",
+                r#"-exact-respects-system-minimum-layout-margins="false""#,
+                Some("view_margins_unlinked"),
+            ),
+            (
+                "start",
                 r#"-exact-layout-margins="12""#,
                 Some("view_margins_unlinked"),
             ),
