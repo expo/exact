@@ -51,9 +51,15 @@ A built or installed app keeps its data in `exact/apps/<app.id>` under `$XDG_DAT
 
 ## Signed updates
 
-To opt a Linux build into signed updates, place the operator-supplied `delivery.json` (at most 32 KiB, with `domain` matching `app.id`) in the app directory and add `host.linux.updates` to `app.json`. Install the update presenter (`exact-linux-updates`) with `signed-updates` (plus `signed-network` for online checks and `signed-live` for in-process activation) from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml), and pass `--release` to `exact build linux`.
+Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
 
-- Next-launch updates (`"mode": "nextLaunch"`): stages verified updates to run on the next launch.
+For an ordinary GTK app, install the update presenter beside `exact` from the clone. Both update modes require both features, which enable `signed-updates` automatically.
+
+```sh
+cargo install --locked --path host/linux --bin exact-linux-updates --features signed-live,signed-network
+```
+
+Choose one mode under `host.linux.updates` in `app.json`. In `nextLaunch` mode, the app uses a verified update the next time it starts.
 
 ```json
 {
@@ -65,19 +71,24 @@ To opt a Linux build into signed updates, place the operator-supplied `delivery.
 }
 ```
 
-- Live updates (`"mode": "live"`): activates a staged update in place when the app calls `deliveryActivate()`, and also admits `deliveryCheck()`. Map every carryable root `state` slot name under `slots` to a unique non-empty semantic ID (at most 128 characters) so values carry across updates, or set `"slots": {}` for a Linux drawing app.
+In `live` mode, the app can check for an update with `deliveryCheck()` and switch to it in the open window with `deliveryActivate()`. This configuration works with the [`exactDelivery()` example](../../../@main/modules/BUILTINS.md#read-the-apps-release), which has no root state.
 
 ```json
 {
   "host": {
     "linux": {
+      "buildNumber": "1",
       "updates": {
         "mode": "live",
-        "slots": { "filter": "filter.v1" }
+        "slots": {}
       }
     }
   }
 }
 ```
 
-Linux updates do not support collections, and ordinary Linux update builds require a self-contained Contract app without `app.ts`, `app.ibc` or a Rust query worker. Live mode requires the app to read `exactDelivery()`, and admits only `exactDelivery` and `exactViewport` resources and `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)` commands (plus `reload()` for live drawings). See [Build an app and check a mobile update](../../../@main/toolchain/guides/app.md) for `exact push` and [Read the app's release](../../../@main/modules/BUILTINS.md#read-the-apps-release) for an `exactDelivery()` example.
+To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
+
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+
+Run `exact check linux` and `exact build linux --release --plan --json` to check the configuration on any computer. On Linux, run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

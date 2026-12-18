@@ -8,10 +8,12 @@ Nothing here uploads a package, changes store records or provisions a key.
 
 ## Prepare on a trusted checkout
 
-Run with Python 3.9 or newer. Set `out` to a directory outside the app,
-as below: each `--out` in this guide names a new path inside it. Build
-from a known revision. Use the Android hybrid builder's prerequisites, a
-JDK, an installed stable platform and `ANDROID_HOME`. Supply a launcher
+Run with Python 3.9 or newer. In each shell, set `out` to the absolute
+path of a directory outside the app. Use a fresh path under it for each
+export so you keep earlier inputs and receipts. Build from a known revision.
+
+The Android hybrid builder requires a JDK, an installed stable platform
+and `ANDROID_HOME`. Supply a launcher
 PNG for your own app. The initial Android product is an arm64 core app
 without a world renderer. Its `image` decodes raster files only: the
 build fails with `android-svg-image` when a reachable `image` names a
@@ -100,10 +102,9 @@ and `EXACT_STORE_PASSWORD` through your release environment. Set
 `EXACT_STORE_CERT_SHA256` to the approved DER upload certificate's hex
 digest without separators. Keep private material outside the checkout.
 
-In the matching app directory set `out` to a directory outside the app
-and `approval` to the independently recorded digest, then run the
-following commands. Supply `--version` and `--build-number` to require
-an exact match.
+In the matching app directory set `out` to the parent of the approved
+`shop-module` directory and `approval` to the independently recorded
+digest. Supply `--version` and `--build-number` to require an exact match.
 
 ```sh
 exact build android --release --profile play --store-input "${out:?}/shop-module" \
@@ -172,7 +173,8 @@ are supported. If the identity is missing from
 unlocked and the [Apple WWDR G3 intermediate](https://developer.apple.com/help/account/certificates/wwdr-intermediate-certificates/)
 is available.
 
-Set `out` to a directory outside the app, `EXACT_APPLE_TEAM`,
+Set `out` to the absolute path of the directory containing the approved
+`device-input`. Set `EXACT_APPLE_TEAM`,
 `EXACT_APPLE_PROFILE` (prefer its UUID) and `EXACT_STORE_CERT_SHA256`
 (DER certificate digest in hex). Use a team-based app ID prefix. Use the
 approval for the chosen archive input and run from the matching app

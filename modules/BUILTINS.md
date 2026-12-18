@@ -63,22 +63,20 @@ lists the fields of each resource.
 
 ## Read the app's release
 
-`exactDelivery()` gives the installed release of a native app, such as
-`version`, `buildNumber` and `staged`. Today, only Linux populates these
-fields and runs `deliveryActivate()` and `deliveryCheck()`. On Linux,
-`buildNumber` reads `host.linux.buildNumber` or `app.buildNumber` in
-`app.json` (or `--build-number` on a release build). With
-`host.linux.updates` set to `"mode": "live"` in `app.json` and
-`delivery.json` in the app directory, `staged` turns `true` when an
-update is ready, `deliveryCheck()` checks for one and
-`deliveryActivate()` switches to it; standalone Linux apps and
-`"nextLaunch"` builds refuse both commands.
+On Linux, `exactDelivery()` gives the installed `version` and
+`buildNumber`. If you read `buildNumber`, set `host.linux.buildNumber`
+or `app.buildNumber` in `app.json` to a numeric string, or pass
+`--build-number` on a release build.
 
-On iOS, Android and macOS, `exact check` accepts `exactDelivery()` and
-`deliveryActivate()` (and refuses `deliveryCheck()`), but those hosts do
-not populate release facts or act on `deliveryActivate()` yet: fields
-stay at their defaults (`staged` stays `false`) and `deliveryActivate()`
-does nothing.
+With [live updates](../docs/site/pages/platforms/linux.md#signed-updates)
+enabled, `deliveryCheck()` checks for an update. When a compatible
+update is ready, `staged` turns `true` and `deliveryActivate()` switches
+to it. Standalone Linux apps and `"nextLaunch"` builds refuse both
+commands.
+
+On iOS, Android and macOS, `exact check` accepts the example below and
+refuses `deliveryCheck()`. The version and build number stay empty,
+`staged` stays `false` and `deliveryActivate()` has no effect.
 
 ```contract
 type Delivery = {

@@ -293,6 +293,8 @@ export const sections = [{ title: 'Learn', tab: 'learn', pages: [
     const guideData = readFileSync(join(dir, 'content/guide.ts'), 'utf8');
     expect(guideData).toContain('/tree/');
     expect(guideData).toContain('/apps/demo"');
+    const markdown = readFileSync(join(dir, 'assets/markdown/guide.md'), 'utf8');
+    expect(markdown).toContain('/docs/start.md#setup)');
     expect(guideData).toContain('"/docs/start#setup"');
     const startData = readFileSync(join(dir, 'content/start.ts'), 'utf8');
     expect(startData).toContain('/tree/');
