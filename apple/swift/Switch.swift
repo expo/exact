@@ -12,13 +12,9 @@ final class SceneSwitch: UISwitch {
   weak var host: SessionView?
   var node: UInt32?
 
-  override init(frame: CGRect) {
-    super.init(frame: frame)
+  convenience init() {
+    self.init(frame: .zero)
     addTarget(self, action: #selector(toggled), for: .valueChanged)
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneSwitch programmatically")
   }
 
   // UIKit can draw the switch wider than intrinsicContentSize.
