@@ -56,9 +56,13 @@ pub(crate) fn neutral(plan: &mut exact_plan::Plan) {
     }
     if !removed.is_empty() {
         let remap = |at| at - removed.partition_point(|&index| index < at) as u32;
-        let nodes = plan.nodes.to_mut().iter_mut().map(|n| &mut n.bindings);
-        let looks = plan.looks.to_mut().iter_mut().map(|l| &mut l.bindings);
-        for range in nodes.chain(looks) {
+        let ranges = plan
+            .nodes
+            .to_mut()
+            .iter_mut()
+            .map(|n| &mut n.bindings)
+            .chain(plan.looks.iter_mut().map(|look| &mut look.bindings));
+        for range in ranges {
             let start = remap(range.start);
             range.len = remap(range.start + range.len) - start;
             range.start = start;
@@ -645,7 +649,7 @@ pub(crate) fn admit(
             && pointer.guards.get(&marker).is_some_and(|guards| {
                 guards
                     .iter()
-                    .any(|&(guard, before)| plan.regions.at(guard).subject != before)
+                    .any(|&(guard, before)| plan.regions[guard].subject != before)
             });
         if can_hide || has_media_arm {
             media.entry(card).or_insert(site);
@@ -759,7 +763,7 @@ fn runs(
                 state |= 1;
             }
         } else {
-            let region = &plan.regions.at(site);
+            let region = &plan.regions[site];
             let constant = crate::expr::constant(plan, region.subject, &Default::default());
             let selected = match (&constant, region.kind) {
                 (Some(Value::Bool(on)), RegionKind::When) => Some(usize::from(!on)),

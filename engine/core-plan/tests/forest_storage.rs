@@ -173,9 +173,9 @@ fn arm_programs_share_storage_and_preserve_initializer_order() {
 #[test]
 fn invalid_initializer_on_a_closed_arm_is_refused_at_lowering() {
     let mut p = plan();
-    let init = p.slots.at(1).init;
-    p.code.to_mut()[init.offset as usize] = 0xff;
-    let expected = lower(p.code(init)).err().unwrap();
+    let offset = p.slots[1].init.offset;
+    p.code.to_mut()[offset as usize] = 0xff;
+    let expected = lower(p.code(p.slots[1].init)).err().unwrap();
     assert_eq!(
         (TAB_REGIONS.lower)(&p, lower, None, None, None).err(),
         Some(expected)

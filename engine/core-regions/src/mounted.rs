@@ -131,6 +131,7 @@ impl Sites {
             .iter()
             .map(|id| p.handler(id))
             .find(|h| h.event == kind)
+            .cloned()
             .ok_or(EventError::MissingHandler(kind))
     }
     pub fn invocation(

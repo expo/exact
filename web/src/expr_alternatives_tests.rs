@@ -115,7 +115,7 @@ fn finite_rows_charge_intermediate_choices_to_the_probe() {
     ))
     .unwrap();
     let plan = Plan::new(&compiled);
-    let mut scope = Scope::at_arm(&plan, plan.regions.at(0).arms.iter().next().unwrap());
+    let mut scope = Scope::at_arm(&plan, plan.regions[0].arms.iter().next().unwrap());
     scope.finite_items = true;
     scope.budget = Some(Default::default());
     let code = plan

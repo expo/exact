@@ -72,8 +72,8 @@ fn component_slot_cycles_and_deep_def_chains_fail_closed_without_hang_or_overflo
     let push_rootless = |plan: &mut Plan, unit: Code| -> ArmsId {
         let arm = ArmsId(plan.arms.len() as u32);
         let region = RegionsId(plan.regions.len() as u32);
-        plan.arms.to_mut().push(ArmsRow { region });
-        plan.regions.to_mut().push(RegionsRow {
+        plan.arms.push(ArmsRow { region });
+        plan.regions.push(RegionsRow {
             kind: RegionKind::Each,
             parent: None,
             arm: None,
@@ -93,32 +93,28 @@ fn component_slot_cycles_and_deep_def_chains_fail_closed_without_hang_or_overflo
         let (mut plan, unit, name) = base_plan();
         let def_arm = push_rootless(&mut plan, unit);
         let slot_arm = push_rootless(&mut plan, unit);
-        plan.component_defs.to_mut().push(ComponentDefsRow {
+        plan.component_defs.push(ComponentDefsRow {
             name,
             arm: def_arm,
             props: DerivesRange { start: 0, len: 0 },
         });
-        plan.component_def_frames
-            .to_mut()
-            .push(ComponentDefFramesRow {
-                def: ComponentDefsId(0),
-                slots: SlotsRange { start: 0, len: 0 },
-                action_props: ActionsRange { start: 0, len: 0 },
-            });
-        plan.component_uses.to_mut().push(ComponentUsesRow {
+        plan.component_def_frames.push(ComponentDefFramesRow {
+            def: ComponentDefsId(0),
+            slots: SlotsRange { start: 0, len: 0 },
+            action_props: ActionsRange { start: 0, len: 0 },
+        });
+        plan.component_uses.push(ComponentUsesRow {
             def: ComponentDefsId(0),
             parent: None,
             arm: Some(slot_arm),
             order: 0,
             args: ArgsRange { start: 0, len: 0 },
         });
-        plan.component_use_frames
-            .to_mut()
-            .push(ComponentUseFramesRow {
-                use_id: ComponentUsesId(0),
-                action_args: ComponentUseActionsRange { start: 0, len: 0 },
-                slot_arm: Some(slot_arm),
-            });
+        plan.component_use_frames.push(ComponentUseFramesRow {
+            use_id: ComponentUsesId(0),
+            action_args: ComponentUseActionsRange { start: 0, len: 0 },
+            slot_arm: Some(slot_arm),
+        });
         assert_eq!(
             Plan::decode(&plan.encode()),
             Err(PlanError::BadReference {
@@ -134,33 +130,29 @@ fn component_slot_cycles_and_deep_def_chains_fail_closed_without_hang_or_overflo
         let (mut plan, unit, name) = base_plan();
         let def_arm = push_rootless(&mut plan, unit);
         let slot_arm = push_rootless(&mut plan, unit);
-        plan.component_defs.to_mut().push(ComponentDefsRow {
+        plan.component_defs.push(ComponentDefsRow {
             name,
             arm: def_arm,
             props: DerivesRange { start: 0, len: 0 },
         });
-        plan.component_def_frames
-            .to_mut()
-            .push(ComponentDefFramesRow {
-                def: ComponentDefsId(0),
-                slots: SlotsRange { start: 0, len: 0 },
-                action_props: ActionsRange { start: 0, len: 0 },
-            });
-        plan.component_uses.to_mut().push(ComponentUsesRow {
+        plan.component_def_frames.push(ComponentDefFramesRow {
+            def: ComponentDefsId(0),
+            slots: SlotsRange { start: 0, len: 0 },
+            action_props: ActionsRange { start: 0, len: 0 },
+        });
+        plan.component_uses.push(ComponentUsesRow {
             def: ComponentDefsId(0),
             parent: None,
             arm: None,
             order: 0,
             args: ArgsRange { start: 0, len: 0 },
         });
-        plan.component_use_frames
-            .to_mut()
-            .push(ComponentUseFramesRow {
-                use_id: ComponentUsesId(0),
-                action_args: ComponentUseActionsRange { start: 0, len: 0 },
-                slot_arm: Some(slot_arm),
-            });
-        plan.component_slots.to_mut().push(ComponentSlotsRow {
+        plan.component_use_frames.push(ComponentUseFramesRow {
+            use_id: ComponentUsesId(0),
+            action_args: ComponentUseActionsRange { start: 0, len: 0 },
+            slot_arm: Some(slot_arm),
+        });
+        plan.component_slots.push(ComponentSlotsRow {
             def: ComponentDefsId(0),
             parent: None,
             arm: Some(slot_arm),
@@ -183,22 +175,20 @@ fn component_slot_cycles_and_deep_def_chains_fail_closed_without_hang_or_overflo
         let mut def_arms = Vec::with_capacity(chain_len);
         for _ in 0..chain_len {
             let arm = push_rootless(&mut plan, unit);
-            plan.component_defs.to_mut().push(ComponentDefsRow {
+            plan.component_defs.push(ComponentDefsRow {
                 name,
                 arm,
                 props: DerivesRange { start: 0, len: 0 },
             });
             def_arms.push(arm);
         }
-        plan.component_def_frames
-            .to_mut()
-            .push(ComponentDefFramesRow {
-                def: ComponentDefsId(0),
-                slots: SlotsRange { start: 0, len: 0 },
-                action_props: ActionsRange { start: 0, len: 0 },
-            });
+        plan.component_def_frames.push(ComponentDefFramesRow {
+            def: ComponentDefsId(0),
+            slots: SlotsRange { start: 0, len: 0 },
+            action_props: ActionsRange { start: 0, len: 0 },
+        });
         for i in 0..chain_len - 1 {
-            plan.component_uses.to_mut().push(ComponentUsesRow {
+            plan.component_uses.push(ComponentUsesRow {
                 def: ComponentDefsId((i + 1) as u32),
                 parent: None,
                 arm: Some(def_arms[i]),

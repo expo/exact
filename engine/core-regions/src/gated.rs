@@ -192,7 +192,7 @@ impl<G: Gate> Walk<'_, G> {
         let (forest, p) = (self.forest, self.p);
         frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
         let i = at.region as usize;
-        let Some(arm) = p.regions.at(i).arms.iter().nth(at.branch) else {
+        let Some(arm) = p.regions[i].arms.iter().nth(at.branch) else {
             return Ok(());
         };
         let prefix = address(at.path, at.key);
@@ -257,7 +257,7 @@ impl<G: Gate> Walk<'_, G> {
         let reuse = self.gate.reuse_fields();
         let watch = match at {
             Group::Arm(a) if reuse && forest.initializers(a).next().is_none() => {
-                Some(p.arms.at(a as usize).region.0)
+                Some(p.arms[a as usize].region.0)
             }
             _ => None,
         };
@@ -421,7 +421,7 @@ impl<G: Gate> Walk<'_, G> {
                     )?;
                 }
                 Site::Slot(slot_idx) => {
-                    let sl = p.component_slots.at(*slot_idx as usize);
+                    let sl = &p.component_slots[*slot_idx as usize];
                     if let Some((context, fill_arm, caller_path)) =
                         slots.fill(sl.def.0, hook.as_deref())
                     {

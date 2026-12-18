@@ -1,11 +1,10 @@
-//! Zero-copy mapped lending for fixed-width plan tables: allocation bounds,
-//! value parity with owned decoding, identical error precedence on malformed
-//! and truncated wire bytes, and copy-on-write detachment on edit.
+//! Mapped nodes share the validated wire bytes. All three decoders must
+//! agree on row values and the first error in a malformed plan.
 
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
 use exact_plan::input::PlanInput;
-use exact_plan::table_id::ALL_MASK;
+use exact_plan::table_id::{ALL_MASK, NODES};
 use exact_plan::{
     ActionsId, ArgsId, ArmsId, BindingKind, BindingsRow, ComponentDefFramesId, ComponentDefsId,
     ComponentSlotsId, ComponentSlotsRow, ComponentUseActionsId, ComponentUseFramesId,
@@ -18,22 +17,22 @@ use std::cell::Cell;
 
 struct CountingAlloc;
 
+const LARGE: usize = 32 * 1024;
+
 thread_local! {
-    static THRESHOLD: Cell<usize> = const { Cell::new(0) };
-    static LARGE_BYTES: Cell<usize> = const { Cell::new(0) };
-    static LARGE_COUNT: Cell<usize> = const { Cell::new(0) };
+    static LARGE_ALLOCS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
 #[allow(unsafe_code)]
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        THRESHOLD.with(|t| {
-            let min = t.get();
-            if min != 0 && layout.size() >= min {
-                LARGE_BYTES.with(|b| b.set(b.get() + layout.size()));
-                LARGE_COUNT.with(|c| c.set(c.get() + 1));
-            }
-        });
+        if layout.size() >= LARGE {
+            let _ = LARGE_ALLOCS.try_with(|allocs| {
+                if let Some((count, bytes)) = allocs.get() {
+                    allocs.set(Some((count + 1, bytes + layout.size())));
+                }
+            });
+        }
         unsafe { System.alloc(layout) }
     }
 
@@ -75,22 +74,18 @@ fn build_populated_plan(scale: usize) -> Plan {
         slots.push(s);
     }
 
-    let mut derives = Vec::with_capacity(scale);
     for i in 0..scale {
         let d = b.derive(&format!("d{i}"), num, c_zero);
         if i % 2 == 1 {
             b.set_derive_unsettled(d, None);
         }
-        derives.push(d);
     }
 
-    let mut resources = Vec::with_capacity(8);
     for i in 0..8 {
         let r = b.resource(&format!("r{i}"), "src", &[c_zero], str_ty, None);
         if i % 2 == 0 {
             b.set_resource_transient(r);
         }
-        resources.push(r);
     }
 
     let mut actions = Vec::with_capacity(scale);
@@ -119,7 +114,6 @@ fn build_populated_plan(scale: usize) -> Plan {
         written: true,
     };
 
-    let mut first_arm = None;
     for i in 0..scale {
         let (kind, subj, key, arm_count) = match i % 3 {
             0 => (RegionKind::When, c_true, c_unit, 2),
@@ -127,9 +121,6 @@ fn build_populated_plan(scale: usize) -> Plan {
             _ => (RegionKind::Match, c_true, c_unit, 2),
         };
         let (_, arms) = b.region(kind, Some(root), None, i as u32, subj, key, arm_count);
-        if first_arm.is_none() {
-            first_arm = Some(arms[0]);
-        }
         let ev = events[i % events.len()];
         let act = actions[i % actions.len()];
         let node = b.node(
@@ -195,81 +186,109 @@ fn build_populated_plan(scale: usize) -> Plan {
     b.finish().unwrap()
 }
 
-fn assert_all_lent_tables_lent(p: &Plan, expect_bindings_lent: bool) {
-    assert_eq!(p.bindings.is_lent(), expect_bindings_lent);
-    assert!(p.nodes.is_lent());
-    assert!(p.derives.is_lent());
-    assert!(p.regions.is_lent());
-    assert!(p.arms.is_lent());
-    assert!(p.args.is_lent());
-    assert!(p.actions.is_lent());
-    assert!(p.handlers.is_lent());
-    assert!(p.slots.is_lent());
-    assert!(p.component_uses.is_lent());
-    assert!(p.writes.is_lent());
-    assert!(p.params.is_lent());
-    assert!(p.looks.is_lent());
-    assert!(p.component_defs.is_lent());
-    assert!(p.component_use_actions.is_lent());
-    assert!(p.component_use_frames.is_lent());
-    assert!(p.component_def_frames.is_lent());
-    assert!(p.component_slots.is_lent());
-}
-
-fn assert_all_lent_tables_owned(p: &Plan) {
-    assert!(!p.bindings.is_lent());
-    assert!(!p.nodes.is_lent());
-    assert!(!p.derives.is_lent());
-    assert!(!p.regions.is_lent());
-    assert!(!p.arms.is_lent());
-    assert!(!p.args.is_lent());
-    assert!(!p.actions.is_lent());
-    assert!(!p.handlers.is_lent());
-    assert!(!p.slots.is_lent());
-    assert!(!p.component_uses.is_lent());
-    assert!(!p.writes.is_lent());
-    assert!(!p.params.is_lent());
-    assert!(!p.looks.is_lent());
-    assert!(!p.component_defs.is_lent());
-    assert!(!p.component_use_actions.is_lent());
-    assert!(!p.component_use_frames.is_lent());
-    assert!(!p.component_def_frames.is_lent());
-    assert!(!p.component_slots.is_lent());
+fn large_allocations<T>(decode: impl FnOnce() -> T) -> (T, (usize, usize)) {
+    LARGE_ALLOCS.with(|allocs| {
+        allocs.set(Some((0, 0)));
+        let result = decode();
+        (result, allocs.take().unwrap())
+    })
 }
 
 #[test]
-fn mapped_decode_lends_fixed_width_tables_without_allocating_table_vecs() {
+fn mapped_nodes_still_require_admission_and_valid_handler_ranges() {
+    let mut plan = build_populated_plan(8);
+    let bytes = plan.encode().leak();
+    assert_eq!(
+        PlanInput::decode_mapped::<{ ALL_MASK & !(1 << NODES) }>(bytes).err(),
+        Some(PlanError::UnadmittedTable {
+            id: NODES,
+            table: "nodes"
+        })
+    );
+    plan.nodes.to_mut()[1].handlers.len = u32::MAX;
+    let bad: &'static [u8] = plan.encode().leak();
+    let expected = PlanError::BadReference {
+        table: "nodes",
+        row: 1,
+        field: "handlers",
+    };
+    assert_eq!(
+        PlanInput::decode::<ALL_MASK>(bad).err(),
+        Some(expected.clone())
+    );
+    assert_eq!(Plan::decode_static(bad).err(), Some(expected.clone()));
+    assert_eq!(
+        PlanInput::decode_mapped::<ALL_MASK>(bad).err(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn mapped_nodes_need_no_large_allocation() {
+    let mut b = PlanBuilder::new(1, 1);
+    let empty = b.plan().encode().leak();
+    let input = PlanInput::decode_mapped::<ALL_MASK>(empty).unwrap();
+    assert!(input.plan().nodes.is_lent() && input.plan().nodes.is_empty());
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    for i in 0..2048 {
+        b.node(1, Some(root), None, i, &[], &[], None);
+    }
+    let bytes: &'static [u8] = b.finish().unwrap().encode().leak();
+    let (owned, copied) = large_allocations(|| PlanInput::decode::<ALL_MASK>(bytes).unwrap());
+    let (mapped, borrowed) =
+        large_allocations(|| PlanInput::decode_mapped::<ALL_MASK>(bytes).unwrap());
+    // Format-7 encodes each node in 33 bytes, including both ranges.
+    assert_eq!(copied, (1, 2049 * 33));
+    assert_eq!(borrowed, (0, 0));
+    assert_eq!(mapped.plan(), owned.plan());
+    assert!(mapped.plan().nodes.is_lent());
+    assert!(!owned.plan().nodes.is_lent());
+}
+
+// Require plain vectors so owned readers cannot pull in mapped storage.
+// This fixture keeps validation scratch and the binding dictionary below LARGE.
+fn large_vector_allocations(p: &Plan) -> (usize, usize) {
+    fn bytes<T>(rows: &Vec<T>) -> usize {
+        std::mem::size_of_val(rows.as_slice())
+    }
+    [
+        bytes(&p.derives),
+        bytes(&p.regions),
+        bytes(&p.arms),
+        bytes(&p.args),
+        bytes(&p.actions),
+        bytes(&p.handlers),
+        bytes(&p.slots),
+        bytes(&p.component_uses),
+        bytes(&p.writes),
+        bytes(&p.params),
+        bytes(&p.looks),
+        bytes(&p.component_defs),
+        bytes(&p.component_use_actions),
+        bytes(&p.component_use_frames),
+        bytes(&p.component_def_frames),
+        bytes(&p.component_slots),
+    ]
+    .into_iter()
+    .filter(|&size| size >= LARGE)
+    .fold((0, 0), |(n, total), size| (n + 1, total + size))
+}
+
+#[test]
+fn mapped_decode_only_allocates_the_owned_table_vectors() {
     let plan = build_populated_plan(2048);
     let bytes: &'static [u8] = plan.encode().leak();
-
-    // Every big table is >= 40 KiB; threshold of 32 KiB catches any owned Vec allocation
-    // for derives (57 KiB), regions (98 KiB), nodes (67 KiB), actions (57 KiB),
-    // handlers (32 KiB+), slots (57 KiB), or component_uses (32 KiB+).
-    THRESHOLD.with(|t| t.set(32 * 1024));
-    LARGE_BYTES.with(|b| b.set(0));
-    LARGE_COUNT.with(|c| c.set(0));
-    let mapped_input = PlanInput::decode_mapped::<ALL_MASK>(bytes).unwrap();
-    let large_bytes = LARGE_BYTES.with(Cell::get);
-    let large_count = LARGE_COUNT.with(Cell::get);
-    THRESHOLD.with(|t| t.set(0));
-
+    let (mapped_input, allocations) =
+        large_allocations(|| PlanInput::decode_mapped::<ALL_MASK>(bytes).unwrap());
     let mapped = mapped_input.plan();
     let owned_input = PlanInput::decode::<ALL_MASK>(bytes).unwrap();
     let owned = owned_input.plan();
     let static_plan = Plan::decode_static(bytes).unwrap();
 
-    // Only string ends / validation scratch (if any) may allocate; zero table Vecs are allocated.
-    // Specifically, strings ends is ~8 KiB (< 32 KiB), bindings has ~2048 rows (< 4096 -> ~24 KiB < 32 KiB),
-    // and depth scratch in validate_site_depth is (2049 + 3075) * 4 B = ~20 KiB (< 32 KiB).
-    assert_eq!(
-        (large_count, large_bytes),
-        (0, 0),
-        "decode_mapped allocated {large_count} large buffers totaling {large_bytes} B"
-    );
-
-    assert_all_lent_tables_lent(mapped, false);
-    assert_all_lent_tables_lent(&static_plan, true);
-    assert_all_lent_tables_owned(owned);
+    assert_eq!(allocations, large_vector_allocations(owned));
+    assert!(mapped.nodes.is_lent() && !mapped.bindings.is_lent());
+    assert!(static_plan.nodes.is_lent() && static_plan.bindings.is_lent());
+    assert!(!owned.nodes.is_lent() && !owned.bindings.is_lent());
 
     // Full structural equality and canonical Format-7 round-trip.
     assert_eq!(**mapped, **owned);
@@ -279,7 +298,6 @@ fn mapped_decode_lends_fixed_width_tables_without_allocating_table_vecs() {
     assert_eq!(static_plan.encode(), bytes);
     assert_eq!(mapped.structure(), owned.structure());
 
-    // Verify random access, reverse iteration, nth, and singular accessors on every lent table.
     assert_eq!(mapped.node(NodesId(17)), owned.node(NodesId(17)));
     assert_eq!(mapped.derive(DerivesId(17)), owned.derive(DerivesId(17)));
     assert_eq!(mapped.region(RegionsId(17)), owned.region(RegionsId(17)));
@@ -328,19 +346,20 @@ fn mapped_decode_lends_fixed_width_tables_without_allocating_table_vecs() {
     assert_eq!(mapped.derives.get(mapped.derives.len()), None);
     assert_eq!(mapped.regions.get(usize::MAX), None);
 
-    // Copy-on-write mutation detaches only the edited table.
     let mut edited = (**mapped).clone();
-    assert!(edited.derives.is_lent() && edited.regions.is_lent());
-    edited.derives.to_mut()[0].unsettled = !edited.derives.at(0).unsettled;
-    assert!(!edited.derives.is_lent());
-    assert!(edited.regions.is_lent());
-    assert!(mapped.derives.is_lent());
+    edited.derives[0].unsettled = !edited.derives[0].unsettled;
+    assert!(edited.nodes.is_lent());
     assert_ne!(edited.derive(DerivesId(0)), mapped.derive(DerivesId(0)));
+    edited.nodes.to_mut()[1].order = 7;
+    assert!(!edited.nodes.is_lent());
+    assert!(mapped.nodes.is_lent());
+    assert_ne!(edited.node(NodesId(1)), mapped.node(NodesId(1)));
+    assert_eq!(mapped.encode(), bytes);
     assert_eq!(Plan::decode(&edited.encode()).unwrap(), edited);
 }
 
 #[test]
-fn mapped_and_owned_decoders_agree_on_every_truncation_and_corrupt_lent_row() {
+fn mapped_and_owned_decoders_agree_on_every_truncation_and_corrupt_row() {
     let plan = build_populated_plan(8);
     let bytes: &'static [u8] = plan.encode().leak();
 
@@ -362,10 +381,10 @@ fn mapped_and_owned_decoders_agree_on_every_truncation_and_corrupt_lent_row() {
     // Flip discriminant / bool fields in derives, regions, handlers, slots
     // and check both full-length and truncated-after-corruption error parity.
     let mut alt = plan.clone();
-    alt.derives.to_mut()[1].unsettled = !alt.derives.at(1).unsettled;
-    alt.regions.to_mut()[1].kind = RegionKind::Match;
-    alt.handlers.to_mut()[1].event = EventKind::Submit;
-    alt.slots.to_mut()[1].persist = !alt.slots.at(1).persist;
+    alt.derives[1].unsettled = !alt.derives[1].unsettled;
+    alt.regions[1].kind = RegionKind::Match;
+    alt.handlers[1].event = EventKind::Submit;
+    alt.slots[1].persist = !alt.slots[1].persist;
     let alt_bytes = alt.encode();
     let diff_positions: Vec<usize> = bytes
         .iter()
@@ -373,13 +392,13 @@ fn mapped_and_owned_decoders_agree_on_every_truncation_and_corrupt_lent_row() {
         .enumerate()
         .filter_map(|(i, (a, b))| (a != b).then_some(i))
         .collect();
-    assert!(diff_positions.len() >= 4);
+    assert_eq!(diff_positions.len(), 4);
 
     for at in diff_positions {
         let mut bad = bytes.to_vec();
         bad[at] = 0xfe;
-        let leaked: &'static [u8] = bad.clone().leak();
-        let owned_err = PlanInput::decode::<ALL_MASK>(&bad).err().unwrap();
+        let leaked: &'static [u8] = bad.leak();
+        let owned_err = PlanInput::decode::<ALL_MASK>(leaked).err().unwrap();
         assert!(
             matches!(owned_err, PlanError::UnknownEnum { .. }),
             "expected UnknownEnum at {at}, got {owned_err:?}"
@@ -398,6 +417,7 @@ fn mapped_and_owned_decoders_agree_on_every_truncation_and_corrupt_lent_row() {
         // Truncate right after the corrupted byte: earlier UnknownEnum must still beat Truncated.
         let cut = (at + 1).min(leaked.len() - 1);
         let trunc_owned = PlanInput::decode::<ALL_MASK>(&leaked[..cut]).err().unwrap();
+        assert_eq!(trunc_owned, owned_err);
         assert_eq!(
             PlanInput::decode_mapped::<ALL_MASK>(&leaked[..cut]).err(),
             Some(trunc_owned.clone()),

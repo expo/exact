@@ -17,7 +17,7 @@ pub(super) fn defer_writes(
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
             Opcode::StoreSlot => {
-                let slot = &plan.slots.at(i.args[0] as usize);
+                let slot = &plan.slots[i.args[0] as usize];
                 if transactional
                     && reads
                     && (slot.owner.is_some()
@@ -194,14 +194,14 @@ impl Scope {
         let mut scope = Self::default();
         while let Some(arm) = enclosing {
             let id = plan.arm(arm).region;
-            enclosing = crate::projection::enclosing_region_arm(plan, &plan.region(id));
+            enclosing = crate::projection::enclosing_region_arm(plan, plan.region(id));
             if enclosing.is_none() {
                 if let Some(fill) = plan
                     .component_use_frames
                     .iter()
                     .find(|f| f.slot_arm == Some(arm))
                 {
-                    enclosing = site(&plan.component_use(fill.use_id));
+                    enclosing = site(plan.component_use(fill.use_id));
                     continue;
                 }
                 if let Some((i, d)) = plan

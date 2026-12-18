@@ -184,7 +184,7 @@ impl Forest {
             .ok()?;
         match &landing[..] {
             [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
-                let row = p.regions.at(region as usize);
+                let row = &p.regions[region as usize];
                 let old_len = kept.unique_len(false)?;
                 if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
                     return None;

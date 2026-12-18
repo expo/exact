@@ -109,7 +109,7 @@ fn svg_tint_style(
         expr::finite(
             plan,
             plan.arg(arg).expr,
-            &Scope::at_use(plan, &u),
+            &Scope::at_use(plan, u),
             &mut |v| {
                 let key = quote(v.as_str().ok_or("expected a string tint")?);
                 if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {

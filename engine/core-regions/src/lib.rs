@@ -460,7 +460,7 @@ impl Region<template::Steps<'_>> {
             op: Opcode::Return,
         };
         let Some(key) = self.key.as_deref() else {
-            let (branch, value) = match p.regions.at(region as usize).kind {
+            let (branch, value) = match p.regions[region as usize].kind {
                 exact_plan::RegionKind::Match => match &subject {
                     Value::Option(some) => (usize::from(some.is_none()), some.as_deref()),
                     _ => return Err(mismatch),
@@ -543,7 +543,7 @@ impl Region<template::Steps<'_>> {
         if let Some(old_len) = kept.unique_len(false) {
             if old_len > 0
                 && items.len() != old_len
-                && template::delivered::own_item_only(p.code(p.regions.at(region as usize).key))
+                && template::delivered::own_item_only(p.code(p.regions[region as usize].key))
             {
                 if let Some(fast) =
                     self.try_end_runs(&items, key, p, scope, region, kept, old_len)?

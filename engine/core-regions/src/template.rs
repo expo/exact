@@ -627,11 +627,11 @@ impl Template {
         }
         let sites = tree.descendants_with_uses(
             |i| {
-                let a = p.regions.at(i as usize).arms;
+                let a = p.regions[i as usize].arms;
                 a.start..a.start + a.len
             },
             |use_idx| {
-                let u = p.component_uses.at(use_idx as usize);
+                let u = &p.component_uses[use_idx as usize];
                 let def_arm = Some(p.component_def(u.def).arm.0);
                 let slot_arm = scopes[use_idx as usize].slot_arm.map(|a| a.0);
                 (def_arm, slot_arm)
@@ -914,7 +914,7 @@ impl Forest {
         let Some(key) = program.key.as_deref() else {
             return Ok(None);
         };
-        if !delivered::own(p.code(p.regions.at(region as usize).key)) {
+        if !delivered::own(p.code(p.regions[region as usize].key)) {
             return Ok(None);
         }
         program

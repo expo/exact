@@ -392,14 +392,14 @@ impl<'p> Plan<'p> {
 
     pub(crate) fn handler(&self, id: HandlersId) -> std::borrow::Cow<'_, HandlersRow> {
         let index = id.0 as usize;
-        let row = self.handlers.at(index);
+        let row = &self.handlers[index];
         if self.facts.route_inputs.contains(&index) {
             std::borrow::Cow::Owned(HandlersRow {
                 event: exact_plan::EventKind::Press,
-                ..row
+                ..row.clone()
             })
         } else {
-            std::borrow::Cow::Owned(row)
+            std::borrow::Cow::Borrowed(row)
         }
     }
 
@@ -684,21 +684,21 @@ impl<'p> Plan<'p> {
         &self,
         parent: Option<exact_plan::NodesId>,
         arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, exact_plan::ComponentUsesRow)> + '_ {
+    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentUsesRow)> {
         self.children_all(parent, arm)
             .2
             .iter()
-            .map(|i| (*i, self.component_uses.at(*i)))
+            .map(|i| (*i, &self.component_uses[*i]))
     }
     pub(crate) fn slots_at(
         &self,
         parent: Option<exact_plan::NodesId>,
         arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, exact_plan::ComponentSlotsRow)> + '_ {
+    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentSlotsRow)> {
         self.children_all(parent, arm)
             .3
             .iter()
-            .map(|i| (*i, self.component_slots.at(*i)))
+            .map(|i| (*i, &self.component_slots[*i]))
     }
     pub(crate) fn nodes_at(
         &self,
@@ -714,11 +714,11 @@ impl<'p> Plan<'p> {
         &self,
         parent: Option<exact_plan::NodesId>,
         arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, exact_plan::RegionsRow)> + '_ {
+    ) -> impl Iterator<Item = (usize, &exact_plan::RegionsRow)> {
         self.children(parent, arm)
             .1
             .iter()
-            .map(|i| (*i, self.regions.at(*i)))
+            .map(|i| (*i, &self.regions[*i]))
     }
 }
 

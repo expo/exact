@@ -38,7 +38,7 @@ fn an_unclosed_condition_cannot_release_a_refresh() {
         .place(done);
     let code = builder.code(body);
     let mut plan = builder.finish().unwrap();
-    plan.actions.to_mut()[0].body = code;
+    plan.actions[0].body = code;
     assert_eq!(
         super::expr::expr(&crate::plan::Plan::new(&plan), code).unwrap_err(),
         "unclosed resource branch"
@@ -1068,7 +1068,7 @@ component App:
     )
     .unwrap();
     // A mismatched plan offers a list where the checked expression expects a number.
-    p.resources[0].ty = p.slots.at(0).ty;
+    p.resources[0].ty = p.slots[0].ty;
     let code = p
         .bindings
         .iter()
@@ -1237,7 +1237,7 @@ component App:
 "#,
     )
     .unwrap();
-    let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives.at(0).body).unwrap();
+    let js = super::expr::expr(&crate::plan::Plan::new(&plan), plan.derives[0].body).unwrap();
     assert_eq!(js.matches("l0)=>").count(), 1, "{js}");
     assert!(!js.contains("const l0"), "{js}");
 }

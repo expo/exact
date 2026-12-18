@@ -640,7 +640,7 @@ impl Plan {
             let Some(p) = resource.placeholder else {
                 continue;
             };
-            let row = self.resource(p);
+            let row = &self.resources[p.0 as usize];
             if p.0 as usize == i || row.ty != resource.ty || row.placeholder.is_some() {
                 return Err(PlanError::BadReference {
                     table: "resources",
@@ -853,9 +853,8 @@ impl Plan {
         // (hosts binary-search by node).
         if let Some(i) = self
             .looks
-            .iter()
-            .zip(self.looks.iter().skip(1))
-            .position(|(a, b)| (a.node.0, a.state) >= (b.node.0, b.state))
+            .windows(2)
+            .position(|pair| (pair[0].node.0, pair[0].state) >= (pair[1].node.0, pair[1].state))
         {
             return Err(PlanError::BadReference {
                 table: "looks",
@@ -907,10 +906,7 @@ impl Plan {
                     let node = self.node(NodesId(site as u32));
                     (node.parent, node.arm)
                 }
-                Some(r) => {
-                    let region = self.region(RegionsId(r as u32));
-                    (region.parent, region.arm)
-                }
+                Some(r) => (self.regions[r].parent, self.regions[r].arm),
             };
             match (parent, arm) {
                 (Some(node), _) => Some(node.0 as usize),

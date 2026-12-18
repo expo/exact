@@ -144,7 +144,7 @@ fn baked_guard_browser_publications() {
                 node.parent = Some(omitted);
             }
         }
-        for region in plan.regions.to_mut() {
+        for region in &mut plan.regions {
             if region.parent == Some(root) {
                 region.parent = Some(omitted);
             }
