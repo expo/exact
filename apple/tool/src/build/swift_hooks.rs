@@ -9,14 +9,6 @@ pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 pub(super) mod window_hooks;
 pub(super) use window_hooks::{attach_development_sources, attach_navigation_hosts, owner_policy};
 
-/// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
-pub const IBEX_CARRIER_C_HEADER: &str = "\
-void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t);\n\
-bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
-const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
-void exact_ibex_carrier_free(void *);\n\
-bool exact_ibex_carrier_pump_session(void *, void *);\n";
-
 /// Delivery hooks for an app with `delivery.json`. They outrank the session view's private
 /// generic fallbacks: a launch the host refuses runs the embedded plan (LLP 1172.014 E5).
 const DELIVERY_HOOKS: &str = "\
@@ -204,6 +196,7 @@ pub(super) struct SwiftHooks {
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
+    pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub image_edges: bool,
     pub symbol_paint: bool,
@@ -241,6 +234,7 @@ pub(super) struct SwiftHooks {
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub chrome_badges: bool,
+    pub chrome_readouts: bool,
     pub viewport: bool,
     pub fold_env: bool,
     pub keyboard_geometry: bool,
@@ -388,6 +382,7 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit(&self, out: &mut String) {
+        self.emit_scroll_positions(out);
         let base = if self.scroll_touch {
             "SceneTapScroll"
         } else {
@@ -1122,6 +1117,9 @@ impl SwiftHooks {
             out.push_str(
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
+        }
+        if self.images && self.row_recycle && self.image_companion {
+            out.push_str(include_str!("../../../swift/ImageLookahead.swift"));
         }
         if self.images && self.appearance {
             out.push_str(

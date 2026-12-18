@@ -178,6 +178,17 @@ class ExactCanvasView(
         }
     }
 
+    // Apply each write at publication. Sheet inset and theme changes can update the view again.
+    internal fun applyAuthoredScroll() {
+        if (scene.wroteScroll(deferredScrollNodeId, deferredAcross)) deferredScrollNodeId = 0
+        if (scene.wroteScroll(lastReportedScrollNodeId, lastReportedAcross)) lastReportedScrollNodeId = 0
+        if (flinging && scene.wroteScroll(activeScrollId, activeScrollAxis == SCROLL_AXIS_X)) {
+            stopFling()
+            if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+            reportVelocity(0f)
+        }
+    }
+
     fun onSceneUpdated() {
         syncGesturesFromScene()
         if (activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false) {
@@ -218,9 +229,7 @@ class ExactCanvasView(
     internal fun cancelActiveInteractionForPredictiveBack() {
         cancelActivePress()
         if (flinging) {
-            flinging = false
-            scroller.abortAnimation()
-            removeCallbacks(flingRunnable)
+            stopFling()
             reportVelocity(0f)
             flushDeferredScroll()
         }
@@ -476,12 +485,16 @@ class ExactCanvasView(
         }
     }
 
-    private fun performAccessibilityScroll(node: SceneNode, step: ScrollStepResult) {
+    private fun stopFling() {
         if (flinging) {
             flinging = false
             scroller.abortAnimation()
             removeCallbacks(flingRunnable)
         }
+    }
+
+    private fun performAccessibilityScroll(node: SceneNode, step: ScrollStepResult) {
+        stopFling()
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node)

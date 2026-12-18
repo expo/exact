@@ -21,9 +21,11 @@ object ListPlacementTest {
         fun publish(
             sequence: Int = 0, run: Int = 0, total: Float = 0f, epoch: Int = 0,
             mounted: Boolean = true, renewed: Boolean = false, requestsOnly: Boolean = false,
+            top: Float? = null, quietHi: Float = Float.POSITIVE_INFINITY,
+            revision: Long = scene.revision + 1, beforeCommit: () -> Unit = {},
         ) {
             val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putLong(scene.revision + 1).putInt(1).put((if (requestsOnly) 0 else 1).toByte())
+            buf.putLong(revision).putInt(1).put((if (requestsOnly) 0 else 1).toByte())
             if (mounted) buf.putInt(1).putInt(7) else buf.putInt(0)
             buf.putInt(0)
             if (renewed) buf.putInt(1).putInt(7) else buf.putInt(0)
@@ -31,9 +33,10 @@ object ListPlacementTest {
                 buf.putInt(1).putInt(7).put((MASK_GEOM or MASK_SCROLL).toByte())
                 buf.putInt(generation).put(KIND_SCROLL.toByte()).put(0.toByte())
                 buf.putInt(FLAG_SCROLLS).putInt(0)
-                buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport).put(0.toByte())
+                buf.putFloat(0f).putFloat(0f).putFloat(320f).putFloat(viewport).put(if (top == null) 0.toByte() else 8.toByte())
+                if (top != null) buf.putFloat(top)
                 buf.putFloat(320f).putFloat(extent)
-                buf.putFloat(Float.NEGATIVE_INFINITY).putFloat(Float.POSITIVE_INFINITY)
+                buf.putFloat(Float.NEGATIVE_INFINITY).putFloat(quietHi)
             } else {
                 buf.putInt(0)
             }
@@ -48,6 +51,7 @@ object ListPlacementTest {
                 buf.putInt(0)
             }
             scene.applyDelta(buf.array().copyOf(buf.position()))
+            beforeCommit()
             scene.placements.commit(scene)
         }
 
@@ -58,6 +62,55 @@ object ListPlacementTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        with(Trace()) {
+            publish(top = 0f)
+            val drag = Any()
+            begin(drag)
+            reports.clear()
+            publish(top = 500f, quietHi = 100f)
+            check(reports.singleOrNull()?.let { it.live && it.offset == 500f } == true) {
+                "the held finger hid a window change: $reports"
+            }
+            rest(drag)
+            publish(requestsOnly = true, revision = scene.revision)
+            check(!scene.wroteScroll(7, false)) { "a tail loan repeated the vertical write" }
+        }
+
+        with(Trace()) {
+            publish(top = 0f)
+            reports.clear()
+            publish(top = 500f)
+            check(reports.singleOrNull()?.offset == 500f) { "the app moved without a window report: $reports" }
+            reports.clear()
+            publish(top = 500f)
+            check(reports.isEmpty()) { "an unchanged request sent another report" }
+            val drag = Any()
+            begin(drag)
+            node.scrollY = 350f
+            rest(drag)
+            scene.resetOnDecodeFailure()
+            publish(top = 500f) {
+                check(node.scrollY == 350f) { "a native view saw the old request before commit" }
+            }
+            check(node.scrollY == 350f && !scene.wroteScroll(7, false)) { "recovery replayed an unchanged request" }
+        }
+
+        with(Trace()) {
+            publish(top = 120f)
+            val drag = Any()
+            begin(drag)
+            node.scrollY = 350f
+            extent = 250f
+            publish(top = 120f)
+            check(node.scrollY == 350f) { "an unchanged request clamped a live drag" }
+            publish(top = 600f)
+            check(node.scrollY == 50f) { "a new request escaped the measured range" }
+            rest(drag)
+            scene.resetOnDecodeFailure()
+            publish(top = 25f)
+            check(node.scrollY == 25f) { "recovery replaced the new request with the previous offset" }
+        }
+
         with(Trace()) {
             extent = 0f
             publish()

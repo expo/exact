@@ -248,3 +248,21 @@ fn a_late_measurement_above_the_reader_is_paid_once() {
     chat.scroll(7320., 7820., false);
     assert_eq!(chat.row(), None);
 }
+
+#[test]
+fn an_authored_top_report_mounts_the_requested_window_without_a_gesture() {
+    let mut chat = Chat::open(200, "scrollTop=1600");
+    let feed = chat.target("feed");
+    let (position, _) = chat
+        .session
+        .snapshot()
+        .row::<exact_scene::ScrollPosition>(feed.node)
+        .unwrap();
+    assert_eq!((position.axes, position.top), (2, 1600.));
+    chat.session
+        .list_scroll(feed, 1600., 7800., false, false, 2);
+    chat.take();
+    chat.target("item-40");
+    assert_eq!(chat.row(), None);
+    assert!(chat.session.take_delta().is_none());
+}

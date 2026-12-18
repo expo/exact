@@ -259,7 +259,8 @@ fn android_piece_ceilings_are_independent() {
         // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
         ("android", 2895, false),
         // The list placement class and its three JNI exports add five lines (LLP 1172.002.001).
-        ("android/tool", 5610, false),
+        // The wall clock class and its two JNI exports add two lines (LLP 1027.000.000).
+        ("android/tool", 5612, false),
         ("android/hello", 85, true),
         ("android/shell", 5308, false),
     ] {

@@ -46,6 +46,7 @@ internal class ListPlacement {
 
     private class Mount(val generation: Int) {
         var offset = 0f
+        var top: Float? = null
         var latest = 0
         var epoch = 0
         var gesture: Any? = null
@@ -79,6 +80,15 @@ internal class ListPlacement {
                 val generation = buf.int
                 val node = scene.nodes[id]
                 check(node != null && node.isScrollable && node.generation == generation && id !in next)
+                // Restore before native views read their positions. Never mutate the accepted mount here.
+                if (recovering && sessionGeneration == scene.generation && id !in renewed) {
+                    val state = mounts[id]
+                    if (state?.generation == generation) {
+                        val position = scene.scrollRequests?.get(id)
+                        if (position != null) position.writeY = position.top != null && position.top != state.top
+                        if (position?.writeY != true) node.scrollY = state.offset
+                    }
+                }
                 val sequence = buf.int
                 val request = if (sequence == 0) null else {
                     check(buf.remaining() >= 16)
@@ -120,7 +130,10 @@ internal class ListPlacement {
             val node = scene.nodes.getValue(id)
             val state = mounts[id]?.takeIf { it.generation == row.first }
                 ?: Mount(row.first).also { mounts[id] = it }
-            if (recovering) node.scrollY = state.offset
+            state.top = scene.scrollRequests?.get(id)?.top
+            if (state.gesture != null && scene.wroteScroll(id, false) && state.offset != node.scrollY) {
+                move(scene, node, force = false)
+            }
             val request = row.second
             if (request == null || Integer.compareUnsigned(request.sequence, state.latest) > 0) {
                 if (request != null) state.latest = request.sequence
@@ -216,8 +229,9 @@ internal class ListPlacement {
                 moved(node)
             }
         }
+        val stationary = state.offset == node.scrollY && old == node.scrollY
         state.offset = node.scrollY
-        if (request == null && old == node.scrollY && previous == maximum) return
+        if (request == null && stationary && previous == maximum) return
         val observed = report(scene, node)
         if (request != null) {
             state.request = null
