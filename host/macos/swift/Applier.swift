@@ -123,7 +123,7 @@ func includeMacOwners(
       label.resetForRecycle()
       if label.layer?.sublayers == nil { labels.append(label) }
     } else if isMacGlyphTextView(view), glyphs.count < Self.limit, prepare() {
-      resetRecycledMacGlyphText(view)
+      resetRecycledMacGlyphText(view, nil, 0)
       if view.layer?.sublayers == nil { glyphs.append(view) }
     }
   }

@@ -3,7 +3,7 @@ import CoreText
 import Foundation
 
 /// AppKit gestures, ink and accessibility for Tier-2 glyphs (LLP 1186.003 D4).
-final class MacGlyphTextView: NSView, MacAccessibilityLeaf {
+final class MacGlyphTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   weak var host: SessionView?
   private var wireString: String = ""
   private var ink: (UInt32, UInt32)?
@@ -47,18 +47,19 @@ final class MacGlyphTextView: NSView, MacAccessibilityLeaf {
   func resetForRecycle(keeping wire: String? = nil) {
     selectedRange = nil
     selectionAnchor = nil
-    if wire == nil || wire != wireString {
-      if wire == nil {
-        host = nil
-        ink = nil
-      }
+    if wire == nil {
+      host = nil
+      ink = nil
+    }
+    // The wire includes font, positions and run paint. Only the selection belongs to the old row.
+    if wire != wireString {
       wireString = ""
       document = .empty
       needsDisplay = true
     }
     axHidden = false
-    setAccessibilityIdentifier("")
-    appearance = nil
+    if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
+    if appearance != nil { appearance = nil }
   }
 
   func apply(wire: String, lightInk: UInt32, darkInk: UInt32, hasInk: Bool, host: SessionView) {

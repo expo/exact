@@ -1438,6 +1438,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [4, "Publish named scroll clearance with the default fit and reproject the active inspector at its current width (LLP 1245.000 S3, LLP 1263.001 D1)."],
   [35, "Deliver ordered file selections through the live form control in Core (LLP 1231.000 D22)."],
   [74, "Use the active split projection for AppKit and order inspector attachment and column samples with input (LLP 1263.001 D1)."],
   [66, "Share civil date and wall time validation with the desktop form reader (LLP 1231.000 D22)."],
@@ -3935,6 +3936,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [5, "Select AppKit automatic inset handling for a named scroll without a document observer (LLP 1252 D3)."],
   [67, "Keep the named list’s reading position across AppKit inspector placement (LLP 1263.001 D1)."],
   [12, "Share native column reports across session modes and wait for the worker to release stale pane bounds before presenting a sheet (LLP 1263.001 D1)."],
   [237, "Mount a native inspector beside the detail and report each pane’s local safe area and hierarchy (LLP 1263.001 D1)."],
