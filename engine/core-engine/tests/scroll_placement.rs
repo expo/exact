@@ -548,7 +548,6 @@ fn a_measured_row_above_the_reader_publishes_its_growth() {
     assert_eq!(lab.row().map(|r| (r.kind, r.total)), Some((1, 20.)));
 }
 
-/// One drag can leave an old anchor, then pick up a new one before coming to rest.
 #[test]
 fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     let mut lab = Lab::long("scrollFollowEnd=true");
@@ -561,10 +560,16 @@ fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     assert_eq!(lab.row(), None, "a live report kept a departed anchor");
     lab.press("prepend");
     assert_eq!(lab.row().map(|r| (r.run, r.total)), Some((2, 80.)));
-    lab.scroll(680., 7960.);
+    let second = lab.row().unwrap();
+    lab.scroll(600., 7960.);
+    assert_eq!(lab.row(), Some(second));
     lab.engine.set_scroll_interactive(false);
+    lab.scroll(600., 7960.);
+    assert_eq!(lab.row(), Some(second));
+    lab.answer(second, 80., 680.);
+    assert_eq!(lab.row(), None);
     lab.scroll(680., 7960.);
-    assert_eq!(lab.row(), None, "a departed anchor stayed published");
+    assert_eq!(lab.row(), None);
 }
 
 /// One physical pixel of the end restores the pin at the host's scale: half a
