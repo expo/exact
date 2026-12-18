@@ -10,6 +10,7 @@ use crate::exact_runner::Kernel;
 #[derive(Default)]
 struct Search {
     asks: usize,
+    parsed: usize,
 }
 
 impl DataSource for Search {
@@ -30,6 +31,7 @@ impl DataSource for Search {
         args: &[Value],
         _: Outcome,
     ) -> Result<Answer, DataError> {
+        self.parsed += 1;
         Ok(Answer::Now(Value::str(&format!(
             "for {}",
             args[0].as_str().unwrap_or("")
@@ -121,7 +123,8 @@ fn closing_lets_go_of_the_request_and_keeps_the_value() {
         "the value stays"
     );
     // The reply of the request let go changes nothing.
-    let _ = r.fulfill(out[0].ticket, ok());
+    assert_eq!(r.fulfill(out[0].ticket, ok()).unwrap(), None);
+    assert_eq!(r.data_ref().parsed, 1);
     assert_eq!(r.resource("results"), Some(&Value::str("for a")));
 }
 
