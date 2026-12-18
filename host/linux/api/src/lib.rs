@@ -171,7 +171,7 @@ fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
                 {
                     commands |= matches!(
                         plan.str(exact_plan::StrId(id)),
-                        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+                        "select" | "checkbox" | "switch" | "range" | "date" | "time" | "file"
                     );
                 }
             }
@@ -816,6 +816,17 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                 _ => {}
             }
         }
+        if control == Some("file") {
+            checked_bindings.extend(n.bindings.iter().filter_map(|id| {
+                let b = p.binding(id);
+                (b.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(b.id),
+                        Some(PropId::Accept | PropId::Multiple)
+                    ))
+                .then_some(id.0)
+            }));
+        }
         if kind == NodeType::Control
             && !matches!(
                 control,
@@ -828,6 +839,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                         | "range"
                         | "date"
                         | "time"
+                        | "file"
                 )
             )
         {
