@@ -141,7 +141,7 @@ fn direct_links_publish_only_the_declared_app_icon() {
         });
         fs::write(app.join("app.json"), json.to_string()).unwrap();
     };
-    let link = |target: &str| {
+    let link = |target: &str, owner: &str| {
         Command::new(env!("CARGO_BIN_EXE_exact-apple-tool"))
             .current_dir(&app)
             .args(["build", target, "core", "--app"])
@@ -156,19 +156,20 @@ fn direct_links_publish_only_the_declared_app_icon() {
             )
             .env("EXACT_APPLE_TOOLS", tools)
             .env("EXACT_HOURLY_PRODUCTS", tools)
+            .env("EXACT_DEVICE_ICON_OWNER", owner)
             .env_remove("EXACT_DEVICE_DSYM")
             .env_remove("EXACT_HOURLY_SHARED_PRODUCTS")
             .output()
             .unwrap()
     };
-    let build = |target: &str| {
-        let output = link(target);
+    let build = |target: &str, owner: &str| {
+        let output = link(target, owner);
         assert!(output.status.success(), "{output:?}");
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         PathBuf::from(report["result"]["bundle"].as_str().unwrap())
     };
     let check = |target: &str, sdk: &str| {
-        let bundle = build(target);
+        let bundle = build(target, "linker");
         let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
         assert!(
             plist.contains("<key>CFBundleIconName</key><string>AppIcon</string>"),
@@ -185,19 +186,23 @@ fn direct_links_publish_only_the_declared_app_icon() {
     let device = check("device", "iphoneos");
 
     fs::write(app.join("omit-catalog"), "").unwrap();
-    let failure = link("device");
+    let failure = link("device", "linker");
     assert!(!failure.status.success());
     assert!(String::from_utf8_lossy(&failure.stdout).contains("did not produce an app icon"));
     assert!(!device.join("StandaloneIcon.png").exists());
 
+    let check_no_icon = |bundle: &Path| {
+        assert!(!bundle.join("Assets.car").exists());
+        assert!(!bundle.join("StandaloneIcon.png").exists());
+        assert!(!fs::read_to_string(bundle.join("Info.plist"))
+            .unwrap()
+            .contains("CFBundleIcons"));
+    };
+    assert_eq!(build("device", "xcode"), device);
+    check_no_icon(&device);
     write_icon("512x512");
-    let bundle = build("simulator");
-    assert_eq!(bundle, simulator);
-    assert!(!bundle.join("Assets.car").exists());
-    assert!(!bundle.join("StandaloneIcon.png").exists());
-    assert!(!fs::read_to_string(bundle.join("Info.plist"))
-        .unwrap()
-        .contains("CFBundleIcons"));
+    assert_eq!(build("simulator", "linker"), simulator);
+    check_no_icon(&simulator);
 }
 
 #[test]

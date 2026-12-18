@@ -1109,7 +1109,10 @@ fn link_and_finalize(
     for scheme in ctx.own.packages.url_schemes() {
         opts.add_url_scheme(&scheme);
     }
-    if !ctx.shared_host {
+    // The store archive compiles its own --icon before copying the linked files.
+    let archive_icon =
+        !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
+    if !ctx.shared_host && !archive_icon {
         module_pack::compile_icon(
             ctx.manifest,
             ctx.app_dir,
