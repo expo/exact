@@ -50,7 +50,6 @@ impl Host {
                 .iter()
                 .map(|&(k, t)| Removal::new(k, t as u32))
                 .collect(),
-            replaces: Vec::new(),
         };
         self.0.change(&[1], change).unwrap().expect("a revision");
         self.acknowledge();
