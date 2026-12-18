@@ -40,8 +40,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// A resize can mount another listener or request a reveal. Finish the feedback
-    /// before recording the turn so its writes and outgoing work replay together.
+    /// Resize, scroll and focus handlers can mount more listeners. Settle their
+    /// writes and outgoing work before recording the turn so they replay together.
     pub(crate) fn present_authored(
         &mut self,
         verdict: Verdict,
@@ -75,7 +75,11 @@ where
             let commands =
                 session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 4);
             if commands.is_empty() {
-                return Verdict::Accepted;
+                match self.present_focus(writes) {
+                    Ok(true) => continue,
+                    Ok(false) => return Verdict::Accepted,
+                    Err(reason) => return reason,
+                }
             }
             for (_, args) in commands {
                 if let Err(reason) = self.reveal_element(&args, writes) {
@@ -85,7 +89,7 @@ where
         }
         self.log.refused.push((
             self.recorded(),
-            refusal::Reason::Named("resize and scroll handlers did not settle"),
+            refusal::Reason::Named("resize, scroll and focus handlers did not settle"),
         ));
         Verdict::AppRefused
     }

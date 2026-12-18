@@ -182,6 +182,7 @@ impl Compiled {
 pub(super) struct DevState {
     pub(super) authored: bool,
     pub(super) focused_field: Option<(exact_core::SlotId, u32)>,
+    autofocus: Option<Box<menus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
     directory: PathBuf,
@@ -203,6 +204,7 @@ impl DevState {
         Self {
             authored: false,
             focused_field: None,
+            autofocus: None,
             tracks_context: false,
             open_menu: None,
             directory: PathBuf::from("."),
@@ -221,6 +223,9 @@ impl DevState {
 
     pub(super) fn opened(&mut self) {
         self.focused_field = None;
+        if let Some(fields) = self.autofocus.as_mut() {
+            **fields = Default::default();
+        }
         self.tracks_context = false;
         self.open_menu = None;
         if let Some(images) = self.offline_images.as_mut() {
@@ -422,6 +427,9 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            if engine.admitted.used().contains_key("prop.autofocus") {
+                dev.autofocus = Some(Box::default());
+            }
             dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
             dev.offline_images = offline_images::configured(&app.plan);
             if app

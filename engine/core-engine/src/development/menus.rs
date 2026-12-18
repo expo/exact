@@ -1,10 +1,18 @@
-//! The active surface for authored field taps and auto menus (LLP 1021).
+//! The active surface for authored field focus and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
-use super::{CoreEngine, DataPath, EventKind, Kind, StringProperty, Verdict, Write};
+use super::{
+    BTreeMap, CoreEngine, DataPath, EventKind, HostCommand, Kind, StringProperty, Verdict, Write,
+};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::native_tables::{is_alertdialog_role, is_popover_hide_action};
 use exact_core_plan::vocab::PropId;
+
+#[derive(Clone, Default)]
+pub(super) struct Autofocus {
+    epoch: Option<u64>,
+    fields: BTreeMap<SlotId, u32>,
+}
 
 fn auto_menu(props: &Properties) -> bool {
     props.string(StringProperty::RoleTokens).is_some_and(|role| role == "menu")
@@ -158,7 +166,12 @@ where
             && !self.view.slot_inert(&reader, id)
             && !self.view.slot_disabled(&reader, id)
             && !self.covers(id, reader.get(id)?.number))
-        .then_some(row.mount)
+        .then(|| {
+            session
+                .style_reader()
+                .list_generation(id)
+                .unwrap_or(row.mount)
+        })
     }
 
     /// A field mounted again in the same slot has a new focus lifetime.
@@ -173,42 +186,119 @@ where
             .or_else(|| self.session.as_ref()?.reader().number(id))
     }
 
-    fn focus_field(&mut self, id: SlotId, writes: &mut Vec<Write>) -> Verdict {
-        let Some(mount) = self.visible_mount(id) else {
-            return Verdict::Dropped;
-        };
-        let target = (id, mount);
+    fn change_focus(&mut self, target: Option<(SlotId, u32)>, writes: &mut Vec<Write>) -> Verdict {
         let previous = self.inspect.dev.as_ref().unwrap().focused_field;
-        if previous == Some(target) {
+        if previous == target {
             return Verdict::Accepted;
         }
-        let listens = |engine: &Self, slot, kind| {
-            engine
-                .session
-                .as_ref()
-                .is_some_and(|s| s.handler(slot, kind).is_some())
-        };
         if let Some((old, generation)) = previous {
-            if self.visible_mount(old) == Some(generation) && listens(self, old, EventKind::Blur) {
-                let verdict = self.deliver_action(old, EventKind::Blur, None, writes);
+            if self.visible_mount(old) == Some(generation) {
+                let verdict = self.dispatch_focus(old, false, writes, Verdict::Accepted);
                 if verdict != Verdict::Accepted {
                     return verdict;
                 }
             }
             self.inspect.dev.as_mut().unwrap().focused_field = None;
-            // Blur can remove or cover the field that was tapped.
-            if self.visible_mount(id) != Some(mount) {
+            // Blur can remove or cover the next editor.
+            if target.is_some_and(|(id, mount)| self.visible_mount(id) != Some(mount)) {
                 return Verdict::Accepted;
             }
         }
-        if listens(self, id, EventKind::Focus) {
-            let verdict = self.deliver_action(id, EventKind::Focus, None, writes);
+        if let Some((id, _)) = target {
+            let verdict = self.dispatch_focus(id, true, writes, Verdict::Accepted);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
         }
-        self.inspect.dev.as_mut().unwrap().focused_field = Some(target);
+        self.inspect.dev.as_mut().unwrap().focused_field = target;
         Verdict::Accepted
+    }
+
+    fn autofocus_candidates(&mut self) -> Vec<(SlotId, u32)> {
+        let mut candidates = Vec::new();
+        let Some(seen) = self.inspect.dev.as_mut().unwrap().autofocus.as_mut() else {
+            return candidates;
+        };
+        let session = self.session.as_ref().unwrap();
+        if seen.epoch == Some(session.core().scene_base().head) {
+            return candidates;
+        }
+        let reader = session.reader();
+        let style = session.style_reader();
+        seen.epoch = Some(reader.epoch());
+        // A retained field cannot retry if it lost focus or its flag changed.
+        let previous = core::mem::take(&mut seen.fields);
+        for (row, _) in reader.preorder(&self.view.sites.roots).flatten() {
+            let id = row.id;
+            if !matches!(
+                self.view.sites.site(session.core(), id),
+                Some((Kind::Field, _))
+            ) {
+                continue;
+            }
+            let mount = style.list_generation(id).unwrap_or(row.mount_generation);
+            seen.fields.insert(id, mount);
+            if previous.get(&id) != Some(&mount)
+                && row.properties.flag(PropId::Autofocus as u16) == Some(true)
+            {
+                candidates.push((id, mount));
+            }
+        }
+        candidates
+    }
+
+    fn focus_target(&self, node: u32) -> Option<(SlotId, u32)> {
+        let session = self.session.as_ref()?;
+        let id = session.reader().resolve(node)?;
+        let (Kind::Field, _) = self.view.sites.site(session.core(), id)? else {
+            return None;
+        };
+        Some((id, self.visible_mount(id)?))
+    }
+
+    pub(super) fn present_focus(&mut self, writes: &mut Vec<Write>) -> Result<bool, Verdict> {
+        self.resolve_host_commands();
+        let commands: Vec<_> = self
+            .window
+            .resolved_host_commands
+            .extract_if(.., |cmd| {
+                matches!(cmd, HostCommand::Focus(_) | HostCommand::Blur)
+            })
+            .collect();
+        let mut candidates = self.autofocus_candidates();
+        let changed = !commands.is_empty();
+        for command in commands {
+            // Blur dismisses the old editor. Only a named focus request replaces
+            // a new page's autofocus request.
+            let target = match command {
+                HostCommand::Blur => None,
+                HostCommand::Focus(node) => {
+                    candidates.clear();
+                    let Some(target) = self.focus_target(node) else {
+                        continue;
+                    };
+                    Some(target)
+                }
+                _ => unreachable!(),
+            };
+            let verdict = self.change_focus(target, writes);
+            if verdict != Verdict::Accepted {
+                return Err(verdict);
+            }
+        }
+        if candidates.is_empty() || self.authored_focus().is_some() {
+            return Ok(changed);
+        }
+        let Some(target) = candidates
+            .into_iter()
+            .find(|&(id, mount)| self.visible_mount(id) == Some(mount))
+        else {
+            return Ok(changed);
+        };
+        match self.change_focus(Some(target), writes) {
+            Verdict::Accepted => Ok(true),
+            other => Err(other),
+        }
     }
 
     pub(crate) fn authored_press(
@@ -226,7 +316,10 @@ where
         }
         let session = self.session.as_ref()?;
         if !context && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
-            return Some(self.focus_field(id, writes));
+            let Some(mount) = self.visible_mount(id) else {
+                return Some(Verdict::Dropped);
+            };
+            return Some(self.change_focus(Some((id, mount)), writes));
         }
         let reader = session.reader();
         let button = reader.get(id)?;
