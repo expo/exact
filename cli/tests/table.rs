@@ -4,6 +4,8 @@
 
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "table/ios.rs"]
+mod ios;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]

@@ -439,10 +439,23 @@ pub fn check_ios_plan(
         );
     }
     for (site, name) in crate::selection::style_refusals_for_product(plan, tier2, canvas) {
+        let key = Some(format!("host.ios.node.{site}.style.{name}"));
+        if let Some((id, message)) =
+            exact_apple_stamp::classify::touch_action_refusal(plan, site, name)
+        {
+            refusals.push(IosAdmissionRefusal {
+                nodes: vec![NodesId(site)],
+                binding: Some(id),
+                key,
+                message,
+                guidance: Some(exact_apple_stamp::classify::TOUCH_ACTION_HINT.into()),
+            });
+            continue;
+        }
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
             binding: None,
-            key: Some(format!("host.ios.node.{site}.style.{name}")),
+            key,
             message: format!("UIKit cannot present {name} on plan node {site}"),
             guidance: Some(if name.ends_with("DragFor") {
                 format!("Give {name} one literal ancestor id and bind its release action on the handle. A photo also needs transformgeometry and a clipping parent.")
