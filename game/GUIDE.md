@@ -897,7 +897,7 @@ pub fn window() -> Options<GuideGame> {
 }
 ```
 
-What goes wrong: a script given without `--held` is refused as “a script needs a held clock; fix: add --held”.
+To time the same route, run `--seconds 20 --input FILE` in a window or add `--offscreen`. Use a start without a persistent store and a script of device events only. The script replaces physical input. Each event reaches its tick even when one frame spans several ticks. Allow time to run past the last event. To check the final simulation hash, repeat with `--held --input FILE --ticks N --hash`, using the reported tick for `N` and the printed `--size` and `--scale`. Keep the window size fixed because pointer positions are in pixels.
 
 ## 16. When it is slow or large
 
