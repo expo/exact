@@ -1,4 +1,4 @@
-//! Top-level ES component factory emission for Format-6 `component_defs`/`component_uses`
+//! Top-level ES component factory emission for `component_defs`/`component_uses`
 //! (`LLP 1243.002` D3).
 //!
 //! Each compiled-once `component_defs` entry lowers once to a sibling top-level factory
@@ -16,26 +16,23 @@ use crate::{
     expr::{self, Scope},
     plan::Plan,
     projection::styles::{css_name, disposition, Disposition, Printer},
-    projection::{enclosing_arm, enclosing_region_arm},
     resource::quote,
 };
 use exact_kernel_style::StyleId;
 use exact_plan::{
-    ArmsId, BindingsRow, Code, ComponentDefsId, ComponentUsesId, DerivesId, Opcode, RegionKind,
-    TypeKind,
+    BindingsRow, Code, ComponentDefsId, ComponentUsesId, DerivesId, Opcode, TypeKind,
 };
 
-/// Runtime helper formatting a dynamic numeric or SVG tint style binding inside a compiled-once
-/// component.
-pub(crate) fn dynamic_numeric_style(
+/// Format a numeric or tint binding that reads a component prop.
+pub(crate) fn dynamic_style(
     plan: &Plan,
     b: &BindingsRow,
     scope: &Scope,
     leaf: &mut impl FnMut(&exact_plan::Value) -> Result<String, String>,
 ) -> Result<Option<String>, String> {
-    if scope.component_def.is_none() {
+    let Some((def, start, len, _)) = scope.component_def else {
         return Ok(None);
-    }
+    };
     let Some(style_id) = StyleId::from_bit(u32::from(b.id)) else {
         return Ok(None);
     };
@@ -47,11 +44,27 @@ pub(crate) fn dynamic_numeric_style(
         // printer keep the expression's unit, just as it does for an inline use.
         Printer::Length if crate::bindings::styles::numeric(b).is_some() => return Ok(None),
         Printer::Px | Printer::Length | Printer::Number | Printer::Percent => {}
-        _ => return svg_tint_style(plan, b, scope, leaf),
+        _ if style_id == StyleId::TextColor => {}
+        _ => return Ok(None),
     }
     let ops = exact_plan::bytecode::instructions(plan.code(b.expr))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
+    if style_id == StyleId::TextColor {
+        let [load, ret] = ops.as_slice() else {
+            return Ok(None);
+        };
+        if load.op != Opcode::LoadDerive || ret.op != Opcode::Return {
+            return Ok(None);
+        }
+        let prop = load.args[0] as u32;
+        if !(start..start + len).contains(&prop)
+            || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+        {
+            return Ok(None);
+        }
+        return svg_tint_style(plan, def, prop - start, leaf);
+    }
     let reads_numeric_prop = ops.iter().any(|i| {
         i.op == Opcode::LoadDerive
             && plan
@@ -78,96 +91,44 @@ pub(crate) fn dynamic_numeric_style(
     Ok(Some(expr))
 }
 
-// The scope around a use site, across slot fills, lets `finite` lower its argument's conditions.
-fn use_arg_scope(plan: &Plan, u: &exact_plan::ComponentUsesRow) -> Scope {
-    let site = |arm: Option<ArmsId>, node: Option<exact_plan::NodesId>| {
-        arm.or_else(|| node.and_then(|n| enclosing_arm(plan, n)))
-    };
-    let (mut arm, mut chain) = (site(u.arm, u.parent), vec![]);
-    while let Some(a) = arm.filter(|a| !chain.contains(a)) {
-        chain.push(a);
-        arm = enclosing_region_arm(plan, plan.region(plan.arm(a).region)).or_else(|| {
-            let uf = plan
-                .component_use_frames
-                .iter()
-                .find(|f| f.slot_arm == Some(a))?;
-            let used = plan.component_use(uf.use_id);
-            site(used.arm, used.parent)
-        });
-    }
-    let mut s = Scope::default();
-    let mut defs = plan.component_defs.iter().enumerate();
-    if let Some((i, d)) = defs.find(|(_, d)| Some(&d.arm) == chain.last()) {
-        let region = plan.arm(d.arm).region;
-        s.component_def = Some((i as u32, d.props.start, d.props.len, region.0));
-    }
-    for &a in chain.iter().rev() {
-        let id = plan.arm(a).region;
-        let region = plan.region(id);
-        let first = region.arms.iter().next() == Some(a);
-        let (v, i) = match region.kind {
-            RegionKind::Each => (Some("v".into()), Some("i".into())),
-            RegionKind::Match if first => (Some("v".into()), None),
-            _ => (None, None),
-        };
-        s = s.with(v, i, false).in_region(id.0);
-    }
-    s
-}
-
-/// Print a direct string prop bound to `color` inside a compiled-once component as a lookup
-/// over every finite string its uses pass, each formatted by `leaf` (`LLP 1191` S4a,
-/// `LLP 1243.002` D4).
+/// Format each possible tint once. The caller still passes the original string
+/// because other bindings in the same body can also read the prop.
 fn svg_tint_style(
     plan: &Plan,
-    b: &BindingsRow,
-    scope: &Scope,
+    def: u32,
+    index: u32,
     leaf: &mut impl FnMut(&exact_plan::Value) -> Result<String, String>,
 ) -> Result<Option<String>, String> {
-    let (Some((def, start, len, _)), Some(StyleId::TextColor)) =
-        (scope.component_def, StyleId::from_bit(u32::from(b.id)))
-    else {
-        return Ok(None);
-    };
-    let ops = exact_plan::bytecode::instructions(plan.code(b.expr)).collect::<Vec<_>>();
-    let prop = match ops.as_slice() {
-        [Ok(load), Ok(ret)] if load.op == Opcode::LoadDerive && ret.op == Opcode::Return => {
-            u32::try_from(load.args[0])
-                .ok()
-                .filter(|d| (start..start + len).contains(d))
-        }
-        _ => None,
-    };
-    let Some(prop) =
-        prop.filter(|&d| plan.type_(plan.derive(DerivesId(d)).ty).kind == TypeKind::String)
-    else {
-        return Ok(None);
-    };
-    let index = prop - start;
-    let mut values = std::collections::BTreeSet::new();
+    let mut colors = std::collections::BTreeMap::new();
     for u in plan.component_uses.iter().filter(|u| u.def.0 == def) {
-        let Some(arg) = u.args.iter().nth(index as usize) else {
-            return Ok(None);
-        };
-        let mut add = |v: &exact_plan::Value| {
-            values.insert(v.as_str().ok_or("tint")?.to_owned());
-            Ok(String::new())
-        };
-        if expr::finite(plan, plan.arg(arg).expr, &use_arg_scope(plan, u), &mut add).is_err() {
-            return Ok(None);
-        }
+        let arg = u
+            .args
+            .iter()
+            .nth(index as usize)
+            .ok_or("missing tint argument")?;
+        expr::finite(
+            plan,
+            plan.arg(arg).expr,
+            &Scope::at_use(plan, u),
+            &mut |v| {
+                let key = quote(v.as_str().ok_or("expected a string tint")?);
+                if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {
+                    entry.insert(leaf(v)?);
+                }
+                Ok(String::new())
+            },
+        )?;
     }
-    let leaves = values
-        .iter()
-        .map(|v| Ok((quote(v), leaf(&exact_plan::Value::str(v))?)));
-    let map = leaves.collect::<Result<Vec<_>, String>>()?;
-    Ok(match map.as_slice() {
-        [] => None,
-        [(_, css)] => Some(css.clone()),
+    Ok(match colors.len() {
+        0 => None,
+        1 => colors.into_values().next(),
         _ => {
-            let map: Vec<_> = map.iter().map(|(k, css)| format!("{k}:{css}")).collect();
-            let entries = map.join(",");
-            Some(format!("({{{entries}}}[$p[{index}]]??\"\")"))
+            let entries = colors
+                .into_iter()
+                .map(|(k, css)| format!("{k}:{css}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            Some(format!("({{{entries}}}[$p[{index}]])"))
         }
     })
 }
@@ -380,6 +341,9 @@ pub(crate) fn emit_use_call(
 }
 
 #[cfg(test)]
+#[path = "../tests/support/component_dom.rs"]
+mod component_dom;
+#[cfg(test)]
 #[path = "component_factories_tests.rs"]
 mod length_tests;
 
@@ -389,23 +353,7 @@ pub(crate) mod tests {
     use crate::{build, build_unmeasured, Build};
     use std::path::Path;
 
-    pub(super) fn extract_scripts(html: &str) -> String {
-        let mut out = String::new();
-        let mut rest = html;
-        while let Some(start) = rest.find("<script") {
-            let after_open = &rest[start..];
-            let Some(gt) = after_open.find('>') else {
-                break;
-            };
-            let body = &after_open[gt + 1..];
-            let Some(end) = body.find("</script>") else {
-                break;
-            };
-            out.push_str(&body[..end]);
-            rest = &body[end + "</script>".len()..];
-        }
-        out
-    }
+    pub(super) use super::component_dom::extract_scripts;
 
     pub(crate) fn collect_function_spans(js: &str) -> Vec<FunctionSpan> {
         use oxc_ast::AstKind;
@@ -668,91 +616,9 @@ component ItemCard
         check_chunk_ratchets(js.len(), &spans)
             .expect("Slice B framed component chunk must pass hoisting ratchets");
 
-        // Verify behavioral execution of emitted JS in Node (if `node` is present) or
-        // verify DOM/event structure cleanly via OXC parse (already asserted above).
-        if let Ok(output) = std::process::Command::new("node")
-            .arg("-e")
-            .arg(
-                r#"
-const script = process.argv[1];
-// Minimal DOM mock implementing createElement/textContent/dataset/onclick/children/remove/etc.
-class Elem {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.localName = tag.toLowerCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.style = {};
-    this._text = '';
-    this.parentElement = null;
-    this.onclick = null;
-  }
-  get firstElementChild() { return this.children[0] || null; }
-  get parentNode() { return this.parentElement; }
-  replaceWith() { this.remove(); }
-  get nextElementSibling() {
-    if (!this.parentElement) return null;
-    const i = this.parentElement.children.indexOf(this);
-    return this.parentElement.children[i + 1] || null;
-  }
-  get firstChild() { return this._textNode || this.children[0] || null; }
-  get textContent() { return this._textNode ? this._textNode.data : ''; }
-  set textContent(v) { this._textNode = { data: String(v) }; }
-  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  removeAttribute(k) { this.attributes.delete(k); }
-  appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
-  insertBefore(c, ref) {
-    if (c.parentElement) c.parentElement.removeChild(c);
-    c.parentElement = this;
-    const i = ref ? this.children.indexOf(ref) : -1;
-    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
-    return c;
-  }
-  removeChild(c) {
-    const i = this.children.indexOf(c);
-    if (i >= 0) this.children.splice(i, 1);
-    c.parentElement = null;
-    return c;
-  }
-  remove() { if (this.parentElement) this.parentElement.removeChild(this); }
-  contains(n) {
-    if (n === this) return true;
-    return this.children.some(c => c.contains(n));
-  }
-  closest() { return null; }
-  replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n); }
-}
-const root = new Elem('div');
-const cur = new Elem('script');
-root.appendChild(cur);
-globalThis.document = {
-  currentScript: cur,
-  createElement: t => new Elem(t),
-  createElementNS: (_, t) => new Elem(t),
-  querySelectorAll: () => [],
-};
-globalThis.addEventListener = () => {};
-globalThis.window = globalThis;
-globalThis.structuredClone = globalThis.structuredClone || (v => new Map([...v].map(([k, val]) => [k, { ...val }])));
-// Run activation script with cold-adopt turned into a full initial patch onto `root`.
-const parts = script.split('(()=>{');
-let main = parts.length > 1 ? '(()=>{' + parts.slice(1).join('(()=>{') : script;
-main = main.replace('if(r._log?.length)adopt(r,view());', 'patch(r,view());');
-main = main.replace('adopt(r,view());', 'patch(r,view());');
-new Function(main)();
-function walk(n, out = []) {
-  if (n.textContent) out.push(n.textContent);
-  for (const c of n.children) walk(c, out);
-  return out;
-}
-function buttons(n, out = []) {
-  if (n.localName === 'button') out.push(n);
-  for (const c of n.children) buttons(c, out);
-  return out;
-}
-const ev = () => ({ stopPropagation() {}, preventDefault() {} });
+        super::component_dom::run(
+            &js,
+            r#"
 const t0 = walk(root);
 if (JSON.stringify(t0) !== JSON.stringify(['picked:none', 'Alpha', 'Toggle', 'Pick', 'Beta', 'Toggle', 'Pick'])) {
   throw new Error('boot mismatch: ' + JSON.stringify(t0));
@@ -769,23 +635,8 @@ const t2 = walk(root);
 if (JSON.stringify(t2) !== JSON.stringify(['picked:second:b', 'Alpha', 'Toggle', 'open:a', 'Pick', 'Beta', 'Toggle', 'Pick'])) {
   throw new Error('after pick b mismatch: ' + JSON.stringify(t2));
 }
-console.log('NODE_SLICE_B_OK');
 "#,
-            )
-            .arg(&js)
-            .output()
-        {
-            assert!(
-                output.status.success(),
-                "Slice B JS runtime parity failed:\nstdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(
-                String::from_utf8_lossy(&output.stdout).contains("NODE_SLICE_B_OK"),
-                "expected NODE_SLICE_B_OK"
-            );
-        }
+        );
 
         // 2. Curve D: depth-12 binary-branch slot wrappers (2^12 = 4,096 virtual leaf sites)
         let dir_d = tempfile::tempdir().unwrap();
