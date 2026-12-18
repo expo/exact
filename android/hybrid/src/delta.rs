@@ -547,52 +547,54 @@ impl Session {
             for row in &rev.fields {
                 add_mask(row.node, MASK_META_STR);
             }
+            #[cfg(exact_native)]
+            for row in &rev.field_insets {
+                if crate::fields::is_textarea(snapshot, row.node) {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
             #[cfg(exact_canvas_images)]
             for row in &rev.imagery {
                 add_mask(row.node, MASK_TEXT_STYLE);
             }
             for r in &rev.removals {
                 let id = r.key as u32;
-                let bit = match r.table {
-                    t if t == Table::Authored as u32 => MASK_GEOM,
+                let bit = match Table::of(r.table) {
+                    Some(Table::Authored) => MASK_GEOM,
                     #[cfg(exact_native)]
-                    t if t == Table::ScrollPosition as u32 => MASK_GEOM,
+                    Some(Table::ScrollPosition) => MASK_GEOM,
                     #[cfg(exact_native)]
-                    t if crate::core_engine::SNAP
-                        && (t == Table::SnapPort as u32 || t == Table::SnapArea as u32) =>
-                    {
+                    Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM
                     }
-                    t if t == Table::Paint as u32 => MASK_PAINT,
-                    t if t == Table::TextColour as u32
-                        || t == Table::Font as u32
-                        || t == Table::Heading as u32
-                        || t == Table::TextStyle as u32 =>
-                    {
+                    Some(Table::Paint) => MASK_PAINT,
+                    Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
                     }
                     #[cfg(exact_native)]
-                    t if t == Table::Effect as u32 => MASK_TEXT_STYLE,
+                    Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
-                    t if t == Table::Material as u32 => MASK_PAINT,
+                    Some(Table::Material) => MASK_PAINT,
                     #[cfg(exact_dynamic_colours)]
-                    t if t == Table::ColourRoles as u32 => MASK_PAINT | MASK_TEXT_STYLE,
+                    Some(Table::ColourRoles) => MASK_PAINT | MASK_TEXT_STYLE,
                     #[cfg(exact_canvas_images)]
-                    t if t == Table::ImageStyle as u32 => MASK_TEXT_STYLE,
-                    t if t == Table::ClipRect as u32 => MASK_CLIP,
-                    t if t == Table::Text as u32 => MASK_TEXT_STR,
-                    t if t == Table::Label as u32 => MASK_META_STR,
+                    Some(Table::ImageStyle) => MASK_TEXT_STYLE,
+                    Some(Table::ClipRect) => MASK_CLIP,
+                    Some(Table::Text) => MASK_TEXT_STR,
+                    Some(Table::Label) => MASK_META_STR,
                     #[cfg(exact_native)]
-                    t if t == Table::FieldHints as u32 => MASK_META_STR,
+                    Some(Table::FieldHints) => MASK_META_STR,
+                    #[cfg(exact_native)]
+                    Some(Table::FieldInsets) if crate::fields::is_textarea(snapshot, id) => {
+                        MASK_META_STR
+                    }
                     #[cfg(all(exact_native, exact_date_input))]
-                    t if t == Table::FormControl as u32 => MASK_META_STR,
+                    Some(Table::FormControl) => MASK_META_STR,
                     #[cfg(exact_canvas_images)]
-                    t if t == Table::ImageSource as u32 => MASK_META_STR | MASK_TEXT_STYLE,
-                    _ => 0,
+                    Some(Table::ImageSource) => MASK_META_STR | MASK_TEXT_STYLE,
+                    _ => continue,
                 };
-                if bit != 0 {
-                    add_mask(id, bit);
-                }
+                add_mask(id, bit);
             }
         }
         self.cover_roots = covered;
@@ -709,24 +711,13 @@ impl Session {
         let ignore_colour_scope = false;
         let mut buf = std::mem::take(&mut self.delta_buf);
         buf.clear();
-        push_u64(&mut buf, revision);
+        buf.extend_from_slice(&revision.to_le_bytes());
         push_u32(&mut buf, generation);
         buf.push(u8::from(whole));
 
-        push_u32(&mut buf, self.roots.len() as u32);
-        for &r in &self.roots {
-            push_u32(&mut buf, r);
-        }
-
-        push_u32(&mut buf, removed.len() as u32);
-        for &id in removed {
-            push_u32(&mut buf, id);
-        }
-
-        push_u32(&mut buf, renewed.len() as u32);
-        for &id in renewed {
-            push_u32(&mut buf, id);
-        }
+        push_ids(&mut buf, &self.roots);
+        push_ids(&mut buf, removed);
+        push_ids(&mut buf, renewed);
 
         if whole {
             self.prev_quiet.clear();
@@ -1123,10 +1114,7 @@ impl Session {
             }
 
             if mask & MASK_CHILDREN != 0 {
-                push_u32(&mut buf, item.children.len() as u32);
-                for &c in &item.children {
-                    push_u32(&mut buf, c);
-                }
+                push_ids(&mut buf, &item.children);
             }
 
             if mask & MASK_TEXT_STR != 0 {
@@ -1389,9 +1377,11 @@ fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
+fn push_ids(buf: &mut Vec<u8>, ids: &[u32]) {
+    push_u32(buf, ids.len() as u32);
+    for &id in ids {
+        push_u32(buf, id);
+    }
 }
 
 #[inline]
