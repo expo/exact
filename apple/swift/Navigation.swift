@@ -382,14 +382,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         if let id, self.interactiveChromeCoords[id] == coordId {
           self.interactiveChromeCoords[id] = nil
         }
-        self.takePendingBar(key, modal: modal)
+        self[keyPath: self.pendingBar(modal)][key] = nil
         self.reconcileEntriesWithoutAnimation()
       })
   }
-  @discardableResult
-  private func takePendingBar(_ key: UInt32, modal: Bool) -> Bool? {
-    modal
-      ? pendingModalBarHidden.removeValue(forKey: key) : pendingBarHidden.removeValue(forKey: key)
+  private func pendingBar(_ modal: Bool) -> ReferenceWritableKeyPath<SessionView, [UInt32: Bool]> {
+    modal ? \.pendingModalBarHidden : \.pendingBarHidden
   }
   private func reconcileEntriesWithoutAnimation() {
     UIView.performWithoutAnimation {
@@ -409,11 +407,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     let nav = modal ? modals.navigation[key] : navigation[key]
     let coordinator = pending ? nil : nav?.transitionCoordinator
     guard pending || isInteractiveTransition(coordinator) else { return false }
-    if modal {
-      pendingModalBarHidden[key] = hidden
-    } else {
-      pendingBarHidden[key] = hidden
-    }
+    self[keyPath: pendingBar(modal)][key] = hidden
     if let nav, let coordinator {
       scheduleInteractiveChromeApply(key: key, modal: modal, nav: nav, coordinator: coordinator)
     }
@@ -444,16 +438,16 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     interactiveChromeCoords.removeValue(forKey: navId)
     let currentNav = modal ? modals.navigation[key] : navigation[key]
     guard let nav, currentNav === nav else {
-      takePendingBar(key, modal: modal)
+      self[keyPath: pendingBar(modal)][key] = nil
       return
     }
     if let active = nav.transitionCoordinator, isInteractiveTransition(active) {
       scheduleInteractiveChromeApply(key: key, modal: modal, nav: nav, coordinator: active)
       return
     }
-    guard let hidden = takePendingBar(key, modal: modal), snapshot != nil, !installing else {
-      return
-    }
+    guard let hidden = self[keyPath: pendingBar(modal)].removeValue(forKey: key),
+      snapshot != nil, !installing
+    else { return }
     if !cancelled, interactiveSwipeAwaitsBack(nav, from: from, to: to) { return }
     UIView.performWithoutAnimation {
       #if NAV_CHROME
