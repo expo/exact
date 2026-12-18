@@ -64,8 +64,8 @@ fn value<'a>(plan: &'a Plan, code: exact_plan::Code) -> Value<'a> {
 
 /// Name the unresolved read without evaluating the condition beside the compiler.
 fn operand(plan: &Plan, code: exact_plan::Code) -> String {
-    use exact_plan::{bytecode::instructions, Operand};
-    for instruction in instructions(&plan.read_code_at(code).0) {
+    use exact_plan::{bytecode::instructions_of, Operand};
+    for instruction in instructions_of(plan.read_code_at(code).0) {
         let exact_plan::bytecode::Instruction { op, args, .. } = instruction.unwrap();
         if matches!(op, Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound | Opcode::LoadParam) {
             return format!("not a constant: {op:?}");
