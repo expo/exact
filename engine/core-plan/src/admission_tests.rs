@@ -233,3 +233,30 @@ fn indexed_repeated_bindings_keep_exact_counts_sites_and_fail_closed_verdicts() 
     let a = unlinked_product.admit(&stateful).unwrap();
     assert_eq!(a.missing.get("evaluator.body-unlinked"), Some(&10));
 }
+
+#[test]
+fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
+    let plan = contract::compile(
+        "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(orientationlock_required(&plan));
+    assert!(!wakelock_required(&plan));
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::Portable,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        for linked in [false, true] {
+            let links = DYNAMIC.with_wakelock(!linked).with_orientationlock(linked);
+            let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
+            let allowed = linked && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+            assert_eq!(
+                admission.missing.contains_key("prop.orientationlock"),
+                !allowed
+            );
+            assert_eq!(links.selection(), DYNAMIC.selection());
+        }
+    }
+}
