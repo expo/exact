@@ -111,8 +111,11 @@ fn an_unrelated_edit_costs_a_thousand_holders_nothing() {
 
 #[test]
 fn orientation_adds_no_allocations_to_a_label_edit_or_idle_take() {
-    let plain = costs("", 1000);
-    let locked = costs(r#"orientationlock="landscape""#, 1000);
-    eprintln!("edit and idle (allocations, bytes) with locks {locked:?}, without {plain:?}");
-    assert_eq!(locked, plain);
+    for rows in [100, 1000] {
+        let plain = costs("", rows);
+        let locked = costs(r#"orientationlock="landscape""#, rows);
+        eprintln!("{rows} rows, edit and idle (allocations, bytes) with locks {locked:?}, without {plain:?}");
+        assert_eq!(locked, plain);
+        assert_eq!(locked[1], (0, 0));
+    }
 }

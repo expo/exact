@@ -85,29 +85,16 @@ pub(crate) fn carried(prop: u16) -> Option<K> {
 pub(crate) const WAKELOCK_KEY: &str = "prop.wakelock";
 pub(crate) const WAKELOCK_COLUMN: Lower = Column(crate::vocab::PropId::Wakelock as u16, K::Str);
 
-/// Whether this build can admit the wake request: a device or web archive only where its
-/// plan binds it (`exact_wakelock`), and every host tool, check and hostless session. No
-/// other product carries its row, column or grammar (P9).
-pub(crate) const WAKE_ROWS: bool = cfg!(any(
-    exact_wakelock,
-    not(any(
-        target_os = "ios",
-        target_os = "android",
-        target_family = "wasm",
-        exact_host_appkit
-    ))
+// Host tools and hostless sessions know both grammars. Each device archive
+// admits only the screen requests selected by its plan.
+const HOST_TOOL: bool = !cfg!(any(
+    target_os = "ios",
+    target_os = "android",
+    target_family = "wasm",
+    exact_host_appkit
 ));
-
-/// The host tool and hostless reader know the grammar. Only selected device archives do.
-pub(crate) const ORIENTATION_ROWS: bool = cfg!(any(
-    exact_orientationlock,
-    not(any(
-        target_os = "ios",
-        target_os = "android",
-        target_family = "wasm",
-        exact_host_appkit
-    ))
-));
+pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
+pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
 
 /// A screen request carries its validated word.
 pub(crate) fn held_kind(prop: u16) -> Option<K> {

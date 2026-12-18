@@ -500,14 +500,8 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         i += 1;
     }
     assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
-    assert!(
-        mask & (LITERAL_COLOURS
-            | DECODE_COMPONENTS
-            | CLIPBOARD_WRITER
-            | WAKELOCK
-            | ORIENTATIONLOCK)
-            == 0
-    );
+    let providers = CLIPBOARD_WRITER | WAKELOCK | ORIENTATIONLOCK;
+    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | providers) == 0);
     assert!(
         mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0

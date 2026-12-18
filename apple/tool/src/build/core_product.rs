@@ -253,9 +253,8 @@ impl Selected {
         standalone: bool,
     ) -> std::result::Result<(), String> {
         self.button_metrics = super::button_metrics::sized(plan);
-        if self.button_metrics
-            && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)))
-        {
+        let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
+        if self.button_metrics && !per_app {
             return Err(super::button_metrics::UNSUPPORTED.into());
         }
         let local = super::native_views::local::has_calls(plan)
@@ -271,7 +270,7 @@ impl Selected {
             self.wakelock = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
-            if !standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) {
+            if !per_app {
                 return Err(message.into());
             }
             self.orientationlock = true;

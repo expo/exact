@@ -70,6 +70,14 @@ fn every_word_narrows_the_manifest_and_platform_intersection() {
             );
             assert_eq!(mask & !base, 0);
         }
+        if word == "natural" {
+            let conflicts = app.reports("orientationlock conflict");
+            for bit in [1, 2, 8, 4] {
+                let next = app.engine.observe_orientation(ALL, ALL, bit, 2).unwrap();
+                assert_eq!(next.mask, bit);
+                assert_eq!(app.reports("orientationlock conflict"), conflicts);
+            }
+        }
         let before = app.engine.orientationlock();
         for bad in [(1, 2, 1, 0), (15, 15, 3, 0), (15, 15, 1, 12)] {
             assert!(app

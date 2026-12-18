@@ -257,8 +257,7 @@ fn state(properties: &exact_core::scene_delta::Properties) -> (u32, u32) {
     )
 }
 
-/// The kind of the column a property of this ordinal is carried as, the admitted wake
-/// request's among them.
+/// The column kind for a property, including selected screen requests.
 pub fn carried_kind(prop: u16) -> Option<Kind> {
     (COLUMNS.kind)(prop)
 }

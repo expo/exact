@@ -411,6 +411,12 @@ fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
     .unwrap();
     assert!(orientationlock_required(&plan));
     assert!(!wakelock_required(&plan));
+    // A reader cannot consume a column the product omitted.
+    let without_columns = DYNAMIC
+        .with_orientationlock(true)
+        .admit_linked::<false, 0>(&plan)
+        .unwrap();
+    assert!(without_columns.missing.contains_key("prop.orientationlock"));
     for host in [
         AdmissionHost::UIKit,
         AdmissionHost::Portable,

@@ -785,13 +785,8 @@ pub struct OrientationSample {
     pub observed: u8,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OrientationRecord {
-    pub incarnation: u64,
-    pub revision: u64,
-    pub mask: u8,
-}
+#[cfg(any(exact_orientationlock, test))]
+pub use exact_core_engine::orientation::Orientation as OrientationRecord;
 
 /// # Safety
 /// The session is live and exclusive and `out` is writable. An invalid sample
@@ -815,11 +810,7 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     ) else {
         return false;
     };
-    *out = OrientationRecord {
-        incarnation: state.incarnation,
-        revision: state.revision,
-        mask: state.mask,
-    };
+    *out = state;
     true
 }
 

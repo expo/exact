@@ -76,13 +76,8 @@ pub(crate) struct Holders {
 impl Holders {
     /// The holders of a session of `plan`.
     pub fn of(plan: &exact_plan::Plan) -> Self {
-        let wakelock = exact_core_plan::vocab::PropId::Wakelock as u16;
-        let bound = plan
-            .bindings
-            .iter()
-            .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == wakelock);
         Self {
-            bound,
+            bound: exact_core_plan::wakelock_required(plan),
             ..Self::default()
         }
     }

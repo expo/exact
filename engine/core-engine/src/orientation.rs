@@ -18,6 +18,7 @@ use exact_plan::orientation::{types, ALL};
 use exact_schema::PropId;
 
 /// Latest desired interface orientations, in plan bit order.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Orientation {
     pub incarnation: u64,
@@ -234,8 +235,9 @@ impl Holders {
                 .copied()
                 .filter(|(_, bits)| bits & self.base != self.base)
                 .collect();
-            if self.conflicts.insert(sites.clone()) {
+            if !self.conflicts.contains(&sites) {
                 lines.push(format!("orientationlock conflict at sites (site, mask) {sites:?}. Using the allowed mask {mask}."));
+                self.conflicts.insert(sites);
             }
         }
         if self.state.mask != mask {
@@ -248,28 +250,17 @@ impl Holders {
         if (base, natural, observed) == (self.base, self.natural, self.observed) {
             return;
         }
-        let changed = base != self.base;
+        let mut changed = base != self.base;
         if self.natural != 0 && natural != self.natural {
-            for id in self
-                .holders
-                .iter()
-                .filter_map(|(&id, h)| {
+            self.pending
+                .extend(self.holders.iter().filter_map(|(&id, h)| {
                     (h.request == Request::Natural && matches!(h.active, Activation::Mask(_)))
                         .then_some(id)
-                })
-                .collect::<Vec<_>>()
-            {
-                let holder = self.holders.get_mut(&id).unwrap();
-                holder.active = Activation::Pending;
-                let site = holder.site;
-                self.count(site, self.natural, false);
-                self.pending.insert(id);
-            }
+                }));
         }
         self.base = base;
         self.natural = natural;
         self.observed = observed;
-        let mut resolved = false;
         for id in core::mem::take(&mut self.pending) {
             let holder = self.holders.get_mut(&id).unwrap();
             let mask = if holder.request == Request::Current {
@@ -280,13 +271,16 @@ impl Holders {
             if mask == 0 {
                 self.pending.insert(id);
             } else {
-                holder.active = Activation::Mask(mask);
+                let old = core::mem::replace(&mut holder.active, Activation::Mask(mask));
                 let site = holder.site;
+                if let Activation::Mask(previous) = old {
+                    self.count(site, previous, false);
+                }
                 self.count(site, mask, true);
-                resolved = true;
+                changed = true;
             }
         }
-        if changed || resolved {
+        if changed {
             self.commit(lines);
         }
     }

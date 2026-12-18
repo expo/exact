@@ -332,11 +332,8 @@ pub fn admit_ios(plan: &Plan, with_images: bool) -> Result<Admission, String> {
     if with_images {
         links.property_mask |= exact_core_plan::IMAGES;
     }
-    let admission = links
-        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
-        .with_wakelock(exact_core_plan::wakelock_required(plan))
-        .with_orientationlock(exact_core_plan::orientationlock_required(plan))
-        .admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
+    links.property_mask |= provider_mask(AdmissionHost::UIKit, plan);
+    let admission = links.admit_on(AdmissionHost::UIKit, plan, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     Ok(admission)
 }
@@ -427,13 +424,19 @@ pub(super) fn require_presenters(
     Ok(())
 }
 
-pub(crate) fn host_flags(host: AdmissionHost, p: &Plan) -> (bool, bool, bool) {
-    let clipboard_writer = matches!(
-        host,
-        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) && exact_core_plan::clipboard_writer_required(p);
-    let orientation = host == AdmissionHost::UIKit && exact_core_plan::orientationlock_required(p);
-    let wakelock = matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas)
-        && exact_core_plan::wakelock_required(p);
-    (clipboard_writer, orientation, wakelock)
+/// Admission and the generated product must agree on which host readers are present.
+pub(super) fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
+    use exact_core_plan as core;
+    use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    let mut mask = 0;
+    if matches!(host, UIKit | AppKit | AndroidCanvas) && core::clipboard_writer_required(plan) {
+        mask |= core::CLIPBOARD_WRITER;
+    }
+    if matches!(host, UIKit | AndroidCanvas) && core::wakelock_required(plan) {
+        mask |= core::WAKELOCK;
+    }
+    if host == UIKit && core::orientationlock_required(plan) {
+        mask |= core::ORIENTATIONLOCK;
+    }
+    mask
 }
