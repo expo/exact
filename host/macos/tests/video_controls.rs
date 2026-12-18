@@ -96,17 +96,13 @@ fn seeded_avkit_is_linked_only_for_a_plan_that_can_show_controls() {
 
     // The build names AVKit's source and framework once, each behind the selection.
     let build = include_str!("../src/build.rs");
-    for line in [
-        "swift_sources.push(swift_dir.join(\"VideoControls.swift\"));",
-        "swift_args.extend(strings(&[\"-framework\", \"AVKit\"]));",
-    ] {
-        let (before, after) = build.split_once(line).unwrap();
-        assert!(before.trim_end().ends_with("if selected.video_controls {"));
-        assert!(!after.contains(line));
-    }
-    // The shared development host lists its sources. A plan with controls gets its own host.
-    assert!(!build.contains("\"VideoControls.swift\","));
-    assert!(build.contains("|| exact_core_link::plan_uses_video_controls(plan)"));
+    let (before_source, after_source) = build
+        .split_once("(s.video_controls, \"VideoControls\"),")
+        .unwrap();
+    assert!(!before_source.contains("VideoControls") && !after_source.contains("VideoControls"));
+    let (before_avkit, after_avkit) = build.split_once("names.push(\"AVKit\");").unwrap();
+    assert!(before_avkit.trim_end().ends_with("if s.video_controls {"));
+    assert!(!before_avkit.contains("AVKit") && !after_avkit.contains("AVKit"));
     // A video without controls compiles no reference to AVKit.
     let player = include_str!("../swift/VideoView.swift");
     assert!(!player.contains("import AVKit") && !player.contains("AVPlayerView"));

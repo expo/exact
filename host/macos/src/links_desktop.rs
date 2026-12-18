@@ -14,17 +14,13 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     });
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift.push_str(include_str!("../swift/RoutePlacement.swift"));
-    if let Some(captured) = selected.captured.filter(|_| selected.route_inspectors) {
-        let source = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            captured.prefix()
-        };
+    if selected.route_inspectors && selected.captured.is_some() {
+        let prefix = selected.session_prefix();
         header.push_str(&format!(
-            "ExactColumnRect {source}inspector_column(void *);\n"
+            "ExactColumnRect {prefix}inspector_column(void *);\n"
         ));
         swift.push_str(&format!(
-            "private let macInspectorColumn = {source}inspector_column\n"
+            "private let macInspectorColumn = {prefix}inspector_column\n"
         ));
     }
     if selected.worker_engine && selected.route_inspectors {
@@ -57,17 +53,20 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
             include_str!("../swift/NoInspectorReader.swift")
         });
     }
+    let prefix = selected.session_prefix();
+    if selected.archive_plan.wakelock {
+        exact_apple_tool::build::wakelock::register(prefix, header, swift);
+        swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));
+        swift.push_str(include_str!("../swift/Wakelock.swift"));
+    } else {
+        swift.push_str("@inline(__always) func syncMacWakelock(_: SessionView) {}\n@inline(__always) func closeMacWakelock(_: SessionView) {}\n");
+    }
     if selected.archive_plan.clipboard_writer {
-        let prefix = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            selected.captured.map_or("exact_session_", |c| c.prefix())
-        };
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainClipboardWrites(_: SessionView) {}\n@inline(__always) func closeClipboardWriter(_: SessionView) {}\n");
     }
-    swift.push_str(if selected.mouse_press && !selected.origin {
+    swift.push_str(if selected.mouse_press {
         "let macMouseActivation: UInt32? = SceneNativeEvent.activate.rawValue\n"
     } else {
         "let macMouseActivation: UInt32? = nil\n"
@@ -78,13 +77,18 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     emit_box_shadow_links(selected, swift);
     if selected.inline_paragraphs || selected.origin {
         swift.push_str(include_str!("../swift/InlineRuns.swift"));
+        if selected.archive_plan.mac_markdown {
+            swift.push_str(include_str!("../swift/MarkdownRuns.swift"));
+        } else {
+            swift.push_str("@inline(__always) func macMarkdownRuns(_: SessionView, _: Snapshot, _: UInt32, _: String, _: inout MacUpdateFonts) -> [MacMarkdownSpan] { [] }\n");
+        }
     } else {
         swift.push_str(r#"
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
   init() {}
-  init(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ fonts: inout MacUpdateFonts) {}
+  init(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ text: String, _ fonts: inout MacUpdateFonts) {}
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
 }
 "#);
@@ -250,6 +254,13 @@ fn emit_window_page(selected: &SelectedPlan, header: &mut String, swift: &mut St
 }
 
 fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
+    if !selected.video_controls {
+        swift.push_str(
+            r#"@inline(__always) func macVideoKeyView(_ view: NSView) -> NSView? { nil }
+@inline(__always) func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool { false }
+"#,
+        );
+    }
     if selected.video {
         swift.push_str(
             r#"@inline(__always) func isVideoSceneKind(_ kind: UInt32) -> Bool { kind == SceneKind.video.rawValue }
@@ -264,9 +275,12 @@ func closeMacVideos(_ host: SessionView) {
 func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {
   (view as? SceneVideoView)?.resetForRecycle(newId: newId)
 }
-func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ blocked: Bool) -> Bool {
+func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool {
   guard let vid = view as? SceneVideoView else { return false }
-  vid.blocked = blocked
+  let previous = vid.controls
+  let focused = previous.map { (view.window?.firstResponder as? NSView)?.isDescendant(of: $0) == true } ?? false
+  vid.disabled = disabled
+  vid.pointerNone = pointerNone
   let row: ExactSceneVideoMedia? = snapshot.row(id, .videomedia)
   let src = row == nil ? "" : stringBytes {
     exact_snapshot_side_text(snapshot.raw, SceneTable.videomedia.rawValue, UInt64(id), $0)
@@ -275,6 +289,10 @@ func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _
   vid.axHidden = snapshot.isAccessibilityHidden(id)
   vid.configure(
     source: src, flags: row?.flags ?? 1, fit: row?.fit ?? 0, label: snapshot.name(id), paint: paint)
+  if previous !== vid.controls {
+    host.keyViewLoopDirty = true
+    if focused { host.restoreRootResponder() }
+  }
   vid.setAccessibilityIdentifier(testId ?? "")
   return true
 }
@@ -297,7 +315,7 @@ func prepareMacVideoSnapshot(_ view: NSView) {
 @inline(__always) func retireMacVideo(_ view: NSView) {}
 @inline(__always) func closeMacVideos(_ host: SessionView) {}
 @inline(__always) func resetRecycledMacVideo(_ view: NSView, newId: UInt32) {}
-@inline(__always) func configureMacVideoView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ blocked: Bool) -> Bool { false }
+@inline(__always) func configureMacVideoView(_ view: NSView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ testId: String?, _ disabled: Bool, _ pointerNone: Bool) -> Bool { false }
 @inline(__always) func prepareMacVideoSnapshot(_ view: NSView) {}
 "#,
         );
@@ -969,6 +987,14 @@ func findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) 
         );
     }
 
+    if selected.replace_text {
+        swift.push_str(include_str!(
+            "../../../apple/selection/TextReplacement.swift"
+        ));
+        swift.push_str(include_str!("../swift/ReplaceText.swift"));
+    } else {
+        swift.push_str("struct MacTextReplacement { @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
+    }
     if selected.select_text {
         swift.push_str(
             r#"@MainActor func selectMacFieldText(_ host: SessionView, _ id: UInt32) {

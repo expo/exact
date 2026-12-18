@@ -16,8 +16,16 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private(set) var player: AVQueuePlayer?
   /// AVKit's player view while the video shows native controls.
   var controls: NSView?
-  /// A disabled or inert video, or one without pointer events, hands the transport no click.
-  var blocked = false
+  var disabled = false {
+    didSet {
+      if disabled, !oldValue, let controls, let window,
+        let responder = window.firstResponder as? NSView, responder.isDescendant(of: controls)
+      {
+        window.makeFirstResponder(nil)
+      }
+    }
+  }
+  var pointerNone = false
   private var looper: AVPlayerLooper?
   private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
@@ -66,7 +74,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   override var isFlipped: Bool { true }
   // The picture passes clicks through. AVKit's transport takes its own.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    blocked ? nil : controls?.hitTest(convert(point, from: superview))
+    disabled || pointerNone ? nil : controls?.hitTest(convert(point, from: superview))
   }
 
   func resetForRecycle(newId: UInt32) {
@@ -301,8 +309,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   override func accessibilityChildren() -> [Any]? {
-    axHidden ? [] : super.accessibilityChildren()
+    axHidden || disabled ? [] : super.accessibilityChildren()
   }
+
+  override func isAccessibilityEnabled() -> Bool { !disabled }
 
   override func isAccessibilityElement() -> Bool {
     !axHidden && !(accessibilityLabel() ?? "").isEmpty

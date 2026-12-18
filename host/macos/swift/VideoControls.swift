@@ -1,6 +1,31 @@
 import AVKit
 import AppKit
 
+func macVideoKeyView(_ view: NSView) -> NSView? {
+  (view as? SceneVideoView)?.controls
+}
+
+// AVKit can make an inline button the responder without asking its player view.
+func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool {
+  var view = responder as? NSView
+  while let current = view {
+    if let video = current as? SceneVideoView {
+      return video.disabled || video.isHiddenOrHasHiddenAncestor
+    }
+    view = current.superview
+  }
+  return false
+}
+
+private final class VideoTransport: AVPlayerView {
+  private var enabled: Bool {
+    !isHiddenOrHasHiddenAncestor && (superview as? SceneVideoView)?.disabled == false
+  }
+
+  override var acceptsFirstResponder: Bool { enabled && super.acceptsFirstResponder }
+  override func becomeFirstResponder() -> Bool { enabled && super.becomeFirstResponder() }
+}
+
 extension SceneVideoView {
   /// Show AVKit's inline transport over the picture, or retire it. The queue, its current
   /// item and its playhead stay with the view across changes to `controls` and `object-fit`.
@@ -12,7 +37,7 @@ extension SceneVideoView {
       controls = nil
       return
     }
-    let face = existing ?? AVPlayerView(frame: bounds)
+    let face = existing ?? VideoTransport(frame: bounds)
     if existing == nil {
       face.controlsStyle = .inline
       face.allowsPictureInPicturePlayback = false

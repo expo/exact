@@ -55,6 +55,47 @@ extension ExactMacAppDelegate {
       until("\(name) transport") { transport(view) != nil }
       guard hit(view) == nil else { fatalError("the \(name) video takes a click") }
     }
+    // Pointer events gate only the pointer, so a video without them keeps its transport for
+    // assistive technology and the keyboard. A disabled video's transport answers neither, and
+    // neither does an inert one's.
+    func focuses(_ view: SceneVideoView) -> Bool {
+      let face = transport(view)!
+      defer { _ = window.makeFirstResponder(nil) }
+      _ = window.makeFirstResponder(face)
+      return (window.firstResponder as? NSView)?.isDescendant(of: face) == true
+    }
+    for (name, usable) in [("untouchable", true), ("disabled", false)] {
+      let view = video(name)!
+      let button = NSButton(title: "Playback", target: nil, action: nil)
+      transport(view)!.contentOverlayView!.addSubview(button)
+      defer { button.removeFromSuperview() }
+      func includesButton(_ children: [Any]?) -> Bool {
+        children?.contains { ($0 as AnyObject) === button.cell } == true
+      }
+      guard includesButton(host.accessibilityChildren()) == usable,
+        includesButton(view.accessibilityChildren()) == usable,
+        usable || !includesButton(view.accessibilityVisibleChildren()),
+        usable || !includesButton(view.accessibilityChildrenInNavigationOrder())
+      else { fatalError("the \(name) video's playback controls are exposed: \(!usable)") }
+      _ = window.makeFirstResponder(button)
+      guard (window.firstResponder === button) == usable else {
+        fatalError("wrong focus on \(name) button")
+      }
+      _ = window.makeFirstResponder(nil)
+      guard focuses(view) == usable else {
+        fatalError("the \(name) video's playback controls take key focus: \(!usable)")
+      }
+    }
+    host.rebuildKeyViewLoopIfNeeded()
+    let lastButton = host.views[find("thaw")!]!
+    window.selectKeyView(following: lastButton)
+    guard let next = transport(video("untouchable")!), lastButton.nextKeyView === next,
+      (window.firstResponder as? NSView)?.isDescendant(of: next) == true
+    else { fatalError("Tab skipped the transport without pointer events") }
+    _ = window.makeFirstResponder(nil)
+    guard !focuses(video("frozen")!) else {
+      fatalError("the inert video's playback controls take key focus")
+    }
     let frozen = video("frozen")!
     let hidden = ready("hidden")
     // AVKit hides idle controls. Keep a native button in each overlay so the
@@ -85,8 +126,16 @@ extension ExactMacAppDelegate {
     press("thaw")
     until("thawed transport") { hit(frozen)?.isDescendant(of: transport(frozen)!) == true }
     checkTransport(true)
+    let thawed = transport(frozen)!
+    _ = window.makeFirstResponder(thawed)
+    guard (window.firstResponder as? NSView)?.isDescendant(of: thawed) == true else {
+      fatalError("the thawed transport did not take focus")
+    }
     press("thaw")
     until("frozen transport") { hit(frozen) == nil }
+    guard (window.firstResponder as? NSView)?.isDescendant(of: thawed) != true else {
+      fatalError("the transport kept focus after its ancestor became inert")
+    }
     checkTransport(false)
     for (_, button) in markers { button.removeFromSuperview() }
 
@@ -117,12 +166,20 @@ extension ExactMacAppDelegate {
     // A still above the transport would cover it, and a hidden video takes no click.
     bound.isHidden = true
     let hiddenHit = hit(bound)
+    guard !focuses(bound) else { fatalError("a hidden transport took focus") }
     bound.isHidden = false
     guard bound.layer?.sublayers?.first?.contents == nil, still(bound) == nil, hiddenHit == nil
     else { fatalError("a still or a hidden view covers the transport") }
     until("playhead under the transport") { keepsPlayhead() }
+    _ = window.makeFirstResponder(shown)
+    guard (window.firstResponder as? NSView)?.isDescendant(of: shown) == true else {
+      fatalError("shown transport did not take focus")
+    }
     press("toggle")
     until("picture") { transport(bound) == nil }
+    guard window.firstResponder === host else {
+      fatalError("retiring controls lost document focus")
+    }
     guard bound.controls == nil, shown.player == nil, shown.superview == nil, hit(bound) == nil,
       bound.playerLayer.player === player, bound.playerLayer.superlayer === bound.layer
     else { fatalError("a retired transport kept the player") }
