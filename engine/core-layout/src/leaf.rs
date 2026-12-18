@@ -169,6 +169,12 @@ impl CoreLeaf {
             }
             k if k.is_form_control() => {
                 let [w, h] = form_control_size(k).unwrap_or([0, 0]);
+                #[cfg(exact_switch_control)]
+                let [w, h] = if k == LayoutKind::Switch {
+                    self.measurer.borrow().switch_size.unwrap_or([w, h])
+                } else {
+                    [w, h]
+                };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
                 let mut m = LeafMetrics::fixed([u(w), u(h)]);

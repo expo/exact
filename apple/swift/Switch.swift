@@ -1,5 +1,12 @@
 import UIKit
 
+@_cdecl("exact_uikit_switch_metrics")
+@MainActor public func exactUIKitSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
+  let size = SceneSwitch().fittedSize
+  out.pointee.width = Float(size.width)
+  out.pointee.height = Float(size.height)
+}
+
 /// Native `UISwitch` presenting `input type="checkbox" switch` (`SceneKind.switch`, `P9`).
 final class SceneSwitch: UISwitch {
   weak var host: SessionView?
@@ -14,11 +21,14 @@ final class SceneSwitch: UISwitch {
     preconditionFailure("create SceneSwitch programmatically")
   }
 
-  /// A `UISwitch` keeps its own size; it is centred in the box layout gave it.
+  // UIKit can make the frame wider than intrinsicContentSize.
+  fileprivate var fittedSize: CGSize { sizeThatFits(.zero) }
+
+  /// Center the fitted control even when the author gives it a larger box.
   override var frame: CGRect {
     get { super.frame }
     set {
-      let size = intrinsicContentSize
+      let size = fittedSize
       super.frame = CGRect(
         x: newValue.midX - size.width / 2, y: newValue.midY - size.height / 2,
         width: size.width, height: size.height)

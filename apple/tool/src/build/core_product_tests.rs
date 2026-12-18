@@ -1055,7 +1055,7 @@ component App:
 }
 
 #[test]
-fn only_ios_products_with_a_select_measure_option_labels() {
+fn ios_products_link_only_the_control_measurements_they_use() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let select = contract::compile(
         r#"component App:
@@ -1065,7 +1065,15 @@ fn only_ios_products_with_a_select_measure_option_labels() {
 "#,
     )
     .unwrap();
-    for (app, enabled) in [(&hello, false), (&select, true)] {
+    let toggle = contract::compile(
+        "component App:\n  view:\n    input type=\"checkbox\" switch aria-label=\"On\"\n",
+    )
+    .unwrap();
+    for (app, options, switches) in [
+        (&hello, false, false),
+        (&select, true, false),
+        (&toggle, false, true),
+    ] {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.register(
             app,
@@ -1082,11 +1090,16 @@ fn only_ios_products_with_a_select_measure_option_labels() {
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         assert_eq!(
             args.iter().any(|a| a.contains("exact_select_control")),
-            enabled
+            options
+        );
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_switch_control")),
+            switches
         );
     }
     let dev = dynamic_recipe("out", "aarch64-apple-ios", "rust-native", "inputs", &[]);
     assert!(dev.iter().any(|a| a.contains("exact_select_control")));
+    assert!(dev.iter().any(|a| a.contains("exact_switch_control")));
 }
 
 /// P9 (LLP 1172.008.001): only an archive whose plan binds `wakelock` compiles the holders.
