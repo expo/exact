@@ -445,6 +445,17 @@ fn inspector_on_main() {
 }
 
 #[test]
+#[ignore = "moves an inspector between the detail split and a sheet"]
+fn inspector_on_worker() {
+    exercise_list_fixture(
+        true,
+        "Inspector",
+        include_str!("inspector.contract"),
+        include_str!("InspectorWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "compares nested sheets with the immediate presenter and document"]
 fn nested_sheet_chain() {
     for worker in [false, true] {

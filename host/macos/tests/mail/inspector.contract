@@ -13,6 +13,7 @@ routes nav:
       info "/detail/info" detents="large"
 component App:
   resource chain = exactNativeChain("inspector-probe") as shape Chain
+  state rows = range(80)
   state selection = "Map"
   action enter:
     nav = push(nav, "/detail")
@@ -30,6 +31,10 @@ component App:
             header:
               h2 "Library"
             button "Open" press=enter testId="enter"
+            list virtualized=true listStyle="none" width=210 height=160 estimated-item-height=40:
+              for i in rows key=`r${i}`:
+                row height=40:
+                  text `Item ${i}`
         if e.name == "detail":
           column navigationKey=`${e.id}` testId="detail" position="absolute" inset=0:
             header:
