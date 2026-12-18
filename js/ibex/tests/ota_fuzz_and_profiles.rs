@@ -512,6 +512,80 @@ fn ibex_seam_typed_slab_parity_matches_exact_js_value_utf8_and_utf16() {
 
 #[cfg(feature = "intl")]
 #[test]
+fn intl_date_time_format_resolved_options() {
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US", "de-DE", "ar-EG", "fr-FR"]),
+        calendars: Some(&["gregory", "buddhist"]),
+    })
+    .expect("pack date locales");
+    let mut engine = IbexEngine::new(EngineConfig::default())
+        .expect("engine")
+        .with_intl_postcard(&blob)
+        .expect("attach icu.postcard");
+    let module = compile_module(
+        "intl_date.js",
+        r#"
+        export function check() {
+            const zone = new Intl.DateTimeFormat("en-US", {timeZone: "UTC"}).resolvedOptions().timeZone;
+            const options = {timeZone: "America/New_York"};
+            const ny = new Intl.DateTimeFormat("en-us-x-test", options);
+            options.timeZone = "Asia/Tokyo";
+            const tokyo = new Intl.DateTimeFormat("en-US", options);
+            const method = Intl.DateTimeFormat.prototype.resolvedOptions;
+            if (ny.resolvedOptions !== method || method.call(tokyo).timeZone !== "Asia/Tokyo") {
+                throw Error("resolvedOptions must use the receiver");
+            }
+            try {
+                method.call(Object.create(Intl.DateTimeFormat.prototype));
+                throw Error("accepted an uninitialized formatter");
+            } catch (e) {
+                if (!(e instanceof TypeError)) throw e;
+            }
+            const copy = ny.resolvedOptions();
+            copy.timeZone = "UTC";
+            const resolve = (locale, opts) => new Intl.DateTimeFormat(locale, opts).resolvedOptions();
+            return [
+                zone, ny.format(0), tokyo.format(0), tokyo.resolvedOptions().timeZone,
+                JSON.stringify(ny.resolvedOptions()),
+                JSON.stringify(resolve("en-US-u-hc-h23", {timeStyle: "medium"})),
+                JSON.stringify(resolve("fr-FR-u-co-emoji-nu-invalid")),
+                JSON.stringify(resolve("de-DE", {timeStyle: "short"})),
+                JSON.stringify(resolve("ar-EG", {timeStyle: "medium"})),
+                JSON.stringify(resolve("en-US-u-ca-buddhist-nu-thai", {dateStyle: "long", timeZone: "Etc/UTC"})),
+                JSON.stringify(resolve("en-US", {dateStyle: "full", timeStyle: "long", timeZone: "us/eastern"})),
+            ].join("\n");
+        }
+        "#,
+    )
+    .expect("compile module");
+
+    // Node with TZ=UTC. Property order and omitted fields are observable.
+    let expected = r#"UTC
+12/31/1969
+1/1/1970
+Asia/Tokyo
+{"locale":"en-US","calendar":"gregory","numberingSystem":"latn","timeZone":"America/New_York","year":"numeric","month":"numeric","day":"numeric"}
+{"locale":"en-US-u-hc-h23","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h23","hour12":false,"timeStyle":"medium"}
+{"locale":"fr-FR","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","year":"numeric","month":"2-digit","day":"2-digit"}
+{"locale":"de-DE","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h23","hour12":false,"timeStyle":"short"}
+{"locale":"ar-EG","calendar":"gregory","numberingSystem":"arab","timeZone":"UTC","hourCycle":"h12","hour12":true,"timeStyle":"medium"}
+{"locale":"en-US-u-ca-buddhist-nu-thai","calendar":"buddhist","numberingSystem":"thai","timeZone":"UTC","dateStyle":"long"}
+{"locale":"en-US","calendar":"gregory","numberingSystem":"latn","timeZone":"America/New_York","hourCycle":"h12","hour12":true,"dateStyle":"full","timeStyle":"long"}"#;
+    for _ in 0..2 {
+        let out = engine
+            .call_stateless(&module, "check", &[], None)
+            .expect("check");
+        assert_eq!(
+            PlanValue::from_bytes(&out.value_bytes).unwrap().text(),
+            expected
+        );
+    }
+}
+
+#[cfg(feature = "intl")]
+#[test]
 fn intl_postcard_provider_drives_js_intl_formatters_across_pair_c_resets() {
     use exact_js_intl_pack::{pack_base, PackFilter};
 

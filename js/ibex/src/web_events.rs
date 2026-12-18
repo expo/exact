@@ -305,7 +305,7 @@ pub(crate) fn install_web_events(vm: &mut Vm) -> Result<(), VmError> {
 }
 
 /// Store `record` under `key` in `VmRoots::host_slots`, creating the map on first use.
-fn set_host_slot(vm: &mut Vm, key: Value, record: Value) -> Result<(), OutOfMemory> {
+pub(crate) fn set_host_slot(vm: &mut Vm, key: Value, record: Value) -> Result<(), OutOfMemory> {
     let r_key = vm.push_root(key);
     let r_record = vm.push_root(record);
     let result = (|| {

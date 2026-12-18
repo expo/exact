@@ -6,23 +6,26 @@
 
 use exact_js_api::RuntimeFault;
 use exact_js_intl_catalogue::{
-    CurrencyDisplay, DateTimeOptions, IntlCatalogue, ListKind, ListWidth, NumberFormatPart,
-    NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit,
-    RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
+    CurrencyDisplay, DateTimeOptions, DateTimePattern, IntlCatalogue, ListKind, ListWidth,
+    NumberFormatPart, NumberNotation, NumberOptions, NumberStyle, PluralKind, RelativeNumeric,
+    RelativeUnit, RelativeWidth, RoundingMode, StyleLength, TrailingZeroDisplay,
 };
 use ibex_heap::ElementsKind;
-use ibex_value::Value as JsValue;
+use ibex_value::{HeapPtr32, Value as JsValue};
 use ibex_vm::array::{array_get, array_len};
+use ibex_vm::builtins::{call_builtin, BuiltinId};
 use ibex_vm::cap_table::{CapCallback, CapSlot};
 use ibex_vm::coerce::{to_number, to_string_val};
-use ibex_vm::collections::SYM_ITERATOR;
+use ibex_vm::collections::{map_get, SYM_ITERATOR};
 use ibex_vm::compact_slow::iter_close;
 use ibex_vm::object::{
-    alloc_array, alloc_object_with_proto, array_push, get_prop_result, put_own_prop_unchecked,
+    alloc_array, alloc_object_with_proto, array_push, get_prop_result, prototype_of,
+    put_own_prop_unchecked, put_own_prop_with_attrs,
 };
 use ibex_vm::proxy::is_callable;
+use ibex_vm::shape::PROP_NON_ENUM;
 use ibex_vm::string::{heap_string_to_rust, value_to_bool};
-use ibex_vm::{Vm, VmError};
+use ibex_vm::{alloc_external_native_method, register_external_native, Vm, VmError};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -250,14 +253,16 @@ fn read_opt_u8(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<u8>, JsVa
     Ok(Some(n as u8))
 }
 
-fn parse_style_length(vm: &mut Vm, s: &str) -> Result<StyleLength, JsValue> {
-    match s {
-        "full" => Ok(StyleLength::Full),
-        "long" => Ok(StyleLength::Long),
-        "medium" => Ok(StyleLength::Medium),
-        "short" => Ok(StyleLength::Short),
-        other => Err(vm.make_range_error(&format!("unsupported Intl style: {other}"))),
-    }
+fn read_style(vm: &mut Vm, opts: JsValue, key: &str) -> Result<Option<StyleLength>, JsValue> {
+    use StyleLength::*;
+    let Some(name) = read_opt_str(vm, opts, key)? else {
+        return Ok(None);
+    };
+    let style = [Full, Long, Medium, Short]
+        .into_iter()
+        .find(|style| style.as_str() == name)
+        .ok_or_else(|| vm.make_range_error(&format!("unsupported Intl style: {name}")))?;
+    Ok(Some(style))
 }
 
 fn make_formatter_obj(vm: &mut Vm, method_name: &str, cb: CapCallback) -> Result<JsValue, JsValue> {
@@ -440,76 +445,189 @@ fn number_parts_array(vm: &mut Vm, parts: &[NumberFormatPart]) -> Result<JsValue
 fn make_datetime_format_ctor(provider: IntlProvider) -> CapCallback {
     Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
         let locale = read_locale_arg(vm, args);
-        let opts_val = args.get(1).copied().unwrap_or(JsValue::UNDEFINED);
-        let opts = {
-            let mut scope = vm.root_scope();
-            let h_opts = scope.root(opts_val);
-            let o = scope.get(h_opts);
-            let date_style = match read_opt_str(scope.vm(), o, "dateStyle")? {
-                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
-                None => None,
-            };
-            let o = scope.get(h_opts);
-            let time_style = match read_opt_str(scope.vm(), o, "timeStyle")? {
-                Some(s) => Some(parse_style_length(scope.vm(), &s)?),
-                None => None,
-            };
-            let o = scope.get(h_opts);
-            let time_zone = read_opt_str(scope.vm(), o, "timeZone")?;
-            DateTimeOptions {
-                date_style: if date_style.is_none() && time_style.is_none() {
-                    Some(StyleLength::Medium)
-                } else {
-                    date_style
-                },
-                time_style,
-                time_zone,
-            }
+        let mut scope = vm.root_scope();
+        let input = scope.root(args.get(1).copied().unwrap_or(JsValue::UNDEFINED));
+        let vm = scope.vm();
+        let opts = DateTimeOptions {
+            time_zone: read_opt_str(vm, vm.root_at(input.index()), "timeZone")?,
+            date_style: read_style(vm, vm.root_at(input.index()), "dateStyle")?,
+            time_style: read_style(vm, vm.root_at(input.index()), "timeStyle")?,
         };
-        provider
-            .validate_datetime_options(&locale, &opts)
-            .map_err(|e| vm.make_range_error(&e))?;
-        let prov = provider.clone();
-        make_formatter_obj(
-            vm,
-            "format",
-            Box::new(move |vm: &mut Vm, _slot: CapSlot, args: &[JsValue]| {
-                let val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
-                let epoch_ms = if val.is_undefined() {
-                    vm.host_env.now_epoch_ms()
-                } else {
-                    let n = if val.is_object() {
-                        let mut scope = vm.root_scope();
-                        let h_val = scope.root(val);
-                        let atom = scope.vm().roots.atoms.intern("getTime");
-                        let v_live = scope.get(h_val);
-                        let get_time = get_prop_result(scope.vm(), v_live, atom, None)?;
-                        if is_callable(scope.vm_ref(), get_time) {
-                            let h_fn = scope.root(get_time);
-                            let recv = scope.get(h_val);
-                            let callee = scope.get(h_fn);
-                            let ms = scope.vm().call_value(callee, recv, &[])?;
-                            to_number(scope.vm(), ms)?
-                        } else {
-                            let v = scope.get(h_val);
-                            to_number(scope.vm(), v)?
-                        }
-                    } else {
-                        to_number(vm, val)?
-                    };
-                    if !n.is_finite() {
-                        return Err(vm.make_range_error("Invalid time value"));
-                    }
-                    n.trunc() as i64
-                };
-                let formatted = prov
-                    .format_datetime(&locale, &opts, epoch_ms)
-                    .map_err(|e| vm.make_range_error(&e))?;
-                ibex_seam::intern_host_string(vm, &formatted)
-                    .map_err(|_| vm.make_range_error("out of memory"))
-            }),
-        )
+        let record = {
+            let mut catalogue = provider.catalogue.borrow_mut();
+            let (pattern, zone) = catalogue
+                .resolve_datetime_options(&locale, &opts)
+                .map_err(|e| scope.vm().make_range_error(&e))?;
+            let record = datetime_options_object(scope.vm(), pattern, zone)?;
+            scope.root(record)
+        };
+        let format = datetime_format(provider.clone(), locale, opts);
+        let proto = datetime_prototype(scope.vm_ref());
+        let ptr = alloc_object_with_proto(scope.vm(), proto, 1)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        let obj = scope.root(JsValue::from_object(ptr));
+        let (method, _) = scope
+            .vm()
+            .mint_host_cap("format", format)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        let atom = scope.vm().roots.atoms.intern("format");
+        let ptr = scope.get_ptr(obj);
+        put_own_prop_with_attrs(scope.vm(), ptr, atom, method, PROP_NON_ENUM)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        let record = scope.get(record);
+        let instance = scope.get(obj);
+        crate::web_events::set_host_slot(scope.vm(), instance, record)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+        Ok(scope.get(obj))
     })
+}
+
+fn datetime_format(provider: IntlProvider, locale: String, opts: DateTimeOptions) -> CapCallback {
+    Box::new(move |vm, _, args| {
+        let val = args.first().copied().unwrap_or(JsValue::UNDEFINED);
+        let epoch_ms = if val.is_undefined() {
+            vm.host_env.now_epoch_ms()
+        } else {
+            let n = if val.is_object() {
+                let mut scope = vm.root_scope();
+                let h_val = scope.root(val);
+                let atom = scope.vm().roots.atoms.intern("getTime");
+                let v_live = scope.get(h_val);
+                let get_time = get_prop_result(scope.vm(), v_live, atom, None)?;
+                if is_callable(scope.vm_ref(), get_time) {
+                    let h_fn = scope.root(get_time);
+                    let recv = scope.get(h_val);
+                    let callee = scope.get(h_fn);
+                    let ms = scope.vm().call_value(callee, recv, &[])?;
+                    to_number(scope.vm(), ms)?
+                } else {
+                    let v = scope.get(h_val);
+                    to_number(scope.vm(), v)?
+                }
+            } else {
+                to_number(vm, val)?
+            };
+            if !n.is_finite() {
+                return Err(vm.make_range_error("Invalid time value"));
+            }
+            n.trunc() as i64
+        };
+        let formatted = provider
+            .format_datetime(&locale, &opts, epoch_ms)
+            .map_err(|e| vm.make_range_error(&e))?;
+        ibex_seam::intern_host_string(vm, &formatted)
+            .map_err(|_| vm.make_range_error("out of memory"))
+    })
+}
+
+// Keep the prototype under Date.prototype in the VM's private weak map.
+// Guest replacements of Intl or its constructor cannot change this reference.
+fn datetime_prototype(vm: &Vm) -> HeapPtr32 {
+    let key = JsValue::from_object(vm.roots.intrinsics.date_proto);
+    map_get(vm, vm.roots.host_slots, key)
+        .and_then(|p| p.as_ptr())
+        .expect("installed DateTimeFormat prototype")
+}
+
+fn install_datetime_constructor(
+    vm: &mut Vm,
+    cb: CapCallback,
+) -> Result<(JsValue, CapSlot), VmError> {
+    let mut scope = vm.root_scope();
+    let op = scope.vm_ref().roots.intrinsics.object_proto;
+    let proto = alloc_object_with_proto(scope.vm(), op, 2).map_err(|_| VmError::OutOfMemory)?;
+    let proto = scope.root(JsValue::from_object(proto));
+    let id = register_external_native(scope.vm(), datetime_resolved_options);
+    let method = alloc_external_native_method(scope.vm(), "resolvedOptions", id, 0)
+        .map_err(|_| VmError::OutOfMemory)?;
+    let atom = scope.vm().roots.atoms.intern("resolvedOptions");
+    let ptr = scope.get_ptr(proto);
+    put_own_prop_with_attrs(
+        scope.vm(),
+        ptr,
+        atom,
+        JsValue::from_object(method),
+        PROP_NON_ENUM,
+    )
+    .map_err(|_| VmError::OutOfMemory)?;
+    let key = JsValue::from_object(scope.vm_ref().roots.intrinsics.date_proto);
+    let value = scope.get(proto);
+    crate::web_events::set_host_slot(scope.vm(), key, value).map_err(|_| VmError::OutOfMemory)?;
+    let value = scope.get(proto);
+    let (ctor, slot) = scope.vm().mint_host_ctor_cap("DateTimeFormat", value, cb)?;
+    let ctor = scope.root(ctor);
+    let atom = scope.vm().roots.atoms.intern("constructor");
+    let ptr = scope.get_ptr(proto);
+    let value = scope.get(ctor);
+    put_own_prop_with_attrs(scope.vm(), ptr, atom, value, PROP_NON_ENUM)
+        .map_err(|_| VmError::OutOfMemory)?;
+    Ok((scope.get(ctor), slot))
+}
+
+fn datetime_resolved_options(
+    vm: &mut Vm,
+    this: JsValue,
+    _: &[JsValue],
+    _: u16,
+) -> Result<JsValue, JsValue> {
+    // Only a formatter has a private record with the DateTimeFormat prototype.
+    // Check the record since a guest can change the instance's prototype.
+    let record = map_get(vm, vm.roots.host_slots, this)
+        .filter(|&value| prototype_of(vm, value) == datetime_prototype(vm))
+        .ok_or_else(|| vm.make_type_error("expected an Intl.DateTimeFormat receiver"))?;
+    let mut scope = vm.root_scope();
+    let record = scope.root(record);
+    let proto = scope.vm_ref().roots.intrinsics.object_proto;
+    let obj = alloc_object_with_proto(scope.vm(), proto, 8)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let args = [JsValue::from_object(obj), scope.get(record)];
+    call_builtin(
+        scope.vm(),
+        BuiltinId::CopyDataProperties,
+        JsValue::UNDEFINED,
+        &args,
+        0,
+    )
+}
+
+fn datetime_options_object(
+    vm: &mut Vm,
+    options: &DateTimePattern,
+    zone: &str,
+) -> Result<JsValue, JsValue> {
+    let fields = [
+        ("locale", Some(options.locale.as_str())),
+        ("calendar", Some(options.calendar)),
+        ("numberingSystem", Some(options.numbering_system.as_str())),
+        ("timeZone", Some(zone)),
+        ("hourCycle", options.hour_cycle),
+        ("hour12", options.hour_cycle),
+        ("era", options.era),
+        ("year", options.year),
+        ("month", options.month),
+        ("day", options.day),
+        ("dateStyle", options.date_style.map(StyleLength::as_str)),
+        ("timeStyle", options.time_style.map(StyleLength::as_str)),
+    ];
+    let mut scope = vm.root_scope();
+    let proto = datetime_prototype(scope.vm_ref());
+    let ptr = alloc_object_with_proto(scope.vm(), proto, fields.len() as u16)
+        .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    let obj = scope.root(JsValue::from_object(ptr));
+    for (key, text) in fields {
+        let Some(text) = text else { continue };
+        let atom = scope.vm().roots.atoms.intern(key);
+        let value = if key == "hour12" {
+            JsValue::from_bool(matches!(text, "h11" | "h12"))
+        } else {
+            ibex_seam::intern_host_string(scope.vm(), text)
+                .map_err(|_| scope.vm().make_range_error("out of memory"))?
+        };
+        let ptr = scope.get_ptr(obj);
+        put_own_prop_unchecked(scope.vm(), ptr, atom, value)
+            .map_err(|_| scope.vm().make_range_error("out of memory"))?;
+    }
+    Ok(scope.get(obj))
 }
 
 fn make_plural_rules_ctor(provider: IntlProvider) -> CapCallback {
@@ -827,7 +945,11 @@ pub(crate) fn install_intl_globals(
         IntlMode::Probe(calls) => std::array::from_fn(|_| crate::host::probe_cap(calls.clone())),
     };
     for (name, cb) in names.iter().zip(cbs) {
-        let (val, slot) = scope.vm().mint_host_cap(name, cb)?;
+        let (val, slot) = if *name == "DateTimeFormat" {
+            install_datetime_constructor(scope.vm(), cb)?
+        } else {
+            scope.vm().mint_host_cap(name, cb)?
+        };
         fn_handles.push(scope.root(val));
         slots.push(slot);
     }

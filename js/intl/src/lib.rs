@@ -10,6 +10,7 @@
 
 pub mod blob;
 pub mod catalogue;
+mod datetime;
 mod number_parts;
 
 pub use blob::{BlobBuilder, PostcardBlobProvider};
@@ -18,6 +19,7 @@ pub use catalogue::{
     NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
     RoundingMode, StyleLength, TrailingZeroDisplay, MAX_FORMATTER_CACHE_ENTRIES,
 };
+pub use datetime::DateTimePattern;
 pub use number_parts::NumberFormatPart;
 
 #[cfg(test)]

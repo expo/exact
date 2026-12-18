@@ -5,6 +5,7 @@
 //! identical keys trigger 0 rebuilds (W10 counted cost law).
 
 use crate::blob::PostcardBlobProvider;
+use crate::datetime::{CachedDateTimeFmt, DateTimePattern};
 use crate::number_parts::{tagged, NumberFormatPart, NumberParts};
 use chrono::{Datelike, Offset, TimeZone as ChronoTzTrait, Timelike};
 use chrono_tz::Tz;
@@ -14,7 +15,7 @@ use icu_casemap::CaseMapper;
 use icu_datetime::fieldsets::enums::CompositeFieldSet;
 use icu_datetime::fieldsets::{self, YMD};
 use icu_datetime::input::{DateTime, Time, ZonedDateTime};
-use icu_datetime::DateTimeFormatter;
+use icu_datetime::options::YearStyle;
 use icu_decimal::options::{
     CompactDecimalFormatterOptions, DecimalFormatterOptions, GroupingStrategy,
 };
@@ -31,7 +32,7 @@ use icu_list::ListFormatter;
 use icu_locale_core::Locale;
 use icu_plurals::{PluralCategory, PluralRules};
 use icu_provider::prelude::*;
-use icu_time::zone::{IanaParser, UtcOffset};
+use icu_time::zone::{iana::IanaParserExtended, IanaParser, UtcOffset};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::Hash;
@@ -199,21 +200,22 @@ pub enum StyleLength {
     Short,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+impl StyleLength {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Long => "long",
+            Self::Medium => "medium",
+            Self::Short => "short",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DateTimeOptions {
     pub date_style: Option<StyleLength>,
     pub time_style: Option<StyleLength>,
     pub time_zone: Option<String>,
-}
-
-impl Default for DateTimeOptions {
-    fn default() -> Self {
-        Self {
-            date_style: Some(StyleLength::Medium),
-            time_style: None,
-            time_zone: None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -291,10 +293,10 @@ enum NumberAffixes {
 /// One unchanged cross-platform ECMA-402 catalogue reading a `.postcard` blob.
 pub struct IntlCatalogue {
     provider: PostcardBlobProvider,
-    iana: IanaParser,
+    iana: IanaParserExtended<IanaParser>,
     casemap: CaseMapper,
     numbers: BoundedCache<(String, NumberOptions), CachedNumberFmt>,
-    datetimes: BoundedCache<DateKey, DateTimeFormatter<CompositeFieldSet>>,
+    datetimes: BoundedCache<DateKey, CachedDateTimeFmt>,
     plurals: BoundedCache<(String, PluralKind), PluralRules>,
     lists: BoundedCache<(String, ListKind, ListWidth), ListFormatter>,
     relatives:
@@ -306,7 +308,7 @@ impl IntlCatalogue {
     /// Initialize from an immutable `icu.postcard` asset (all-locales or `app.json`-pruned).
     pub fn from_postcard(bytes: &[u8]) -> Result<Self, String> {
         let provider = PostcardBlobProvider::from_bytes(bytes)?;
-        let iana = IanaParser::try_new_with_buffer_provider(&provider)
+        let iana = IanaParserExtended::try_new_with_buffer_provider(&provider)
             .map_err(|e| format!("load IanaParser from icu.postcard: {e}"))?;
         let casemap = CaseMapper::try_new_with_buffer_provider(&provider)
             .map_err(|e| format!("load CaseMapper from icu.postcard: {e}"))?;
@@ -361,12 +363,7 @@ impl IntlCatalogue {
         locale_tag: &str,
         options: &DateTimeOptions,
     ) -> Result<(), String> {
-        let tz_name = options.time_zone.as_deref().unwrap_or("UTC");
-        let _: Tz = tz_name
-            .parse()
-            .map_err(|_| format!("unknown IANA timeZone `{tz_name}`"))?;
-        self.ensure_datetime_formatter(locale_tag, options)?;
-        Ok(())
+        self.resolve_datetime_options(locale_tag, options).map(drop)
     }
 
     /// Validate `locale_tag` and `PluralKind` eagerly and warm the cached `PluralRules`.
@@ -553,7 +550,7 @@ impl IntlCatalogue {
         &mut self,
         locale_tag: &str,
         options: &DateTimeOptions,
-    ) -> Result<DateKey, String> {
+    ) -> Result<&CachedDateTimeFmt, String> {
         let (canonical_locale, locale) = canonicalize_locale_for_cache(locale_tag, true)?;
         let has_tz = options.time_zone.is_some() && options.time_style.is_some();
         let key = DateKey {
@@ -564,16 +561,36 @@ impl IntlCatalogue {
         };
         if !self.datetimes.contains_key(&key) {
             let fset = build_fieldset(options.date_style, options.time_style, has_tz);
-            let dtf = DateTimeFormatter::try_new_with_buffer_provider(
-                &self.provider,
-                (&locale).into(),
-                fset,
-            )
-            .map_err(|e| format!("DateTimeFormatter({locale_tag}): {e}"))?;
-            self.datetimes.insert(key.clone(), dtf);
+            let cached = CachedDateTimeFmt::new(&self.provider, locale, options, fset)?;
+            self.datetimes.insert(key.clone(), cached);
             self.formatter_builds += 1;
         }
-        Ok(key)
+        Ok(self.datetimes.get(&key).expect("just inserted"))
+    }
+
+    fn time_zone(&self, options: &DateTimeOptions) -> Result<(Tz, icu_time::TimeZone), String> {
+        let name = options.time_zone.as_deref().unwrap_or("UTC");
+        let zone = self.iana.as_borrowed().parse(name);
+        let canonical = match zone.canonical {
+            "Etc/UTC" | "Etc/GMT" => "UTC",
+            "Etc/Unknown" => name,
+            id => id,
+        };
+        let tz = canonical
+            .parse()
+            .map_err(|_| format!("unknown IANA timeZone `{name}`"))?;
+        Ok((tz, zone.time_zone))
+    }
+
+    /// Return the cached date pattern and the canonical time zone for this instance.
+    pub fn resolve_datetime_options(
+        &mut self,
+        locale_tag: &str,
+        options: &DateTimeOptions,
+    ) -> Result<(&DateTimePattern, &'static str), String> {
+        let (tz, _) = self.time_zone(options)?;
+        let cached = self.ensure_datetime_formatter(locale_tag, options)?;
+        Ok((&cached.pattern, tz.name()))
     }
 
     pub fn format_datetime(
@@ -582,10 +599,7 @@ impl IntlCatalogue {
         options: &DateTimeOptions,
         epoch_ms: i64,
     ) -> Result<String, String> {
-        let tz_name = options.time_zone.as_deref().unwrap_or("UTC");
-        let tz: Tz = tz_name
-            .parse()
-            .map_err(|_| format!("unknown IANA timeZone `{tz_name}`"))?;
+        let (tz, bcp47_tz) = self.time_zone(options)?;
         let secs = epoch_ms.div_euclid(1000);
         let nanos = (epoch_ms.rem_euclid(1000) as u32) * 1_000_000;
         let utc_dt = chrono::DateTime::from_timestamp(secs, nanos)
@@ -603,9 +617,9 @@ impl IntlCatalogue {
         )
         .map_err(|e| format!("invalid time: {e}"))?;
 
-        let key = self.ensure_datetime_formatter(locale_tag, options)?;
-        let dtf = self.datetimes.get(&key).expect("just inserted");
-        let bcp47_tz = self.iana.as_borrowed().parse(tz_name);
+        let dtf = &self
+            .ensure_datetime_formatter(locale_tag, options)?
+            .formatter;
         let utc_off = UtcOffset::try_from_seconds(offset_secs)
             .map_err(|e| format!("invalid UTC offset {offset_secs}: {e}"))?;
         let zone_info = bcp47_tz.with_offset(Some(utc_off)).at_date_time(DateTime {
@@ -1111,7 +1125,9 @@ fn build_fieldset(
         (None, None, true) => {
             CompositeFieldSet::Zone(ZoneFieldSet::SpecificShort(fieldsets::zone::SpecificShort))
         }
-        (None, None, false) => CompositeFieldSet::Date(DateFieldSet::YMD(YMD::medium())),
+        (None, None, false) => CompositeFieldSet::Date(DateFieldSet::YMD(
+            YMD::short().with_year_style(YearStyle::Full),
+        )),
     }
 }
 
