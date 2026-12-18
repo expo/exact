@@ -86,6 +86,7 @@ fn web_address(value: &str) -> bool {
 }
 
 /// A computed value can select a packaged address but cannot add private data to it.
+#[cfg(feature = "commands")]
 pub fn web_links(plan: &Plan) -> impl Iterator<Item = &str> {
     plan.bindings
         .iter()

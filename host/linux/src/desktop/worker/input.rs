@@ -175,31 +175,31 @@ impl Pickers {
 }
 
 pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Backend) -> bool {
-    let meta = surface.view.companion.nodes.get(&t.node);
+    let Some(meta) = surface.view.companion.nodes.get(&t.node) else {
+        return false;
+    };
+    if meta.popover.is_some() {
+        return true;
+    }
+    let Some(url) = meta.href.as_deref() else {
+        return false;
+    };
     #[cfg(all(feature = "commands", feature = "origin"))]
-    if surface.collection_modal.is_some() && meta.is_some_and(|m| m.href.is_some()) {
+    if surface.collection_modal.is_some() {
         return true;
     }
-    if meta.is_some_and(|m| m.popover.is_some()) {
+    if meta.has_press || !api::web_link(url) {
+        return false;
+    }
+    #[cfg(feature = "reader-trial")]
+    if _host.provider().documents().is_some() {
         return true;
     }
-    let link = meta
-        .filter(|meta| !meta.has_press)
-        .and_then(|meta| meta.href.as_deref())
-        .filter(|url| api::web_link(url));
-    if let Some(url) = link {
-        #[cfg(feature = "reader-trial")]
-        if _host.provider().documents().is_some() {
-            return true;
-        }
-        #[cfg(feature = "showcase")]
-        if _host.provider().regions().is_some() {
-            return true;
-        }
-        let url = url.to_owned();
-        glib::idle_add_once(move || entry::launch(&url, None));
+    #[cfg(feature = "showcase")]
+    if _host.provider().regions().is_some() {
         return true;
     }
-
-    false
+    let url = url.to_owned();
+    glib::idle_add_once(move || entry::launch(&url, None));
+    true
 }
