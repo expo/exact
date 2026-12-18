@@ -513,6 +513,14 @@ impl<D: DataSource> Runner<D> {
         if viewport.preferences.bits() != 0 {
             Self::apply_preferences(&mut engine, viewport.preferences)?;
         }
+        if engine
+            .plan()
+            .resources
+            .iter()
+            .any(|r| engine.plan().str(r.source) == exact_plan::page::SOURCE)
+        {
+            engine.set_window_name(time::launch_window_name());
+        }
         engine.open(url).map_err(|e| format!("{e:?}"))?;
         if let Some(router) = carried_router {
             let v = engine.set_committed_router(router);
