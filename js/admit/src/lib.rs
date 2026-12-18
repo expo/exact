@@ -1024,13 +1024,19 @@ fn record_ungranted(
     }
 }
 
-/// The app's grant record is metadata. Keep its local value available to app
-/// code while removing it from the named source exports.
+const STATELESS_TIMER_ERROR: &str = "The `timers` grant is unavailable in stateless app calls. \
+    Remove `timers` and replace `setTimeout` with `after(ms, action)` in a Contract task.";
+
+/// Check grants for a stateless app entry. Keep the grant record available
+/// to app code while removing it from the named source exports.
 pub fn entry_source(
     path: &std::path::Path,
     text: &str,
     mut grants: GrantedCapabilities,
 ) -> Result<(String, GrantedCapabilities), &'static str> {
+    if grants.timers {
+        return Err(STATELESS_TIMER_ERROR);
+    }
     let export = grant_export(path, text, &mut grants).map_err(|e| e.message)?;
     let mut source = text.to_owned();
     if let Some(start) = export {
@@ -1097,7 +1103,7 @@ fn grant_export(
         for line in literal.lines().map(str::trim) {
             match line {
                 "clock" => grants.clock = true,
-                "timers" => grants.timers = true,
+                "timers" => return Err(error(STATELESS_TIMER_ERROR)),
                 "crypto.random" => grants.crypto_random = true,
                 _ if line.split_whitespace().next() == Some("sqlite.open") => {
                     return Err(error(

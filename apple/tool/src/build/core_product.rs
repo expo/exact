@@ -1058,12 +1058,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     if links_path.is_none() && (plan.wakelock || plan.orientationlock) {
-        let property = if plan.wakelock {
-            "wakelock"
-        } else {
-            "orientationlock"
-        };
-        return Err(format!("{property} requires a per-app archive with generated links").into());
+        return Err("Generate per-app links for wakelock or orientationlock.".into());
     }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
