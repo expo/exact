@@ -548,7 +548,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         registered ?? makeSystemBarStack(self, item.outlet)
         ?? self.makeNavigationController(outlet: item.outlet)
       nav.delegate = self
-      if let coordinator = nav.transitionCoordinator, isInteractiveTransition(coordinator) {
+      if let coordinator = nav.transitionCoordinator, self.isInteractiveTransition(coordinator) {
         self.recordInteractiveDeferral(
           nav: nav, desiredStack: stack, key: item.group, modal: true,
           modalTopmost: index == desired.count - 1, coordinator: coordinator)
