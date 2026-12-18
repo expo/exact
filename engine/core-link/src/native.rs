@@ -233,8 +233,12 @@ fn capped_bodies(out: &mut String, bodies: BTreeSet<&[u8]>) -> Result<(), String
             handlers.insert((op as u8, call.map(|f| f as u8), name));
         })?;
     }
-    let (directory, index) = exact_core::vm::bodies::encode(&bodies)?;
-    writeln!(out, "    fn admits_body(wire: &[u8]) -> bool {{\n        exact_core::vm::bodies::contains(&{directory:?}, b\"{}\", wire)\n    }}", index.escape_ascii()).unwrap();
+    let exact_core::vm::bodies::Index {
+        directory,
+        data,
+        hashed,
+    } = exact_core::vm::bodies::encode(&bodies)?;
+    writeln!(out, "    fn admits_body(wire: &[u8]) -> bool {{\n        exact_core::vm::bodies::contains::<{hashed}>(&{directory:?}, b\"{}\", wire)\n    }}", data.escape_ascii()).unwrap();
     out.push_str(BODY_LINK);
     out.push_str(
         r#"        if admits_body(wire) {

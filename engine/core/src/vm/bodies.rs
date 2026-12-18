@@ -13,12 +13,19 @@ fn number(bytes: &mut &[u8]) -> usize {
     u32::from_le_bytes(bytes.split_off(..4).unwrap().try_into().unwrap()) as usize
 }
 
+pub struct Index {
+    pub directory: Vec<[u32; 2]>,
+    pub data: Vec<u8>,
+    pub hashed: bool,
+}
+
 /// Equal-length bodies often vary only in one operand. Store that window
 /// directly when it is no wider than a digest. Keep the common ends once.
-pub fn encode(bodies: &BTreeSet<&[u8]>) -> Result<(Vec<[u32; 2]>, Vec<u8>), &'static str> {
+pub fn encode(bodies: &BTreeSet<&[u8]>) -> Result<Index, &'static str> {
     // A stable sort keeps the binary-search order within each length.
     let mut sorted: Vec<_> = bodies.iter().copied().collect();
     sorted.sort_by_key(|w| w.len());
+    let mut hashed = false;
     let mut directory = Vec::new();
     let mut data = Vec::new();
     for group in sorted.chunk_by(|a, b| a.len() == b.len()) {
@@ -34,25 +41,37 @@ pub fn encode(bodies: &BTreeSet<&[u8]>) -> Result<(Vec<[u32; 2]>, Vec<u8>), &'st
             let mut pairs = first.iter().zip(*wire);
             lo = lo.min(pairs.position(|(a, b)| a != b).unwrap());
             hi = hi.max(first.iter().zip(*wire).rposition(|(a, b)| a != b).unwrap() + 1);
-            if hi - lo > 16 {
+            if lo == 0 && hi == first.len() {
                 break;
             }
         }
-        if hi - lo <= 16 {
-            data.extend_from_slice(&(lo as u32).to_le_bytes());
-            data.extend_from_slice(&(hi as u32).to_le_bytes());
-            data.extend_from_slice(&first[..lo]);
-            data.extend_from_slice(&first[hi..]);
-            for wire in group {
-                data.extend_from_slice(&wire[lo..hi]);
-            }
-        } else {
+        let width = hi - lo;
+        if width > 16 {
+            let start = data.len();
             data.extend_from_slice(&u32::MAX.to_le_bytes());
             indexed(group, &mut data)?;
+            // Both formats have an eight-byte header. Compare the actual payloads.
+            let literal = (first.len() - width).saturating_add(width.saturating_mul(group.len()));
+            if data.len() - start - 8 < literal {
+                hashed = true;
+                continue;
+            }
+            data.truncate(start);
+        }
+        data.extend_from_slice(&(lo as u32).to_le_bytes());
+        data.extend_from_slice(&(hi as u32).to_le_bytes());
+        data.extend_from_slice(&first[..lo]);
+        data.extend_from_slice(&first[hi..]);
+        for wire in group {
+            data.extend_from_slice(&wire[lo..hi]);
         }
     }
     offset(&data)?;
-    Ok((directory, data))
+    Ok(Index {
+        directory,
+        data,
+        hashed,
+    })
 }
 
 // A digest selects a row. Even a colliding candidate must match every byte.
@@ -145,7 +164,7 @@ fn matches(data: &[u8], at: usize, mut wire: &[u8]) -> bool {
 }
 
 // All offsets and lengths come from the linked index. Only the wire is untrusted.
-pub fn contains(groups: &[[u32; 2]], data: &[u8], wire: &[u8]) -> bool {
+pub fn contains<const HASHED: bool>(groups: &[[u32; 2]], data: &[u8], wire: &[u8]) -> bool {
     let Ok(i) = groups.binary_search_by_key(&wire.len(), |g| g[0] as usize) else {
         return false;
     };
@@ -156,6 +175,9 @@ pub fn contains(groups: &[[u32; 2]], data: &[u8], wire: &[u8]) -> bool {
     }
     let lo = number(&mut bytes);
     if lo == u32::MAX as usize {
+        if !HASHED {
+            return false;
+        }
         let count = number(&mut bytes);
         let (rows, keys) = bytes.split_at(bytes.len() - count * 16);
         let offsets = &rows[rows.len() - count * 4..];
@@ -197,13 +219,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wide_operands_keep_literals_when_templates_would_grow_the_index() {
+        let wires = [[1; 64], [2; 64], [3; 64]];
+        let set = wires.iter().map(|w| w.as_slice()).collect();
+        let Index {
+            directory,
+            data,
+            hashed,
+        } = encode(&set).unwrap();
+        assert!(!hashed);
+        assert!(
+            data.len() <= core::mem::size_of_val(&wires) + 8,
+            "{} bytes",
+            data.len()
+        );
+        for wire in &wires {
+            assert!(contains::<false>(&directory, &data, wire));
+        }
+        assert!(!contains::<false>(&directory, &data, &[4; 64]));
+    }
+
+    #[test]
     fn colliding_keys_still_require_the_entire_wire() {
         let mut wires = [[0; 1024]; 3];
         wires[1][0] = 1;
         wires[1][800] = 1;
         wires[2][300..600].fill(2);
         let set = wires.iter().map(|w| w.as_slice()).collect();
-        let (groups, mut data) = encode(&set).unwrap();
+        let Index {
+            directory,
+            mut data,
+            hashed,
+        } = encode(&set).unwrap();
+        assert!(hashed);
         let start = data.len() - wires.len() * 16;
         let mut foreign = wires[1];
         foreign[799] ^= 1;
@@ -213,7 +261,7 @@ mod tests {
                 digest.copy_from_slice(&key(wire));
             }
             assert_eq!(
-                contains(&groups, &data, wire),
+                contains::<true>(&directory, &data, wire),
                 set.contains(wire.as_slice())
             );
         }
