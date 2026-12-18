@@ -9,6 +9,7 @@ pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func listSizeHook(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32, _ size: CGSize) -> CGSize { view.listSize(scroll, id, size) }
 @MainActor @inline(__always) func stageListPlacementsHook(_ view: SessionView) { view.applyListPlacements(staging: true) }
 @MainActor @inline(__always) func applyListPlacementsHook(_ view: SessionView) { view.applyListPlacements() }
+@MainActor @inline(__always) func listGestureHook(_ view: SessionView, _ id: UInt32) -> Bool { view.hasListGesture(id) }
 @MainActor @inline(__always) func beginListGestureHook(_ view: SessionView, _ scroll: UIScrollView) { view.beginListGesture(scroll) }
 @MainActor @inline(__always) func resumeListPlacementsHook(_ view: SessionView, _ scroll: UIScrollView) { view.resumeListPlacements(scroll) }
 ";

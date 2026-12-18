@@ -297,10 +297,10 @@ extension SessionView: UIScrollViewDelegate {
         return
       }
     }
-    // A projected position can wake the engine early, but a live vertical
-    // report decides whether a deferred list anchor still belongs to the reader.
-    let rawLead =
-      (!active || axis.across) && abs(delta) > 120 && abs(delta) < port * 2.8 ? delta * 1.15 : 0
+    // A list can acquire a deferred anchor on any frame of a drag. Measure
+    // travel from its real origin. Other prefetches can still lead the port.
+    let fast = abs(delta) > 120 && abs(delta) < port * 2.8
+    let rawLead = fast && (axis.across || !listGestureHook(self, id)) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
     let predict =
       allowQuiet && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
@@ -426,6 +426,7 @@ private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
+private func listGestureHook(_: some UIView, _: UInt32) -> Bool { false }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}

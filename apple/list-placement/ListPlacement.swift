@@ -124,6 +124,16 @@ extension SessionView {
     return CGSize(width: size.width, height: scroll.contentSize.height)
   }
 
+  /// A final native tick can arrive after UIKit clears isDragging and before
+  /// the gesture ends. Its report must still measure the reader's travel.
+  func hasListGesture(_ id: UInt32) -> Bool {
+    guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
+    else {
+      return false
+    }
+    return state.gesture && state.generation == snapshot.node(id)?.generation
+  }
+
   /// A gesture begins a new input epoch for its list, which core stamps on later requests.
   func beginListGesture(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)

@@ -347,10 +347,15 @@ func test_resting_offset() -> Double
 
 final class TestScroll: CompletionScroll {
   override var animatingOffset: Bool { requestedAnimation }
+  var listGesture = false
   var simulatedTrack = false
   override var isTracking: Bool { simulatedTrack }
   var simulatedDrag = false
   override var isDragging: Bool { simulatedDrag }
+}
+
+@MainActor func listGestureHook(_ view: SessionView, _ id: UInt32) -> Bool {
+  (view.views[id] as? TestScroll)?.listGesture == true
 }
 
 @_silgen_name("test_scene_reset")
@@ -747,10 +752,25 @@ struct RowRasterHostSimTests {
     changes.contentOffset.y = 100
     view.scrollViewDidScroll(changes)
     let firstPending = test_changes() == start
+    prefetch.listGesture = true
     prefetch.contentOffset.y = 550
     view.scrollViewDidScroll(prefetch)
     check(view.reports.pending[4]?.offset == 550,
       "a 150-point drag must not expire a deferred anchor in a 200-point viewport")
+    prefetch.simulatedDrag = false
+    prefetch.contentOffset.y = 400
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 400, "the final drag sample must still be physical")
+    prefetch.listGesture = false
+    prefetch.requestedAnimation = true
+    prefetch.contentOffset.y = 550
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 720, "an animated prefetch lost its lead")
+    prefetch.requestedAnimation = false
+    prefetch.simulatedDrag = true
+    prefetch.contentOffset.y = 400
+    view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 230, "an unrelated drag lost its lead")
     prefetch.simulatedDrag = false
     let stillPending = test_changes() == start
     scroll.contentOffset.y = 340
