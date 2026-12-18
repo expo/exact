@@ -22,7 +22,7 @@ pub mod canvas;
 mod commands;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
 pub mod data;
-#[cfg(feature = "drag-trial")]
+#[cfg(feature = "transfers")]
 mod drag;
 #[cfg(feature = "providers")]
 pub mod editor;
@@ -60,8 +60,8 @@ pub(crate) mod wall;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
-use entry::package;
 pub use entry::LaunchUrl;
+use entry::{new_window, package};
 #[cfg(feature = "commands")]
 mod workspace;
 #[cfg(feature = "world-trial")]
@@ -156,7 +156,7 @@ type Gesture = fn(
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     projected: canvas::Display,
-    #[cfg(feature = "drag-trial")]
+    #[cfg(feature = "transfers")]
     transfers: drag::Controller,
     #[cfg(feature = "commands")]
     commands: Option<commands::Menus>,
@@ -387,7 +387,7 @@ impl WindowState {
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
-        #[cfg(feature = "drag-trial")]
+        #[cfg(feature = "transfers")]
         self.transfers.reset(frame.receipt.id);
         let ordering = !frame.parts.is_empty();
         let mut parts = frame.parts;
@@ -483,7 +483,7 @@ impl WindowState {
             if let (Some(select), Some(choices)) = (&native.select, &c.choices) {
                 select.update(choices.clone(), frame.receipt.id, &c.name);
             }
-            #[cfg(feature = "drag-trial")]
+            #[cfg(feature = "transfers")]
             self.transfers.mount(&native.widget, &c);
             #[cfg(feature = "showcase")]
             if native.mount(&c) {
@@ -691,28 +691,7 @@ fn wall_at(
 mod origin;
 
 #[cfg(feature = "origin")]
-pub fn run_origin() -> Result<(), String> {
-    let Some((bundle, dev, entry)) = package(api::Provider::Origin)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.decode(api::origin::decode)?;
-    entry.check(plan.plan())?;
-    if dev && !app.dev {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    let catalogue = vector::decode(&app)?;
-    let name = app.name.clone();
-    window(
-        name,
-        Options {
-            entry,
-            dev,
-            drain_on_close: true,
-            ..Default::default()
-        },
-        move |font, channels| origin::run(app, plan, catalogue, font, channels),
-    )
-}
+pub use origin::run_product as run_origin;
 
 #[cfg(feature = "sends")]
 pub fn run_sends() -> Result<(), String> {
@@ -872,13 +851,7 @@ pub fn run<const MOTION: bool, H: Http + 'static>(
     let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
-    let (app, plan) = bundle.decode(
-        api::decode_desktop::<MOTION, { cfg!(any(feature = "reads", feature = "local")) }>,
-    )?;
-    if provider != app.provider(&plan) || (dev && !app.dev) {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    entry.check(&plan)?;
+    let (app, plan) = bundle.open::<MOTION>(provider, dev, &entry)?;
     #[cfg(feature = "commands")]
     if provider.base() == api::Provider::Commands {
         return windows::run::<MOTION, _>(app, plan, entry, dev, |_| Ok(()));
@@ -924,6 +897,8 @@ fn show<const MOTION: bool, H: Http + 'static>(
 
 #[derive(Default)]
 struct Options {
+    #[cfg(feature = "transfers")]
+    photos: api::photos::Photos,
     entry: LaunchUrl,
     system_titlebar: bool,
     #[cfg(feature = "signed-updates")]
@@ -965,6 +940,17 @@ struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "origin")]
+    fn collection(_commands: bool, _plan: &exact_plan::Plan, dev: bool) -> Self {
+        Self {
+            dev,
+            drain_on_close: true,
+            #[cfg(feature = "commands")]
+            commands: _commands.then(|| commands::Policy::read(_plan)),
+            ..Default::default()
+        }
+    }
+
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
@@ -981,6 +967,8 @@ impl Options {
         Self {
             entry,
             dev,
+            #[cfg(feature = "transfers")]
+            photos: app.images.photos.clone(),
             system_titlebar: entry::system_titlebar(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
             #[cfg(feature = "commands")]
@@ -1000,11 +988,11 @@ fn window(
     glib::MainContext::default().block_on(session(name, options, launch))
 }
 
-use entry::new_window;
-
 async fn session(
     name: String,
     Options {
+        #[cfg(feature = "transfers")]
+        photos,
         entry,
         system_titlebar,
         #[cfg(feature = "signed-updates")]
@@ -1243,8 +1231,8 @@ async fn session(
         projected,
         #[cfg(feature = "commands")]
         workspace,
-        #[cfg(feature = "drag-trial")]
-        transfers: drag::Controller::new(&root, input.clone()),
+        #[cfg(feature = "transfers")]
+        transfers: drag::Controller::new(&root, input.clone(), photos),
         #[cfg(feature = "commands")]
         commands,
         gesture,

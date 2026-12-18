@@ -12,6 +12,8 @@ mod images;
 mod metadata;
 #[cfg(feature = "bundled-page")]
 pub mod page;
+#[cfg(feature = "transfers")]
+pub mod photos;
 #[cfg(feature = "wall-clock")]
 pub mod services;
 pub use metadata::{check_dataset, check_dataset_for};
@@ -22,6 +24,7 @@ pub mod providers;
 pub mod regions;
 #[cfg(feature = "script")]
 pub mod script;
+mod transfers;
 pub mod workspace;
 mod world;
 pub use world::{Descriptor, World};
@@ -29,7 +32,7 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use images::{origin as http_origin, png, raster, Images, Raster};
+pub use images::{origin as http_origin, png, png_pixels, raster, Images, Raster};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -115,15 +118,20 @@ pub enum Provider {
     TimedQueries,
     #[cfg(feature = "account")]
     Account,
+    #[cfg(feature = "account")]
+    AccountCommands,
     #[cfg(feature = "script")]
     Script,
     #[cfg(feature = "script")]
     Documents,
     Regions,
     Plain,
+    Transfer,
+    DataTransfer(DataWindow),
     Commands,
     World(World),
     Origin,
+    OriginCommands,
     Motion,
     MotionWindow(MotionWindow),
     Local,
@@ -146,44 +154,56 @@ fn viewport_only(plan: &Plan) -> bool {
             .all(|s| plan.str(s.name) == "exactViewport")
 }
 
-fn interactions(plan: &Plan) -> (bool, bool) {
-    presenter_interactions(plan, false)
+#[derive(Default, PartialEq)]
+struct Interactions {
+    motion: bool,
+    menus: bool,
+    other_commands: bool,
 }
 
-fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
+fn command_control(name: &str) -> bool {
+    matches!(
+        name,
+        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+    ) || (cfg!(feature = "commands") && name == "file")
+}
+
+fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut motion = false;
-    let mut commands = exact_core_link::plan_uses_open_window(plan) || reads_page(plan);
+    let mut menus = false;
+    let mut other_commands = exact_core_link::plan_uses_open_window(plan) || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
-            Some(AccessibilityKeyShortcuts) => commands |= !drawing,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => commands = true,
+            Some(AccessibilityKeyShortcuts) => menus |= !drawing,
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => menus = true,
             Some(Type) => {
                 if let Some(id) =
                     exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
                 {
-                    commands |= matches!(
-                        plan.str(exact_plan::StrId(id)),
-                        "select" | "checkbox" | "switch" | "range"
-                    );
+                    other_commands |= command_control(plan.str(exact_plan::StrId(id)));
                 }
             }
             _ => {}
         }
     }
-    commands |= plan.nodes.iter().any(|n| {
+    other_commands |= plan.nodes.iter().any(|n| {
         NodeType::from_wire(n.node_type) == Some(NodeType::TextInput)
             && n.bindings
                 .iter()
                 .map(|id| plan.binding(id))
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
-    (motion, commands)
+    Interactions {
+        motion,
+        menus,
+        other_commands,
+    }
 }
 
-pub use presenter::MotionWindow;
+pub use presenter::{DataWindow, MotionWindow};
 mod presenter;
 
 #[derive(Deserialize)]
@@ -583,12 +603,29 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
         return Err("use a lowercase dotted app id and a single-line app name".into());
     }
     app.images.check(p)?;
+    #[cfg(feature = "transfers")]
+    app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    if transfers::requested(p) {
+        #[cfg(not(feature = "transfers"))]
+        return Err("Linux transfers need a transfer presenter".into());
+        #[cfg(feature = "transfers")]
+        {
+            if !presenter.transfers() {
+                return Err("Linux transfers need a compatible window without gestures".into());
+            }
+            transfers::validate(p)?;
+        }
+    }
     #[cfg(feature = "drawing-activities")]
     let drawing = presenter.has_drawing();
     #[cfg(not(feature = "drawing-activities"))]
     let drawing = false;
-    let (motion, commands) = presenter_interactions(p, drawing);
+    let Interactions {
+        motion,
+        menus,
+        other_commands,
+    } = interactions(p, drawing);
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());
     }
@@ -599,9 +636,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     {
         return Err("Linux application requires a data provider".into());
     }
-    if commands || app.workspace.is_some() {
+    if menus || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
+            provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "script")]
             Provider::Script | Provider::Documents => {}
@@ -708,15 +746,25 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
             .iter()
             .map(|id| p.binding(id))
             .find(|b| b.kind == BindingKind::Style && b.id == StyleId::PositionArea as u16);
+        let button = kind == NodeType::Pressable
+            || (kind == NodeType::Control && literal(PropId::Type, "button"));
+        if presenter.collection()
+            && (prop_value(PropId::MenuPlacement).is_some()
+                || prop_value(PropId::AccessibilityKeyShortcuts).is_some())
+            && (!button
+                || !n
+                    .handlers
+                    .iter()
+                    .any(|i| p.handler(i).event == exact_plan::EventKind::Press))
+        {
+            return Err(
+                "A Linux collection menu item or shortcut needs a button with a press action"
+                    .into(),
+            );
+        }
         if root || target || action || popup || area.is_some() {
-            let opener = kind == NodeType::Pressable
-                || (kind == NodeType::Control && literal(PropId::Type, "button"));
-            #[cfg(feature = "account")]
-            let account = matches!(presenter, Provider::Account);
-            #[cfg(not(feature = "account"))]
-            let account = false;
-            if account
-                || matches!(presenter, Provider::Origin | Provider::Regions)
+            if presenter.collection()
+                || presenter == Provider::Regions
                 || (root
                     && (kind != NodeType::View
                         || !literal(PropId::Popover, "auto")
@@ -729,7 +777,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                             != Some(exact_plan::Value::str("right span-bottom"))
                 })
                 || (target
-                    && (!opener
+                    && (!button
                         || prop_value(PropId::Href).is_some()
                         || prop_value(PropId::Command).is_some()))
                 || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
@@ -798,11 +846,21 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                 _ => {}
             }
         }
+        #[cfg(feature = "commands")]
+        if control == Some("file") {
+            checked_bindings.extend(n.bindings.iter().filter_map(|id| {
+                let b = p.binding(id);
+                (b.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(b.id),
+                        Some(PropId::Accept | PropId::Multiple)
+                    ))
+                .then_some(id.0)
+            }));
+        }
         if kind == NodeType::Control
-            && !matches!(
-                control,
-                Some("button" | "progress" | "select" | "checkbox" | "switch" | "range")
-            )
+            && !control
+                .is_some_and(|name| matches!(name, "button" | "progress") || command_control(name))
         {
             return Err("unsupported Linux control type".into());
         }
@@ -1009,6 +1067,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                     }
                     continue;
                 }
+                #[cfg(feature = "transfers")]
+                if presenter.transfers() && transfers::property(prop) {
+                    continue;
+                }
                 if prop == BackgroundMaterial {
                     if exact_core_plan::binding_closed_values(p, &b, |v| {
                         matches!(v.as_str(), Some("glass" | "glass-clear" | "none")).then_some(())
@@ -1088,6 +1150,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                         | ImageSource
                         | Href
                         | Id
+                        | AccessibilityExpanded
                         | AccessibilitySelected
                         | AccessibilityChecked
                         | AccessibilityPressed
@@ -1286,6 +1349,18 @@ struct Header<A = App> {
     app: A,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     files: Vec<(String, usize)>,
+    #[cfg(feature = "transfers")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    photos: Vec<(String, usize)>,
+}
+
+fn package_protocol(app: &App, plan: &Plan) -> String {
+    let provider = app.provider(plan);
+    let mut protocol = provider.protocol();
+    if provider.collection() && origin::field_actions(plan) {
+        protocol.push_str("-fields");
+    }
+    protocol
 }
 
 pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
@@ -1293,13 +1368,15 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     serde_json::to_writer(
         &mut body,
         &Header {
-            protocol: app.provider(plan).protocol(),
+            protocol: package_protocol(app, plan),
             schema: app
                 .regions
                 .map(|p| p.digest().to_string())
                 .or_else(|| app.binding.as_ref().map(Binding::fingerprint)),
             app,
             files: app.images.index()?,
+            #[cfg(feature = "transfers")]
+            photos: app.images.photos.index(),
         },
     )
     .map_err(|e| e.to_string())?;
@@ -1307,6 +1384,8 @@ pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
     for bytes in app.images.files.values() {
         body.extend_from_slice(bytes);
     }
+    #[cfg(feature = "transfers")]
+    app.images.photos.append(&mut body);
     match &app.payload {
         #[cfg(feature = "providers")]
         Some(Payload::Providers(id)) => {
@@ -1384,6 +1463,12 @@ fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
     let mut header: Header = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
     let files = std::mem::take(&mut header.files);
     let payload = header.app.images.install(files, &body[split + 1..])?;
+    #[cfg(feature = "transfers")]
+    let payload = header
+        .app
+        .images
+        .photos
+        .install(std::mem::take(&mut header.photos), payload)?;
     Ok((header, payload))
 }
 
@@ -1391,7 +1476,7 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
     header: Header,
     p: &Plan,
 ) -> Result<App, String> {
-    if header.protocol != header.app.provider(p).protocol()
+    if header.protocol != package_protocol(&header.app, p)
         || header.schema != header.app.binding.as_ref().map(Binding::fingerprint)
     {
         return Err("incompatible Linux application".into());
