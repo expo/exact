@@ -146,7 +146,7 @@ fn an_adopted_value_replaced_on_screen_is_released_and_reads_the_same() {
     assert_eq!(r.resource("initial"), Some(&baked));
     let state: serde_json::Value =
         serde_json::from_str(&crate::exact_runner::agent::state(&r)).unwrap();
-    assert_eq!(state["resources"]["initial"][0][0][1], "baked");
+    assert_eq!(state["resources"]["initial"]["rows"][0]["text"], "baked");
     let again = first_row(&r);
     r.act("edit", vec![]).unwrap();
     assert!(!alive(&again), "an inspection's copy is released");

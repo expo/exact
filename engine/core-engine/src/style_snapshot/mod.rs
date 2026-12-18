@@ -147,11 +147,20 @@ impl EvalState {
         code: Code,
         frames: &[Rc<DevFrame>],
     ) -> Result<Value, String> {
-        let same_plan = std::ptr::eq(plan, self.index.plan.as_ref());
         if let Some(value) = self.eval_lookup(plan, code, frames) {
             return Ok(value);
         }
-        let steps: Rc<[Step]> = if same_plan {
+        self.eval_program(plan, code, frames, None)
+    }
+
+    fn eval_program(
+        &self,
+        plan: &Plan,
+        code: Code,
+        frames: &[Rc<DevFrame>],
+        tracked_reads: Option<&mut Vec<(Opcode, u64)>>,
+    ) -> Result<Value, String> {
+        let steps: Rc<[Step]> = if std::ptr::eq(plan, self.index.plan.as_ref()) {
             self.index.steps(code)?
         } else {
             exact_core_eval::lower(plan.code(code))?.into()
@@ -162,7 +171,7 @@ impl EvalState {
             state: self,
             frames,
             extra_derives: &mut extra_derives,
-            tracked_reads: None,
+            tracked_reads,
         };
         run(&steps, plan, &mut scope).map_err(|e| format!("{e:?}"))
     }
@@ -187,33 +196,6 @@ impl EvalState {
         let key = key_val.as_str()?;
         let list_val = scope.derive(query.list_derive_id, 0).ok()?;
         self.index.lookup(query, &list_val, key)
-    }
-
-    fn eval_tracking_in(
-        &self,
-        plan: &Plan,
-        code: Code,
-        frames: &[Rc<DevFrame>],
-    ) -> Result<SsrEvalOutcome, String> {
-        let steps: Rc<[Step]> = if std::ptr::eq(plan, self.index.plan.as_ref()) {
-            self.index.steps(code)?
-        } else {
-            exact_core_eval::lower(plan.code(code))?.into()
-        };
-        let mut tracked = Vec::new();
-        let mut extra_derives = HashMap::new();
-        let mut scope = DevScope {
-            plan,
-            state: self,
-            frames,
-            extra_derives: &mut extra_derives,
-            tracked_reads: Some(&mut tracked),
-        };
-        let value = run(&steps, plan, &mut scope).map_err(|e| format!("{e:?}"))?;
-        Ok(SsrEvalOutcome {
-            value,
-            reads: tracked,
-        })
     }
 }
 
@@ -824,12 +806,15 @@ impl DevStyleSnapshot {
             .unwrap_or(false)
     }
 
+    fn route(&self) -> Option<(&Routes, exact_route::Router)> {
+        let routes = self.eval.routes.as_deref()?;
+        let value = self.eval.slots.get(self.plan.router?.0 as usize)?;
+        Some((routes, routes.router(value)?))
+    }
+
     /// The positional `Entry` value from this snapshot's router top.
     pub fn route_top_value(&self) -> Option<Value> {
-        let router_slot = self.plan.router?;
-        let routes = self.eval.routes.as_deref()?;
-        let val = self.eval.slots.get(router_slot.0 as usize)?;
-        let router = routes.router(val)?;
+        let (routes, router) = self.route()?;
         let entry = exact_route::top(&router)?;
         Some(routes.entry_value(entry))
     }
@@ -844,10 +829,7 @@ impl DevStyleSnapshot {
 
     /// Canonical location of a retained visit by id (without fragment).
     pub fn visit_location(&self, id: u64) -> Option<String> {
-        let router_slot = self.plan.router?;
-        let routes = self.eval.routes.as_deref()?;
-        let val = self.eval.slots.get(router_slot.0 as usize)?;
-        let router = routes.router(val)?;
+        let (_, router) = self.route()?;
         router
             .tabs
             .iter()
@@ -858,10 +840,7 @@ impl DevStyleSnapshot {
 
     /// Location of the visit beneath visit `id` on the stack that holds it.
     pub fn location_beneath(&self, id: u64) -> Option<String> {
-        let router_slot = self.plan.router?;
-        let routes = self.eval.routes.as_deref()?;
-        let val = self.eval.slots.get(router_slot.0 as usize)?;
-        let router = routes.router(val)?;
+        let (_, router) = self.route()?;
         router.tabs.iter().find_map(|tab| {
             let at = tab.stack.iter().position(|e| e.id == id)?;
             at.checked_sub(1).map(|below| tab.stack[below].url.clone())
@@ -875,7 +854,11 @@ impl DevStyleSnapshot {
 
     /// Evaluate `code` at the root and return both its value and tracked reads.
     pub fn eval_root_tracking(&self, code: Code) -> Result<SsrEvalOutcome, String> {
-        self.eval.eval_tracking_in(&self.plan, code, &[])
+        let mut reads = Vec::new();
+        let value = self
+            .eval
+            .eval_program(&self.plan, code, &[], Some(&mut reads))?;
+        Ok(SsrEvalOutcome { value, reads })
     }
 
     /// Evaluate `program.code(code)` in `node`'s committed lexical frame using `exact-core-eval`.
@@ -952,12 +935,7 @@ where
         let authored = self.plan().clone();
 
         let slots = (0..authored.slots.len())
-            .map(|i| {
-                session
-                    .slot(SlotsId(i as u32))
-                    .cloned()
-                    .unwrap_or(Value::Unit)
-            })
+            .map(|i| session.slot(SlotsId(i as u32)).cloned().unwrap_or_default())
             .collect();
 
         let n = authored.resources.len();
@@ -1002,7 +980,7 @@ where
         let routes = authored
             .router
             .is_some()
-            .then(|| Routes::new(&authored).map(Rc::new))
+            .then(|| Routes::for_window(&authored, self.window.rooted).map(Rc::new))
             .transpose()?;
         let tail = authored
             .resource_pages
@@ -1038,10 +1016,12 @@ where
                 }
             }
         }
+
         let mut builder = Builder::new(&authored_arc, &index, &eval);
         builder.build_roots();
 
         let mut tree = StyleTree::new();
+        tree.set_root_font_size(session.core().body_font().points())?;
         if !builder.ops.is_empty() {
             tree.apply(&builder.ops)
                 .map_err(|e| format!("dev style snapshot apply failed: {e}"))?;
