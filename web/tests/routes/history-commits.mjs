@@ -374,10 +374,16 @@ const checks = {
   async 'toolbar-back-twice'({page}) {
     await page.evaluate("void Object.assign(matrix.node('scroll'),{ariaHidden:'true',scrollTop:320})");
     await openDetail(page);
+    await page.evaluate("matrix.node('disabled-scroll').scrollTop=210");
     await click(page, 'alternate');
     assertFrame('second toolbar setup accepts its push', await read(page), {url:'/alternate', view:'/alternate'});
     await toolbar(page, -1);
     assertFrame('first Back returns to detail', await read(page), {url:'/detail', view:'/detail'});
+    const button = await page.evaluate(() => {
+      const {disabled, scrollTop} = matrix.node('disabled-scroll');
+      return {disabled, scrollTop};
+    });
+    assert.deepEqual(button, {disabled:true, scrollTop:210}, 'first Back restores a disabled button');
     await toolbar(page, -1);
     assertFrame('second Back restores a visible list outside the accessibility tree', await read(page), {url:'/', view:'/', scroll:320});
     assert.deepEqual(await page.evaluate("matrix.navigates.findLast(([type])=>type==='traverse')"), ['traverse', false, '/'], 'second toolbar traversal is non-cancelable');

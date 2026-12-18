@@ -10,12 +10,21 @@ fn publish_history_commit_matrix() {
     let manifest = include_str!("history-app.json");
     fs::write(app.join("app.json"), manifest).unwrap();
     let ready = include_str!("history-commits.contract");
-    let closed = ready.replace("dialog id", "dialog overflow=\"auto\" id");
     let small = "range(24)";
     assert_eq!(ready.matches(small).count(), 1, "one retained row fixture");
     let many = ready.replace(small, "range(192)");
     let scroller = "scroll width=320 height=150 overflow=\"auto\"";
     assert_eq!(ready.matches(scroller).count(), 1, "one declared scroller");
+    let closed = ready
+        .replace("dialog id", "dialog overflow=\"auto\" id")
+        .replace(
+            scroller,
+            &format!(
+                r#"button disabled=true overflow="auto" height=80 testId="disabled-scroll":
+              text "Long label" min-height=700
+            {scroller}"#
+            ),
+        );
     let window = ready.replace(scroller, "column width=320 height=150");
     let window_many = window.replace(small, "range(192)");
     let retained =
