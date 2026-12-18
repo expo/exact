@@ -162,22 +162,19 @@ internal fun resolveGrowingPaddingPx(insetsDp: FloatArray?, density: Float): Int
     return intArrayOf(left, top, right, bottom)
 }
 
-@Suppress("UNCHECKED_CAST")
-private fun fieldInsetsMap(scene: SceneState, create: Boolean): HashMap<Int, FloatArray>? {
-    val existing = scene.fieldInsetsState as? HashMap<Int, FloatArray>
-    if (existing != null || !create) return existing
-    return HashMap<Int, FloatArray>(4).also { scene.fieldInsetsState = it }
+open class GrowingFieldState : ExactPickerHost() {
+    internal var fieldInsetsState: HashMap<Int, FloatArray>? = null
 }
 
 internal fun fieldInsetsOf(scene: SceneState, id: Int): FloatArray? =
-    fieldInsetsMap(scene, create = false)?.get(id)
+    scene.fieldInsetsState?.get(id)
 
 internal fun growingFieldStateClear(scene: SceneState) {
-    fieldInsetsMap(scene, create = false)?.clear()
+    scene.fieldInsetsState?.clear()
 }
 
 internal fun growingFieldStateRemove(scene: SceneState, id: Int) {
-    fieldInsetsMap(scene, create = false)?.remove(id)
+    scene.fieldInsetsState?.remove(id)
 }
 
 /**
@@ -215,7 +212,8 @@ internal fun growingFieldStateApplyTail(scene: SceneState, buf: ByteBuffer) {
             edges[e] = v
         }
     }
-    val map = fieldInsetsMap(scene, create = upsertCount > 0)
+    if (upsertCount > 0 && scene.fieldInsetsState == null) scene.fieldInsetsState = HashMap(4)
+    val map = scene.fieldInsetsState
     if (wholeByte == 1) map?.clear()
     if (removals != null && map != null) {
         for (id in removals) map.remove(id)
@@ -238,9 +236,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
     var appliedLineHeight: Float = -1f
     var appliedDensity: Float = 0f
     var appliedFontSize: Float = -1f
-    var appliedFontFamily: Int = -1
-    var appliedFontWeight: Int = -1
-    var appliedItalic: Boolean = false
+    var appliedTypeface: Long = -1L
     var appliedTextAlign: Int = -1
     var savedFallbackLineSpacing: Boolean = true
     var savedElegantTextHeight: Boolean = false
@@ -384,9 +380,7 @@ internal fun syncGrowingField(
             growing.appliedLineHeight = -1f
             growing.appliedDensity = 0f
             growing.appliedFontSize = -1f
-            growing.appliedFontFamily = -1
-            growing.appliedFontWeight = -1
-            growing.appliedItalic = false
+            growing.appliedTypeface = -1L
             growing.appliedTextAlign = -1
             growing.includeFontPadding = true
             growing.isFallbackLineSpacing = growing.savedFallbackLineSpacing
@@ -442,19 +436,15 @@ internal fun syncGrowingField(
         growing.gravity = targetGravity
     }
     val fSize = if (node.fontSize > 0f) node.fontSize else 14f
-    val fWeight = if (node.fontWeight > 0) node.fontWeight else 400
+    val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
         growing.appliedLineHeight != node.lineHeight ||
         growing.appliedFontSize != fSize ||
-        growing.appliedFontFamily != node.fontFamily ||
-        growing.appliedFontWeight != fWeight ||
-        growing.appliedItalic != node.italic
+        growing.appliedTypeface != face
     ) {
         growing.appliedLineHeight = node.lineHeight
         growing.appliedFontSize = fSize
-        growing.appliedFontFamily = node.fontFamily
-        growing.appliedFontWeight = fWeight
-        growing.appliedItalic = node.italic
+        growing.appliedTypeface = face
         val fm = growing.paint.fontMetrics
         val tightPx = resolveTightLineHeightPx(node.lineHeight, density, fm.ascent, fm.descent)
         if (tightPx > 0) {

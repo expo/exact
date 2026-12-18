@@ -7,6 +7,7 @@ import android.widget.EditText
 import java.nio.ByteBuffer
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = false
+typealias GrowingFieldState = ExactPickerHost
 
 /**
  * Zero-class, compile-time-inlined growing-textarea stub compiled into Android APKs that declare

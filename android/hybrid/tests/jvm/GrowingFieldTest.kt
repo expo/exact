@@ -4,6 +4,21 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal fun testGrowingFieldSizingAndExfiTail() {
+    val editor = SceneNode(1)
+    val faces = mutableListOf<Long>()
+    var previous = typefaceKey(0, 400, false)
+    for (weight in listOf(700, 400, 400)) {
+        editor.fontWeight = weight
+        previous = editor.syncFieldTypeface(previous) { family, w, italic ->
+            faces.add(typefaceKey(family, w, italic))
+        }
+    }
+    requireHybridEquals(
+        listOf(typefaceKey(0, 700, false), typefaceKey(0, 400, false)),
+        faces,
+        "a reused field restores regular type before measuring line spacing",
+    )
+
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
 
     // 1. Scroll enablement: single line and 1px rounding fit without scroll; overflow above 1px enables scroll;
