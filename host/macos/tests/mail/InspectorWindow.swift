@@ -45,12 +45,14 @@ extension ExactMacAppDelegate {
       let expected = pane.safeAreaLayoutGuide.frame
       return abs(panel.frame.minX - expected.minX) < 1 && abs(panel.frame.minY - expected.minY) < 1
         && abs(panel.bounds.width - expected.width) < 1
-        && abs(panel.bounds.height - expected.height) < 1
+        && abs(panel.frame.maxY - pane.bounds.maxY) < 1
     }
-    until("native chain disagreed with inspector safe area") {
-      let values = [pane.safeAreaInsets.top, window.contentView!.safeAreaInsets.top]
-      return host.snapshot?.text(find("reported")!)
-        == values.map { String(Int($0.rounded())) }.joined(separator: ",")
+    if checksChain {
+      until("native chain disagreed with inspector safe area") {
+        let values = [pane.safeAreaInsets.top, window.contentView!.safeAreaInsets.top]
+        return host.snapshot?.text(find("reported")!)
+          == values.map { String(Int($0.rounded())) }.joined(separator: ",")
+      }
     }
     let choice = view("choose")!
     let point = choice.convert(
@@ -81,6 +83,32 @@ extension ExactMacAppDelegate {
       let clip = reader().contentView
       return clip.bounds.minY - clip.scrollRange.minY
     }
+    func checkClearance(_ owner: NSView, at offset: CGFloat) {
+      let list = reader()
+      let clip = list.contentView
+      let initial = clip.scrollRange.height
+      move(offset)
+      for depth: CGFloat in [34, 15, 0] {
+        owner.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: 0, bottom: depth, right: 0)
+        owner.window!.layoutIfNeeded()
+        until("inspector lost automatic bottom clearance at \(depth)") {
+          let port = list.convert(list.bounds, to: owner)
+          return abs(port.maxY - owner.bounds.maxY) < 1 && list.safeAreaInsets.bottom == depth
+            && list.automaticallyAdjustsContentInsets && clip.contentInsets.bottom == depth
+            && list.scrollerInsets.bottom == 0 && abs(clip.scrollRange.height - initial - depth) < 1
+        }
+        guard abs(distance() - offset) < 1 else {
+          fatalError("bottom inset \(depth) moved reader from \(offset) to \(distance())")
+        }
+        move(clip.scrollRange.height)
+        let document = list.flippedDoc.convert(list.flippedDoc.bounds, to: owner)
+        let end = owner.bounds.maxY - owner.safeAreaInsets.bottom
+        guard abs(document.maxY - end) < 1 else {
+          fatalError("document ended at \(document.maxY), expected \(end)")
+        }
+        move(offset)
+      }
+    }
     func compact() {
       resize(390, 430)
       checkSheet(panel)
@@ -98,7 +126,7 @@ extension ExactMacAppDelegate {
     }
     compact()
     let list = reader()
-    move(69)
+    checkClearance(host.routeSheets.front!.contentView!, at: 69)
     resize(1024)
     until("whole list did not fit") { attached() && list.contentView.scrollRange.height == 0 }
     compact()
@@ -121,7 +149,7 @@ extension ExactMacAppDelegate {
       until("lost inspector position at \(offset)") { abs(distance() - offset) < 1 }
     }
     expand()
-    move(7)
+    checkClearance(panel.superview!, at: 7)
     compact()
     until("restored over a user scroll") { abs(distance() - 7) < 1 }
     move(320)
