@@ -466,31 +466,30 @@ impl SizeIndex {
         Ok(Window { overscan, segments })
     }
 
-    /// A deferred anchor can put the reader outside the destination's overscan.
-    /// Keep the two bands separate so a large edit never realizes the gap.
+    /// The host can move by a viewport before another report reaches core.
+    pub(crate) fn port_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
+        let at = self.clamp_offset(offset, viewport)?;
+        Ok(self.band(
+            (at - viewport).max(0.),
+            (at + 2. * viewport).min(self.total_height()),
+        ))
+    }
+
+    /// Keep the host and destination bands separate. A large insertion
+    /// must not mount or wait for measurements of the intervening rows.
     pub(crate) fn cover_port(
         &self,
         window: &mut Window,
         offset: f64,
         viewport: f64,
-    ) -> Result<(), IndexError> {
-        let offset = self.clamp_offset(offset, viewport)?;
-        let end = (offset + viewport).min(self.total_height());
-        let live = self.band(offset, end);
-        if !live.is_empty()
-            && (live.start < window.overscan.start || live.end > window.overscan.end)
-        {
-            // The host can move again before the next report reaches the engine.
-            let buffered = self.band(
-                (offset - viewport).max(0.),
-                (end + viewport).min(self.total_height()),
-            );
-            window
-                .segments
-                .extend(self.tree.positive_ranges(&buffered, 0));
-            Self::merge_segments(&mut window.segments);
+    ) -> Result<Range<usize>, IndexError> {
+        let band = self.port_band(offset, viewport)?;
+        if band.start >= window.overscan.start && band.end <= window.overscan.end {
+            return Ok(0..0);
         }
-        Ok(())
+        window.segments.extend(self.tree.positive_ranges(&band, 0));
+        Self::merge_segments(&mut window.segments);
+        Ok(band)
     }
 
     fn merge_segments(segments: &mut Vec<Range<usize>>) {

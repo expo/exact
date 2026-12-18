@@ -148,6 +148,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(f32::to_bits)
     }
 
+    /// Rows inserted while a placement is deferred can be shorter than
+    /// their estimates. Settle the host's band before publishing the edit.
+    pub fn list_deferred_pending(&self, id: SlotId) -> Option<f64> {
+        let list = self.list(id)?;
+        let at = list.deferred_offset()?;
+        let (height, ..) = list.port?;
+        let index = list.index.borrow();
+        let band = index.port_band(at - index.leading(), height).ok()?;
+        (!band.is_empty() && !index.range_measured(band))
+            .then(|| (list.offset + index.leading()).max(0.))
+    }
+
     /// The host offset at which to settle the list's window before publication:
     /// its end, while the planner holds the end and the window there is unsettled.
     pub fn list_end_pending(&self, id: SlotId) -> Option<f64> {

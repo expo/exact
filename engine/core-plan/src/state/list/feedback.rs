@@ -941,7 +941,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changed = BTreeSet::new();
                     // A scroll cannot reorder keys. Even after a move, the same
                     // rows and spacers can stay if subscriptions still match.
-                    let (window, overscan) = next.window_children()?;
+                    let (window, bands) = next.window_children()?;
                     let confirmed = old.port == next.port
                         && !next.measured_reads.reset
                         && next.measured_reads.toggled.is_empty()
@@ -988,7 +988,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         FeedbackChange::Windows(changes, _) => changes.edited_list(id),
                     };
                     let feedback =
-                        list.feedback(height, before, overscan, handles_start, handles_end)?;
+                        list.feedback(height, before, bands, handles_start, handles_end)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);
@@ -1396,12 +1396,14 @@ impl List {
         &mut self,
         height: f64,
         before: (f64, f64),
-        overscan: Range<usize>,
+        bands: [Range<usize>; 2],
         handles_start: bool,
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
-        let measured = overscan.is_empty() || index.range_measured(overscan);
+        let measured = bands
+            .into_iter()
+            .all(|band| band.is_empty() || index.range_measured(band));
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let (within_start, within_end) =
             if handles_start || handles_end || !self.start_armed || !self.edge_armed {

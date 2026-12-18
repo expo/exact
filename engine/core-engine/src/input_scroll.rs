@@ -103,6 +103,10 @@ where
                 let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
                 return Ok(());
             }
+            if let Some(at) = session.list_deferred_pending(id) {
+                let _ = self.scroll_window(id, WindowTarget::Prepare(None), at, &mut Vec::new());
+                return Ok(());
+            }
         }
         if let Some((offset, top)) = preparation {
             self.scroll_window(id, WindowTarget::Prepare(top), offset, &mut Vec::new())?;

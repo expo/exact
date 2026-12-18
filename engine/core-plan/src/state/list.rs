@@ -1029,7 +1029,7 @@ impl List {
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, Range<usize>), Trap> {
+    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 2]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1041,13 +1041,14 @@ impl List {
         #[cfg(not(exact_core_product))]
         let port = port.filter(|_| !self.keep_initial_page || index.len() > self.options.initial);
         let initial = 0..self.options.initial.min(index.len());
+        let mut host = 0..0;
         let (ranges, overscan) = match port {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
                 if const { PLACES } {
                     if let Some(at) = self.deferred_offset() {
-                        index
+                        host = index
                             .cover_port(&mut window, at - index.leading(), port)
                             .map_err(corrupt)?;
                     }
@@ -1069,7 +1070,7 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        Ok((children, overscan))
+        Ok((children, [overscan, host]))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();
