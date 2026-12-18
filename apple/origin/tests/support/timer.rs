@@ -312,8 +312,10 @@ fn appkit_click_count_reaches_the_displayed_collection_button() {
         "      button \"Pick\" press=pick testId=\"pick\"\n",
     );
     let (raw, _directory) = mounted(&app);
+    host_clock!(now, 0., 0.);
     unsafe {
-        open(raw, false);
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
         let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
         let pick = target(raw, &revision, "pick");
         let click = b"0,0,0,2";
