@@ -23,7 +23,7 @@ use exact_core_plan::AdmissionHost;
 pub use native::{
     admit_ios, app_clipboard_writer, clipboard_writer, emit_appkit, emit_appkit_development,
     emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
-    emit_uikit_development, emit_uikit_with_sites, UIKIT_PAINT_REPAIR,
+    emit_uikit_development, emit_uikit_with_sites, enable_plan_updates, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod predicates;
@@ -54,11 +54,6 @@ pub use tier2::{
     format_tier2_promotion_diagnostic, plan_needs_tier2_text, plan_tier2_text_promotions,
     Tier2Promotion,
 };
-
-/// Allow a product to open a replacement plan whose code may exceed the bundled pool.
-pub fn enable_plan_updates(links: &mut String) {
-    links.push_str(".with_code_paging()");
-}
 
 const DISPLAY_CHOICES: u32 = exact_core_plan::DISPLAY_TOGGLE | exact_core_plan::OPTIONAL_DISPLAY;
 const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | DISPLAY_CHOICES;
@@ -128,7 +123,7 @@ const DYNAMIC_STYLES: StyleUnit = StyleUnit {
 /// no metric column and refuses a value one decides; [`dynamic`] is these links for a
 /// session in a column.
 pub const DYNAMIC: Links = Links {
-    decoder: exact_core_plan::Decoder::new(u32::MAX, true),
+    decoder: exact_core_plan::Decoder::new(u32::MAX, exact_plan::code_pool::PAGING_AVAILABLE),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -821,7 +816,6 @@ fn emit_for_with_sites(
     if !p.resource_pages.is_empty() {
         property_mask |= exact_core_plan::PAGINATED;
     }
-    let paged = module_development || p.needs_code_paging();
     if p.uses_components_format() {
         property_mask |= exact_core_plan::DECODE_COMPONENTS;
     }
@@ -838,7 +832,7 @@ fn emit_for_with_sites(
     }
     writeln!(
         out,
-        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::new({property_mask}, {paged}),\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::new({property_mask}, PAGED_CODE),\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
     Ok((out, uses_data))

@@ -267,12 +267,11 @@ pub fn sets_root_font(used: &Counts) -> bool {
 impl Links {
     /// Dynamic hosts and products accepting replacement plans can receive larger pools.
     pub const fn paged_code(&self) -> bool {
+        assert!(
+            !self.decoder.paged || exact_plan::code_pool::PAGING_AVAILABLE,
+            "regenerate the product archive with its current links"
+        );
         self.decoder.paged
-    }
-
-    pub const fn with_code_paging(mut self) -> Self {
-        self.decoder.paged = true;
-        self
     }
 
     pub const fn with_clipboard_writer(mut self, linked: bool) -> Self {

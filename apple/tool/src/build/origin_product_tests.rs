@@ -660,12 +660,13 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     // Cargo names the archive it already built.
     let envelope =
         fs::read(origin.bundle.join(origin_product::RESOURCE)).map_err(|e| e.to_string())?;
+    let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
         catalogue::target(RELEASE.simulator),
         "rust",
         "shown",
-        (false, OriginCollection::for_envelope(&envelope)?, false),
+        (false, selected, false),
     )?;
     assert!(archive.is_file());
     let seed = SeedDirectory::new("wrong-archive")?;

@@ -154,8 +154,20 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
     super::emit_current(p, images, tier2, true)
 }
 
+/// Select the reader for replacement plans before compiling the product.
+pub fn enable_plan_updates(links: &mut String) {
+    use exact_plan::code_links::header;
+    if links.starts_with(header(false)) {
+        links.replace_range(..header(false).len(), header(true));
+    } else {
+        assert!(links.starts_with(header(true)), "regenerate the core links");
+    }
+}
+
 pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
-    let mut out = String::from("{\n");
+    let mut out = String::from(exact_plan::code_links::header(
+        development || p.needs_code_paging(),
+    ));
     let mut bodies = BTreeSet::new();
     if session {
         p.each_code(&mut |row| {

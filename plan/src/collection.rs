@@ -508,29 +508,36 @@ impl CollectionPlan {
     /// a product links that reader only through the collection links its build emitted.
     #[inline]
     pub fn decode(bytes: &[u8], admission: Admission) -> Result<Self, Error> {
-        Self::decode_with::<false, true>(bytes, admission, set_check())
+        Self::decode_product::<false, true, { crate::code_pool::PAGING_AVAILABLE }>(
+            bytes, admission,
+        )
     }
 
     /// [`CollectionPlan::decode`] of any envelope, a served form's included.
     pub fn decode_extended(bytes: &[u8], admission: Admission) -> Result<Self, Error> {
-        Self::decode_with::<true, true>(bytes, admission, set_check())
+        Self::decode_product::<true, true, { crate::code_pool::PAGING_AVAILABLE }>(bytes, admission)
     }
 
     /// Read an ascending-key origin or flat served envelope.
     pub fn decode_flat(bytes: &[u8], admission: Admission) -> Result<Self, Error> {
-        Self::decode_with::<false, false>(bytes, admission, set_check())
+        Self::decode_product::<false, false, { crate::code_pool::PAGING_AVAILABLE }>(
+            bytes, admission,
+        )
     }
 
     /// Read any served form without selecting projected origin order.
     pub fn decode_served_extended(bytes: &[u8], admission: Admission) -> Result<Self, Error> {
-        Self::decode_with::<true, false>(bytes, admission, set_check())
+        Self::decode_product::<true, false, { crate::code_pool::PAGING_AVAILABLE }>(
+            bytes, admission,
+        )
     }
 
-    fn decode_with<const EXTENDED: bool, const PROJECTED: bool>(
+    /// Decode a collection with the reader and owned code storage selected by its links.
+    pub fn decode_product<const EXTENDED: bool, const PROJECTED: bool, const PAGED: bool>(
         bytes: &[u8],
         admission: Admission,
-        sets: SetCheck,
     ) -> Result<Self, Error> {
+        let sets = set_check();
         let mut reader = Reader::new(bytes);
         if reader.bytes(4)? != MAGIC {
             return Err(PlanError::BadMagic.into());
@@ -564,7 +571,7 @@ impl CollectionPlan {
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
         // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1248` D4).
-        let plan = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&ordinary)?;
+        let plan = Plan::decode_product::<{ table_id::BASE_MASK }, PAGED>(&ordinary)?;
         declaration.check_decoded::<EXTENDED>(&plan, wire.code, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()

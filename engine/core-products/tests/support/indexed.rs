@@ -25,6 +25,36 @@ fn code_paging_follows_the_bundled_pool_or_update_capability() {
     assert_eq!(SMALL.selection(), UPDATES.selection());
 }
 
+#[test]
+fn a_larger_replacement_boots_with_the_bundled_handlers() {
+    use super::{edits, measured, routes, CoreEngine, Engine};
+    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/updates.links.rs"));
+    let mut replacement =
+        Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/indexed.plan"))).unwrap();
+    let body = replacement.actions[0].body;
+    let bytes = replacement.code_at(body).to_vec();
+    let offset = 64 * 1024 - 1;
+    replacement
+        .code_mut()
+        .resize(offset, exact_plan::Opcode::Return as u8);
+    replacement.code_mut().extend_from_slice(&bytes);
+    replacement.actions[0].body.offset = offset as u32;
+    let plan = Plan::decode_product::<{ LINKS.admitted_tables_mask() }, { LINKS.paged_code() }>(
+        &replacement.encode(),
+    )
+    .unwrap();
+    assert!(plan.is_code_paged());
+    let mut engine = CoreEngine::<
+        { LINKS.data.is_some() },
+        { edits(&LINKS) },
+        { routes(&LINKS) },
+        { LINKS.selection() },
+    >::product(plan, 7, measured(), LINKS)
+    .unwrap();
+    assert_eq!(engine.open("/").unwrap(), "/");
+    assert!(engine.take_revision().unwrap().is_some());
+}
+
 /// Every admitted wire resolves to its lowered steps, and a wire outside the plan is refused
 /// even when it lowers: an operand flip, a truncation, an extension or a changed final byte.
 fn check(links: Links, plan: &[u8]) -> usize {

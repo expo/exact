@@ -300,13 +300,35 @@ pub(crate) enum OriginCollection {
     Notebook,
 }
 
-impl OriginCollection {
-    /// The selection for an admitted envelope, checked against its declaration.
+/// The envelope reader and the owned code representation compiled into its archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OriginArchive {
+    pub collection: OriginCollection,
+    pub paged_code: bool,
+}
+
+impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened =
             CollectionPlan::decode_with_account(envelope, Admission::Open, CollectionPlan::decode)
                 .map_err(|e| e.to_string())?;
-        Self::for_plan(&opened).check(opened)
+        let paged_code = opened.plan().needs_code_paging();
+        Ok(Self {
+            collection: OriginCollection::for_plan(&opened).check(opened)?,
+            paged_code,
+        })
+    }
+
+    pub(crate) fn with_updates(mut self, updates: bool) -> Self {
+        self.paged_code |= updates;
+        self
+    }
+}
+
+impl OriginCollection {
+    #[cfg(test)]
+    pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
+        Ok(OriginArchive::for_envelope(envelope)?.collection)
     }
 
     fn for_plan(opened: &CollectionPlan) -> Self {

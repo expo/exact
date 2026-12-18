@@ -39,6 +39,7 @@ pub mod asm;
 pub mod builder;
 pub mod bytecode;
 pub mod bytes;
+pub mod code_links;
 pub mod code_pool;
 mod entry;
 pub mod i18n;

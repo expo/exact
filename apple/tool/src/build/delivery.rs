@@ -167,6 +167,15 @@ pub fn target_archive(target: &str) -> Result<PathBuf> {
 /// as a static archive for `target` with the device recipe, through its wrapper snapshot like
 /// every device archive. An hourly row builds it in the compiler directory it owns.
 pub(super) fn build_archive(root: &Path, target: &str, unit: &str) -> Result<PathBuf> {
+    build_archive_with_code(root, target, unit, None)
+}
+
+pub(super) fn build_archive_with_code(
+    root: &Path,
+    target: &str,
+    unit: &str,
+    paged_code: Option<bool>,
+) -> Result<PathBuf> {
     let library = format!("exact_apple_{}", unit.replace('-', "_"));
     let package = format!("exact-apple-{unit}");
     let name = format!("rust-{unit}");
@@ -180,7 +189,10 @@ pub(super) fn build_archive(root: &Path, target: &str, unit: &str) -> Result<Pat
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
     args.push("--message-format=json".into());
-    let cargo = catalogue::device_cargo(root, &target_dir, &mut args)?;
+    let mut cargo = catalogue::device_cargo(root, &target_dir, &mut args)?;
+    if let Some(paged) = paged_code {
+        origin_product::select_code(&mut cargo, paged);
+    }
     let output = catalogue::run_recipe_command(root, cargo, "cargo", &args)
         .map_err(|e| format!("{package} build failed for {target}: {e}"))?;
     output

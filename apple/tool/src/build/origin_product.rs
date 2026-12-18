@@ -1,11 +1,16 @@
 //! A qualified origin product links a session archive of its own.
 
 use super::*;
-use crate::selection::OriginCollection;
+use crate::selection::{OriginArchive, OriginCollection};
 
 pub(super) const RESOURCE: &str = "origin.plan";
 const ARCHIVE: &str = "exact_apple_origin";
 pub(super) const START: &str = "_exact_apple_origin_start";
+
+/// Both the registry reader and the nested account reader use this archive's code storage.
+pub(super) fn select_code(cargo: &mut std::process::Command, paged: bool) {
+    cargo.env("EXACT_ORIGIN_CODE", if paged { "paged" } else { "flat" });
+}
 
 /// Link the Notebook origin product for SDK qualification and size recording.
 #[doc(hidden)]
@@ -94,7 +99,10 @@ pub fn build_target_origin_archive_with_options(
     debug_info: bool,
     appkit_host: bool,
 ) -> Result<(PathBuf, String, String)> {
-    let collection = OriginCollection::for_envelope(envelope)?;
+    let OriginArchive {
+        collection,
+        paged_code,
+    } = OriginArchive::for_envelope(envelope)?;
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, catalogue, images);
     if literal_colours {
@@ -142,6 +150,7 @@ pub fn build_target_origin_archive_with_options(
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
+    select_code(&mut cargo, paged_code);
     if let Some(deploy) = deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
@@ -166,16 +175,12 @@ pub(super) fn product_archive(
     catalogue: &str,
     piece: &str,
     (probe, origin, timer): (bool, &origin::Origin, bool),
+    updates: bool,
 ) -> Result<PathBuf> {
+    let selected = origin.archive.with_updates(updates);
     match origin.account {
-        Some(_) => super::account_origin::archive(target),
-        None => archive(
-            out,
-            target,
-            catalogue,
-            piece,
-            (probe, origin.collection, timer),
-        ),
+        Some(_) => super::account_origin::archive(target, selected.paged_code),
+        None => archive(out, target, catalogue, piece, (probe, selected, timer)),
     }
 }
 
@@ -184,7 +189,7 @@ pub(super) fn archive(
     target: &str,
     catalogue: &str,
     piece: &str,
-    selection: (bool, OriginCollection, bool),
+    selection: (bool, OriginArchive, bool),
 ) -> Result<PathBuf> {
     let (cargo, args) = command(out, target, (catalogue, piece), selection)?;
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
@@ -196,7 +201,7 @@ pub(super) fn command(
     out: &Path,
     target: &str,
     (catalogue, piece): (&str, &str),
-    (probe, collection, timer): (bool, OriginCollection, bool),
+    (probe, selected, timer): (bool, OriginArchive, bool),
 ) -> Result<(std::process::Command, Vec<String>)> {
     if !matches!((catalogue, piece), ("rust", "shown" | "inputs")) {
         return Err(format!(
@@ -205,6 +210,10 @@ pub(super) fn command(
         .into());
     }
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
+    let OriginArchive {
+        collection,
+        paged_code,
+    } = selected;
     let directory = archive_directory(out, private.as_deref(), probe, (collection, timer));
     let directory = directory
         .to_str()
@@ -218,10 +227,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "timer"]));
     }
     args.push("--message-format=json-render-diagnostics".into());
-    Ok((
-        catalogue::device_cargo(&root(), Path::new(directory), &mut args)?,
-        args,
-    ))
+    let mut cargo = catalogue::device_cargo(&root(), Path::new(directory), &mut args)?;
+    select_code(&mut cargo, paged_code);
+    Ok((cargo, args))
 }
 
 fn archive_directory(
