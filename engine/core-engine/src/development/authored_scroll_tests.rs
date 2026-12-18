@@ -446,6 +446,21 @@ fn resize_and_reveal_settle_before_the_next_firing_in_the_same_clock_step() {
     assert_eq!(engine.run(), Verdict::Accepted);
     assert_eq!(engine.state(&["seen".into()]).unwrap(), ["599"]);
     assert_eq!(travelled(&mut engine, "port"), [0., 361.]);
+
+    let growth = &engine.turns(1)[0];
+    let detail = engine.detail(growth.index).unwrap();
+    assert_eq!(detail.handler.as_deref(), Some("grow"));
+    assert_eq!(detail.old, [Some("false".into()), Some("50".into())]);
+    let assignments: Vec<_> = growth
+        .writes
+        .iter()
+        .map(|write| {
+            let start = write.source.expect("assignment site").start as usize;
+            source[start..].lines().next().unwrap()
+        })
+        .collect();
+    assert_eq!(assignments, ["tall = true", "h = height"]);
+
     let (_dir, mut replay) = open(source, true);
     for turn in engine.turns(0) {
         if let Cause::ClockFired(firing) = turn.cause {
