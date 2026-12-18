@@ -692,20 +692,6 @@ fn unknown_component_props_report_all_names_and_declared_choices() {
     assert!(diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 0).is_empty());
 }
 
-/// Each action's allowlist in the plan, as slot names, in plan order.
-fn plan_writes(plan: &exact_plan::Plan) -> Vec<(String, Vec<String>)> {
-    let name = |id: exact_plan::StrId| plan.strings[id.0 as usize].to_string();
-    plan.actions
-        .iter()
-        .map(|a| {
-            let slots = (a.writes.start..a.writes.start + a.writes.len)
-                .map(|w| name(plan.slots[plan.writes[w as usize].slot.0 as usize].name))
-                .collect();
-            (name(a.name), slots)
-        })
-        .collect()
-}
-
 // @ref LLP 1035.005.000 D1 — effects are inferred; the clause is refused.
 #[test]
 fn an_imported_writes_clause_is_refused_at_its_token_and_symbols_show_the_inferred_effects() {
@@ -776,21 +762,33 @@ fn a_child_action_cannot_write_its_parents_state() {
 
 #[test]
 fn the_plans_allowlist_is_every_slot_the_body_writes_or_sends_in_slot_order() {
-    // Router state, a send, a branch, a repeat; a lifted child's slots stay its own.
     let source = "type Reply = {\n  ok: bool,\n}\nroutes nav:\n  home \"/\"\ncomponent App:\n  state count = 0\n  state waiting = false\n  derive total = count + 1\n  resource data = load() as shape Reply\n  mutation result as shape Reply\n  action submit(value: number):\n    count = value\n    if value > 1:\n      nav = push(nav, \"/\")\n      send result = save()\n    else:\n      count = 0\n      send result = save()\n  action idle:\n    focus(\"save\")\n  view:\n    column:\n      Child()\n      Child()\n      button \"Save\" press=submit(1) testId=\"save\"\ncomponent Child:\n  state hidden = false\n  action hide:\n    hidden = true\n  view:\n    button \"child\" press=hide\n";
-    let writes = plan_writes(&contract::compile(source).unwrap());
-    let of = |name: &str| writes.iter().find(|(n, _)| n == name).unwrap().1.clone();
-    assert_eq!(of("submit"), ["nav", "count", "result"]);
-    assert_eq!(of("idle"), Vec::<String>::new());
-    let hides: Vec<_> = writes
-        .iter()
-        .filter(|(n, _)| n != "submit" && n != "idle")
-        .collect();
-    assert_eq!(hides.len(), 2, "{writes:?}");
-    for (_, slots) in hides {
-        assert_eq!(slots.len(), 1, "{writes:?}");
-        assert!(slots[0].contains("hidden"), "{writes:?}");
-    }
+    let plan = contract::compile(source).unwrap();
+    // Both uses share one action. Its only write must target the frame's own slot.
+    assert_eq!(plan.component_uses.len(), 2);
+    let def = plan.component_uses[0].def;
+    assert_eq!(plan.component_uses[1].def, def);
+    let frame = plan.def_frame(def).unwrap();
+    let writes = |name: &str| {
+        let action = plan
+            .actions
+            .iter()
+            .find(|a| plan.str(a.name) == name)
+            .unwrap();
+        action.writes.iter().map(|w| plan.write(w).slot)
+    };
+    assert_eq!(plan.actions.len(), 3);
+    assert_eq!(
+        writes("submit")
+            .map(|slot| plan.str(plan.slot(slot).name))
+            .collect::<Vec<_>>(),
+        ["nav", "count", "result"]
+    );
+    assert_eq!(writes("idle").count(), 0);
+    let hidden = writes("Child::hide").collect::<Vec<_>>();
+    assert_eq!(hidden, frame.slots.iter().collect::<Vec<_>>());
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(plan.str(plan.slot(hidden[0]).name), "Child::hidden");
 }
 
 #[test]
