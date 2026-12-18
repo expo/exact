@@ -1,6 +1,11 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+#[cfg(all(
+    not(exact_core_product),
+    any(not(exact_native), feature = "development")
+))]
+pub(crate) use exact_core_plan::input_record;
 use exact_plan::Value;
 use exact_scene::Kind;
 
@@ -154,7 +159,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: crate::DataPath,
 {
-    pub(super) fn deliver_control_event(
+    pub(crate) fn deliver_control_event(
         &mut self,
         id: exact_core::SlotId,
         kind: exact_plan::EventKind,
@@ -504,38 +509,28 @@ where
         id: exact_core::SlotId,
         writes: &mut Vec<exact_engine_api::Write>,
     ) -> Option<exact_engine_api::Verdict> {
-        use exact_core::scene_delta::{columns::Value as ColumnValue, StringProperty};
+        use exact_core::scene_delta::StringProperty;
         use exact_core_plan::vocab::PropId;
         use exact_plan::EventKind::{Change, Input};
 
-        let (events, next, raw_value) = {
-            let session = self.session.as_ref().expect("mounted target");
-            let kind = self.view.sites.site(session.core(), id).map(|(k, _)| k);
-            if !matches!(kind, Some(Kind::Checkbox | Kind::Switch)) {
-                return None;
-            }
-            let events = (
-                session.handler(id, Input).is_some(),
-                session.handler(id, Change).is_some(),
-            );
-            if events == (false, false) {
-                return None;
-            }
-            let reader = session.reader();
-            let row = reader.get(id);
-            let checked = const { SELECT & exact_core_plan::CARRIED != 0 }
-                && row.as_ref().is_some_and(|r| {
-                    r.properties.carried().is_some_and(|c| {
-                        matches!(c.get(PropId::Checked as u16), Some(ColumnValue::Bool(true)))
-                    })
-                });
-            let raw_value = row
-                .as_ref()
-                .and_then(|r| r.properties.owned(StringProperty::Value).ok().flatten())
-                .unwrap_or_else(|| "on".to_owned());
-            (events, !checked, raw_value)
+        let session = self.session.as_ref()?;
+        let (Kind::Checkbox | Kind::Switch, _) = self.view.sites.site(session.core(), id)? else {
+            return None;
         };
-        let record = exact_core_plan::input_record(Value::str(&raw_value), next);
+        let events = (
+            session.handler(id, Input).is_some(),
+            session.handler(id, Change).is_some(),
+        );
+        if events == (false, false) {
+            return None;
+        }
+        let props = session.reader().get(id)?.properties;
+        let checked = const { SELECT & exact_core_plan::CARRIED != 0 }
+            && props.flag(PropId::Checked as u16) == Some(true);
+        let next = !checked;
+        let raw = props.owned(StringProperty::Value).ok().flatten();
+        let value = Value::str(raw.as_deref().unwrap_or("on"));
+        let record = input_record(&value, next, 0, "", None);
         Some(self.deliver_input_then_change(
             id,
             events,

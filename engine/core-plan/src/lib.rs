@@ -45,8 +45,8 @@ pub use computed::{
     bind_border, bind_guarded_border, bind_guarded_style, bind_painted_style, bind_scalar_style,
     bind_selected_style, bind_style, display_forms, flex_columns, forms, guard_calls,
     guarded_forms, literal_value, math_px, may_return_unit, open_line_height, open_style_supported,
-    parse_scalar_open, solvers, themed_line_height, BoundStyle, Declaration, GridLink, LineHeights,
-    StyleLink, StyleUnit, SCALAR_STYLES,
+    parse_scalar_open, parse_scalar_open_with, solvers, themed_line_height, BoundStyle,
+    Declaration, GridLink, LineHeights, StyleLink, StyleUnit, SCALAR_STYLES,
 };
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
@@ -89,25 +89,29 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{ActionHook, CanonicalPlanOptions, RootSettings};
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_keyboard, geometry_vertical_bar,
-    geometry_view, is_carryable_root_slot, mouse_record, needs_session, types_compatible,
-    ActionError, Admitted, CarryReport, NativeBand, OwnerBlock, Session, TabGuardVerdict,
-    TerminalCarry, WindowFeedback, MAX_CLOCK,
+    geometry_view, is_carryable_root_slot, mouse_record, needs_session, plain_text_root,
+    types_compatible, ActionError, Admitted, CarryReport, NativeBand, OwnerBlock, Session,
+    TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
 
-/// Contract `InputEvent` in field order for hosts that supply only the control's state.
-/// A value alone gives neither a selection nor the edit that produced it.
-pub fn input_record(value: exact_plan::Value, checked: bool) -> exact_plan::Value {
-    use exact_plan::Value;
+/// Contract `InputEvent` in field order with a collapsed UTF-16 selection.
+pub fn input_record(
+    value: &Value,
+    checked: bool,
+    caret: usize,
+    kind: &str,
+    data: Option<&str>,
+) -> Value {
     Value::record(vec![
-        value,
+        value.clone(),
         Value::Bool(checked),
-        Value::Number(0.),
-        Value::Number(0.),
+        Value::Number(caret as f64),
+        Value::Number(caret as f64),
         Value::str("none"),
-        Value::str(""),
-        Value::Option(None),
+        Value::str(kind),
+        data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
         Value::Bool(false),
         Value::Bool(false),
     ])
@@ -154,7 +158,7 @@ pub use links::{
     HOST_COMMANDS, HTTP_SENDS, IMAGES, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, LITERAL_COLOURS,
     MOUNTED_STYLE, NATIVE_BAR, OPTIONAL_DISPLAY, PAGINATED, PAINT_ORDER, PROPERTY_WORDS, READS,
     REGIONS, ROOT_FONT, ROUTES, SCHEDULED, SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL,
-    STYLED, TABS, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
+    STYLED, TABS, TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
@@ -517,7 +521,7 @@ pub use tags::needs_conditional_descriptions;
 pub use translate::mount_order;
 
 use exact_core::layout_seam::Constraints;
-use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib};
+use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
