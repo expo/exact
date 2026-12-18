@@ -693,9 +693,8 @@ fn resident_canvas_reopens_after_a_whole_refusal() -> Result<(), String> {
         "whole-refusal",
         serde_json::json!({"recoverWhole": true}),
     )?;
-    fs::write(
-        staged.join("app.contract"),
-        r##"routes nav
+    let entry = staged.join("app.contract");
+    let source = r##"routes nav
   refused "/"
   good "/good"
 component App
@@ -707,9 +706,8 @@ component App
         else
           text "Recovered" testId="recovered"
         canvas surface=rectangle(5,"#14954a") width=20 height=16
-"##,
-    )
-    .map_err(|error| error.to_string())?;
+"##;
+    fs::write(&entry, source).map_err(|error| error.to_string())?;
     let (mut host, _) = launch(&staged, &out, "canvas-whole-refusal")?;
     let rejected = host.send(Record::Open("/".into()));
     match rejected.result {
@@ -749,7 +747,19 @@ component App
         Ok(())
     };
     drop(host);
-    check(release(&staged, "canvas-whole-refusal")?)
+    // The release build rejects feed before linking. Supply the refused plan after
+    // linking so the first whole frame still exercises the runtime refusal.
+    let refused = contract::compile_path(&entry).map_err(|error| error.to_string())?;
+    fs::write(&entry, source.replace(r#"role="feed""#, r#"role="group""#))
+        .map_err(|error| error.to_string())?;
+    check(release_checked(
+        &staged,
+        "canvas-whole-refusal",
+        |product| {
+            fs::write(product.bundle.join("hello.plan"), refused.encode())
+                .map_err(|error| error.to_string())
+        },
+    )?)
 }
 
 #[test]

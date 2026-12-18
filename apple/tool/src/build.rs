@@ -269,7 +269,7 @@ fn build_at(
             crate::recorded_canvas::check_plan(&compiled.0)
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
-        let mut refusals = crate::admit::product_refusals(&compiled.0, has_canvas, has_world);
+        let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
         let tier2_promotions = if resident.is_none() && !reference {
             crate::selection::tier2_text_promotions(&compiled.0)
         } else {
@@ -301,12 +301,8 @@ fn build_at(
                 names.join(", ")
             ));
         }
-        if !refusals.is_empty() {
-            return Err(Failure::finding(
-                format!("UIKit cannot present {}", refusals.join(". ")),
-                &fix,
-            ));
-        }
+        let check = ["exact", "check", "ios", &source.to_string_lossy()];
+        crate::admit::check_product(&compiled, has_canvas, has_world, refusals, &check)?;
         if resident.is_none() && !reference {
             let with_images = exact_core_link::plan_uses_images(&compiled.0)
                 || crate::selection::native(&compiled.0, "Image");
