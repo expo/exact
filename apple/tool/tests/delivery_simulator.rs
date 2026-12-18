@@ -596,9 +596,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     let evidence = exact_apple_tool::root().join("target/skelios/evidence/delivery-simulator");
     fs::create_dir_all(&evidence).unwrap();
 
-    // P9: plain Hello's bundle is the delivered app's less its two delivery resources, with
-    // only the executable and the signature over the bundle differing, and the executable's
-    // link map takes no delivery archive and holds no delivery symbol.
+    // Check what delivery adds to the bundle and what the linker keeps (P9).
     let hello = build::build_app(OPTIONS, "hello").unwrap();
     for (name, product) in [("plain Hello", &hello), ("delivered Hello", &app)] {
         eprintln!(
@@ -619,24 +617,25 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
         delivered_files.keys().collect::<Vec<_>>(),
         "plain Hello's bundle holds the delivered app's files less its delivery resources"
     );
-    // The delivered app is built under a private name, so its bundle identifier differs and
-    // nothing else in its Info.plist may.
-    let plist = |bundle: &Path, identifier: &str| {
+    let plist = |product: &Product, scheme: &str| {
         let out = Command::new("/usr/bin/plutil")
-            .args(["-convert", "xml1", "-o", "-"])
-            .arg(bundle.join("Info.plist"))
+            .args(["-convert", "json", "-o", "-"])
+            .arg(product.bundle.join("Info.plist"))
             .output()
             .unwrap();
         assert!(out.status.success());
-        let xml = String::from_utf8(out.stdout).unwrap();
-        let identifier = format!("<string>{identifier}</string>");
-        assert_eq!(xml.matches(&identifier).count(), 1, "{xml}");
-        xml.replacen(&identifier, "<string>IDENTIFIER</string>", 1)
+        let mut plist: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(plist["CFBundleIdentifier"].take(), product.identifier);
+        assert_eq!(
+            plist["CFBundleURLTypes"][0]["CFBundleURLSchemes"][0].take(),
+            scheme
+        );
+        plist
     };
     assert_eq!(
-        plist(&hello.bundle, &hello.identifier),
-        plist(&app.bundle, &app.identifier),
-        "the Info.plists differ only by the bundle identifier"
+        plist(&hello, "exact3-hello-release"),
+        plist(&app, "exact3-delivery-hello-release"),
+        "only the bundle identifier and its URL scheme may differ"
     );
     let executable = hello.executable.file_name().unwrap().to_str().unwrap();
     let differing: Vec<&str> = plain_files
