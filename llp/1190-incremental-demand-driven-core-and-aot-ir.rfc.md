@@ -674,6 +674,16 @@ The following link cuts precede device byte qualification:
 
 Router/URL, HTTP/JSON, keyed and windowed collections, motion, timers, dialogs, native inputs, canvas/images and development provenance each require a **plan-selected link root**. Core crates have zero Cargo features. The compiler emits the selected registry and exactly one engine link root. A used scene table adds at most 2 KB of Rust beyond its domain logic under LLP 1185.000 D1. An unused one adds zero linked bytes, registrations or launch allocations under LLP 1172.006 E12.
 
+The router link supplies guard redirects, reset checks, window URL validation
+and split layout. Guard expressions use the data links selected for the
+plan. A keyed region alone selects none of the router operations. Only a
+virtual list selects the window renderer through the row and whole-region
+hooks.
+On arm64 macOS, `routes_and_window_rendering_follow_the_plan` reads live
+symbols in release link maps. Rows, State and Calls must hold zero bytes
+of either route crate or the window renderer. Notes must hold both route
+crates and the virtual list must hold the renderer.
+
 A host delivers a format-6 event to a mounted scene identity with its event kind and optional payload. The handler evaluates its bound arguments against committed state and appends the payload. Its action reads that same snapshot and publishes its validated writes in one turn. An absent target, unmatched event, invalid argument or failed write leaves the committed reader and subscriptions intact.
 
 A format-6 session owns one committed typed value per source cell. Writes evaluate against that snapshot. Settlement records changed values and new subscriptions in the turn, then publishes them with the scene. A direct slot derive reads its source through a demand edge. A computed root derive subscribes to the inputs its evaluation reads. Its value is a source for later derives and mounted bindings. Settlement follows dependency order and propagates a changed result once. An idle clock advance leaves the previous settlement intact. The hostless `boot` entry returns the session; `translate` emits standalone layout bytecode for plans that need only that link root.
