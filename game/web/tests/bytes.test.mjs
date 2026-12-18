@@ -80,6 +80,8 @@ test('build help spellings print usage without building', async () => {
     ]);
     assert.equal(code, 0, err);
     assert.match(out, /^usage: bun game\/web\/build\.mjs /);
+    assert(out.includes(`--toolchain ${NIGHTLY}`));
+    assert.match(out, /--toolchain nightly .*rolling/);
     assert.doesNotMatch(out, /"build":"plain exports"/);
   }
 });
@@ -510,11 +512,11 @@ test("each piece of each of the store's fallback refusals, in a buffer of its ow
 });
 
 describe('the delivery toolchain', () => {
-  test('the flag wins over the environment, stable is the pin, anything else is refused with both forms', () => {
+  test('the flag overrides the environment and the default is the pinned nightly', () => {
     assert.deepEqual(selectToolchain([], {}), { name: NIGHTLY, nightly: true, kind: 'nightly' });
     assert.deepEqual(selectToolchain([], { EXACT_GAME_WEB_TOOLCHAIN: 'stable' }), { name: 'stable', nightly: false, kind: 'stable' });
     assert.deepEqual(selectToolchain(['--toolchain', 'nightly-2027-01-02'], { EXACT_GAME_WEB_TOOLCHAIN: 'stable' }), { name: 'nightly-2027-01-02', nightly: true, kind: 'nightly' });
-    assert.equal(selectToolchain(['--toolchain', 'nightly'], {}).kind, 'nightly', 'every nightly is held to the nightly row');
+    assert.deepEqual(selectToolchain(['--toolchain', 'nightly'], {}), { name: 'nightly', nightly: true, kind: 'nightly' });
     assert.deepEqual(selectToolchain(['--toolchain', 'stable'], { EXACT_GAME_WEB_TOOLCHAIN: NIGHTLY }).name, 'stable');
     for (const name of ['beta', '1.97.0', 'nightly-26-08-21']) {
       assert.throws(() => selectToolchain(['--toolchain', name], {}), /--toolchain stable or --toolchain nightly-YYYY-MM-DD, or set EXACT_GAME_WEB_TOOLCHAIN/);
