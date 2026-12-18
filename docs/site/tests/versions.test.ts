@@ -605,6 +605,8 @@ test('snapshotVersion copies Exact 3 @main/ guides, site/pages/ docs, and local 
       '![Escape](../../outside.svg)',
       'Inline `![Inline](inline-ignored.svg)` code.',
       '',
+      '    ![Indented](indented.svg)',
+      '',
       '```md',
       '![Fenced](fenced-ignored.svg)',
       '```',
@@ -701,6 +703,19 @@ test('snapshotVersion copies Exact 3 @main/ guides, site/pages/ docs, and local 
     expect(frozenNav).not.toContain('site/pages/agents.md');
     expect(frozenNav).not.toContain('site/fixtures/components.md');
 
+    rmSync(join(root, 'web/diagram.svg'));
+    await expect(snapshotVersion({
+      id: 'exact3',
+      force: true,
+      repoDir: root,
+      sections: sampleSections,
+      headTitles: sampleHeadTitles,
+      tabs: sampleTabs,
+      docsDir,
+      siteDir,
+    })).rejects.toThrow('web/diagram.svg');
+    expect(readFileSync(join(result.targetDir, '@main/web/diagram.svg'), 'utf8')).toBe(svg);
+
     await expect(snapshotVersion({
       id: 'exact3-missing',
       repoDir: root,
@@ -786,7 +801,14 @@ export const sections = [
 ];
 `);
     write('docs/site/pages/home.md', '# Exact 3 Docs\n\nHome landing page for Exact 3.\n');
-    write('docs/site/pages/start.md', '# Run your first Exact app\n\nExact 3 frozen start guide.\n\n![Hero](hero.svg)\n\nNext: [learn Contract](contract.md) or [author a site](../../@main/web/AUTHORING.md).\n');
+    write('docs/site/pages/start.md', [
+      '# Run your first Exact app',
+      'Exact 3 frozen start guide.',
+      '![Hero](hero.svg)',
+      '![Diagram](../../../web/flow.svg?size=1#overview)',
+      'Read [the package](https://github.com/expo/exact/blob/main/package.json) and [the example](https://github.com/expo/exact/tree/main/apps/hello).',
+      'Next: [learn Contract](contract.md) or [author a site](../../@main/web/AUTHORING.md).',
+    ].join('\n\n'));
     write('docs/site/pages/hero.svg', svg);
     write('docs/site/pages/contract.md', '# Your first Contract component\n\nExact 3 frozen contract guide.\n');
     write('docs/site/pages/agents.md', '# Agent resources\n\nExact 3 agent setup.\n');
@@ -804,6 +826,14 @@ export const sections = [
     const lastExact3Sha = git('rev-parse', 'HEAD');
 
     write('package.json', JSON.stringify({ name: 'exact4', private: true }, null, 2));
+    write('docs/site/constants/redirects.ts', `
+export const redirects = {
+  '/docs/learn/contract-for-humans': '/docs/exact3/learn/contract-for-humans',
+  '/docs/learn/data': '/docs/exact3/learn/data',
+  '/docs/reference/cli': '/docs/exact3/reference/cli',
+};
+export const nonPageRules = [];
+`);
     write('docs/site/pages/start.md', '# Run your first Exact app\n\nExact 4 brand new start guide. Continue with [web authoring](../../@main/web/AUTHORING.md).\n');
     write('web/AUTHORING.md', '# Author a website\n\nExact 4 brand new web authoring guide.\n\n![Exact 4 flow](exact4-flow.svg)\n\nInspect [the implementation](src/lib.rs#L10).\n');
     write('web/exact4-flow.svg', svg);
@@ -885,6 +915,13 @@ export const sections = [
     expect(exact3Start).toContain('"href":"/docs/exact3/learn/contract-for-humans"');
     expect(exact3Start).toContain('"href":"/docs/exact3/start-site"');
     expect(exact3Start).toContain('"href":"/assets/images/docs/versions/exact3/site/pages/hero.svg"');
+    expect(exact3Start).toContain('"href":"/assets/images/docs/versions/exact3/@main/web/flow.svg?size=1#overview"');
+    expect(exact3Start).toContain(`"href":"${BLOB}/${lastExact3Sha}/package.json"`);
+    expect(exact3Start).toContain(`"href":"https://github.com/expo/exact/tree/${lastExact3Sha}/apps/hello"`);
+    const exact3StartMd = readFileSync(join(dir, 'assets/markdown/exact3StartHere.md'), 'utf8');
+    expect(exact3StartMd).toContain(`${BLOB}/${lastExact3Sha}/package.json`);
+    expect(exact3StartMd).toContain('https://exact.expo.dev/assets/images/docs/versions/exact3/@main/web/flow.svg?size=1#overview');
+    expect(JSON.parse(readFileSync(join(dir, 'content/nav.json'), 'utf8')).latestLabel).toBe('Exact 4');
 
     expect(exact3Authoring).toContain('Exact 3 frozen web authoring guide.');
     expect(exact3Authoring).not.toContain('Exact 4 brand new web authoring guide.');
@@ -901,6 +938,12 @@ export const sections = [
     expect(exact3Cli).toContain('"href":"build"');
     expect(exact3Cli).not.toContain('build-id');
     expect(exact3CliMd).not.toContain('build-id');
+
+    rmSync(join(root, 'docs/versions/exact3/site/pages/hero.svg'));
+    write('docs/site/pages/hero.svg', svg);
+    const missingImage = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
+    expect(missingImage.exitCode).toBe(1);
+    expect(missingImage.stderr.toString()).toContain('image hero.svg does not exist');
 
     await expect(snapshotVersion({
       id: 'exact4-missing',

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { archivedVersions } from '../constants/versions.ts';
+import { archivedVersions, CURRENT_DOCS_VERSION } from '../constants/versions.ts';
+import { defaultVersionLabel } from '../tools/snapshot-version.ts';
 
 export function registerVersioningTests({ visit, withPage }) {
   test('/docs/latest and /docs/latest/* redirect cleanly to /docs and /docs/*', () => withPage({}, async page => {
@@ -37,6 +38,7 @@ export function registerVersioningTests({ visit, withPage }) {
     return;
   }
 
+  const latest = defaultVersionLabel(CURRENT_DOCS_VERSION);
   const archived = archivedVersions[0];
   const archivedPrefix = `/docs/${archived.id}`;
 
@@ -44,7 +46,7 @@ export function registerVersioningTests({ visit, withPage }) {
     await visit(page, '/docs/start-site');
     const switcher = page.getByTestId('version-switcher');
     await switcher.waitFor();
-    expect(await switcher.innerText()).toContain('Exact 3');
+    expect(await switcher.innerText()).toContain(latest);
     expect(await page.getByTestId('archived-banner').count()).toBe(0);
     expect(await page.evaluate(() => document.querySelector('meta[name="robots"]')?.getAttribute('content') ?? null)).toBeNull();
 
@@ -62,7 +64,7 @@ export function registerVersioningTests({ visit, withPage }) {
     await banner.waitFor();
     expect(await banner.getAttribute('data-markdown-ignore')).toBe('true');
     expect(await banner.innerText()).toContain(`You are viewing archived ${archived.label} docs.`);
-    expect(await page.getByTestId('archived-switch-latest').innerText()).toBe('Switch to Exact 3');
+    expect(await page.getByTestId('archived-switch-latest').innerText()).toBe(`Switch to ${latest}`);
     expect(await switcher.innerText()).toContain(`${archived.label} (archived)`);
 
     const sidebarHrefs = await page.locator('[data-testid="sidebar"] a[href]').evaluateAll(links => links.map(a => a.getAttribute('href')));

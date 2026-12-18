@@ -91,7 +91,9 @@ Before (or right after) replacing Latest docs for a major version:
    # Or after docs and root package.json have already been overwritten:
    bun --cwd docs/site run snapshot-version <id> --from-git --next <newVersion>
    ```
-   `--from-git` finds the last git commit whose root `package.json` `"name"` matched `<id>` (or pass `--from-ref <ref>` explicitly). This copies top-level `docs/*.md` (excluding `diary.md` and `issues.md`), `docs/recipes/`, `docs/site/prompts/` (when present), and a stripped, frozen `navigation.ts` into `docs/versions/<id>/`, registers `<id>` in `constants/versions.ts` with the commit it copied from, and updates `CURRENT_DOCS_VERSION` to `<newVersion>`. An archived page's link to a file that is not one of its pages opens that file on GitHub at the recorded commit.
+   `--from-git` finds the last commit whose root `package.json` has `"name": "<id>"`. Use `--from-ref <ref>` to select a commit yourself. Without either flag the command reads the working tree and records `HEAD`.
+
+   The snapshot freezes navigation, `@main/` guides, `site/pages/` docs and their local images under `docs/versions/<id>/`. Landing pages, hidden pages, fixtures and `site/pages/agents.md` stay with Latest. The command also copies top-level `docs/*.md` (except `diary.md` and `issues.md`), `docs/recipes/` and `docs/site/prompts/` when present. It records the source commit in `constants/versions.ts` for links to other repository files. Pass `--next` to update `CURRENT_DOCS_VERSION` in the same step.
 2. Update the Latest guides and `constants/navigation.ts`, and add any moved-page redirects in `constants/redirects.ts`.
 3. Rebuild and commit the updated routes block in `app.contract`:
    ```bash
