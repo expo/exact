@@ -511,14 +511,14 @@ pub(super) fn reveal_keyboard_focus(window: &Window) {
 fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>) {
     let at = area.top_left();
     let height = area.height();
-    let (mut dx, mut dy) = (0., 0.);
+    let mut child = field.clone();
+    let mut cursor = at;
     for layer in layers(field) {
         let rows = &layer.imp().rows;
-        let Some(point) = field.compute_point(&layer, &at) else {
+        let Some(point) = child.compute_point(&layer, &cursor) else {
             return;
         };
-        let x = point.x() + dx;
-        let y = point.y() + dy;
+        let (x, y) = (point.x(), point.y());
         let inset = rows
             .pins
             .borrow()
@@ -531,32 +531,33 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
         else {
             return;
         };
-        // Until GTK allocates again an enclosing port sees the old
-        // transform. Account for the distance the displayed rows moved,
-        // even while a pending list refill holds them at a spacer.
-        if let Some(axis) = port.vadjustment() {
-            let before = rows.visible(&axis);
-            fit(&port, &axis, y - inset, y + height);
-            dy += (before - rows.visible(&axis)) as f32;
+        let (Some(horizontal), Some(vertical)) = (port.hadjustment(), port.vadjustment()) else {
+            return;
+        };
+        fit(&port, &vertical, y - inset, y + height);
+        let left = x - at.x();
+        let width = field.width() as f32;
+        if f64::from(width) <= horizontal.page_size() {
+            fit(&port, &horizontal, left, left + width);
+        } else {
+            // Leave room on both sides of the caret at fractional scales.
+            let page = horizontal.page_size() as f32;
+            let (a, b) = marked
+                .map(|(a, b)| (left + a.min(at.x()), left + b.max(at.x())))
+                .filter(|(a, b)| b - a + 1. <= page)
+                .unwrap_or((x, x));
+            let pad = ((page - (b - a) - 1.) / 2.).clamp(0., 8.);
+            fit(&port, &horizontal, a - pad, b + 1. + pad);
         }
-        if let Some(axis) = port.hadjustment() {
-            let before = axis.value();
-            let left = x - at.x();
-            let width = field.width() as f32;
-            if f64::from(width) <= axis.page_size() {
-                fit(&port, &axis, left, left + width);
-            } else {
-                // Leave room on both sides of the caret at fractional scales.
-                let page = axis.page_size() as f32;
-                let (a, b) = marked
-                    .map(|(a, b)| (left + a.min(at.x()), left + b.max(at.x())))
-                    .filter(|(a, b)| b - a + 1. <= page)
-                    .unwrap_or((x, x));
-                let pad = ((page - (b - a) - 1.) / 2.).clamp(0., 8.);
-                fit(&port, &axis, a - pad, b + 1. + pad);
-            }
-            dx += (before - axis.value()) as f32;
-        }
+
+        // An adjustment can change before GTK allocates the new frame.
+        // Carry the displayed point through each enclosing viewport,
+        // including the shift that holds mounted rows during a refill.
+        cursor = graphene::Point::new(
+            x - horizontal.value().trunc() as f32,
+            y - rows.visible(&vertical).trunc() as f32,
+        );
+        child = port.upcast();
     }
 }
 
@@ -567,10 +568,10 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
         .max(f64::from(end).ceil() - axis.page_size());
     if next != scroll {
         stop_kinetic(port);
-        // Setting the value cancels the viewport's focus animation.
-        // Clamping the page lets its next tick hide the caret again.
-        axis.set_value(next);
     }
+    // GTK can be animating a wide field towards its far edge.
+    // Setting even the current value cancels that pending move.
+    axis.set_value(next);
 }
 
 fn stop_kinetic(port: &Viewport) {
