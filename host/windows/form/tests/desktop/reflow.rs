@@ -97,6 +97,18 @@ pub(super) unsafe fn check_scroll(
     assert_eq!(initial.size().1, 446);
     let children = window.children();
     let email = &children.fields[0];
+    // Query both provider types against the same moving window.
+    let plain = email.automation();
+    let secure = exact_windows_password::Element::new(email.hwnd, "Private code".into());
+    let check_visibility = |offscreen: bool| -> Result<()> {
+        for provider in [&plain, secure.provider()] {
+            assert_eq!(
+                bool::try_from(&provider.GetPropertyValue(UIA_IsOffscreenPropertyId)?)?,
+                offscreen
+            );
+        }
+        Ok(())
+    };
     let review = children.buttons[0].hwnd;
     let font_height = || {
         let font = SendMessageW(review, WM_GETFONT, None, None);
@@ -190,9 +202,105 @@ pub(super) unsafe fn check_scroll(
         assert_eq!(settle(form)?.offset, 0);
         SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
         visible(review, settle(form)?)?;
+        if scale == 2.25 {
+            assert!(email.area.get().bottom <= 0);
+            check_visibility(true)?;
+            let text: ITextProvider2 = plain.GetPatternProvider(UIA_TextPattern2Id)?.cast()?;
+            let range = text.DocumentRange()?;
+            for align_top in [true, false] {
+                range.ScrollIntoView(align_top)?;
+                let view = settle(form)?;
+                let r = email.area.get();
+                assert_eq!(GetFocus(), review);
+                assert_eq!(store.selection(), 1..4);
+                assert_eq!(store.value()?, "draft");
+                check_visibility(false)?;
+                let gap = if align_top {
+                    r.top
+                } else {
+                    view.pixels.1 - r.bottom
+                };
+                assert!((0..=px(1.)).contains(&gap), "range gap {gap}, {r:?}");
+            }
+            SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+            visible(review, settle(form)?)?;
+        }
         for pair in children.order.windows(2).rev() {
             window.tab(Some(pair[1]), true)?;
             visible(pair[0], settle(form)?)?;
+        }
+        if scale == 2.25 {
+            let hide = |form: &mut Form| -> Result<()> {
+                SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+                settle(form)?;
+                assert_eq!(GetFocus(), email.hwnd);
+                assert!(email.area.get().bottom <= 0);
+                Ok(())
+            };
+            hide(form)?;
+            email.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+            visible(email.hwnd, settle(form)?)?;
+            assert_eq!(store.value()?, "dXt");
+            let paint = || email.handle(window, WM_PAINT, WPARAM(0), LPARAM(0));
+            let tsf = store.to_interface::<ITextStoreACP>();
+            let extent = || tsf.GetScreenExt(tsf.GetActiveView()?);
+            paint()?;
+            assert!(store.owned_caret()?.is_some());
+            hide(form)?;
+            assert_eq!(store.owned_caret()?, None, "retired frame");
+            paint()?;
+            assert_eq!(store.owned_caret()?, None);
+            assert_eq!(extent()?, RECT::default());
+            assert!(store.span_rects(0..3)?.is_empty());
+            let spans = store.visible_spans()?;
+            assert_eq!(spans.len(), 1);
+            assert!(spans[0].is_empty());
+            press_key(window, email, VK_LEFT, false, false, 1)?;
+            let shown = settle(form)?;
+            visible(email.hwnd, shown)?;
+            assert_eq!(store.selection(), 1..1);
+            paint()?;
+            let full = extent()?;
+            let visible_text = store.visible_spans()?;
+            assert_eq!(visible_text.len(), 1);
+            assert_eq!(visible_text[0], 0..3);
+            // A page request in flight must not hide the next movement.
+            SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None);
+            assert!(scroll_info(hwnd).nPos > shown.offset);
+            press_key(window, email, VK_END, false, false, 1)?;
+            assert_eq!(settle(form)?.offset, shown.offset);
+            assert_eq!(store.selection(), 3..3);
+            // Scroll the top half of the field out of the window.
+            let r = email.area.get();
+            window.move_to(
+                shown.offset + ((r.top + r.bottom) as f32 / (2. * shown.scale())).round() as i32,
+            )?;
+            settle(form)?;
+            paint()?;
+            let mut origin = POINT::default();
+            ClientToScreen(hwnd, &mut origin).ok()?;
+            let partial = extent()?;
+            assert_eq!(partial.top, origin.y);
+            check_visibility(false)?;
+            assert!((1..full.bottom - full.top).contains(&(partial.bottom - partial.top)));
+            let rects = store.span_rects(0..3)?;
+            assert_eq!(rects.len(), 1);
+            assert_eq!(rects[0].top, origin.y);
+            assert_eq!(store.visible_spans()?, visible_text);
+            assert_eq!(store.owned_caret()?.unwrap().top, -email.area.get().top);
+            // The border remains on the page after the text disappears.
+            let view = Viewport::read(hwnd)?;
+            window.move_to(
+                view.offset + (email.area.get().bottom as f32 / view.scale()).round() as i32 - 1,
+            )?;
+            settle(form)?;
+            paint()?;
+            assert!(email.area.get().bottom > 0);
+            assert_eq!(extent()?, RECT::default());
+            check_visibility(false)?;
+            hide(form)?;
+            press_key(window, email, VK_Z, true, false, 1)?;
+            visible(email.hwnd, settle(form)?)?;
         }
         SendMessageW(hwnd, WM_VSCROLL, Some(WPARAM(SB_TOP.0 as usize)), None);
         settle(form)?;
@@ -203,6 +311,13 @@ pub(super) unsafe fn check_scroll(
     assert_eq!(font_height(), normal);
     assert_eq!(store.value()?, "draft");
     assert_eq!(store.selection(), 1..4);
+    email.handle(window, WM_PAINT, WPARAM(0), LPARAM(0))?;
+    assert!(!store.span_rects(0..5)?.is_empty());
+    let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+    assert!(IsIconic(hwnd).as_bool());
+    check_visibility(true)?;
+    assert!(store.span_rects(0..5)?.is_empty());
+    assert!(store.visible_spans()?.iter().all(|r| r.is_empty()));
     assert!(store.undo()?);
     assert_eq!(store.value()?, "");
     Ok(())
@@ -253,6 +368,74 @@ pub(super) unsafe fn check_text_size(window: &Window) -> Result<()> {
     assert!(after.top >= 2 && after.bottom <= field.bottom - field.top - 2);
     SendMessageW(window.hwnd, TEXT_SIZE, None, None);
     assert_eq!(Viewport::read(window.hwnd)?.text_scale, actual);
+    Ok(())
+}
+
+#[cfg(feature = "gpu-fields")]
+#[test]
+#[ignore = "run alone in a signed-in Windows session with hardware Direct2D"]
+fn seeded_display_change_recovers_the_field_device() -> Result<()> {
+    run(include_str!("../../letter.contract"), Trial::Recovery)
+}
+
+#[cfg(feature = "gpu-fields")]
+pub(super) unsafe fn check_recovery(window: &Window) -> Result<()> {
+    assert!(window.session_events, "missing session subscription");
+    let fields = &window.children().fields;
+    let (subject, message) = (&fields[0], &fields[1]);
+    window.activate(1);
+    let store = message.store();
+    let start = store.value()?;
+    store.select_span(0..0)?;
+    store.insert("Hi ")?;
+    store.select_span(0..3)?;
+    let pixels = || -> Result<_> {
+        UpdateWindow(message.hwnd).ok()?;
+        let mut area = RECT::default();
+        GetClientRect(message.hwnd, &mut area)?;
+        readback::pixels_across(message.hwnd, area, area.right)
+    };
+    UpdateWindow(subject.hwnd).ok()?;
+    let selected = pixels()?;
+    assert!(selected.contains(&GetSysColor(COLOR_HIGHLIGHT)));
+    let bounds = store.selection_bounds()?;
+    assert!(window.device.active());
+    SendMessageW(
+        window.hwnd,
+        WM_WTSSESSION_CHANGE,
+        Some(WPARAM(WTS_SESSION_LOCK as usize)),
+        None,
+    );
+    assert!(window.device.active());
+    for (event, connected) in [
+        (0, true),
+        (WTS_CONSOLE_DISCONNECT, false),
+        (0, false),
+        (WTS_REMOTE_CONNECT, true),
+        (WTS_REMOTE_DISCONNECT, false),
+        (WTS_CONSOLE_CONNECT, true),
+    ] {
+        let msg = if event == 0 {
+            WM_DISPLAYCHANGE
+        } else {
+            WM_WTSSESSION_CHANGE
+        };
+        SendMessageW(window.hwnd, msg, Some(WPARAM(event as usize)), None);
+        assert!(!window.device.active(), "retained target after {event}");
+        assert!(store.selection_bounds().is_err(), "stale geometry");
+        let after = pixels()?;
+        assert_eq!(window.device.active(), connected);
+        if connected {
+            assert!(after == selected);
+        }
+        assert!(after.contains(&GetSysColor(COLOR_HIGHLIGHT)));
+        assert_eq!(store.selection_bounds()?, bounds);
+        assert_eq!(store.selection(), 0..3);
+        assert_eq!(GetFocus(), message.hwnd);
+        assert_eq!(store.value()?, format!("Hi {start}"));
+    }
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, start);
     Ok(())
 }
 
@@ -325,6 +508,60 @@ pub(super) unsafe fn check_contrast(window: &Window, page: Page) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "markdown")]
+#[test]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
+fn seeded_markdown_repaints_unchanged_text_after_a_fence_edit() -> Result<()> {
+    let source = include_str!("../../letter.contract")
+        .replace("textarea value", r#"textarea markup="markdown" value"#)
+        .replace("A walk by the river?", r"``\n\n*future*");
+    run(&source, Trial::Markdown)
+}
+
+#[cfg(feature = "markdown")]
+pub(super) unsafe fn check_markdown(window: &Window) -> Result<()> {
+    let note = &window.children().fields[1];
+    window.activate(1);
+    let store = note.store();
+    let text: ITextProvider2 = note
+        .automation()
+        .GetPatternProvider(UIA_TextPattern2Id)?
+        .cast()?;
+    let row = |ticks: &str| -> Result<_> {
+        InvalidateRect(Some(note.hwnd), None, false).ok()?;
+        UpdateWindow(note.hwnd).ok()?;
+        let expected = format!("{ticks}\n\n*future*");
+        assert_eq!(store.value()?, expected);
+        assert_eq!(text.DocumentRange()?.GetText(-1)?.to_string(), expected);
+        let offset = ticks.len() + 2;
+        let rows = store.span_rects(offset..offset + 8)?;
+        assert_eq!(rows.len(), 1);
+        let mut area = RECT::default();
+        GetClientRect(note.hwnd, &mut area)?;
+        let mut origin = POINT::default();
+        ClientToScreen(note.hwnd, &mut origin).ok()?;
+        area.top = rows[0].top - origin.y;
+        area.bottom = rows[0].bottom - origin.y;
+        assert!(area.top >= 0 && area.bottom > area.top);
+        let pixels = readback::pixels_across(note.hwnd, area, area.right)?;
+        let width = area.right as usize;
+        assert!(pixels
+            .chunks_exact(width)
+            .any(|row| row[3..width - 3].iter().any(|&p| p != row[3])));
+        Ok(pixels)
+    };
+    store.select_span(2..2)?;
+    let before = row("``")?;
+    store.insert("`")?;
+    let code = row("```")?;
+    assert!(code != before, "stale emphasis after opening a fence");
+    assert!(store.undo()?);
+    assert!(row("``")? == before);
+    assert!(store.redo()?);
+    assert!(row("```")? == code);
+    long_markdown(window, note, &text)
+}
+
 fn run(source: &str, trial: Trial<'_>) -> Result<()> {
     let _desktop = isolated::enter()?;
     let plan = contract::compile(source).unwrap();
@@ -370,6 +607,86 @@ unsafe fn press_key(
     );
     SetKeyboardState(&saved)?;
     assert!(result?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run alone on Windows with TSF, an English keyboard and its spelling dictionary"]
+fn seeded_spelling_replaces_only_the_menu_selection() -> Result<()> {
+    let source = include_str!("../../letter.contract")
+        .replace("Weekend plans", "speling")
+        .replace("A walk by the river?", "A speling test.");
+    run(&source, Trial::Spelling)
+}
+
+pub(super) unsafe fn check_spelling(window: &Window, events: &Receiver<Event>) -> Result<()> {
+    let fields = &window.children().fields;
+    struct Layout(HKL);
+    impl Drop for Layout {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = ActivateKeyboardLayout(self.0, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
+            }
+        }
+    }
+    let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None) as usize];
+    let count = GetKeyboardLayoutList(Some(&mut layouts));
+    let english = layouts[..count as usize]
+        .iter()
+        .find(|h| h.0 as u16 == 0x0409)
+        .expect("US English keyboard is not loaded");
+    let _restore = Layout(ActivateKeyboardLayout(
+        *english,
+        ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0),
+    )?);
+    let correction = |menu| {
+        (0..GetMenuItemCount(Some(menu))).find_map(|i| {
+            let mut name = [0; 128];
+            let n = GetMenuStringW(menu, i as u32, Some(&mut name), MF_BYPOSITION);
+            (String::from_utf16_lossy(&name[..n as usize]) == "spelling")
+                .then(|| GetMenuItemID(menu, i))
+        })
+    };
+    window.activate(0);
+    fields[0].store().select_span(0..7)?;
+    let no_suggestions = |menu, _| {
+        assert_eq!(correction(menu), None);
+        0
+    };
+    fields[0].menu_with(window, LPARAM(-1), no_suggestions)?;
+    window.activate(1);
+    let note = &fields[1];
+    let store = note.store();
+    store.select_span(0..9)?;
+    note.menu_with(window, LPARAM(-1), no_suggestions)?;
+    store.select_span(2..9)?;
+    store.set_limit("A speling test.".len());
+    note.menu_with(window, LPARAM(-1), no_suggestions)?;
+    store.set_limit("A spelling test.".len());
+    note.menu_with(window, LPARAM(-1), |menu, _| {
+        let id = correction(menu).expect("English spelling suggestion");
+        store.select_span(0..1).unwrap();
+        id
+    })?;
+    assert_eq!(store.selected_text()?, "A");
+    assert!(events.try_iter().all(|e| !matches!(e, Event::Edit(_))));
+    let expect_edit = |range, word| {
+        let mut edits = events.try_iter().filter_map(|event| match event {
+            Event::Edit(edit) => Some(edit),
+            _ => None,
+        });
+        let edit = edits.next().expect("one spelling edit");
+        assert_eq!(edit.replaced, range);
+        assert_eq!(edit.inserted, word);
+        assert!(edits.next().is_none());
+    };
+    store.select_span(2..9)?;
+    note.menu_with(window, LPARAM(-1), |menu, _| correction(menu).unwrap())?;
+    expect_edit(2..9, "spelling");
+    press_key(window, note, VK_Z, true, false, 1)?;
+    expect_edit(2..10, "speling");
+    press_key(window, note, VK_Y, true, false, 1)?;
+    expect_edit(2..9, "spelling");
     Ok(())
 }
 
@@ -445,7 +762,7 @@ pub(super) unsafe fn check_read_only(window: &Window, events: &Receiver<Event>) 
 pub(super) unsafe fn check(
     window: &Window,
     form: &mut Form,
-    events: &Receiver<Event>,
+    events: Receiver<Event>,
 ) -> Result<()> {
     // A pending paint anywhere on this thread would keep the wait for
     // the editor's next layout awake.
@@ -484,6 +801,85 @@ pub(super) unsafe fn check(
     };
     let long = "Latin עברית كتب ".repeat(4096);
     let expected = long.encode_utf16().count();
+    // Type before the paste is drawn. Backspace should restore WX
+    // immediately and report just the deletion to the app.
+    paste(form, &long)?;
+    assert!(note.store().preparing());
+    let mut carets = Vec::new();
+    for (i, &ch) in b"WXY".iter().enumerate() {
+        let at = expected + i;
+        note.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(1))?;
+        assert_eq!(drain(form, None), [(at..at, char::from(ch).to_string())]);
+        carets.push(settle(hwnd)?);
+    }
+    press(VK_BACK, false, 1)?;
+    assert!(!note.store().preparing());
+    assert_eq!(caret(hwnd)?, carets[1]);
+    assert_eq!(
+        drain(form, None),
+        [(expected + 2..expected + 3, String::new())]
+    );
+    assert_eq!(note.store().value()?, format!("{long}WX"));
+
+    // Leave room for both the pre-edit layout and the last paragraph.
+    // Ctrl+End should restore the edited caret before another paint.
+    note.store().invalidate_layout();
+    let draft = "Latin עברית كتب ".repeat(512);
+    let first = format!("A{draft}\n{}", "row\n".repeat(40));
+    let text = format!("{first}B{draft}\n{draft}Z");
+    let end = text.encode_utf16().count();
+    paste(form, &text)?;
+    let before = settle(hwnd)?;
+    note.handle(window, WM_CHAR, WPARAM(b'W' as usize), LPARAM(1))?;
+    assert_eq!(drain(form, None), [(end..end, "W".into())]);
+    let edited = settle(hwnd)?;
+    // Reverse the jump before submission, then before the reply is painted.
+    for (submit, shift) in [(false, false), (true, true)] {
+        press_key(window, note, VK_HOME, true, shift, 1)?;
+        if submit {
+            paint(hwnd)?;
+        }
+        assert!(note.store().preparing());
+        assert_eq!(note.store().selection(), 0..if shift { end + 1 } else { 0 });
+        press_key(window, note, VK_END, true, shift, 1)?;
+        assert!(
+            !note.store().preparing(),
+            "return waited, submitted={submit}"
+        );
+        assert_eq!(caret(hwnd)?, edited);
+        assert_eq!(
+            note.store().painted_selection().unwrap().0,
+            end + 1..end + 1
+        );
+        assert!(drain(form, None).is_empty());
+    }
+    // A jump to a different cold paragraph must request its own paint.
+    press(VK_HOME, true, 1)?;
+    paint(hwnd)?;
+    ValidateRect(Some(hwnd), None).ok()?;
+    press(VK_DOWN, true, 41)?;
+    assert!(
+        GetUpdateRect(hwnd, None, false).as_bool(),
+        "missing redirect"
+    );
+    let middle = first.encode_utf16().count();
+    assert_eq!(note.store().selection(), middle..middle);
+    settle(hwnd)?;
+    assert_eq!(note.store().painted_selection().unwrap().0, middle..middle);
+    press(VK_END, true, 1)?;
+    assert!(!note.store().preparing());
+    assert_eq!(caret(hwnd)?, edited);
+    press(VK_HOME, true, 1)?;
+    settle(hwnd)?;
+    press(VK_END, true, 1)?;
+    assert!(!note.store().preparing());
+    assert_eq!(caret(hwnd)?, edited);
+    assert!(drain(form, None).is_empty());
+    press(VK_Z, true, 1)?;
+    assert_eq!(caret(hwnd)?, before);
+    assert_eq!(drain(form, None), [(end..end + 1, String::new())]);
+    assert_eq!(note.store().value()?, text);
+
     let mut late = Vec::new();
     for tail in [" ", "🦊", "👩‍🚒", "e\u{301}", "🇬🇧"] {
         let text = format!("{long}{tail}");
@@ -512,6 +908,124 @@ pub(super) unsafe fn check(
         assert_eq!(drain(form, None), [(expected..expected, "X".into())]);
     }
     assert!(late.is_empty(), "Left waited for layout before {late:?}");
+
+    // Compare both active ends before and after layout, across a hard
+    // break and with one visible left-to-right endpoint on the same line.
+    for (i, (key, reverse)) in [
+        (VK_LEFT, false),
+        (VK_RIGHT, false),
+        (VK_LEFT, true),
+        (VK_RIGHT, true),
+    ]
+    .into_iter()
+    .cycle()
+    .take(8)
+    .enumerate()
+    {
+        let body = "Latin עברית كتب ".repeat(256);
+        let text = match i {
+            0..4 => format!("אבג{i}{body}\n🦊{body}{i} كتب"),
+            4 | 5 => format!("Αθήνα{i}{body} كتب"),
+            _ => format!("אבג{i}{body}東京"),
+        };
+        let end = text.encode_utf16().count();
+        let at = if key == VK_LEFT { 0 } else { end };
+        paste(form, &text)?;
+        let select = || {
+            if reverse {
+                press_key(window, note, VK_HOME, true, true, 1)
+            } else {
+                press(VK_A, true, 1)
+            }
+        };
+        assert!(note.store().preparing());
+        select()?;
+        assert_eq!(note.store().selection(), 0..end);
+        press(key, false, 1)?;
+        assert_eq!(
+            note.store().selection(),
+            at..at,
+            "waiting for {key:?}, reversed={reverse}"
+        );
+        assert!(note.store().preparing());
+        assert_eq!(
+            note.store().selection_bounds().unwrap_err().code(),
+            TS_E_NOLAYOUT
+        );
+        note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+        assert_eq!(drain(form, None), [(at..at, "X".into())]);
+        let placed = settle(hwnd)?;
+        assert_eq!(note.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
+        settle(hwnd)?;
+        assert_eq!(drain(form, None), [(at..at + 1, String::new())]);
+        press(VK_END, true, 1)?;
+        settle(hwnd)?;
+        select()?;
+        while note.store().preparing() {
+            paint(hwnd)?;
+        }
+        assert_eq!(note.store().painted_selection().unwrap().0, 0..end);
+        press(key, false, 1)?;
+        note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+        assert_eq!(settle(hwnd)?, placed);
+        assert_eq!(drain(form, None), [(at..at, "X".into())]);
+    }
+    // Jump back to a word, step into it, then select that letter
+    // from its other side. Replay with painted rows after Undo.
+    for (word, step, back) in [
+        ("draft", VK_RIGHT, VK_LEFT),
+        ("שלום", VK_LEFT, VK_RIGHT),
+        ("كتب", VK_LEFT, VK_RIGHT),
+    ] {
+        let text = format!("{}{word}", "Latin עברית كتب ".repeat(256));
+        let expected = text.encode_utf16().count() - word.encode_utf16().count();
+        paste(form, &text)?;
+        let replace = || -> Result<()> {
+            press(VK_LEFT, true, 1)?;
+            assert_eq!(note.store().selection(), expected..expected);
+            press(step, false, 1)?;
+            press_key(window, note, back, false, true, 1)?;
+            assert_eq!(note.store().selection(), expected..expected + 1);
+            note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+            Ok(())
+        };
+        replace()?;
+        assert!(note.store().preparing());
+        assert_eq!(drain(form, None), [(expected..expected + 1, "X".into())]);
+        let placed = settle(hwnd)?;
+        assert_eq!(note.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
+        // Undo restores the selected letter, so there is no caret.
+        while note.store().preparing() {
+            paint(hwnd)?;
+        }
+        assert_eq!(
+            note.store().painted_selection().unwrap().0,
+            expected..expected + 1
+        );
+        assert_eq!(
+            drain(form, None),
+            [(
+                expected..expected + 1,
+                word.chars().next().unwrap().to_string()
+            )]
+        );
+        press(VK_END, true, 1)?;
+        settle(hwnd)?;
+        replace()?;
+        assert_eq!(settle(hwnd)?, placed);
+        assert_eq!(drain(form, None), [(expected..expected + 1, "X".into())]);
+    }
+    // The break before a selected paragraph is outside the selection.
+    // Its endpoints may be in visual order only after layout.
+    let text = format!("first\nאבג{long}");
+    paste(form, &text)?;
+    press_key(window, note, VK_UP, true, true, 1)?;
+    let selected = note.store().selection();
+    assert_eq!(selected, 6..text.encode_utf16().count());
+    press(VK_LEFT, false, 1)?;
+    assert_eq!(note.store().selection(), selected);
+    settle(hwnd)?;
+    assert_eq!(note.store().selection(), 6..6);
 
     let mut early = Vec::new();
     let mut times = Vec::new();
@@ -698,7 +1212,8 @@ pub(super) unsafe fn check(
     note.set_limit(None);
     let manager: ITfThreadMgr = CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
     manager.Activate()?;
-    let replay = |field: &Control, reply, mask| -> Result<()> {
+    type Drain<'a> = Option<&'a dyn Fn() -> Result<()>>;
+    let replay = |field: &Control, reply, mask, run_pump: Drain| -> Result<()> {
         let document = manager.GetFocus()?;
         let context = document.GetTop()?;
         let text = field.store().to_interface::<ITextStoreACP>();
@@ -712,6 +1227,9 @@ pub(super) unsafe fn check(
         let sink = service.to_interface::<ITextStoreACPSink>();
         text.AdviseSink(&ITextStoreACPSink::IID, &sink, mask)?;
         let wait = || -> Result<()> {
+            if let Some(run) = run_pump {
+                return run();
+            }
             if !matches!(reply, Reply::SelectAll) {
                 return settle(field.hwnd).map(|_| ());
             }
@@ -759,7 +1277,7 @@ pub(super) unsafe fn check(
             note.handle(window, WM_CHAR, WPARAM(b'Z' as usize), LPARAM(1))?;
         }
         assert!(edits().next().is_none());
-        replay(note, reply, mask)?;
+        replay(note, reply, mask, None)?;
         let delivered = drain(form, None);
         assert_eq!(delivered.len(), expected.len(), "splices for {sample}");
         let typed: String = delivered.iter().map(|(_, s)| s.as_str()).collect();
@@ -792,7 +1310,7 @@ pub(super) unsafe fn check(
             subject.handle(window, WM_CHAR, WPARAM(*unit as usize), LPARAM(1))?;
         }
         assert!(edits().next().is_none());
-        replay(subject, reply, TS_AS_TEXT_CHANGE)?;
+        replay(subject, reply, TS_AS_TEXT_CHANGE, None)?;
         let expected = if matches!(reply, Reply::Replace) {
             (0..end + 1, "Trip".to_owned())
         } else {
@@ -803,11 +1321,70 @@ pub(super) unsafe fn check(
             [(end - 1..end - 1, "X".to_owned()), expected]
         );
     }
-    manager.Deactivate()
+
+    // Home needs the last wrapped row. The following surrogate pair
+    // belongs in the draft even if the window closes before that paint.
+    window.activate(1);
+    paste(form, &"Q".repeat(16384))?;
+    press(VK_HOME, false, 1)?;
+    let character = |unit: u16| MSG {
+        hwnd,
+        message: WM_CHAR,
+        wParam: WPARAM(unit as usize),
+        lParam: LPARAM(1),
+        ..Default::default()
+    };
+    let mut fox = "🦊".encode_utf16().map(character);
+    note.characters(window, fox.next().unwrap(), || None)?;
+    let mut late = Some(character(b'!' as u16));
+    let following = note.characters(window, fox.next().unwrap(), || {
+        SendMessageW(window.hwnd, WM_CLOSE, None, None);
+        late.take()
+    })?;
+    assert_eq!(
+        following.expect("read beyond close").wParam.0,
+        b'!' as usize
+    );
+    assert!(edits().next().is_none());
+
+    // Exit without posting a final message to the window.
+    let worker = thread::spawn(move || {
+        let mut inserted = None;
+        loop {
+            match events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+            {
+                Event::Paint(_) => (),
+                Event::Edit(edit) => {
+                    assert!(inserted.replace(edit).is_none());
+                }
+                Event::Close => break,
+                _ => panic!("unexpected form action"),
+            }
+        }
+        (inserted, events)
+    });
+    let close = || pump(window, &worker);
+    replay(
+        note,
+        Reply::Close(window.hwnd),
+        TS_AS_TEXT_CHANGE,
+        Some(&close),
+    )?;
+    manager.Deactivate()?;
+    let (edit, events) = worker.join().unwrap();
+    let edit = edit.expect("close overtook the queued character");
+    assert_eq!(edit.inserted, "🦊");
+    assert!(edit.replaced.is_empty() && edit.replaced.start < 16384);
+    form.edit(edit).unwrap();
+    assert!(events.try_recv().is_err());
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
 enum Reply {
+    Close(HWND),
     Read,
     Repeat,
     Move,
@@ -858,6 +1435,10 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         // is notifying its sink, outside a TSF write lock.
         unsafe {
             match self.reply {
+                Reply::Close(root) => {
+                    SendMessageW(root, WM_CLOSE, None, None);
+                    Ok(())
+                }
                 Reply::SelectAll | Reply::SelectCaret => {
                     let text: ITextProvider2 = self
                         .provider

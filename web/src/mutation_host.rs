@@ -56,7 +56,13 @@ pub(super) fn host_runtime(
             format!("  const clean=typeof leafPaint==='undefined'||!leafPaint.size;\n{commit}  const {result}=hostModeStamp({prepared},{previous},clean);\n")
         }, "      const entry=hostSites[n.dataset.site],selection=n._row?.selection?JSON.parse(n._row.selection())[property]:undefined;\n")
     } else {
-        (format!("  const stamp=JSON.stringify(prepared);\n{commit}"),
+        // Lazy rows share all source items and keys. Stamp each owner once per commit.
+        let stamp = if census.list_windows.lazy {
+            "const owners=new Map(),stamp=JSON.stringify(prepared,(k,v)=>{if(k==='_w'&&typeof v?.emit==='function'){if(owners.has(v))return owners.get(v);owners.set(v,owners.size);}return v;});"
+        } else {
+            "const stamp=JSON.stringify(prepared);"
+        };
+        (format!("  {stamp}\n{commit}"),
          "      const entry=hostSites[n.dataset.site],selection=n.dataset.selection?JSON.parse(n.dataset.selection)[property]:undefined;\n")
     };
     if window {
@@ -426,35 +432,23 @@ pub(super) fn route_turn(
     visit: bool,
     local: bool,
 ) -> Checked<String> {
-    let capture = if visit {
-        "const visit=routeState();"
+    let (capture, arg) = if visit {
+        ("const visit=routeState();", "visit")
     } else {
-        ""
+        ("", "")
     };
-    let gates = if local {
-        ""
+    const SYNC: &str = "sync();gates();";
+    let (prepare, gates) = if local {
+        ("/*route.prepare*/", "")
     } else if crate::resource::sources::keyed(plan) {
-        "sync();gates();"
+        (SYNC, SYNC)
     } else {
-        "sync();routeGates();"
+        (SYNC, "sync();routeGates();")
     };
-    let prepare_hook = if local {
-        "/*route.prepare*/"
-    } else {
-        "sync();gates();"
-    };
-    runtime =
-        crate::active::events::replace_once(&runtime, prepare_hook, &format!("{capture}{gates}"))?;
     let commit = crate::routes::commit_call(plan, true);
     for (anchor, replacement) in [
-        (
-            "commitView();",
-            if visit {
-                "commitView(visit);"
-            } else {
-                "commitView();"
-            },
-        ),
+        (prepare, format!("{capture}{gates}").as_str()),
+        ("commitView();", &format!("commitView({arg});")),
         (
             "function commitView(){patch(r,prepared);}",
             &format!("function commitView(){{patch(r,prepared);{commit}}}"),

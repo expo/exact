@@ -2,6 +2,8 @@
 mod drawing;
 mod live;
 mod providers;
+#[cfg(test)]
+mod tests;
 mod updates;
 use super::dev::watch::InputWatch;
 use exact_diag::{ids, Diagnostic};
@@ -212,23 +214,39 @@ fn compile(
     }
 }
 
+// These providers can present before the old process releases its leases.
+fn can_prelaunch(provider: api::Provider) -> bool {
+    use api::Provider::*;
+    let base = provider.base();
+    base.is_facts()
+        || base.has_activities()
+        || matches!(base, World(_) | Regions | Script | Queries | TimedQueries)
+}
+
+fn needs_verification(provider: api::Provider) -> bool {
+    use api::Provider::*;
+    can_prelaunch(provider) || matches!(provider.base(), Account | Providers | Documents)
+}
+
 fn stamp(
     root: &Path,
     output: &Path,
     app: &api::App,
     plan: &exact_plan::Plan,
     release: Option<(&str, &str)>,
-    updates: Option<&updates::Package>,
+    updates: Option<&mut updates::Package>,
 ) -> Result<Product, String> {
-    let drawing = app.provider(plan) == api::Provider::DrawingActivities;
-    let linked = drawing || app.provider(plan) == api::Provider::Providers;
-    let host = if updates.is_some() {
+    let provider = app.provider(plan);
+    let drawing = provider == api::Provider::DrawingActivities;
+    let linked = drawing || provider == api::Provider::Providers;
+    let signed = updates.is_some();
+    let host = if signed && !drawing {
         Some(probe_runner(
             api::Provider::Live.runner(),
             &api::delivery::package::protocol(),
         )?)
     } else {
-        (!linked).then(|| probe(app.provider(plan))).transpose()?
+        (!linked).then(|| probe(provider)).transpose()?
     };
     let worker = if drawing {
         None
@@ -239,12 +257,15 @@ fn stamp(
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
         let Some(host) = host else {
-            let link = if drawing {
-                drawing::link
+            if drawing {
+                let signed = updates
+                    .zip(release)
+                    .map(|(updates, (version, _))| (updates, version));
+                drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
             } else {
-                providers::link
-            };
-            link(root, app, plan, release.is_some(), dir.path()).map_err(std::io::Error::other)?;
+                providers::link(root, app, plan, release.is_some(), dir.path())
+            }
+            .map_err(std::io::Error::other)?;
             return Ok(dir);
         };
         fs::copy(&host, dir.path().join("app"))?;
@@ -281,24 +302,7 @@ fn stamp(
         Ok(dir)
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
-    if drawing
-        || updates.is_some()
-        || app.world.is_some()
-        || app.regions.is_some()
-        || matches!(
-            app.provider(plan),
-            api::Provider::Account
-                | api::Provider::Providers
-                | api::Provider::Script
-                | api::Provider::Documents
-                | api::Provider::Facts
-                | api::Provider::TimedFacts
-                | api::Provider::Queries
-                | api::Provider::Activities
-                | api::Provider::ActivityQueries
-                | api::Provider::TimedQueries
-        )
-    {
+    if signed || needs_verification(provider) {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -317,7 +321,7 @@ fn stamp(
     Ok(Product {
         dir,
         package,
-        provider: app.provider(plan),
+        provider,
     })
 }
 
@@ -440,6 +444,59 @@ pub(super) fn build(request: &Request) -> Outcome {
         )]),
     }
 }
+
+// Linux admission has already validated each image and bounded its decoded size.
+fn refilter_png(data: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut pixels).ok()?;
+    reader.finish().ok()?;
+    let info = reader.info();
+    if info.srgb.is_some()
+        || info.source_gamma.is_some()
+        || info.source_chromaticities.is_some()
+        || info.icc_profile.is_some()
+        || info.exif_metadata.is_some()
+    {
+        return None;
+    }
+    let mut packed = Vec::new();
+    let mut output = png::Encoder::new(&mut packed, frame.width, frame.height);
+    output.set_color(frame.color_type);
+    output.set_compression(png::Compression::High);
+    output.set_filter(png::Filter::Sub);
+    let mut writer = output.write_header().ok()?;
+    writer.write_image_data(&pixels).ok()?;
+    writer.finish().ok()?;
+    (packed.len() < data.len()).then_some(packed)
+}
+
+fn compact_pngs(images: &mut api::Images) {
+    let mut files: Vec<_> = images
+        .files
+        .iter_mut()
+        .filter(|(path, _)| path.ends_with(".png"))
+        .collect();
+    files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
+    let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();
+    let batch = groups.len().div_ceil(4).max(1);
+    std::thread::scope(|scope| {
+        for groups in groups.chunks_mut(batch) {
+            scope.spawn(move || {
+                for group in groups {
+                    if let Some(packed) = refilter_png(group[0].1) {
+                        for (_, bytes) in group.iter_mut() {
+                            bytes.clone_from(&packed);
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
 fn build_inner(r: &Request) -> Result<Outcome, String> {
     let release = r.flag("release");
     if r.string("profile").unwrap_or("direct") != "direct"
@@ -460,7 +517,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
     let build_number = r.string("build-number");
-    let (app, plan, updates) = compile(
+    let (mut app, plan, mut updates) = compile(
         &r.cwd,
         false,
         release.then_some(api::delivery::Release {
@@ -499,13 +556,18 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["drawing"] = json!({
             "drawers": roles.drawers,
             "projector": roles.projector,
+            "artwork": roles.artwork,
             "bundled_page": page,
             "registration": if r.flag("plan") { "declared" } else { "verified" },
         });
     }
     if let Some(package) = &updates {
-        result["host"]["runner"] = json!(api::Provider::Live.runner());
-        result["host"]["protocol"] = json!(api::delivery::package::protocol());
+        if provider != api::Provider::DrawingActivities {
+            result["host"]["runner"] = json!(api::Provider::Live.runner());
+            result["host"]["protocol"] = json!(api::delivery::package::protocol());
+        } else if package.content().is_some() {
+            result["build_mode"] = json!("content");
+        }
         result["host"]["updates"] = package.report();
     }
     if let Some(identity) = installed {
@@ -518,7 +580,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         });
     }
     if provider.has_activities() {
-        result["activities"] = api::activity::report();
+        result["activities"] = api::activity::report(&app);
     }
     let account = result["account"]["requires"].as_str().map(str::to_owned);
     let trial = "Linux game trial. Full HD missed frame and input budgets. Physical displays and a second GPU remain unqualified.";
@@ -534,7 +596,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             if let Some(message) = account.as_deref() {
                 message
             } else if provider.has_activities() {
-                api::activity::LIFETIME
+                api::activity::summary(&app)
             } else if let Some(profile) = app.regions {
                 profile.summary()
             } else if app.world.is_some() {
@@ -544,18 +606,51 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             },
         ));
     }
-    let dir = r
-        .string("out")
-        .map(|v| r.cwd.join(v))
-        .unwrap_or_else(|| r.cwd.join("target/exact-linux/build"));
+    let output = r.string("out").unwrap_or("target/exact-linux/build");
+    let dir = r.cwd.join(output);
+    if provider == api::Provider::DrawingActivities {
+        if let Some((package, bytes)) = updates
+            .as_ref()
+            .and_then(|u| u.content().map(|bytes| (u, bytes)))
+        {
+            let write = || -> std::io::Result<_> {
+                fs::create_dir_all(&dir)?;
+                let folder = tempfile::Builder::new()
+                    .prefix("content-")
+                    .tempdir_in(&dir)?;
+                fs::write(folder.path().join("app.exact"), bytes)?;
+                if package.live() {
+                    fs::write(
+                        folder.path().join("evolution.json"),
+                        api::delivery::package::EVOLUTION,
+                    )?;
+                }
+                Ok(folder.keep())
+            };
+            let bundle = write().map_err(|e| format!("{}: {e}", dir.display()))?;
+            let path = bundle.join("app.exact");
+            result["bundle"] = json!(bundle);
+            result["product_path"] = json!(path);
+            return Ok(Outcome::new(
+                result,
+                format!("Sign {} for the installed Linux target.", path.display()),
+            ));
+        }
+    }
+    if release && updates.is_none() {
+        compact_pngs(&mut app.images);
+    }
     let product = stamp(
         &r.cwd,
         &dir,
         &app,
         &plan,
         release.then_some((version, depends.as_str())),
-        updates.as_ref(),
+        updates.as_mut(),
     )?;
+    if let Some(package) = &updates {
+        result["host"]["updates"] = package.report();
+    }
     let executable = product.executable();
     let mut text = format!("Run {}", executable.display());
     if let Some(profile) = app.regions {
@@ -565,7 +660,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         text.push_str(&format!("\n{message}"));
     }
     if product.provider.has_activities() {
-        text.push_str(&format!("\n{}", api::activity::LIFETIME));
+        text.push_str(&format!("\n{}", api::activity::summary(&app)));
     }
     if matches!(product.provider, api::Provider::World(_)) {
         text.push_str(&format!("\n{trial}"));
@@ -598,14 +693,14 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     let root = &r.cwd;
     let build = || {
-        let (app, plan, updates) = compile(root, true, None)?;
+        let (app, plan, mut updates) = compile(root, true, None)?;
         stamp(
             root,
             &root.join("target/exact-linux/dev"),
             &app,
             &plan,
             None,
-            updates.as_ref(),
+            updates.as_mut(),
         )
     };
     let mut inputs = InputWatch::new(root);
@@ -638,25 +733,13 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
                 continue;
             }
         };
-        if current.provider == api::Provider::Documents || next.provider == api::Provider::Documents
+        if current.provider.base() == api::Provider::Documents
+            || next.provider.base() == api::Provider::Documents
         {
             eprintln!("Document windows remain open to preserve drafts. Close them and run exact dev linux to load this build.");
             continue;
         }
-        // These providers can present before the old process releases its leases.
-        let candidate = if matches!(
-            next.provider,
-            api::Provider::DrawingActivities
-                | api::Provider::World(_)
-                | api::Provider::Regions
-                | api::Provider::Script
-                | api::Provider::Facts
-                | api::Provider::TimedFacts
-                | api::Provider::Queries
-                | api::Provider::Activities
-                | api::Provider::ActivityQueries
-                | api::Provider::TimedQueries
-        ) {
+        let candidate = if can_prelaunch(next.provider) {
             match launch(&next) {
                 Ok(opened) => Some(opened),
                 Err(e) => {
@@ -694,7 +777,7 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
 
 fn launch(app: &Product, root: &Path) -> Result<Child, String> {
     let mut command = Command::new(app.executable());
-    if app.provider == api::Provider::Documents {
+    if app.provider.base() == api::Provider::Documents {
         command.current_dir(root);
     }
     if app.provider == api::Provider::Regions {

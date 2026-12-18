@@ -103,8 +103,8 @@ export function assertStackPublication(site, mode) {
   // The joined runtime checks that decoded fields belong to the record itself.
   // The development provenance digests the plan's encoding, which carries each style's row.
   const expected = {
-    dev: 'e8f6705ecc9f71dd8aca833cdfaa9c5cdc2b8c64c6d9140d776b82262bcf2a37',
-    release: '0f88554d4138a9e97d03b226d8ddb313f480637ce3f02b9d2161dfc5751a24f2',
+    dev: '529f42e0212a88649df5957fab4d0eee1cc09297b53980222f2109ee65ffbb12',
+    release: 'd775476dd23750225124ee3bdbc8dae270e9c8623f51bc8108513622fc32a51a',
   };
   const message = 'stack-only publication matches its recorded artifacts';
   const check = seed => assert.equal(stackDigest(site,mode,seed),expected[mode],message);
@@ -372,7 +372,7 @@ export async function mountedFinding(page, leg, {frame,toolbar,click,wait}) {
       await frame(page);
       assert.equal(await page.evaluate('location.pathname'),pop?'/':'/detail/b','the destination selects the changed stack');
       assert.deepEqual(await pane(page),[0,0],'a changed covered visit gets the zero write');
-      assert.ok(await page.evaluate("matrix.elementWrites.some(([id,key])=>id==='scroll'&&key==='scrollTop')"),'the writer resets the changed pane');
+      assert.deepEqual(await page.evaluate("matrix.elementWrites.filter(([id])=>id==='scroll')"),[['scroll',[0,0]]],'the writer resets both axes once on the changed pane');
       break;
     }
     case 'split-authored-boundary':

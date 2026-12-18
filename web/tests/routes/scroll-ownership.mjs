@@ -474,7 +474,8 @@ async function keyboardBeforeReset(page, seed, followLink = true) {
     node('before-field').focus({preventScroll:true});
   });
   await page.keyboard.press('Tab');
-  await page.evaluate(() => scrollProbe.browserFrame());
+  // WebKit reveals the input's text on a later frame. The fixture has no inset around that text.
+  await page.waitForFunction(() => scrollY > 0, null, {polling:16,timeout:5000});
   assert.deepEqual(await page.evaluate(fieldStatus), [true, true], 'Tab brings the off-screen control into view before placement');
   await page.evaluate(async ({seed, followLink}) => {
     const {click, set, settle, release, finished} = scrollProbe;
@@ -949,7 +950,10 @@ const asserted = [
 ];
 
 const taskPlacement = [
-  // Name, fixture, journey, expected result, assertion, result with the task reset removed.
+  // Name, fixture, journey, expected result, assertion, result without task placement, optional mutation.
+  ['depart-before-restore', departures, departBeforeRestore, [600,320],
+    'Back restores the saved window and shared scroller after an early departure', [0,0],
+    html => once(html, 'routeScrollRestore(true,true);', ';')],
   ['back-to-detail', 'link-before-reset', backToDetail, ['/detail','/detail',0], detailBackCheck, ['/detail','/detail',600]],
   ...[
     ['push-then-link', 'push', 'other', '/', '/detail'],
@@ -967,7 +971,6 @@ const taskPlacement = [
 ];
 const placementChecks = [
   // Name, fixture, journey, intended result, assertion, observed result.
-  ['depart-before-restore', departures, departBeforeRestore, [600,320], 'Back restores the saved window and shared scroller after an early departure', [0,0]],
   ['keyboard-no-departure', keyboard, page => keyboardBeforeReset(page, false, false), [true,true], 'the reset leaves the tabbed-to control in view', [true,false]],
   ...[false,true].map(wheel => [
     'post-write-refusal' + (wheel ? '-wheel' : ''), 'post-write-refusal',
@@ -1270,12 +1273,12 @@ export function scrollOwnershipTests({test, afterAll}) {
       test(label('seed-' + name, engine, mode),
         () => seededFailure(() => check(true), assertion, seeded, expected), 30_000);
     }
-    for (const [name, fixture, journey, expected, assertion, stale] of taskPlacement) {
+    for (const [name, fixture, journey, expected, assertion, stale, omit = omitTask] of taskPlacement) {
       const check = async mutate => assert.deepEqual(
         await observe(fixture, '/', journey, engine, mode, false, mutate), expected, assertion);
       test(label(name, engine, mode), () => check(), 30_000);
       test(label('seed-' + name, engine, mode),
-        () => seededFailure(() => check(omitTask), assertion, stale, expected), 30_000);
+        () => seededFailure(() => check(omit), assertion, stale, expected), 30_000);
     }
     const refusal = 'the replacement reports its root refusal';
     test(label('seed-missing-root-refusal', engine, mode), () => seededFailure(

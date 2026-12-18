@@ -467,8 +467,7 @@ pub(crate) fn project_plan<'p>(
                     .map_err(unsupported)?;
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             let before = page.activation.len();
-            let prefix = nodes::runtime(plan, &mut page.activation, context.census.development)
-                .map_err(unsupported)?;
+            let prefix = nodes::runtime(plan, &mut page.activation).map_err(unsupported)?;
             page.shift_activation_view(prefix);
             if let Some(view) = &page.activation_view {
                 let suffix = page.activation.len() - before - prefix;
@@ -532,10 +531,6 @@ pub(crate) fn project_plan<'p>(
     if crate::commands::popovers(plan, false) {
         page.part_style
             .push_str("[popover]:not(:popover-open):not(dialog[open]){display:none!important}");
-    }
-    if context.census.embed.is_none() && context.census.fragment.is_none() {
-        page.part_style
-            .push_str(crate::routes::split::sheet_style(plan));
     }
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {

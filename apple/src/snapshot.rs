@@ -307,7 +307,10 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
                 min_y = min_y.min(y);
                 max_y = max_y.max(y + h);
             }
-            if item.node.flags & exact_scene::flag::SCROLLS == 0 && !item.children.is_empty() {
+            if !item.children.is_empty()
+                && item.node.flags & exact_scene::flag::SCROLLS == 0
+                && scene.row::<exact_scene::ClipRect>(id).is_none()
+            {
                 let (ix0, iy0, ix1, iy1) = walk(scene, &item.children, x, y);
                 min_x = min_x.min(ix0);
                 min_y = min_y.min(iy0);
@@ -682,6 +685,30 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
         };
         emit(ctx, &out, text.as_ptr(), text.len());
     }
+}
+
+/// # Safety
+/// The consumer and context stay live throughout delivery. The callback borrows
+/// each title for the call. A null pointer clears the visit's previous title.
+#[cfg(exact_scene_admission)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_visit_titles(
+    raw: *const c_void,
+    ctx: *mut c_void,
+    emit: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize),
+) {
+    let held = &*raw.cast::<Held>();
+    held.scene.visit_titles(
+        || held.ensure_all(),
+        |visit, title| {
+            emit(
+                ctx,
+                visit,
+                title.map_or(ptr::null(), str::as_ptr),
+                title.map_or(0, str::len),
+            )
+        },
+    );
 }
 
 /// # Safety

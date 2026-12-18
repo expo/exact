@@ -106,7 +106,7 @@ fn boot(runtime: &str, routes: &[(&str, &str)]) -> String {
         concat!(
             "<script>{{const s=document.currentScript,r=s.parentElement,",
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},door))",
-            ".catch(e=>{{door.held?.splice(0);console.error(e)}}),",
+            ".catch(e=>{{if(door.held)door.held.length=0;console.error(e)}}),",
             "door=e=>{{if(!door.held||e.target.closest('a[href]'))return;",
             "e.preventDefault();e.stopImmediatePropagation();door.held.push([e.target,door.values()]);open();}};",
             "door.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
