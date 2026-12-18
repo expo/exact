@@ -474,6 +474,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
       mkdirSync(dirname(dest), { recursive: true });
       copyFileSync(resolve(import.meta.dir, file), dest);
     }
+    copyFileSync(join(SITE, 'package.json'), join(dir, 'package.json'));
     write('package.json', JSON.stringify({ name: 'exact2', private: true }, null, 2));
     write('docs/site/constants/redirects.ts', 'export const redirects = {};\nexport const nonPageRules = [];\n');
     write('docs/site/constants/versions.ts', updateVersionsRegistrySource(readFileSync(join(SITE, 'constants/versions.ts'), 'utf8'), [], 'exact2'));
@@ -527,7 +528,9 @@ export const sections = [
 
     const blocked = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
     expect(blocked.exitCode).toBe(1);
-    expect(blocked.stderr.toString()).toContain('bun --cwd docs/site run snapshot-version exact2 --from-git --next exact3');
+    expect(blocked.stderr.toString()).toContain('docs/site/CUTOVER.md');
+    const snapshot = 'run --cwd docs/site snapshot-version exact2 --from-git --next exact3';
+    expect(blocked.stderr.toString()).toContain(`bun ${snapshot}`);
 
     expect(findLastCommitForVersion(root, 'exact2')).toBe(lastExact2Sha);
 
@@ -535,18 +538,11 @@ export const sections = [
     expect([archivedOnly.ref, archivedOnly.commit, archivedOnly.nextVersion]).toEqual([lastExact2Sha, lastExact2Sha, undefined]);
     const stillBlocked = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
     expect(stillBlocked.exitCode).toBe(1);
-    expect(stillBlocked.stderr.toString()).toContain('"exact2" is archived. Once top-level docs/ holds the "exact3" docs, set CURRENT_DOCS_VERSION = "exact3" there.');
+    expect(stillBlocked.stderr.toString()).toContain('docs/site/CUTOVER.md');
+    expect(stillBlocked.stderr.toString()).toContain('"exact2" is archived. Once Latest covers "exact3", set CURRENT_DOCS_VERSION = "exact3" in docs/site/constants/versions.ts.');
 
-    const snapped = await snapshotVersion({
-      id: 'exact2',
-      fromGit: true,
-      force: true,
-      nextVersion: 'exact3',
-      repoDir: root,
-      docsDir: join(root, 'docs'),
-      siteDir: dir,
-    });
-    expect(snapped.ref).toBe(lastExact2Sha);
+    const snapped = Bun.spawnSync([process.execPath, ...snapshot.split(' '), '--force'], { cwd: root });
+    expect(snapped.exitCode).toBe(0);
     expect(readFileSync(join(root, 'docs/versions/exact2/start-here.md'), 'utf8')).toContain('Exact 2 final docs right before cutover.');
     expect(readFileSync(join(root, 'docs/versions/exact2/recipes/website.md'), 'utf8')).toContain('Exact 2 website recipe.');
     expect(readFileSync(join(root, 'docs/versions/exact2/prompts/recipes/website.md'), 'utf8')).toContain('Use Exact 2');
@@ -566,7 +562,7 @@ export const sections = [
     write('package.json', JSON.stringify({ name: 'exact4', private: true }, null, 2));
     const skipped = Bun.spawnSync([process.execPath, 'tools/gen.ts'], { cwd: dir });
     expect(skipped.exitCode).toBe(1);
-    expect(skipped.stderr.toString()).toContain('bun --cwd docs/site run snapshot-version exact3 --from-git --next exact4');
+    expect(skipped.stderr.toString()).toContain('bun run --cwd docs/site snapshot-version exact3 --from-git --next exact4');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
