@@ -3725,6 +3725,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [61, "Share delayed opening status and paint checks across device and account collections, including explicit Retry (LLP 1231.000 D10)."],
   [10, "Post crossings on listening collection controls through the ordered writer (LLP 1231.000 D10)."],
   [7, "Verify a desktop package with the selected presenter without opening a display (LLP 1231.000 D27)."],
   [129, "Open the account provider on the worker and withhold paint receipts while GTK shows the opening status (LLP 1231.000 D23 and D24)."],
