@@ -112,6 +112,27 @@ pub use state::{
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
 
+/// Contract `InputEvent` in field order with a collapsed UTF-16 selection.
+pub fn input_record(
+    value: &Value,
+    checked: bool,
+    caret: usize,
+    kind: &str,
+    data: Option<&str>,
+) -> Value {
+    Value::record(vec![
+        value.clone(),
+        Value::Bool(checked),
+        Value::Number(caret as f64),
+        Value::Number(caret as f64),
+        Value::str("none"),
+        Value::str(kind),
+        data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
+        Value::Bool(false),
+        Value::Bool(false),
+    ])
+}
+
 /// Validate a geometry declaration and project it before a native view is mounted.
 pub fn unmounted_geometry(
     plan: &exact_plan::Plan,
@@ -524,7 +545,7 @@ pub use tags::needs_conditional_descriptions;
 pub use translate::mount_order;
 
 use exact_core::layout_seam::Constraints;
-use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib};
+use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;
 
 pub use exact_core::vm::{Admission, Counts};
