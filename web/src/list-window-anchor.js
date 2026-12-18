@@ -1,5 +1,6 @@
 /*window-kept{*/function windowRestore(state,key,y){
   const a=state?.heights?.leading;
+  if(state)state.pixelEntry=a?undefined:key;
   if(a?.[0]===key&&/*control.recorded-offset*/===y){
     state.arm=false;
     if(state.indexed!==state.next)return;

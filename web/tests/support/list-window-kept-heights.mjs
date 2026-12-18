@@ -234,6 +234,7 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       await lands(page, 'element', before);
       const saved = await page.evaluate(() => navigation.currentEntry.getState()?.scroll?.nodes.map(([, , y]) => y));
       expect(saved, 'the entry has the departure pixel before replacing the document').toContain(before.pixel);
+      await page.addInitScript(countPositionWrites, true);
       const oldDocument = await page.evaluate(() => performance.timeOrigin);
       if (arrival === 'reload') await page.reload();
       else {
@@ -244,6 +245,11 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       await page.getByTestId('list').waitFor();
       expect(await page.evaluate(() => performance.timeOrigin)).not.toBe(oldDocument);
       const positions = await samples(page, 'element');
+      const writes = await page.evaluate(() => window.positionWrites);
+      for (const [kind, value] of writes) {
+        const y = kind === 'element scrollTo' ? value.top : kind === 'scrollTop' ? value : 0;
+        if (y) expect(y, 'fresh measurements keep the saved pixel').toBe(before.pixel);
+      }
       expect(positions.map(position => position.pixel), 'reload restores the saved pixel')
         .toEqual([before.pixel, before.pixel]);
       expect(positions.map(position => position.key), 'reload restores the same measured item')
@@ -375,8 +381,8 @@ export function registerKeptHeights({ withPage, changeDocument, click, frames, s
       .toMatch('three and six frames restore the recorded row and pixels');
   });
 
-  function countPositionWrites() {
-    window.positionWrites = null;
+  function countPositionWrites(record = false) {
+    window.positionWrites = record ? [] : null;
     for (const property of ['scrollTop', 'scrollLeft']) {
       const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, property);
       Object.defineProperty(Element.prototype, property, {
