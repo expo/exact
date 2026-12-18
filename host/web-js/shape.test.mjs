@@ -2,6 +2,18 @@
 import { expect, test } from 'bun:test';
 import { conforms, failureCode, loneSurrogate, roleIndex } from './shape.js';
 
+test('a list checks changed rows and the field after the list even when it reuses other rows', () => {
+  const type = '{[{sn}b}', a = ['a', 1], b = ['b', 2], old = [[a, b], true];
+  expect(conforms(old, type)).toBe(true);
+  for (const rows of [[], [a], [a, b], [a, ['c', 3]], [['c', 3], b]]) {
+    expect(conforms([rows, false], type, [0], old)).toBe(true);
+    expect(conforms([rows, 0], type, [0], old)).toBe(false);
+  }
+  for (const rows of [[a, ['b', NaN]], [[1, 2], b], [a, b, undefined]]) {
+    expect(conforms([rows, true], type, [0], old)).toBe(false);
+  }
+});
+
 test('a string with a lone surrogate does not conform, and is said', () => {
   const cut = '😀 reply'.slice(0, 1); // half an emoji, as `.slice(0, n)` through one leaves it
   expect(conforms('a 😀', 's')).toBe(true);

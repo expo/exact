@@ -31,7 +31,13 @@ export function conforms(v, t, i = [0], o) {
   if (c === "[") {
     const at = i[0], was = Array.isArray(o) ? o : null;
     if (!Array.isArray(v)) return false;
-    for (let k = 0; k < v.length; k++) { i[0] = at; if (!conforms(v[k], t, i, was?.[k])) return false; }
+    for (let k = 0; k < v.length; k++) {
+      const item = v[k], prior = was?.[k];
+      // Every item starts at the same type code. Advance past it once for the list.
+      if (item === prior && Array.isArray(item)) continue;
+      i[0] = at;
+      if (!conforms(item, t, i, prior)) return false;
+    }
     i[0] = at; skip(t, i); return true;
   }
   if (c === "{") { let k = 0; const was = Array.isArray(o) ? o : null; for (; t[i[0]] !== "}"; k++) if (!Array.isArray(v) || !conforms(v[k], t, i, was?.[k])) return false; i[0]++; return v.length === k; }
