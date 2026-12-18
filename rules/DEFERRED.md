@@ -114,6 +114,12 @@ Without one of the two, a reviewer refuses the change.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-18)
 
+- **Request counts in authored tests** (LLP 1172.025.000 §1.1). Granted on
+  2026-12-18 under the owner's delegation for the backlog run, pending the
+  owner's ratification. A hostless test may count HTTP requests by URL
+  prefix and optional method from its first launch. The waiver covers
+  only this assertion in the test syntax and driver.
+
 - **Stored settings in authored tests** (LLP 1172.025.000 §1.1). Granted on
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may supply a declared root `persist`

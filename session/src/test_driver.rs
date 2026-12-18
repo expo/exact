@@ -341,16 +341,10 @@ pub(crate) fn run_case<T>(
     let lines @ (initial, _) = Step::split_launch(&test.steps);
     let dir = Dir::fresh()?;
     let case = Case {
-        faults: Faults::default(),
+        faults: Faults::watching(&test.steps),
         settings: reloads(test).then(Arc::default),
         clock: launch_time(initial)?,
     };
-    case.faults.lock().watch_failures = test.steps.iter().any(|step| {
-        matches!(
-            step,
-            Step::ExpectNoFailures { .. } | Step::ExpectRefusal { .. }
-        )
-    });
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
         let ended = crate::close(&dir.0).map_err(|refusal| refusal.message)?;
@@ -503,7 +497,7 @@ pub fn checks_requests(steps: &[Step]) -> bool {
     steps.iter().any(|step| {
         matches!(
             step,
-            Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. }
+            Step::ExpectRequest { .. } | Step::ExpectNoRequests { .. } | Step::ExpectFetch { .. }
         )
     })
 }
@@ -748,6 +742,23 @@ fn run_lines(
             Step::ExpectNoFailures { .. } => {
                 watch.observe(client, faults)?;
                 watch.report(assertions);
+            }
+            Step::ExpectFetch {
+                prefix,
+                method,
+                times,
+                ..
+            } => {
+                let actual = faults.lock().releases(prefix, method.as_deref());
+                if actual != u64::from(*times) {
+                    let filter = method
+                        .as_ref()
+                        .map(|m| format!(" method {m}"))
+                        .unwrap_or_default();
+                    assertions.push(format!(
+                        "fetch {prefix:?}{filter} expected {times}, got {actual}"
+                    ));
+                }
             }
             Step::ExpectNoRequests { .. } => {
                 let issued = take_requests(client)?;

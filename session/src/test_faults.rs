@@ -92,15 +92,22 @@ impl Armed {
     }
 }
 
-/// Byte edges select the longest live prefix. Only terminal nodes hold response rules.
+#[derive(Default)]
+struct Filter {
+    method: Option<String>,
+    rule: Option<Armed>,
+    releases: u64,
+}
+
+/// Fixture changes leave the counters at each prefix intact.
 #[derive(Default)]
 struct Prefixes {
     edges: HashMap<(usize, u8), usize>,
-    entries: Vec<Vec<(Option<String>, Armed)>>,
+    entries: Vec<Vec<Filter>>,
 }
 
 impl Prefixes {
-    fn insert(&mut self, prefix: &str, method: Option<String>, rule: Armed) -> Option<Armed> {
+    fn filter(&mut self, prefix: &str, method: Option<&str>) -> &mut Filter {
         if self.entries.is_empty() {
             self.entries.push(Vec::new());
         }
@@ -111,43 +118,46 @@ impl Prefixes {
                 self.entries.len() - 1
             });
         }
-        let entries = &mut self.entries[node];
-        if let Some((_, old)) = entries.iter_mut().find(|(m, _)| *m == method) {
-            return Some(std::mem::replace(old, rule));
+        let filters = &mut self.entries[node];
+        if let Some(i) = filters.iter().position(|f| f.method.as_deref() == method) {
+            return &mut filters[i];
         }
-        entries.push((method, rule));
-        None
+        filters.push(Filter {
+            method: method.map(String::from),
+            ..Filter::default()
+        });
+        filters.last_mut().unwrap()
     }
 
-    fn path<'a>(&'a self, text: &'a str) -> impl Iterator<Item = usize> + 'a {
-        text.bytes().scan(0, |node, byte| {
-            *node = *self.edges.get(&(*node, byte))?;
-            Some(*node)
-        })
-    }
-
-    fn take(&mut self, prefix: &str) -> Vec<(Option<String>, Armed)> {
-        let node = prefix
+    fn node(&self, prefix: &str) -> Option<usize> {
+        prefix
             .bytes()
-            .try_fold(0, |node, byte| self.edges.get(&(node, byte)).copied());
-        node.and_then(|i| self.entries.get_mut(i))
-            .map(std::mem::take)
-            .unwrap_or_default()
+            .try_fold(0, |node, byte| self.edges.get(&(node, byte)).copied())
     }
 
-    fn lookup(&mut self, url: &str, method: &str) -> Option<&mut Armed> {
-        let (node, index) = self
-            .path(url)
-            .filter_map(|node| {
-                self.entries[node]
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (m, r))| r.live() && m.as_deref().is_none_or(|m| m == method))
-                    .max_by_key(|(_, (m, _))| m.is_some())
-                    .map(|(index, _)| (node, index))
-            })
-            .last()?;
-        Some(&mut self.entries[node][index].1)
+    /// Every matching filter counts the release. Only the most specific live rule replies.
+    fn release(&mut self, url: &str, method: &str) -> Option<&mut Armed> {
+        let mut node = 0;
+        let mut best = None;
+        for byte in url.bytes() {
+            let Some(&next) = self.edges.get(&(node, byte)) else {
+                break;
+            };
+            node = next;
+            let mut specific = false;
+            for (index, filter) in self.entries[node].iter_mut().enumerate() {
+                if filter.method.as_deref().is_some_and(|m| m != method) {
+                    continue;
+                }
+                filter.releases += 1;
+                if !specific && filter.rule.as_ref().is_some_and(Armed::live) {
+                    specific = filter.method.is_some();
+                    best = Some((node, index));
+                }
+            }
+        }
+        let (node, key) = best?;
+        self.entries[node][key].rule.as_mut()
     }
 }
 
@@ -167,12 +177,32 @@ pub(crate) struct Table {
 }
 
 impl Faults {
+    pub fn watching(steps: &[Step]) -> Self {
+        let mut table = Table::default();
+        for step in steps {
+            match step {
+                Step::ExpectNoFailures { .. } | Step::ExpectRefusal { .. } => {
+                    table.watch_failures = true
+                }
+                Step::ExpectFetch { prefix, method, .. } => {
+                    table.fetch.filter(prefix, method.as_deref());
+                }
+                _ => {}
+            }
+        }
+        Self(Arc::new(Mutex::new(table)))
+    }
+
     pub fn lock(&self) -> std::sync::MutexGuard<'_, Table> {
         self.0.lock().expect("test driver fault table")
     }
 }
 
 impl Table {
+    pub fn releases(&mut self, prefix: &str, method: Option<&str>) -> u64 {
+        self.fetch.filter(prefix, method).releases
+    }
+
     pub fn arm(&mut self, step: &Step) -> bool {
         let armed = |kind, left| Armed {
             word: step.failure_line().expect("a failure step"),
@@ -181,7 +211,7 @@ impl Table {
             left,
             met: false,
         };
-        match step {
+        let prior = match step {
             Step::AnswerFetch {
                 prefix,
                 method,
@@ -201,8 +231,10 @@ impl Table {
                     left: None,
                     met: false,
                 };
-                let prior = self.fetch.insert(prefix, method.clone(), rule);
-                self.errors.extend(prior.and_then(|r| r.unmet()));
+                self.fetch
+                    .filter(prefix, method.as_deref())
+                    .rule
+                    .replace(rule)
             }
             Step::FailFetch {
                 prefix,
@@ -217,10 +249,8 @@ impl Table {
                     Some(FetchWord::Status) => FailureKind::Status,
                     Some(FetchWord::Decode) => FailureKind::Decode,
                 };
-                let prior = self
-                    .fetch
-                    .insert(prefix, None, armed(Failure::Fetch(kind), *times));
-                self.errors.extend(prior.and_then(|prior| prior.unmet()));
+                let rule = armed(Failure::Fetch(kind), *times);
+                self.fetch.filter(prefix, None).rule.replace(rule)
             }
             Step::FailCall {
                 source,
@@ -233,25 +263,28 @@ impl Table {
                     CallWord::BadArguments => CallFailureKind::BadArguments,
                     CallWord::Unavailable => CallFailureKind::Unavailable,
                 };
-                let prior = self
-                    .calls
-                    .insert(source.clone(), armed(Failure::Call(kind), Some(*times)));
-                self.errors.extend(prior.and_then(|prior| prior.unmet()));
+                self.calls
+                    .insert(source.clone(), armed(Failure::Call(kind), Some(*times)))
             }
             Step::PassFetch { prefix, .. } => {
-                self.errors.extend(
-                    self.fetch
-                        .take(prefix)
-                        .into_iter()
-                        .filter_map(|(_, r)| r.unmet()),
-                );
+                if let Some(node) = self.fetch.node(prefix) {
+                    for filter in &mut self.fetch.entries[node] {
+                        self.errors
+                            .extend(filter.rule.take().and_then(|r| r.unmet()));
+                    }
+                }
                 return true;
             }
             _ => return false,
-        }
+        };
+        self.errors.extend(prior.and_then(|rule| rule.unmet()));
         #[cfg(test)]
         self.counts.arm();
         true
+    }
+
+    pub fn cancelled(&mut self, work: &Work<CapabilityInfo>) {
+        self.fetch.release(&work.url, &work.method);
     }
 
     /// Deliver once through the supplied door. A refusal at admission leaves the fault armed.
@@ -265,8 +298,9 @@ impl Table {
         if self.counts.seed {
             let _ = self.lookup(name, method);
         }
-        let selected = self.lookup(name, method);
-        let Some(armed) = selected else { return false };
+        let Some(armed) = self.lookup(name, method) else {
+            return false;
+        };
         let reply = match &armed.injection {
             Injection::Failure(kind) => kind.reply(name),
             Injection::Response(reply) => reply.clone(),
@@ -288,7 +322,7 @@ impl Table {
         #[cfg(test)]
         self.counts.lookup();
         match method {
-            Some(method) => self.fetch.lookup(name, method),
+            Some(method) => self.fetch.release(name, method),
             None => self.calls.get_mut(name).filter(|a| a.live()),
         }
     }
@@ -299,7 +333,7 @@ impl Table {
             .entries
             .iter()
             .flatten()
-            .map(|(_, rule)| rule)
+            .filter_map(|filter| filter.rule.as_ref())
             .chain(self.calls.values())
             .filter_map(Armed::unmet)
             .collect();
