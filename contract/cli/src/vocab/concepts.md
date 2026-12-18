@@ -1386,9 +1386,10 @@ component App
       button press=save testId="save"
         text "Save"
       if toast != ""
-        text toast position="absolute" bottom=32 left=16 right=16 padding=12 border-radius=12 text-align="center"
+        box position="absolute" bottom=32 left=16 right=16 padding=12 border-radius=12
           backgroundMaterial="thin" box-shadow="0 4px 16px rgba(0, 0, 0, 0.2)" pointer-events="none"
           aria-live="polite" testId="toast"
+          text toast text-align="center"
 ```
 
 - A material takes the colour of what is behind it, so over a page of its own colour (a thin
