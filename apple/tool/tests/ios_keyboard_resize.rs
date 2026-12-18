@@ -1292,8 +1292,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     assert_ne!(mismatched, kb_src);
     let tag_bin = compile_full(tmp.path(), &mismatched, "keyboard_tag");
     let inactive = kb_src.replacen(
-        "if let window, window.isKeyWindow, !window.isHidden,",
-        "if let window,",
+        "if kind == 3, let window, window.isKeyWindow, !window.isHidden,",
+        "if kind == 3, let window,",
         1,
     );
     assert_ne!(inactive, kb_src);
