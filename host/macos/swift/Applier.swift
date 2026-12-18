@@ -325,6 +325,7 @@ extension SessionView {
     }
     restoreMacCovers(self, snapshot, revision, &inertRoots)
     restoreMacScaleVisibility(self, snapshot, revision)
+    let positions = ScrollPositionWrites(revision, snapshot)
     accessibilityRoots += try snapshot.apply(revision)
     fades.retire(self, snapshot, removed, whole) { appRowRecycleContainsOld(recyclePlan, $0) }
     let changedRoots = routeRoots.update(self, snapshot, revision)
@@ -614,6 +615,7 @@ extension SessionView {
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
+    positions.apply(self)
     drainMacWorldCommands(self)
 
     for id in newlyMountedIds {

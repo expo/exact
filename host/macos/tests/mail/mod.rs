@@ -791,6 +791,27 @@ fn list_shaped_text_on_appkit() {
     );
 }
 
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the worker"]
+fn authored_positions_on_worker() {
+    authored_positions(true);
+}
+
+#[test]
+#[ignore = "runs the offscreen AppKit scroll position fixture on the captured session"]
+fn authored_positions_on_main() {
+    authored_positions(false);
+}
+
+fn authored_positions(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Positions",
+        include_str!("positions.contract"),
+        include_str!("PositionsWindow.swift"),
+    );
+}
+
 fn exercise_list_fixture(
     worker: bool,
     case: &str,

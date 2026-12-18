@@ -365,6 +365,19 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     assert!(hdr.contains("exact_clock_shown_scroll_quiet"));
     assert!(links_int.contains("let exact_session_press = exact_clock_shown_press"));
 
+    assert!(!links_int.contains("ExactSceneScrollPosition"));
+    let positions = contract::compile(include_str!("mail/positions.contract")).unwrap();
+    for worker in [true, false] {
+        let mut options = MacosAppConfig::defaults_for("positions");
+        options.worker_engine = worker;
+        let selected = select_for_plan(&positions, &options, true);
+        assert_eq!(selected.worker_engine, worker);
+        assert!(selected.native_hints);
+        assert!(emit_links(&selected)
+            .1
+            .contains("revision.scroll_positions"));
+    }
+
     // Tier-2 plan auto-promotes `tier2`, keeps Tier-1 (`apps/hello`) free of `MacGlyphTextView`.
     let tier2 = contract::compile(
         "component App:\n  view:\n    text \"Balanced headline\" text-wrap=\"balance\"\n",
@@ -380,6 +393,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     // P9 link omission: `apps/hello` must emit zero optional host subsystem references.
     for forbidden in [
         "SceneScrollView(",
+        "ExactSceneScrollPosition",
         "NSWorkspace.shared.open(",
         "let macChoiceMask:",
         "MacDialogHost(",

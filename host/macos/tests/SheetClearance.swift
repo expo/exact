@@ -20,6 +20,29 @@ struct Revision {
 }
 
 MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 3, frame: NSMakeRect(0, 0, 320, 200))
+  host.views[3] = list
+  list.host = host
+  list.updateExtent(CGSize(width: 320, height: 2000))
+  let center = NotificationCenter.default
+  center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+  list.contentView.scrollToPosition(CGPoint(x: 0, y: 200))
+  host.snapshot!.generation += 1
+  var applied = 0
+  list.deferredWrite = (host.snapshot!.generation, 2, { _, _ in applied += 1 })
+  center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+  precondition(applied == 1, "the old gesture discarded the replacement's request")
+  precondition(host.ends.isEmpty && list.deferredWrite == nil)
+  center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+  list.contentView.scrollToPosition(CGPoint(x: 0, y: 300))
+  list.deferredWrite = (host.snapshot!.generation, 2, { _, _ in applied += 1 })
+  host.snapshot!.generation += 1
+  center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+  precondition(applied == 1 && list.deferredWrite == nil, "stale write reached a replacement")
+}
+
+MainActor.assumeIsolated {
   let list = SceneScrollView(nodeId: 1, frame: NSMakeRect(0, 0, 320, 200))
   var reads = 0
   var placements = 0
