@@ -1326,7 +1326,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     postBack(outlet)
   }
 
-  private func popStack(_ navigationController: UINavigationController) -> (
+  func popStack(_ navigationController: UINavigationController) -> (
     UInt32, [ExactSceneEntry]
   )? {
     if let group = modals.group(of: navigationController), let outlet = modals.outlets[group] {

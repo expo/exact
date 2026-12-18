@@ -273,6 +273,7 @@ extension SessionView {
       #endif
       self.acknowledgement = nil
       if accepted {
+        settleBarSelection(self, true)
         self.drainWorldCommands()
         sampleScrollGeometry(self)
         _ = sampleViewGeometry(self)

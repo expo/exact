@@ -6,6 +6,45 @@ private func menuState(_ snapshot: Snapshot, _ id: UInt32) -> UInt32 {
   return role?.state ?? 0
 }
 
+// UIKit can open the returning bar before didShow posts Back. Resolve the menu
+// immediately, but hold a selection until the same visit owns the scene again.
+@MainActor
+struct BarPop {
+  private static let token = NSObject()
+  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  private weak var controller: UIViewController?
+  private let from, to: UInt64
+
+  init?(_ host: SessionView, _ controller: UIViewController) {
+    guard let nav = controller.navigationController, let entries = host.popStack(nav)?.1,
+      let top = entries.last, let previous = entries.dropLast().last,
+      host.controllers[previous.visit] === controller
+    else { return nil }
+    (self.controller, from, to) = (controller, top.visit, previous.visit)
+  }
+
+  func select(_ host: SessionView, _ action: @escaping @MainActor (SessionView) -> Void) {
+    guard let controller, let nav = controller.navigationController,
+      nav.topViewController === controller, host.controllers[to] === controller,
+      let entries = host.popStack(nav)?.1
+    else { return }
+    if entries.last?.visit == to {
+      if host.acknowledgement == nil { return action(host) }
+    } else if entries.last?.visit != from || entries.dropLast().last?.visit != to {
+      return
+    }
+    let retry: @MainActor (SessionView) -> Void = { select($0, action) }
+    objc_setAssociatedObject(host, Self.key, retry, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  static func settle(_ host: SessionView, _ accepted: Bool) {
+    guard let retry = objc_getAssociatedObject(host, key) as? @MainActor (SessionView) -> Void
+    else { return }
+    objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    if accepted { retry(host) }
+  }
+}
+
 // Read the current checkmarks when UIKit opens the menu. A change to a
 // collection does not replace the bar button or interrupt its presentation.
 @MainActor
@@ -14,32 +53,38 @@ func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMe
     invocation.command == 6
   else { return nil }
   let deferred = UIDeferredMenuElement.uncached { [weak host, weak item] complete in
-    guard let host, let item, let window = host.window,
-      host.sharingBarItem(id, in: window)?.1 === item,
-      let snapshot = host.snapshot, let parent = snapshot.node(id),
-      let current: ExactSceneInvocation = snapshot.row(id, .invocation),
-      current.command == 6, let menu = snapshot.node(current.target)
-    else {
-      complete([])
-      return
-    }
-    let actions = menuElements(host, snapshot, menu) { [weak host, weak item] live in
-      guard let host, let item, item.isEnabled, let window = host.window,
-        host.sharingBarItem(id, in: window)?.1 === item,
-        live.acceptsTarget(id, generation: parent.generation),
-        let binding: ExactSceneInvocation = live.row(id, .invocation)
-      else { return false }
-      return binding.target == menu.node && binding.command == 6
-    }
-    complete(actions)
+    complete(barMenuElements(host, id, item))
   }
   return UIMenu(children: [deferred])
 }
 
 @MainActor
+func barMenuElements(_ host: SessionView?, _ id: UInt32, _ item: UIBarButtonItem?)
+  -> [UIMenuElement]
+{
+  guard let host, let item, let window = host.window,
+    let (controller, button) = host.sharingBarItem(id, in: window), button === item,
+    let snapshot = host.snapshot, let parent = snapshot.node(id),
+    let current: ExactSceneInvocation = snapshot.row(id, .invocation),
+    current.command == 6, let menu = snapshot.node(current.target)
+  else { return [] }
+  let pop = snapshot.inert(menu.node) ? BarPop(host, controller) : nil
+  let opening = snapshot.header
+  return menuElements(host, snapshot, menu, pop: pop) { [weak host, weak item] live in
+    guard let host, let item, item.isEnabled, let window = host.window,
+      live.header.session == opening.session, live.header.generation == opening.generation,
+      host.sharingBarItem(id, in: window)?.1 === item,
+      live.acceptsTarget(id, generation: parent.generation),
+      let binding: ExactSceneInvocation = live.row(id, .invocation)
+    else { return false }
+    return binding.target == menu.node && binding.command == 6
+  }
+}
+
+@MainActor
 func menuElements(
   _ host: SessionView, _ snapshot: Snapshot, _ menu: ExactSceneNode,
-  allowsGroup: Bool = true, valid: @escaping @MainActor (Snapshot) -> Bool
+  allowsGroup: Bool = true, pop: BarPop? = nil, valid: @escaping @MainActor (Snapshot) -> Bool
 ) -> [UIMenuElement] {
   snapshot.children(menu.node).compactMap { child -> UIMenuElement? in
     guard let row = snapshot.node(child),
@@ -49,8 +94,8 @@ func menuElements(
     let state = menuState(snapshot, child)
     if state & SceneState.displayNone != 0 { return nil }
     let enabled =
-      row.flags & SceneFlag.disabled == 0
-      && snapshot.acceptsTarget(child, generation: row.generation)
+      row.flags & SceneFlag.disabled == 0 && (row.flags | menu.flags) & SceneFlag.authoredInert == 0
+      && (pop != nil || snapshot.acceptsTarget(child, generation: row.generation))
     let title = snapshot.name(child)
     let image = menuSymbol(host, snapshot, child)
     @MainActor func current(_ live: Snapshot) -> Bool {
@@ -76,7 +121,7 @@ func menuElements(
       else { return nil }
       let items =
         enabled
-        ? menuElements(host, snapshot, inner, allowsGroup: false) { live in
+        ? menuElements(host, snapshot, inner, allowsGroup: false, pop: pop) { live in
           guard valid(live), current(live), live.parent(menu.node) == owner,
             live.parent(inner.node) == groupOwner,
             let opener: ExactSceneInvocation = live.row(child, .invocation)
@@ -89,15 +134,19 @@ func menuElements(
     if part.style == 2 { attributes.insert(.destructive) }
     if !enabled { attributes.insert(.disabled) }
     let checked = state & SceneState.checked != 0
-    return UIAction(title: title, image: image, attributes: attributes, state: checked ? .on : .off)
-    {
-      [weak host] _ in
-      guard let host, let live = host.snapshot, valid(live),
-        current(live),
+    @MainActor func deliver(_ host: SessionView) {
+      guard let live = host.snapshot, valid(live), current(live),
         live.row(child, .invocation) as ExactSceneInvocation? == nil,
         let target = live.nativeTarget(child)
       else { return }
       host.nativeInput(target, .activate)
+    }
+    return UIAction(title: title, image: image, attributes: attributes, state: checked ? .on : .off)
+    {
+      [weak host] _ in
+      guard enabled, let host else { return }
+      if let pop { return pop.select(host, deliver) }
+      deliver(host)
     }
   }
 }
