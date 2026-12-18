@@ -8,6 +8,7 @@ use super::{
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::{Budget, Item};
+use alloc::borrow::Cow;
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site};
 use exact_core::keyed::tree::Node;
@@ -101,7 +102,7 @@ pub fn render<G: Gate>(
     };
     let (mut live, mut rows) = (Instances::default(), Vec::new());
     walk.append(
-        (forest.tree.root, ""),
+        (forest.tree.root, Cow::Borrowed("")),
         scope,
         &Context::default(),
         &mut live,
@@ -229,7 +230,7 @@ impl<G: Gate> Walk<'_, G> {
             up: slots.chain,
         });
         self.append(
-            (Group::Arm(arm.0), &prefix),
+            (Group::Arm(arm.0), Cow::Owned(prefix)),
             frame,
             &context,
             live,
@@ -301,7 +302,7 @@ impl<G: Gate> Walk<'_, G> {
     #[allow(clippy::too_many_arguments)]
     fn append(
         &mut self,
-        (at, prefix): (Group, &str),
+        (at, mut prefix): (Group, Cow<'_, str>),
         scope: &mut dyn Scope,
         context: &Context<Value>,
         live: &mut Instances<Value>,
@@ -315,8 +316,15 @@ impl<G: Gate> Walk<'_, G> {
         let children = forest.tree.children(at);
         let split = !children.is_empty() && scope.siblings().is_some();
         for (position, (_, site)) in children.iter().enumerate() {
-            let mut path = String::with_capacity(prefix.len() + 4);
-            path.push_str(prefix);
+            // Only the final sibling can extend the arm address in place.
+            let mut path = match &mut prefix {
+                Cow::Owned(s) if position + 1 == children.len() => core::mem::take(s),
+                s => {
+                    let mut path = String::with_capacity(s.len() + 4);
+                    path.push_str(s);
+                    path
+                }
+            };
             path.push('/');
             push_decimal(&mut path, position);
             if split && budget.reuse(scope, position, &path, rows.len(), hook) {
@@ -331,8 +339,8 @@ impl<G: Gate> Walk<'_, G> {
                     if let Some(keep) = hook.as_deref_mut() {
                         keep.charge_outer(p, path.len())?;
                     }
-                    let mut node = self.node(at, *id, path.clone(), scope, budget, hook)?;
-                    let stand = self.gate.holds(*id, &path, previous, writes, live);
+                    let mut node = self.node(at, *id, path, scope, budget, hook)?;
+                    let stand = self.gate.holds(*id, &node.row.key, previous, writes, live);
                     let needs_parent =
                         slots.call.is_some() || stand != Stand::Free || self.inside_panel;
                     let group = Group::Node(*id);
@@ -342,7 +350,7 @@ impl<G: Gate> Walk<'_, G> {
                     match sole {
                         _ if stand == Stand::Held => {}
                         Some((region, keep)) if keep.keeps(p, region, needs_parent) => {
-                            let site = slots.site(region, path, context);
+                            let site = slots.site(region, node.row.key.clone(), context);
                             let (children, bytes) =
                                 keep.render(forest, site, p, scope, writes, live)?;
                             budget
@@ -354,7 +362,7 @@ impl<G: Gate> Walk<'_, G> {
                             let inside = self.inside_panel;
                             self.inside_panel |= stand == Stand::Open;
                             self.append(
-                                (group, &path),
+                                (group, Cow::Borrowed(&node.row.key)),
                                 scope,
                                 context,
                                 live,
@@ -402,7 +410,7 @@ impl<G: Gate> Walk<'_, G> {
                     )?;
                     let child = call.frame.context.clone();
                     self.append(
-                        (call.body, &call.path),
+                        (call.body, Cow::Borrowed(&call.path)),
                         &mut call.frame,
                         &child,
                         live,
@@ -424,7 +432,7 @@ impl<G: Gate> Walk<'_, G> {
                             track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
                         };
                         self.append(
-                            (Group::Arm(fill_arm), &slot_path),
+                            (Group::Arm(fill_arm), Cow::Owned(slot_path)),
                             &mut caller,
                             context,
                             live,

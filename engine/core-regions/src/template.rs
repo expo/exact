@@ -403,7 +403,7 @@ pub fn window_inputs<T>(
 /// The frame address of the occurrence keyed `key` of the region at `path`: the path, the
 /// key's length and the key, with a colon after each of the first two.
 pub fn address(path: &str, key: &str) -> String {
-    let mut out = String::with_capacity(path.len() + key.len() + 6);
+    let mut out = String::with_capacity(path.len() + key.len() + 8);
     out.push_str(path);
     out.push(':');
     push_decimal(&mut out, key.len());
