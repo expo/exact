@@ -1438,6 +1438,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [5, "Close a collection dialog on hosts without dialog event handlers (LLP 1231.000 D23)."],
   [35, "Deliver ordered file selections through the live form control in Core (LLP 1231.000 D22)."],
   [74, "Use the active split projection for AppKit and order inspector attachment and column samples with input (LLP 1263.001 D1)."],
   [66, "Share civil date and wall time validation with the desktop form reader (LLP 1231.000 D22)."],
@@ -3679,6 +3680,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [28, "Bind Back to the displayed collection visit and dismiss its dialog first (LLP 1231.000 D23)."],
   [551, "Import bounded private copies from the GTK file chooser and preview them in the owning session (LLP 1231.000 D22)."],
   [423, "Keep date and time drafts local to GTK and check each confirmation on the session worker (LLP 1231.000 D22)."],
   [184, "Freeze the visible Linux link under the grab point and refresh its lift style between drags (LLP 1231.000 D21)."],
