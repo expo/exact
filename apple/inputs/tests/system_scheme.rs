@@ -30,6 +30,11 @@ component App:
             } else {
                 both::exact_session_resize_with_window_insets_and_scheme
             };
+            let geometry = if worker {
+                exact_worker_resize_with_window_insets
+            } else {
+                both::exact_session_resize_with_window_insets
+            };
             let open = if worker {
                 exact_worker_open
             } else {
@@ -47,13 +52,19 @@ component App:
             );
             let wake = worker.then(|| attach_wake(raw));
             let mut scene = exact_scene::Snapshot::default();
-            let safe = SafeAreaInsets {
-                top: 12.,
-                ..Default::default()
-            };
-            for (index, dark) in [true, false, true].into_iter().enumerate() {
-                assert_eq!(
-                    report(
+            let samples = [
+                (Some(true), 12., "dark:12"),
+                (Some(false), 12., "light:12"),
+                (Some(true), 12., "dark:12"),
+                (None, 18., "dark:18"),
+            ];
+            for (index, (scheme, top, expected)) in samples.into_iter().enumerate() {
+                let safe = SafeAreaInsets {
+                    top,
+                    ..Default::default()
+                };
+                let status = match scheme {
+                    Some(dark) => report(
                         raw,
                         390.,
                         700.,
@@ -65,10 +76,22 @@ component App:
                         safe,
                         ptr::null(),
                         true,
-                        dark
+                        dark,
                     ),
-                    1
-                );
+                    None => geometry(
+                        raw,
+                        390.,
+                        700.,
+                        16.,
+                        safe,
+                        false,
+                        safe,
+                        false,
+                        safe,
+                        ptr::null(),
+                    ),
+                };
+                assert_eq!(status, 1);
                 if index == 0 {
                     assert!(open(raw, b"/".as_ptr(), 1));
                 }
@@ -87,7 +110,7 @@ component App:
                     .into_iter()
                     .find_map(|id| scene.row::<exact_scene::Text>(id))
                     .unwrap();
-                assert_eq!(text, if dark { "dark:12" } else { "light:12" });
+                assert_eq!(text, expected);
             }
             if worker {
                 exact_worker_free(raw);

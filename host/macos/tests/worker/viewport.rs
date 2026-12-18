@@ -59,13 +59,16 @@ component App:
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.window_content_insets && selected.captured.is_none());
         let (header, swift) = emit_links(&selected);
-        let entry = "exact_session_resize_with_window_insets_and_scheme";
+        let reads = field == "prefersColorScheme";
+        let entry = if reads {
+            "exact_session_resize_with_window_insets_and_scheme"
+        } else {
+            "exact_session_resize_with_window_insets"
+        };
         assert!(header.contains(&format!("int32_t {entry}(")));
         assert!(swift.contains(&format!("private let reportWindowInsets = {entry}\n")));
-        assert_eq!(
-            swift.contains("NSApp.observe("),
-            field == "prefersColorScheme"
-        );
+        assert_eq!(swift.contains("NSApp.observe("), reads);
+        assert_eq!(swift.contains("var dark: Bool?"), reads);
     }
 }
 
