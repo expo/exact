@@ -540,6 +540,12 @@ extension SessionView {
           worked("ordered", id)
           parent.bringSubviewToFront(outlet)
           self.reordered(parent)
+          // The navigation controller owns this view. The scene's view index
+          // cannot use it to decide which siblings are already in order.
+          let key = ObjectIdentifier(parent)
+          orderKeeps[key] = []
+          lastView[key] = outlet
+          lastLayer[key] = outlet.layer
         }
       #endif
       let nativeBefore = views[id].flatMap {
