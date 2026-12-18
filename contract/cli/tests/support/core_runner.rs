@@ -34,7 +34,7 @@ use exact_engine_api::{
     StyledPlatform, Ticket, Verdict, Viewport as EngineViewport,
 };
 use exact_kernel_style::style::roles;
-use exact_kernel_style::{Env, PropId};
+use exact_kernel_style::PropId;
 use exact_plan::{EventKind, Plan};
 use exact_route::Router;
 use std::collections::BTreeMap;
@@ -431,7 +431,6 @@ pub struct Runner<D: DataSource = ()> {
     in_flight: BTreeMap<Ticket, InFlight>,
     viewport: AnalysisViewport,
     page: Page,
-    root_font_size: f32,
     display_scale: f32,
     last_url: String,
     last_top: u64,
@@ -540,7 +539,6 @@ impl<D: DataSource> Runner<D> {
             in_flight: BTreeMap::new(),
             viewport,
             page: Page::default(),
-            root_font_size: 16.0,
             display_scale: 1.0,
             last_url,
             last_top,
@@ -567,16 +565,15 @@ impl<D: DataSource> Runner<D> {
             });
         }
         self.snapshot = self.engine.style_snapshot().expect("style_snapshot");
-        let prev_env = self.kernel.env();
+        let mut prev_env = self.kernel.env();
         self.kernel = TestKernel::from_tree(self.snapshot.tree().clone());
-        if prev_env != Env::default() {
+        let env = self.kernel.env();
+        prev_env.root_font_size = env.root_font_size;
+        if prev_env != env {
             let _ = self.kernel.set_env(prev_env);
         }
         self.kernel
             .set_bold_text(self.viewport.preferences.bold_text);
-        if (self.root_font_size - 16.0).abs() > f32::EPSILON {
-            let _ = self.kernel.set_root_font_size(self.root_font_size);
-        }
         if (self.display_scale - 1.0).abs() > f32::EPSILON {
             let _ = self.kernel.set_display_scale(self.display_scale);
         }
@@ -733,7 +730,7 @@ impl<D: DataSource> Runner<D> {
     pub fn top_layer(&self, _ids: &[ViewId]) {}
 
     pub fn host_root_font_size(&self) -> f64 {
-        f64::from(self.root_font_size)
+        f64::from(self.engine.viewport_sample().font)
     }
 
     pub fn collections(&self) -> Vec<CollectionSnapshot> {
@@ -810,7 +807,11 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn journal(&self) -> impl Iterator<Item = &str> {
-        self.snapshot.journal()
+        self.engine
+            .session_journal()
+            .iter()
+            .map(String::as_str)
+            .chain(self.snapshot.journal())
     }
 
     pub fn now_ms(&self) -> f64 {
@@ -884,20 +885,19 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn root_font_size(&self) -> f64 {
-        f64::from(self.root_font_size)
+        f64::from(self.kernel.env().root_font_size)
     }
 
     pub fn set_root_font_size(&mut self, px: f64) -> Result<Option<()>, String> {
-        let size = px as f32;
-        if !size.is_finite() || size <= 0.0 {
-            return Err("invalid root font size".into());
+        let mut sample = self.engine.viewport_sample();
+        sample.font = px as f32;
+        let before = self.root_font_size();
+        match self.engine.resize_with_sample(sample) {
+            Verdict::Accepted => self.refresh(),
+            Verdict::Idle => return Ok(None),
+            verdict => return Err(format!("root font refused: {verdict:?}")),
         }
-        if size == self.root_font_size {
-            return Ok(None);
-        }
-        self.kernel.set_root_font_size(size)?;
-        self.root_font_size = size;
-        Ok(Some(()))
+        Ok((self.root_font_size() != before).then_some(()))
     }
 
     pub fn set_display_scale(&mut self, scale: f64) -> Result<Option<()>, String> {
@@ -916,7 +916,7 @@ impl<D: DataSource> Runner<D> {
         let _ = self.engine.resize(EngineViewport {
             width: width as f32,
             height: height as f32,
-            font: self.root_font_size,
+            font: self.engine.viewport_sample().font,
         });
         self.refresh();
         Ok(Some(()))
