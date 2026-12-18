@@ -986,9 +986,6 @@ extension SessionView {
           }
         }
       #endif
-      #if BUTTON
-        if n.kind == SceneKind.button.rawValue { type = SceneButton.self }
-      #endif
       type = controlViewType(self, n.kind) ?? type
       #if ACCESSIBILITY
         type = separatorViewType(self, id, type)
@@ -1023,16 +1020,7 @@ extension SessionView {
         worked("created", id)
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
       } else {
-        if let custom = makeSelectViewHook(self, type) ?? makeSwitchViewHook(self, type) {
-          view = custom
-        } else {
-          #if BUTTON
-            view = type == SceneButton.self ? SceneButton(type: .system) : type.init()
-            (view as? SceneButton)?.host = self
-          #else
-            view = type.init()
-          #endif
-        }
+        view = makeControlView(self, type) ?? type.init()
         if n.flags & SceneFlag.pressable != 0 && !isSystemPicker(self, view) {
           (view as? UIControl)?.addTarget(self, action: #selector(press(_:)), for: .touchUpInside)
         }
@@ -1383,13 +1371,10 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func controlViewType<T>(_: T, _: UInt32) -> UIView.Type? { nil }
 @inline(__always) private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
-@inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
+@inline(__always) private func makeControlView<T: UIView>(_: T, _: UIView.Type) -> UIView? {
   nil
 }
 @inline(__always) private func bindPressFeedback<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func makeSwitchViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
-  nil
-}
 @inline(__always) func syncBoxShadowTransformHook<T: UIView>(
   _: T, _: UInt32, _: CATransform3D
 ) {}

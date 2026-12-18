@@ -134,8 +134,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
         "nil"
     };
     format!(
-        "@MainActor @inline(__always) func makeSwitchViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSwitch.self else {{ return nil }}; let s = SceneSwitch(); s.host = view; return s }}
-extension SessionView {{ func switchAccent(_ snapshot: Snapshot, _ id: UInt32) -> UIColor? {{ {accent} }} }}
+        "extension SessionView {{ func switchAccent(_ snapshot: Snapshot, _ id: UInt32) -> UIColor? {{ {accent} }} }}
 "
     )
 }
