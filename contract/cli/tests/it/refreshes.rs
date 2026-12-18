@@ -2,10 +2,10 @@
 //! keeps the identical request already in flight. A send asks nothing; its
 //! write shows through the source's overlay (`overlay.rs`).
 
+use crate::exact_runner::Kernel;
 use crate::exact_runner::{
     Answer, DataError, DataSource, Outcome, Overlaid, Request, Response, Runner, Value, Write,
 };
-use crate::exact_runner::Kernel;
 use exact_kernel_style::PropId;
 
 const SRC: &str = r#"
@@ -364,5 +364,29 @@ component App:
     assert!(
         r.timer_due_ms().is_some(),
         "the gate turned true in this commit"
+    );
+}
+
+#[test]
+fn cancelling_a_kept_load_discards_its_late_reply_before_parsing() {
+    let mut r = boot();
+    r.act("next", vec![]).unwrap();
+    let [first] = r.take_requests().try_into().unwrap();
+    assert!(!first.forced);
+    for _ in 0..2 {
+        r.act("next", vec![]).unwrap();
+        assert!(r.take_requests().is_empty());
+        assert!(r.holds(first.ticket));
+    }
+    r.act("relogin", vec![]).unwrap();
+    let [changed] = r.take_requests().try_into().unwrap();
+    assert!(!changed.forced);
+    assert!(!r.holds(first.ticket));
+    assert_eq!(r.fulfill(first.ticket, ok()).unwrap(), None);
+    assert!(r.data().feed_parsed_with.is_empty());
+    assert_eq!(r.fulfill(changed.ticket, ok()).unwrap(), Some(()));
+    assert_eq!(
+        r.data().feed_parsed_with,
+        vec![vec![Value::Number(3.0), Value::str("b")]]
     );
 }
