@@ -704,8 +704,10 @@ count the arguments bound at each use. Only the selected mouse binding
 names the native activation event. A plain button can therefore compile
 without the native event type. On release, send the viewport
 position in points, the Shift, Control, Option and Command bits and
-the release event’s `clickCount` on the shown activation. Space and the
-accessibility press action supply zero for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
+the release event’s `clickCount` on the shown activation. An Origin
+session posts the activation directly because it already carries the
+displayed target. Space and the accessibility press action supply zero
+for `MouseEvent.detail`. Ordinary buttons, dialog controls and presses
 after pointer capture use the same release sample. A cancelled drag
 never creates a press. A worker preserves the activation for module
 calls made by the handler. The pointer exercises cover direct and
