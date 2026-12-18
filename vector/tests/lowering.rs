@@ -112,18 +112,40 @@ fn a_fill_bound_to_state_is_a_row() {
 
 #[test]
 fn compiled_svg_tint_component_bakes_geometry_with_dynamic_color_row() {
-    let plan = contract::compile(
-        "component App\n  view\n    column\n      ShellIcon(size=16, color=\"#ef4444\")\n      ShellIcon(size=16, color=\"light-dark(#111111, #eeeeee)\")\ncomponent ShellIcon\n  props\n    size: number\n    color: string\n  view\n    svg width=size height=size viewBox=\"0 0 24 24\" color=color\n      path d=\"M2 2h20v20H2z\" fill=\"currentColor\"\n",
-    )
-    .unwrap();
+    let source = r##"component App:
+  view:
+    column:
+      ShellIcon(size=16, color="#ef4444")
+      ShellIcon(size=16, color="light-dark(#111111, #eeeeee)")
+      ShellIcon(size=16, color="currentColor")
+
+component ShellIcon(size: number, color: string):
+  view:
+    svg width=size height=size viewBox="0 0 24 24" color=color:
+      path d="M2 2h20v20H2z" color="currentColor" fill="currentColor"
+"##;
+    let plan = contract::compile(source).unwrap();
     assert_eq!(plan.component_defs.len(), 1);
-    assert_eq!(plan.component_uses.len(), 2);
+    assert_eq!(plan.component_uses.len(), 3);
     let (records, refusals) = lower_plan(&plan, None);
     assert_eq!(refusals, vec![]);
     assert_eq!(records.len(), 1);
     let r = &records[0].record;
     assert_eq!(r.rows.iter().map(|row| row.what).collect::<Vec<_>>(), vec![Dynamic::Color]);
     assert_eq!(r.nodes[0].shape.as_ref().unwrap().fill, Paint::Row(0));
+
+    let inline = contract::compile_at_tier(source, contract::ComponentTier::Inline).unwrap();
+    let (records, refusals) = lower_plan(&inline, None);
+    assert!(refusals.is_empty(), "{refusals:?}");
+    let fills: Vec<_> = records.iter().map(|r| r.record.nodes[0].shape.as_ref().unwrap().fill).collect();
+    assert_eq!(
+        fills,
+        [
+            Paint::Color { light: 0xef4444ff, dark: 0xef4444ff },
+            Paint::Color { light: 0x111111ff, dark: 0xeeeeeeff },
+            Paint::Current,
+        ]
+    );
 }
 
 #[test]
