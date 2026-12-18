@@ -693,8 +693,8 @@ fn unmeasured_start(mutant: Mutant) -> Checked {
     trace.quiet()
 }
 
-/// A displacement deferred by a gesture lapses in core when the reader comes to
-/// rest more than a viewport from where the run began.
+/// The first report beyond a viewport must select rows at the finger's offset,
+/// even while the drag continues.
 fn departed_anchor(mutant: Mutant) -> Checked {
     let mut trace = Trace::reading(mutant)?;
     trace.host.begin_drag();
@@ -703,19 +703,25 @@ fn departed_anchor(mutant: Mutant) -> Checked {
     trace.edit(101, 4020., true, 20.);
     let writes = trace.frame()?;
     ensure!(writes == 0, "a live gesture saw {writes} writes");
-    let report = trace.host.drag(-800.);
+    let report = trace.host.drag(-BOUNDS);
     trace.user(report);
-    let report = trace.host.rest();
+    ensure!(
+        trace.core.observed(report.offset) == report.offset + 20.,
+        "a displacement at the viewport boundary was lost"
+    );
+    let report = trace.host.drag(BOUNDS - 800.);
     trace.user(report);
     ensure!(
         trace.core.pending().is_none(),
         "a departed anchor stayed published"
     );
     ensure!(
-        trace.core.unapplied() == 0.,
+        trace.core.observed(report.offset) == report.offset,
         "unapplied {}",
         trace.core.unapplied()
     );
+    let report = trace.host.rest();
+    trace.user(report);
     trace.frame()?;
     ensure!(
         trace.host.y == 190.,

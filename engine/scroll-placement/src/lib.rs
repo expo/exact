@@ -334,10 +334,7 @@ impl Planner {
                     self.set(F_PINNED, self.policy.follow_end && near);
                 }
                 let viewport = self.has(F_HAS_GEOM).then_some(self.geom[1]).unwrap_or(0.);
-                if !report.live
-                    && self.has(F_HAS_RUN)
-                    && (report.offset - self.run[2]).abs() > viewport
-                {
+                if self.has(F_HAS_RUN) && (report.offset - self.run[2]).abs() > viewport {
                     // The deferred anchor left the window with the reader.
                     self.flags &= !(F_HAS_RUN | F_PENDING_DELTA);
                 }
