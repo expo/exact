@@ -248,13 +248,6 @@ pub fn open_style_supported(p: exact_core::style_ir::StylePropId) -> bool {
         )
 }
 
-fn binding_property(b: &BindingsRow) -> Option<exact_core::style_ir::StylePropId> {
-    let key = crate::binding_name(b);
-    crate::support::lookup(&key)
-        .or_else(|| crate::terminal_style(&key))?
-        .style()
-}
-
 /// Lightweight scalar-only runtime binding for product links with open style expressions
 /// (e.g. compiled-once components taking numeric `width`, `height`, or `border-radius` props)
 /// without linking the full CSS parser into `exact_core_product`.
@@ -267,7 +260,7 @@ pub fn bind_scalar_style(
     if let Some(table) = alternatives::<{ crate::GUARD_CALLS }>(p, b, parse) {
         return Some(Box::new(table));
     }
-    let property = binding_property(b)?;
+    let property = crate::rule_of(b, None)?.style()?;
     let is_open = guarded_values::<{ crate::GUARD_CALLS }>(p, b, |_| Some(())).is_none();
     (is_open && open_style_supported(property)).then(|| {
         Box::new(DynamicStyle {
@@ -365,9 +358,7 @@ fn srgb(s: &str) -> Option<u32> {
     Some(u32::from_be_bytes([c.r, c.g, c.b, alpha]))
 }
 
-fn open_colour(p: &Plan, value: &Value) -> Option<StyleValue> {
-    let raw = value.as_str()?.trim();
-    let s = crate::theme::colour(p, raw).unwrap_or(raw);
+fn open_colour(s: &str) -> Option<StyleValue> {
     let Some(pair) = s.strip_prefix("light-dark(") else {
         return srgb(s).map(StyleValue::Color);
     };
@@ -383,23 +374,11 @@ fn open_colour(p: &Plan, value: &Value) -> Option<StyleValue> {
 
 /// Scalar-only parser for open style/paint bindings in generated products (`#![no_std]` safe).
 pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+    use exact_core::style_ir::{literal, StylePropId as P};
     if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
         if let Some(field) = crate::paint::field(id.name()) {
             use crate::paint::{PaintField, PaintOp};
-            let number = || {
-                let n = match value {
-                    Value::Number(n) => *n as f32,
-                    v => v.as_str()?.trim().parse::<f32>().ok()?,
-                };
-                n.is_finite().then_some(n)
-            };
-            let opacity = || Some(number()?.clamp(0., 1.).to_bits());
-            let pair = || match open_colour(_p, value)? {
-                StyleValue::Color(c) => Some([c; 2]),
-                StyleValue::ColorPair(pair) => Some(pair),
-                _ => None,
-            };
-            let op = match field {
+            match field {
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 PaintField::VectorMetric(i) => {
                     let n = match value {
@@ -413,18 +392,23 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         return None;
                     }
                     let n = if i == 2 { n.clamp(0., 1.) } else { n.max(0.) };
-                    PaintOp::vector_metric(i, n.to_bits())
+                    return Some(Declaration::Paint(PaintOp::vector_metric(i, n.to_bits())));
                 }
                 PaintField::ZIndex => {
                     let index = match value {
-                        Value::Number(n) if f64::from(*n as i32) == *n => Some(*n as i32),
-                        Value::Number(_) => return None,
+                        Value::Number(n) => {
+                            let index = *n as i32;
+                            if f64::from(index) != *n {
+                                return None;
+                            }
+                            Some(index)
+                        }
                         v => match v.as_str()?.trim() {
                             s if s.eq_ignore_ascii_case("auto") => None,
                             s => Some(s.parse().ok()?),
                         },
                     };
-                    PaintOp::z_index(index)
+                    return Some(Declaration::Paint(PaintOp::z_index(index)));
                 }
                 PaintField::Corner(i) => {
                     if let Some(text) = value.as_str() {
@@ -442,32 +426,50 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         Value::Number(n) => *n as f32,
                         v => v.as_str()?.trim().strip_suffix("px")?.parse::<f32>().ok()?,
                     };
-                    (n.is_finite() && n >= 0.).then(|| PaintOp::points(i, n.to_bits()))?
+                    return (n.is_finite() && n >= 0.)
+                        .then(|| Declaration::Paint(PaintOp::points(i, n.to_bits())));
                 }
-                PaintField::Opacity => PaintOp::opacity(opacity()?),
-                PaintField::PressOpacity => PaintOp::press_opacity(opacity()?),
-                PaintField::PressOpacityTo => PaintOp::press_opacity_to(opacity()?),
-                PaintField::Scale => PaintOp::scale(number()?.to_bits()),
-                PaintField::PressScale => PaintOp::press_scale(number()?.to_bits()),
+                PaintField::Opacity
+                | PaintField::PressOpacity
+                | PaintField::PressOpacityTo
+                | PaintField::Scale
+                | PaintField::PressScale => {
+                    let n = match value {
+                        Value::Number(n) => *n as f32,
+                        v => v.as_str()?.trim().parse::<f32>().ok()?,
+                    };
+                    let unit = n.clamp(0., 1.).to_bits();
+                    let op = match field {
+                        PaintField::Scale => PaintOp::scale(n.to_bits()),
+                        PaintField::PressScale => PaintOp::press_scale(n.to_bits()),
+                        PaintField::Opacity => PaintOp::opacity(unit),
+                        PaintField::PressOpacity => PaintOp::press_opacity(unit),
+                        PaintField::PressOpacityTo => PaintOp::press_opacity_to(unit),
+                        _ => unreachable!(),
+                    };
+                    return n.is_finite().then_some(Declaration::Paint(op));
+                }
                 PaintField::Translate | PaintField::TranslatePercent | PaintField::TranslateZ => {
                     let text = value.as_str()?;
-                    let trimmed = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
-                    if trimmed.eq_ignore_ascii_case("none") {
+                    if text
+                        .trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
+                        .eq_ignore_ascii_case("none")
+                    {
                         return Some(Declaration::Clear);
                     }
                     let (px, pct, z) = parse_translate_parts_open(text)?;
-                    match field {
+                    let op = match field {
                         PaintField::Translate => PaintOp::translate(px.map(f32::to_bits)),
                         PaintField::TranslatePercent => {
                             PaintOp::translate_percent(pct.map(f32::to_bits))
                         }
                         PaintField::TranslateZ => PaintOp::translate_z(z.to_bits()),
-                        _ => return None,
-                    }
+                        _ => unreachable!(),
+                    };
+                    return Some(Declaration::Paint(op));
                 }
                 PaintField::Shadows => {
                     use crate::paint::{ShadowColour, ShadowLayer, ShadowList};
-                    use exact_core::style_ir::{literal, StylePropId};
                     let raw = value.as_str()?.trim();
                     if raw.eq_ignore_ascii_case("none") {
                         return Some(Declaration::EmptyShadow);
@@ -486,11 +488,8 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         if blur < 0. || parts.next().is_some() {
                             return None;
                         }
-                        let StyleValue::Color(c) = literal::value_in(
-                            StylePropId::COLOR,
-                            literal::Literal::Str(color),
-                            None,
-                        )?
+                        let StyleValue::Color(c) =
+                            literal::value_in(P::COLOR, literal::Literal::Str(color), None)?
                         else {
                             return None;
                         };
@@ -504,10 +503,29 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         layers.into_boxed_slice(),
                     )));
                 }
-                PaintField::AccentColor | PaintField::GlassTint | PaintField::Tint => {
+                PaintField::Background
+                | PaintField::AccentColor
+                | PaintField::GlassTint
+                | PaintField::Tint
+                | PaintField::PressBackgroundColor
+                | PaintField::Border(_) => {
                     let raw = value.as_str()?.trim();
+                    if raw.is_empty() {
+                        return Some(match field {
+                            PaintField::Border(i)
+                                if cfg!(any(target_os = "ios", exact_no_scene_colours)) =>
+                            {
+                                Declaration::Paint(PaintOp::border(i, [0, 0]))
+                            }
+                            _ => Declaration::Clear,
+                        });
+                    }
                     use crate::paint::{ScopeColor, Tint};
-                    if raw.is_empty() || raw.eq_ignore_ascii_case("unset") {
+                    let scoped = matches!(
+                        field,
+                        PaintField::AccentColor | PaintField::GlassTint | PaintField::Tint
+                    );
+                    if scoped && raw.eq_ignore_ascii_case("unset") {
                         return Some(Declaration::Clear);
                     }
                     if field == PaintField::AccentColor && raw.eq_ignore_ascii_case("auto") {
@@ -517,32 +535,32 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         return Some(Declaration::Paint(PaintOp::tint(Tint::Current)));
                     }
                     let resolved = crate::theme::colour(_p, raw).unwrap_or(raw);
-                    let lit = exact_core::style_ir::literal::Literal::Str(resolved);
-                    let pair = match exact_core::style_ir::literal::value_in(
-                        exact_core::style_ir::StylePropId::COLOR,
-                        lit,
-                        None,
-                    )? {
+                    let colour = if scoped {
+                        literal::value_in(P::COLOR, literal::Literal::Str(resolved), None)?
+                    } else {
+                        open_colour(resolved)?
+                    };
+                    let pair = match colour {
                         StyleValue::Color(c) => [c, c],
                         StyleValue::ColorPair(p) => p,
                         _ => return None,
                     };
                     return Some(Declaration::Paint(match field {
+                        PaintField::Background => PaintOp::background(pair),
                         PaintField::AccentColor => PaintOp::accent_color(ScopeColor::Pair(pair)),
                         PaintField::GlassTint => PaintOp::glass_tint(pair),
                         PaintField::Tint => PaintOp::tint(Tint::Pair(pair)),
+                        PaintField::PressBackgroundColor => PaintOp::press_background_color(pair),
+                        PaintField::Border(i) => PaintOp::border(i, pair),
                         _ => unreachable!(),
                     }));
                 }
-                PaintField::Background => PaintOp::background(pair()?),
-                PaintField::PressBackgroundColor => PaintOp::press_background_color(pair()?),
-                PaintField::Border(i) => PaintOp::border(i, pair()?),
                 PaintField::ScrollEdgeEffect | PaintField::ScrollEdgeHidden => {
                     let trimmed = value.as_str()?.trim();
                     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unset") {
                         return Some(Declaration::Clear);
                     }
-                    if field == PaintField::ScrollEdgeHidden {
+                    let op = if field == PaintField::ScrollEdgeHidden {
                         PaintOp::scroll_edge_hidden(
                             exact_schema::SafeAreaEdges::bits(trimmed)?.into(),
                         )
@@ -550,17 +568,14 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                         PaintOp::scroll_edge_effect(
                             crate::vocab::ScrollEdgeEffect::parse_style(trimmed)?.into(),
                         )
-                    }
+                    };
+                    return Some(Declaration::Paint(op));
                 }
-                _ => return None,
-            };
-            return Some(Declaration::Paint(op));
+                _ => {}
+            }
         }
     }
-    let property = binding_property(b)?;
-    if property == exact_core::style_ir::StylePropId::COLOR {
-        return open_colour(_p, value).map(Declaration::Set);
-    }
+    let property = crate::rule_of(b, None)?.style()?;
     if !open_style_supported(property) {
         return None;
     }
@@ -572,7 +587,6 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
         })
         .filter(|_| crate::binding_closed_values(_p, b, |_| Some(())).is_none());
     if let Some(number) = percentage {
-        use exact_core::style_ir::StylePropId as P;
         let id = crate::vocab::StyleId::from_bit(u32::from(b.id))?;
         if id.codec() != exact_schema::StyleCodec::Dimension || id.refuses_percent() {
             return None;
@@ -588,32 +602,40 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
             .contains(&points)
             .then_some(Declaration::Set(StyleValue::Percent(points as i32)));
     }
-    if property == exact_core::style_ir::StylePropId::FONT_FAMILY {
-        match value {
+    if property == P::COLOR {
+        let raw = value.as_str()?.trim();
+        if ["", "currentcolor", "inherit", "unset"]
+            .iter()
+            .any(|kw| raw.eq_ignore_ascii_case(kw))
+        {
+            return Some(Declaration::Clear);
+        }
+        return open_colour(crate::theme::colour(_p, raw).unwrap_or(raw)).map(Declaration::Set);
+    }
+    if property == P::FONT_FAMILY {
+        let idx = match value {
             Value::Number(n)
                 if n.is_finite()
                     && crate::vocab::f64_fract_is_zero(*n)
                     && *n >= 0.0
                     && (*n as usize) < _p.stacks.len() =>
             {
-                return Some(Declaration::Set(StyleValue::Keyword(*n as u16)));
+                Some(*n as u16)
             }
-            v => {
-                if let Some(s) = v.as_str() {
-                    let resolved = crate::theme::family(_p, s).unwrap_or(s);
-                    if let Some(idx) = crate::theme::font_family_stack(_p, resolved) {
-                        return Some(Declaration::Set(StyleValue::Keyword(idx)));
-                    }
-                }
-            }
+            v => v.as_str().and_then(|s| {
+                crate::theme::font_family_stack(_p, crate::theme::family(_p, s).unwrap_or(s))
+            }),
+        };
+        if let Some(idx) = idx {
+            return Some(Declaration::Set(StyleValue::Keyword(idx)));
         }
     }
     let lit = match value {
-        Value::Bool(b) => exact_core::style_ir::literal::Literal::Bool(*b),
-        Value::Number(n) => exact_core::style_ir::literal::Literal::Number(*n),
-        v => exact_core::style_ir::literal::Literal::Str(v.as_str()?),
+        Value::Bool(b) => literal::Literal::Bool(*b),
+        Value::Number(n) => literal::Literal::Number(*n),
+        v => literal::Literal::Str(v.as_str()?),
     };
-    exact_core::style_ir::literal::value_in(property, lit, None).map(Declaration::Set)
+    literal::value_in(property, lit, None).map(Declaration::Set)
 }
 
 /// A changed border (or gesture-target height) can leave the frame unchanged. Its
@@ -624,7 +646,7 @@ pub fn bind_painted_style(
     b: &BindingsRow,
     parse: StyleLink,
 ) -> Option<Box<dyn BoundStyle>> {
-    let property = binding_property(b)?;
+    let property = crate::rule_of(b, None)?.style()?;
     let is_border =
         property.border_width_side().is_some() || property.border_style_side().is_some();
     let is_gesture_height = property == exact_core::style_ir::StylePropId::HEIGHT
