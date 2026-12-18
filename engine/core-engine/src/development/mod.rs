@@ -585,7 +585,8 @@ where
     ) -> Verdict {
         use exact_core_plan::vocab::PropId;
         use exact_plan::Value;
-        if props.flag(PropId::Editable as u16) == Some(false) || self.visible_mount(id).is_none() {
+        if props.flag(PropId::Editable as u16) == Some(false) || self.focusable_mount(id).is_none()
+        {
             return Verdict::Dropped;
         }
         let (text, input_type) = if paste {

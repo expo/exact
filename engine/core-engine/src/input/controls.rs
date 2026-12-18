@@ -384,7 +384,7 @@ where
             return Dropped;
         };
         let site = self.view.sites.site(session.core(), id);
-        let (Some((Kind::File, _)), Some(mount)) = (site, self.visible_mount(id)) else {
+        let (Some((Kind::File, _)), Some(mount)) = (site, self.focusable_mount(id)) else {
             return Dropped;
         };
         let props = session.reader().get(id).expect("visible mount").properties;
@@ -410,7 +410,7 @@ where
             id,
             events,
             |engine, props| {
-                engine.visible_mount(id) == Some(mount)
+                engine.focusable_mount(id) == Some(mount)
                     && props.flag(PropId::Editable as u16) != Some(false)
             },
             files,
