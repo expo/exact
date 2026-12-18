@@ -311,6 +311,17 @@ reverses Y once. Ending a finger keeps its submitted displacement. Losing
 focus, suspending or replacing the world forgets all fingers and pending
 motion. A fresh down starts a new contact.
 
+## Include files in a custom page
+
+The build writes the game's HTML as `index.html` at the root of the output directory (`web/dist` by default). It doesn't follow links or imports. List each extra file in `page.mjs`, including files that a script or stylesheet loads. For example, add these fields to the page description.
+
+```js
+html: 'web/index.html',
+files: ['web/theme.css', 'web/app.mjs', 'web/extra.js'],
+```
+
+Paths in `files` start beside `page.mjs`. The build copies each file to the same relative path under the output directory and counts its bytes toward the release budget. In this example, `index.html` links to `./web/theme.css` and loads `./web/app.mjs`, which imports `./extra.js`. Check the file list in `bytes.json` and open the page with only the output directory served.
+
 ## Check a release in Chromium
 
 Native rendering can accept WGSL that Dawn rejects in a browser. For example, WGSL requires parentheses when mixing `&&` and `||`. Write `(a && b) || c` if the conjunction should run first.
@@ -328,7 +339,7 @@ Software mode runs both WebGPU and the canvas through SwiftShader. Leave Chromiu
 
 The check runs after each release build, before its first byte record and before the next build can replace the files. It opens the production host, worker and Wasm on a bare canvas with the defaults in `page.mjs`, holds the clock and requests a draw. The build report includes `webgpu.adapter` and `webgpu.digest`. A refusal stops shipment and names the profile. For a shader error, read Dawn's line, column and excerpt from the assembled WGSL.
 
-This covers startup and the held draw. The game's HTML, visible pixels, later scenes and pipelines created on demand need their own checks. Software rendering checks the submission without proving hardware support or performance.
+`webgpu.digest` is the SHA-256 hash of the GPU commands and data recorded for that draw. Two games can draw different pictures with the same digest if they uploaded different textures at startup and reuse them in the same commands. Check the game's own HTML and visible pixels separately, including later scenes and pipelines created on demand. Software rendering checks the submission without proving hardware support or performance.
 
 To check existing records separately on hardware, run the following from a standalone game. This rebuilds both pinned releases in a temporary directory. Add `--toolchain nightly` or `--toolchain stable` to select one.
 
