@@ -1,5 +1,143 @@
 use super::*;
 
+#[test]
+fn select_chrome_extras_links_readouts_only_for_status_or_reloadable_chrome_plans() {
+    use super::super::SwiftHooks;
+
+    let plain_src = r#"
+routes nav:
+  home "/"
+component App:
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationBar="auto":
+            header:
+              h1 "Home"
+            text "Body"
+"#;
+    let status_src = plain_src.replace(
+        "              h1 \"Home\"",
+        "              h1 \"Home\"\n              text \"Live\" role=\"status\"",
+    );
+    let dynamic_no_literal_src = r#"
+routes nav:
+  home "/"
+component App:
+  state kind = "none"
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationBar="auto":
+            header:
+              h1 "Home"
+              text "Live" role=kind
+            text "Body"
+"#;
+    let plain = contract::compile(plain_src).unwrap();
+    let status = contract::compile(&status_src).unwrap();
+    let dynamic = contract::compile(dynamic_no_literal_src).unwrap();
+    let app_nav =
+        contract::compile_path(&crate::root().join("apps/apple-navigation/app.contract")).unwrap();
+
+    let count = |chrome: bool, plan: &exact_plan::Plan, reloadable: bool| -> (bool, usize) {
+        let mut hooks = SwiftHooks::default();
+        let mut sources = Vec::new();
+        hooks.select_chrome_extras(chrome, plan, reloadable, &mut sources);
+        let n = sources
+            .iter()
+            .filter(|p| p.ends_with("ChromeReadout.swift"))
+            .count();
+        (hooks.chrome_readouts, n)
+    };
+
+    assert_eq!(count(true, &plain, false), (false, 0));
+    assert_eq!(count(true, &status, false), (true, 1));
+    assert_eq!(count(true, &dynamic, false), (true, 1));
+    assert_eq!(count(true, &app_nav, false), (true, 1));
+    assert_eq!(count(true, &plain, true), (true, 1));
+    assert_eq!(count(false, &status, false), (false, 0));
+}
+
+#[test]
+fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
+    use super::super::SwiftHooks;
+
+    let mut plain = String::new();
+    SwiftHooks::default().emit(&mut plain);
+    assert!(
+        !plain.contains("FoldHost"),
+        "P9: default Links.swift must not mention FoldHost"
+    );
+    for hook in [
+        "sendViewportSample",
+        "prepareFoldHost",
+        "closeFoldHost",
+        "applyFoldLayout",
+        "captureFoldPaint",
+        "settleFoldDisplay",
+        "foldInstantFrame",
+        "foldFrameView",
+        "cancelFoldAnimations",
+        "cancelFoldViewAnimations",
+        "cancelFoldPaintTree",
+        "syncFoldGestureDrag",
+        "cancelFoldGestureHeight",
+        "clearFoldGestureDrag",
+        "syncFoldHeightDrag",
+    ] {
+        assert!(!plain.contains(hook), "non-fold Links.swift leaked {hook}");
+    }
+
+    let mut wired = String::new();
+    SwiftHooks {
+        viewport: true,
+        fold_env: true,
+        gestures: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut wired);
+    assert!(
+        wired.contains("func prepareFoldHost(_ view: SessionView) { FoldHost.ensure(on: view) }")
+    );
+    assert!(wired.contains("insets: insets, changed: changed)"));
+    assert!(wired.contains("func sendViewportSample(_ view: SessionView"));
+    assert!(wired.contains("func engineSplitColumnFrames(_ view: SessionView"));
+    assert!(wired.contains("func settleFoldDisplay(_ view: SessionView)"));
+    assert!(wired.contains("func applyFoldLayout(_ view: SessionView"));
+    assert!(wired.contains("func foldInstantFrame(_ view: SessionView"));
+    assert!(wired.contains("func foldFrameView(_ view: SessionView"));
+    assert!(wired.contains("func cancelFoldAnimations(_ host: SessionView"));
+    assert!(wired.contains("func cancelFoldViewAnimations(_ host: SessionView"));
+    assert!(wired.contains("func cancelFoldPaintTree(_ host: SessionView"));
+    assert!(wired.contains("func syncFoldGestureDrag(_ session: GestureSessionHost"));
+    assert!(wired.contains("func cancelFoldGestureHeight(_ session: GestureSessionHost"));
+    assert!(wired.contains("func clearFoldGestureDrag(_ session: GestureSessionHost"));
+    assert!(wired.contains("func syncFoldHeightDrag(_ recognizer: ExactHeightDrag"));
+    assert!(wired.contains("func captureFoldPaint(_ view: SessionView, enabled: Bool)"));
+    assert!(
+        wired.contains("func closeFoldHost(_ view: SessionView) { FoldHost.detach(from: view) }")
+    );
+
+    assert!(!wired.contains("heightPolicy:"));
+
+    let mut styled = String::new();
+    SwiftHooks {
+        viewport: true,
+        fold_env: true,
+        appearance: true,
+        transform: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut styled);
+    assert!(styled.contains("func captureFoldPaint(_ view: SessionView, enabled: Bool)"));
+    assert!(styled.contains("view.layers[id]"));
+    assert!(styled.contains("heightPolicy:"));
+    assert!(styled.contains("($0.transitions & 16) == 0 && ($0.transitions & 8) != 0"));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn routed_haptic_update_selects_one_release_for_every_window() {
