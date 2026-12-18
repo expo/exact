@@ -5,7 +5,7 @@
 use crate::no_std_prelude::*;
 #[cfg(test)]
 use crate::sides::decode;
-use crate::sides::{decode_for_apply, validate_sides, Pass};
+use crate::sides::{decode_nodes, validate_sides, Pass};
 #[path = "pixel_grid.rs"]
 pub mod pixel_grid;
 use crate::*;
@@ -235,20 +235,19 @@ impl Snapshot {
             self.header = *h;
             return Ok(());
         }
-        #[cfg(test)]
-        let plain_seed = seed == ApplySeed::None;
-        #[cfg(not(test))]
-        let plain_seed = true;
-        if plain_seed
-            && !whole
+        // A side-only change can borrow the validated roots through both passes.
+        let (roots, items) = if !whole
             && r.nodes.is_empty()
             && r.removals.is_empty()
             && h.roots as usize == self.roots.len()
             && r.children == self.roots
         {
-            return self.apply_sides_only(r);
-        }
-        let (roots, items, present_mask, entries) = decode_for_apply(r)?;
+            (None, Vec::new())
+        } else {
+            let (roots, items) = decode_nodes(r)?;
+            (Some(roots), items)
+        };
+        let (present_mask, entries) = validate_sides(r)?;
         let gone = self.removed(&r.removals)?;
         self.generations(&items, &gone, whole)?;
         // A whole snapshot is checked and installed against an empty scene; a refusal puts the
@@ -273,85 +272,12 @@ impl Snapshot {
         result
     }
 
-    /// Fast path for a delta that updates side rows without changing tree structure or removals.
-    fn apply_sides_only(&mut self, r: &Revision) -> Refusal {
-        let (present_mask, entries) = validate_sides(r)?;
-        let empty_gone = Ids::new();
-        let after = |n: u32| self.items.contains_key(&n);
-        #[cfg(any(test, exact_canvas_measure))]
-        let mut touched = 0usize;
-        let run_pass =
-            |held: &mut Sides,
-             commit: bool,
-             #[cfg(any(test, exact_canvas_measure))] touched: &mut usize| {
-                if present_mask == 0 {
-                    return Ok(());
-                }
-                let mut pass = Pass {
-                    held,
-                    revision: r,
-                    removals: &[],
-                    removal_mask: 0,
-                    active_mask: present_mask,
-                    gone: &empty_gone,
-                    after: &after,
-                    commit,
-                    result: Ok(()),
-                    #[cfg(any(test, exact_canvas_measure))]
-                    touched,
-                    #[cfg(test)]
-                    defer_label: false,
-                };
-                each_side(&mut pass);
-                pass.result
-            };
-        run_pass(
-            &mut self.sides,
-            false,
-            #[cfg(any(test, exact_canvas_measure))]
-            &mut touched,
-        )?;
-        let entry_changes = if !entries.is_empty() {
-            for (&visit, (e, _)) in &entries {
-                #[cfg(test)]
-                self.work.count(|work| work.entry_reads += 1);
-                #[cfg(any(test, exact_canvas_measure))]
-                {
-                    touched += 1;
-                }
-                if [e.node, e.outlet].iter().any(|&n| n != 0 && !after(n)) {
-                    return Err(format!("entry {visit} names a node with no record; publish it"));
-                }
-            }
-            Some(self.navigation_changes(&entries, &[], 0))
-        } else {
-            None
-        };
-        run_pass(
-            &mut self.sides,
-            true,
-            #[cfg(any(test, exact_canvas_measure))]
-            &mut touched,
-        )?;
-        if let Some(changes) = entry_changes {
-            self.update_navigation(changes);
-        }
-        self.header = r.header;
-        #[cfg(any(test, exact_canvas_measure))]
-        {
-            self.copied_side_rows += touched;
-            #[cfg(test)]
-            self.work.count(|work| work.side_rows += touched);
-        }
-        Ok(())
-    }
-
     /// Check a decoded revision against what is held, then commit it: nothing held changes
     /// before every check has passed, and the commit moves the revision's rows in place.
     fn change(
         &mut self,
         r: &Revision,
-        (roots, items, present_mask, entries): (Vec<u32>, Vec<Item>, u64, Rows<Entry>),
+        (new_roots, items, present_mask, entries): (Option<Vec<u32>>, Vec<Item>, u64, Rows<Entry>),
         gone: &Ids,
         removal_mask: u64,
         #[cfg(test)] seed: ApplySeed,
@@ -361,6 +287,7 @@ impl Snapshot {
         let walk_all = seed == ApplySeed::WalkUnchangedParents;
         #[cfg(not(test))]
         let walk_all = false;
+        let roots = new_roots.as_deref().unwrap_or(&self.roots);
         let active_mask = present_mask | removal_mask;
         let single_in_place = !walk_all
             && gone.is_empty()
@@ -384,7 +311,7 @@ impl Snapshot {
                     return Err(format!("node {} has two records in one revision", i.node.node));
                 }
             }
-            let mut check = |walk| tree(self, &roots, &items, &mut upserts, gone, walk);
+            let mut check = |walk| tree(self, roots, &items, &mut upserts, gone, walk);
             match check(walk_all) {
                 Ok(parents) => parents,
                 // A refusal names what a walk of every listed node names.
@@ -495,7 +422,10 @@ impl Snapshot {
             self.items.maybe_shrink();
             shrink_id_map(&mut self.parents);
         }
-        (self.roots, self.header) = (roots, *h);
+        if let Some(roots) = new_roots {
+            self.roots = roots;
+        }
+        self.header = *h;
         #[cfg(test)]
         if seed == ApplySeed::RebuildCoverage {
             self.cover_reference();
@@ -772,7 +702,7 @@ impl Snapshot {
     #[cfg(any(test, exact_core_no_std, all(target_os = "ios", not(exact_native))))]
     fn collect_coverage<const COUNT: bool>(&mut self, track_sheets: bool) {
         self.covered.clear();
-        let (mut top, mut outlet_col) = (BTreeMap::new(), (0u32, 0u32));
+        let (mut top, mut outlet_col) = (alloc::collections::BTreeMap::new(), (0u32, 0u32));
         let mut modal_top = None::<(u32, u32)>;
         #[cfg(exact_native)]
         let tabbed = self.sides.entries.values().any(|(entry, _)| {

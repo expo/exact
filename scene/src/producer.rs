@@ -295,8 +295,12 @@ impl Producer {
                         self.acknowledged = Some((base, retained(tables)));
                         self.out = None;
                     }
-                    Some(made) => {
-                        self.revision = made.header.revision;
+                    Some(mut made) => {
+                        self.revision = self
+                            .revision
+                            .checked_add(1)
+                            .ok_or("revision sequence exhausted; restart the session")?;
+                        made.header.revision = self.revision;
                         self.out = Some((self.revision, retained(tables), Some(made)));
                     }
                 }
@@ -338,13 +342,10 @@ impl Producer {
         held: Option<(u64, &Tables)>,
         tables: &Tables,
     ) -> Refused<Option<Revision>> {
-        let revision = (self.revision.checked_add(1))
-            .ok_or("revision sequence exhausted; restart the session")?;
         let (session, generation, schema) = (self.session, self.generation, SCHEMA);
         let base = held.map_or(0, |(n, _)| n);
         let whole = u32::from(held.is_none());
-        let header =
-            Header { session, revision, base, schema, generation, whole, ..<_>::default() };
+        let header = Header { session, base, schema, generation, whole, ..<_>::default() };
         let Some((_, last)) = held else {
             return encode_iter(
                 header,
@@ -355,27 +356,16 @@ impl Producer {
             )
             .map(Some);
         };
-        if last.roots == tables.roots && last.items == tables.items {
-            let mut rev = Revision { header, ..Revision::default() };
-            let wiped = Ids::new();
-            let mut diff = DiffEncode {
-                old: &last.sides,
-                new: &tables.sides,
-                wiped: &wiped,
-                revision: &mut rev,
-                result: Ok(()),
-            };
-            each_side(&mut diff);
-            diff.result?;
-            if rev.header.tables == 0 {
-                return Ok(None);
-            }
-            rev.header.roots = len32(tables.roots.len())?;
-            rev.children.extend_from_slice(&tables.roots);
-            return Ok(Some(rev));
-        }
-        let (upserts, wiped, removals) = diff_items(last, tables);
-        let mut rev = encode_nodes_only(header, &tables.roots, upserts.iter().copied(), removals)?;
+        let same_tree = last.roots == tables.roots && last.items == tables.items;
+        let mut rev = if same_tree {
+            Revision { header, ..Revision::default() }
+        } else {
+            let (upserts, removals) = diff_items(last, tables);
+            encode_nodes_only(header, &tables.roots, upserts.iter().copied(), removals)?
+        };
+        // Preserve removal order on the wire. Only the membership index needs sorting.
+        let mut wiped: Vec<u32> = rev.removals.iter().map(|r| r.key as u32).collect();
+        wiped.sort_unstable();
         let mut diff = DiffEncode {
             old: &last.sides,
             new: &tables.sides,
@@ -385,12 +375,19 @@ impl Producer {
         };
         each_side(&mut diff);
         diff.result?;
+        if same_tree {
+            if rev.header.tables == 0 {
+                return Ok(None);
+            }
+            rev.header.roots = len32(tables.roots.len())?;
+            rev.children.extend_from_slice(&tables.roots);
+        }
         Ok(Some(rev))
     }
 }
 
-/// Compute node upserts, wiped ids, and node removals between `last` and `tables`.
-fn diff_items<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Ids, Vec<Removal>) {
+/// Compute node upserts and removals in walk order.
+fn diff_items<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Vec<Removal>) {
     let mut old_idx = IdMap::<u32, usize>::default();
     let mut new_idx = IdMap::<u32, usize>::default();
     #[cfg(not(exact_core_no_std))]
@@ -408,8 +405,7 @@ fn diff_items<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Ids, 
     if duplicate {
         return diff_items_placed(last, tables);
     }
-    let mut wiped = Ids::new();
-    let mut removals = Vec::new();
+    let mut removals = Vec::with_capacity(last.items.len().saturating_sub(tables.items.len()));
     let mut parent_diff = IdMap::<u32, (Option<u32>, Option<u32>)>::default();
     for old_item in &last.items {
         let id = old_item.node.node;
@@ -441,7 +437,6 @@ fn diff_items<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Ids, 
                 }
             }
             _ => {
-                wiped.insert(id);
                 removals.push(Removal { key: old_item.node.key(), table: Table::Node as u32 });
                 for &c in &old_item.children {
                     if new_idx.contains_key(&c) {
@@ -478,26 +473,21 @@ fn diff_items<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Ids, 
             upserts.push(new_item);
         }
     }
-    (upserts, wiped, removals)
+    (upserts, removals)
 }
 
 #[cold]
-fn diff_items_placed<'a>(
-    last: &'a Tables,
-    tables: &'a Tables,
-) -> (Vec<&'a Item>, Ids, Vec<Removal>) {
+fn diff_items_placed<'a>(last: &'a Tables, tables: &'a Tables) -> (Vec<&'a Item>, Vec<Removal>) {
     let (old, new) = (placed(last), placed(tables));
-    let gone: Vec<&Item> = last
+    let removals = last
         .items
         .iter()
         .filter(|i| new.get(&i.node.node).is_none_or(|n| n.0.node.generation != i.node.generation))
+        .map(|i| Removal { key: i.node.key(), table: Table::Node as u32 })
         .collect();
-    let wiped: Ids = gone.iter().map(|i| i.node.node).collect();
-    let removals =
-        gone.iter().map(|i| Removal { key: i.node.key(), table: Table::Node as u32 }).collect();
     let upserts: Vec<&Item> =
         tables.items.iter().filter(|i| old.get(&i.node.node) != new.get(&i.node.node)).collect();
-    (upserts, wiped, removals)
+    (upserts, removals)
 }
 
 /// Each node's record and parent, by id.

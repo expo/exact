@@ -323,7 +323,7 @@ fn collect_inner(
 
         // Direct entering row wrappers under `p` in `rev` order.
         let mut entering_roots: Vec<u32> = Vec::new();
-        let mut held_kids: FastSet<u32> =
+        let held_kids: FastSet<u32> =
             if parent_changed && matches!(held_pos, Some(Positions::Sorted(_))) {
                 let mut s = fast_set_with_capacity(held_parent.children.len());
                 s.extend(held_parent.children.iter().copied());
@@ -362,7 +362,6 @@ fn collect_inner(
             }
             entering_roots.push(c);
         }
-        let _ = &mut held_kids;
         if entering_roots.is_empty() {
             continue;
         }
@@ -517,12 +516,7 @@ fn collect_inner(
             }
             ent_skel.clear();
             let ent_shape = &shape_arena[ent.shape.clone()];
-            ent_skel.extend(
-                ent_shape
-                    .iter()
-                    .filter(|n| n.children > 0)
-                    .map(|n| (n.kind, n.tier, n.shape_flags)),
-            );
+            push_non_leaf_skeleton(ent_shape, &mut ent_skel);
             if ent_skel.len() < 2 {
                 continue;
             }

@@ -21,29 +21,24 @@ fn text_slice(utf8: &[u8], offset: u32, count: u32) -> Refused<&str> {
     core::str::from_utf8(bytes).map_err(|_| "a string is not UTF-8".into())
 }
 
-#[inline(always)]
-fn has_text<R: Side>() -> bool {
-    let mut probe = R::default();
-    probe.set_text((0, 1));
-    probe.text().1 != 0
-}
-
-#[inline]
 fn push_side_row<R: Side>(r: &mut Revision, row: &R, text: &str, table_bit: u64) -> Refusal {
     r.header.tables |= table_bit;
     let mut row = *row;
-    if has_text::<R>() {
+    if R::HAS_TEXT || !text.is_empty() {
         row.set_text((len32(r.utf8.len())?, len32(text.len())?));
-        if !text.is_empty() {
-            r.utf8.extend_from_slice(text.as_bytes());
-        }
-    } else if !text.is_empty() {
-        let _ = len32(r.utf8.len())?;
-        let _ = len32(text.len())?;
         r.utf8.extend_from_slice(text.as_bytes());
     }
     R::rows_mut(r).push(row);
     Ok(())
+}
+
+fn feed_rows<R: Side>(r: &mut Revision, rows: &Rows<R>) -> Refusal {
+    R::rows_mut(r).reserve_exact(rows.len());
+    if R::HAS_TEXT {
+        r.utf8.reserve(rows.values().map(|(_, text)| text.len()).sum());
+    }
+    let bit = Header::table_bit(R::TABLE as u32);
+    rows.values().try_for_each(|(row, text)| push_side_row(r, row, text, bit))
 }
 
 /// Append the borrowed side rows to the outgoing revision in key order.
@@ -52,75 +47,8 @@ pub(crate) struct Feed<'a>(pub &'a mut Revision, pub &'a Sides, pub Refusal);
 impl Visit for Feed<'_> {
     fn side<R: Side>(&mut self) {
         let rows = R::of(self.1);
-        if rows.is_empty() || self.2.is_err() {
-            return;
-        }
-        let r = &mut self.0;
-        r.header.tables |= Header::table_bit(R::TABLE as u32);
-        R::rows_mut(r).reserve_exact(rows.len());
-        if has_text::<R>() {
-            #[cfg(not(exact_core_no_std))]
-            let utf8_bytes: usize = {
-                let mut total = 0usize;
-                rows.for_each_slice(|slice| {
-                    for (_, (_, text)) in slice {
-                        total += text.len();
-                    }
-                });
-                total
-            };
-            #[cfg(exact_core_no_std)]
-            let utf8_bytes: usize = rows.values().map(|(_, text)| text.len()).sum();
-            if utf8_bytes > 0 {
-                r.utf8.reserve(utf8_bytes);
-            }
-            self.2 = rows.values().try_for_each(|(row, text)| {
-                let mut row = *row;
-                row.set_text((len32(r.utf8.len())?, len32(text.len())?));
-                if !text.is_empty() {
-                    r.utf8.extend_from_slice(text.as_bytes());
-                }
-                R::rows_mut(r).push(row);
-                Ok(())
-            });
-        } else {
-            #[cfg(not(exact_core_no_std))]
-            {
-                let mut res = Ok(());
-                rows.for_each_slice(|slice| {
-                    if res.is_err() {
-                        return;
-                    }
-                    if slice.iter().all(|(_, (_, text))| text.is_empty()) {
-                        R::rows_mut(r).extend(slice.iter().map(|(_, (row, _))| *row));
-                    } else {
-                        for (_, (row, text)) in slice {
-                            if !text.is_empty() {
-                                if let Err(e) = len32(r.utf8.len()).and_then(|_| len32(text.len()))
-                                {
-                                    res = Err(e);
-                                    return;
-                                }
-                                r.utf8.extend_from_slice(text.as_bytes());
-                            }
-                            R::rows_mut(r).push(*row);
-                        }
-                    }
-                });
-                self.2 = res;
-            }
-            #[cfg(exact_core_no_std)]
-            {
-                self.2 = rows.values().try_for_each(|(row, text)| {
-                    if !text.is_empty() {
-                        let _ = len32(r.utf8.len())?;
-                        let _ = len32(text.len())?;
-                        r.utf8.extend_from_slice(text.as_bytes());
-                    }
-                    R::rows_mut(r).push(*row);
-                    Ok(())
-                });
-            }
+        if !rows.is_empty() && self.2.is_ok() {
+            self.2 = feed_rows(self.0, rows);
         }
     }
 }
@@ -172,7 +100,7 @@ impl Visit for ValidateSides<'_> {
         }
         self.present_mask |= Header::table_bit(R::TABLE as u32);
         let utf8 = &self.revision.utf8;
-        let check_text = has_text::<R>();
+        let check_text = R::HAS_TEXT;
         let mut prev_key: Option<u64> = None;
         let mut sorted = true;
         let saved_err = self.result.clone();
@@ -280,18 +208,12 @@ pub(crate) fn validate_sides(r: &Revision) -> Refused<(u64, Rows<Entry>)> {
     Ok((check.present_mask, entries))
 }
 
-pub(crate) fn decode_for_apply(r: &Revision) -> Refused<(Vec<u32>, Vec<Item>, u64, Rows<Entry>)> {
-    let (roots, items) = decode_nodes(r)?;
-    let (present_mask, entries) = validate_sides(r)?;
-    Ok((roots, items, present_mask, entries))
-}
-
 /// Diff `new` against `old` via a single sorted merge-join and encode changed rows and
 /// removals directly into `revision`, avoiding any intermediate `Sides` or string clones.
 pub(crate) struct DiffEncode<'a> {
     pub old: &'a Sides,
     pub new: &'a Sides,
-    pub wiped: &'a Ids,
+    pub wiped: &'a [u32],
     pub revision: &'a mut Revision,
     pub result: Refusal,
 }
@@ -307,26 +229,15 @@ impl Visit for DiffEncode<'_> {
         }
         let table = R::TABLE as u32;
         let table_bit = Header::table_bit(table);
-        let has_wiped = R::BY_NODE && !self.wiped.is_empty();
+        let wiped = if R::BY_NODE { self.wiped } else { &[] };
+        let removed = |key: u64| wiped.binary_search(&(key as u32)).is_ok();
         if old.is_empty() {
-            R::rows_mut(self.revision).reserve_exact(new.len());
-            if has_text::<R>() {
-                let utf8_bytes: usize = new.values().map(|(_, text)| text.len()).sum();
-                if utf8_bytes > 0 {
-                    self.revision.utf8.reserve(utf8_bytes);
-                }
-            }
-            for (row, text) in new.values() {
-                if let Err(e) = push_side_row::<R>(self.revision, row, text, table_bit) {
-                    self.result = Err(e);
-                    return;
-                }
-            }
+            self.result = feed_rows(self.revision, new);
             return;
         }
         if new.is_empty() {
             for &key in old.keys() {
-                if !(has_wiped && self.wiped.contains(&(key as u32))) {
+                if !removed(key) {
                     self.revision.removals.push(Removal { key, table });
                     self.revision.header.tables |= table_bit;
                 }
@@ -334,9 +245,9 @@ impl Visit for DiffEncode<'_> {
             return;
         }
         #[cfg(not(exact_core_no_std))]
-        if !has_wiped {
+        if wiped.is_empty() {
             let rev = &mut *self.revision;
-            if let Err(e) = Rows::diff_aligned(old, new, |change| match change {
+            match Rows::diff_aligned(old, new, |change| match change {
                 crate::rows::RowDiff::Removed(ok) => {
                     rev.removals.push(Removal { key: ok, table });
                     rev.header.tables |= table_bit;
@@ -346,9 +257,10 @@ impl Visit for DiffEncode<'_> {
                     push_side_row::<R>(rev, &nv.0, &nv.1, table_bit)
                 }
             }) {
-                self.result = Err(e);
+                Ok(true) => return,
+                Err(e) => return self.result = Err(e),
+                Ok(false) => {}
             }
-            return;
         }
         let mut oi = old.iter();
         let mut ni = new.iter();
@@ -356,7 +268,7 @@ impl Visit for DiffEncode<'_> {
         let mut cur_n = ni.next();
         while let (Some((&ok, ov)), Some((&nk, nv))) = (cur_o, cur_n) {
             if ok < nk {
-                if !(has_wiped && self.wiped.contains(&(ok as u32))) {
+                if !removed(ok) {
                     self.revision.removals.push(Removal { key: ok, table });
                     self.revision.header.tables |= table_bit;
                 }
@@ -368,7 +280,7 @@ impl Visit for DiffEncode<'_> {
                 }
                 cur_n = ni.next();
             } else {
-                if (has_wiped && self.wiped.contains(&(nk as u32))) || ov != nv {
+                if removed(nk) || ov != nv {
                     if let Err(e) = push_side_row::<R>(self.revision, &nv.0, &nv.1, table_bit) {
                         self.result = Err(e);
                         return;
@@ -379,7 +291,7 @@ impl Visit for DiffEncode<'_> {
             }
         }
         while let Some((&ok, _)) = cur_o {
-            if !(has_wiped && self.wiped.contains(&(ok as u32))) {
+            if !removed(ok) {
                 self.revision.removals.push(Removal { key: ok, table });
                 self.revision.header.tables |= table_bit;
             }
@@ -552,7 +464,7 @@ impl Pass<'_> {
             {
                 *self.touched += incoming.len();
             }
-            if !has_text::<R>() {
+            if !R::HAS_TEXT {
                 #[cfg(not(exact_core_no_std))]
                 if held.is_empty() && incoming.windows(2).all(|pair| pair[0].key() < pair[1].key())
                 {
@@ -564,9 +476,6 @@ impl Pass<'_> {
                 }
                 for row in incoming {
                     let clean = *row;
-                    #[cfg(not(exact_core_no_std))]
-                    held.upsert_plain(clean.key(), clean);
-                    #[cfg(exact_core_no_std)]
                     held.insert(clean.key(), (clean, String::new()));
                 }
                 return;

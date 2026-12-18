@@ -105,12 +105,14 @@ fn producer_diff_handles_text_edit_reparent_reorder_generation_bump_and_range_re
     // 1. No-op walk produces no revision.
     assert!(producer.walk_projection(Some(&base), Cow::Borrowed(&base)).unwrap().is_none());
 
-    // 2. Side-only text update (fast path on both producer and consumer).
+    // A shorter edit fits in the held string.
     let mut step2 = base.clone();
-    step2.sides.texts.get_mut(&5).unwrap().1 = "edited keystroke".into();
+    let held = consumer.row::<Text>(5).unwrap().1.as_ptr();
+    step2.sides.texts.get_mut(&5).unwrap().1 = "edit".into();
     let r2 = producer.walk_projection(Some(&base), Cow::Borrowed(&step2)).unwrap().unwrap();
     assert!(r2.nodes.is_empty() && r2.removals.is_empty() && r2.texts.len() == 1);
     consumer.apply(&r2).unwrap();
+    assert_eq!(consumer.row::<Text>(5).unwrap().1.as_ptr(), held);
     producer.acknowledge(&Acknowledgement::new(1, r2.header.revision, 1)).unwrap();
     assert_eq!(consumer.tables(), step2);
 
@@ -119,6 +121,9 @@ fn producer_diff_handles_text_edit_reparent_reorder_generation_bump_and_range_re
     let mut step3 = Tables { roots: vec![1], sides: step2.sides.clone(), items: Vec::new() };
     let gone: BTreeSet<u32> = (20u32..180).collect();
     step3.sides.remove_nodes(&gone);
+    assert_eq!(step3.sides.texts.len(), 41);
+    assert_eq!(step3.sides.fonts.len(), 40);
+    assert!(step3.sides.texts.contains_key(&19) && step3.sides.texts.contains_key(&180));
     step3.sides.texts.get_mut(&10).unwrap().1 = "reborn-10".into();
     let kept_list: Vec<u32> = (10u32..210).filter(|id| !gone.contains(id)).collect();
     step3.items.push(make_item(1, 1, Kind::Box, 0, vec![4, 2, 3]));

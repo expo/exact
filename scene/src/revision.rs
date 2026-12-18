@@ -29,6 +29,7 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     const TABLE: Table;
     /// Keyed by node: removing the node removes its row.
     const BY_NODE: bool;
+    const HAS_TEXT: bool;
     fn key(&self) -> u64;
     /// Validate the constraints declared on this record.
     fn validate(&self) -> Refusal;
