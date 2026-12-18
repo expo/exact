@@ -938,7 +938,7 @@ pub(super) fn text_white_space(
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
 #[cfg(not(exact_core_no_std))]
-pub(super) fn measure_points(
+pub(super) fn measure_points<const SELECT: u32>(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
     use exact_schema::{
@@ -971,7 +971,7 @@ pub(super) fn measure_points(
         let single_run;
         let multi_runs;
         let runs: &[TextRun<'_>] = if r.runs.is_empty() {
-            let displayed = if r.markdown {
+            let displayed = if SELECT & exact_core_plan::CARRIED != 0 && r.markdown {
                 alloc::borrow::Cow::Owned(crate::carried::markdown_text(r.text))
             } else {
                 alloc::borrow::Cow::Borrowed(r.text)
@@ -1063,7 +1063,7 @@ pub(super) fn measure_points(
 }
 
 #[cfg(exact_core_no_std)]
-pub(super) fn measure_points(
+pub(super) fn measure_points<const SELECT: u32>(
     platform: Box<dyn exact_scene::text::StyledPlatform>,
 ) -> exact_core::layout_seam::MeasurePoints {
     use exact_scene::text::{AxisOffer, Measurement, ResolvedStyle, TextRun};
@@ -1279,7 +1279,7 @@ mod tests {
     #[test]
     fn measure_points_forwards_multi_run_styled_spans_to_styled_platform() {
         let log = Rc::new(RefCell::new(Recorded::default()));
-        let f = measure_points(Box::new(SpyPlatform(Rc::clone(&log))));
+        let f = measure_points::<{ u32::MAX }>(Box::new(SpyPlatform(Rc::clone(&log))));
 
         // Single-run request uses zero-alloc single run path.
         let single = TextRequest {

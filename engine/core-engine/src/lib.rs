@@ -441,7 +441,7 @@ where
                     .then_some([host.viewport.width, host.viewport.height]);
                 WindowState::new(sample.0, sample.1, points)
             },
-            HostConfig::new(viewport::measure_points(host.platform), column),
+            HostConfig::new(viewport::measure_points::<SELECT>(host.platform), column),
         )
     }
 

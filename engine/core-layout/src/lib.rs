@@ -47,6 +47,7 @@ mod state;
 mod table;
 pub mod templates;
 mod text_edit;
+mod text_root;
 mod undo;
 mod unmount;
 pub use inline::{
@@ -64,6 +65,7 @@ use modal::{refused, viewport_style};
 use state::{FlushMarks, PublishedDelta, Receipts, RootMeta};
 pub use terminal::driver_terminal;
 use text_edit::{DriverText, TextEdit};
+pub use text_root::driver_text_root;
 use undo::{DriverUndo, UndoLog};
 
 fn slot_key(slot: SlotId) -> NodeKey {
