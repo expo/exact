@@ -1110,13 +1110,17 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun applyEngineText(binding: FieldBinding, value: String) {
+    private fun recordEngineText(binding: FieldBinding, value: String) {
         binding.lastAppliedEngineText = value
         binding.lastDispatchedText = value
         binding.changeDraftOriginal = value
         binding.changeDraftDirty = false
         binding.hasPendingEngineText = false
         binding.pendingEngineText = null
+    }
+
+    private fun applyEngineText(binding: FieldBinding, value: String) {
+        recordEngineText(binding, value)
         if ((binding.view.text?.toString() ?: "") != value) {
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
         }
@@ -1245,8 +1249,16 @@ internal class ExactFieldHost(
                 context.getSystemService(InputMethodManager::class.java)
                     ?.hideSoftInputFromWindow(edit.windowToken, 0)
             }
-            if (binding.isSecure) setEditTextSafely(binding, "", preserveCursor = false)
             edit.onCompositionChanged = null
+            if (binding.isSecure) {
+                if (edit.isFocused && binding.changeOnlyMode && binding.changeDraftDirty &&
+                    scene.nodes[id]?.generation == binding.generation
+                ) {
+                    flushChangeDraft(id, binding)
+                }
+                recordEngineText(binding, "")
+                setEditTextSafely(binding, "", preserveCursor = false)
+            }
             rootLayout.removeView(edit)
             true
         }
