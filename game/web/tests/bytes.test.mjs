@@ -170,6 +170,21 @@ describe('delivery byte table', () => {
     assert.throws(() => check('Cast Pose', ['Pose', 'Cast']), /against the list.*sorted/);
   });
 
+  test('a qualified path suggests checking look registration and reports every changed name', () => {
+    const names = { 0: 'Scene', 1: 'Layer', 2: 'Scene', 3: 'Pose' };
+    const wasm = Buffer.from('game::Layergame::map::Scenea simulation\0Pose');
+    const check = held => assertNoNames(wasm, names, held, NIGHTLY);
+    assert.throws(() => check(['Value', 'Pose', 'Moved']), error => {
+      assert(error.message.includes(NIGHTLY));
+      assert.match(error.message, /Added \["Layer","Scene"\], removed \["Moved","Value"\]/);
+      assert.match(error.message, /"Layer" at byte 6.*game::Layergame::map::Scene.*Rust path.*Registrar::named_look.*data::shown/);
+      assert.doesNotMatch(error.message, /reword|"Scene" at byte/);
+      return true;
+    });
+    check(['Layer', 'Pose', 'Scene']);
+    assert.throws(() => check(['Layer', 'Pose', 'Pose', 'Scene']), /duplicate/);
+  });
+
   test('refuses post capability, shared post code and shader seeds in an effect-free page', () => {
     const bytes = Buffer.alloc(0);
     assertNoPost(['exact_game_render_core::renderer::Renderer::frame', '<alloc::raw_vec::RawVec<exact_game_render_core::frame::ParameterReport> as core::ops::drop::Drop>::drop'], bytes);
@@ -814,6 +829,7 @@ describe('stable delivery name checking through the build path', () => {
     assert.equal(clean.code, 0, `clean stable drift build failed:\n${clean.err}`);
     const seeded = await runBuild(['--game', 'drift', '--toolchain', 'stable', '--check', '--seed-name', 'Glow']);
     assert.notEqual(seeded.code, 0, 'stable drift build must refuse a seeded sidecar name');
+    assert.match(seeded.err, /Checked stable Wasm .*Added \["Glow"\]/);
     assert.match(seeded.err, /delivery wasm holds names the sidecar owns:.*Glow/);
   }, 120_000);
 });
