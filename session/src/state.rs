@@ -477,6 +477,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
+            Op::TestClock(step) => Answer::TestClock(
+                self.require_test()
+                    .and_then(|()| self.engine.test_clock(step)),
+            ),
             Op::TestMatches { path, comparison } => {
                 return Ok(Answer::TestMatches(
                     self.require_test()

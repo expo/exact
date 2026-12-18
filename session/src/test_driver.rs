@@ -1,10 +1,10 @@
 //! Run an authored hostless test against an isolated session.
-use crate::api::{Answer, Commit, Input, Op, Range};
+use crate::api::{Answer, Op};
 use crate::client::Client;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, StateComparison, Step, TapForm, TestDecl};
-use exact_engine_api::{Answered, Event, Question, Reply, Verdict};
+use exact_engine_api::{Answered, Event, Question, Reply, TestClock, Verdict};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use std::path::{Path, PathBuf};
@@ -842,67 +842,44 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
         Step::Clock { arg, .. } => {
             let (ms, real) =
                 interval(arg).ok_or("the test needs a finite nonnegative clock advance")?;
-            let by_ms = if real {
-                pass_real(client, step, ms)?
+            if real {
+                pass_real(client, ms)?;
             } else {
-                ms
-            };
-            Event::Clock { by_ms: Some(by_ms) }
+                advance(client, TestClock::Advance(ms))?;
+            }
+            return settle(client);
         }
         Step::BeforeData { .. } => return Ok(()),
         _ => return Err(format!("the hostless test cannot run {}", step.kind())),
     };
-    post(client, step, event)?;
-    settle(client)
-}
-
-fn post(client: &Client, step: &Step, event: Event) -> Result<(), String> {
-    use exact_core_plan::TIMER_FIRE_LIMIT;
-
+    let answer = call(client, Op::Input(event))?;
     let expected_refusal = match step {
         Step::TapRefusal { .. } => Some("Tap"),
         Step::TypeRefusal { .. } => Some("Type"),
         _ => None,
     };
-    let before = matches!(event, Event::Clock { .. }).then(|| client.checkpoint());
-    let answer = call(client, Op::Input(event))?;
-    if let Some(kind) = expected_refusal {
-        return match answer {
-            Answer::Verdict(Verdict::CommitRefused | Verdict::Dropped) => Ok(()),
-            Answer::Verdict(Verdict::Accepted) => Err(format!(
-                "the Contract test expected {kind} to be refused, but it was accepted"
-            )),
-            other => Err(format!(
-                "the Contract test expected {kind} to be refused, got {other:?}"
-            )),
-        };
+    match (expected_refusal, answer) {
+        (None, Answer::Verdict(Verdict::Accepted))
+        | (Some(_), Answer::Verdict(Verdict::CommitRefused | Verdict::Dropped)) => settle(client),
+        (Some(kind), Answer::Verdict(Verdict::Accepted)) => Err(format!(
+            "the Contract test expected {kind} to be refused, but it was accepted"
+        )),
+        (Some(kind), other) => Err(format!(
+            "the Contract test expected {kind} to be refused, got {other:?}"
+        )),
+        _ => Err(format!("the Contract test's {} was refused", step.kind())),
     }
-    let refused = || format!("the Contract test's {} was refused", step.kind());
-    let since = match (answer, before) {
-        (Answer::Verdict(Verdict::Accepted), _) => return Ok(()),
-        (Answer::Verdict(Verdict::CommitRefused), Some(id)) => Range::Since(Some(id)),
-        _ => return Err(refused()),
-    };
-    let Answer::Record(turns) = call(client, Op::Record(since))? else {
-        return Err(refused());
-    };
+}
 
-    // A failed action has a refused turn. The budget stops the advance between
-    // turns, after a full batch of accepted fires and before the next one.
-    let mut fires = 0;
-    for turn in turns {
-        match (turn.input, turn.commit) {
-            (Input::Clock { .. }, Commit::Accepted) => fires += 1,
-            (Input::Clock { .. }, Commit::Refused { cause }) => return Err(cause),
-            _ => {}
-        }
+fn advance(client: &Client, mut step: TestClock) -> Result<(), String> {
+    loop {
+        let Answer::TestClock(result) = call(client, Op::TestClock(step))? else {
+            return Err("the session did not answer the clock advance".into());
+        };
+        let Some(next) = result? else { return Ok(()) };
+        settle(client)?;
+        step = next;
     }
-    if fires == TIMER_FIRE_LIMIT {
-        return Err(format!(
-            "The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps."
-        ));
-    }
-    Err(refused())
 }
 
 /// The parser writes the scalar as JSON. It can itself contain ` == ` or ` within `.
@@ -966,9 +943,8 @@ const REAL_SLICE_MS: f64 = 50.;
 /// about when a wall clock would fire it and work on real time, such as an app module's
 /// reply, lands during the rest of the wait. The clock moves by the same slices on every
 /// machine, which sum to `ms`, so the journal replays as `clock +N` steps; only the wait
-/// before each slice depends on the machine. Returns the last slice, due now, for the caller
-/// to post. A wait longer than a session's longest is refused before any of it passes.
-fn pass_real(client: &Client, step: &Step, ms: f64) -> Result<f64, String> {
+/// before each slice depends on the machine.
+fn pass_real(client: &Client, ms: f64) -> Result<(), String> {
     let longest = crate::api::LONGEST_WAIT_MS;
     if ms > longest as f64 {
         return Err(format!(
@@ -984,11 +960,11 @@ fn pass_real(client: &Client, step: &Step, ms: f64) -> Result<f64, String> {
         if let Ok(wait) = std::time::Duration::try_from_secs_f64(due) {
             std::thread::sleep(wait);
         }
-        if passed + slice >= ms {
-            return Ok(slice);
-        }
-        post(client, step, Event::Clock { by_ms: Some(slice) })?;
+        advance(client, TestClock::RealSlice(slice))?;
         passed += slice;
+        if passed >= ms {
+            return Ok(());
+        }
     }
 }
 
