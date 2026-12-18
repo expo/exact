@@ -291,10 +291,7 @@ where
             return None;
         }
         #[cfg_attr(exact_core_no_std, allow(unused_mut))]
-        let mut end = by_ms.map_or(first.at_ms.max(first.now_ms), |delta| first.now_ms + delta);
-        if !end.is_finite() || end < first.now_ms || end > exact_core_plan::MAX_CLOCK {
-            return None;
-        }
+        let mut end = self.timing.cutoff(first, by_ms)?;
         #[cfg(not(exact_core_no_std))]
         let live_end = if by_ms.is_some() && self.timing.clock.is_some() {
             if let Some(live) = self.read_live_now() {
@@ -355,11 +352,7 @@ where
         } else {
             first.now_ms
         };
-        self.drive_due(arrival_ms.min(now));
-    }
-
-    fn drive_due(&mut self, end: f64) -> (Verdict, bool) {
-        self.drive_due_with_live(end, None, None)
+        self.drive_due_with_live(arrival_ms.min(now), None, None);
     }
 
     fn due_action(&self, due: Due) -> Option<exact_plan::ActionsId> {
@@ -402,7 +395,7 @@ where
         pre_sampled_live: Option<f64>,
     ) -> (Verdict, bool) {
         let mut result = Verdict::Accepted;
-        let mut timer_refused = false;
+        let mut halted = false;
         let live = self.timing.clock.is_some();
         #[cfg(not(exact_core_no_std))]
         let live_start = if live {
@@ -424,13 +417,15 @@ where
         // Bound total commits across timestamps on `Event::Clock` seeks as well as live advances,
         // while keeping armed `post_deadline` seeks resumable up to their existing per-timestamp cap.
         let limit_total = live || armed.is_none();
-        let completed = Session::visit_clock_due_on(
+        let seek = self.timing.authored_seek();
+        let completed = Session::visit_clock_batch_on(
             self,
             |engine| engine.session.as_mut().unwrap(),
             cutoff,
             limit_total,
             live,
-            |engine, at, due| {
+            seek.map_or(0, |(_, fired)| fired),
+            |engine, at, due, through| {
                 #[cfg(not(exact_core_no_std))]
                 if refresh_frames {
                     refresh_frames = false;
@@ -476,7 +471,13 @@ where
                 };
                 let turn_pos = engine.log.turns.len();
                 let verdict = engine.record_turn(cause, verdict, writes, arrival);
-                timer_refused |= verdict != Verdict::Accepted && matches!(due, Due::Timer(_));
+                halted |= verdict != Verdict::Accepted && matches!(due, Due::Timer(_));
+                // A resize handler can release work too. Finish this deadline
+                // before the test host supplies replies for the whole turn.
+                if seek.is_some() && !engine.log.turns[turn_pos].released.is_empty() {
+                    *through = at;
+                    halted = true;
+                }
                 #[cfg(all(
                     feature = "development",
                     not(exact_core_no_std),
@@ -523,7 +524,7 @@ where
         if !completed && result == Verdict::Accepted {
             result = Verdict::CommitRefused;
         }
-        (result, !completed || timer_refused)
+        (result, !completed || halted)
     }
 
     #[cfg(not(exact_core_no_std))]

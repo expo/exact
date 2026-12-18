@@ -471,6 +471,38 @@ fn resize_and_reveal_settle_before_the_next_firing_in_the_same_clock_step() {
 }
 
 #[test]
+fn a_resize_refresh_pauses_the_seek_at_the_timers_deadline() {
+    let source = r#"type Item = { id: number }
+source getItem() -> Item:
+  url "https://fixture.example/item"
+component App:
+  resource item = getItem() as shape Item else empty()
+  state tall = false
+  task first mount:
+    after(10, grow)
+  action grow:
+    tall = true
+  action sized(width: number, height: number):
+    if height > 50:
+      refresh item
+  view:
+    column:
+      column resize=sized width=200 height=(tall ? 100 : 50)
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let resume = engine.test_clock(TestClock::Advance(12.)).unwrap();
+    assert_eq!(engine.turns(1)[0].released.len(), 1);
+    assert_eq!(engine.now_ms(), 10.);
+    assert_eq!(
+        resume,
+        Some(TestClock::Resume {
+            until_ms: 12.,
+            fired: 1
+        })
+    );
+}
+
+#[test]
 fn a_resize_skips_retired_listeners_and_detects_cycles() {
     let source = r#"component App:
   state shown = true

@@ -738,23 +738,38 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         through: f64,
         limit_total: bool,
         live: bool,
-        visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
+        mut visit: impl FnMut(&mut Self, f64, crate::Due) -> bool,
     ) -> bool {
-        Self::visit_clock_due_on(self, |s| s, through, limit_total, live, visit)
+        self.visit_clock_batch(through, limit_total, live, 0, |session, at, due, _| {
+            visit(session, at, due)
+        })
+    }
+
+    /// A host can shorten the cutoff to finish the current deadline, then
+    /// resume with the fires already charged to the same advance.
+    pub fn visit_clock_batch(
+        &mut self,
+        through: f64,
+        limit_total: bool,
+        live: bool,
+        fires: usize,
+        visit: impl FnMut(&mut Self, f64, crate::Due, &mut f64) -> bool,
+    ) -> bool {
+        Self::visit_clock_batch_on(self, |s| s, through, limit_total, live, fires, visit)
     }
 
     /// Lend the caller its entire engine between firings so it can present
     /// each turn and deliver the layout observations the next action reads.
-    pub fn visit_clock_due_on<T>(
+    pub fn visit_clock_batch_on<T>(
         owner: &mut T,
         session: impl Fn(&mut T) -> &mut Self,
-        through: f64,
+        mut through: f64,
         limit_total: bool,
         live: bool,
-        mut visit: impl FnMut(&mut T, f64, crate::Due) -> bool,
+        mut fires: usize,
+        mut visit: impl FnMut(&mut T, f64, crate::Due, &mut f64) -> bool,
     ) -> bool {
         let mut deferred = Vec::new();
-        let mut fires = 0usize;
         let mut last_at = None;
         let mut exhausted = false;
         while let Some((at, due)) = session(owner)
@@ -770,7 +785,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 break;
             }
             fires += 1;
-            if !visit(owner, at, due) {
+            if !visit(owner, at, due, &mut through) {
                 match due {
                     crate::Due::Queue(i) | crate::Due::Then(i) if DATA => {
                         if session(owner).defer_due_mutation(i, true) {
