@@ -10,30 +10,6 @@ const _: () = {
     assert!(exact_motion::MAX_KEYFRAMES == exact_scene::motion::MAX_STOPS);
 };
 
-pub(crate) fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
-    p.code(b.expr) == [Opcode::None as u8, Opcode::Return as u8]
-}
-
-pub(crate) fn active_text(text: &str) -> bool {
-    let t = text.trim();
-    !t.is_empty()
-        && !t.eq_ignore_ascii_case("none")
-        && !t.eq_ignore_ascii_case("unset")
-        && !t.eq_ignore_ascii_case("initial")
-}
-
-pub(crate) const TRANSLATIONS: &[StyleId] = &[
-    StyleId::Translate,
-    StyleId::TranslatePercent,
-    StyleId::TranslateZ,
-];
-
-pub(crate) fn has_style_value(p: &Plan, b: &BindingsRow, styles: &[StyleId]) -> bool {
-    b.kind == BindingKind::Style
-        && styles.iter().any(|&id| b.id == id as u16)
-        && !literal_none(p, b)
-}
-
 fn foreground_blur_radius(filters: &FilterList) -> Option<f32> {
     match filters.0.as_slice() {
         [] => Some(0.),
