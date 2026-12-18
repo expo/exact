@@ -171,8 +171,9 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut motion = false;
-    let mut collection_commands = presenter::text_commands(plan);
-    let other_commands = exact_core_link::plan_uses_open_window(plan) || reads_page(plan);
+    let commands = presenter::commands(plan);
+    let mut collection_commands = commands.editor;
+    let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),

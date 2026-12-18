@@ -4,8 +4,20 @@ use super::live;
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
 
-pub(super) fn text_commands(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| exact_core_plan::text_method(name).is_some())
+#[derive(Default)]
+pub(super) struct Commands {
+    pub editor: bool,
+    pub open_window: bool,
+}
+
+pub(super) fn commands(plan: &Plan) -> Commands {
+    let mut found = Commands::default();
+    exact_core_plan::any_command(plan, |name, _| {
+        found.editor |= exact_core_plan::text_method(name).is_some();
+        found.open_window |= name == "openWindow";
+        found.editor && found.open_window
+    });
+    found
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -14,7 +26,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider.collection() && super::origin::field_actions(plan) {
         protocol.push_str("-fields");
     }
-    if text_commands(plan) {
+    if provider != Provider::Plain && commands(plan).editor {
         protocol.push_str("-editor");
     }
     protocol
