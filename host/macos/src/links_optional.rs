@@ -681,13 +681,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, swift: &mut String) {
         );
     }
     if selected.route_sheets && selected.captured.is_some() && !selected.origin {
-        swift.push_str(if selected.native_chain {
-            include_str!("../swift/SheetChain.swift")
-        } else {
-            include_str!("../swift/PlainSheet.swift")
-        });
-        swift.push_str(include_str!("../swift/RouteOwners.swift"));
-        swift.push_str(include_str!("../swift/RoutePlacement.swift"));
+        crate::links::emit_route_owners(selected, swift);
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
         if selected.field || selected.local_drops {
             swift.push_str(include_str!("../swift/SheetDrops.swift"));
@@ -1230,7 +1224,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     roots: Array(revision.children.prefix(Int(revision.header.roots))),
     parent: { snapshot.parent($0) }, children: snapshot.children
   ) { id in
-    guard let row: ExactSceneChromeItem = snapshot.row(id, .chromeitem),
+    guard let row = appToolbarChromeRow(snapshot, id),
       let node = snapshot.node(id) else { return nil }
     if node.kind == SceneKind.field.rawValue {
       fieldChanged = true
@@ -1327,9 +1321,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
 func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? {
   ((host.routeSheets.toolbar ?? host.toolbarHostStorage) as? MacToolbarHost)?.back
 }
+func appToolbarChromeRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneChromeItem? {
+  (snapshot.row(id, .chromeitem) as ExactSceneChromeItem?).flatMap { ($0.flags & (1 << 5)) == 0 ? $0 : nil }
+}
 func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
-  let row: ExactSceneChromeItem? = snapshot.row(id, .chromeitem)
-  return row != nil
+  appToolbarChromeRow(snapshot, id) != nil
 }
 "#,
         );
