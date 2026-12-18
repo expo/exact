@@ -13,16 +13,22 @@ import UIKit
     fileprivate var stripReader: (size: CGSize, x: CGFloat, end: Bool, expected: CGFloat)?
 
     private func rememberStripReader(_ position: ViewportScrollInsets.Position) {
-      guard !position.left else { return }
+      guard !position.left else {
+        stripReader = nil
+        return
+      }
       let x = position.offset.x + position.leading.x
       stripReader = (contentSize, x, position.right, x)
+    }
+
+    private var canRestoreStrip: Bool {
+      !isTracking && !isDragging && !isDecelerating && contentInsetAdjustmentBehavior == .automatic
     }
 
     fileprivate func stripPosition(
       _ sides: UIEdgeInsets, _ previous: inout ViewportScrollInsets.Position?
     ) {
-      guard !isTracking, !isDragging, !isDecelerating, contentInsetAdjustmentBehavior == .automatic
-      else {
+      guard canRestoreStrip else {
         stripReader = nil
         return
       }
@@ -56,11 +62,21 @@ import UIKit
     }
 
     func stripFrame(_ rect: CGRect) -> CGRect {
+      guard stripInsets != .zero || stripReader != nil else { return rect }
       let next = extendedFrame(rect)
-      // The frame can widen before the same pass withdraws the side bands.
-      if stripInsets != .zero && next.width > bounds.width {
-        rememberStripReader(.init(self))
+      guard next.width > bounds.width else { return next }
+      // Widening can clamp two different positions to the same offset.
+      // Read UIKit before the frame changes, while a swipe is still visible.
+      if !canRestoreStrip {
+        stripReader = nil
+        return next
       }
+      if let saved = stripReader {
+        guard saved.size == contentSize,
+          abs(contentOffset.x + adjustedContentInset.left - saved.expected) > 0.5
+        else { return next }
+      }
+      rememberStripReader(.init(self))
       return next
     }
 
@@ -204,6 +220,7 @@ import UIKit
     }
     var applied: [UInt32: Contribution] = [:]
     var beforeWindowChange: [UInt32: Position] = [:]
+    var inspectorReader: (id: UInt32, visit: UInt64, y: CGFloat)?
     var floatingSearch: [UInt32: SearchListOrigin] = [:]
     // A nil route names scrolls directly in the window's viewport.
     var routes: [UInt32: UInt32?] = [:]
@@ -223,6 +240,7 @@ import UIKit
       floatingSearch[id] = nil
       mounted.removeValue(forKey: id)
       beforeWindowChange.removeValue(forKey: id)
+      if inspectorReader?.id == id { inspectorReader = nil }
       return applied.removeValue(forKey: id)
     }
     private mutating func unlink(_ id: UInt32, from route: UInt32?) {
@@ -312,6 +330,35 @@ import UIKit
         if let route, let bar = chrome(route) { return bar.bar != 2 }
         return false
       }
+
+      // A sheet can reflow through a wide split before UIKit attaches its
+      // inspector. The shorter list clamps interior readers and the end alike.
+      private func inspectorPosition(
+        _ id: UInt32, _ scroll: UIScrollView, _ route: UInt32?,
+        _ prior: ViewportScrollInsets.Position
+      ) -> ViewportScrollInsets.Position? {
+        let held = scrollInsets.inspectorReader
+        if held?.id == id { scrollInsets.inspectorReader = nil }
+        guard prior.size.width != scroll.contentSize.width, let route,
+          let entry = entryByNode[route], chrome(route)?.scroll == id,
+          !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating
+        else { return nil }
+        if entry.column == 3 {
+          let live = ViewportScrollInsets.Position(scroll)
+          let y = prior.offset.y + prior.leading.y
+          if live.bottom && y > live.offset.y + live.leading.y + 0.5 {
+            scrollInsets.inspectorReader = (id, entry.visit, y)
+          }
+          return nil
+        }
+        guard entry.modal_group != 0, let held, held.id == id, held.visit == entry.visit,
+          prior.bottom
+        else { return nil }
+        var target = prior
+        target.offset.y = held.y - prior.leading.y
+        target.bottom = false
+        return target
+      }
     #else
       private func scrollRoute(_ parent: UIView?, detached: UInt32? = nil) -> UInt32? { nil }
       private func hasScrollInsetBar(_ route: UInt32?) -> Bool { false }
@@ -390,6 +437,11 @@ import UIKit
         var returning =
           updatePolicy || modeChanged
           ? setScrollPolicy(scroll, id, route, positions[id], policy?.mode, modeChanged) : nil
+        #if NAV_CHROME
+          if let prior = positions[id], let target = inspectorPosition(id, scroll, route, prior) {
+            returning = target
+          }
+        #endif
         if (policy?.content ?? .zero) != (old.policy?.content ?? .zero), returning == nil {
           returning = positions[id] ?? .init(scroll)
         }

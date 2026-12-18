@@ -538,6 +538,12 @@ to restore italics. All the punctuation stays visible and editable.
 Links are text and never open a browser. Markdown uses software drawing
 even with `gpu-fields`.
 
+Paste a long paragraph ending in `**Monday**`. Type two letters
+immediately. Windows can accept the letters while DirectWrite wraps
+the paragraph. The caret returns when the new rows are ready. Undo
+removes the letters together. In a very long paragraph with mixed
+writing directions, expect a visible delay.
+
 Inside a code block, edit a word or split a line. Only the changed
 lines need a style check. Three consecutive backticks or tildes can
 close the block and change the meaning of everything below it. In
@@ -948,6 +954,10 @@ with [system fallback](editor/tests/shaping/reference.rs) over the
 entire remaining text. Check each UTF-16 range, face and scale.
 Repeating the same first character can still require a different font.
 Compare identical short sources within one analysis and across edits.
+For formatted paragraphs, [check glyphs and both sides of each caret](editor/tests/shaping/worker.rs)
+against full system lookup. The [Markdown field test](form/tests/desktop/device.rs)
+compares a fresh paint after changing a code fence, typing at the end
+and scrolling a strikethrough as text wraps.
 The [edit test](editor/tests/shaping/spans.rs) inserts and removes a
 letter in the middle of a paragraph. It checks every range after the
 shift and forces fresh requests when the language or font generation
