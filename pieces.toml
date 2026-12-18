@@ -2143,6 +2143,7 @@ grow = [
   [13, "Publish listener axes with native scroll extents including short documents (LLP 1172.002 E7)."],
   [10, "Keep explicit keyboard and autocorrection requests distinct from implicit search field hints (LLP 1263.002 D1)."],
   [13, "Project passive leaf header status readouts into ChromeItem rows with bit 5."],
+  [15, "Move changed scratch rows during the comparison and keep structural rows for installation (LLP 1250.003 D1)."],
 ]
 
 [[piece]]
