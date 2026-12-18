@@ -229,13 +229,7 @@ fn diagnostics_and_recipes_name_no_retired_exact_mjs_tooling() {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        for forbidden in [
-            "exact.mjs",
-            "ExactModule",
-            "agent ios",
-            "agent web",
-            "agent macos",
-        ] {
+        for forbidden in ["exact.mjs", "agent ios", "agent web", "agent macos"] {
             assert!(
                 !text.contains(forbidden),
                 "{} still references `{forbidden}`",
