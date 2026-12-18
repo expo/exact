@@ -164,6 +164,7 @@ export function createLoopController({
   holdBudgetMs = 2_000,
   surface = false,
   determinismCheck = true,
+  env = process.env,
   engineCommit,
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
@@ -255,7 +256,7 @@ export function createLoopController({
     return enqueueOp(async () => {
       if (closed) return null;
       const t0 = performance.now();
-      const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+      const snap = captureSnapshot(game, snapshotDir, { engineCommit, env });
       snapshotsTaken += 1;
       const gen = ++nextGen;
       const genDir = join(gensRoot, String(gen));
@@ -319,7 +320,7 @@ export function createLoopController({
     if (closed || !active) return null;
     const t0 = performance.now();
     const tx = ++txNumber;
-    const snap = captureSnapshot(game, snapshotDir, { engineCommit });
+    const snap = captureSnapshot(game, snapshotDir, { engineCommit, env });
     snapshotsTaken += 1;
 
     if (determinismCheck) {
@@ -889,7 +890,7 @@ export function createWebBuildLoop({
       }
     }
     try {
-      const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit });
+      const { digest, snapshotMs } = captureSnapshot(game, snapshotDir, { engineCommit, env });
       if (digest === published?.digest) {
         webServer.broadcast('retry');
         if (published.failedEdit) webServer.broadcast('diagnostic', { message: null });
@@ -992,6 +993,7 @@ export async function dev(game, args = [], seams = {}) {
       game,
       cacheRoot,
       engineCommit: commit,
+      env,
       surface: false,
       build: async ({ snapshotDir, genDir }) => {
         const res = await compileNativeCandidate({ game, snapshotDir, targetDir, env });
