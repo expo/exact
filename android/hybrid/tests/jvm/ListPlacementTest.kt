@@ -297,6 +297,36 @@ object ListPlacementTest {
             check(writes == listOf(20f, 12f))
         }
 
+        // A placement can synchronously reveal a focused field during recovery.
+        with(Trace()) {
+            publish()
+            scene.resetOnDecodeFailure()
+            scene.placements.attach({ reports.add(it) }) {
+                writes.add(it.scrollY)
+                it.scrollY = 60f
+                scene.placements.move(scene, it, true)
+            }
+            publish(1, 1, 20f)
+            check(reports.count { it.completed } == 1) { "the field reveal never reported rest" }
+            check(answers().size == 1 && answers().single().offset == 20f)
+            check(reports.last().offset == 60f)
+        }
+
+        // A sheet's applyAuthoredScroll runs inside publishNativeViewScene, before commit.
+        // A changed top that stops the fling must not apply the correction that batch revoked.
+        with(Trace()) {
+            publish(top = 0f)
+            val fling = Any()
+            begin(fling)
+            publish(1, 1, 20f, top = 0f)
+            check(node.scrollY == 0f && writes.isEmpty())
+            publish(top = 100f) { rest(fling) }
+            check(node.scrollY == 100f && writes.isEmpty()) {
+                "a fling stopped before commit applied a revoked correction: ${node.scrollY} $writes"
+            }
+            check(answers().none { !it.cancelled }) { "a revoked correction was answered as applied" }
+        }
+
         with(Trace()) {
             publish()
             val malformed = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)

@@ -39,6 +39,7 @@ internal class ExactDialogHost(
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
     fun sync(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
     fun layoutFrame() {}
+    fun sheetCanvasFor(@Suppress("UNUSED_PARAMETER") node: SceneNode): ExactCanvasView? = null
     fun invalidateCanvases() {}
     fun onThemeChanged(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
     fun onPausePredictiveBack() {}

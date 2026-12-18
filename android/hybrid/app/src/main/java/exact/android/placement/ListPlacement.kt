@@ -5,8 +5,8 @@ import kotlin.math.abs
 
 internal const val LIST_PLACEMENT = true
 
-// Without list placement the scene inherits the selected picker base directly.
-open class PlacementOwner : ExactPickerHost() {
+// Without list placement the scene inherits the selected scroll snap base directly.
+open class PlacementOwner : ScrollSnapHost() {
     internal val placements = ListPlacement()
 }
 
@@ -44,7 +44,7 @@ internal class ListPlacement {
         val sequence: Int, val epoch: Int, val end: Boolean, val run: Int, val total: Float,
     )
 
-    private object RestOnRecovery
+    private object RestOnCommit
 
     private class Mount(val generation: Int) {
         var offset = 0f
@@ -61,7 +61,7 @@ internal class ListPlacement {
     }
 
     private val mounts = HashMap<Int, Mount>()
-    private var incoming = emptyMap<Int, Pair<Int, Request?>>()
+    private var incoming: Map<Int, Pair<Int, Request?>>? = null
     private var renewals = SceneNode.EMPTY_INTS
     private var recovering = false
     private var sessionGeneration = 0
@@ -111,6 +111,7 @@ internal class ListPlacement {
     // A refused incremental delta clears the node pool. The next whole scene
     // restores each surviving mount without replaying its answered sequence.
     fun resetOnDecodeFailure() {
+        incoming = null
         recovering = true
     }
 
@@ -122,31 +123,38 @@ internal class ListPlacement {
     }
 
     fun commit(scene: SceneState) {
+        val rows = incoming ?: return
         if (sessionGeneration != scene.generation) {
             mounts.clear()
             sessionGeneration = scene.generation
         }
         for (id in renewals) mounts.remove(id)
-        mounts.keys.retainAll(incoming.keys)
-        for ((id, row) in incoming) {
-            val node = scene.nodes.getValue(id)
+        mounts.keys.retainAll(rows.keys)
+        for ((id, row) in rows) {
             val state = mounts[id]?.takeIf { it.generation == row.first }
                 ?: Mount(row.first).also { mounts[id] = it }
             state.top = scene.scrollRequests?.get(id)?.top
-            val wroteTop = scene.wroteScroll(id, false)
-            if (state.gesture != null && state.gesture !== RestOnRecovery && wroteTop && state.offset != node.scrollY) {
-                move(scene, node, force = false)
-            }
             val request = row.second
             if (request == null || Integer.compareUnsigned(request.sequence, state.latest) > 0) {
                 if (request != null) state.latest = request.sequence
                 if (request?.run != state.request?.run) state.deferredFrom = null
                 state.request = request
             }
-            if (state.gesture === RestOnRecovery) rest(scene, id, RestOnRecovery)
+        }
+        // A placement can reveal a field and scroll another list synchronously.
+        // Reconcile every request before any canvas can report a movement.
+        incoming = null
+        recovering = false
+        for (id in rows.keys) {
+            val node = scene.nodes.getValue(id)
+            val state = mounts.getValue(id)
+            val wroteTop = scene.wroteScroll(id, false)
+            if (state.gesture != null && state.gesture !== RestOnCommit && wroteTop && state.offset != node.scrollY) {
+                move(scene, node, force = false)
+            }
+            if (state.gesture === RestOnCommit) rest(scene, id, RestOnCommit)
             else settle(scene, node, state, wroteTop)
         }
-        recovering = false
     }
 
     private fun report(scene: SceneState, node: SceneNode) =
@@ -193,10 +201,10 @@ internal class ListPlacement {
     fun rest(scene: SceneState, id: Int, gesture: Any?) {
         val state = mounts[id] ?: return
         if (gesture == null || state.gesture !== gesture) return
-        // The finger can lift while a refused delta has left the node pool empty.
-        // Commit retires replaced mounts before it delivers a surviving rest.
-        if (recovering && gesture !== RestOnRecovery) {
-            state.gesture = RestOnRecovery
+        // A sheet can stop a fling before the batch revoking its correction commits.
+        // A finger can also lift while a refused delta has left the node pool empty.
+        if (recovering || incoming != null) {
+            state.gesture = RestOnCommit
             return
         }
         val node = scene.nodes[id] ?: return
@@ -235,10 +243,7 @@ internal class ListPlacement {
                     (old.toDouble() + (request.total.toDouble() - done)).toFloat()
                 }
             }.coerceIn(0f, maximum)
-            if (old != target) {
-                node.scrollY = target
-                moved(node)
-            }
+            if (old != target) node.scrollY = target
         }
         val stationary = state.offset == node.scrollY && old == node.scrollY
         state.offset = node.scrollY
@@ -251,5 +256,7 @@ internal class ListPlacement {
         }
         // Acknowledge before reporting the observed position so core recognises the echo.
         if (!cancelled || old != node.scrollY) send(observed)
+        // Retire the request before a field reveal can call back into placement.
+        if (old != node.scrollY) moved(node)
     }
 }

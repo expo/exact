@@ -312,6 +312,16 @@ internal class ExactDialogHost(
         for (held in presented.values) held.sheetCanvas?.layoutFrame()
     }
 
+    fun sheetCanvasFor(node: SceneNode): ExactCanvasView? {
+        if (presented.isEmpty()) return null
+        var id = node.id
+        while (id != 0) {
+            presented[id]?.sheetCanvas?.let { return it }
+            id = scene.nodes[id]?.parentId ?: return null
+        }
+        return null
+    }
+
     fun invalidateCanvases() {
         for (held in presented.values) {
             held.sheetCanvas?.invalidate()
@@ -1081,7 +1091,7 @@ internal class ExactDialogHost(
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val card = FrameLayout(activity)
+        val card = FieldScrollLayout(activity)
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost

@@ -278,7 +278,7 @@ class ExactActivity : WakeActivity() {
         }
         val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
 
-        rootLayout = FrameLayout(this)
+        rootLayout = FieldScrollLayout(this)
         canvasView = ExactCanvasView(
             context = this,
             scene = scene,
@@ -306,8 +306,8 @@ class ExactActivity : WakeActivity() {
                 if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
             }
         }) { node ->
-            canvasView.onListPlaced(node)
-            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
+            val sheet = if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null
+            (sheet ?: canvasView).onListPlaced(node)
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
@@ -1360,12 +1360,6 @@ class ExactActivity : WakeActivity() {
         const val NATIVE_EVENT_FOCUS = 4
         const val NATIVE_EVENT_BLUR = 5
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
-
-        fun shouldDispatchFieldEdit(
-            composing: Boolean,
-            value: String,
-            lastDispatched: String?,
-        ): Boolean = !composing && value != lastDispatched
 
         fun shouldSyncFieldText(
             hasFocus: Boolean,

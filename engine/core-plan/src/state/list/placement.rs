@@ -20,7 +20,7 @@ pub(super) struct Placement {
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
     revealed: bool,
-    /// A reveal ran since the last host report.
+    /// A reveal ran since the last host report. AppKit tracks only nearest alignment.
     directed: bool,
     /// The offset an acknowledgement observed: its echo starts nothing.
     echo: Option<f64>,
@@ -58,9 +58,13 @@ impl Placement {
         top.is_some() && self.requested_top.is_some_and(|last| last != top)
     }
 
-    pub(super) fn reveal(&mut self) {
+    pub(super) fn reveal(&mut self, nearest: bool) {
         self.revealed = true;
-        self.directed = true;
+        self.directed = !cfg!(exact_host_appkit) || nearest;
+    }
+
+    pub(super) fn take_mac_reveal(&mut self) -> bool {
+        cfg!(exact_host_appkit) && core::mem::take(&mut self.directed)
     }
 }
 
@@ -163,7 +167,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let placement = &mut list.placement;
             if placement.writes_top(top) {
                 placement.echo = None;
-                placement.reveal();
+                placement.reveal(false);
             }
             placement.requested_top = Some(top);
         }

@@ -4,7 +4,7 @@ package exact.android
 import java.nio.ByteBuffer
 
 internal const val LIST_PLACEMENT = false
-typealias PlacementOwner = ExactPickerHost
+typealias PlacementOwner = ScrollSnapHost
 internal val SceneState.placements get() = PlacementStub
 internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}
