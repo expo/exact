@@ -10,6 +10,7 @@ protocol TextInputView: UIView, UITextInput {
   var textInputIsEnabled: Bool { get }
   var textInputHost: SessionView? { get }
   var textInputIsSecure: Bool { get }
+  func textInputRetireDelegate()
   func textInputResetRecycled()
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
@@ -39,6 +40,7 @@ extension UITextField: TextInputView {
   var textInputIsEnabled: Bool { isEnabled }
   var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
+  func textInputRetireDelegate() { delegate = nil }
   func textInputResetRecycled() {}
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?

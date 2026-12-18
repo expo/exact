@@ -894,6 +894,10 @@ struct TextAreaProbeMain {
     check(area.text == "a🌴az" && area.selectedRange == NSRange(location: 1, length: 3),
       "live replacement must preserve the selection over the new text")
     check(g_posted_texts.count == beforeLive + 1, "refused replacements must not post")
+    for case let input as TextInputView in host.views.values {
+      input.textInputRetireDelegate()
+    }
+    check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
     _ = window
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
