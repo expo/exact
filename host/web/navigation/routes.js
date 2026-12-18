@@ -986,7 +986,7 @@ function settleBar(nav, routes, index, found, headerShown) {
   const besidePredecessor = split && index > found.leadingStart && index <= found.leadingEnd + 1;
   const first = barred && besidePredecessor, above = barred && !(besidePredecessor || (split && index > found.leadingEnd && SPLITS && hasRowOwner(route)));
   const control = above || first ? backControl(nav, route) : null, inShownHeader = headerShown && !!control && header.contains(control) && !header.contains(control.closest("[popover], dialog"));
-  // With `appearance: none` on the control or its item the author draws Back, so the bar neither hides nor replaces it (iOS's `authoredBack`).
+  // On a pushed route, `appearance: none` on Back or its item leaves the author in charge of drawing it.
   const pushed = above && !(inShownHeader && header.contains(control.closest(authored)));
   const items = inShownHeader ? barItems(route, header) : undefined, held = !!items?.includes(control);
   // The bar's Back stands for a held control where the header has that Back or a shadow root free to hold it

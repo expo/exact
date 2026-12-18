@@ -271,6 +271,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await page.evaluate(() => project());
     await page.keyboard.press('Alt+b');
     expect(await state()).toEqual(['', ['back']]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => {
+      document.querySelector('#detail #back').setAttribute('data-exact-said', 'appearance');
+      project();
+    });
+    expect(await state()).toEqual(['suppressed', []]);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.evaluate(() => project());
+    expect(await page.locator('#detail #back').isVisible()).toBe(true);
+    await page.keyboard.press('Alt+b');
+    expect(await state()).toEqual([null, ['back']]);
   }, splitBack, { width: 1280, height: 800 }), 30000);
   engineTest[engine](`${engine}: Back under inert ancestry leaves scrolling unchanged`, () => withBackPage(engine, async page => {
     const results = await page.evaluate(() => {
@@ -545,6 +556,12 @@ for (const [runtime, webDist] of Object.entries({ wasm: process.env.EXACT_WEB_DI
           await s.tap('open-own-back');
           await s.clock('settle');
           expect([browser, await shown()]).toEqual([browser, [2, null, null, true]]);
+          const centerError = await s.carrier.evaluate(`(() => {
+            const header = document.querySelector('[data-testid=back]').closest('header');
+            const center = ({ left, right }) => (left + right) / 2;
+            return Math.abs(center(header.querySelector('[role=heading]').getBoundingClientRect()) - center(header.getBoundingClientRect()));
+          })()`);
+          expect(centerError).toBeLessThanOrEqual(1);
           await s.tap('back');
           await s.clock('settle');
           expect([browser, (await shown())[0]]).toEqual([browser, 1]);
