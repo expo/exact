@@ -183,12 +183,9 @@ it also refuses `wakelock` if the app has both a `canvas` element and a
 
 ## Lock the screen orientation
 
-Set `orientationlock` on an element to narrow the orientations the app
-allows while the element is displayed on a visible route. Use
-`"portrait"`, `"landscape"`, their `-primary` and `-secondary` forms,
-`"natural"`, `"any"`, `"current"` or `"none"`. `"current"` holds the
-orientation the screen has when the request takes effect. Hiding the
-element, removing it or setting `"none"` withdraws the request.
+In a standalone iOS app, set `orientationlock` on an element to request
+an orientation while the element is displayed on a visible route. iOS
+can decline to rotate.
 
 ```contract
 component App:
@@ -197,15 +194,29 @@ component App:
       text "Scan the code"
 ```
 
-A request narrows `orientation` in `app.json` and never widens it. A
-literal value that shares no orientation with it is refused
-(`orientationlock-outside-manifest`), and so is a request inside a
-`dialog` or popover (`orientationlock-in-top-layer`). When the visible
-requests leave no allowed orientation, the app falls back to the
-orientations it allows without them until the conflict clears.
+`"portrait"` and `"landscape"` each allow both rotations. Add `-primary`
+or `-secondary` to pick one. `"natural"` requests upright portrait.
+`"current"` keeps the orientation the screen has when the request begins.
+If iOS hasn't reported one yet, Exact waits for the first reading.
+`"any"` adds no restriction. Hiding the element, removing it or setting
+`"none"` withdraws the request.
 
-On iOS, `exact check` refuses `orientationlock` in the same apps where it
-refuses `wakelock`.
+Requests can only narrow the orientations the app and device allow.
+On iPhone, `orientation` in `app.json` limits that set. On iPad, the app
+allows all four orientations by default. If no allowed orientation
+satisfies every visible request, the app ignores the requests until
+the conflict clears.
+
+If `app.json` sets `orientation` to `"landscape"`, `exact check` rejects
+the portrait example above with `orientationlock-outside-manifest`.
+
+Put the request on the screen content. If you write `orientationlock`
+inside a `dialog` or popover in the same component, `exact check` reports
+`orientationlock-in-top-layer`. If a child component makes the request
+there, Exact ignores it.
+
+`exact check ios` also refuses `orientationlock` in the same apps where
+it refuses [`wakelock`](#keep-the-screen-on).
 
 ## Play video and audio
 
