@@ -556,3 +556,42 @@ component App:
         }
     }
 }
+
+#[test]
+fn stationary_text_visits_identities_only_for_partial_updates() {
+    let source = r#"component App
+  state shared = 0
+  state side = 0
+  action bump
+    shared = shared + 1
+  action partial
+    side = side + 1
+  view
+    column
+      for i in [9, 11, 2, 0] key=i
+        text (shared + i + (i < 3 ? side : 0)).toString()
+"#;
+    let p = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut session = crate::boot(&p, 1, Default::default()).unwrap();
+    let visits = |s: &mut crate::Session| {
+        let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+        let rows = super::super::kept(region.rows.as_mut().unwrap().1.as_mut());
+        assert_eq!(rows.replaced, 0);
+        rows.readers.visited()
+    };
+    for (action, n, labels) in [
+        (0, 0, ["10", "12", "3", "1"]),
+        (1, 2, ["10", "12", "4", "2"]),
+        (0, 0, ["11", "13", "5", "3"]),
+    ] {
+        let before = visits(&mut session);
+        session.action(ActionsId(action), &[]).unwrap();
+        assert_eq!(visits(&mut session) - before, n);
+        for (index, expected) in labels.into_iter().enumerate() {
+            assert_eq!(
+                session.reader().node_at(index as u32 + 1).unwrap().text,
+                expected
+            );
+        }
+    }
+}
