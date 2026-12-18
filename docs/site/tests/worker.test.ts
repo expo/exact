@@ -261,6 +261,7 @@ test('a page\'s Markdown copy names the page as its canonical URL, and other Mar
     expect(await link('/docs.md', {}, method)).toBe(canonical('/docs'));
     expect(await link('/index.md', {}, method)).toBe(canonical('/'));
     expect(await link('/docs/start', asksMarkdown, method)).toBe(canonical('/docs/start'));
+    expect(await link('/docs/start/', asksMarkdown, method)).toBe(canonical('/docs/start'));
     expect(await link('/docs', asksMarkdown, method)).toBe(canonical('/docs'));
     expect(await link('/', asksMarkdown, method)).toBe(canonical('/'));
     expect(await link('/docs/start', { ...asksHtml, ...fetcher }, method)).toBe(canonical('/docs/start'));
@@ -603,7 +604,7 @@ test('POST /ask answers an NLWeb query with the documentation search results, ke
     url: 'https://exact.expo.dev/docs/reference/cli',
     hierarchy: { lvl0: 'Reference', lvl1: 'CLI &amp; &lt;verb&gt;', lvl2: 'Don&#x27;t repeat &quot;flags&quot;', lvl3: null },
     description: 'Inspect &lt;verb&gt; &amp;amp; &#999999999; output.',
-    content: 'Run exact help &lt;verb&gt; for details.',
+    content: 'Run exact help &lt;verb&gt; &#38; keep &constructor; literal.',
   };
   const decodedAsk = await asked({ body: { query: { text: 'verb' } } }, () => Response.json({ hits: [encodedHit] }));
   expect(JSON.parse(decodedAsk.text).results).toEqual([{
@@ -611,7 +612,7 @@ test('POST /ask answers an NLWeb query with the documentation search results, ke
     name: 'Reference > CLI & <verb> > Don\'t repeat "flags"',
     url: encodedHit.url,
     description: 'Inspect <verb> &amp; &#999999999; output.',
-    text: 'Run exact help <verb> for details.',
+    text: 'Run exact help <verb> & keep &constructor; literal.',
   }]);
   await withSearchHits([encodedHit], async () => {
     const mcp = await rpc(rpcCall(99, 'tools/call', { name: 'search_docs', arguments: { query: 'verb' } }), { 'MCP-Protocol-Version': '2025-06-18' });

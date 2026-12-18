@@ -97,15 +97,12 @@ const validCodePoint = (code: number) =>
 
 const decodeEntities = (text: string) =>
   text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
-    if (name.startsWith('#x') || name.startsWith('#X')) {
-      const code = parseInt(name.slice(2), 16);
-      return validCodePoint(code) ? String.fromCodePoint(code) : entity;
-    }
     if (name.startsWith('#')) {
-      const code = Number(name.slice(1));
+      const code = name[1].toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
       return validCodePoint(code) ? String.fromCodePoint(code) : entity;
     }
-    return ENTITIES[name.toLowerCase()] ?? entity;
+    const key = name.toLowerCase();
+    return Object.hasOwn(ENTITIES, key) ? ENTITIES[key] : entity;
   });
 
 export const hitTitle = (hit: Hit) =>

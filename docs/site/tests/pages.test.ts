@@ -360,6 +360,7 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
   expect(await catalog.json()).toEqual(body);
   expect(body.specVersion).toBe('1.0');
   expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'mcp:docs']);
+  expect(body.entries[1].representativeQueries).toContainEqual(expect.stringContaining('app-owned module'));
   for (const entry of body.entries) {
     expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:(docs|mcp):[a-z0-9-]+$/);
     expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);

@@ -82,10 +82,13 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
   const missing = async (headers: Record<string, string>) =>
     withHeaders(await env.ASSETS.fetch(new Request(new URL('/404.md', url), { method: request.method })), 404, { 'Content-Type': MARKDOWN, ...headers });
 
-  const withCanonical = (response: Response, page: string): Response => {
-    if (!response.ok || !site.origin || !paths.has(page)) return response;
+  const markdownResponse = (response: Response, path: string, vary?: string): Response => {
+    const page = path === '/index.md' ? '/' : path.slice(0, -'.md'.length);
+    const link = response.ok && site.origin && paths.has(page);
+    if (!link && !vary) return response;
     const copy = new Response(response.body, response);
-    copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
+    if (link) copy.headers.append('Link', `<${site.origin}${page}>; rel="canonical"`);
+    if (vary) copy.headers.append('Vary', vary);
     return copy;
   };
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
@@ -95,8 +98,7 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
       await file.body?.cancel().catch(() => {});
       return missing({});
     }
-    const page = url.pathname === '/index.md' ? '/' : url.pathname.slice(0, -'.md'.length);
-    return withCanonical(file, page);
+    return markdownResponse(file, url.pathname);
   }
   // A page's path has no extension. A file's answer does not depend on Accept, but a missing file is answered
   // as a missing page is, and a missing .json path with JSON when Accept names no type.
@@ -110,7 +112,7 @@ async function answer(request: Request, env: Env, url: URL, paths: ReadonlySet<s
   if (!file && (asked || offered)) {
     const markdown = await asset(markdownPath);
     if (markdown.ok || markdown.status === 304 || (markdown.status >= 300 && markdown.status < 400 && markdown.headers.has('Location'))) {
-      return withHeaders(withCanonical(markdown, url.pathname), markdown.status, vary);
+      return markdownResponse(markdown, markdownPath, vary.Vary);
     }
     await markdown.body?.cancel().catch(() => {});
   }
