@@ -4,7 +4,7 @@ import { checkPage } from '../../../web/tests/page.mjs';
 
 assertBunVersion();
 
-async function check(browser, origin) {
+async function check(browser, origin, profile) {
   const page = await browser.newPage();
   await page.addInitScript(() => {
     window.holdAck = new URLSearchParams(location.search).has('holdAck'); window.acks = []; window.packets = []; window.inputs = []; window.ackCount = 0; window.ackRecords = []; window.terminated = 0; window.rawId = 900000;
@@ -48,7 +48,9 @@ async function check(browser, origin) {
     assert.equal(manifest.publications.pair.plain, null);
     assert.equal(await page.locator('#mounted-count').textContent(), 'Count: 0', 'mount delivers the first whole record before ready');
     assert.deepEqual(await page.evaluate(() => window.ackRecords), [1], 'the first packet is acknowledged after its record call');
-    assert.deepEqual(Object.keys(await page.evaluate(() => window.mounted.game)).sort(), ['close', 'post', 'ready']);
+    const members = ['close', 'post', 'ready', 'renderScale', 'send'];
+    if (profile === 'development') members.push('onFrame');
+    assert.deepEqual(await page.evaluate(() => Object.keys(window.mounted.game).sort()), members.sort());
     const posted = await page.evaluate(() => { const value = window.mounted.game.post('add 7'); return [typeof value, value === true]; });
     assert.deepEqual(posted, ['boolean', true], 'post returns in its task'); await raw('barrier'); await raw('advance', { n: 1 }); const mountedDraw = await raw('draw', { phase: 1 });
     const mountedHash = (await raw('state')).hash;
@@ -114,12 +116,7 @@ async function check(browser, origin) {
     await page.evaluate(async () => { const game = await window.game; for (let n = 0; n < 64; n++) await game.send('add', { amount: 1 }); for (let n = 0; n < 10; n++) await game.advance(1); });
     const full = await page.evaluate(async () => { try { (await window.game).send('add', { amount: 1 }); return 'accepted'; } catch (e) { return e.message; } });
     assert.match(full, /64 messages/, 'a paused worker retains all 64 reservations');
-    await page.evaluate(() => new Promise(resolve => {
-      const worker = window.bridgeWorker, id = 100000;
-      const reply = e => { if (e.data.type === 'reply' && e.data.id === id) { worker.removeEventListener('message', reply); resolve(); } };
-      worker.addEventListener('message', reply);
-      worker.postMessage({ type: 'input', id, kind: { name: 'Arguments', 0: [1, 120, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } });
-    }));
+    await raw('input', { at: 0, kind: { name: 'Arguments', 0: [1, 120, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } });
     await call('advance', 1); await call('send', 'add', { amount: 1 }); await call('advance', 1); await call('draw', 1);
     assert.equal(await page.locator('#count').textContent(), 'Count: 65', 'unpaused consumption returns the credits');
     await page.goto(`${origin}/?held&large=1&names=1`); await page.evaluate(() => window.game);
@@ -185,17 +182,35 @@ async function check(browser, origin) {
     await open(1); const empty = await call('save'); await call('press', 'move'); await call('advance', 1);
     await call('load', empty); await call('advance', 2); await call('draw', 1);
     assert.equal(await moves(), 2, 'a current button hold is reapplied to an unheld save'); await call('release', 'move');
-    for (const tag of ['input', 'textarea', 'div']) {
+    for (const tag of ['input', 'textarea', 'select', 'div']) {
       await open(1);
-      await page.evaluate(tag => { const e = document.createElement(tag); e.id = 'editor'; if (tag === 'div') e.contentEditable = 'true'; document.querySelector('main').append(e); e.focus(); }, tag);
+      await page.evaluate(tag => {
+        const e = document.createElement(tag);
+        e.id = 'editor';
+        if (tag === 'div') e.contentEditable = 'true';
+        if (tag === 'select') e.append(new Option('a'), new Option('d'));
+        document.querySelector('main').append(e);
+        e.focus();
+      }, tag);
+      // A separate blur before focusing an editable div would release the page button too.
+      const editor = page.locator('#editor');
+      const focusEditor = () => editor.evaluate(e => e.focus());
       await page.keyboard.type('d'); await call('barrier'); await call('advance', 1); await call('draw', 1);
       assert.equal(await moves(), 0, `${tag}: typing does not press an action`);
-      assert.equal(await page.locator('#editor').evaluate(e => e.value ?? e.textContent), 'd');
+      assert.equal(await editor.evaluate(e => e.value ?? e.textContent), 'd');
       await page.focus('canvas'); await page.keyboard.down('KeyD'); await call('barrier'); await call('advance', 1);
-      await page.focus('#editor'); await call('barrier'); await call('advance', 1); await call('draw', 1);
+      await focusEditor(); await call('barrier'); await call('advance', 1); await call('draw', 1);
       assert.equal(await moves(), 1, `${tag}: movement stops before keyup`);
       await page.focus('canvas'); await page.keyboard.down('KeyD'); await page.keyboard.up('KeyD'); await call('barrier');
       assert.deepEqual(await page.evaluate(() => window.inputs.map(({kind}) => kind.name)), ['Pressed', 'Released'], `${tag}: repeat and physical up add no edges`);
+      await call('press', 'move');
+      await page.keyboard.down('KeyD');
+      await focusEditor();
+      await page.keyboard.up('KeyD');
+      await call('advance', 1);
+      await call('draw', 1);
+      assert.equal(await moves(), 2, `${tag}: the page button still holds the action`);
+      await call('release', 'move');
     }
     await open(1); await call('press', 'button-only'); await call('advance', 1); await call('release', 'button-only'); await call('advance', 1); await call('draw', 1);
     assert.equal(await moves(), 1, 'an action needs no physical binding');
