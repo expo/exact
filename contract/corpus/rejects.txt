@@ -993,7 +993,6 @@ type Entry = {
 component App:
   view:
     text "home"
-
 ---
 == lower-navigate-root
 component A:
@@ -1072,7 +1071,6 @@ component Row
   view
     button press=pick(item.id)
       text item.id
-
 ---
 == syntax-named-argument
 component App:
@@ -2164,7 +2162,6 @@ component A:
   view:
     iframe "https://example.com" partition="work" apple.inactiveSchedulingPolicy = "sometimes"
 ---
-
 == lower-timer-wait
 component App:
   state count = 0

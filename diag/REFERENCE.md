@@ -291,9 +291,9 @@ No diagnostic has that id. usage, error; emitted by cli.
 
 ```text
 `exact explain <id>` takes an id from the diagnostic table. `exact explain`
-lists them. When the word is close to an id, the record suggests it. A
-compiler id in brackets, such as `[type-unknown-name]`, is not in the table:
-contract/reference/DIAGNOSTICS.md shows a program each one refuses.
+lists them. When the word is close to an id, the record suggests it.
+For examples of compiler ids in brackets, such as `[type-unknown-name]`,
+see contract/reference/DIAGNOSTICS.md.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -733,9 +733,9 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes (LLP 1223.003 D2). The message starts with the compiler's
-id in brackets, such as `[type-unknown-name]`; contract/reference/DIAGNOSTICS.md
-shows a program each id refuses. Machine-applicable edits apply directly with
+and structured fixes (LLP 1223.003 D2). Look up the compiler id in brackets,
+such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
+examples. Machine-applicable edits apply directly with
 `exact check app.contract --json | exact fix -`.
 
 Failing input:

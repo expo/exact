@@ -13,17 +13,24 @@ struct Reject {
 fn rejects() -> Vec<Reject> {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../corpus/rejects.txt");
     let text = std::fs::read_to_string(path).unwrap();
-    text.split("\n---\n")
-        .filter(|case| !case.trim().is_empty())
+    let lines: Vec<_> = text.lines().collect();
+    lines
+        .split(|line| *line == "---")
         .map(|case| {
             let mut lines = case
-                .lines()
-                .skip_while(|l| l.trim().is_empty() || l.starts_with('#'));
+                .iter()
+                .copied()
+                .filter(|l| !l.starts_with('#'))
+                .skip_while(|l| l.trim().is_empty());
             let head = lines.next().unwrap_or_default();
-            let id = head
-                .strip_prefix("== ")
-                .unwrap_or_else(|| panic!("a reject fixture starts with `== <id>`, not `{head}`"));
-            let source: Vec<_> = lines.filter(|l| !l.starts_with('#')).collect();
+            let id = head.strip_prefix("== ").unwrap_or_else(|| {
+                panic!("expected `== <id>` at the start of a fixture, got `{head}`")
+            });
+            let source: Vec<_> = lines.collect();
+            assert!(
+                !source.iter().any(|line| line.starts_with("== ")),
+                "missing `---` after fixture `{id}`"
+            );
             Reject {
                 id: id.into(),
                 source: source.join("\n") + "\n",
@@ -35,11 +42,13 @@ fn rejects() -> Vec<Reject> {
 fn refusal(source: &str) -> Option<(String, String)> {
     match contract::compile(source) {
         Err(error) => Some((error.id.clone(), error.to_string())),
-        Ok(plan) => {
-            let report = contract::bake(plan, Schedule).err()?.to_string();
-            let id = report.strip_prefix('[')?.split_once(']')?.0.to_string();
-            Some((id, report))
-        }
+        Ok(plan) => match contract::bake(plan, Schedule) {
+            Err(error @ contract::BakeError::Lint { id, .. }) => {
+                Some((id.into(), error.to_string()))
+            }
+            Err(error) => panic!("unexpected bake failure for {source:?}: {error}"),
+            Ok(_) => None,
+        },
     }
 }
 
@@ -55,7 +64,7 @@ fn reject_fixtures_are_refused_by_exactly_their_id() {
             reject.id
         );
     }
-    assert!(rejects.len() >= 26, "{} reject fixtures", rejects.len());
+    assert!(rejects.len() >= 275, "{} reject fixtures", rejects.len());
 }
 
 const SECTIONS: &[(&str, &str)] = &[
@@ -69,29 +78,30 @@ const SECTIONS: &[(&str, &str)] = &[
 ];
 
 fn shown(reject: &Reject) -> (String, String) {
-    let canonical = format_canonical(&reject.source)
-        .ok()
-        .and_then(|source| Some((refusal(&source)?, source)))
-        .filter(|((id, _), _)| *id == reject.id);
-    match canonical {
-        Some(((_, report), source)) => (source, report),
-        None => (reject.source.clone(), refusal(&reject.source).unwrap().1),
+    if let Ok(source) = format_canonical(&reject.source) {
+        if let Some((id, report)) = refusal(&source) {
+            if id == reject.id {
+                return (source, report);
+            }
+        }
     }
+    let (id, report) = refusal(&reject.source).expect("expected a refused example");
+    assert_eq!(id, reject.id, "{report}");
+    (reject.source.clone(), report)
 }
 
-fn page() -> String {
-    let rejects = rejects();
+fn page(rejects: &[Reject]) -> String {
     let mut out = String::from(
         "# Compiler diagnostic reference\n\n\
-         The Contract compiler refuses a program with one of these IDs. `contract build --json` \
-         reports it as each record's `id`, and `exact check` as the bracketed start of a \
-         [`check.finding`](../../diag/REFERENCE.md#check.finding) message, such as \
-         `[type-unknown-name] unknown name`. IDs that `exact check` reports under their own \
-         name, such as `analyze-read-after-assign`, are in the \
-         [diagnostic reference](../../diag/REFERENCE.md#compiler). Each entry shows a program the \
-         compiler refuses and its report: the line and column, the ID and the message.\n\n\
-         Generated from `contract/corpus/rejects.txt`, one entry for the first fixture of \
-         each ID; do not edit.\n\nChoose a section by ID prefix.\n\n",
+         For a [`check.finding`](../../diag/REFERENCE.md#check.finding) message such as \
+         `[type-unknown-name] unknown name`, look up the ID in brackets. In the output of \
+         `contract build app.contract --json`, look for the `id` field. If `exact check` \
+         reports the ID directly, as it does for `analyze-read-after-assign`, see the \
+         [diagnostic reference](../../diag/REFERENCE.md#compiler).\n\n\
+         This reference is generated from `contract/corpus/rejects.txt`. Each entry shows \
+         the first example for that ID and the report from compiling the source text \
+         or baking the first frame. The report includes the line and column when available.\n\n\
+         Choose a section by ID prefix.\n\n",
     );
     for (title, prefix) in SECTIONS {
         let anchor = title.to_lowercase().replace(' ', "-");
@@ -99,14 +109,29 @@ fn page() -> String {
     }
     for (title, prefix) in SECTIONS {
         out.push_str(&format!("\n## {title}\n"));
+        if *prefix == "bake-" {
+            out.push_str(
+                "\n`exact check` catches the unknown page field during compilation. \
+                 The viewport, transport and MIDI examples pass that check and fail when \
+                 `contract::bake` prepares the first frame.\n",
+            );
+        }
         let mut seen = std::collections::BTreeSet::new();
         for reject in rejects.iter().filter(|r| r.id.starts_with(prefix)) {
             if !seen.insert(&reject.id) {
                 continue;
             }
             let (source, report) = shown(reject);
+            let context = match reject.id.as_str() {
+                "lower-native-attr" => "This example assumes `app.json` lists `ghostty-terminal` \
+                    in `modules`. Without that declaration, the build reports `bake-unknown-module` first.\n\n",
+                "contract-use-unresolved" => "This example passes source text to `contract::compile` \
+                    without a file path. When you build a file, the compiler resolves the import \
+                    relative to that file.\n\n",
+                _ => "",
+            };
             out.push_str(&format!(
-                "\n### `{}`\n\n```contract\n{source}```\n\n```text\n{}\n```\n",
+                "\n### `{}`\n\n{context}```contract\n{source}```\n\n```text\n{}\n```\n",
                 reject.id,
                 report.trim_end()
             ));
@@ -117,7 +142,8 @@ fn page() -> String {
 
 #[test]
 fn the_compiler_diagnostic_page_is_current() {
-    for reject in rejects() {
+    let rejects = rejects();
+    for reject in &rejects {
         assert!(
             SECTIONS
                 .iter()
@@ -127,7 +153,7 @@ fn the_compiler_diagnostic_page_is_current() {
         );
     }
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../reference/DIAGNOSTICS.md");
-    let page = page();
+    let page = page(&rejects);
     if std::env::var_os("EXACT_BLESS").is_some() {
         std::fs::write(path, &page).unwrap();
         return;

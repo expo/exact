@@ -1,8 +1,8 @@
 # Compiler diagnostic reference
 
-The Contract compiler refuses a program with one of these IDs. `contract build --json` reports it as each record's `id`, and `exact check` as the bracketed start of a [`check.finding`](../../diag/REFERENCE.md#check.finding) message, such as `[type-unknown-name] unknown name`. IDs that `exact check` reports under their own name, such as `analyze-read-after-assign`, are in the [diagnostic reference](../../diag/REFERENCE.md#compiler). Each entry shows a program the compiler refuses and its report: the line and column, the ID and the message.
+For a [`check.finding`](../../diag/REFERENCE.md#check.finding) message such as `[type-unknown-name] unknown name`, look up the ID in brackets. In the output of `contract build app.contract --json`, look for the `id` field. If `exact check` reports the ID directly, as it does for `analyze-read-after-assign`, see the [diagnostic reference](../../diag/REFERENCE.md#compiler).
 
-Generated from `contract/corpus/rejects.txt`, one entry for the first fixture of each ID; do not edit.
+This reference is generated from `contract/corpus/rejects.txt`. Each entry shows the first example for that ID and the report from compiling the source text or baking the first frame. The report includes the line and column when available.
 
 Choose a section by ID prefix.
 
@@ -1975,6 +1975,8 @@ component A:
 
 ### `lower-native-attr`
 
+This example assumes `app.json` lists `ghostty-terminal` in `modules`. Without that declaration, the build reports `bake-unknown-module` first.
+
 ```contract
 component A:
   view:
@@ -2523,6 +2525,8 @@ component A:
 
 ### `contract-use-unresolved`
 
+This example passes source text to `contract::compile` without a file path. When you build a file, the compiler resolves the import relative to that file.
+
 ```contract
 use Row from "./row.contract"
 component A:
@@ -2552,6 +2556,8 @@ component A:
 ```
 
 ## First frame
+
+`exact check` catches the unknown page field during compilation. The viewport, transport and MIDI examples pass that check and fail when `contract::bake` prepares the first frame.
 
 ### `bake-viewport-field`
 
