@@ -160,7 +160,7 @@ describe('covered collection membership', () => {
       if (fixture.endsWith('window') || fixture.endsWith('deep-stack')) await resize(send, 700);
       await send('Page.navigate', { url: server.url.href });
       const loaded = hasResource ? `get('loaded')?.textContent==='${size}'` : 'true';
-      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')?.onclick"
+      const ready = replacing ? "get('open')?.onclick" : withChunks ? "get('detail')" : selector ? "get('increment')?.onclick" : owned ? "get('first')"
         : shared ? "get('collection')?.onclick" : `get('row-${first}')?.onclick`;
       await fixtureReady({ evaluate }, name, `document.readyState==='complete' && ${loaded} && !!(${ready})`);
       if (withChunks && map) await evaluate('import(regionPress).then(()=>{})');
