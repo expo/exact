@@ -470,7 +470,7 @@ fn cold_tabs_keep_a_compact_forest_and_initialize_local_slots_on_entry() {
     let (blocks, bytes) = LIVE.get();
     let lowered = (rlink.lower)(
         admitted.plan(),
-        links.body,
+        links.body.lower,
         links.styles,
         links.columns,
         None,

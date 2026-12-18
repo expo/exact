@@ -76,6 +76,11 @@ test('a page answers at its path, and every other spelling of it redirects there
   expect(await get('/learn/contract-for-humans/navigation-and-documents')).toMatchObject({ status: 301, location: '/docs/learn/contract-for-humans/routes-and-overlays' });
   expect(await get('/docs/learn/contract-for-humans/run-an-app')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/exact2/learn/contract-for-humans/run-an-app')).toEqual(page);
+  for (const guide of ['forma', 'styles', 'motion', 'studio']) {
+    expect(await get(`/docs/learn/${guide}`)).toEqual(page);
+  }
+  expect(await get('/docs/reference/controls')).toEqual(page);
+  expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
   expect(await get('/start')).toMatchObject({ status: 301, location: '/docs/start' });
@@ -92,6 +97,7 @@ test('a page answers at its path, and every other spelling of it redirects there
 
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
+    ['/reference/controls', '/docs/reference/controls'],
     ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/docs/recipes/game', '/docs/learn/games'],
@@ -124,6 +130,7 @@ test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect
     expect([oldPath, await get(oldPath, asksMarkdown)]).toMatchObject([oldPath, { status: 301, location: targetMd }]);
   }
   for (const [oldMd, targetMd] of [
+    ['/reference/controls.md', '/docs/reference/controls.md'],
     ['/start.md', '/docs/start.md'],
     ['/start-here.md', '/docs/start.md'],
     ['/recipes/website.md', '/docs/start-site.md'],
@@ -397,10 +404,14 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
 test("sitemap.md gives each page its section's type and names what to read first", async () => {
   const sitemap = await Bun.file(resolve(site, 'dist.pages/sitemap.md')).text();
   const entry = (path: string) => sitemap.split('\n').find(line => line.includes(`](${siteConfig.origin}${path}.md) |`));
+  const start = latestPages.find(page => page.path === '/docs/start')!;
   const startSite = latestPages.find(page => page.path === '/docs/start-site')!;
   expect(entry('/docs/examples/notes')).toContain(' | Type: Example | ');
   expect(entry('/docs/updates')).toContain(' | Type: How-to | ');
-  for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/reference/elements', '/docs/reference/web']) {
+  for (const path of ['/docs/learn/data', '/docs/learn/interactions']) {
+    expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
+  }
+  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
   }
   expect(() => checkSitemapSectionTypes(['Core', 'Modules', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
