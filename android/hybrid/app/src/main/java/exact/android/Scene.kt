@@ -120,6 +120,15 @@ const val MASK_META_STR = 1 shl 7
 
 const val ENTRIES_TAIL_MAGIC = 0x454E5452
 
+internal class FieldHints(
+    val traits: Int,
+    val placeholderColor: Int,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+    val left: Float = 0f,
+)
+
 class SceneNode(var id: Int) {
     var generation: Int = 0
     var kind: Int = KIND_BOX
@@ -189,9 +198,7 @@ class SceneNode(var id: Int) {
     var testId: String = ""
     var imageUrl: String = ""
     var placeholder: String = ""
-    var hasFieldHints: Boolean = false
-    var fieldHints: Int = 0
-    var placeholderColor: Int = 0
+    internal var fieldHints: FieldHints? = null
     internal var mountedAt = 0L
     internal var motion: CanvasMotion? = null
     var gestureSpec: String = ""
@@ -275,7 +282,7 @@ class SceneNode(var id: Int) {
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
-        hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        fieldHints = null
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
@@ -767,22 +774,17 @@ class SceneState : ExactPickerHost() {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
-                val hasHints = buf.get().toInt() and 0xFF
                 if (DATE_PICKERS) removePicker(id)
-                if (hasHints == 1) {
-                    node.hasFieldHints = true
-                    node.fieldHints = buf.int
-                    node.placeholderColor = buf.int
-                } else {
-                    if (DATE_PICKERS && hasHints == 2) {
-                        check(mask and MASK_TEXT_STR != 0)
+                node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
+                    0 -> null
+                    1 -> FieldHints(buf.int, buf.int)
+                    2 -> {
+                        check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
                         readPicker(node, buf)
-                    } else {
-                        check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
+                        null
                     }
-                    node.hasFieldHints = false
-                    node.fieldHints = 0
-                    node.placeholderColor = 0
+                    3 -> FieldHints(buf.int, buf.int, buf.float, buf.float, buf.float, buf.float)
+                    else -> error("unexpected field_hints tag $tag")
                 }
             }
 
