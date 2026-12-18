@@ -98,9 +98,6 @@ pub(crate) fn encode_gradient_tail(
                 }
             }
         }
-        if upserts.is_empty() {
-            return;
-        }
     } else {
         let mut dirty: BTreeSet<u32> = BTreeSet::new();
         if let Some(rev) = rev {
@@ -139,9 +136,9 @@ pub(crate) fn encode_gradient_tail(
                 removals.insert(id);
             }
         }
-        if upserts.is_empty() && removals.is_empty() {
-            return;
-        }
+    }
+    if upserts.is_empty() && removals.is_empty() {
+        return;
     }
 
     buf.extend_from_slice(&GRADIENT_TAIL_MAGIC.to_le_bytes());
