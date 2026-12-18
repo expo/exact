@@ -31,7 +31,6 @@ struct NavSpan {
 
 struct Candidate {
     file: String,
-    script_start: usize,
     body_start: usize,
     body_end: usize,
     script_end: usize,
@@ -151,16 +150,7 @@ pub(crate) fn maybe_wrap_documents(
                     };
                     inner.replace("routeAddress()", "initUrl")
                 });
-                let wrapped = apply_external_wrap(
-                    html,
-                    cand.script_start,
-                    cand.body_start,
-                    cand.body_end,
-                    cand.script_end,
-                    boot_path,
-                    sri,
-                    nav_init.as_deref(),
-                );
+                let wrapped = apply_external_wrap(html, &cand, boot_path, sri, nav_init.as_deref());
                 pending.push((cand.file, wrapped.into_bytes()));
                 if emitted_external.insert(boot_path.clone()) {
                     pending.push((boot_path.clone(), js_bytes.clone()));
@@ -257,7 +247,7 @@ fn find_nav_init_span(raw_body: &str) -> Option<NavSpan> {
 }
 
 fn analyze_document(plan: &Plan, file: &str, html: &str, repeated: bool) -> Option<Candidate> {
-    let (script_start, body_start, body_end, script_end) = find_main_iife_span(html)?;
+    let (body_start, body_end, script_end) = find_main_iife_span(html)?;
     let raw_body = &html[body_start..body_end];
     if raw_body.len() < MIN_LAZY_SCRIPT_BYTES && !repeated
         || !raw_body.contains("coldPatch=true")
@@ -284,7 +274,6 @@ fn analyze_document(plan: &Plan, file: &str, html: &str, repeated: bool) -> Opti
     }
     Some(Candidate {
         file: file.to_owned(),
-        script_start,
         body_start,
         body_end,
         script_end,
@@ -364,31 +353,22 @@ fn build_wrap_payload(
             ),
             _ => String::new(),
         };
-        let settle_hook = if is_startup {
-            if kept_wake.is_empty() {
-                "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
-const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
-for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();\
-else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
-                    .to_owned()
-            } else {
-                format!(
-                    "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
-const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
-for(const it of eq)q.push(it);{kept_wake}if(hk||eq.length||dirty.size)wake();\
-else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
-                )
-            }
+        let kept = if kept_wake.is_empty() { "" } else { "hk||" };
+        let on_settled = if is_startup {
+            "else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);"
         } else {
+            ""
+        };
+        let settle_hook = format!(
             "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
 const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
-for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
-                .to_owned()
-        };
+for(const it of eq)q.push(it);{kept_wake}if({kept}eq.length||dirty.size)wake();\
+{on_settled}{resume}"
+        );
         let ext_body = build_lazy_door_body(
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
-            &format!("{settle_hook}{resume}"),
+            &settle_hook,
             click,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -413,13 +393,9 @@ for(const it of eq)q.push(it);if(eq.length||dirty.size)wake();"
     Some(BuiltWrap::Inline { door_body })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_external_wrap(
     html: &str,
-    script_start: usize,
-    body_start: usize,
-    body_end: usize,
-    script_end: usize,
+    cand: &Candidate,
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
@@ -432,8 +408,8 @@ r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPro
 const mk=e=>{if(e.target?.matches?.('input,textarea,select'))d.add(e.target);};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     let nav_extra = nav_init.map_or(0, |s| s.len() + 24);
-    let mut out = String::with_capacity(html.len() - (script_end - script_start) + 896 + nav_extra);
-    let head_prefix = &html[..body_start];
+    let mut out = String::with_capacity(html.len() - cand.raw_len + 896 + nav_extra);
+    let head_prefix = &html[..cand.body_start];
     if let Some(head_close) = head_prefix.rfind("</head>") {
         out.push_str(&head_prefix[..head_close]);
         out.push_str("<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/");
@@ -451,13 +427,13 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
         out.push_str(init);
         out.push_str(");");
     }
-    out.push_str(&html[body_end..script_end]);
+    out.push_str(&html[cand.body_end..cand.script_end]);
     out.push_str("<script defer src=\"/");
     out.push_str(boot_path);
     out.push_str("\" integrity=\"");
     out.push_str(sri);
     out.push_str("\"></script>");
-    out.push_str(&html[script_end..]);
+    out.push_str(&html[cand.script_end..]);
     out
 }
 
@@ -480,16 +456,7 @@ pub(crate) fn wrap_document(
             sri,
             js_bytes,
         } => {
-            let out = apply_external_wrap(
-                html,
-                cand.script_start,
-                cand.body_start,
-                cand.body_end,
-                cand.script_end,
-                &boot_path,
-                &sri,
-                None,
-            );
+            let out = apply_external_wrap(html, &cand, &boot_path, &sri, None);
             Some((out, Some((boot_path, js_bytes))))
         }
         BuiltWrap::Inline { door_body } => {
@@ -502,10 +469,10 @@ pub(crate) fn wrap_document(
     }
 }
 
-fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
+fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize)> {
     const OPEN: &str = "<script>(()=>{";
     const CLOSE: &str = "})();</script>";
-    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut best: Option<(usize, usize, usize)> = None;
     let mut cursor = 0usize;
     while let Some(rel_open) = html[cursor..].find(OPEN) {
         let script_start = cursor + rel_open;
@@ -515,8 +482,8 @@ fn find_main_iife_span(html: &str) -> Option<(usize, usize, usize, usize)> {
         };
         let body_end = body_start + rel_close;
         let script_end = body_end + CLOSE.len();
-        if best.is_none_or(|(_, bs, be, _)| (body_end - body_start) > (be - bs)) {
-            best = Some((script_start, body_start, body_end, script_end));
+        if best.is_none_or(|(bs, be, _)| (body_end - body_start) > (be - bs)) {
+            best = Some((body_start, body_end, script_end));
         }
         cursor = script_end;
     }
@@ -561,11 +528,7 @@ on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
     );
-    let mut out = String::with_capacity(head.len() + boot_body.len() + tail.len());
-    out.push_str(&head);
-    out.push_str(boot_body);
-    out.push_str(&tail);
-    out
+    [head.as_str(), boot_body, &tail].concat()
 }
 
 #[cfg(test)]
