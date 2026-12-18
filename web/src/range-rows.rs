@@ -490,7 +490,8 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
         if node.handlers.len == 1 && r.arm.is_none() {
             sole_text(plan, NodesId(index as u32), &node)?;
             let h = plan.handler(node.handlers.iter().next()?);
-            return (h.args.len == 0
+            return (crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
+                && h.args.len == 0
                 && plan.action(h.action).params.len == 0
                 && plan.view_event_name(&h).is_none()
                 && !plan.facts.modules.enabled()
@@ -609,6 +610,7 @@ pub(super) fn emit(
         };
         Ok(format!("{frame}return {body}[0]"))
     };
+    let helpers = &plan.facts.expr_helpers;
     let (key, inputs, body) = match range {
         Rows::Selection(_) | Rows::Buttons => {
             let Some(count) = subject
@@ -625,7 +627,6 @@ pub(super) fn emit(
                 format!("pickRange({count},s{selected},{render})")
             } else {
                 plan.facts.fixed_buttons.set(true);
-                let helpers = &plan.facts.expr_helpers;
                 helpers.set(helpers.get().with_mapped_range());
                 format!("$range({count},{render})")
             };
@@ -652,7 +653,6 @@ pub(super) fn emit(
             inner.range_reads = Some(reads.clone());
             let body = numeric(census, &inner)?;
             plan.facts.fixed_text_range.set(true);
-            let helpers = &plan.facts.expr_helpers;
             helpers.set(helpers.get().with_mapped_range());
             let mut setup = String::new();
             // The first taken read fills its local for this mapping only.
