@@ -243,13 +243,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 links.data.and_then(|d| d.host_facts),
             )?)
         },
-        live_times: used.contains_key("prop.datetime").then(|| {
-            let mut lt = crate::live_time::LiveTimes::default();
-            if let Some(ref facts) = host_facts {
-                lt.context = crate::live_time::TimeContext::from_host_facts(facts);
-            }
-            Box::new(lt)
-        }),
+        live_times: links
+            .selected_columns::<SELECT>()
+            .filter(|_| used.contains_key("prop.datetime") || used.contains_key("prop.start"))
+            .map(|columns| {
+                Box::new(crate::live_time::LiveTimes::new(
+                    columns,
+                    host_facts.as_ref(),
+                ))
+            }),
         kept_seed: if DATA {
             kept_seed
                 .filter(|k| !k.entries.is_empty())
