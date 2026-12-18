@@ -7,11 +7,13 @@ export const AUTO_GENERATED_MAIN_SOURCES = new Set([
   '@main/cli/REFERENCE.md',
   '@main/diag/REFERENCE.md',
   '@main/contract/reference/CARD.md',
+  '@main/contract/reference/DIAGNOSTICS.md',
 ]);
 
 export const GOVERNANCE_REFERENCE_SOURCES = new Set([
   '@main/cli/REFERENCE.md',
   '@main/diag/REFERENCE.md',
+  '@main/contract/reference/DIAGNOSTICS.md',
 ]);
 
 export const LEGACY_README_SOURCES = new Set([

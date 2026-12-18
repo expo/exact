@@ -188,12 +188,31 @@ buttons that can use it. An authored button color supplies its own ink.
 | `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
+| `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
 | `web.environment`: measurement | Restore Brotli measurement as named by the failing step. |
 | `web.environment`: provenance encoding | Rebuild if development-table serialization fails. |
 | `web.rust-bake-type` | Match the Rust answer's field names and order to its declared shapes, and supply values of the declared types. |
+| `web.rust-bake-plan` | Change what the message names: the plan selects no Rust data source, a resource's reads cannot be folded into the plan, or the publication entry does not settle. |
+| `web.rust-bake-carrier` | Give each Rust resource arguments known when the site is built. A resource with run-time arguments or a refresh, and an app mutation, need a runtime carrier; the message names the resource. |
+| `web.rust-bake-tool` | Build `exact-web-bake` beside `exact` (`cargo build --release -p exact-web-bake`) or point `EXACT_WEB_BAKE` at it. A release installs it as the `web-bake` part when the app selects a Rust source for publication. |
+| `web.rust-bake-protocol` | The exchange with `exact-web-bake` failed, as a missing or malformed reply. The message names the failure. |
+| `web.rust-bake-dispatch` | Declare the data source once, with an unconditional `exact_logic_abi::export` that names the data type's unit constructor, in a Cargo package inside the app. The type is local or comes from a direct path dependency inside the app. A snapshot needs a stateless export in `rust/src/lib.rs` that reads no external input. |
+| `web.rust-bake-build` | Repair the build of the generated Wasm crate; the message carries the build's error. |
+| `web.rust-bake-wasm` | The compiled data module must be valid WebAssembly of at most 16 MiB. |
+| `web.rust-bake-imports` | The compiled data module must import nothing. The message names its imports. |
+| `web.rust-bake-start` | The compiled data module must have no start function. |
+| `web.rust-bake-table` | Give each table of the compiled data module a declared maximum, at most 1,048,576 elements in total, and make none shared or 64-bit. |
+| `web.rust-bake-memory` | The compiled data module needs exactly one private 32-bit memory with a declared maximum of at most 64 MiB. |
+| `web.rust-bake-execution` | The data source trapped or ran out of its evaluation budget while answering; the message names the error. |
+| `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
+| `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.region-fallback` (warning) | The site publishes the full route session in place of active regions. To publish regions, change what the message names as the reason the region build was refused. |
+| `web.ts-check-skipped` (warning) | Install the TypeScript tools (esbuild and `tsc`) where `exact` finds them: a versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`, or the directory `EXACT_TS_TOOLS_DIR` names. Without them the site publishes without checking `app.ts` against its Contract source signatures. |
+| `web.control-readonly` (warning) | The named text field publishes readonly: it has a bound `value`, no `input=` or `change=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
+| `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. A sensitive field has `type="password"`, or an `autocomplete` token that starts with `cc-` or is `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. |
 
 Requirement refusals carry their declaration or dependent node's compiler
 range. Tables without a mapped declaration or dependent node carry no range.

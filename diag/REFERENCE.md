@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry.
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry. Contract compiler IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/README.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -291,7 +291,9 @@ No diagnostic has that id. usage, error; emitted by cli.
 
 ```text
 `exact explain <id>` takes an id from the diagnostic table. `exact explain`
-lists them. When the word is close to an id, the record suggests it.
+lists them. When the word is close to an id, the record suggests it. A
+compiler id in brackets, such as `[type-unknown-name]`, is not in the table:
+contract/reference/DIAGNOSTICS.md shows a program each one refuses.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -731,8 +733,10 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
-with `exact check app.contract --json | exact fix -`.
+and structured fixes (LLP 1223.003 D2). The message starts with the compiler's
+id in brackets, such as `[type-unknown-name]`; contract/reference/DIAGNOSTICS.md
+shows a program each id refuses. Machine-applicable edits apply directly with
+`exact check app.contract --json | exact fix -`.
 
 Failing input:
   --- app.contract
