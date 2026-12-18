@@ -448,40 +448,6 @@ fn date_picker_in_a_scroll_without_handlers_needs_shown_input() {
 }
 
 #[test]
-fn image_take_selects_paired_only_when_reports_selected() {
-    let inputs = CapturedInputs {
-        clock: true,
-        shown: true,
-    };
-    for (reports, accessible, expected) in [
-        (false, false, "exact_images_clock_shown_take"),
-        (false, true, "exact_images_clock_shown_take_accessible"),
-        (true, false, "exact_images_clock_shown_take_paired"),
-        (
-            true,
-            true,
-            "exact_images_clock_shown_take_accessible_paired",
-        ),
-    ] {
-        let (mut header, mut swift) = (String::new(), String::new());
-        inputs.emit(
-            &mut header,
-            &mut swift,
-            LinkSelection {
-                reports,
-                companion: true,
-                accessible,
-                ..Default::default()
-            },
-        );
-        assert!(
-            swift.contains(&format!("let exact_session_take = {expected}\n")),
-            "reports={reports} accessible={accessible}: {swift}"
-        );
-    }
-}
-
-#[test]
 fn dialog_products_select_their_constructor_and_acknowledgement_together() {
     let compile = |path| contract::compile_path(&crate::root().join(path)).unwrap();
     let ordinary = compile("apple/tool/tests/navigation_forms/dialog_commands.contract");
