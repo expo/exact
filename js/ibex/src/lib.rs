@@ -631,6 +631,10 @@ impl IbexEngine {
                 if self.web_events {
                     crate::web_events::register_dispatcher(&mut shell);
                 }
+                #[cfg(feature = "intl")]
+                if self.intl_provider.is_some() {
+                    crate::intl::register_number_methods(&mut shell);
+                }
                 self.pooled_vm = Some(shell);
             }
             let deadline = self.deadline();
