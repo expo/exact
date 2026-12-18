@@ -829,7 +829,8 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
             Event::Text { node, text }
         }
         Step::Back { .. } => Event::Back,
-        Step::Clock { arg, .. } if arg == "data" || arg == "settle" => return settle(client),
+        Step::Clock { arg, .. } if arg == "data" => return settle(client),
+        Step::Clock { arg, .. } if arg == "settle" => return clock_settle(client),
         Step::Clock { arg, .. } if arg.starts_with("until ") => {
             return clock_until(client, arg);
         }
@@ -879,6 +880,27 @@ fn advance(client: &Client, mut step: TestClock) -> Result<(), String> {
         let Some(next) = result? else { return Ok(()) };
         settle(client)?;
         step = next;
+    }
+}
+
+fn clock_settle(client: &Client) -> Result<(), String> {
+    let mut rounds = 0;
+    loop {
+        settle(client)?;
+        let Answer::TestDeadline(next) = call(client, Op::TestDeadline)? else {
+            return Err("the session did not return its next deadline".into());
+        };
+        let Some(next) = next?.filter(|d| d.at_ms <= d.now_ms + 1.) else {
+            return Ok(());
+        };
+        if rounds == 16 {
+            return Err(format!(
+                "After {rounds} rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly."
+            ));
+        }
+        let by_ms = (next.at_ms - next.now_ms).max(0.);
+        advance(client, TestClock::Advance(by_ms))?;
+        rounds += 1;
     }
 }
 
