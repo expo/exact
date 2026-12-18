@@ -193,40 +193,9 @@ impl Scope for CallerScope<'_> {
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
-    fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
-        self.base.derive(id, pc)
-    }
-    fn resource(
-        &mut self,
-        index: u32,
-        part: exact_core_eval::ResourcePart,
-        pc: usize,
-    ) -> Result<Value, Trap> {
-        self.base.resource(index, part, pc)
-    }
-    fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
-        self.base.mutation(index, failed, pc)
-    }
-    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.base.resource_failure(index, pc)
-    }
-    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.base.mutation_failure(index, pc)
-    }
-    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
-        self.base.executable(id)
-    }
+    crate::forward_reads!(base);
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         self.context.cut(region)
-    }
-    fn clock(&mut self) -> Option<f64> {
-        self.base.clock()
-    }
-    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
-        self.base.routes()
-    }
-    fn refuse(&mut self, intent: &str, message: &str) {
-        self.base.refuse(intent, message)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.context
@@ -245,9 +214,6 @@ impl Scope for CallerScope<'_> {
             .item(depth)
             .map(|(_, i)| Value::Number(i as f64))
             .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
-        self.base.reads()
     }
 }
 
@@ -307,6 +273,12 @@ pub trait Sole {
     /// Charge the enclosing traversal before it evaluates the next site.
     fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap>;
     fn release_outer(&mut self, bytes: usize);
+    fn outer_bytes(&self) -> usize {
+        0
+    }
+    fn retain(&mut self, _path: &str, _outer: usize) -> bool {
+        false
+    }
     fn panel_facts(&mut self, facts: Box<dyn core::any::Any>);
     fn collects_panel_facts(&self) -> bool;
     /// The panel facts of the rows of the window at the node `node`, as this render leaves
@@ -345,6 +317,21 @@ pub trait Sole {
 }
 pub type Hook<'h> = Option<&'h mut dyn Sole>;
 
+impl Enclosing {
+    fn item<'a>(&'a self, scope: &'a mut dyn Scope, track_owned: bool) -> super::Item<'a> {
+        super::Item {
+            region: Some(self.region),
+            value: self.value.as_ref(),
+            index: self.index,
+            outer: scope,
+            context: self.context.clone(),
+            initializing: Default::default(),
+            track_owned,
+            track: None,
+        }
+    }
+}
+
 /// Run `f` in the scope `frames` enclose, outermost first, over `scope`.
 pub fn within<T>(
     frames: &[Enclosing],
@@ -367,16 +354,7 @@ pub(crate) fn within_tracking<T>(
                 let mut frame = call.frame(e.region, &e.context, scope, track_owned, None);
                 return within_tracking(rest, &mut frame, track_owned, f);
             }
-            let mut item = super::Item {
-                region: Some(e.region),
-                value: e.value.as_ref(),
-                index: e.index,
-                outer: scope,
-                context: e.context.clone(),
-                initializing: Default::default(),
-                track_owned,
-                track: None,
-            };
+            let mut item = e.item(scope, track_owned);
             within_tracking(rest, &mut item, track_owned, f)
         }
     }
@@ -725,6 +703,17 @@ fn fill_callers(p: &Plan, scopes: &[ComponentScope]) -> Vec<bool> {
     marked
 }
 
+fn charge_binding(
+    hook: &mut Option<&mut (dyn Sole + '_)>,
+    p: &Plan,
+    value: Option<Value>,
+) -> Result<Option<Value>, Trap> {
+    if let (Some(keep), Some(v)) = (hook.as_deref_mut(), &value) {
+        keep.charge_outer(p, v.text_len())?;
+    }
+    Ok(value)
+}
+
 impl Forest {
     fn scoped(&self, arm: usize) -> bool {
         self.stateful || self.fill_callers.get(arm) == Some(&true)
@@ -757,6 +746,28 @@ impl Forest {
         )?;
         Ok((rows, live))
     }
+
+    // Each slot can read the values initialized before it in this arm.
+    fn initialize_arm(
+        &self,
+        next: usize,
+        p: &Plan,
+        frame: &mut super::Item<'_>,
+    ) -> Result<alloc::collections::BTreeMap<u32, Value>, Trap> {
+        for (slot, body) in &self.initializers[next] {
+            let value = exact_core_eval::run(body, p, frame)?;
+            let ty = p.slot(*slot).ty;
+            if !value.conforms(p, ty) {
+                return Err(Trap::SlotValue {
+                    slot: slot.0 as usize,
+                    typed: value.typed(p, ty),
+                });
+            }
+            frame.initializing.insert(slot.0, value);
+        }
+        Ok(core::mem::take(&mut frame.initializing))
+    }
+
     /// One branch of a region at `path`, keyed `key`, in its frame: the arm's state and
     /// its nodes, appended to `rows`.
     #[allow(clippy::too_many_arguments)]
@@ -794,20 +805,7 @@ impl Forest {
                 frame.value.cloned(),
                 frame.index,
                 Some(at.region),
-                || {
-                    for (slot, body) in &self.initializers[next] {
-                        let value = exact_core_eval::run(body, p, frame)?;
-                        let ty = p.slot(*slot).ty;
-                        if !value.conforms(p, ty) {
-                            return Err(Trap::SlotValue {
-                                slot: slot.0 as usize,
-                                typed: value.typed(p, ty),
-                            });
-                        }
-                        frame.initializing.insert(slot.0, value);
-                    }
-                    Ok(core::mem::take(&mut frame.initializing))
-                },
+                || self.initialize_arm(next, p, frame),
             )?
         } else {
             context.clone()
@@ -1005,6 +1003,7 @@ impl Forest {
         slots: ScopePath<'_>,
     ) -> Result<(), Trap> {
         let sites = self.tree.children(at);
+        let split = !sites.is_empty() && scope.siblings().is_some();
         for (position, (_, site)) in sites.iter().enumerate() {
             // Only the final sibling can extend the arm address in place.
             let mut path = match &mut prefix {
@@ -1017,6 +1016,9 @@ impl Forest {
             };
             path.push('/');
             push_decimal(&mut path, position);
+            if split && budget.reuse(scope, position, &path, rows.len(), hook) {
+                continue;
+            }
             match site {
                 Site::Node(id) => {
                     if !p.node(NodesId(*id)).handlers.is_empty() {
@@ -1061,12 +1063,7 @@ impl Forest {
                             })
                         };
                         value
-                            .and_then(|value| {
-                                if let (Some(keep), Some(value)) = (hook.as_deref_mut(), &value) {
-                                    keep.charge_outer(p, value.text_len())?;
-                                }
-                                Ok(value)
-                            })
+                            .and_then(|v| charge_binding(hook, p, v))
                             .map_err(|e| e.at(ReadSite::Binding(*id)))
                     })?;
                     let sole = hook.as_deref_mut().and_then(|h| {
@@ -1178,6 +1175,9 @@ impl Forest {
                         )?;
                     }
                 }
+            }
+            if split {
+                budget.finish(scope, position, rows.len(), hook);
             }
         }
         Ok(())

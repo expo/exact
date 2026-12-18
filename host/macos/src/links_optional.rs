@@ -782,7 +782,7 @@ extension SessionView {
     if selected.open_url {
         swift.push_str(include_str!("../swift/OpenURL.swift"));
     } else {
-        swift.push_str("struct MacURLCommand { @inline(__always) func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
+        swift.push_str("struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
     }
     if hrefs {
         swift.push_str(
@@ -1433,12 +1433,7 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       continue
     }
     let scope: ExactSceneColourScope? = snapshot.row(id, .colourscope)
-    let desired: NSAppearance?
-    switch scope?.scheme {
-    case 1: desired = NSAppearance(named: .aqua)
-    case 2: desired = NSAppearance(named: .darkAqua)
-    default: desired = nil
-    }
+    let desired = macSchemeAppearance(scope?.scheme ?? 0)
     if desired != nil { host.installedColourScopes.insert(id) }
     else { host.installedColourScopes.remove(id) }
     if view.appearance?.name != desired?.name {
