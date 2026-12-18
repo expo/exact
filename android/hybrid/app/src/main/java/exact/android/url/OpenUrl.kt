@@ -10,6 +10,13 @@ import java.net.URISyntaxException
 
 internal const val EXACT_OPEN_URL = true
 
+// Even a host without ExactApplication needs an epoch that the UI can read after posting.
+internal fun urlApp(plan: ByteArray, shared: Long?): Long {
+    val app = shared ?: Native.appCreate(plan)
+    check(app != 0L) { "URL delivery requires an Android app session" }
+    return app
+}
+
 internal object OpenUrlNative {
     @JvmStatic external fun take(handle: Long, epoch: Long): Array<String>?
 }
@@ -30,12 +37,12 @@ internal fun openUrlScheme(text: String): String? {
 }
 
 internal fun ExactActivity.drainOpenUrls(handle: Long, app: Long, active: () -> Boolean) {
-    val epoch = if (app == 0L) 0L else Native.appAuthEpoch(app)
+    val epoch = Native.appAuthEpoch(app)
     val urls = OpenUrlNative.take(handle, epoch) ?: return
     postOwnerResult {
         if (!active() || isDestroyed || isFinishing) return@postOwnerResult
         for (text in urls) {
-            if (app != 0L && epoch != Native.appAuthEpoch(app)) return@postOwnerResult
+            if (epoch != Native.appAuthEpoch(app)) return@postOwnerResult
             val scheme = openUrlScheme(text)
             if (scheme == null) {
                 Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")

@@ -201,7 +201,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     run_checked(
         Command::new("javac")
-            .args(["--release", "17", "-d"])
+            .args(["--release", "17", "-cp"])
+            .arg(&android_jar)
+            .arg("-d")
             .arg(&stub_android_classes)
             .args(&jvm_stubs),
         "javac jvm stubs",
@@ -219,6 +221,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
@@ -280,7 +283,16 @@ object PlainStubParityTest {
         check(!ROOT_SETTINGS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
+        check(!SCROLL_SNAP)
         val s = SceneState()
+        val rail = SceneNode(4).apply {
+            width = 240f
+            contentWidth = 720f
+            scrollX = 156f
+        }
+        val scroller = android.widget.OverScroller(null)
+        check(!scroller.releaseScroll(s, rail, true, 0f, 50, 1f))
+        check(scroller.releaseScroll(s, rail, true, 400f, 50, 1f) && scroller.finalX == 256)
         val p = SceneNode(1).apply {
             kind = KIND_BOX
             width = 200f
@@ -404,6 +416,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
+    fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let app = fs::read(classes.join("exact/android/ExactApplication.class")).unwrap();
@@ -543,23 +556,62 @@ fn open_url_across_jni() {
     let mut ids = Vec::new();
     for (name, update) in [("command", ""), ("update", "    label = \"Done\"\n")] {
         let plan = contract::compile(&format!(
-            r#"component App:
+            r#"
+routes nav
+  home "/" Home
+    when signedIn else redirect login
+  login "/login" Login
+  notfound NotFound
+
+component App
+  state signedIn = true
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/login")
+  provide
+    signOut = signOut
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Home
   state label = "Open"
-  action go:
+  action go
 {update}    openURL("app-settings:")
     openURL("https://example.com")
     openURL("EDITOR://item/🚀")
-  view:
-    button press=go testId="open":
-      text label
+  inject
+    signOut: action
+  view
+    column
+      button press=go testId="open"
+        text label
+      button press=signOut testId="sign-out"
+        text "Sign Out"
+
+component Login
+  view
+    text "Please Sign In"
+
+component NotFound
+  props
+    url: string
+  view
+    text url
 "#
         ))
         .unwrap();
+        assert!(!plan.route_guards.is_empty());
         let bytes = plan.encode();
         fs::write(stage.0.join(format!("{name}.plan")), &bytes).unwrap();
-        let mut session = exact_android::Session::boot(
-            &bytes,
+        let app = exact_android::window::AndroidApp::from_bytes(&bytes).unwrap();
+        let mut session = exact_android::Session::new_in_app(
+            &app,
             1,
+            true,
+            false,
+            "/",
+            None,
             exact_engine_api::Viewport {
                 width: 390.0,
                 height: 844.0,
@@ -567,14 +619,17 @@ fn open_url_across_jni() {
             },
             Default::default(),
             exact_android::FixedMeasure,
+            || {},
         )
         .unwrap();
         let mut mirror = wire::Mirror::default();
         mirror.apply(session.take_delta().unwrap());
-        let id = mirror.by_test_id("open").unwrap();
-        ids.push((id, mirror.nodes[&id].generation));
+        for test_id in ["open", "sign-out"] {
+            let id = mirror.by_test_id(test_id).unwrap();
+            ids.push((id, mirror.nodes[&id].generation));
+        }
     }
-    assert_eq!(ids[0], ids[1]);
+    assert_eq!(ids[..2], ids[2..]);
     run_checked(
         Command::new("java")
             .arg("-cp")
@@ -582,8 +637,74 @@ fn open_url_across_jni() {
             .arg("exact.android.OpenUrlTest")
             .arg(lib.canonicalize().unwrap())
             .arg(&stage.0)
-            .arg(ids[0].0.to_string())
-            .arg(ids[0].1.to_string()),
+            .args(
+                ids[..2]
+                    .iter()
+                    .flat_map(|(id, generation)| [id.to_string(), generation.to_string()]),
+            ),
         "java OpenUrlTest",
     );
+}
+
+/// Compiles `AppFiles` with five seeded copies, each in a package of its own, and runs
+/// `AppFilesTest`, which requires the real reader to pass and each copy to fail.
+#[test]
+#[ignore = "compiles the Android app file reader with kotlinc and runs AppFilesTest on the JVM"]
+fn app_files_resolve_like_apple_and_refuse_each_seed() {
+    let Some(kotlinc) = find_kotlinc() else {
+        eprintln!("Android JVM test unavailable (exit 77): kotlinc not found");
+        std::process::exit(77);
+    };
+    let root = repo_root().join("android/hybrid");
+    let reader = root.join("app/src/main/java/exact/android/images/AppFiles.kt");
+    let source = fs::read_to_string(&reader).unwrap();
+    let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let stage = TempDir(
+        std::env::temp_dir().join(format!("exact-app-files-{}-{nanos}", std::process::id())),
+    );
+    fs::create_dir_all(&stage.0).unwrap();
+    let mut compile = Command::new(kotlinc);
+    compile.args(["-jvm-target", "17"]).arg(&reader);
+    let seeds = [
+        ("dots", r#" || it == "..""#, ""),
+        ("backslash", r" || it == '\\'", ""),
+        (
+            "links",
+            "BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)",
+            "BasicFileAttributes::class.java)",
+        ),
+        ("percent", " || it == '%'", ""),
+        ("limit", " || size > limit", ""),
+        ("roots", r#"File(cacheDir, "tmp")"#, "cacheDir"),
+        ("unmount", "held.keys.retainAll { urlOf(it) in shown }", ""),
+        ("misses", "        missed.clear()\n", ""),
+    ];
+    for (name, from, to) in seeds {
+        assert_eq!(source.matches(from).count(), 1, "{name} seed");
+        let seeded = source.replacen(
+            "package exact.android.images\n",
+            &format!("package exact.android.images.{name}\n"),
+            1,
+        );
+        let staged = stage.0.join(format!("{name}.kt"));
+        fs::write(&staged, seeded.replacen(from, to, 1)).unwrap();
+        compile.arg(staged);
+    }
+    let jar = stage.0.join("app-files.jar");
+    run_checked(
+        compile
+            .arg(root.join("tests/jvm/AppFilesTest.kt"))
+            .args(["-include-runtime", "-d"])
+            .arg(&jar),
+        "kotlinc AppFiles",
+    );
+    let stdout = run_checked(
+        Command::new("java")
+            .arg("-cp")
+            .arg(&jar)
+            .arg("exact.android.images.AppFilesTest")
+            .args(seeds.map(|(name, ..)| name)),
+        "java AppFilesTest",
+    );
+    assert!(stdout.contains("AppFilesTest passed"), "{stdout}");
 }

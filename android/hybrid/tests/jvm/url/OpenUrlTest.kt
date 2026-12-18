@@ -10,22 +10,32 @@ class ExactActivity {
     val isDestroyed = false
     val isFinishing = false
     val launched = mutableListOf<Pair<String, String>>()
-    fun postOwnerResult(action: Runnable) = action.run()
+    var posted: MutableList<Runnable>? = null
+    fun postOwnerResult(action: Runnable) {
+        posted?.add(action) ?: action.run()
+    }
     fun startActivity(intent: Intent) {
         launched.add(intent.action to intent.data.text)
     }
 }
 
+interface AuthFenceWaker {
+    fun onAuthFenceWake()
+}
+
 object Native {
-    @JvmStatic external fun create(plan: ByteArray, width: Float, height: Float, font: Float,
-        top: Float, right: Float, bottom: Float, left: Float, measurer: Any): Long
     @JvmStatic external fun takeDelta(h: Long): ByteArray?
     @JvmStatic external fun inFlightSeq(h: Long): Long
     @JvmStatic external fun acknowledgeDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean
     @JvmStatic external fun refuseDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean
     @JvmStatic external fun press(h: Long, rev: Long, node: Int, gen: Int, now: Long): Boolean
     @JvmStatic external fun destroy(h: Long)
-    fun appAuthEpoch(app: Long): Long = app
+    @JvmStatic external fun appCreate(plan: ByteArray): Long
+    @JvmStatic external fun appDestroy(app: Long)
+    @JvmStatic external fun appAuthEpoch(app: Long): Long
+    @JvmStatic external fun createInApp(app: Long, session: Long, primary: Boolean, rooted: Boolean, url: String,
+        nav: ByteArray?, kept: ByteArray?, width: Float, height: Float, font: Float,
+        top: Float, right: Float, bottom: Float, left: Float, measurer: Any, waker: AuthFenceWaker): Long
 }
 
 object OpenUrlTest {
@@ -54,19 +64,30 @@ object OpenUrlTest {
             check(openUrlScheme(invalid) == null) { invalid }
         }
         System.load(args[0])
-        for (mode in listOf("command", "ack", "refuse", "signed-out")) {
-            val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan")
-            val h = Native.create(plan.readBytes(), 390f, 844f, 16f, 0f, 0f, 0f, 0f, this)
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake() {}
+        }
+        val signedOut = setOf("sign-out", "sign-out-queued")
+        val ids = args.drop(2).map { it.toInt() }
+        for (mode in listOf("command", "ack", "refuse") + signedOut) {
+            val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
+            val app = urlApp(plan, null)
+            check(app != 0L && urlApp(plan, app) == app && Native.appAuthEpoch(app) == 0L)
+            val h = Native.createInApp(app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, this, waker)
             try {
                 check(h != 0L)
                 val activity = ExactActivity()
-                fun drain() = activity.drainOpenUrls(h, if (mode == "signed-out") 1 else 0) { true }
+                fun drain() = activity.drainOpenUrls(h, app) { true }
                 fun delta() = ByteBuffer.wrap(checkNotNull(Native.takeDelta(h))).order(ByteOrder.LITTLE_ENDIAN)
+                fun signOut(rev: Long) {
+                    check(Native.press(h, rev, ids[2], ids[3], 20))
+                    check(Native.appAuthEpoch(app) == 1L) { "sign-out left epoch ${Native.appAuthEpoch(app)}" }
+                }
                 val first = delta()
                 val rev = first.long
                 val gen = first.int
                 check(Native.acknowledgeDelta(h, Native.inFlightSeq(h), rev, gen))
-                check(Native.press(h, rev, args[2].toInt(), args[3].toInt(), 10))
+                check(Native.press(h, rev, ids[0], ids[1], 10))
                 if (mode == "command") {
                     check(Native.takeDelta(h) == null)
                 } else {
@@ -82,6 +103,17 @@ object OpenUrlTest {
                     } else {
                         check(Native.refuseDelta(h, seq, revision, generation))
                     }
+                    if (mode == "sign-out") signOut(revision)
+                    if (mode == "sign-out-queued") {
+                        // Sign out after the drain posts the launch to the UI.
+                        val queued = mutableListOf<Runnable>()
+                        activity.posted = queued
+                        drain()
+                        activity.posted = null
+                        check(queued.size == 1) { "drain queued ${queued.size}" }
+                        signOut(revision)
+                        queued.forEach(Runnable::run)
+                    }
                 }
                 drain()
                 drain()
@@ -90,11 +122,12 @@ object OpenUrlTest {
                     "android.intent.action.VIEW" to "https://example.com",
                     "android.intent.action.VIEW" to "editor://item/🚀",
                 )
-                check(activity.launched == if (mode == "refuse" || mode == "signed-out") emptyList() else expected) {
+                check(activity.launched == if (mode == "refuse" || mode in signedOut) emptyList() else expected) {
                     "$mode delivered ${activity.launched}"
                 }
             } finally {
                 Native.destroy(h)
+                Native.appDestroy(app)
             }
         }
     }

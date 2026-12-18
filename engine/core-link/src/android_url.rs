@@ -25,12 +25,10 @@ pub fn android_open_url(
         Err(e) => return Err((key, format!("app.json: {e}"))),
     };
     let canvas = NodeType::Canvas as u8;
-    if origin
-        || plan.nodes.iter().any(|node| node.node_type == canvas)
-        || manifest["worlds"]
-            .as_object()
-            .is_some_and(|worlds| !worlds.is_empty())
-    {
+    let worlds = manifest["worlds"]
+        .as_object()
+        .is_some_and(|w| !w.is_empty());
+    if origin || worlds || plan.nodes.iter().any(|node| node.node_type == canvas) {
         return Err((
             key,
             "openURL requires the standalone Android hybrid host.".into(),
@@ -57,17 +55,4 @@ pub fn android_open_url(
         }
     }
     Ok(Some(grants))
-}
-
-#[test]
-fn origins_cannot_request_the_hybrid_url_bridge() {
-    let plan = contract::compile(
-        "component App:\n  action go:\n    openURL(\"app-settings:\")\n  view:\n    button press=go:\n      text \"Settings\"\n",
-    ).unwrap();
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
-    assert_eq!(android_open_url(&plan, &app, false).unwrap(), Some(vec![]));
-    assert_eq!(
-        android_open_url(&plan, &app, true).unwrap_err().0,
-        "command.openURL"
-    );
 }

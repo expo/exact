@@ -6,6 +6,11 @@ use exact_engine_api::{StyledPlatform, Viewport};
 #[cfg(exact_core_product)]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 
+#[cfg(all(exact_native, exact_core_product))]
+pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap.is_some());
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) const SNAP: bool = true;
+
 #[cfg(exact_core_product)]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
     { LINKS.data.is_some() },
@@ -65,6 +70,10 @@ fn from_plan(
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     // Product links handle admission. The dynamic reader also needs the projections compiled into this host.
+    #[cfg(all(not(exact_core_product), not(exact_android_open_url)))]
+    if exact_core_plan::open_url_required(plan) {
+        return Err("Android openURL requires --cfg exact_android_open_url".into());
+    }
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     if exact_core_link::plan_uses_images(plan) {
         return Err(
@@ -137,7 +146,6 @@ fn from_plan(
     let mut engine = {
         let mut links = exact_core_link::dynamic(host.column)
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
-            .with_android_open_url(cfg!(exact_android_open_url))
             .with_wakelock(cfg!(exact_wakelock));
         links.property_mask =
             links.property_mask & !exact_core_plan::TABS | exact_core_plan::tabs(plan);
@@ -145,6 +153,7 @@ fn from_plan(
     };
     engine.set_native_button_sizing(true);
     engine.set_portable_symbols(true);
+    engine.set_drawn_bars(true);
     engine.set_back_to_first_tab(cfg!(feature = "back-to-first-tab"));
     if exact_core_plan::back_guards_required(plan) {
         engine.select_back_guards()?;

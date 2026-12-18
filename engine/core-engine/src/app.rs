@@ -606,22 +606,25 @@ where
 
     // A window can cross the fence before collection, behind an older
     // publication or while the host applies this one. Keep other commands.
-    fn discard_android_urls(&mut self) {
+    pub(super) fn discard_android_urls(
+        session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
+        window: &mut crate::WindowState,
+    ) {
+        use crate::HostCommand::OpenUrl;
         if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
             return;
         }
-        if let Some(session) = self.session.as_mut() {
+        if let Some(session) = session {
             session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
         }
-        let window = &mut self.window;
         window
             .pending_host_commands
-            .retain(|c| !matches!(c, crate::HostCommand::OpenUrl(_)));
+            .retain(|c| !matches!(c, OpenUrl(_)));
         window
             .resolved_host_commands
-            .retain(|c| !matches!(c, crate::HostCommand::OpenUrl(_)));
+            .retain(|c| !matches!(c, OpenUrl(_)));
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
-            commands.retain(|c| !matches!(c, crate::HostCommand::OpenUrl(_)));
+            commands.retain(|c| !matches!(c, OpenUrl(_)));
         }
     }
 
@@ -629,7 +632,6 @@ where
         if let Some(app) = &self.window.app {
             let next = app.broadcast_fence(self.view.scene.session(), self.url.clone());
             self.window.seen_auth_epoch = next;
-            self.discard_android_urls();
         }
     }
 
@@ -648,7 +650,7 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        self.discard_android_urls();
+        Self::discard_android_urls(self.session.as_mut(), &mut self.window);
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
