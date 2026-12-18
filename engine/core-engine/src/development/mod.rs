@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 mod authored_scroll;
+mod focus;
 mod menus;
 mod named;
 mod offline_images;
@@ -181,7 +182,8 @@ impl Compiled {
 #[derive(Clone)]
 pub(super) struct DevState {
     pub(super) authored: bool,
-    pub(super) focused_field: Option<(exact_core::SlotId, u32)>,
+    focused: Option<focus::Mount>,
+    autofocus: Option<Box<focus::Autofocus>>,
     pub(super) tracks_context: bool,
     pub(super) open_menu: Option<(exact_core::SlotId, u32)>,
     directory: PathBuf,
@@ -202,7 +204,8 @@ impl DevState {
     fn new(locations: Locations, viewport: Viewport) -> Self {
         Self {
             authored: false,
-            focused_field: None,
+            focused: None,
+            autofocus: None,
             tracks_context: false,
             open_menu: None,
             directory: PathBuf::from("."),
@@ -220,7 +223,10 @@ impl DevState {
     }
 
     pub(super) fn opened(&mut self) {
-        self.focused_field = None;
+        self.focused = None;
+        if let Some(autofocus) = self.autofocus.as_mut() {
+            **autofocus = Default::default();
+        }
         self.tracks_context = false;
         self.open_menu = None;
         if let Some(images) = self.offline_images.as_mut() {
@@ -422,6 +428,12 @@ impl CoreEngine {
         let mut dev = app.dev.clone();
         dev.authored = test;
         if test {
+            if app.plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == exact_schema::PropId::Autofocus as u16
+            }) {
+                dev.autofocus = Some(Box::default());
+            }
             dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
             dev.offline_images = offline_images::configured(&app.plan);
             if app
