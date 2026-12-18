@@ -670,11 +670,14 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for (kind, unsupported) in [
+    if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
+        contract_reason(reasons, "uikit_popover_unsupported", message);
+    }
+    for (kind, check) in [
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
-        if let Some((_, message)) = unsupported {
+        if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);
         }
     }
