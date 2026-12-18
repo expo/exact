@@ -25,6 +25,7 @@ const addresses = {
   'string-key': '/',
 };
 let root, browser;
+const engine = process.env.EXACT_KEYED_STACK_BROWSER ?? 'chromium';
 const covers = name => name.startsWith('covering-');
 const fragmentCases = new Set(['hash-minimal', 'href-minimal', 'hash-view', 'href-slot']);
 
@@ -39,7 +40,7 @@ beforeAll(async () => {
     });
     expect(await cargo.exited).toBe(0);
   }
-  browser = await suiteBrowser(process.env.EXACT_KEYED_STACK_BROWSER ?? 'chromium');
+  browser = await suiteBrowser(engine);
 }, 180000);
 
 afterAll(async () => {
@@ -150,6 +151,9 @@ async function drive(name, change = text => text, interruption, fixture = name) 
             expect(message).toMatch(/^Region fetch failed: regions\//);
             expect(await page.evaluate(() => !!globalThis.tampered)).toBe(false);
             expect(await frame(page)).toEqual(before);
+            // WebKit also reports the rejected module as a page error.
+            expect(errors.splice(0)).toEqual(engine === 'webkit'
+              ? ['Cannot load script due to integrity mismatch'] : []);
           }
         }
         const original = await page.evaluateHandle(() => document);
