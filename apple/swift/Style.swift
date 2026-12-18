@@ -14,9 +14,19 @@ func suppressLayerActions(_ layer: CALayer) {
 }
 
 final class SceneScroll: SceneScrollBase {
+  static let glassRoom: CGFloat = 8
   weak var host: SessionView?
   var hasClipMask = false
+  var hasGlassRoom = false
   var topPaintRank: CGFloat = 0
+  func claimGlassRoom() {
+    guard !hasGlassRoom else { return }
+    hasGlassRoom = true
+    host?.clip(UInt32(clamping: tag), self)
+  }
+  func dropGlassRoom() {
+    hasGlassRoom = false
+  }
   var hasFocusableChildren = false
   override var bounds: CGRect {
     didSet {
@@ -298,7 +308,8 @@ extension SessionView {
     let (r, scroll): (ExactSceneClipRect?, SceneScroll?) = (
       snapshot?.row(id, .cliprect), view as? SceneScroll
     )
-    if let scroll, scroll.clipsToBounds != (r != nil) { scroll.clipsToBounds = r != nil }
+    let clipToBounds = (r != nil) && !(scroll?.hasGlassRoom ?? false)
+    if let scroll, scroll.clipsToBounds != clipToBounds { scroll.clipsToBounds = clipToBounds }
     func clearClip() {
       if view.layer.mask != nil { view.layer.mask = nil }
       if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
@@ -311,12 +322,14 @@ extension SessionView {
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
     let rounded = painted.map { hasCornerRadii($0) } ?? false
     #if NAV_CHROME && VIEWPORT && SCROLL
-      if !rounded, scroll?.superview is SceneContent, fullListClip(id, r) {
+      if !rounded, scroll?.hasGlassRoom != true, scroll?.superview is SceneContent,
+        fullListClip(id, r)
+      {
         return clearClip()
       }
     #endif
     #if BOX_PAINT
-      if let scroll,
+      if let scroll, !scroll.hasGlassRoom,
         scroll.clipsToBounds && r.x == 0 && r.y == 0
           && CGFloat(r.width) == stripClipWidth(view, view.bounds.width)
           && CGFloat(r.height) == view.bounds.height
@@ -328,14 +341,18 @@ extension SessionView {
     let mask = (view.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
     suppressLayerActions(mask)
     let bounds = paintBounds(id, view)
+    let baseRect = CGRect(
+      x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height))
+    let clipRect =
+      (scroll?.hasGlassRoom == true)
+      ? baseRect.insetBy(dx: -SceneScroll.glassRoom, dy: -SceneScroll.glassRoom)
+      : baseRect
     (mask.frame, mask.path) = (
       bounds,
       CGPath(
-        rect: CGRect(
-          x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.width), height: CGFloat(r.height)),
-        transform: nil)
+        rect: clipRect, transform: nil)
     )
-    if rounded, let p = painted {
+    if rounded, scroll?.hasGlassRoom != true, let p = painted {
       mask.path = roundedClipPath(p, in: r, size: bounds.size)
     }
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
@@ -361,7 +378,7 @@ extension SessionView {
       if view.layer.cornerRadius != fallbackRadius { view.layer.cornerRadius = fallbackRadius }
       return
     }
-    if let scroll = view as? SceneScroll, scroll.clipsToBounds, let layer,
+    if let scroll = view as? SceneScroll, !scroll.hasGlassRoom, scroll.clipsToBounds, let layer,
       r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
         && CGFloat(r.height) == view.bounds.height,
       applyNativeCornerClip(scroll, layer)

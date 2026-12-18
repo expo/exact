@@ -21,6 +21,11 @@ private final class GlassHostAssocKey {
 }
 
 private final class GlassEffectView: UIVisualEffectView {
+  var needsGlassRoom = false
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil, needsGlassRoom { claimNearestGlassRoom(from: self) }
+  }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return (hit === self || hit === contentView) ? nil : hit
@@ -35,6 +40,18 @@ func layoutTextMaterial(_ editor: UITextView) {
     effect.frame != editor.bounds
   {
     effect.frame = editor.bounds
+  }
+}
+
+@MainActor
+private func claimNearestGlassRoom(from view: UIView) {
+  var up = view.superview
+  while let current = up {
+    if let scroll = current as? SceneScroll {
+      scroll.claimGlassRoom()
+      return
+    }
+    up = current.superview
   }
 }
 
@@ -216,6 +233,11 @@ final class GlassHost {
         interactive: isInteractive,
         tint: tint)
     }
+    let interactiveGlass = !isGroup && isGlassMaterial(row.material) && isInteractive
+    if let ev = entry.effectView as? GlassEffectView {
+      ev.needsGlassRoom = interactiveGlass
+    }
+    if interactiveGlass { claimNearestGlassRoom(from: hostView) }
 
     #if APPEARANCE
       let clipSource: CALayer? =

@@ -53,7 +53,10 @@ struct ExactSceneTextColour {
 }
 
 final class SceneBox: UIView { weak var host: SessionView? }
-final class SceneScroll: UIScrollView { weak var host: SessionView? }
+final class SceneScroll: UIScrollView {
+  weak var host: SessionView?
+  func claimGlassRoom() {}
+}
 
 final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
