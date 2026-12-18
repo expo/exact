@@ -12,7 +12,10 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
-        if prefix == "exact_worker_" && (self.wakelock || self.orientationlock) {
+        if !self.wakelock && !self.orientationlock {
+            return Ok(());
+        }
+        if prefix == "exact_worker_" {
             return Err("Screen requests need a main-thread UIKit session. Set apple.workerEngine to false in app.json.".into());
         }
         if self.wakelock {
@@ -33,6 +36,27 @@ impl Selected {
             sources.push(dir.join("OrientationPolicy.swift"));
             sources.push(dir.join("OrientationLock.swift"));
         }
+        let mut hook = |name: &str, wake: &str, lock: &str| {
+            writeln!(registry, "@MainActor func {name}(_ view: SessionView) {{").unwrap();
+            if self.wakelock {
+                writeln!(registry, "  {wake}(view)").unwrap();
+            }
+            if self.orientationlock {
+                writeln!(registry, "  {lock}(view)").unwrap();
+            }
+            registry.push_str("}\n");
+        };
+        hook(
+            "updateScreenWindow",
+            "updateWakelockWindow",
+            "syncOrientationLock",
+        );
+        hook("syncScreenRequests", "syncWakelock", "syncOrientationLock");
+        hook(
+            "closeScreenRequests",
+            "closeWakelock",
+            "closeOrientationLock",
+        );
         Ok(())
     }
 }

@@ -84,6 +84,33 @@ fn orientationlock_links_its_record_and_reader_independently_of_wake() {
                 orientation
             );
             assert_eq!(sources.iter().any(|p| p.ends_with("Wakelock.swift")), wake);
+            for (hook, wake_call, lock_call) in [
+                (
+                    "updateScreenWindow",
+                    "updateWakelockWindow",
+                    "syncOrientationLock",
+                ),
+                ("syncScreenRequests", "syncWakelock", "syncOrientationLock"),
+                (
+                    "closeScreenRequests",
+                    "closeWakelock",
+                    "closeOrientationLock",
+                ),
+            ] {
+                let signature = format!("func {hook}(_ view: SessionView) {{");
+                let body = registry
+                    .split_once(&signature)
+                    .map(|(_, rest)| rest.split_once('}').unwrap().0);
+                assert_eq!(body.is_some(), wake || orientation, "{hook}");
+                if let Some(body) = body {
+                    assert_eq!(body.contains(&format!("{wake_call}(view)")), wake, "{hook}");
+                    assert_eq!(
+                        body.contains(&format!("{lock_call}(view)")),
+                        orientation,
+                        "{hook}"
+                    );
+                }
+            }
             if !orientation && !wake {
                 assert!(header.is_empty() && registry.is_empty() && sources.is_empty());
             }

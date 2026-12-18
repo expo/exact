@@ -654,20 +654,23 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    let mut unlinked = |kind: &str, message: &str| {
+    let mut unsupported = |kind: &str, message: &str| {
         push(reasons, kind, message, Some("app.contract"), None);
     };
-    for (kind, unsupported) in [
+    if let Some(message) = crate::popovers::inspect(plan, |_, _| false).message() {
+        unsupported("uikit_popover_unsupported", &message);
+    }
+    for (kind, check) in [
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
-        if let Some((_, message)) = unsupported {
-            unlinked(kind, message);
+        if let Some((_, message)) = check {
+            unsupported(kind, message);
         }
     }
     if uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES) {
-        unlinked(
+        unsupported(
             "scroll_policy_unlinked",
             "Authored scroll insets require a per-app UIKit link.",
         );
@@ -678,13 +681,13 @@ fn classify_plan(
             &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
         )
     {
-        unlinked(
+        unsupported(
             "view_margins_unlinked",
             "View margins require a per-app UIKit link.",
         );
     }
     if system_bars(plan) {
-        unlinked(
+        unsupported(
             "system_bars_unlinked",
             "Status bar style and system bar visibility require a per-app UIKit link.",
         );
