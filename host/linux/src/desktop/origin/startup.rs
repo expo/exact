@@ -19,10 +19,20 @@ impl Prompt {
             .cancel_button(0)
             .default_button(0)
             .build();
-        matches!(
-            select(closing, dialog.choose_future(Some(window))).await,
-            Either::Right((Ok(1), _))
-        )
+        let cancel = gtk4::gio::Cancellable::new();
+        let (reply, choice) = futures_channel::oneshot::channel();
+        dialog.choose(Some(window), Some(&cancel), move |result| {
+            let _ = reply.send(matches!(result, Ok(1)));
+        });
+        match select(closing, choice).await {
+            Either::Right((retry, _)) => retry.unwrap_or(false),
+            Either::Left((_, choice)) => {
+                // GTK must finish dismissing the dialog before we destroy its parent.
+                cancel.cancel();
+                let _ = choice.await;
+                false
+            }
+        }
     }
 }
 
