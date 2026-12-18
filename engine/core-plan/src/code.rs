@@ -1367,12 +1367,23 @@ pub fn binding_literal_value(
 pub fn binding_closed_values(
     p: &exact_plan::Plan,
     b: &exact_plan::BindingsRow,
+    add: impl FnMut(exact_plan::Value) -> Option<()>,
+) -> Option<()> {
+    binding_closed_values_with::<0>(p, b, true, add)
+}
+
+/// Like [`binding_closed_values`], with the selected guard calls. Border admission
+/// requires distinct conditional results when proving a side has its own colour.
+pub fn binding_closed_values_with<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    allow_identical_arms: bool,
     mut add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
     if let Some(value) = binding_literal_value(p, b) {
         return add(value);
     }
-    domain::values::<0>(p, b, true, true, add)
+    domain::values::<SELECT>(p, b, allow_identical_arms, true, add)
 }
 
 /// An authored press action or link can turn a label into a press target.
