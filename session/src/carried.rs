@@ -65,7 +65,7 @@ where
 }
 
 impl AppCarriers {
-    /// Let a CLI session bundle app.ts when the entry imports other modules.
+    /// Let a CLI session build imported scripts and fixed Rust queries.
     pub fn with_builder(process: Carrying, build: crate::cli::AppBuilder) -> Self {
         Self {
             build: Some(build),
@@ -586,14 +586,18 @@ pub(crate) fn module_carrier(
     plan: Vec<u8>,
     module: ModuleFactory,
 ) -> Result<Hostless, String> {
-    let mut carried = Hostless::new(
-        Err("The app.ts module thread closed. Reopen the session.".into()),
+    let (mut carried, hear) = module_inbox();
+    carried.running = Some(Running::Module(module(app, plan, hear)?));
+    Ok(carried)
+}
+
+fn module_inbox() -> (Hostless, ModuleNotice) {
+    let carried = Hostless::new(
+        Err("The module closed. Reopen the session.".into()),
         CarrierStarts::default(),
     );
     let inbox = carried.inbox.clone();
-    let ask = module(app, plan, Arc::new(move |heard| inbox.put(0, heard)))?;
-    carried.running = Some(Running::Module(ask));
-    Ok(carried)
+    (carried, Arc::new(move |heard| inbox.put(0, heard)))
 }
 
 pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crate::Msg>) {
@@ -622,54 +626,81 @@ fn app_bytecode(
                 .ok_or("missing TypeScript declarations for app.ts")?;
             let expected =
                 exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-            build(app, &declarations.text, &expected)
+            (build.typescript)(app, &declarations.text, &expected)
                 .map_err(|e| format!("compile app.ts importing {import:?}: {e}"))
         }
     }
 }
 
+#[derive(Clone)]
+pub(super) enum Module {
+    Process,
+    TypeScript(Vec<u8>),
+    Fixed(Arc<crate::cli::RustAnswers>),
+}
+
+pub type ModuleWorker = Box<dyn Fn(String, Vec<u8>) -> Reply + Send>;
+
 impl crate::startup::SuiteBuild {
-    /// A suite can reuse immutable bytecode. Each engine gets a new module instance.
+    /// Share the build or its diagnostic across cases, with fresh script globals per engine.
     pub(super) fn worker(
         &self,
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
-    ) -> Result<exact_js_ibex::IbexCarrierWorker, String> {
-        let compile = || app_bytecode(app, plan, map, self.bundle);
-        let bytes = match &self.cache {
+    ) -> Result<Option<ModuleWorker>, String> {
+        let compile = || {
+            if let Some(build) = self.bundle {
+                if let Some(answers) = (build.rust)(app, plan)? {
+                    return Ok(Module::Fixed(Arc::new(answers)));
+                }
+            }
+            if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
+                return app_bytecode(app, plan, map, self.bundle).map(Module::TypeScript);
+            }
+            Ok(Module::Process)
+        };
+        let module = match &self.cache {
             Some(cell) => cell.get_or_init(compile).clone()?,
             None => compile()?,
         };
-        exact_js_ibex::IbexCarrierWorker::start(
-            plan.encode(),
-            bytes,
-            exact_js_api::EngineConfig::default(),
-            "exact-test-ibex",
-        )
+        let worker: ModuleWorker = match module {
+            Module::Process => return Ok(None),
+            Module::Fixed(answers) => Box::new(move |source, args| {
+                let key = (source, args);
+                match answers.get(&key) {
+                    Some(bytes) => Reply::Called(Ok(bytes.clone())),
+                    None => failed(&key.0, "Missing Rust answer for these arguments"),
+                }
+            }),
+            Module::TypeScript(bytes) => {
+                let worker = exact_js_ibex::IbexCarrierWorker::start(
+                    plan.encode(),
+                    bytes,
+                    exact_js_api::EngineConfig::default(),
+                    "exact-test-ibex",
+                )?;
+                Box::new(move |source, args| worker.call(source, args))
+            }
+        };
+        Ok(Some(worker))
     }
 }
 
-pub(super) fn inline_ibex_carrier(
-    app: &Path,
-    worker: exact_js_ibex::IbexCarrierWorker,
+pub(super) fn inline_carrier(
+    worker: ModuleWorker,
     tell: std::sync::mpsc::Sender<crate::Msg>,
-) -> Result<Hostless, String> {
-    let carried = module_carrier(
-        app,
-        Vec::new(),
-        Box::new(move |_app, _plan, hear| {
-            Ok(Box::new(move |asked: Asked| {
-                let reply = worker.call(asked.source, asked.args);
-                hear(Heard::Answered(exact_engine_carrier::Answered {
-                    key: asked.key,
-                    reply,
-                }));
-            }))
-        }),
-    )?;
+) -> Hostless {
+    let (mut carried, hear) = module_inbox();
+    carried.running = Some(Running::Module(Box::new(move |asked| {
+        let reply = worker(asked.source, asked.args);
+        hear(Heard::Answered(exact_engine_carrier::Answered {
+            key: asked.key,
+            reply,
+        }));
+    })));
     arm_session(&carried, tell);
-    Ok(carried)
+    carried
 }
 
 pub(crate) type Hostless = Carried<(u64, Ticket)>;
