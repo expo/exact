@@ -1,7 +1,17 @@
 import { proseLines } from '../markdown-fences.ts';
-import { PUBLISHED_BANNER, hasPublishedBanner, stripPublishedBanner } from './markdown-headings.ts';
 
-export { PUBLISHED_BANNER, hasPublishedBanner, stripPublishedBanner };
+export const PUBLISHED_BANNER =
+  '<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->';
+
+const LEADING_BANNERS = /^(?:<!--\s*Published on exact\.expo\.dev\b[^\r\n]*?-->[ \t]*(?:\r?\n)+)+/;
+
+export function stripPublishedBanner(markdown: string): string {
+  return markdown.replace(LEADING_BANNERS, '');
+}
+
+export function hasPublishedBanner(markdown: string): boolean {
+  return LEADING_BANNERS.test(markdown);
+}
 
 export const AUTO_GENERATED_MAIN_SOURCES = new Set([
   '@main/cli/REFERENCE.md',
@@ -39,7 +49,6 @@ export const LEGACY_LEAK_CEILING: Record<string, Partial<Record<HygieneProblemKi
   '@main/apps/notes/README.md': { 'internal-harness': 1 },
   '@main/modules/AUTHORING.md': { 'llp-citation': 1 },
   '@main/game/GUIDE.md': { 'llp-citation': 4 },
-  '@main/toolchain/guides/store.md': { 'llp-citation': 1 },
 };
 
 const TODO_CHECKBOX = /^(?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[\s\]/;
