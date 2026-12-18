@@ -1731,8 +1731,10 @@ reports its clip once even if the new request leaves the origin unchanged.
 The worker may have prepared different rows while the list was inert.
 When an entry changes or disappears, retry pending writes after inset
 layout. A split can uncover a retained list without moving its frame.
-A deferred write belongs to the generation that requested it. An empty
-windowed list waits for its first rows. Unless a reveal has chosen the
+Keep deferred axes and their generation in the session, keyed weakly by
+view. Allocate the table on the first deferral. A plan without authored
+positions reserves zero bytes for it and for each scroller's requests.
+An empty windowed list waits for its first rows. Unless a reveal has chosen the
 window, the worker clamps the original request again as row measurements
 change the range. Test the follow tolerance against that clamped offset.
 For a changed vertical request above the start, AppKit uses the measured

@@ -26,8 +26,9 @@ extension ExactMacAppDelegate {
     let frame = list.frame
     let range = clip.scrollRange
     host.flushMacScrollReports()
-    precondition(host.snapshot?.inert(list.nodeId) == true && list.deferredWrite != nil)
-    precondition(host.deferredWrites.views?.contains(list) == true)
+    precondition(
+      host.snapshot?.inert(list.nodeId) == true
+        && host.deferredWrites[list] != nil)
     precondition(clip.scrollPosition.y == 0 && range.height == 8640)
     let before = host.scrollReports.postedCount
     window.setContentSize(NSSize(width: 1000, height: 520))
@@ -37,15 +38,14 @@ extension ExactMacAppDelegate {
     host.flushMacScrollReports()
     precondition(view("rows") === list && view("row-50") === row)
     precondition(list.frame == frame && clip.scrollRange == range)
-    guard clip.scrollPosition.y == 4500, list.deferredWrite == nil,
+    guard clip.scrollPosition.y == 4500, host.deferredWrites[list] == nil,
       host.scrollReports.postedCount == before + 1, host.scrollReports.pending[list.nodeId] == nil
     else {
       fatalError(
-        "split at \(clip.scrollPosition.y), deferred \(list.deferredWrite != nil), reports \(host.scrollReports.postedCount - before)"
+        "split at \(clip.scrollPosition.y), deferred \(host.deferredWrites[list] != nil), reports \(host.scrollReports.postedCount - before)"
       )
     }
     precondition(row.isDescendant(of: list.flippedDoc) && !row.isHiddenOrHasHiddenAncestor)
-    precondition(host.deferredWrites.views?.contains(list) == false)
     precondition(row.convert(row.bounds, to: list.flippedDoc).intersects(clip.documentVisibleRect))
   }
 }

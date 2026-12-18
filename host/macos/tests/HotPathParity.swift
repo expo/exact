@@ -616,10 +616,11 @@ func syncMacWorkspace(
 ) {}
 struct MacDeferredWrites {
   func remove(_ view: NSView) {}
+  func resume(_ view: NSView) {}
 }
 struct ScrollPositionWrites {
   init(_ revision: Revision, _ snapshot: Snapshot) {}
-  func apply(_ host: SessionView, _ revision: Revision) {}
+  func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
 }
 func drainMacWorldCommands(_ h: SessionView) {}
 func snapshotDocumentTitle(_ h: SessionView, _ s: Snapshot) -> String { "" }

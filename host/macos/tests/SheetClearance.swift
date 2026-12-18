@@ -10,11 +10,14 @@ class RecordingScrollView: NSScrollView {
 
 func appDialogRowsChanged(_ revision: Revision) -> Bool { !revision.dialogs.isEmpty }
 
-extension SessionView {
-  var deferredWrites: MacDeferredWrites { MacDeferredWrites() }
-}
+precondition(MemoryLayout<Plain.MacDeferredWrites>.size == 0)
 
-precondition(MemoryLayout<MacDeferredWrites>.size == 0)
+enum ScrollPositionWrites {
+  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
+    scroll.host?.changes.append(Double(axes))
+    scroll.moveClip(to: CGPoint(x: 0, y: 500))
+  }
+}
 
 struct Revision {
   struct Header { var whole = 0 }
@@ -58,17 +61,18 @@ MainActor.assumeIsolated {
   center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
   list.contentView.scrollToPosition(CGPoint(x: 0, y: 200))
   host.snapshot!.generation += 1
-  var applied = 0
-  list.deferredWrite = (host.snapshot!.generation, 2, { _, _ in applied += 1 })
+  host.deferredWrites.hold(list, generation: host.snapshot!.generation, axes: 2)
   center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  precondition(applied == 1, "the old gesture discarded the replacement's request")
-  precondition(host.ends.isEmpty && list.deferredWrite == nil)
+  precondition(
+    list.contentView.scrollPosition.y == 500, "the old gesture discarded the replacement's request")
+  precondition(host.changes == [2] && host.ends.isEmpty && host.deferredWrites[list] == nil)
   center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
   list.contentView.scrollToPosition(CGPoint(x: 0, y: 300))
-  list.deferredWrite = (host.snapshot!.generation, 2, { _, _ in applied += 1 })
+  host.deferredWrites.hold(list, generation: host.snapshot!.generation, axes: 2)
   host.snapshot!.generation += 1
   center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  precondition(applied == 1 && list.deferredWrite == nil, "stale write reached a replacement")
+  precondition(list.contentView.scrollPosition.y == 300, "stale write reached a replacement")
+  precondition(host.changes == [2] && host.deferredWrites[list] == nil)
 }
 
 MainActor.assumeIsolated {

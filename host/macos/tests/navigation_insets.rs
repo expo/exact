@@ -15,7 +15,15 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         assert!(selected.native_hints);
         let (_, links) = emit_links(&selected);
         assert!(links.contains("revision.scroll_positions"));
-        assert!(links.contains("NSHashTable<SceneScrollView>"));
+        assert!(links.contains("NSMapTable<SceneScrollView, Write>"));
+    }
+    for axis in ["scrollLeft", "scrollTop"] {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    scroll height=120 {axis}=0\n      text \"Row\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
+        assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
 }
 
@@ -67,7 +75,8 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
     let stub = &links[links.find("struct MacDeferredWrites").unwrap()
         ..links.find("struct ScrollPositionWrites").unwrap()];
     run_appkit(&[
-        stub,
+        &format!("enum Plain {{\n{stub}\n}}"),
+        include_str!("../swift/MacDeferredWrites.swift"),
         &scroll,
         include_str!("../swift/NoInspectorReader.swift"),
         include_str!("../swift/SectionHeaders.swift"),
@@ -148,8 +157,10 @@ fn navigation_scroll_insets_link_only_for_native_viewport_sessions() {
     let links = emit_links(&simple).1;
     assert!(!links.contains("ExactSceneScrollPolicy"));
     assert!(!links.contains("ExactSceneScrollPosition"));
-    assert!(!links.contains("NSHashTable<SceneScrollView>"));
-    assert!(!include_str!("../swift/Scroll.swift").contains("NSHashTable<SceneScrollView>"));
+    assert!(!links.contains("NSMapTable<SceneScrollView, Write>"));
+    let scroll = include_str!("../swift/Scroll.swift");
+    assert!(!scroll.contains("NSMapTable<SceneScrollView"));
+    assert!(!scroll.contains("var deferredWrite"));
     for attr in exact_schema::safe_area::SCROLL_PROPERTIES {
         let (key, value) = match attr {
             exact_schema::PropId::ScrollInsetAdjustment => ("inset-adjustment", "never"),

@@ -18,7 +18,6 @@ import QuartzCore
       } ?? false)
   scroll.updateExtent(
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
-  scroll.applyDeferredWrite()
 }
 
 struct MacWheelState {
@@ -190,12 +189,6 @@ final class SceneScrollView: NSScrollView {
   fileprivate var lastReportedOffset = 0.0
   var reportAxis: UInt32 = 0
   var snapAxis: UInt32 = 0
-  typealias ApplyPosition = @MainActor (SceneScrollView, UInt32) -> Void
-  var deferredWrite: (generation: UInt32, axes: UInt32, apply: ApplyPosition)? {
-    didSet {
-      if oldValue != nil && deferredWrite == nil { host?.deferredWrites.remove(self) }
-    }
-  }
   var isLiveScrolling = false {
     didSet {
       if isLiveScrolling {
@@ -204,7 +197,7 @@ final class SceneScrollView: NSScrollView {
         knob = nil
         discardDeferredPlacement(cancelWrite: false)
         flippedDoc.finishOrder()
-        applyDeferredWrite()
+        host?.deferredWrites.resume(self)
       }
     }
   }
@@ -862,22 +855,15 @@ final class SceneScrollView: NSScrollView {
     return range.maxY
   }
 
-  func applyDeferredWrite(resuming: Bool = true) {
-    guard let write = deferredWrite, !isLiveScrolling, host?.snapshot?.inert(nodeId) != true
-    else { return }
-    deferredWrite = nil
-    if host?.views[nodeId] === self, host?.snapshot?.node(nodeId)?.generation == write.generation {
-      write.apply(self, write.axes)
-      // The worker may have prepared a different band while the clip stayed still.
-      if resuming && listAnchor != nil {
-        host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
-        host?.scrollReports.needsFlushAfterDrain = true
-      }
-    }
+  // The worker may have prepared a different band while the clip stayed still.
+  func reportResumedClip() {
+    guard listAnchor != nil else { return }
+    host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
+    host?.scrollReports.needsFlushAfterDrain = true
   }
 
   func discardDeferredPlacement(cancelWrite: Bool = true) {
-    if cancelWrite { deferredWrite = nil }
+    if cancelWrite { host?.deferredWrites.remove(self) }
     pendingPosition = nil
     pendingShift = 0
     listAnchor?.liveStart = nil
@@ -1220,7 +1206,7 @@ final class SceneScrollView: NSScrollView {
     incarnation &+= 1
     reportAxis = 0
     snapAxis = 0
-    deferredWrite = nil
+    host?.deferredWrites.remove(self)
     isLiveScrolling = false
     wheelState = MacWheelState()
     syncAccessibility(label: "", identifier: "", hidden: false)

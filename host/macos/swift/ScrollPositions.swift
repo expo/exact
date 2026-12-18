@@ -1,31 +1,31 @@
-struct MacDeferredWrites {
-  var views: NSHashTable<SceneScrollView>?
-  func remove(_ scroll: SceneScrollView) { views?.remove(scroll) }
-}
-
 extension ScrollPositionWrites {
-  @MainActor func apply(_ host: SessionView, _ revision: Revision) {
+  @MainActor func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {
+    guard let snapshot = host.snapshot else { return }
     for row in writes {
       guard let scroll = host.views[row.node] as? SceneScrollView,
-        let generation = host.snapshot?.node(row.node)?.generation
+        let generation = snapshot.node(row.node)?.generation
       else { continue }
-      let pending = scroll.deferredWrite.flatMap { $0.generation == generation ? $0.axes : nil }
-      scroll.deferredWrite = (generation, row.axes | (pending ?? 0), Self.move)
-      scroll.applyDeferredWrite(resuming: pending != nil)
-      if macosHasRouter, scroll.deferredWrite != nil {
-        if host.deferredWrites.views == nil { host.deferredWrites.views = .weakObjects() }
-        host.deferredWrites.views?.add(scroll)
+      let pending = host.deferredWrites[scroll]
+      let held = pending.flatMap { $0.generation == generation ? $0.axes : nil }
+      let axes = row.axes | (held ?? 0)
+      if scroll.isLiveScrolling || snapshot.inert(row.node) {
+        host.deferredWrites.hold(scroll, generation: generation, axes: axes)
+      } else {
+        if pending != nil { host.deferredWrites.remove(scroll) }
+        Self.move(scroll, axes)
+        if held != nil { scroll.reportResumedClip() }
       }
     }
     // A split can uncover an unchanged scroller without placing it again.
-    if let pending = host.deferredWrites.views, pending.count > 0,
-      revision.header.tables & (1 << SceneTable.entry.rawValue) != 0
-    {
-      for scroll in pending.allObjects { scroll.applyDeferredWrite() }
+    guard let pending = host.deferredWrites.views, pending.count > 0 else { return }
+    let entriesChanged = revision.header.tables & (1 << SceneTable.entry.rawValue) != 0
+    for case let scroll as SceneScrollView in pending.keyEnumerator().allObjects
+    where entriesChanged || revision.header.whole != 0 || touched.contains(scroll.nodeId) {
+      host.deferredWrites.resume(scroll)
     }
   }
 
-  @MainActor private static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
+  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
     guard let host = scroll.host,
       var row: ExactSceneScrollPosition = host.snapshot?.row(scroll.nodeId, .scrollposition)
     else { return }

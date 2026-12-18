@@ -787,15 +787,17 @@ func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
         swift.push_str(include_str!(
             "../../../apple/swift/ScrollPositionAxes.swift"
         ));
+        swift.push_str(include_str!("../swift/MacDeferredWrites.swift"));
         swift.push_str(include_str!("../swift/ScrollPositions.swift"));
     } else {
         swift.push_str(
             r#"struct MacDeferredWrites {
   @inline(__always) func remove(_ view: NSView) {}
+  @inline(__always) func resume(_ view: NSView) {}
 }
 struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot) {}
-  @inline(__always) func apply(_ host: SessionView, _ revision: Revision) {}
+  @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
 }
 "#,
         );

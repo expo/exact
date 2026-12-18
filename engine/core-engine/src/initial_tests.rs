@@ -77,11 +77,16 @@ fn opening_follow_end_clamps_before_testing_the_measured_gap() {
     use super::failure_tests::grid_engine;
     use exact_engine_api::Engine;
 
-    for top in [-1, 0] {
+    for (top, height, expected) in [
+        (-1., 359.5, 0.5),
+        (0., 359.5, 0.5),
+        (90., 180., 90.),
+        (179.5, 180., 180.),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   view:
-    list listStyle="none" virtualized=true estimated-item-height=90 width=240 height=359.5 scrollFollowEnd=true scrollTop={top}:
+    list listStyle="none" virtualized=true estimated-item-height=90 width=240 height={height} scrollFollowEnd=true scrollTop={top}:
       for i in range(4) key=i:
         row height=90
 "#
@@ -92,7 +97,10 @@ fn opening_follow_end_clamps_before_testing_the_measured_gap() {
         engine.prepare_list_viewports().unwrap();
         let session = engine.session.as_ref().unwrap();
         let list = session.virtualized_list_slots()[0];
-        assert_eq!(session.window_position(list), Some((0.5, 0.5)));
+        assert_eq!(
+            session.window_position(list),
+            Some((expected, 360. - height))
+        );
         assert!(engine.take_revision().unwrap().is_some());
     }
 }

@@ -103,7 +103,9 @@ extension ExactMacAppDelegate {
     band(0, in: sleeping, title: "Item")
     host.flushMacScrollReports()
     require(host.scrollReports.postedCount == beforeActivation + 1, "activation feedback count")
-    require(sleeping.deferredWrite == nil && host.scrollReports.pending[sleeping.nodeId] == nil)
+    require(
+      host.deferredWrites[sleeping] == nil
+        && host.scrollReports.pending[sleeping.nodeId] == nil)
     press("populate")
     wait("late mount at \(late.contentView.scrollPosition)") {
       late.contentView.scrollPosition.y == 4500 && text("late-50") == "Late 50"
@@ -151,6 +153,6 @@ extension ExactMacAppDelegate {
     require(clip.scrollPosition.y == 900)
     list.resetForRecycle(oldId: list.nodeId, newId: 0, host: host)
     list.finishScrollSettle()
-    require(clip.scrollPosition == .zero && list.deferredWrite == nil)
+    require(clip.scrollPosition == .zero && host.deferredWrites[list] == nil)
   }
 }
