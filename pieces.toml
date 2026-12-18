@@ -3716,7 +3716,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [182, "Route displayed collection links through Core and retire pending browser launches (LLP 1231.000 D10, D23)."],
+  [179, "Route displayed collection links through Core and retire pending browser launches (LLP 1231.000 D10, D23)."],
   [73, "Size dialog content, bind collection input to the displayed dialog and retire a reopened visit (LLP 1231.000 D3, D23)."],
   [12, "Release installed PNG bytes once fixed image nodes have their checked pixels (LLP 1231.000 D3)."],
   [87, "Publish accepted file selections through the collection writer and revoke the session copies and previews on retirement (LLP 1231.000 D22 and D23)."],

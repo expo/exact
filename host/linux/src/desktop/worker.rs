@@ -617,11 +617,11 @@ fn project<const MOTION: bool>(
         let link = host
             .collection_modal
             .and_then(|_| origin::links::Link::read(&meta, scene.header.revision));
+        let enabled = routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press;
         #[cfg(all(feature = "commands", feature = "origin"))]
-        let resolved = resolved
-            && link
-                .as_ref()
-                .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
+        let enabled = link
+            .as_ref()
+            .map_or(enabled, |l| l.enabled(host.engine.plan(), &addresses));
         controls.push(Control {
             palette,
             #[cfg(all(feature = "providers", not(exact_native)))]
@@ -674,10 +674,7 @@ fn project<const MOTION: bool>(
             multiline,
             state: authored.state,
             value: authored.value,
-            enabled: resolved
-                && !host.inert(node)
-                && flags & flag::DISABLED == 0
-                && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press),
+            enabled: resolved && !host.inert(node) && flags & flag::DISABLED == 0 && enabled,
             group,
             passive,
             modal: in_dialog,

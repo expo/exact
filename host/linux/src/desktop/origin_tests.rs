@@ -760,7 +760,13 @@ component Notebook:
             let send = |a| input.send(a).unwrap();
             let list = wait_for(input, pages, |f| target(f, "Read note").is_some());
             send(Action::Presented(list.receipt.id));
-            let old = target(&list, "Read note").unwrap();
+            let row = list
+                .controls
+                .iter()
+                .find(|c| c.name == "Read note")
+                .unwrap();
+            assert!(row.enabled);
+            let old = row.target;
             send(Action::Edit(
                 target(&list, "Number").unwrap(),
                 1,
