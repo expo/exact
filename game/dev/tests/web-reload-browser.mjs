@@ -398,11 +398,30 @@ try {
   await retry.goto(server.url + '/');
   await retry.waitForFunction(() => window.__exactReload?.events.length);
   assert.match(await retry.locator('#status').textContent(), /abandoned/);
+  // Keep the mapped key and drag still held when a build finally starts.
+  const target = retry.locator('canvas').first();
+  await target.focus();
+  await retry.keyboard.press('ArrowLeft');
+  await retry.evaluate(() => {
+    window.addEventListener('keydown', e => { window.prevented = e.defaultPrevented; }, { once: true });
+  });
+  await retry.keyboard.down('ArrowRight');
+  assert.equal(await retry.evaluate(() => window.prevented), true);
+  const start = await target.boundingBox();
+  await retry.mouse.move(start.x + 30, start.y + 30);
+  await retry.mouse.down();
+  await retry.mouse.move(start.x + 60, start.y + 30);
+  assert.deepEqual(await retry.evaluate(() => window.inputs), []);
   server.broadcast('generation', {
     gen: 2, wasmUrl: '/gen/2/fixture.wasm', schemaUrl: '/gen/2/schema.mjs',
   });
   await retry.waitForFunction(() => window.__exactReload?.activeGen() === 2);
   assert.match(await retry.locator('#status').textContent(), /Focus the canvas/);
+  await retry.mouse.up();
+  await retry.keyboard.up('ArrowRight');
+  assert.deepEqual(await retry.evaluate(() => window.inputs.map(input =>
+    input.name === 'Pointer' ? input[0].phase.name : [input.name, input[0]])),
+    [['Pressed', 'right'], 'Down', 'Up', ['Released', 'right']]);
   await retry.close();
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);

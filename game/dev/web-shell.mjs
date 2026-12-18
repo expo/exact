@@ -25,14 +25,17 @@ export function createWorkerClient(workerUrl) {
     if (data.ok) entry.resolve(data.result);
     else entry.reject(new Error(data.error || 'worker call failed'));
   };
-  worker.onerror = ev => {
-    const msg = ev?.message || 'worker crashed';
+  const rejectPending = message => {
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
-      entry.reject(new Error(msg));
+      entry.reject(new Error(message));
     }
     pending.clear();
-    onFailure?.(msg);
+  };
+  worker.onerror = ev => {
+    const message = ev?.message || 'worker crashed';
+    rejectPending(message);
+    onFailure?.(message);
   };
 
   const call = (op, payload = {}, { timeoutMs = 5_000, transfer = [] } = {}) =>
@@ -52,11 +55,7 @@ export function createWorkerClient(workerUrl) {
       onFailure = fn;
     },
     terminate() {
-      for (const entry of pending.values()) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error('worker terminated'));
-      }
-      pending.clear();
+      rejectPending('worker terminated');
       worker.terminate();
     },
   };
@@ -107,7 +106,6 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   if (options.keyTarget === window) options = { ...options, keyTarget: document };
   const workerUrl = '/dev/web-worker.mjs';
   const ready = Promise.withResolvers();
-  let listeners;
   const parent = authorCanvas.parentElement;
   const wrapper = document.createElement('div');
   wrapper.dataset.exactReloadWrapper = 'true';
@@ -175,8 +173,9 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   const request = async (op, payload) => {
     if (closed) throw new Error('session closed; fix: open a new game');
     if (hold) hold.events.push(payload);
-    else await active.client.call(op, payload);
+    else if (active) await active.client.call(op, payload);
   };
+  const send = kind => request('input', { kind, at: performance.now() });
   const action = (name, down) => {
     if (closed) return Promise.reject(new Error('session closed; fix: open a new game'));
     if (!down && !buttons.has(name)) return Promise.resolve();
@@ -185,8 +184,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     if (down) buttons.add(name);
     else buttons.delete(name);
     if ([...heldCodes].some(code => keyMap[code] === name)) return Promise.resolve();
-    const kind = { name: down ? 'Pressed' : 'Released', 0: name };
-    return request('input', { kind, at: performance.now() });
+    return send({ name: down ? 'Pressed' : 'Released', 0: name });
   };
   const handle = {
     state: async () => {
@@ -221,33 +219,32 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     }
   }
 
-  // Keep the keyboard target stable for the page. A plain canvas also
-  // accepts keys whose browser default the author already prevented.
+  function watchInput(bridge) {
+    const controller = new AbortController();
+    const listen = (target, type, handler) =>
+      target.addEventListener(type, handler, { signal: controller.signal });
+    bind({
+      canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
+      held: heldCodes, contacts, buttons, listen, request, failure,
+    });
+    return controller;
+  }
+
+  let bridge = !!options.keyTarget;
+  let listeners = watchInput(bridge);
   function show(genInfo, { client, canvas, warmed }) {
     if (closed) throw new Error('shell closed');
-    const bridge = !!(warmed.actions || options.keyTarget);
-    if (active?.bridge !== bridge) {
-      const next = new AbortController();
-      const listen = (target, type, handler) =>
-        target.addEventListener(type, handler, { signal: next.signal });
-      try {
-        bind({
-          canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
-          held: heldCodes, contacts, buttons, listen, request, failure,
-        });
-      } catch (error) {
-        next.abort();
-        if (!active) ready.reject(error);
-        throw error;
-      }
-      listeners?.abort();
-      listeners = next;
+    const next = !!(warmed.actions || options.keyTarget);
+    if (bridge !== next) {
+      listeners.abort();
+      listeners = watchInput(next);
+      bridge = next;
     }
     // Retire a removed button as a physical release. A key alias may have
     // changed while the old button still suppressed its edges.
     for (const name of buttons) if (!warmed.actions?.includes(name)) action(name, false);
     const old = active;
-    active = { gen: genInfo.gen, genInfo, client, canvas, bridge, actions: warmed.actions };
+    active = { gen: genInfo.gen, genInfo, client, canvas, actions: warmed.actions };
     client.setOnFailure(error => {
       if (active?.client === client) failure(error);
     });
@@ -255,6 +252,12 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     if (old) {
       old.canvas.remove();
       old.client.call('end').catch(() => {}).finally(() => old.client.terminate());
+    } else {
+      // Startup may span a failed build. Only live holds cross the first draw.
+      for (const { action } of stillHeldActions()) send({ name: 'Pressed', 0: action }).catch(failure);
+      for (const pointer of contacts.values()) {
+        send({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Down' } } }).catch(failure);
+      }
     }
     ready.resolve(handle);
     resumeInput(true);
@@ -373,10 +376,6 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     }
   }
 
-  const applyGeneration = genInfo => enqueue(() => applyGenerationNow(genInfo));
-  const back = () => enqueue(() => applyGenerationNow(kept?.genInfo, 'back'));
-  const restart = () => enqueue(() => applyGenerationNow(active?.genInfo, 'restart'));
-
   const sse = new EventSource('/dev/reload/stream');
   const onGeneration = ev => enqueue(() => applyGenerationNow(JSON.parse(ev.data)), ev.lastEventId);
   const onDiagnostic = ev => enqueue(() => {
@@ -388,9 +387,9 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   const shell = {
     get canvas() { return closed ? null : authorCanvas; },
     ready: ready.promise,
-    applyGeneration,
-    back,
-    restart,
+    applyGeneration: genInfo => enqueue(() => applyGenerationNow(genInfo)),
+    back: () => enqueue(() => applyGenerationNow(kept?.genInfo, 'back')),
+    restart: () => enqueue(() => applyGenerationNow(active?.genInfo, 'restart')),
     events,
     status: () => (!closed && active ? active.client.call('status') : Promise.resolve(null)),
     activeGen: () => (closed ? null : (active?.gen ?? null)),
@@ -401,7 +400,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       heldCodes.clear();
       buttons.clear();
       contacts.clear();
-      listeners?.abort();
+      listeners.abort();
       ready.reject(new Error('session closed; fix: open a new game'));
       sse.removeEventListener('generation', onGeneration);
       sse.removeEventListener('diagnostic', onDiagnostic);
