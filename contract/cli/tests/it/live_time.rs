@@ -105,6 +105,18 @@ fn prop(r: &Runner<NoData>, id: &str, p: PropId) -> String {
         .into()
 }
 
+fn presented_width(r: &Runner<NoData>, id: &str) -> f32 {
+    let scene = r.engine.project_tables().unwrap().unwrap();
+    let node = r.core_node(r.kernel().find_by_test_id(id)[0]);
+    scene
+        .items
+        .iter()
+        .find(|i| i.node.node == node)
+        .unwrap()
+        .node
+        .width
+}
+
 #[test]
 fn duration_reservations_keep_the_initial_fields_and_grow_at_hour_digits() {
     let source = "component App\n  view\n    row\n      time datetime=0 format=\"timer\" testId=\"timer\"\n      time datetime=7200000 format=\"countdown\" testId=\"countdown\"\n";
@@ -116,6 +128,9 @@ fn duration_reservations_keep_the_initial_fields_and_grow_at_hour_digits() {
         "/",
     )
     .unwrap();
+    let initial_width = presented_width(&r, "timer");
+    let countdown_width = presented_width(&r, "countdown");
+    assert!(initial_width > 0.0 && countdown_width > 0.0);
     let initial = prop(&r, "timer", PropId::TextReservation);
     assert_eq!(initial.lines().count(), 11);
     assert!(initial.lines().all(|s| s.len() == 7), "{initial}");
@@ -125,10 +140,15 @@ fn duration_reservations_keep_the_initial_fields_and_grow_at_hour_digits() {
     assert_eq!(prop(&r, "timer", PropId::TextReservation), initial);
     r.advance(3599000.).unwrap();
     assert_eq!(prop(&r, "timer", PropId::TextReservation), initial);
+    assert_eq!(presented_width(&r, "timer"), initial_width);
     r.advance(3600000.).unwrap();
+    let hour_width = presented_width(&r, "timer");
+    assert!(hour_width > initial_width);
     let hour = prop(&r, "timer", PropId::TextReservation);
     assert!(hour.lines().all(|s| s.len() == 8), "{hour}");
     r.advance(36000000.).unwrap();
+    assert!(presented_width(&r, "timer") > hour_width);
+    assert_eq!(presented_width(&r, "countdown"), countdown_width);
     let ten = prop(&r, "timer", PropId::TextReservation);
     assert!(ten.lines().all(|s| s.len() == 9), "{ten}");
     assert_eq!(prop(&r, "countdown", PropId::TextReservation), countdown);

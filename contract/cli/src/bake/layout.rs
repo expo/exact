@@ -46,6 +46,7 @@ fn from_unit(u: LayoutUnit) -> f32 {
 struct TextLeaf {
     text: String,
     paragraph: Paragraph,
+    reserved: [f32; 2],
 }
 
 impl MeasureLeaf for TextLeaf {
@@ -57,20 +58,20 @@ impl MeasureLeaf for TextLeaf {
         let offer = known[0].map_or(AxisOffer::MaxContent, |w| AxisOffer::Definite(from_unit(w)));
         let m = mono.measure(&runs, &self.paragraph, offer);
         let size = [
-            known[0].unwrap_or_else(|| px(m.width)),
-            known[1].unwrap_or_else(|| px(m.height)),
+            known[0].unwrap_or_else(|| px(m.width.max(self.reserved[0]))),
+            known[1].unwrap_or_else(|| px(m.height.max(self.reserved[1]))),
         ];
         Ok(LeafMetrics {
             size,
             has_natural_size: true,
             contributions: [
                 MinMaxSizes {
-                    min_content: px(min_m.width),
-                    max_content: px(max_m.width),
+                    min_content: px(min_m.width.max(self.reserved[0])),
+                    max_content: px(max_m.width.max(self.reserved[0])),
                 },
                 MinMaxSizes {
-                    min_content: px(max_m.height),
-                    max_content: px(min_m.height),
+                    min_content: px(max_m.height.max(self.reserved[1])),
+                    max_content: px(min_m.height.max(self.reserved[1])),
                 },
             ],
             ratio: None,
@@ -379,7 +380,21 @@ fn make_leaf(tree: &StyleTree, node: &StyleNodeRef<'_>) -> Rc<dyn MeasureLeaf> {
             let mut resolved = node.style.clone();
             resolved.font_size = em;
             let paragraph = Paragraph::from_style(&resolved);
-            Rc::new(TextLeaf { text, paragraph })
+            let mut reserved = [0.0_f32; 2];
+            if let Some(samples) = node.props.str(PropId::TextReservation) {
+                let mono = Monospace::default();
+                for sample in samples.lines() {
+                    let runs = [TextRun::new(sample, paragraph.strut)];
+                    let size = mono.measure(&runs, &paragraph, AxisOffer::MaxContent);
+                    reserved[0] = reserved[0].max(size.width);
+                    reserved[1] = reserved[1].max(size.height);
+                }
+            }
+            Rc::new(TextLeaf {
+                text,
+                paragraph,
+                reserved,
+            })
         }
         NodeType::TextInput => {
             if node.style.field_sizing == exact_kernel_style::FieldSizing::Content {
@@ -392,7 +407,11 @@ fn make_leaf(tree: &StyleTree, node: &StyleNodeRef<'_>) -> Rc<dyn MeasureLeaf> {
                     resolved.white_space = exact_kernel_style::WhiteSpace::PreWrap;
                 }
                 let paragraph = Paragraph::from_style(&resolved);
-                Rc::new(TextLeaf { text, paragraph })
+                Rc::new(TextLeaf {
+                    text,
+                    paragraph,
+                    reserved: [0.; 2],
+                })
             } else {
                 Rc::new(FixedLeaf {
                     width: 150.0,

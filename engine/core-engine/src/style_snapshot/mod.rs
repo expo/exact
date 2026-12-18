@@ -1158,36 +1158,37 @@ where
                     core_to_kernel.insert(c, r);
                     kernel_to_core.insert(r, c);
                     if let Some(row) = reader.get(slot_id) {
-                        if let Ok(Some(value)) = row
-                            .properties
-                            .owned(exact_core::scene_delta::StringProperty::Value)
-                        {
-                            live_overrides.push(Op::SetProp {
-                                id: r,
-                                prop: exact_kernel_style::PropId::Value,
-                                value: exact_kernel_style::PropValue::Str(value.into()),
-                            });
-                        }
-                        if let Ok(text) = row.text.try_string() {
-                            if !text.is_empty()
-                                && tree.node(r).is_some_and(|n| {
-                                    n.props.str(exact_kernel_style::PropId::Text)
-                                        != Some(text.as_str())
-                                })
+                        use exact_core::scene_delta::StringProperty;
+                        use exact_kernel_style::PropId;
+                        let mut set = |prop, value: &str| {
+                            if tree
+                                .node(r)
+                                .is_some_and(|n| n.props.str(prop) != Some(value))
                             {
                                 live_overrides.push(Op::SetProp {
                                     id: r,
-                                    prop: exact_kernel_style::PropId::Text,
-                                    value: exact_kernel_style::PropValue::Str(text.into()),
+                                    prop,
+                                    value: value.into(),
                                 });
                             }
+                        };
+                        if let Some(value) = row.properties.string(StringProperty::Value) {
+                            value.with_str(|text| set(PropId::Value, text));
                         }
+                        if let Some(reservation) = session.text_reservation(slot_id) {
+                            set(PropId::TextReservation, reservation);
+                        }
+                        row.text.with_str(|text| {
+                            if !text.is_empty() {
+                                set(PropId::Text, text);
+                            }
+                        });
                     }
                 }
             }
         }
         if !live_overrides.is_empty() {
-            let _ = tree.apply(&live_overrides);
+            tree.apply(&live_overrides)?;
         }
 
         let Builder {

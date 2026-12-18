@@ -3,23 +3,10 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
-use crate::vocab::PropId;
+use crate::vocab::{f64_ceil, f64_round, PropId};
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::{CoreFault, SlotId, TimeWrite, Turn};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
-
-/// Named presentations of an instant.
-const FORMATS: &[&str] = &[
-    "relative",
-    "timer",
-    "countdown",
-    "date-short",
-    "date-medium",
-    "date-long",
-    "date-full",
-    "time-short",
-    "time-medium",
-];
 
 #[cfg(not(exact_core_no_std))]
 fn f64_floor(x: f64) -> f64 {
@@ -28,24 +15,6 @@ fn f64_floor(x: f64) -> f64 {
 #[cfg(exact_core_no_std)]
 fn f64_floor(x: f64) -> f64 {
     libm::floor(x)
-}
-
-#[cfg(not(exact_core_no_std))]
-fn f64_ceil(x: f64) -> f64 {
-    x.ceil()
-}
-#[cfg(exact_core_no_std)]
-fn f64_ceil(x: f64) -> f64 {
-    libm::ceil(x)
-}
-
-#[cfg(not(exact_core_no_std))]
-fn f64_round(x: f64) -> f64 {
-    x.round()
-}
-#[cfg(exact_core_no_std)]
-fn f64_round(x: f64) -> f64 {
-    libm::round(x)
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -60,14 +29,6 @@ fn f64_rem_euclid(a: f64, b: f64) -> f64 {
     } else {
         r
     }
-}
-
-fn pow10(exp: u32) -> f64 {
-    let mut out = 1.0;
-    for _ in 0..exp {
-        out *= 10.0;
-    }
-    out
 }
 
 #[derive(Clone, Copy)]
@@ -136,17 +97,7 @@ fn relative_delay(datetime: f64, now: f64) -> f64 {
 }
 
 fn english(r: &TimeRequest<'_>) -> Option<String> {
-    if r.format == "relative-reservation" {
-        return Some(
-            if r.now > r.datetime {
-                "59 min, 59 sec ago"
-            } else {
-                "in 59 min, 59 sec"
-            }
-            .into(),
-        );
-    }
-    if !instant(r.datetime) || !FORMATS.contains(&r.format) {
+    if !instant(r.datetime) || !exact_schema::bars::TIME_FORMATS.contains(&r.format) {
         return None;
     }
     if matches!(r.format, "timer" | "countdown") {
@@ -209,20 +160,9 @@ fn english(r: &TimeRequest<'_>) -> Option<String> {
     })
 }
 
-fn reservation(r: &TimeRequest<'_>) -> String {
+fn reservation(r: &TimeRequest<'_>, text: &str) -> String {
     if r.format == "relative" {
-        let mut values = Vec::new();
-        for sign in [-1.0, 1.0] {
-            let q = TimeRequest {
-                datetime: 0.0,
-                now: sign * 3_599_000.0,
-                format: "relative-reservation",
-                ..*r
-            };
-            if let Some(v) = english(&q) {
-                values.push(v);
-            }
-        }
+        let mut values = vec!["in 59 min, 59 sec".into(), "59 min, 59 sec ago".into()];
         for minutes in [
             59.0,
             23.0 * 60.0,
@@ -244,48 +184,26 @@ fn reservation(r: &TimeRequest<'_>) -> String {
         return values.join("\n");
     }
     if matches!(r.format, "timer" | "countdown") {
-        let mut values = Vec::new();
+        // The English formatter uses ASCII digits. Reserve one more hour digit
+        // for elapsed time, and the initial fields for a countdown.
         let model = if r.format == "timer" {
-            english(&TimeRequest {
-                datetime: 0.0,
-                now: 3_600_000.0 * pow10(duration_shape(r)),
-                ..*r
-            })
+            format!("{}:00:00", 10_u64.pow(duration_shape(r)))
         } else {
-            english(r)
+            text.to_owned()
         };
-        if let Some(model) = model {
-            let digits: Vec<_> = (0..=9)
-                .filter_map(|d| {
-                    english(&TimeRequest {
-                        datetime: 0.0,
-                        now: f64::from(d) * 1000.0,
-                        format: "timer",
-                        ..*r
-                    })
-                    .and_then(|s| s.chars().rev().find(|c| c.is_numeric()))
-                })
-                .collect();
-            if digits.len() == 10
-                && digits
-                    .iter()
-                    .enumerate()
-                    .all(|(i, d)| !digits[..i].contains(d))
-            {
-                for digit in &digits {
-                    values.push(
-                        model
-                            .chars()
-                            .map(|c| if digits.contains(&c) { *digit } else { c })
-                            .collect(),
-                    );
-                }
-            }
-            values.push(model);
+        let mut candidates = String::new();
+        for digit in '0'..='9' {
+            candidates.extend(
+                model
+                    .chars()
+                    .map(|c| if c.is_ascii_digit() { digit } else { c }),
+            );
+            candidates.push('\n');
         }
-        return values.join("\n");
+        candidates.push_str(&model);
+        return candidates;
     }
-    english(r).unwrap_or_default()
+    text.to_owned()
 }
 
 /// Wall clock origin and locale context for `<time datetime=...>`.
@@ -350,6 +268,11 @@ pub(crate) struct LiveTimes {
 impl LiveTimes {
     pub(crate) fn due(&self) -> Option<f64> {
         self.nodes.values().filter_map(|v| v.due).reduce(f64::min)
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    pub(crate) fn reservation(&self, id: SlotId) -> Option<&str> {
+        self.nodes.get(&id)?.reserve.as_deref()
     }
 
     pub(crate) fn has_text(&self, id: SlotId) -> bool {
@@ -481,7 +404,7 @@ impl LiveTimes {
                     }
                     let key = format!("{key}/{}", live.duration_shape);
                     if key != live.reservation_key {
-                        let reserve = reservation(&request);
+                        let reserve = reservation(&request, &text);
                         if live.reserve.as_deref() != Some(reserve.as_str()) {
                             turn.set_text_reservation(id, Some(&reserve))?;
                             live.reserve = Some(reserve);
