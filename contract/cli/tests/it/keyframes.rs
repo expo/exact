@@ -219,7 +219,7 @@ fn each_names_the_position_and_a_moved_row_reads_its_new_one() {
         let k = r.kernel();
         let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
         (
-            node.key,
+            r.core_node(node.id),
             node.props
                 .str(exact_kernel_style::PropId::Text)
                 .unwrap()
