@@ -635,6 +635,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [4, "Distinguish horizontal document growth from safe-area padding when preserving a reader (LLP 1245.000 S3)."],
   [9, "Refresh mounted controllers on a viewport fit revision even on pages without scroll views (LLP 1245.000 S3)."],
   [12, "Refresh mounted UIKit owners on a change of scroll fit, sharing the keyboard report walk (LLP 1245.000 S3)."],
   [6, "Keep UIKit pop gestures on an enabled replacement Back item while respecting horizontal scroll views (LLP 1172.007 E7)."],
@@ -1351,6 +1352,7 @@ grow = [
   [22, "Use the mounted search editor’s keyboard and correction defaults when the app leaves them open (LLP 1263.002 D1)."],
   [42, "Reveal an inline editor’s native caret when a docked keyboard changes the visible area (LLP 1263.002 D2)."],
   [12, "Keep the material on the text view’s bounds and leave its scrolling content under UIKit (LLP 1053.000)."],
+  [51, "Anchor live monotonic uptime at session creation with IEEE-754 deadline rounding guards across captured, worker, and canvas Apple Ibex sessions."],
 ]
 
 [[piece]]
@@ -2088,6 +2090,7 @@ grow = [
   [51, "Resolve presentation and edge clearance from mounted panes for layout and scene publication (LLP 1263.001 D1 and D2)."],
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
+  [-17, "Pass intrinsic width and height directly to the box solvers (LLP 1244 D2)."],
   [198, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
@@ -3092,6 +3095,7 @@ grow = [
   [19, "Check that a fixed button supplies the width and local origin of a Tier 2 text caption (LLP 1186)."],
   [111, "Reuse independent block rows on height-only scrollport changes. LLP 1245.000."],
   [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
+  [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],
 ]
 
 [[piece]]
@@ -3659,6 +3663,7 @@ grow = [
   [134, "Soften the opaque section behind a native sticky heading in the Linux GTK trial (LLP 1231.000 D3)."],
   [153, "Reveal a Linux entry or active text line below its section heading on focus, navigation and preedit (LLP 1231.000 D3)."],
   [18, "Use the displayed row offset to reveal the Linux insertion point through nested scroll views (LLP 1231.000 D3)."],
+  [108, "Keep the candidate window beside a moving Linux editor and reveal marked text in wide entries (LLP 1231.000 D3)."],
   [253, "Observe drag hover, open live Linux links and refresh stationary drops after navigation (LLP 1231.000 D21)."],
   [576, "Deliver HTML and named photos on request and keep completed Linux exports readable after exit (LLP 1231.000 D21)."],
   [84, "Ship the Linux transfer presenter, recheck stationary previews and expire unclaimed releases (LLP 1231.000 D21)."],
@@ -3902,6 +3907,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [21, "Distinguish content growth from each axis’s padding and credit during AppKit layout (LLP 1252 D3)."],
   [-11, "Use Core’s opening fit check for both AppKit session modes (LLP 1252 D3)."],
   [250, "Apply signed presentations and observe fresh query and canvas results in the running window (LLP 1231.000 D30)."],
   [-250, "Exclude the GTK signed presentation trial from the AppKit ceiling (LLP 1231.000 D30)."],

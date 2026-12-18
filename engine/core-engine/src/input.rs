@@ -1025,7 +1025,7 @@ where
             }
         }
         let (did_reset, opened_windows) =
-            Self::collect_window_commit(session, self.window.webpage_origin.as_deref());
+            Self::collect_window_commit(session, &mut self.view, &self.window);
         self.view.status.changed(false);
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
@@ -1156,7 +1156,8 @@ where
     /// Collect and deliver any host commands on action turns.
     pub(super) fn collect_window_commit(
         session: &mut exact_core_plan::Session<DATA, SELECT>,
-        webpage_origin: Option<&str>,
+        view: &mut PublicationState<SELECT>,
+        window: &WindowState,
     ) -> (bool, Vec<(String, Option<String>, bool)>) {
         if const { SELECT & exact_core_plan::WINDOWS != 0 && !Self::HOST_REVEALS } {
             for (_, args) in
@@ -1164,6 +1165,7 @@ where
             {
                 if let [id, key, _, _, _, _, _] = args.as_slice() {
                     let Some(list_id) = id.as_str() else { continue };
+                    view.forget_frames();
                     let _ = session.seek_window_by_id(list_id, key);
                 }
             }
@@ -1181,7 +1183,7 @@ where
                     .route()
                     .map(|(routes, _)| {
                         let key = routes
-                            .entity_key(url, reuse_override, webpage_origin)
+                            .entity_key(url, reuse_override, window.webpage_origin.as_deref())
                             .ok()
                             .flatten();
                         let reuse = reuse_override.unwrap_or_else(|| key.is_some());
