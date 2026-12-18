@@ -92,9 +92,13 @@ final class Snapshot {
     guard let port = UInt32(exactly: parent(id)), node(port)?.kind == SceneKind.scroll.rawValue,
       firstChild(port, only: true) == id
     else { return false }
+    return childCount(id) > 1
+  }
+
+  func childCount(_ id: UInt32) -> Int {
     var count = 0
     _ = exact_snapshot_children(raw, id, &count)
-    return count > 1
+    return count
   }
 
   func children(_ id: UInt32) -> [UInt32] {
