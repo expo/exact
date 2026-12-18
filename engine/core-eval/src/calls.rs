@@ -69,6 +69,9 @@ macro_rules! roster {
         pub fn handler(f: Stdlib) -> Option<Handler> {
             resolve_call(f).map(|(handler, _)| handler)
         }
+        roster!(@steps $($id => $name),+);
+    };
+    (@steps $($id:ident => $name:ident),+) => {
         $(pub fn $name(f: &mut Frame<'_>, step: &Step) -> Result<(), Trap> {
             let n = Stdlib::$id.arity();
             let at = f.stack.len().checked_sub(n).ok_or(Trap::Arity { pc: step.pc, expected: n })?;
@@ -166,6 +169,9 @@ roster! {
     Frame => frame,
     Measure => measure,
 }
+
+// Only hosts with a point reader link this step through lower_linked.
+roster!(@steps ElementFromPoint => element_from_point);
 
 impl Args<'_> {
     fn routing(&self) -> Result<&super::routes::Routes, Trap> {
@@ -280,6 +286,10 @@ impl Args<'_> {
     }
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
+    }
+    fn element_from_point(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
     }
     fn formatted(&self, value: Option<Value>) -> Result<Value, Trap> {
         value.ok_or_else(|| self.mismatch())

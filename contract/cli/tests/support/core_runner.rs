@@ -756,8 +756,6 @@ impl<D: DataSource> Runner<D> {
 
     pub fn set_full_evaluation(&mut self, _full: bool) {}
 
-    pub fn top_layer(&self, _ids: &[ViewId]) {}
-
     pub fn host_root_font_size(&self) -> f64 {
         f64::from(self.root_font_size)
     }
