@@ -133,14 +133,14 @@ pub(super) fn run(
     let Ok(Action::Size(w, h)) = channels.events.recv() else {
         return Ok(());
     };
-    let mut size = worker::dimensions(w, h)?;
+    let size = worker::dimensions(w, h)?;
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
     let Some(mut session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
-    size = startup.size;
+    let size = startup.size;
     let zero = Instant::now();
     open(&mut session.engine.0, zero, channels.entry.url())?;
     session.engine.0.resize(viewport(size));

@@ -47,6 +47,28 @@ fn device(
     handle.join().unwrap().unwrap();
 }
 
+pub(super) fn channels(
+    entry: LaunchUrl,
+    #[cfg(feature = "commands")] commands: bool,
+) -> (worker::Channels, Pages) {
+    let (frames, pages) = unbounded();
+    let (input, events) = mpsc::channel();
+    let channels = worker::Channels {
+        scale: 1,
+        drain_on_close: true,
+        system: Default::default(),
+        entry,
+        #[cfg(feature = "commands")]
+        commands,
+        #[cfg(feature = "commands")]
+        port: None,
+        frames,
+        input,
+        events,
+    };
+    (channels, pages)
+}
+
 fn launch(
     root: &std::path::Path,
     source: &str,
@@ -66,21 +88,14 @@ fn launch(
     let bytes = api::encode(&app, &plan).unwrap();
     let (app, envelope) = api::origin::decode(&bytes).unwrap();
     entry.check(envelope.plan()).unwrap();
-    let (frames, pages) = unbounded();
-    let (input, events) = mpsc::channel();
-    let channels = worker::Channels {
-        scale: 1,
-        drain_on_close: true,
-        system: Default::default(),
+    #[cfg(feature = "commands")]
+    let commands = app.provider(&plan) == api::Provider::OriginCommands;
+    let (channels, pages) = channels(
         entry,
         #[cfg(feature = "commands")]
-        commands: app.provider(&plan) == api::Provider::OriginCommands,
-        #[cfg(feature = "commands")]
-        port: None,
-        frames,
-        input: input.clone(),
-        events,
-    };
+        commands,
+    );
+    let input = channels.input.clone();
     let store = root.join("data");
     let handle = std::thread::spawn(move || {
         let font = text::Font {

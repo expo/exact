@@ -119,7 +119,7 @@ impl<'a> Startup<'a> {
             if !self.recover(why, dev)? {
                 return Ok(None);
             }
-            // The file may have been replaced while the prompt was open.
+            // Replay the admitted bytes even if an update replaced the package on disk.
             let Some(api::Payload::Device(bytes)) = &app.payload else {
                 return Err("Missing device collection".into());
             };
@@ -130,6 +130,7 @@ impl<'a> Startup<'a> {
     fn receive(&mut self, deadline: Option<Instant>) -> Result<Option<Action>, String> {
         let events = &self.channels.events;
         let action = match deadline {
+            Some(at) if Instant::now() >= at => return Ok(None),
             Some(at) => match events.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(action) => action,
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
@@ -137,10 +138,15 @@ impl<'a> Startup<'a> {
             },
             None => events.recv().unwrap_or(Action::End),
         };
-        if let Action::Size(w, h) = action {
+        self.resize(&action)?;
+        Ok(Some(action))
+    }
+
+    fn resize(&mut self, action: &Action) -> Result<(), String> {
+        if let Action::Size(w, h) = *action {
             self.size = worker::dimensions(w, h)?;
         }
-        Ok(Some(action))
+        Ok(())
     }
 
     fn recover(&mut self, why: StartRefused, dev: bool) -> Result<bool, String> {
@@ -177,18 +183,35 @@ impl<'a> Startup<'a> {
                     _ => {}
                 }
             }
-            if released {
-                return Ok(true);
-            }
-            // Do not accumulate detached workers. A stalled release returns to the prompt.
-            let until = Instant::now() + LIMIT;
-            while let Some(action) = self.receive(Some(until))? {
-                match action {
-                    Action::End => return Ok(false),
-                    Action::WriterReleased => return Ok(true),
-                    _ => {}
+            if !released {
+                // A stalled writer returns to the prompt. Never start a second one.
+                let until = Instant::now() + LIMIT;
+                while let Some(action) = self.receive(Some(until))? {
+                    match action {
+                        Action::End => return Ok(false),
+                        Action::WriterReleased => {
+                            released = true;
+                            break;
+                        }
+                        _ => {}
+                    }
                 }
             }
+            if released {
+                break;
+            }
         }
+        // A close queued behind Retry wins before the next open.
+        while let Ok(action) = self.channels.events.try_recv() {
+            if matches!(action, Action::End) {
+                return Ok(false);
+            }
+            self.resize(&action)?;
+        }
+        Ok(true)
     }
 }
+
+#[cfg(test)]
+#[path = "startup_tests.rs"]
+mod tests;
