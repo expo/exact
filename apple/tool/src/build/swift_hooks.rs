@@ -1124,6 +1124,14 @@ impl SwiftHooks {
                 "func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
             );
         }
+        if self.images && self.row_recycle && !self.canvas {
+            out.push_str(
+                "@MainActor func renewNearbyImagesHook(_ view: SessionView) { view.renewNearbyImages() }\n",
+            );
+            out.push_str(
+                "@MainActor func startNearbyImagesHook(_ view: SessionView, _ scroll: UIScrollView, _ delta: Double) { view.startNearbyImages(scroll, delta) }\n",
+            );
+        }
         if self.images && self.appearance {
             out.push_str(
                 "@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n",
