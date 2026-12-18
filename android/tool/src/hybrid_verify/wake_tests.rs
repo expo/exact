@@ -24,6 +24,31 @@ fn wake_needs_both_sides_of_the_reader_only_when_selected() {
 }
 
 #[test]
+fn only_date_apps_ship_the_native_picker() {
+    for (control, required) in [
+        ("text \"Hello\"", false),
+        ("input type=\"text\" aria-label=\"Name\"", false),
+        ("input type=\"date\" aria-label=\"Date\"", true),
+        ("input type=\"time\" aria-label=\"Time\"", false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+        let stub = ["exact.android.ExactPickerHostStubKt".to_owned()].into();
+        assert!(verify(&plan, false, &stub, "").is_err());
+        for present in [false, true] {
+            let classes = present
+                .then(|| "exact.android.ExactPickerHost".to_owned())
+                .into_iter()
+                .collect();
+            assert_eq!(
+                verify(&plan, false, &classes, "").is_ok(),
+                required == present,
+                "{control}, present={present}"
+            );
+        }
+    }
+}
+
+#[test]
 fn open_url_requires_both_sides_of_the_bridge_and_hello_links_neither() {
     let open = contract::compile(
         "component App:\n  action go:\n    openURL(\"app-settings:\")\n  view:\n    button press=go:\n      text \"Settings\"\n",
