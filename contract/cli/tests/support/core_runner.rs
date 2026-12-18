@@ -1373,7 +1373,12 @@ pub mod agent {
                 }
             }
         }
-        json!({ "slots": slots, "derives": derives }).to_string()
+        let head = r.head();
+        let mut fields = json!({"status": head.status, "edited": head.edited});
+        for (name, value) in head.fields() {
+            fields[name] = json!(value);
+        }
+        json!({ "slots": slots, "derives": derives, "head": fields }).to_string()
     }
 
     pub fn tree<D: DataSource>(r: &Runner<D>) -> String {
