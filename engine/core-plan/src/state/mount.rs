@@ -609,7 +609,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         image.questions = Some(&questions);
         let keyed = link
             .kept
-            .and_then(|k| Some((k, (k.rows)(program.as_ref())?)))
+            .and_then(|k| (k.rows)(program.as_ref()))
             .filter(|_| !windowed || direct);
         let regions = if const { SELECT & crate::WINDOWS != 0 } && !direct {
             crate::lists::window_regions(p, contextual)
@@ -620,58 +620,24 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         };
         let positions = (keyed.is_some() || !regions.is_empty())
             && link.kept.is_some_and(|k| (k.fns.reads_index)(p));
-        let base = link.kept.map(|links| rows::Program {
-            links,
-            program: program.as_ref(),
-            bodies: &state.bodies,
-            theme: state.theme,
-            positions,
-            member_questions: None,
-            page_append: None,
-            publish: &publish_row,
-            hook: None,
-            enclosing: &[],
+        let base = link.kept.map(|links| {
+            rows::Program::new(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
-        let mut render = |hook: Option<&dyn rows::WindowHook>| -> Result<_, String> {
-            Ok(match keyed {
-                Some((kept_links, index)) => {
-                    let mut live = Instances::default();
-                    let mut program = base.expect("kept rows link");
-                    program.hook = hook;
-                    let (rows, kept) = (kept_links.fns.whole)(
-                        &program,
-                        p,
-                        index,
-                        &mut image,
-                        &Instances::default(),
-                        &unwritten,
-                        &mut live,
-                    )
-                    .map_err(|e| e.message(p))?;
-                    (rows, live, Some((kept_links, kept)))
-                }
-                None => {
-                    let mut borrowed = hook.map(rows::WindowHook::borrow);
-                    let mut hook = borrowed
-                        .as_mut()
-                        .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-                    image.siblings = Some(Box::default());
-                    let (mut rows, live) = (link.render)(
-                        program.as_ref(),
-                        p,
-                        &mut image,
-                        &Instances::default(),
-                        &unwritten,
-                        &mut hook,
-                    )
-                    .map_err(|e| e.message(p))?;
-                    if let Some(theme) = links.theme {
-                        (theme.rows)(p, &mut rows);
-                    }
-                    (rows, live, None)
-                }
-            })
+        image.siblings = keyed.is_none().then(Box::default);
+        let mut render = |hook: Option<&dyn rows::WindowHook>| {
+            let rows = base.map(|row| rows::Program { hook, ..row });
+            MountedRegion::whole(
+                p,
+                link.render,
+                program.as_ref(),
+                rows.as_ref(),
+                keyed,
+                &mut image,
+                &Instances::default(),
+                &unwritten,
+            )
+            .map_err(|e| e.message(p))
         };
         // Keep the renderer's vtable and the pending windows' destructors behind the same link.
         let ((rows, live, kept), windows) =
@@ -868,18 +834,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     let (mut windows, landing) = *pending
                         .downcast::<(Windows, list::forest::Landing)>()
                         .expect("pending windows");
-                    let row_program = rows::Program {
-                        links: region_links.kept.ok_or(CoreFault::InvalidPlan)?,
-                        program: program.as_ref(),
-                        bodies: &state.bodies,
-                        theme: links.theme,
-                        positions,
-                        member_questions: None,
-                        page_append: None,
-                        publish: &publish_row,
-                        hook: None,
-                        enclosing: &[],
-                    };
+                    let kept = region_links.kept.ok_or(CoreFault::InvalidPlan)?;
+                    let row_program =
+                        rows::Program::new(&state, kept, program.as_ref(), positions, &publish_row);
                     let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
                     let mut sites = windows
                         .sites(row_program, &unchanged, &unwritten, None)
