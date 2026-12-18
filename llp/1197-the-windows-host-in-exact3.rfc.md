@@ -639,6 +639,35 @@ layouts. Keep the caret and screen geometry live. Discard saved
 pixels on selection, composition, a palette change or a change of
 drawing target. A failed copy leaves the editor free to paint again.
 
+A shorter paragraph can also cost more to paint than to measure.
+After an edit, allow one locally measured paragraph that wraps past
+the bottom of the field to use the same history slots if its text
+can contain emoji. Check for possible emoji only to decide what to
+save. Reuse still requires the same text, effects and positioned
+layouts. Keep the bitmap and layout budgets and give Undo priority.
+
+[Type W, press Backspace and repeat with X](../host/windows/tests/multiline/reflow/jumps.rs)
+after 55 copies of `불🔥떡🍡호랑이🐯콩🌱`. At 96 and 144 DPI, require a
+fresh layout for each new letter. Each Backspace must restore the
+pixels, caret, selection, visible text ranges and final hit without
+measuring or painting the paragraph again.
+
+On Windows 11 x64, append a different phrase on each of eight turns
+and remove it with repeated Backspace. Compare four pairs of optimized
+builds in opposite order for the middle pairs. Use both painters at
+96 and 144 DPI and fields of 406 × 110 and 406 × 220 pixels. In three
+paragraphs with emoji, all 768 returns to the saved text finished
+sooner. Median time through the local graphics flush fell from 16.53
+to 0.12 ms. Insertion still took 17.91 ms at the median for Korean
+with emoji. Across the three samples the median paired cost of
+insertion rose by 0.05 ms.
+
+For mixed Latin, Hebrew and Arabic without emoji the median time
+to remove the phrase rose from 1.60 to 1.74 ms. Repeat with just
+that sample and plain English for 32 turns. Across 4,096 edits the
+median paired changes for each sample and direction were below
+0.01 ms. These measurements exclude delivery to the display.
+
 [Restore a field](../host/windows/tests/multiline/reflow/jumps.rs)
 with 400 repetitions of `👍👍🏾👍🏻❤️🎶🤝` through the widths above,
 then type, undo and redo. Compare every pixel, the caret, text

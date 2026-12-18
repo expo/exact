@@ -324,6 +324,11 @@ Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
 These keys keep their order while Windows wraps the paragraph. Tab
 finishes the edits before moving focus.
 
+In a note with several screens of emoji, press **Ctrl+End**. Type W,
+press Backspace and repeat with X. Both times the last line and caret
+should return to their original positions. The editor can restore a
+saved drawing of the paragraph when the text matches.
+
 Place the caret at the end of a long note. Make the window taller,
 type until a word wraps and press Backspace to remove what you typed.
 Shorten the window again. The caret and the last word should stay
