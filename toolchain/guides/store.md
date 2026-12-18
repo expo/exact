@@ -11,9 +11,13 @@ Nothing here uploads a package, changes store records or provisions a key.
 Run with Python 3.9 or newer. Give the worker a fresh output location
 outside the app. Build from a known revision. Use the Android hybrid
 builder's prerequisites, a JDK, an installed stable platform and
-`ANDROID_HOME`. Supply a launcher PNG for your own app. The initial
-Android product is an arm64 core app without a world renderer. Its
-`image` decodes raster files only: the build fails with
+`ANDROID_HOME`. Supply a launcher PNG for your own app. The Android worker
+builds an arm64 core app and converts hyphens in the app ID to underscores.
+For an embedded game such as Plant Life, prepare the hybrid builder's Vulkan
+shader tools. The worker includes the declared world and its baked files.
+UI-only apps omit the renderer.
+
+Android `image` decodes raster files only. The build fails with
 `android-svg-image` when a reachable `image` names a literal `.svg`
 path under `assets/`. Use an inline `svg` or a PNG asset instead.
 
@@ -110,6 +114,8 @@ exact release android --store-input /tmp/shop-module \
 
 Keep `app.aab`, `symbols.zip`, the R8 mapping when present, and
 `receipt.json` together. Save `result.store.receipt_sha256` separately.
+For a game, `symbols.zip` contains both the host and renderer libraries.
+The receipt identifies their builds in `native` and `surface`, respectively.
 Native symbols and mappings can reveal implementation details. Give them
 only to the intended diagnostics service. Test the actual splits from
 [bundletool](https://developer.android.com/tools/bundletool) on a device.
