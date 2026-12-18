@@ -123,7 +123,12 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
                     store
                 }
             };
-            store.map(SharedStore::new).map_err(|e| e.to_string())
+            store.map(SharedStore::new).map_err(|error| match error {
+                exact_secrets::SecretError::Unavailable(_) => {
+                    "Start your desktop keyring service, then reopen this app.".into()
+                }
+                other => other.to_string(),
+            })
         };
         present(
             config,

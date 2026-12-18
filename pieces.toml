@@ -3736,7 +3736,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [23, "Keep Linux profile reads and renewal with the signed-in subject (LLP 1231.000 D24)."],
+  [28, "Keep profile reads and renewal with the Linux account and explain keyring recovery (LLP 1231.000 D24)."],
   [185, "Isolate Linux application calls by login on one window worker (LLP 1231.000 D25)."],
   [102, "Deliver application calls independently of the device collection writer (LLP 1231.000 D25)."],
   [132, "Show multiline hints without affecting editing, layout or Undo (LLP 1231.000 D3)."],
