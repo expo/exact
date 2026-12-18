@@ -947,12 +947,12 @@ struct Options {
 
 impl Options {
     #[cfg(feature = "origin")]
-    fn collection<const COMMANDS: bool>(_plan: &exact_plan::Plan, dev: bool) -> Self {
+    fn collection(_commands: bool, _plan: &exact_plan::Plan, dev: bool) -> Self {
         Self {
             dev,
             drain_on_close: true,
             #[cfg(feature = "commands")]
-            commands: COMMANDS.then(|| commands::Policy::read(_plan)),
+            commands: _commands.then(|| commands::Policy::read(_plan)),
             ..Default::default()
         }
     }

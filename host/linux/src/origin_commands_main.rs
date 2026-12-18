@@ -1,6 +1,6 @@
 #[cfg(target_os = "linux")]
 fn main() -> Result<(), String> {
-    exact_linux::desktop::run_origin::<true>()
+    exact_linux::desktop::run_origin(true)
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -16,8 +16,8 @@ use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-pub fn run_product<const COMMANDS: bool>() -> Result<(), String> {
-    let provider = api::Provider::origin(COMMANDS && cfg!(feature = "commands"));
+pub fn run_product(commands: bool) -> Result<(), String> {
+    let provider = api::Provider::origin(commands && cfg!(feature = "commands"));
     let Some((bundle, dev, entry)) = package(provider)? else {
         return Ok(());
     };
@@ -27,7 +27,7 @@ pub fn run_product<const COMMANDS: bool>() -> Result<(), String> {
         return Err("wrong Linux host or launch mode".into());
     }
     let catalogue = vector::decode(&app)?;
-    let mut options = Options::collection::<COMMANDS>(plan.plan(), dev);
+    let mut options = Options::collection(commands, plan.plan(), dev);
     options.entry = entry;
     window(app.name.clone(), options, move |font, channels| {
         run(data_dir(&app)?, app, plan, catalogue, font, channels)

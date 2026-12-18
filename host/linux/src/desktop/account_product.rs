@@ -45,8 +45,8 @@ pub(super) fn verify_install(id: &str, login: &package_api::AuthConfig) -> Resul
     Ok(())
 }
 
-pub fn run<const COMMANDS: bool>() -> Result<(), String> {
-    let provider = api::Provider::account(COMMANDS && cfg!(feature = "commands"));
+pub fn run(commands: bool) -> Result<(), String> {
+    let provider = api::Provider::account(commands && cfg!(feature = "commands"));
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
@@ -71,7 +71,7 @@ pub fn run<const COMMANDS: bool>() -> Result<(), String> {
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    let options = Options::collection::<COMMANDS>(&plan, dev);
+    let options = Options::collection(commands, &plan, dev);
     let callback = arg.filter(|_| !dev);
     let system = installed(&app.id) == path;
     if !system && callback.is_some() {
