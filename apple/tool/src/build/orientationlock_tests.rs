@@ -1,12 +1,33 @@
 use super::*;
-use crate::build::{core_product::Own, BuildAction};
-use std::fs;
 
 fn plan(properties: &str) -> exact_plan::Plan {
     contract::compile(&format!(
         "component App\n  state on = true\n  view\n    column {properties}\n      text \"a\"\n"
     ))
     .unwrap()
+}
+
+fn check_archives(app: &exact_plan::Plan, orientation: bool, wake: bool) {
+    let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    own.select_app_providers(app, &serde_json::Value::Null, true)
+        .unwrap();
+    for (catalogue, piece, needs_std) in [
+        ("rust", "session", false),
+        ("rust-native", "inputs", false),
+        ("rust-native", "session", true),
+    ] {
+        let plan = own.ios_plan(false, (catalogue, "aarch64-apple-ios", piece), needs_std);
+        assert_eq!(
+            core_archive_recipe("out", &plan, None).is_err(),
+            orientation || wake
+        );
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_orientationlock")),
+            orientation
+        );
+        assert_eq!(args.iter().any(|arg| arg.contains("exact_wakelock")), wake);
+    }
 }
 
 #[test]
@@ -16,6 +37,7 @@ fn orientationlock_links_its_record_and_reader_independently_of_wake() {
         (hello, false, false),
         (plan(r#"wakelock="screen""#), false, true),
         (plan(r#"orientationlock="none""#), true, false),
+        (plan(r#"orientationlock="current""#), true, false),
         (
             plan(r#"orientationlock=(on ? "current" : "none")"#),
             true,
@@ -27,6 +49,7 @@ fn orientationlock_links_its_record_and_reader_independently_of_wake() {
             true,
         ),
     ] {
+        check_archives(&app, orientation, wake);
         let mut selected = Selected::of(&BuildAction::Link);
         selected
             .select_app_providers(&app, &serde_json::Value::Null, true)

@@ -1102,45 +1102,6 @@ fn only_ios_products_with_a_select_measure_option_labels() {
     assert!(dev.iter().any(|a| a.contains("exact_select_control")));
 }
 
-#[test]
-fn orientationlock_and_wakelock_select_their_reducers_independently() {
-    let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
-    let wake = contract::compile(
-        "component App\n  view\n    column wakelock=\"screen\"\n      text \"a\"\n",
-    )
-    .unwrap();
-    let locked = contract::compile(
-        "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
-    )
-    .unwrap();
-    for (app, enabled, awake) in [
-        (&hello, false, false),
-        (&wake, false, true),
-        (&locked, true, false),
-    ] {
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.select_app_providers(app, &serde_json::Value::Null, true)
-            .unwrap();
-        for (catalogue, piece, needs_std) in [
-            ("rust", "session", false),
-            ("rust-native", "inputs", false),
-            ("rust-native", "session", true),
-        ] {
-            let plan = own.ios_plan(false, (catalogue, "aarch64-apple-ios", piece), needs_std);
-            assert_eq!(
-                core_archive_recipe("out", &plan, None).is_err(),
-                enabled || awake
-            );
-            let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            assert_eq!(
-                args.iter().any(|arg| arg.contains("exact_orientationlock")),
-                enabled
-            );
-            assert_eq!(args.iter().any(|arg| arg.contains("exact_wakelock")), awake);
-        }
-    }
-}
-
 fn button_plan(attributes: &str) -> exact_plan::Plan {
     contract::compile(&format!(
         "component App:\n  view:\n    button \"Go\" appearance=\"auto\" {attributes}\n"

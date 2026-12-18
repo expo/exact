@@ -1217,3 +1217,7 @@ mod tests;
 #[cfg(test)]
 #[path = "menu_hooks_tests.rs"]
 mod menu_hooks_tests;
+
+#[cfg(test)]
+#[path = "orientationlock_tests.rs"]
+mod orientationlock_tests;

@@ -195,7 +195,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "orientationlock_tests.rs"]
-mod orientationlock_tests;
