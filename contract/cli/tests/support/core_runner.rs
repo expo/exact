@@ -944,7 +944,17 @@ impl<D: DataSource> Runner<D> {
     }
 
     pub fn set_page(&mut self, page: Page) -> Result<Option<()>, String> {
+        if self.page == page {
+            return Ok(None);
+        }
+        let verdict = self
+            .engine
+            .update_host_facts(|facts| facts.window_page = Some(page));
+        if verdict != Verdict::Accepted {
+            return Err(format!("{verdict:?}"));
+        }
         self.page = page;
+        self.refresh();
         Ok(Some(()))
     }
 
