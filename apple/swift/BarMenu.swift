@@ -20,10 +20,9 @@ struct BarPop {
   func select(_ host: SessionView, _ action: @escaping @MainActor (SessionView) -> Void) {
     guard let controller, let nav = controller.navigationController,
       nav.topViewController === controller, host.controllers[to] === controller,
-      let entries = host.popStack(nav)?.1
+      let entries = host.popStack(nav)?.1, let top = entries.last?.visit,
+      top == to || (top == from && entries.dropLast().last?.visit == to)
     else { return }
-    let top = entries.last?.visit
-    guard top == to || (top == from && entries.dropLast().last?.visit == to) else { return }
     if top == to && host.acknowledgement == nil { return action(host) }
     let retry: @MainActor (SessionView) -> Void = { select($0, action) }
     objc_setAssociatedObject(host, Self.key, retry, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -100,10 +99,9 @@ func menuElements(
         live.node(menu.node)?.generation == menu.generation,
         live.parent(child) == Int64(menu.node),
         live.acceptsTarget(child, generation: row.generation),
-        let node = live.node(child), node.flags & SceneFlag.disabled == 0,
-        menuState(live) == state
+        let node = live.node(child), node.flags & SceneFlag.disabled == 0
       else { return false }
-      return live.name(child) == title
+      return menuState(live) == state && live.name(child) == title
     }
     if let binding: ExactSceneInvocation = snapshot.row(child, .invocation) {
       guard allowsGroup, binding.command == 6, let inner = snapshot.node(binding.target)
