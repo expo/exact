@@ -633,6 +633,7 @@ fn calculated_grid_tracks_lower_in_attributes_and_styles() {
 #[test]
 fn a_class_choice_is_the_class_it_chooses() {
     use crate::exact_runner::Offer;
+    use exact_kernel_style::StyleId::{OverflowX, OverflowY};
     for (tag, a, b) in [
         ("column", "flex-direction=\"row\"", "gap=0"),
         ("row", "display=\"none\"", "opacity=1"),
@@ -665,20 +666,15 @@ fn a_class_choice_is_the_class_it_chooses() {
             node("ba", "(on ? B : A)"),
         );
         let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
-        let mut r = Runner::boot(
-            plan,
-            NoData,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
+        let mut live = crate::style_snapshot::Live::new(plan, |id, literal| {
+            !literal && matches!(id, OverflowX | OverflowY)
+        });
         for on in [true, false] {
-            let k = r.kernel_mut();
+            let snapshot = live.snapshot();
+            let mut k = Kernel::from_tree(snapshot.tree().clone());
             let root = k.node_by_key(k.find_by_test_id("root")[0]).unwrap().id;
             k.compute_layout(root, Offer::definite(400.0, 800.0))
                 .unwrap();
-            let k = r.kernel();
             let seen = |id: &str| {
                 let n = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
                 let mut style = n.style.clone();
@@ -700,7 +696,7 @@ fn a_class_choice_is_the_class_it_chooses() {
                 seen(no),
                 "{tag} A: {a}; B: {b}; on={on}: (on ? B : A)"
             );
-            r.act("flip", vec![]).unwrap();
+            live.runner.act("flip", vec![]).unwrap();
         }
     }
 }
@@ -1216,7 +1212,6 @@ fn contain_intrinsic_height_admits_only_pixels_and_none() {
 
 #[test]
 fn non_web_hosts_accept_and_ignore_containment_properties() {
-    use crate::exact_runner::Offer;
     use exact_kernel_style::StyleId;
     assert_eq!(
         contract::terminal::admission(StyleId::ContentVisibility),
@@ -1238,29 +1233,16 @@ fn non_web_hosts_accept_and_ignore_containment_properties() {
     );
     let render = |src: &str| {
         let plan = contract::compile_terminal(src).unwrap_or_else(|e| panic!("{src}: {e}"));
-        let mut r = Runner::boot(
-            plan,
-            NoData,
-            Kernel::with_monospace(),
-            Default::default(),
-            "/",
-        )
-        .unwrap();
-        let root = r.roots()[0];
-        r.kernel_mut()
-            .compute_layout(root, Offer::definite(640.0, 480.0))
-            .unwrap();
-        let k = r.kernel();
-        let row = k.node_by_key(k.find_by_test_id("row")[0]).unwrap();
-        let label = k.node_by_key(k.find_by_test_id("label")[0]).unwrap();
+        let (snapshot, scene) = crate::exact_runner::first_scene(plan, 640., 480.);
+        let row = snapshot.find_by_test_id("row").unwrap();
+        let label = snapshot.find_by_test_id("label").unwrap();
+        let row_frame = scene.window_frame(row).unwrap();
+        let label_frame = scene.window_frame(label).unwrap();
+        assert_eq!(row_frame.3, 32., "two terminal lines");
+        let label = snapshot.node(label).unwrap();
         (
-            (row.frame.x, row.frame.y, row.frame.width, row.frame.height),
-            (
-                label.frame.x,
-                label.frame.y,
-                label.frame.width,
-                label.frame.height,
-            ),
+            row_frame,
+            label_frame,
             label
                 .props
                 .str(exact_kernel_style::PropId::Text)
