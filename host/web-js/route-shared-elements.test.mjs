@@ -1121,24 +1121,34 @@ engineTest.chromium('pre-mounted list stack, reactive sibling keys on fixed root
         if (this.dataset?.testid === 'older-target') log.push('older-scroll');
         return origScroll.apply(this, args);
       };
+      const home = Promise.withResolvers();
       const obs = new MutationObserver(() => {
-        if (document.querySelector('[data-testid="ro-route-name"]')?.textContent === 'home') log.push('ua-back-home');
+        if (document.querySelector('[data-testid="ro-route-name"]')?.textContent !== 'home') return;
+        log.push('ua-back-home');
+        home.resolve();
       });
       obs.observe(document.querySelector('[data-testid="ro-route-name"]'), { childList: true, characterData: true, subtree: true });
       const origStart = Document.prototype.startViewTransition;
       const gate = Promise.withResolvers();
+      let flight;
       Document.prototype.startViewTransition = function (update) {
-        return origStart.call(this, async () => { await gate.promise; return update(); });
+        flight = origStart.call(this, async () => { await gate.promise; return update(); });
+        return flight;
       };
-      document.querySelector('[data-testid="ro-flight"]').click();
-      window.__uaBack = true;
-      history.back();
-      await new Promise(r => setTimeout(r, 100));
-      gate.resolve();
-      await new Promise(r => setTimeout(r, 50));
-      obs.disconnect();
-      Element.prototype.scrollIntoView = origScroll;
-      Document.prototype.startViewTransition = origStart;
+      try {
+        document.querySelector('[data-testid="ro-flight"]').click();
+        window.__uaBack = true;
+        history.back();
+        // Navigation must publish home while the browser still holds the older callback.
+        await home.promise;
+        gate.resolve();
+        await flight.updateCallbackDone;
+      } finally {
+        gate.resolve();
+        obs.disconnect();
+        Element.prototype.scrollIntoView = origScroll;
+        Document.prototype.startViewTransition = origStart;
+      }
       return log;
     });
     expect(order).toEqual(['older-scroll', 'ua-back-home']);

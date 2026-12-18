@@ -1,43 +1,9 @@
 // Unit tests for mounted-stack cross-route `sharedElement` flights (LLP 1013.004 D1):
 // preflight tab/visit selection, reduced motion and browser-animated traversal cuts,
 // reentrant `stopActive()` FIFO ordering, list-wrapped fallbacks, and in-commit `gone` route ownership.
-import { expect, mock, test } from 'bun:test';
-import { visitOf, selectorOf, selectIn } from '../web/navigation/routes.js';
+import { expect, test } from 'bun:test';
+import { navMock } from './shared-nav-fixture.mjs';
 import { rt as rtLink } from './rt-link.js';
-
-const mockViewParent = el => (el?.parentElement?.hasAttribute?.('data-exact-list-item') ? el.parentElement.parentElement : el?.parentElement ?? null);
-const unwrapListItem = el => (el?.hasAttribute?.('data-exact-list-item') ? el.children?.[0] : el);
-const navMock = (globalThis.__exactSharedNavMock ??= {
-  shownStacks: () => new Map(),
-  holdRoutes: () => () => {},
-  navTabsOf: () => [],
-  panelsOf: () => [],
-  navigationRoots: () => [],
-  reducedMotion: {
-    matches: false,
-    listeners: [],
-    addEventListener(type, fn) { if (type === 'change') this.listeners.push(fn); },
-  },
-  style: { textContent: '' },
-  afterCommit: null,
-  registered: false,
-});
-if (!navMock.registered) {
-  navMock.registered = true;
-  mock.module('./navigation.js', () => ({
-    shownStacks: root => navMock.shownStacks(root),
-    holdRoutes: (...args) => navMock.holdRoutes(...args),
-    navTabsOf: nav => navMock.navTabsOf(nav),
-    panelsOf: nav => navMock.panelsOf(nav),
-    navigationRoots: root => navMock.navigationRoots(root),
-    visitOf,
-    selectorOf,
-    selectIn,
-    viewParent: mockViewParent,
-    siblingRoutesOf: route => (mockViewParent(route)?.children ?? []).map(unwrapListItem).filter(c => c?.hasAttribute?.('navigationKey') && !c.hasAttribute?.('data-exiting')),
-    inertAncestor: () => false,
-  }));
-}
 
 function createRouteSharedHarness() {
   const prev = {
