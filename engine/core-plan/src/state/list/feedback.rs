@@ -756,7 +756,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some(side) = next.opening_side(&index, height) {
                         next.lead_mult[side] += APPKIT_OPENING_RESERVE;
                         if self.handler(id, EventKind::Scroll).is_some() {
-                            next.opening_reserve = Some(side);
+                            next.opening_reserve = Some(side as u8);
                         }
                     }
                 } else if old.port == next.port
@@ -1093,7 +1093,7 @@ impl List {
     // A wider opening is not evidence of a fling. Only extend the normal
     // window by the unspent distance from the original edge.
     fn opening_extension(&self, index: &SizeIndex, height: f64) -> Option<(usize, f64)> {
-        let side = self.opening_reserve?;
+        let side = usize::from(self.opening_reserve?);
         let travelled = if side == 1 {
             self.offset
         } else {
