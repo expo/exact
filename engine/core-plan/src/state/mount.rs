@@ -705,6 +705,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 let mut hook = borrowed
                     .as_deref_mut()
                     .map(|sites| sites as &mut dyn exact_core_regions::template::Sole);
+                image.siblings = Some(Box::default());
                 let (mut rows, live) = (link.render)(
                     program.as_ref(),
                     p,
@@ -730,7 +731,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             cut,
             rows,
             program,
-            image.reads,
+            Subscriptions::new(image.reads, image.siblings),
             live,
             kept,
             positions,
@@ -909,7 +910,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     let mut sites = windows
                         .sites(row_program, &unchanged, &unwritten, None)
                         .resume(landing);
-                    sites.place(turn, parent, rows, &Instances::default(), &mut live)?;
+                    sites.place(turn, parent, rows, &Instances::default(), &mut live, None)?;
                     let mut image = Image::<DATA>::new(&state, &changes);
                     image.questions = Some(&questions);
                     let patch =
@@ -933,6 +934,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         rows,
                         &Default::default(),
                         &mut live,
+                        None,
                         &publish_row,
                     )?;
                     program

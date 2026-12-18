@@ -871,7 +871,10 @@ alone, run this command in a signed-in Windows session. The test
 uses a separate desktop for its own window. It sends a second
 letter both before and after the first goes to the layout worker.
 It compares pixels, caret position, selection and text service hits
-with fresh layout at four scales. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
+with fresh layout at four scales. It includes repeated Syriac and
+Thaana words next to Arabic. The [font checks](editor/tests/shaping/reference.rs)
+compare both caret positions at every UTF-16 offset, including after
+a middle insertion. See [remote testing](../../llp/1197.001-reusing-ssh-for-windows-tests.research.md)
 when running over SSH.
 
 ```powershell

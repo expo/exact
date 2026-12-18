@@ -416,7 +416,7 @@ fn han_or_hangul(c: u16) -> bool {
 fn label_unit(c: u16) -> bool {
     han_or_hangul(c)
         || matches!(c, 0x0900..=0x0eff | 0x1000..=0x109f | 0xff66..=0xffdc)
-        || (c >= 0x1200
+        || (c >= 0x0700
             && char::from_u32(u32::from(c)).is_some_and(|ch| {
                 matches!(
                     script(ch),
@@ -426,6 +426,11 @@ fn label_unit(c: u16) -> bool {
                         | Script::Cherokee
                         | Script::Ethiopic
                         | Script::Han
+                        | Script::Mandaic
+                        | Script::Nko
+                        | Script::Samaritan
+                        | Script::Syriac
+                        | Script::Thaana
                         | Script::Vai
                         | Script::Yi
                 )
