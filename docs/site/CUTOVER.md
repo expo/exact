@@ -31,7 +31,7 @@ bun run --cwd docs/site snapshot-version exact3 --from-git --next exact4
 ## 3. Update the guides and navigation
 
 - Use **Exact** in general copy, page titles, descriptions, share tags and JSON-LD. Use version numbers where readers need to distinguish releases, including the switcher, archive banner, archive indexes and migration guide.
-- Update `constants/navigation.ts`. Group Learn and Reference by topic and refresh `homeCards`, `searchSuggestions` and `headTitles`. Check `TYPES` and `prerequisites()` in `tools/postbuild.ts` against the new sections and guide paths in `sitemap.md`.
+- Update `constants/navigation.ts`. Group Learn and Reference by topic and refresh `homeCards`, `searchSuggestions` and `headTitles`. Register each section in `SITEMAP_SECTION_TYPES` in `tools/page-lists.ts`. Review `WEB_GUIDE_PAGES` and `prerequisites()` in `tools/postbuild.ts`, then check page types and prerequisites in `sitemap.md`.
 - Review each published guide, including any README, for contributor notes, LLPs and internal checklists. Start Markdown with its H1. A leading HTML comment can prevent `tools/postbuild.ts` from inserting `<AgentInstructions>` below the heading.
 - Match every `@main/` path to both the push and pull request filters in the docs workflow. Check the docs entry in the repository's `copied/contract.toml` and any units in `loop/tables/units/` that read the changed paths.
 - Compare the two versions' navigation with `modules/registry/declarations/*.json` and `cli/tables/operations.toml`. Account for shipped modules, language features, commands, testing and delivery. Check `cli/REFERENCE.md`, `diag/REFERENCE.md` and generated Contract references for retired commands. Fix their sources and regenerate.
@@ -39,9 +39,9 @@ bun run --cwd docs/site snapshot-version exact3 --from-git --next exact4
 
 ## 4. Keep published URLs working
 
-Run `bun run --cwd docs/site gen` against the committed routes in `app.contract`. Fix each missing route in `constants/redirects.ts`. Point a renamed page at its replacement under `/docs/`. Point a removed page at its archived copy if it has no replacement. Include pages split from renamed headings.
+Run `bun run --cwd docs/site gen` against the committed routes in `app.contract`. Fix each missing route in `constants/redirects.ts`. Point a renamed page at its replacement under `/docs/`. Point a removed page at its archived copy if it has no replacement. Include pages split from renamed headings. Every archived path must also have a page or redirect at its unversioned path.
 
-Check for route collisions, invalid redirect sources and targets, and broken links and anchors. Inspect links outside the generated pages separately. Verify that `/docs/<old>` and `/docs/<old>/` both redirect once to `/docs/<old>/start` with status 301. Check the Markdown redirects for moved pages too.
+Check for route collisions, invalid redirect sources and targets, and broken links and anchors. Inspect links outside the generated pages separately. Verify that `/docs/<old>` and `/docs/<old>/` both redirect once to `/docs/<old>/start` with status 301. Check that `/docs/<old>.md` and requests for the archive root with `Accept: text/markdown` redirect to `/docs/<old>/start.md`. Check the Markdown redirects for moved pages too.
 
 ## 5. Update the version switcher and agent tools
 
@@ -84,7 +84,7 @@ scripts/gate --base origin/main
 After the docs workflow's `Publish` step succeeds on `main`, check [the live site](https://exact.expo.dev).
 
 1. Verify the content signals and sitemap URL in `/robots.txt`. Both `/sitemap.xml` and `/sitemap.md` should list only Latest. Follow every link in `/llms.txt`. Its single archive footnote should link to every version's index.
-2. Repeat the redirect checks. Confirm that `/docs/<old>/start` and `/docs/<old>/llms.txt` return 200 with `X-Robots-Tag: noindex`. Request both Latest and archived pages with `Accept: text/markdown` and with a client listed in `AI_USER_AGENTS`. Compare each response with its `.md` copy.
+2. Repeat the redirect checks. Confirm that `/docs/<old>/start` and `/docs/<old>/llms.txt` return 200 with `X-Robots-Tag: noindex`. Request both Latest and archived pages with `Accept: text/markdown` and with a client listed in `AI_USER_AGENTS`. Compare each response with its `.md` copy and check that both name the HTML page in their canonical `Link` header.
 3. Check both agent catalogs, `/mcp/server-card` and `POST /ask`. On `POST /mcp`, list the tools and call `search_docs`, `get_page_markdown` and `get_site_overview`.
 4. Add `!https://exact.expo.dev/docs/<old>/**` to the Algolia Crawler's `pathsToMatch` exclusions for `exact_docs`. Start a fresh crawl. Confirm that keyboard search, `/ask` and `search_docs` return Latest results and no archived hits.
 5. Annotate the cutover date in the site's GA4 property. Reset the `exact-docs-watcher` cursor to the cutover on `main` and resume it. Remove any temporary migration branch once production checks pass.
