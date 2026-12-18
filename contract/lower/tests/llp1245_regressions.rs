@@ -638,41 +638,40 @@ component Child(offset: number):
   view:
     audio-panel(down=down)
 "#;
-    let check = |source: &str| {
+    let check = |source: &str, extension: &str| {
         package_view(
             source,
             contract_lower::DeclaredView {
-                extension: "local/audio".into(),
-                events: [("down".into(), vec!["Sample".into()])].into(),
+                extension: extension.into(),
+                events: std::sync::Arc::new([("down".into(), vec!["Sample".into()])].into()),
                 ..Default::default()
             },
         )
     };
     for (src, captures) in [(source.replace("offset + ", ""), 0), (source.into(), 1)] {
-        let plan = check(&src).unwrap();
+        let plan = check(&src, "local/audio").unwrap();
         let h = &plan.handlers[0];
         let (event, bound) = plan.view_event(h).unwrap();
         assert_eq!(event, "down");
         assert_eq!(bound.len, captures);
         assert_eq!(plan.action(h.action).params.len, captures + 1);
     }
+    let ignores_payload = source
+        .replace("down(e: Sample)", "down")
+        .replace(" + e.x", "");
+    check(&ignores_payload, "audio").unwrap();
     for (src, id) in [
         (
             source.replace("e: Sample", "e: number").replace("e.x", "e"),
             "lower-handler-type",
         ),
-        (
-            source
-                .replace("down(e: Sample)", "down")
-                .replace(" + e.x", ""),
-            "lower-handler-arity",
-        ),
+        (ignores_payload, "lower-handler-arity"),
         (
             source.replace("e: Sample", "e: Sample, extra: number"),
             "lower-handler-arity",
         ),
     ] {
-        let errors = check(&src).unwrap_err();
+        let errors = check(&src, "local/audio").unwrap_err();
         assert_eq!(errors[0].id, id, "{errors:?}");
     }
 }
