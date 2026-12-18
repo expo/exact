@@ -285,8 +285,10 @@ impl SimpleTree {
         self.leaves
             .get_or_insert_with(|| Box::<MeasuredLeaves>::default())
             .set(node, source.map(Some));
-        self.set_node_has_leaf(node, present);
-        self.refresh_node_flags(node, None);
+        if was != present {
+            self.set_node_has_leaf(node, present);
+            self.refresh_node_flags(node, None);
+        }
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }

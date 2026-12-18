@@ -260,6 +260,11 @@ impl LayoutJob {
                     self.restore_epoch_if_live(p, ep);
                 }
             }
+            TxnUndo::Leaf { key, epoch } => {
+                self.state.leaf_memos.remove(&key);
+                self.tree.leaves.as_mut().unwrap().restore(key, true);
+                self.tree.set_epoch(key, epoch);
+            }
             TxnUndo::Epoch { key, old_epoch } => self.restore_epoch_if_live(key, old_epoch),
             TxnUndo::Reparent {
                 key,
