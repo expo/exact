@@ -91,7 +91,7 @@ pub(super) fn gradient(
 
 pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Style
+        b.kind == BindingKind::Style
             && b.id == StyleId::Filter as u16
             && super::super::binding_closed_values(plan, &b, |value| {
                 let filters = FilterList::parse(value.as_str()?)?;
@@ -99,6 +99,30 @@ pub fn plan_uses_foreground_blur(plan: &Plan) -> bool {
             })
             .is_none()
     })
+}
+
+pub(crate) fn literal_none(p: &Plan, b: &BindingsRow) -> bool {
+    p.code(b.expr) == [Opcode::None as u8, Opcode::Return as u8]
+}
+
+pub(crate) fn active_text(text: &str) -> bool {
+    let t = text.trim();
+    !t.is_empty()
+        && !t.eq_ignore_ascii_case("none")
+        && !t.eq_ignore_ascii_case("unset")
+        && !t.eq_ignore_ascii_case("initial")
+}
+
+pub(crate) const TRANSLATIONS: &[StyleId] = &[
+    StyleId::Translate,
+    StyleId::TranslatePercent,
+    StyleId::TranslateZ,
+];
+
+pub(crate) fn has_style_value(p: &Plan, b: &BindingsRow, styles: &[StyleId]) -> bool {
+    b.kind == BindingKind::Style
+        && styles.iter().any(|&id| b.id == id as u16)
+        && !literal_none(p, b)
 }
 
 // A dynamic expression can start producing a nonempty value after launch.

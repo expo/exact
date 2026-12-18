@@ -473,7 +473,6 @@ impl CoreEngine {
         dev.authored = test;
         if test {
             dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
-            dev.offline_images = offline_images::configured(&app.plan);
             if app
                 .plan
                 .handlers
