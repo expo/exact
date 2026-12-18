@@ -118,12 +118,12 @@ Contract checks each answer against the type that the resource or mutation names
 | `number` | `number` |
 | `bool` | `boolean` |
 | `string` | `string` |
-| An `enum` | A union of its string literals, such as `"low" \| "high"` |
+| A string enum such as `enum<"low", "high">` | A union of its string literals, such as `"low" \| "high"` |
 | A record | An object with the same fields |
 | A list, `T[]` | An array, `T[]` |
 | An option, `T?` | `T \| null` |
 
-A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. The web refuses TypeScript `enum` declarations, so represent a Contract `enum` as a string literal union in TypeScript.
+A function can return its answer or a promise of it. Contract has no bytes type, so a function cannot return an `ArrayBuffer` or a `Uint8Array`. The web refuses TypeScript `enum` declarations, so use a string literal union for a Contract string enum. A declaration such as `enum Level = Low | High` defines cases and has a different type.
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 

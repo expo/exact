@@ -32,7 +32,7 @@ component Settings:
       button "Imperial" press=choose("imperial")
 ```
 
-- A persisted state holds a number, a string, an enum or a bool, or an option or a list of one of those. A record is refused with `type-persist-type`: persist each of its fields as a state of its own.
+- A persisted state holds a number, a string, a bool, or an option or list of those. A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` or a record gets `type-persist-type`. Save the selected case as a string or each field as a separate state.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
 - The web keeps each value in the browser's `localStorage`. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers its size limit and how to keep a value across publications.
 - iOS and macOS keep each value in the app's preferences, named after `app.id` in `app.json`; without an `app.id`, values are not saved or loaded. Android keeps each value in the app's private `SharedPreferences` (`exact.state`). On iOS, macOS and Android, a value longer than 16 KiB once encoded is not saved.
@@ -107,7 +107,7 @@ component Books:
 
 `collection books: Book key id origin:` names the collection, its record type and its key field. `origin` means that the app itself creates the records.
 
-- The key field is a `string`. The other fields are each a `string`, a `number`, a `bool` or an `enum`. An option, a list or a record field is refused with `type-collection-field`.
+- The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, an option, a list or a record field gets `type-collection-field`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
 - An app declares at most one collection. A second one is refused with `type-collection-count`.
 
