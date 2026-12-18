@@ -84,9 +84,18 @@ internal class ExactFieldHost(
 
     internal class ExactEditText(context: Context) : EditText(context) {
         var onCompositionChanged: (() -> Unit)? = null
+        var autofocusOnWindowFocus: Runnable? = null
         var axHidden: Boolean = false
         private var imeBatchDepth: Int = 0
         internal val inImeBatchEdit: Boolean get() = imeBatchDepth > 0
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            if (hasWindowFocus) {
+                autofocusOnWindowFocus?.let { post(it) }
+                autofocusOnWindowFocus = null
+            }
+        }
 
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
             val base = super.onCreateInputConnection(outAttrs) ?: return null
@@ -300,6 +309,7 @@ internal class ExactFieldHost(
             }
 
             if (binding.generation != node.generation) {
+                binding.view.autofocusOnWindowFocus = null
                 binding.generation = node.generation
                 binding.isInvalid = node.isAxInvalid
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
@@ -338,6 +348,40 @@ internal class ExactFieldHost(
         if (!promptOnly && !existingLiveFocused && !suppressFocusRestore()) {
             restoreSavedFocusIfEligible(live)
         }
+        if (scene.autofocusRequests != null && isSurfaceActive() && !suppressFocusRestore()) {
+            scene.takeAutofocus(live)?.let { autofocus(it) }
+        }
+    }
+
+    // A command may arrive before the mounted editor gets window focus or runs its posted work.
+    private var focusCommand = 0L
+
+    private fun autofocus(id: Int) {
+        val command = focusCommand
+        val binding = bindings.getValue(id)
+        val generation = binding.generation
+        val edit = binding.view
+        fun current() = command == focusCommand &&
+            bindings[id] === binding && binding.generation == generation &&
+            scene.nodes[id]?.generation == generation && !binding.isDisabled &&
+            !binding.isReadonly && !binding.isAxHidden && edit.isShown && edit.hasWindowFocus() &&
+            isSurfaceActive() && !suppressFocusRestore()
+
+        // Let the mounted editor enter its window and preserve any user or restored focus.
+        val focus = Runnable {
+            if (!current()) return@Runnable
+            val focused = rootLayout.findFocus()
+            if (focused !== edit && focused?.onCheckIsTextEditor() == true) return@Runnable
+            if (edit.requestFocus() && edit.showSoftInputOnFocus) {
+                // Android establishes the input connection after the focus change.
+                edit.post {
+                    if (current() && edit.isFocused && edit.showSoftInputOnFocus) {
+                        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
+                    }
+                }
+            }
+        }
+        if (edit.hasWindowFocus()) edit.post(focus) else edit.autofocusOnWindowFocus = focus
     }
 
     /**
@@ -1139,6 +1183,7 @@ internal class ExactFieldHost(
     fun applyFieldCommand(id: Int) {
         if (!FIELD_COMMANDS || !isSurfaceActive()) return
         if (id == 0) {
+            focusCommand++
             val edit = bindings.values.firstOrNull { it.view.isFocused }?.view ?: return
             edit.clearFocus()
             context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(edit.windowToken, 0)
@@ -1152,6 +1197,7 @@ internal class ExactFieldHost(
         if (binding.generation != generation || node.inert || node.isCovered || node.isDisabled ||
             node.isReadonlyField || !edit.isShown || !edit.requestFocus()
         ) return
+        focusCommand++
         savedFocusByScope.remove(scene.enclosingEntryVisit(id))
         // Let Android attach the input connection first. A later command in the
         // same action may already have moved focus or closed this editor.
@@ -1269,6 +1315,7 @@ internal class ExactFieldHost(
                     ?.hideSoftInputFromWindow(edit.windowToken, 0)
             }
             if (binding.isSecure) setEditTextSafely(binding, "", preserveCursor = false)
+            edit.autofocusOnWindowFocus = null
             edit.onCompositionChanged = null
             rootLayout.removeView(edit)
             true

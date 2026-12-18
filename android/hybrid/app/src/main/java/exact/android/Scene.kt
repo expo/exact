@@ -58,6 +58,22 @@ const val PRESENTATION_SHEET = 1
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
 private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT
 
+// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
+// state-change events when accessibility services are active.
+const val AX_CHANGE_EXPANDED = 1 shl 0
+const val AX_CHANGE_INVALID = 1 shl 1
+const val AX_CHANGE_CHECKED = 1 shl 2
+const val AX_CHANGE_STATE = 1 shl 3
+const val AX_CHANGE_VALUE = 1 shl 4
+
+// Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
+const val OPAQUE_ALPHA_THRESHOLD = 0xF0
+const val OPAQUE_OPACITY_THRESHOLD = 0.99f
+
+// Maximum scene depth supported across Android traversals and ancestor walks,
+// matching the Contract parser's 256-level nesting ceiling.
+const val MAX_SCENE_DEPTH = 256
+
 // Canonical `exact_scene::Role` wire ordinals (`scene/tables/scene.json`).
 const val ROLE_NONE = 0
 const val ROLE_TEXT = 1
@@ -86,6 +102,12 @@ const val ROLE_STATUS = 72
 const val ROLE_SWITCH = 77
 const val ROLE_TAB = 78
 const val ROLE_TABLIST = 80
+
+const val FIT_FILL = 0
+const val FIT_CONTAIN = 1
+const val FIT_COVER = 2
+const val FIT_NONE = 3
+const val FIT_SCALE_DOWN = 4
 
 const val MASK_GEOM = 1 shl 0
 const val MASK_PAINT = 1 shl 1
@@ -278,6 +300,7 @@ class SceneState : ExactPickerHost() {
     val nodes = HashMap<Int, SceneNode>(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
+    internal var autofocusRequests: ArrayList<Int>? = null
     private var _liveRegionIds: HashSet<Int>? = null
     private var _axTouchedIds: HashSet<Int>? = null
     private var _axStateChanged: HashMap<Int, Int>? = null
@@ -381,6 +404,7 @@ class SceneState : ExactPickerHost() {
     }
 
     private fun clearNodes(hardReset: Boolean) {
+        autofocusRequests = null
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
         if (DATE_PICKERS) {
@@ -464,6 +488,7 @@ class SceneState : ExactPickerHost() {
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !oldRoots.contentEquals(roots)
 
         var savedScrolls: HashMap<Int, SavedScroll>? = null
+        val priorFields = beginFieldMounts(whole)
         if (whole) {
             if (scrollableIds.isNotEmpty()) {
                 val renewedSet = if (renewedIds.isNotEmpty()) renewedIds.toHashSet() else null
@@ -622,6 +647,12 @@ class SceneState : ExactPickerHost() {
                 val geometry = buf.get().toInt()
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
+                if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
+                    val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
+                    if (previous != nextGeneration) {
+                        (autofocusRequests ?: ArrayList<Int>(1).also { autofocusRequests = it }).add(id)
+                    }
+                }
                 request = readScrollRequest(node, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
@@ -1202,32 +1233,7 @@ class SceneState : ExactPickerHost() {
             if (trackAx) axTopologyChanged = true
         }
         dialogTailHook?.invoke(buf)
-        // Validate the entire command batch before changing focus or moving a viewport.
-        val commands = if ((LIST_REVEALS || FIELD_COMMANDS) && buf.remaining() >= 4 &&
-            buf.getInt(buf.position()) == 0x45585256
-        ) {
-            check(buf.remaining() >= 8) { "truncated EXRV header" }
-            buf.int
-            val count = buf.int
-            check(count in 1..buf.remaining() / 24) { "invalid EXRV count" }
-            val rows = buf.slice().order(ByteOrder.LITTLE_ENDIAN)
-            rows.limit(count * 24)
-            repeat(count) {
-                val id = buf.int
-                when (val kind = buf.int) {
-                    0 -> {
-                        check(LIST_REVEALS)
-                        buf.position(buf.position() + 16)
-                    }
-                    1 -> check(LIST_REVEALS && buf.int in 0..3 && buf.int in 0..3 && buf.int in 0..1 && buf.int == 0)
-                    2 -> check(LIST_REVEALS && buf.float.isFinite() && buf.long == 0L && buf.int == 0)
-                    3, 4 -> check(FIELD_COMMANDS && (if (kind == 3) id != 0 else id == 0) &&
-                        buf.long == 0L && buf.long == 0L)
-                    else -> error("unknown EXRV command")
-                }
-            }
-            rows
-        } else null
+        val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {

@@ -3,28 +3,7 @@ package exact.android
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
-
-// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
-// state-change events when accessibility services are active.
-const val AX_CHANGE_EXPANDED = 1 shl 0
-const val AX_CHANGE_INVALID = 1 shl 1
-const val AX_CHANGE_CHECKED = 1 shl 2
-const val AX_CHANGE_STATE = 1 shl 3
-const val AX_CHANGE_VALUE = 1 shl 4
-
-// Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
-const val OPAQUE_ALPHA_THRESHOLD = 0xF0
-const val OPAQUE_OPACITY_THRESHOLD = 0.99f
-
-// Maximum scene depth supported across Android traversals and ancestor walks,
-// matching the Contract parser's 256-level nesting ceiling.
-const val MAX_SCENE_DEPTH = 256
-
-const val FIT_FILL = 0
-const val FIT_CONTAIN = 1
-const val FIT_COVER = 2
-const val FIT_NONE = 3
-const val FIT_SCALE_DOWN = 4
+import java.nio.ByteOrder
 
 class ReorderSlotMeta(
     val rowNode: Int,
@@ -134,6 +113,48 @@ internal fun applyAccessibilityNodeRoleAndRange(info: AccessibilityNodeInfo, nod
         }
     } else if (node.role == ROLE_PROGRESSBAR && Build.VERSION.SDK_INT >= 36) {
         info.rangeInfo = AccessibilityNodeInfo.RangeInfo.INDETERMINATE
+    }
+}
+
+// Validate the entire batch before changing focus or moving a viewport.
+internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
+    if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x45585256) return null
+    check(buf.remaining() >= 8) { "truncated EXRV header" }
+    buf.int
+    val count = buf.int
+    check(count in 1..buf.remaining() / 24) { "invalid EXRV count" }
+    val rows = buf.slice().order(ByteOrder.LITTLE_ENDIAN)
+    rows.limit(count * 24)
+    repeat(count) {
+        val id = buf.int
+        when (val kind = buf.int) {
+            0 -> {
+                check(LIST_REVEALS)
+                buf.position(buf.position() + 16)
+            }
+            1 -> check(LIST_REVEALS && buf.int in 0..3 && buf.int in 0..3 && buf.int in 0..1 && buf.int == 0)
+            2 -> check(LIST_REVEALS && buf.float.isFinite() && buf.long == 0L && buf.int == 0)
+            3, 4 -> check(FIELD_COMMANDS && (if (kind == 3) id != 0 else id == 0) &&
+                buf.long == 0L && buf.long == 0L)
+            else -> error("unknown EXRV command")
+        }
+    }
+    return rows
+}
+
+internal fun SceneState.beginFieldMounts(whole: Boolean): Map<Int, Int>? {
+    autofocusRequests = null
+    // A theme refresh replaces the scene objects without remounting the editors.
+    if (!whole || editableIds.isEmpty()) return null
+    return editableIds.associateWith { nodes.getValue(it).generation }
+}
+
+internal fun SceneState.takeAutofocus(live: Set<Int>): Int? {
+    val requests = autofocusRequests ?: return null
+    autofocusRequests = null
+    return requests.firstOrNull { id ->
+        val node = nodes.getValue(id)
+        id in live && !node.isDisabled && !node.isReadonlyField && !isEffectivelyAxHidden(id)
     }
 }
 
