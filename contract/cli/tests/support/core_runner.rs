@@ -81,6 +81,15 @@ fn build_engine(
     viewport: EngineViewport,
     native: Option<&'static NativeTables>,
 ) -> Result<CoreEngine, String> {
+    if plan.surface == "terminal" {
+        return CoreEngine::open_terminal(
+            plan,
+            session,
+            Box::new(Mono),
+            viewport,
+            exact_core_link::terminal(),
+        );
+    }
     let column = exact_kernel_style::style::metrics::column();
     let mut links = exact_core_link::dynamic(column);
     links.native = native.or(links.native);
