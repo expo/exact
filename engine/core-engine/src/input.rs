@@ -189,6 +189,34 @@ where
         .is_some_and(|(id, site)| self.is_secure_slot(session, id, site))
     }
 
+    pub(super) fn test_target(&self, name: &str) -> Option<exact_core::SlotId> {
+        let session = self.session.as_ref()?;
+        let first = session.target(name)?;
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        if self.inspect.dev.as_ref().is_some_and(|dev| dev.authored)
+            && self.visible_mount(first).is_none()
+        {
+            // Visits can repeat an ID. Keep a covered match for inspection and
+            // explicit refusal when the active surface has no copy.
+            let mut active = None;
+            session.for_each_test_identifier(|id, key| {
+                if active.is_none()
+                    && key == name
+                    && id != first
+                    && self.visible_mount(id).is_some()
+                {
+                    active = Some(id);
+                }
+            });
+            return active.or(Some(first));
+        }
+        Some(first)
+    }
+
     /// Each text and input value in the node's subtree, in displayed order. A text node
     /// without a text binding contributes nothing; a password field's value is masked.
     pub(super) fn texts(&self, node: u32) -> Result<Vec<String>, Verdict> {
