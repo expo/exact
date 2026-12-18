@@ -1421,12 +1421,10 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     _: JClass,
     handle: JLong,
 ) -> JObjectArray {
-    let Some(session) = (handle as *mut Session).as_mut() else {
+    let session = (handle as *mut Session).as_mut();
+    let Some(session) = session.filter(|s| !s.open_urls.is_empty()) else {
         return ptr::null_mut();
     };
-    if session.open_urls.is_empty() {
-        return ptr::null_mut();
-    }
     let urls = new_string_array(env, &session.open_urls);
     session.open_urls.clear();
     urls
