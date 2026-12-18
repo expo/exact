@@ -5,8 +5,8 @@ import kotlin.math.abs
 
 internal const val LIST_PLACEMENT = true
 
-// A plain product aliases this base to Any. No scene field or JNI class survives.
-open class PlacementOwner {
+// Without list placement the scene inherits the selected picker base directly.
+open class PlacementOwner : ExactPickerHost() {
     internal val placements = ListPlacement()
 }
 

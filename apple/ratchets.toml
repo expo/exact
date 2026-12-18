@@ -22,7 +22,9 @@ applier_lines = 18000
 # One step covers those changes and native symbol and editor measurement.
 # One step covers the retained pane controllers and their safe-area reports.
 # One step covers per-visit bar settings and the applier changes above.
-swift_lines = 25000
+# One step covers mounted controller and window geometry, adjusted insets and retained scroll placement.
+# One step covers sorted sheet detents and bar refresh settling exclusions.
+swift_lines = 26000
 
 [device.hello]
 owed = 3781968
