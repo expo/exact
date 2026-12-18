@@ -358,6 +358,31 @@ final class SmoothCollectionIOSTests: XCTestCase {
         XCTAssertNil(p.listHost.offsetDrivers[1])
     }
 
+    func testAShrinkCanMoveThePortWithinOnePixelOfAReachableTarget() throws {
+        for started in [false, true] {
+            let p = presenter()
+            list(p, correction: NSNull())
+            let scroll = try XCTUnwrap(p.views[1]?.scroll)
+            scroll.traitOverrides.displayScale = 2
+            scroll.updateTraitsIfNeeded()
+            ScrollView.writingOffset { scroll.contentOffset.y = 200 }
+            var finished = false
+            let driver = OffsetDriver(scroll: scroll, to: CGPoint(x: 0, y: 99.5), duration: 1, serial: 1,
+                                      done: { _, landed in finished = landed }, reclamp: { _ in })
+            defer { driver.cancel() }
+            driver.start()
+            if started { wait("first frame") { driver.drawn } }
+            XCTAssertGreaterThan(scroll.contentOffset.y, 100)
+            scroll.contentSize.height = scroll.bounds.height + 100
+            XCTAssertEqual(scroll.contentOffset.y, 100)
+            let tick = FrameClock.shared.link?.timestamp
+            wait("frame after the clamp") { finished || FrameClock.shared.link?.timestamp != tick }
+            XCTAssertTrue(finished)
+            XCTAssertEqual(scroll.contentOffset.y, 99.5)
+            XCTAssertFalse(FrameClock.shared.wants(driver))
+        }
+    }
+
     func testAReclampOnePixelAheadLandsOnThatFrame() throws {
         let p = presenter()
         list(p, correction: NSNull())

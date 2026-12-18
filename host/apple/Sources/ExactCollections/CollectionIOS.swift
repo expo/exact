@@ -534,17 +534,17 @@ extension CollectionHost {
 #endif
 
 #if os(iOS) || os(tvOS)
-/// A retarget within half a point lands immediately. For longer moves,
-/// the first frame uses the latest target. A later retarget starts a new
-/// ease from the displayed offset.
+/// Eases the content offset one display frame at a time. A retarget within
+/// half a point lands immediately. Longer retargets replace the destination
+/// before the first tick and restart the ease from the displayed offset after it.
 /// Workaround: animates `contentOffset` frame-by-frame only because UIKit's
 /// `setContentOffset(_:animated: true)` cannot change its destination mid-flight
 /// as row measurements arrive; relying on UIKit's animated scroll is the goal.
 final class OffsetDriver: NSObject {
     weak var scroll: UIScrollView?
-    private var from: CGPoint
+    private var from: CGPoint, last: CGPoint
     private(set) var to: CGPoint, began: CFTimeInterval = 0
-    /// Whether a frame has moved the port yet.
+    /// Whether the driver has written a frame, even one that rounded to the same pixel.
     private(set) var drawn = false
     private let duration: TimeInterval
     private var serial: Int
@@ -553,6 +553,7 @@ final class OffsetDriver: NSObject {
     init(scroll: UIScrollView, to: CGPoint, duration: TimeInterval, serial: Int, done: @escaping (Int, Bool) -> Void,
          reclamp: @escaping (CGPoint) -> Void) {
         self.scroll = scroll; self.from = scroll.contentOffset; self.to = to
+        last = from
         self.duration = duration; self.serial = serial; self.done = done; self.reclamp = reclamp
     }
     func start() {
@@ -560,7 +561,11 @@ final class OffsetDriver: NSObject {
         FrameClock.shared.want(self, .offsetDriver, rate: FrameClock.full(on: scroll?.window?.screen)) { [weak self] in self?.frame($0) }
     }
     /// Native offsets move by `d` under it (a page band or reach, `CollectionHost.portMoved`).
-    func moveOffsets(by d: CGPoint) { from.x += d.x; from.y += d.y; to.x += d.x; to.y += d.y }
+    func moveOffsets(by d: CGPoint) {
+        from.x += d.x; from.y += d.y
+        last.x += d.x; last.y += d.y
+        to.x += d.x; to.y += d.y
+    }
     /// At 2× a correction under half a point can round to exactly half a point.
     /// There is no intermediate pixel to show over the animation's 0.3 seconds.
     fileprivate static func needsMotion(from: CGPoint, to: CGPoint) -> Bool {
@@ -581,7 +586,7 @@ final class OffsetDriver: NSObject {
             to = target
             return
         }
-        from = shown; to = target
+        from = shown; last = shown; to = target
         began = CACurrentMediaTime()
     }
     func cancel() { FrameClock.shared.drop(self) }
@@ -594,12 +599,14 @@ final class OffsetDriver: NSObject {
     }
     private func frame(_ link: CADisplayLink) {
         guard let scroll, scroll.window != nil, !CollectionHost.activelyMoving(scroll) else { cancel(); done(serial, false); return }
-        // Content that shrank under it: from where the port can be now,
-        // toward the edge it can reach; every frame stays inside the range.
+        // On the way back, UIKit can clamp the last frame before this tick
+        // while the destination is still reachable.
+        let shown = scroll.contentOffset
         let reached = CollectionHost.reachable(to, in: scroll)
-        let here = CollectionHost.reachable(scroll.contentOffset, in: scroll)
-        // (within a hundredth of a pixel: UIKit's read-back is a ULP off the grid; PixelGrid.same)
-        if !PixelGrid.same(reached, to, in: scroll) || !PixelGrid.same(here, scroll.contentOffset, in: scroll) {
+        let here = CollectionHost.reachable(shown, in: scroll)
+        let clamped = !PixelGrid.same(last, shown, in: scroll)
+            && !PixelGrid.same(last, CollectionHost.reachable(last, in: scroll), in: scroll)
+        if clamped || !PixelGrid.same(reached, to, in: scroll) || !PixelGrid.same(here, shown, in: scroll) {
             from = here; to = reached; began = link.targetTimestamp; reclamp(reached)
             if !Self.needsMotion(from: here, to: reached) {
                 ScrollView.writingOffset { scroll.contentOffset = reached }
@@ -609,7 +616,8 @@ final class OffsetDriver: NSObject {
         let x = min(1, (link.targetTimestamp - began) / duration)
         let e = CGFloat(Self.ease(max(0, x)))
         let point = CGPoint(x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e)
-        ScrollView.writingOffset { scroll.contentOffset = CollectionHost.reachable(point, in: scroll) }
+        last = CollectionHost.reachable(point, in: scroll)
+        ScrollView.writingOffset { scroll.contentOffset = last }
         drawn = true
         if x >= 1 { cancel(); done(serial, true) }
     }
