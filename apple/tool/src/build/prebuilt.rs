@@ -89,10 +89,7 @@ const ARCHIVE: &str = "libexact_apple_development.a";
 const LINK: &str = "resident link";
 
 pub(super) fn authored_inert(plan: &exact_plan::Plan) -> bool {
-    plan.bindings.iter().any(|binding| {
-        binding.kind == exact_plan::BindingKind::Prop
-            && binding.id == exact_schema::PropId::Inert as u16
-    })
+    crate::selection::native_property(plan, &[exact_schema::PropId::Inert])
 }
 
 pub(super) fn status_observation(
@@ -903,6 +900,8 @@ pub(super) fn stamp_with_session<'a>(
     .map_err(|e| e.to_string())?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
+        exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
+            .map_err(|e| Failure::check(e.to_string()))?;
     }
     steps.push(step(
         "bundle assembly",

@@ -338,6 +338,7 @@ pub fn assemble(
             &bundle_path.join("assets"),
             false,
         )?;
+        bake_svg_images(&bundle_path, &compiled.map)?;
     }
     copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
 
@@ -480,6 +481,65 @@ pub fn assemble(
         classification: compiled.classification,
         build_record,
     })
+}
+
+/// Use only staged files so every builder observes its own asset copy policy.
+pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), StampError> {
+    use resvg::{tiny_skia, usvg};
+    for path in map.bundled_svg_images().filter(|p| p.starts_with("assets")) {
+        let source = join_confined(bundle, path)?;
+        if !source.is_file() {
+            continue;
+        }
+        let data = read_no_follow(&source)?;
+        // The compiler also accepts raster files with an SVG extension.
+        if !data
+            .strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(&data)
+            .trim_ascii_start()
+            .starts_with(b"<")
+        {
+            continue;
+        }
+        let fail = |reason: String| {
+            StampError::new(
+                "stamp.svg-bake-failed",
+                format!(
+                    "Cannot draw {} ({reason}). Use static SVG shapes or a PNG.",
+                    path.display()
+                ),
+            )
+        };
+        let resolvers = usvg::Resolvers {
+            image_href: usvg::ImageHrefResolver {
+                resolve_data: Box::new(|_, _, _, _| None),
+                resolve_string: Box::new(|_, _, _| None),
+            },
+        };
+        let tree = usvg::Tree::from_data(&data, &usvg::Options::default(), &resolvers)
+            .map_err(|e| fail(e.to_string()))?;
+        let size = tree.size().to_int_size();
+        let edge = size.width().max(size.height());
+        if edge > 4096 {
+            return Err(fail("reduce the longest edge to 4096 pixels".into()));
+        }
+        // Larger drawings already cover the loader's largest thumbnail.
+        let (scale, suffix) = if edge < 768 {
+            (3, "3x.png")
+        } else {
+            (1, "png")
+        };
+        let mut pixels = tiny_skia::Pixmap::new(size.width() * scale, size.height() * scale)
+            .ok_or_else(|| fail("invalid image size".into()))?;
+        let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
+        resvg::render(&tree, transform, &mut pixels.as_mut());
+        let png = pixels.encode_png().map_err(|e| fail(e.to_string()))?;
+        let output = Path::new("ExactImages")
+            .join(path)
+            .with_added_extension(suffix);
+        write_file_mode(&join_confined(bundle, &output)?, &png, false)?;
+    }
+    Ok(())
 }
 
 fn copy_dev_png_icons(

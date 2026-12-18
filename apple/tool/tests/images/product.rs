@@ -173,8 +173,20 @@ fn image_product_compares_uikit_data_replacement_retirement_and_cached_revision(
     crate::hourly::catalogue(true)?;
     let server = network::Server::start();
     let source = root().join("target/image-product-source");
-    fs::create_dir_all(source.join("assets")).unwrap();
-    let template = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
+    fs::create_dir_all(source.join("assets/marks")).unwrap();
+    let mut template = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
+    let marks = ["path.svg", "gradient.svg"];
+    template.push_str("\n      row:\n");
+    for name in marks {
+        fs::copy(
+            root().join("apple/stamp/tests/marks").join(name),
+            source.join("assets/marks").join(name),
+        )
+        .unwrap();
+        template.push_str(&format!(
+            "        image \"assets/marks/{name}\" width=28 height=28\n"
+        ));
+    }
     assert_eq!(
         template.matches("http://127.0.0.1:1").count(),
         4,
@@ -250,6 +262,20 @@ fn image_product_compares_uikit_data_replacement_retirement_and_cached_revision(
                     row["cached"]
                 );
                 assert_eq!(row["comparisons"], 12);
+                for name in marks {
+                    let path = format!("assets/marks/{name}");
+                    let mark = row["images"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|image| image["source"] == path)
+                        .unwrap_or_else(|| panic!("missing image view for {path}"));
+                    assert_eq!(mark["hasImage"], true, "{mark}");
+                    assert_eq!(mark["natural"], serde_json::json!([28, 28]), "{mark}");
+                    assert_eq!(mark["pixelWidth"], 84, "{mark}");
+                    assert_eq!(mark["pixelHeight"], 84, "{mark}");
+                    assert_eq!(mark["decodeMain"], false, "{mark}");
+                }
                 assert!(row["schemaComparisons"].as_u64().unwrap() >= 44);
                 assert_eq!(row["cached"]["configured"].as_array().unwrap().len(), 12);
                 assert!(

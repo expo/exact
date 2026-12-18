@@ -3,24 +3,18 @@ use super::*;
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
 
 pub(super) fn uses_symbol_paint(plan: &exact_plan::Plan) -> bool {
+    use exact_schema::StyleId::{self, SymbolRendering, TextColor, TintColor};
     plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style
             && matches!(
-                exact_schema::StyleId::from_bit(b.id.into()),
-                Some(
-                    exact_schema::StyleId::SymbolRendering
-                        | exact_schema::StyleId::TextColor
-                        | exact_schema::StyleId::TintColor
-                )
+                StyleId::from_bit(b.id.into()),
+                Some(SymbolRendering | TextColor | TintColor)
             )
     })
 }
 
 pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_schema::PropId::SafeAreaExtend as u16
-    })
+    crate::selection::native_property(plan, &[exact_schema::PropId::SafeAreaExtend])
 }
 
 pub(super) fn attach_sources(sources: &mut Vec<PathBuf>, image_load: bool) {
@@ -109,13 +103,22 @@ const IMAGE_FAILED: &str = "\
 @MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror) }
 ";
 
-pub(super) fn refresh_assets(bundle: &Path, app_dir: &Path, copy: bool) -> Result<()> {
+pub(super) fn refresh_assets(
+    bundle: &Path,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    copy: bool,
+) -> Result<()> {
     let assets = bundle.join("assets");
-    if assets.is_dir() {
-        fs::remove_dir_all(&assets).map_err(|e| e.to_string())?;
+    for dir in [&assets, &bundle.join("ExactImages")] {
+        if dir.is_dir() {
+            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        }
     }
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
+        exact_apple_stamp::stamp::bake_svg_images(bundle, map)
+            .map_err(|e| Failure::check(e.to_string()))?;
     }
     Ok(())
 }

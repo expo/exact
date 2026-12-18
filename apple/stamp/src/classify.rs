@@ -136,15 +136,13 @@ pub(crate) fn classify_and_compile(
         PortCompiled::Ordinary(p, m) => (p, m, false),
         PortCompiled::Collection(c) => {
             if req.development_host.is_some() {
-                push(
+                plan_reason(
                     &mut reasons,
                     "origin_collection_unsupported",
                     format!(
                         "prebuilt hosts do not yet carry origin collection `{}`",
                         c.plan.declaration().name
                     ),
-                    Some("app.contract"),
-                    None,
                 );
             }
             (c.plan.plan().clone(), c.map, true)
@@ -152,30 +150,16 @@ pub(crate) fn classify_and_compile(
     };
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {
-            push(
-                &mut reasons,
-                "target_unsupported",
-                err.to_string(),
-                Some("app.contract"),
-                None,
-            );
+            plan_reason(&mut reasons, "target_unsupported", err.to_string());
         }
     }
     match crate::clipboard_writer(&plan, &manifest.json) {
-        Ok(true) if req.development_host.is_some() => push(
+        Ok(true) if req.development_host.is_some() => plan_reason(
             &mut reasons,
             "clipboard_writer_unlinked",
             "copyText requires a per-app link with the clipboard writer",
-            Some("app.contract"),
-            None,
         ),
-        Err(message) => push(
-            &mut reasons,
-            "clipboard_writer_invalid",
-            message,
-            Some("app.contract"),
-            None,
-        ),
+        Err(message) => plan_reason(&mut reasons, "clipboard_writer_invalid", message),
         Ok(_) => {}
     }
     let plan_bytes = plan.encode();
@@ -637,6 +621,10 @@ pub fn system_bars(plan: &Plan) -> bool {
     })
 }
 
+fn plan_reason(reasons: &mut Vec<NativeReason>, kind: &str, detail: impl Into<String>) {
+    push(reasons, kind, detail, Some("app.contract"), None);
+}
+
 fn classify_plan(
     plan: &Plan,
     app_dir: &Path,
@@ -648,7 +636,7 @@ fn classify_plan(
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
         if let Some((_, message)) = unsupported {
-            push(reasons, kind, message, Some("app.contract"), None);
+            plan_reason(reasons, kind, message);
         }
     }
     if plan.bindings.iter().any(|b| {
@@ -657,12 +645,10 @@ fn classify_plan(
                 .iter()
                 .any(|&prop| prop as u16 == b.id)
     }) {
-        push(
+        plan_reason(
             reasons,
             "scroll_policy_unlinked",
             "Authored scroll insets require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
         );
     }
     if plan.bindings.iter().any(|b| {
@@ -672,33 +658,27 @@ fn classify_plan(
                     .iter()
                     .any(|&p| p as u16 == b.id))
     }) {
-        push(
+        plan_reason(
             reasons,
             "view_margins_unlinked",
             "View margins require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
         );
     }
     if system_bars(plan) {
-        push(
+        plan_reason(
             reasons,
             "system_bars_unlinked",
             "Status bar style and system bar visibility require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
         );
     }
     if crate::gesture::needs_gesture_bridge(plan) {
-        push(
+        plan_reason(
             reasons,
             "gesture_bridge_unsupported",
             format!(
                 "host `{}` lacks the native gesture bridge for gesture programs, drag handles and reorder lists",
                 template.id
             ),
-            Some("app.contract"),
-            None,
         );
     }
     let app_sources: Vec<&str> = plan
@@ -729,67 +709,49 @@ fn classify_plan(
         .iter()
         .any(|n| n.node_type == exact_schema::NodeType::Canvas as u8)
     {
-        push(
+        plan_reason(
             reasons,
             "canvas_surface",
             "plan uses Canvas nodes requiring an app-linked drawer or world crate",
-            Some("app.contract"),
-            None,
         );
     }
+    let core = template.engine == "core";
+    let missing = |package, symbol| core && !template.supports_surface(package, symbol);
     if crate::vectors::needed(plan) {
-        if template.engine == "core" && !template.supports_surface("exact/vectors", "svg") {
-            push(
+        if missing("exact/vectors", "svg") {
+            plan_reason(
                 reasons,
                 "svg_vectors_unsupported",
                 format!("host `{}` does not yet link SVG vectors", template.id),
-                Some("app.contract"),
-                None,
             );
         } else if let Err(err) = crate::vectors::bake(plan) {
-            push(
+            plan_reason(
                 reasons,
                 "svg_bake_refused",
                 format!("SVG bake refused: {err}"),
-                Some("app.contract"),
-                None,
             );
         }
     }
-    let core = template.engine == "core";
-    let images = !core || template.supports_surface("exact/images", "image");
-    if !images
-        && plan
-            .nodes
-            .iter()
-            .any(|n| n.node_type == exact_schema::NodeType::Image as u8)
-    {
-        push(
+    let images = !missing("exact/images", "image");
+    if !images && exact_core_link::plan_uses_images(plan) {
+        plan_reason(
             reasons,
             "images_unsupported",
             format!("host `{}` does not yet link image loading", template.id),
-            Some("app.contract"),
-            None,
         );
     }
-    if exact_core_link::plan_uses_video(plan)
-        && template.engine == "core"
-        && !template.supports_surface("exact/video", "video")
-    {
-        push(
+    if exact_core_link::plan_uses_video(plan) && missing("exact/video", "video") {
+        plan_reason(
             reasons,
             "video_unsupported",
             format!(
                 "host `{}` does not yet link native video playback",
                 template.id
             ),
-            Some("app.contract"),
-            None,
         );
     }
     if exact_core_link::plan_uses_native_views(plan)
-        && template.engine == "core"
-        && !template.supports_surface("exact/native-views", "native-views")
+        && missing("exact/native-views", "native-views")
     {
         push(
             reasons,
@@ -807,71 +769,54 @@ fn classify_plan(
         .iter()
         .any(|b| b.kind == BindingKind::Style && b.id == exact_schema::StyleId::ControlSize as u16)
     {
-        push(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.", Some("app.contract"), None);
+        plan_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
-    if exact_core_link::plan_uses_material(plan)
-        && template.engine == "core"
-        && !template.supports_surface("exact/material", "material")
-    {
-        push(
+    if exact_core_link::plan_uses_material(plan) && missing("exact/material", "material") {
+        plan_reason(
             reasons,
             "material_unsupported",
             format!(
                 "host `{}` does not yet link native glass/material views",
                 template.id
             ),
-            Some("app.contract"),
-            None,
         );
     }
-    if exact_core_link::plan_uses_native_tab_bar(plan)
-        && template.engine == "core"
-        && !template.supports_surface("exact/tab-bar", "tab-bar")
-    {
-        push(
+    if exact_core_link::plan_uses_native_tab_bar(plan) && missing("exact/tab-bar", "tab-bar") {
+        plan_reason(
             reasons,
             "tab_bar_unsupported",
             format!(
                 "host `{}` does not yet link native UITabBarController projection",
                 template.id
             ),
-            Some("app.contract"),
-            None,
         );
     }
     if (exact_core_link::plan_uses_custom_fonts(plan)
         || !crate::plist::collect_bundled_fonts(app_dir, plan).is_empty())
-        && template.engine == "core"
-        && !template.supports_surface("exact/fonts", "fonts")
+        && missing("exact/fonts", "fonts")
     {
-        push(
+        plan_reason(
             reasons,
             "custom_fonts_unsupported",
             format!(
                 "host `{}` does not yet link custom font stack registration",
                 template.id
             ),
-            Some("app.contract"),
-            None,
         );
     }
     for h in &plan.hatches {
-        push(
+        plan_reason(
             reasons,
             "native_hatch",
             format!("plan declares native hatch `{}`", plan.str(h.word)),
-            Some("app.contract"),
-            None,
         );
     }
     check_surfaces(plan, template, reasons);
     for (node, style) in uikit_style_refusals(plan) {
-        push(
+        plan_reason(
             reasons,
             "uikit_style_unsupported",
             format!("UIKit cannot present style `{style}` on plan node {node}"),
-            Some("app.contract"),
-            None,
         );
     }
     let column = template.parse_style_column()?;
@@ -900,7 +845,7 @@ fn classify_plan(
         } else {
             "uikit_style_unsupported"
         };
-        push(reasons, kind, err, Some("app.contract"), None);
+        plan_reason(reasons, kind, err);
     }
     Ok(())
 }
@@ -952,13 +897,7 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
         check_ota_containment(std::slice::from_ref(&template.surface_set), &[cand])
     {
         for v in violations {
-            push(
-                reasons,
-                "surface_not_linked",
-                v.reason,
-                Some("app.contract"),
-                None,
-            );
+            plan_reason(reasons, "surface_not_linked", v.reason);
         }
     }
 }
