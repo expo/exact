@@ -239,6 +239,7 @@ fn lower_style(node: &StyleNodeRef<'_>, env: &Env, calc: &mut el::CalcTable) -> 
     BoxStyle {
         display,
         position,
+        order: s.order,
         inset: [
             lower_dim(&s.top, env, calc, LengthValue::Auto),
             lower_dim(&s.right, env, calc, LengthValue::Auto),
