@@ -845,7 +845,10 @@ impl Session {
                 let authored_inert = self.sent_inert.contains(&id);
                 debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
                 let across = feedback.is_some_and(|(_, _, across)| across);
-                let geometry = u8::from(covered || authored_inert) | (u8::from(across) << 1);
+                // Scene bit 21 means checked in Android's accessibility flags.
+                let geometry = u8::from(covered || authored_inert)
+                    | (u8::from(across) << 1)
+                    | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
                 #[cfg(exact_native)]
                 let flags_at = buf.len();
                 buf.push(geometry);
@@ -864,7 +867,7 @@ impl Session {
                 #[cfg(exact_native)]
                 if crate::core_engine::SNAP {
                     if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
-                        buf[flags_at] |= 16;
+                        buf[flags_at] |= 1 << 5;
                         buf.extend([p.axes as u8, p.mandatory as u8]);
                         push_floats(
                             &mut buf,
@@ -877,7 +880,7 @@ impl Session {
                         );
                     }
                     if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
-                        buf[flags_at] |= 32;
+                        buf[flags_at] |= 1 << 6;
                         push_u32(&mut buf, a.owner);
                         buf.extend([a.x_align as u8, a.y_align as u8]);
                         push_floats(&mut buf, [a.x, a.y, a.width, a.height]);
@@ -1459,15 +1462,13 @@ fn encode_motion(
             _ => (0, 0),
         };
         let t = snapshot.row::<Transform>(id).map(|(t, _)| t);
-        let scale = t.map_or(1.0, |t| t.scale);
+        let transform = t.map_or([0., 0., 1.], |t| [t.tx, t.ty, t.scale]);
         let timing = t.filter(|t| t.transitions & 1 != 0).map(|t| t.scale_timing);
         let curve = timing.unwrap_or_default();
         for word in [id, kind, depth, t.map_or(0, |t| t.touch_action)] {
             push_u32(buf, word);
         }
-        for value in [t.map_or(0.0, |t| t.tx), t.map_or(0.0, |t| t.ty), scale] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, transform);
         #[cfg(exact_layout_motion)]
         let layout = t
             .filter(|t| t.transitions & 16 != 0)
@@ -1488,8 +1489,7 @@ fn encode_motion(
 #[cfg(exact_native)]
 fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
     push_u32(buf, curve.curve);
-    push_f32(buf, curve.duration);
-    push_f32(buf, curve.delay);
+    push_floats(buf, [curve.duration, curve.delay]);
     if curve.curve == 6 {
         push_floats(buf, [curve.x1, curve.y1, curve.x2, curve.y2]);
     } else {

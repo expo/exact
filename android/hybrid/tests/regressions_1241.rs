@@ -274,6 +274,7 @@ fn scroll_snap_targets_reach_android_through_a_row_and_follow_style_changes() {
     active = !active
   view:
     column padding=24:
+      input autofocus=true aria-label="Search" testId="search"
       button "Toggle" press=toggle testId="toggle"
       scroll width=240 height=120 overflow-x="auto" overflow-y="hidden" scroll-snap-type=(active ? "x mandatory" : "none") testId="rail":
         row width=720 flex-shrink=0:
@@ -284,6 +285,9 @@ fn scroll_snap_targets_reach_android_through_a_row_and_follow_style_changes() {
     let (mut session, mut mirror) = boot_scroll_listener(source);
     let rail = mirror.by_test_id("rail").unwrap();
     let toggle = mirror.by_test_id("toggle").unwrap();
+    let search = &mirror.nodes[&mirror.by_test_id("search").unwrap()];
+    assert!(search.autofocus && search.snap_port.is_none());
+    assert!(!mirror.nodes[&rail].autofocus);
     for at in 0..3 {
         if at > 0 {
             assert!(session.press(

@@ -39,6 +39,7 @@ pub struct Node {
     pub parent: u32,
     pub frame: [f32; 4],
     pub inert: bool,
+    pub autofocus: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub snap_port: Option<(u8, u8, [f32; 4])>,
@@ -205,11 +206,12 @@ impl Mirror {
                 node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];
                 let geometry = r.u8();
                 node.inert = geometry & 1 != 0;
+                node.autofocus = geometry & 16 != 0;
                 node.reports_scroll_x = geometry & 2 != 0;
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
-                node.snap_port = (geometry & 16 != 0)
+                node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
-                node.snap_area = (geometry & 32 != 0)
+                node.snap_area = (geometry & 64 != 0)
                     .then(|| (r.u32(), r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
                     expected_valued.insert(id);

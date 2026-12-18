@@ -35,7 +35,7 @@ open class ScrollSnapHost : ExactPickerHost() {
 
     internal fun readSnap(id: Int, geometry: Int, buf: ByteBuffer) {
         removeSnap(id)
-        if (geometry and 16 != 0) {
+        if (geometry and 32 != 0) {
             val axes = buf.get().toInt()
             val mandatory = buf.get().toInt()
             check(axes in 1..3 && mandatory in 0..1)
@@ -43,7 +43,7 @@ open class ScrollSnapHost : ExactPickerHost() {
             check(port.top.isFinite() && port.right.isFinite() && port.bottom.isFinite() && port.left.isFinite())
             ports[id] = port
         }
-        if (geometry and 32 != 0) {
+        if (geometry and 64 != 0) {
             val owner = buf.int
             val x = buf.get().toInt()
             val y = buf.get().toInt()
