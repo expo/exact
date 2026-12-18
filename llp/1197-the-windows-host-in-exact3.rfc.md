@@ -2055,6 +2055,15 @@ Move the field 190 pixels right and 51 down. Require the frame to follow exactly
 Down changes the candidate, Up restores it and commit closes the frame.
 Allow updates after key release and compare text independently of order.
 
+[Repeat the conversion](../host/windows/tests/japanese.rs) at the start
+of a single-line input containing 512 copies of `Latin עברית كتب `
+(8,192 UTF-16 units). Wait for the layout worker to request a repaint
+when the text is pending. Up must restore the first candidate and its
+TSF glyph rectangle. Press F7 and Enter to commit カ, then undo and
+redo the edit. On Windows 11 x64 at 96 DPI, Up measured the full
+input before candidate reuse. Require zero new layouts on Up, Enter,
+Undo and Redo.
+
 Read the [display attributes](https://learn.microsoft.com/en-us/windows/win32/api/msctf/ns-msctf-tf_displayattribute)
 in [OnEndEdit](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itftexteditsink-onendedit).
 Underline the composition by one pixel and its [target clause](../host/windows/editor/src/tsf/conversion.rs)

@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 pub(super) struct Requests {
     pending: Vec<PendingRequest>,
     live: BTreeMap<Ticket, InFlight>,
-    pub(super) journal: Vec<String>,
     overlays: BTreeMap<usize, Overlay>,
 }
 
@@ -284,9 +283,8 @@ impl<D: DataSource> Runner<D> {
             Ok(Answer::Later(request)) => {
                 let ticket = match prior {
                     Some((ticket, old)) if !call.forced && old == request => {
-                        self.requests
-                            .journal
-                            .push(format!("keep request {ticket} ({})", call.target));
+                        self.engine
+                            .push_log(format!("keep request {ticket} ({})", call.target));
                         ticket
                     }
                     _ => {
