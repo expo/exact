@@ -44,7 +44,14 @@ fn compact_intrinsic_key_round_trips_all_solvers_and_extremes() {
 
 #[test]
 fn compact_node_cache_keeps_four_way_lru_and_single_slot_fast_paths() {
+    for start in [0, (1 << 28) - 2, u32::MAX - 5] {
+        check_node_cache(start);
+    }
+}
+
+fn check_node_cache(start: u32) {
     let arena = FragmentArena::default();
+    arena.store.borrow_mut().spaces = SpaceInterner::starting_at(start);
     let node = NodeKey {
         index: 1,
         generation: 1,

@@ -14,17 +14,19 @@ type Key = (SpaceId, Epoch);
 #[derive(Clone, Copy)]
 struct CacheEntry {
     epoch: Epoch,
-    /// Low 28 bits hold `SpaceId.0`; high 4 bits hold `Solver as u32 + 1` (1..=8),
-    /// keeping the word nonzero so `Option<CacheEntry>` stays 16 bytes.
+    /// The solver occupies the high nibble so the tag is never zero.
     space_and_solver: core::num::NonZeroU32,
     fragment: FragmentId,
 }
 
 impl CacheEntry {
+    // IDs grow even after spaces are released. The last tag asks the retained
+    // fragment for its full ID, so long sessions keep the same entry size.
+    const WIDE: u32 = (1 << 28) - 1;
+
     #[inline(always)]
     fn pack(solver: crate::Solver, space: SpaceId) -> core::num::NonZeroU32 {
-        assert!(space.0 < (1 << 28), "space id exceeds 28-bit cache tag");
-        let bits = ((solver as u32 + 1) << 28) | space.0;
+        let bits = ((solver as u32 + 1) << 28) | space.0.min(Self::WIDE);
         core::num::NonZeroU32::new(bits).expect("nonzero solver tag")
     }
     #[inline(always)]
@@ -36,8 +38,11 @@ impl CacheEntry {
         }
     }
     #[inline(always)]
-    fn matches(&self, solver: crate::Solver, key: Key) -> bool {
-        self.epoch == key.1 && self.space_and_solver == Self::pack(solver, key.0)
+    fn matches(&self, solver: crate::Solver, key: Key, arena: &FragmentArena) -> bool {
+        let (space, epoch) = key;
+        self.epoch == epoch
+            && self.space_and_solver == Self::pack(solver, space)
+            && (space.0 < Self::WIDE || arena.with(self.fragment, |f| f.key.0 == space))
     }
 }
 
@@ -238,7 +243,7 @@ impl NodeCache {
                 let end = full
                     .layouts
                     .iter()
-                    .position(|v| v.is_some_and(|e| e.matches(solver, key)))
+                    .position(|v| v.is_some_and(|e| e.matches(solver, key, &self.arena)))
                     .unwrap_or(full.layouts.len() - 1);
                 let old = full.layouts[end].map(|e| e.fragment);
                 full.layouts[..=end].rotate_right(1);
@@ -248,7 +253,10 @@ impl NodeCache {
                 old
             }
             CacheKind::Measure => {
-                if over.measure0.is_some_and(|e| e.matches(solver, key)) {
+                if over
+                    .measure0
+                    .is_some_and(|e| e.matches(solver, key, &self.arena))
+                {
                     let old = over.measure0.map(|e| e.fragment);
                     over.measure0 = Some(entry);
                     return old;
@@ -259,7 +267,7 @@ impl NodeCache {
                 }
                 let full = over.full.get_or_insert_with(Box::default);
                 put_lru_tail(&mut over.measure0, &mut full.measures, entry, |e| {
-                    e.matches(solver, key)
+                    e.matches(solver, key, &self.arena)
                 })
                 .map(|e| e.fragment)
             }
@@ -272,7 +280,7 @@ impl NodeCache {
             if let Some(pos) = self
                 .layouts
                 .iter()
-                .position(|v| v.is_some_and(|e| e.matches(solver, key)))
+                .position(|v| v.is_some_and(|e| e.matches(solver, key, &self.arena)))
             {
                 let old = self.layouts[pos].map(|e| e.fragment);
                 self.layouts[..=pos].rotate_right(1);
@@ -374,7 +382,7 @@ impl NodeCache {
                     .iter()
                     .chain(full.into_iter().flat_map(|f| f.layouts.iter()))
                     .flatten()
-                    .find(|e| e.matches(solver, key))?
+                    .find(|e| e.matches(solver, key, &self.arena))?
                     .fragment
             }
             CacheKind::Measure => {
@@ -382,7 +390,7 @@ impl NodeCache {
                 core::iter::once(&over.measure0)
                     .chain(full.into_iter().flat_map(|f| f.measures.iter()))
                     .flatten()
-                    .find(|e| e.matches(solver, key))?
+                    .find(|e| e.matches(solver, key, &self.arena))?
                     .fragment
             }
         };
