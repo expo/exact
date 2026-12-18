@@ -195,6 +195,7 @@ fn relative_zero_is_now_at_the_instant_and_thirty_seconds_afterward() {
     .unwrap();
     assert_eq!(text(&r, "time"), "now");
     assert!(r.advance(30000.).unwrap().is_empty());
+    assert!(!r.journal().any(|line| line.contains("advance →")));
     assert_eq!(text(&r, "time"), "now");
     r.advance(60000.).unwrap();
     assert_eq!(text(&r, "time"), "1 min. ago");

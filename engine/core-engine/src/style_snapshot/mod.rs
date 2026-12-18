@@ -776,7 +776,7 @@ impl DevStyleSnapshot {
         &self.active_regions
     }
 
-    /// Binding evaluation traps recorded while building this snapshot.
+    /// Committed session entries followed by traps from evaluating snapshot bindings.
     pub fn journal(&self) -> impl Iterator<Item = &str> {
         self.journal.iter().map(String::as_str)
     }
@@ -1093,6 +1093,7 @@ where
         }
 
         let mut builder = Builder::new(&authored_arc, &index, &eval);
+        builder.journal.extend_from_slice(session.journal());
         builder.build_roots();
 
         let mut tree = StyleTree::new();
