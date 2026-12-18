@@ -454,8 +454,7 @@ pub(crate) fn encode_dialog_tail(
     }
     let tail = build_dialog_tail(snapshot, state, test_ids);
     state.projection_dirty = false;
-    let unchanged = !whole && !force_emit && state.last_tail.as_ref() == Some(&tail);
-    if unchanged {
+    if !whole && !force_emit && state.last_tail.as_ref() == Some(&tail) {
         return;
     }
     let is_empty_tail = tail.dialogs.is_empty() && tail.open_stack.is_empty();
