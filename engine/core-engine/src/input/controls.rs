@@ -2,6 +2,11 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_core::{scene_delta::Properties, SlotId};
+#[cfg(all(
+    not(exact_core_product),
+    any(not(exact_native), feature = "development")
+))]
+pub(crate) use exact_core_plan::input_record;
 use exact_core_plan::vocab::PropId;
 use exact_engine_api::{Verdict, Write};
 use exact_plan::{EventKind, Value};
@@ -241,6 +246,19 @@ where
         use exact_engine_api::FieldAction::*;
         match action {
             Focus | Change(_) | Blur | Submit => {}
+            #[cfg(feature = "form-controls")]
+            Hover(entered) => {
+                let kind = exact_plan::EventKind::Hover;
+                if session.handler(id, kind).is_none()
+                    || session
+                        .core()
+                        .computed_style(id)
+                        .is_none_or(|style| style.interactive() == Some(false))
+                {
+                    return Verdict::Dropped;
+                }
+                return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
+            }
             #[cfg(feature = "form-controls")]
             Dialog(input) => return self.dispatch_dialog(id, input, writes),
             #[cfg(feature = "form-controls")]
@@ -556,31 +574,6 @@ where
             writes,
         ))
     }
-}
-
-// Field order follows `InputEvent` in contract/types/src/selection.rs.
-#[cfg(all(
-    not(exact_core_product),
-    any(not(exact_native), feature = "development")
-))]
-pub(crate) fn input_record(
-    value: &Value,
-    checked: bool,
-    caret: usize,
-    kind: &str,
-    data: Option<&str>,
-) -> Value {
-    Value::record(vec![
-        value.clone(),
-        Value::Bool(checked),
-        Value::Number(caret as f64),
-        Value::Number(caret as f64),
-        Value::str("none"),
-        Value::str(kind),
-        data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
-        Value::Bool(false),
-        Value::Bool(false),
-    ])
 }
 
 #[cfg(all(test, any(not(exact_core_product), exact_file_input)))]

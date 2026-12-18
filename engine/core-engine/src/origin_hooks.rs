@@ -476,35 +476,45 @@ where
         }
     }
 
-    /// Mounted scrollers in display order, including windowed lists.
-    pub fn scrollable(&self) -> Vec<u32> {
-        use exact_core_plan::vocab::NodeType;
-        self.nodes_of_type(&[NodeType::List as u8, NodeType::ScrollView as u8])
+    pub(super) fn mounted_slots<'a>(
+        &self,
+        reader: &'a exact_core::scene_delta::ReaderProjection,
+    ) -> impl Iterator<Item = exact_core::SlotId> + 'a {
+        let mut stack: Vec<_> = self.view.sites.roots.iter().rev().copied().collect();
+        std::iter::from_fn(move || {
+            let slot = stack.pop()?;
+            let children = reader.child_order(slot);
+            stack.extend((0..children.len()).rev().filter_map(|i| children.get(i)));
+            Some(slot)
+        })
     }
 
-    /// Mounted images in display order.
-    pub fn image_nodes(&self) -> Vec<u32> {
-        self.nodes_of_type(&[exact_core_plan::vocab::NodeType::Image as u8])
-    }
-
-    fn nodes_of_type(&self, kinds: &[u8]) -> Vec<u32> {
+    fn mounted_nodes(&self, kinds: &[u8]) -> Vec<u32> {
         let Some(session) = self.session.as_ref() else {
             return Vec::new();
         };
         let reader = session.reader();
-        let sites = &self.view.sites;
-        let mut stack: Vec<_> = sites.roots.iter().copied().rev().collect();
-        let mut out = Vec::new();
-        while let Some(slot) = stack.pop() {
-            if let Some((_, site)) = sites.site(session.core(), slot) {
+        self.mounted_slots(&reader)
+            .filter_map(|slot| {
+                let (_, site) = self.view.sites.site(session.core(), slot)?;
                 if kinds.contains(&site.node_type) {
-                    out.extend(reader.number(slot));
+                    reader.number(slot)
+                } else {
+                    None
                 }
-            }
-            let order = reader.child_order(slot);
-            stack.extend((0..order.len()).rev().filter_map(|i| order.get(i)));
-        }
-        out
+            })
+            .collect()
+    }
+
+    /// Return mounted lists and scroll views in display order.
+    pub fn scrollable(&self) -> Vec<u32> {
+        use exact_core_plan::vocab::NodeType;
+        self.mounted_nodes(&[NodeType::List as u8, NodeType::ScrollView as u8])
+    }
+
+    /// Return mounted images in display order.
+    pub fn image_nodes(&self) -> Vec<u32> {
+        self.mounted_nodes(&[exact_core_plan::vocab::NodeType::Image as u8])
     }
 
     /// Replay a journaled event (preserving admitted observation generation mapping when active).
