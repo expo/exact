@@ -195,7 +195,7 @@ pub(crate) mod geometry;
 mod guards;
 #[cfg(not(exact_core_no_std))]
 pub mod hooks;
-pub use guards::TabGuardVerdict;
+pub use guards::{RouteOps, TabGuardVerdict};
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;

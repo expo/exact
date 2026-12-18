@@ -998,7 +998,8 @@ where
         let resolved = if named {
             Some((Some(format!("exact:window:{link_target}")), true))
         } else if link_target.starts_with("_exact_") {
-            session.route().and_then(|(routes, _)| {
+            let route = if ROUTES { session.route() } else { None };
+            route.and_then(|(routes, _)| {
                 routes
                     .entity_key(url, reuse_override, self.window.webpage_origin.as_deref())
                     .ok()
@@ -1117,8 +1118,8 @@ where
                     Some(Value::Bool(b)) => Some(*b),
                     _ => None,
                 };
-                let (target_id, reuse) = session
-                    .route()
+                let route = if ROUTES { session.route() } else { None };
+                let (target_id, reuse) = route
                     .map(|(routes, _)| {
                         let key = routes
                             .entity_key(url, reuse_override, window.webpage_origin.as_deref())
