@@ -1085,7 +1085,7 @@ fn build_at(
         );
         own.set_ibex_carrier(ibex_carrier);
         delivery_json = delivery::prepare(app_dir, &mut header, &mut sources, &own.packages)?;
-        own.set_plan_updates(delivery_json.is_some() || resident.is_some());
+        own.select_plan_updates(delivery_json.is_some() || resident.is_some());
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
         if test_identifiers {
             sources.push(root().join("apple/swift/TestIdentifiers.swift"));
