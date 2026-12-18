@@ -1,7 +1,7 @@
 //! Test-only selectors and the typed replies they deliver to the session.
 use contract_syntax::{CallFailure as CallWord, FetchFailure as FetchWord, Step};
 use exact_engine_api::{CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Work};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -94,7 +94,6 @@ impl Armed {
 
 #[derive(Default)]
 struct Filter {
-    method: Option<String>,
     rule: Option<Armed>,
     releases: u64,
 }
@@ -103,36 +102,26 @@ struct Filter {
 #[derive(Default)]
 struct Prefixes {
     edges: HashMap<(usize, u8), usize>,
-    entries: Vec<Vec<Filter>>,
+    entries: Vec<BTreeMap<Option<String>, Filter>>,
 }
 
 impl Prefixes {
-    fn filter(&mut self, prefix: &str, method: Option<&str>) -> &mut Filter {
+    fn filters(&mut self, prefix: &str) -> &mut BTreeMap<Option<String>, Filter> {
         if self.entries.is_empty() {
-            self.entries.push(Vec::new());
+            self.entries.push(BTreeMap::new());
         }
         let mut node = 0;
         for byte in prefix.bytes() {
             node = *self.edges.entry((node, byte)).or_insert_with(|| {
-                self.entries.push(Vec::new());
+                self.entries.push(BTreeMap::new());
                 self.entries.len() - 1
             });
         }
-        let filters = &mut self.entries[node];
-        if let Some(i) = filters.iter().position(|f| f.method.as_deref() == method) {
-            return &mut filters[i];
-        }
-        filters.push(Filter {
-            method: method.map(String::from),
-            ..Filter::default()
-        });
-        filters.last_mut().unwrap()
+        &mut self.entries[node]
     }
 
-    fn node(&self, prefix: &str) -> Option<usize> {
-        prefix
-            .bytes()
-            .try_fold(0, |node, byte| self.edges.get(&(node, byte)).copied())
+    fn filter(&mut self, prefix: &str, method: &Option<String>) -> &mut Filter {
+        self.filters(prefix).entry(method.clone()).or_default()
     }
 
     /// Every matching filter counts the release. Only the most specific live rule replies.
@@ -144,20 +133,19 @@ impl Prefixes {
                 break;
             };
             node = next;
-            let mut specific = false;
-            for (index, filter) in self.entries[node].iter_mut().enumerate() {
-                if filter.method.as_deref().is_some_and(|m| m != method) {
+            // The wildcard sorts before a method at the same prefix.
+            for (index, (key, filter)) in self.entries[node].iter_mut().enumerate() {
+                if key.as_deref().is_some_and(|m| m != method) {
                     continue;
                 }
                 filter.releases += 1;
-                if !specific && filter.rule.as_ref().is_some_and(Armed::live) {
-                    specific = filter.method.is_some();
+                if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
                 }
             }
         }
         let (node, key) = best?;
-        self.entries[node][key].rule.as_mut()
+        self.entries[node].values_mut().nth(key)?.rule.as_mut()
     }
 }
 
@@ -185,7 +173,7 @@ impl Faults {
                     table.watch_failures = true
                 }
                 Step::ExpectFetch { prefix, method, .. } => {
-                    table.fetch.filter(prefix, method.as_deref());
+                    table.fetch.filter(prefix, method);
                 }
                 _ => {}
             }
@@ -199,8 +187,8 @@ impl Faults {
 }
 
 impl Table {
-    pub fn releases(&mut self, prefix: &str, method: Option<&str>) -> u64 {
-        self.fetch.filter(prefix, method).releases
+    pub fn releases(&mut self, prefix: &str, method: &Option<String>) -> u64 {
+        self.fetch.filters(prefix)[method].releases
     }
 
     pub fn arm(&mut self, step: &Step) -> bool {
@@ -231,10 +219,7 @@ impl Table {
                     left: None,
                     met: false,
                 };
-                self.fetch
-                    .filter(prefix, method.as_deref())
-                    .rule
-                    .replace(rule)
+                self.fetch.filter(prefix, method).rule.replace(rule)
             }
             Step::FailFetch {
                 prefix,
@@ -250,7 +235,7 @@ impl Table {
                     Some(FetchWord::Decode) => FailureKind::Decode,
                 };
                 let rule = armed(Failure::Fetch(kind), *times);
-                self.fetch.filter(prefix, None).rule.replace(rule)
+                self.fetch.filter(prefix, &None).rule.replace(rule)
             }
             Step::FailCall {
                 source,
@@ -267,11 +252,9 @@ impl Table {
                     .insert(source.clone(), armed(Failure::Call(kind), Some(*times)))
             }
             Step::PassFetch { prefix, .. } => {
-                if let Some(node) = self.fetch.node(prefix) {
-                    for filter in &mut self.fetch.entries[node] {
-                        self.errors
-                            .extend(filter.rule.take().and_then(|r| r.unmet()));
-                    }
+                for filter in self.fetch.filters(prefix).values_mut() {
+                    self.errors
+                        .extend(filter.rule.take().and_then(|r| r.unmet()));
                 }
                 return true;
             }

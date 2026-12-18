@@ -20,6 +20,16 @@ impl Parser<'_> {
     }
 
     pub(super) fn answer_fetch(&mut self, span: Span) -> R<Step> {
+        if self.at_ident("stream") {
+            return self.err(
+                "syntax-expected-step",
+                "The Exact 2 `answer stream` fixture prevents this file from running. \
+                 Hostless tests cannot script streams. \
+                 Use `answer fetch` to answer separate requests one at a time. \
+                 Run an independent test in its own file with `exact test FILE`. \
+                 Declared event streams run on the web.",
+            );
+        }
         self.expect_word("fetch")?;
         let (prefix, method) = self.fetch_filter("answer fetch")?;
         self.expect_word("with")?;
