@@ -548,8 +548,7 @@ fn a_measured_row_above_the_reader_publishes_its_growth() {
     assert_eq!(lab.row().map(|r| (r.kind, r.total)), Some((1, 20.)));
 }
 
-/// A displacement deferred by a gesture lapses when the reader rests more than
-/// a viewport away from where it began.
+/// One drag can leave an old anchor, then pick up a new one before coming to rest.
 #[test]
 fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     let mut lab = Lab::long("scrollFollowEnd=true");
@@ -559,8 +558,12 @@ fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     lab.press("prepend");
     assert_eq!(lab.row().map(|r| r.total), Some(80.));
     lab.scroll(450., 7880.);
+    assert_eq!(lab.row(), None, "a live report kept a departed anchor");
+    lab.press("prepend");
+    assert_eq!(lab.row().map(|r| (r.run, r.total)), Some((2, 80.)));
+    lab.scroll(680., 7960.);
     lab.engine.set_scroll_interactive(false);
-    lab.scroll(450., 7880.);
+    lab.scroll(680., 7960.);
     assert_eq!(lab.row(), None, "a departed anchor stayed published");
 }
 
