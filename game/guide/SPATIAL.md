@@ -564,6 +564,34 @@ Wind uses the instance origin’s X and Z for phase. Bend grows with positive lo
 
 To iterate visually without opening a window, run `cargo run -- --held --ticks 60 --screenshot frame.png` and inspect the rendered PNG directly.
 
+## See which surfaces a post effect reaches
+
+A wet paving effect can paint a bright stripe across a wall that passes
+through the same height as the ground. To see which pixels the effect
+selects, temporarily use its blend weight to tint the scene magenta.
+Capture the same tick and camera angle with each mask.
+
+For example, take a custom `Effect` that reads depth and computes each
+pixel's world position, as in the [aerial effect](../post/src/aerial.wgsl).
+This example uses Y up and paving within 5 cm of zero. The cross product
+of changes in position across neighbouring pixels estimates the surface
+normal. Compute it before branching on depth so all neighbours take part.
+Keep `world` finite even for sky pixels, then exclude them from the mask.
+
+```wgsl
+let face = cross(dpdx(world), dpdy(world));
+let flatness = abs(face.y) / max(length(face), 1e-8);
+let band = select(0.0, 1.0, depth.x > 0.0 && abs(world.y) < 0.05);
+let wet = band * smoothstep(0.6, 0.9, flatness);
+let tint = vec3f(colour.a, 0.0, colour.a);
+return vec4f(mix(colour.rgb * 0.25, tint, wet), colour.a);
+```
+
+Try `band` in place of `wet` in the last line. The wall lights up along
+with the paving. Switch back to `wet` and the stripe disappears. Use that
+same weight when you restore the reflection. The estimate can be unreliable
+at silhouettes and cannot distinguish materials on equally flat surfaces.
+
 ## Compare several shots from one replay
 
 With `--grouped`, the inspector advances one simulation and reuses the GPU resources. This example draws ticks 30 and 90 once each. The report compares `early` with `late`, then `again` with `early`. Both names for tick 90 get their own files.
