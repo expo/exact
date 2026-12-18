@@ -1,10 +1,8 @@
 package exact.android
 
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -144,41 +142,6 @@ private fun buildDeltaFrame(
     return out.toByteArray()
 }
 
-private fun renderBoxWithGradient(scene: SceneState, id: Int, wPx: Int, hPx: Int, density: Float = 1f): Bitmap {
-    val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val node = scene.nodes[id]!!
-    val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
-    val rectF = RectF()
-    val path = Path()
-    val radii = FloatArray(8)
-    if (node.bgColor != 0) {
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = node.bgColor
-        }
-        if (hasRadius) {
-            if (node.radiusTL == node.radiusTR && node.radiusTR == node.radiusBR && node.radiusBR == node.radiusBL) {
-                val r = node.radiusTL * density
-                canvas.drawRoundRect(0f, 0f, wPx.toFloat(), hPx.toFloat(), r, r, bgPaint)
-            } else {
-                path.rewind()
-                rectF.set(0f, 0f, wPx.toFloat(), hPx.toFloat())
-                radii[0] = node.radiusTL * density; radii[1] = node.radiusTL * density
-                radii[2] = node.radiusTR * density; radii[3] = node.radiusTR * density
-                radii[4] = node.radiusBR * density; radii[5] = node.radiusBR * density
-                radii[6] = node.radiusBL * density; radii[7] = node.radiusBL * density
-                path.addRoundRect(rectF, radii, Path.Direction.CW)
-                canvas.drawPath(path, bgPaint)
-            }
-        } else {
-            canvas.drawRect(0f, 0f, wPx.toFloat(), hPx.toFloat(), bgPaint)
-        }
-    }
-    scene.gradients.draw(canvas, node, wPx.toFloat(), hPx.toFloat(), density, hasRadius, rectF, path, radii)
-    return bmp
-}
-
 /**
  * Deterministic JVM test suite for Android hybrid CSS linear gradients (`EXGR`):
  * 1. Linear directions (`to bottom`, `to right`, `135deg`) and multi-stop positions.
@@ -190,6 +153,20 @@ private fun renderBoxWithGradient(scene: SceneState, id: Int, wPx: Int, hPx: Int
  * 6. Incremental `none` removal, node removal cleanup, and fail-closed rejection of malformed `EXGR`.
  */
 object GradientCanvasTest {
+    private val primitives = CanvasPrimitives(
+        1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
+    )
+
+    private fun renderBox(scene: SceneState, id: Int): Bitmap {
+        val node = scene.nodes.getValue(id)
+        val bmp = Bitmap.createBitmap(node.width.toInt(), node.height.toInt(), Bitmap.Config.ARGB_8888)
+        if (!primitives.isInvisibleLeaf(node, scene)) {
+            val hasRadius = node.radiusTL > 0f || node.radiusTR > 0f || node.radiusBR > 0f || node.radiusBL > 0f
+            primitives.drawBackground(Canvas(bmp), scene, node, node.width, node.height, hasRadius)
+        }
+        return bmp
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         testLinearDirectionsAndMultiStops()
@@ -233,17 +210,17 @@ object GradientCanvasTest {
         requireTrue(scene.gradients.hasGradient(1)) { "node 1 must carry gradient" }
         requireTrue(scene.gradients.isOpaque(1)) { "node 1 opaque gradient must report isOpaque=true" }
 
-        val bmpDown = renderBoxWithGradient(scene, 1, 100, 100)
+        val bmpDown = renderBox(scene, 1)
         requireChannelNear(0xFFFF0000.toInt(), bmpDown.getPixel(50, 0), 4, "to bottom top")
         requireChannelNear(0xFF800080.toInt(), bmpDown.getPixel(50, 50), 4, "to bottom mid")
         requireChannelNear(0xFF0000FF.toInt(), bmpDown.getPixel(50, 99), 4, "to bottom bottom")
 
-        val bmpRight = renderBoxWithGradient(scene, 2, 100, 100)
+        val bmpRight = renderBox(scene, 2)
         requireChannelNear(0xFFFF0000.toInt(), bmpRight.getPixel(0, 50), 4, "to right left")
         requireChannelNear(0xFF00FF00.toInt(), bmpRight.getPixel(50, 50), 4, "to right mid")
         requireChannelNear(0xFF0000FF.toInt(), bmpRight.getPixel(99, 50), 4, "to right right")
 
-        val bmpDiag = renderBoxWithGradient(scene, 3, 100, 100)
+        val bmpDiag = renderBox(scene, 3)
         requireChannelNear(0xFF000000.toInt(), bmpDiag.getPixel(0, 0), 4, "135deg top-left")
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(50, 50), 4, "135deg center")
         requireChannelNear(0xFF808080.toInt(), bmpDiag.getPixel(99, 0), 4, "135deg top-right perpendicular")
@@ -290,7 +267,7 @@ object GradientCanvasTest {
         requireTrue(!scene.gradients.isOpaque(2)) { "translucent scrim gradient must report isOpaque=false" }
         requireTrue(scene.gradients.isOpaque(3)) { "all-opaque gradient must report isOpaque=true" }
 
-        val bmp = renderBoxWithGradient(scene, 2, 100, 100)
+        val bmp = renderBox(scene, 2)
         // Bottom pixel: 0xCC (204/255 = 0.8) black over white -> 0x33 gray.
         requireChannelNear(0xFF333333.toInt(), bmp.getPixel(50, 99), 4, "scrim bottom over white")
         // Top pixel: 0x00 transparent over white -> pure white.
@@ -325,7 +302,7 @@ object GradientCanvasTest {
                 tail = lightTail,
             ),
         )
-        val bmpLight = renderBoxWithGradient(scene, 1, 80, 80)
+        val bmpLight = renderBox(scene, 1)
         requireChannelNear(0xFFFF0000.toInt(), bmpLight.getPixel(40, 0), 4, "light theme top")
 
         scene.nodes[1]!!.renderDirty = false
@@ -345,7 +322,7 @@ object GradientCanvasTest {
             ),
         )
         requireTrue(scene.nodes[1]!!.renderDirty) { "gradient theme update must dirty node RenderNode" }
-        val bmpDark = renderBoxWithGradient(scene, 1, 80, 80)
+        val bmpDark = renderBox(scene, 1)
         requireChannelNear(0xFF00FF00.toInt(), bmpDark.getPixel(40, 0), 4, "dark theme top")
         requireChannelNear(0xFFFFFFFF.toInt(), bmpDark.getPixel(40, 79), 4, "dark theme bottom")
     }
@@ -371,12 +348,12 @@ object GradientCanvasTest {
                 tail = tail,
             ),
         )
-        val uniform = renderBoxWithGradient(scene, 1, 100, 100)
+        val uniform = renderBox(scene, 1)
         requireEquals(0, uniform.getPixel(1, 1), "uniform rounded top-left corner clipped")
         requireEquals(0, uniform.getPixel(98, 98), "uniform rounded bottom-right corner clipped")
         requireChannelNear(0xFF800080.toInt(), uniform.getPixel(50, 50), 4, "uniform rounded center painted")
 
-        val nonUniform = renderBoxWithGradient(scene, 2, 100, 100)
+        val nonUniform = renderBox(scene, 2)
         requireEquals(0, nonUniform.getPixel(1, 1), "non-uniform rounded top-left corner clipped")
         requireChannelNear(0xFFFF0000.toInt(), nonUniform.getPixel(98, 1), 4, "non-uniform sharp top-right painted")
         requireChannelNear(0xFF0000FF.toInt(), nonUniform.getPixel(98, 98), 4, "non-uniform sharp bottom-right painted")
@@ -444,16 +421,18 @@ object GradientCanvasTest {
 
     private fun testRemovalsAndMalformedExgrFailClosed() {
         val scene = SceneState()
+        val solid = 0xFF00FF00.toInt()
         val row = TestGradientRow(1, 0f, 0f, 1f, 1f, listOf(0f to 0xFFFF0000.toInt(), 1f to 0xFF0000FF.toInt()))
         scene.applyDelta(
             buildDeltaFrame(
                 revision = 1L,
                 whole = true,
                 roots = intArrayOf(1),
-                boxes = listOf(TestBoxSpec(1, 100f, 80f)),
+                boxes = listOf(TestBoxSpec(1, 100f, 80f, bgColor = solid)),
                 tail = encodeExgrTail(whole = true, upserts = listOf(row)),
             ),
         )
+        requireChannelNear(0xFF800080.toInt(), renderBox(scene, 1).getPixel(50, 40), 4, "gradient over solid")
         scene.nodes[1]!!.renderDirty = false
         scene.applyDelta(
             buildDeltaFrame(
@@ -467,6 +446,7 @@ object GradientCanvasTest {
         requireTrue(!scene.gradients.hasGradient(1)) { "EXGR removal must clear gradient entry" }
         requireTrue(scene.nodes[1]!!.renderDirty) { "EXGR removal must dirty RenderNode" }
         requireEquals(null, scene.gradients.paintFor(1, 100f, 80f), "removed gradient returns null paint")
+        requireEquals(solid, renderBox(scene, 1).getPixel(50, 40), "solid background after EXGR removal")
 
         // Re-add then remove node via Scene removedIds.
         scene.applyDelta(
