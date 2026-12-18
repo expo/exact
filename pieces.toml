@@ -1451,6 +1451,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [159, "Record shown form edits and recheck the live choice before change in the same turn (LLP 1231.000 D22)."],
   [69, "Deliver captured field actions as recorded turns with a displayed target and a collection verdict (LLP 1231.000 D10)."],
   [22, "Cover two AppKit clip movements before a list can report velocity and bound the extra rows at both edges (LLP 1270.005)."],
   [4, "Publish named scroll clearance with the default fit and reproject the active inspector at its current width (LLP 1245.000 S3, LLP 1263.001 D1)."],
@@ -3707,6 +3708,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [30, "Post native controls through the collection engine with their displayed identity (LLP 1231.000 D22)."],
   [6, "Collect account work once per Linux turn and wake after synchronous dispatch failures (LLP 1231.000 D23)."],
   [42, "Attach native menus to Linux collection windows and retire them with their screen (LLP 1231.000 D15)."],
   [36, "Check large launch packages while GTK connects to the display and preserve the first refusal (LLP 1231.000 D2)."],
@@ -3905,6 +3907,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [9, "Select versioned collection presenters for native controls and keep file grants separate (LLP 1231.000 D15)."],
   [56, "Distinguish collection menu properties from controls and window requests (LLP 1231.000 D15)."],
   [32, "Check field handlers and distinguish collection presenters that can commit them (LLP 1231.000 D10)."],
   [-1, "Use the existing route support for Linux device collections (LLP 1231.000 D10)."],
