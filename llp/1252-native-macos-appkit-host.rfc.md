@@ -275,10 +275,11 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      1,000 retired boxes through teardown with weak references.
    - **Accessibility updates.** A new box reports an enabled group with
      no label, subrole or identifier. Store the role, subrole, label and
-     enabled state on the box. Scene updates write these fields directly
-     so AppKit need not allocate attribute storage. Accessibility getters
-     and explicit setter calls use the same fields. Keep the identifier
-     in AppKit. Call its setter once per change in the identifier’s UTF-8 bytes.
+     enabled state on the box. Scene updates write these fields without
+     calling accessibility setters so AppKit need not allocate attribute
+     storage. Accessibility getters and explicit setter calls use the same
+     fields. Track the identifier on the box and call its AppKit setter
+     once whenever the identifier’s UTF-8 bytes change.
      An empty identifier needs no initial write on a box, text or image view.
      Use the subrole to distinguish landmarks that share the group role.
      Only a named region gets the region landmark subrole. Role selection
@@ -290,9 +291,10 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      A default row needs no accessibility setter calls on mount or reuse.
      Preserve the exact UTF-8 bytes of box and image labels. Two
      canonically equivalent spellings can have different glyphs.
-     The scroll window counts getter and setter calls and checks the
-     subrole, label and identifier before and after recycling. The image
-     test changes the spelling of a symbol label and checks it after reuse.
+     The scroll window counts getter and setter calls, checks each landmark
+     subrole and compares label and identifier bytes across updates. It
+     checks that recycling clears explicit assignments too. The image test
+     changes the spelling of a symbol label and checks it after reuse.
      Every button remembers native selection assignments and clears
      selection on reuse. Draw the bezel and restore focus when a strip
      wraps using that selection. In plans with choices, remember native

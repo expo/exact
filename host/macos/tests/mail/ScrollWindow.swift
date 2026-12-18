@@ -455,10 +455,14 @@ private final class LabelLayer: CALayer {
   let main = NSAccessibility.Subrole(rawValue: "AXLandmarkMain")
   box.setAccessibilitySubrole(main)
   box.setAccessibilityLabel("Main")
-  precondition(box.accessibilitySubrole() == main && box.accessibilityLabel() == "Main")
-  recycle(box)
-  precondition(box.accessibilitySubrole() == nil && box.accessibilityLabel() == nil)
+  guard box.accessibilitySubrole() == main, box.accessibilityLabel() == "Main" else {
+    fatalError("box ignored an explicit subrole or label")
+  }
   box.accessibilityWrites = []
+  recycle(box)
+  guard box.accessibilitySubrole() == nil, box.accessibilityLabel() == nil,
+    box.accessibilityWrites.isEmpty
+  else { fatalError("expected a cleared subrole and label without setter calls") }
   for name in ["é", "e\u{301}"] {
     box.syncAccessibility(role: .group, label: name, identifier: "", enabled: true)
     guard box.accessibilityLabel()?.utf8.elementsEqual(name.utf8) == true else {
