@@ -36,7 +36,7 @@ internal class ExactVideoHost(
 ) {
     val enabled: Boolean = true
 
-    private data class VideoSpec(
+    internal data class VideoSpec(
         val flags: Int,
         val fit: Int,
         val src: String,
@@ -817,6 +817,7 @@ internal class ExactVideoHost(
             userMutedOverride = if (spec.controls) binding.userMutedOverride else null,
             authoredPaused = spec.paused,
             authoredMuted = spec.muted,
+            current = specs[binding.nodeId],
         )
     }
 
@@ -1047,19 +1048,25 @@ internal class ExactVideoHost(
             userMutedOverride: Boolean? = null,
             authoredPaused: Boolean = true,
             authoredMuted: Boolean = false,
+            current: VideoSpec? = null,
         ) {
             if (src.isEmpty()) return
+            // The same delta can change playback and take the view off screen.
+            // In that case the binding still has the previous authored values.
+            val keep = controls && current?.controls != false
+            val paused = current?.paused ?: authoredPaused
+            val muted = current?.muted ?: authoredMuted
             positions[nodeId] = SavedPlaybackPosition(
                 generation = generation,
                 src = src,
                 bundled = bundled,
                 positionMs = positionMs.coerceAtLeast(0),
                 completed = completed,
-                controls = controls,
-                userPausedOverride = if (controls) userPausedOverride else null,
-                userMutedOverride = if (controls) userMutedOverride else null,
-                authoredPaused = authoredPaused,
-                authoredMuted = authoredMuted,
+                controls = current?.controls ?: controls,
+                userPausedOverride = if (keep && paused == authoredPaused) userPausedOverride else null,
+                userMutedOverride = if (keep && muted == authoredMuted) userMutedOverride else null,
+                authoredPaused = paused,
+                authoredMuted = muted,
             )
         }
 

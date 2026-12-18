@@ -265,10 +265,22 @@ object VideoControlsTest {
         scene.nodes[1] = root
         scene.nodes[2] = video
         scene.roots = intArrayOf(1)
-        requireTrue(ExactVideoHost.isControlsInteractive(video)) { "plain video is interactive" }
+        fun exposed() = ExactVideoControls.exposesControls(scene, video.id, ExactVideoHost.isControlsInteractive(video))
+        requireTrue(exposed()) { "plain video exposes playback controls" }
+        root.flags = FLAG_AX_HIDDEN
+        requireTrue(!exposed() && ExactVideoHost.isControlsInteractive(video)) {
+            "aria-hidden on a parent hides controls from accessibility but keeps touch"
+        }
+        root.flags = 0
+        video.flags = FLAG_AX_HIDDEN
+        requireTrue(!exposed() && ExactVideoHost.isControlsInteractive(video)) {
+            "aria-hidden on a video hides controls from accessibility but keeps touch"
+        }
+        video.flags = 0
+        requireTrue(exposed()) { "clearing aria-hidden restores the controls" }
 
         video.inert = true
-        requireTrue(!ExactVideoHost.isControlsInteractive(video)) { "inert video suppresses controls" }
+        requireTrue(!exposed() && !ExactVideoHost.isControlsInteractive(video)) { "inert video suppresses controls" }
         video.inert = false
 
         video.flags = FLAG_DISABLED
@@ -511,6 +523,29 @@ object VideoControlsTest {
         requireEquals(15_000, afterControlsOff.positionMs, "controls=false keeps playback position")
         requireEquals(null, afterControlsOff.userPausedOverride, "controls=false clears pause override")
         requireEquals(null, afterControlsOff.userMutedOverride, "controls=false clears mute override")
+
+        // A single update hides the view and changes playback. The binding is
+        // retired before it sees the new flags. The next update brings it back.
+        fun retire(flags: Int): ExactVideoHost.SavedPlaybackPosition {
+            val current = ExactVideoHost.VideoSpec(flags or 16, 0, "clip.mp4")
+            store.save(
+                7, 2, current.src, true, 12_500, false, controls = true,
+                userPausedOverride = true, userMutedOverride = false,
+                authoredPaused = false, authoredMuted = true, current = current,
+            )
+            store.reconcileSpec(7, current.src, true, controls = true, authoredPaused = false, authoredMuted = true)
+            return store.consume(7, 2, current.src, true)!!
+        }
+        val hidden = retire(4)
+        requireEquals(12_500, hidden.positionMs, "hiding controls on retirement keeps position")
+        requireEquals(null, hidden.userMutedOverride, "retired controls must not restore an unmute")
+        requireEquals(null, hidden.userPausedOverride, "retired controls must not restore a pause")
+        val paused = retire(ExactVideoHost.FLAG_CONTROLS or 1 or 4)
+        requireEquals(false, paused.userMutedOverride, "changing only pause keeps user volume")
+        requireEquals(null, paused.userPausedOverride, "changing pause on retirement clears user pause")
+        val unmuted = retire(ExactVideoHost.FLAG_CONTROLS)
+        requireEquals(true, unmuted.userPausedOverride, "changing only mute keeps user pause")
+        requireEquals(null, unmuted.userMutedOverride, "changing mute on retirement clears user volume")
 
         // Changing src while offscreen removes the saved entry completely.
         store.save(7, 2, "clip.mp4", true, 5_000, false, controls = true, userPausedOverride = true, authoredPaused = false)

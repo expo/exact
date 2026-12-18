@@ -352,6 +352,7 @@ internal class ExactVideoControls(
     private val seekBar: SeekBar
     private val muteButton: ImageButton
 
+    private var accessible = false
     private var lifecyclePaused = false
     private var leftPx = Int.MIN_VALUE
     private var topPx = Int.MIN_VALUE
@@ -396,6 +397,7 @@ internal class ExactVideoControls(
             clipChildren = true
             clipToPadding = true
             z = 0f
+            setOnClickListener { handleVideoTap() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
@@ -468,23 +470,41 @@ internal class ExactVideoControls(
             progressBackgroundTintList = ColorStateList.valueOf(trackColor)
             splitTrack = false
             contentDescription = "Seek video"
+            // AbsSeekBar calls onStopTrackingTouch while handling a cancellation.
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) cancelActiveScrub()
+                false
+            }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                private var trackingTouch = false
+
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser || controller.detached) return
-                    controller.onScrubProgress(progress)
-                    timeView.text = controller.displayReadout()
+                    if (!fromUser || controller.detached || lifecyclePaused) return
+                    if (trackingTouch) {
+                        controller.onScrubProgress(progress)
+                        timeView.text = controller.displayReadout()
+                    } else {
+                        // Keys and accessibility actions change progress without a drag.
+                        controller.onScrubStart()
+                        commit(progress)
+                    }
                 }
 
                 override fun onStartTrackingTouch(sb: SeekBar?) {
-                    if (controller.detached) return
+                    trackingTouch = true
+                    if (controller.detached || lifecyclePaused) return
                     controller.onScrubStart()
                     applyUi()
                     scheduleTimers()
                 }
 
                 override fun onStopTrackingTouch(sb: SeekBar?) {
-                    if (controller.detached) return
-                    val progress = sb?.progress ?: 0
+                    trackingTouch = false
+                    if (!controller.scrubbing) return
+                    commit(sb?.progress ?: 0)
+                }
+
+                private fun commit(progress: Int) {
                     controller.onScrubEnd(
                         progress = progress,
                         nowMs = SystemClock.uptimeMillis(),
@@ -641,8 +661,9 @@ internal class ExactVideoControls(
 
     fun setInteractive(interactive: Boolean) {
         if (controller.detached) return
-        if (!interactive) overlay.cancelForwardedTouch()
+        if (!interactive) overlay.cancelTouch()
         overlay.interactive = interactive
+        accessible = exposesControls(scene, nodeId, interactive)
         controller.setInteractive(interactive, SystemClock.uptimeMillis())
         applyUi()
         scheduleTimers()
@@ -657,7 +678,7 @@ internal class ExactVideoControls(
 
     fun onLifecyclePause() {
         lifecyclePaused = true
-        overlay.cancelForwardedTouch()
+        overlay.cancelTouch()
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(autoHideRunnable)
         controller.onLifecyclePause()
@@ -674,7 +695,7 @@ internal class ExactVideoControls(
     fun detach() {
         if (controller.detached) return
         controller.detach()
-        overlay.cancelForwardedTouch()
+        overlay.cancelTouch()
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(autoHideRunnable)
         rootLayout.removeView(overlay)
@@ -702,7 +723,7 @@ internal class ExactVideoControls(
         if (barView.visibility != barVis) barView.visibility = barVis
         if (scrimView.visibility != barVis) scrimView.visibility = barVis
         val interactive = controller.interactive
-        val axMode = if (interactive) {
+        val axMode = if (accessible) {
             View.IMPORTANT_FOR_ACCESSIBILITY_YES
         } else {
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -710,10 +731,11 @@ internal class ExactVideoControls(
         if (overlay.importantForAccessibility != axMode) {
             overlay.importantForAccessibility = axMode
         }
+        if (overlay.isClickable != interactive) overlay.isClickable = interactive
         if (barView.isClickable != interactive) barView.isClickable = interactive
         if (playPauseButton.isEnabled != interactive) playPauseButton.isEnabled = interactive
         if (muteButton.isEnabled != interactive) muteButton.isEnabled = interactive
-        overlay.contentDescription = if (interactive) {
+        overlay.contentDescription = if (accessible) {
             if (showBar) "Hide video controls" else "Show video controls"
         } else {
             null
@@ -735,6 +757,7 @@ internal class ExactVideoControls(
 
         val seekable = interactive && controller.durationMs > 0
         if (seekBar.isEnabled != seekable) {
+            if (!seekable) overlay.cancelTouch()
             seekBar.isEnabled = seekable
         }
         if (!controller.scrubbing) {
@@ -776,7 +799,7 @@ internal class ExactVideoControls(
         private var downY = 0f
         private var downRawX = 0f
         private var downRawY = 0f
-        private var downTime = 0L
+        private var downTime = -1L
 
         fun updateCutouts(next: List<VideoOverlayCutout>) {
             if (overlayCutouts.size == next.size) {
@@ -869,14 +892,12 @@ internal class ExactVideoControls(
             dispatchConvertedToCanvas(current)
         }
 
-        fun cancelForwardedTouch() {
-            if (!forwardingToCanvas) return
-            forwardingToCanvas = false
-            tapCandidate = false
-            val now = SystemClock.uptimeMillis()
-            val cancel = MotionEvent.obtain(downTime, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        fun cancelTouch() {
+            if (downTime < 0L) return
+            // Cancel through the same child that received DOWN, while it is still enabled.
+            val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
             try {
-                canvasView.dispatchTouchEvent(cancel)
+                dispatchTouchEvent(cancel)
             } finally {
                 cancel.recycle()
             }
@@ -917,12 +938,11 @@ internal class ExactVideoControls(
                 ) {
                     return false
                 }
+                downTime = ev.downTime
+            } else if (ev.actionMasked == MotionEvent.ACTION_CANCEL || ev.actionMasked == MotionEvent.ACTION_UP) {
+                downTime = -1L
             }
-            val handled = super.dispatchTouchEvent(ev)
-            if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                cancelActiveScrub()
-            }
-            return handled
+            return super.dispatchTouchEvent(ev)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -933,7 +953,6 @@ internal class ExactVideoControls(
                     downY = event.y
                     downRawX = event.rawX
                     downRawY = event.rawY
-                    downTime = event.downTime
                     tapCandidate = true
                     forwardingToCanvas = false
                     return true
@@ -961,10 +980,7 @@ internal class ExactVideoControls(
                     }
                     val wasTap = tapCandidate
                     tapCandidate = false
-                    if (wasTap) {
-                        handleVideoTap()
-                        performClick()
-                    }
+                    if (wasTap) performClick()
                     return true
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -983,11 +999,6 @@ internal class ExactVideoControls(
                     return false
                 }
             }
-        }
-
-        override fun performClick(): Boolean {
-            super.performClick()
-            return true
         }
     }
 
@@ -1113,5 +1124,8 @@ internal class ExactVideoControls(
 
     internal companion object {
         const val ENABLED: Boolean = true
+
+        fun exposesControls(scene: SceneState, nodeId: Int, interactive: Boolean): Boolean =
+            interactive && !scene.isEffectivelyAxHidden(nodeId)
     }
 }
