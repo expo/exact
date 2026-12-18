@@ -56,10 +56,39 @@ extension ExactMacAppDelegate {
       guard hit(view) == nil else { fatalError("the \(name) video takes a click") }
     }
     let frozen = video("frozen")!
+    let hidden = ready("hidden")
+    // AVKit hides idle controls. Keep a native button in each overlay so the
+    // test can follow its cell through changes to inert and aria-hidden.
+    let markers = [frozen, hidden].map { view in
+      let button = NSButton(title: "Playback", target: nil, action: nil)
+      transport(view)!.contentOverlayView!.addSubview(button)
+      return (view, button)
+    }
+    func checkTransport(_ exposed: Bool) {
+      guard hit(hidden)?.isDescendant(of: transport(hidden)!) == true else {
+        fatalError("aria-hidden blocked a click")
+      }
+      for (view, button) in markers {
+        func includesButton(_ children: [Any]?) -> Bool {
+          children?.contains { ($0 as AnyObject) === button.cell } == true
+        }
+        guard includesButton(host.accessibilityChildren()) == exposed,
+          includesButton(view.accessibilityChildren()) == exposed,
+          exposed || !includesButton(view.accessibilityVisibleChildren()),
+          exposed || !includesButton(view.accessibilityChildrenInNavigationOrder())
+        else {
+          fatalError("wrong playback control exposure for \(view.nodeId), expected \(exposed)")
+        }
+      }
+    }
+    checkTransport(false)
     press("thaw")
     until("thawed transport") { hit(frozen)?.isDescendant(of: transport(frozen)!) == true }
+    checkTransport(true)
     press("thaw")
     until("frozen transport") { hit(frozen) == nil }
+    checkTransport(false)
+    for (_, button) in markers { button.removeFromSuperview() }
 
     // A bound request shows and retires the transport around one player and playhead.
     let bound = ready("bound")

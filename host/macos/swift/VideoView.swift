@@ -304,6 +304,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if playerLayer.player !== player { playerLayer.player = player }
   }
 
+  override func accessibilityChildren() -> [Any]? {
+    axHidden ? [] : super.accessibilityChildren()
+  }
+
   override func isAccessibilityElement() -> Bool {
     !axHidden && !(accessibilityLabel() ?? "").isEmpty
   }

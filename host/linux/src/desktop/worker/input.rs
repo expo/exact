@@ -78,6 +78,8 @@ pub(in crate::desktop) enum Action {
     Menu(Target, Box<layers::Command>),
     Dismiss(u64, u64, usize),
     #[cfg(feature = "commands")]
+    Files(Box<forms::files::Request>),
+    #[cfg(feature = "commands")]
     Pick(Target, Arc<Picker>, String),
     #[cfg(feature = "commands")]
     Choose(Target, u64, Box<exact_core_engine::forms::Choice>),
@@ -85,12 +87,14 @@ pub(in crate::desktop) enum Action {
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
-    Submit(Target),
+    Submit(Target, u64),
     Hover(Target, bool),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     FieldKey(Target, String),
+    #[cfg(feature = "origin")]
+    Change(Target, String),
     Editor(Target, u64, bool),
     Edit(Target, u64, String),
     RefreshField(Target),
@@ -145,6 +149,12 @@ impl Pickers {
         controls
     }
 
+    pub(super) fn current(&self, target: Target, picker: &Arc<Picker>) -> bool {
+        self.0
+            .get(&target)
+            .is_some_and(|current| Arc::ptr_eq(current, picker))
+    }
+
     pub(super) fn take(
         &mut self,
         target: Target,
@@ -152,11 +162,7 @@ impl Pickers {
         text: &str,
         engine: &exact_core_engine::CoreEngine,
     ) -> bool {
-        if !self
-            .0
-            .get(&target)
-            .is_some_and(|current| Arc::ptr_eq(current, picker))
-        {
+        if !self.current(target, picker) {
             return false;
         }
         self.0.remove(&target);
