@@ -19,16 +19,6 @@ impl DialogState {
         self.in_flight = None;
         self.presented.clear();
     }
-
-    pub(super) fn discard_replay(&mut self) -> bool {
-        if !self.selected {
-            return false;
-        }
-        self.pending_ids.clear();
-        self.pending.clear();
-        self.in_flight = None;
-        true
-    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
