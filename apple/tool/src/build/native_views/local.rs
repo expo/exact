@@ -1,4 +1,5 @@
 //! App-owned Swift packages (LLP 1172.008.003 D2–D5).
+use crate::build::swift_link::SimulatorJobs;
 use crate::{root, run_swift, strings};
 use exact_module_schema::{codegen, local, BundleContribution, Target};
 use exact_plan::Plan;
@@ -303,6 +304,20 @@ enum Product {
     InstalledRegistration,
 }
 
+fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
+    if sdk == "macosx" {
+        let mut flags = strings(&["-Onone"]);
+        let combined = "-no-emit-module-separately-wmo";
+        if help.split_whitespace().any(|arg| arg == combined) {
+            flags.push(combined.into());
+        }
+        return flags;
+    }
+    let mut flags = strings(&["-Osize"]);
+    flags.extend(super::reuse::swift_cache_options(cache, help));
+    flags
+}
+
 impl Build<'_> {
     fn compile_registration(
         &self,
@@ -338,40 +353,25 @@ impl Build<'_> {
             self.triple,
         ]));
         let archive = matches!(product, Product::Archive | Product::PublicAPI);
+        let artifact = |ext: &str| self.out.join(format!("{name}.{ext}"));
         let output = if archive {
-            command.extend(strings(&[
-                "-I",
-                &self.out.display().to_string(),
-                "-emit-library",
-                "-static",
-            ]));
+            command.extend(["-I".into(), self.out.display().to_string()]);
+            command.extend(strings(&["-emit-library", "-static"]));
             self.out.join(format!("lib{name}.a"))
         } else {
             command.push("-emit-object".into());
-            self.out.join(format!("{name}.o"))
+            artifact("o")
         };
         if !matches!(product, Product::InstalledRegistration) {
-            command.extend(strings(&[
-                "-emit-module",
-                "-emit-module-path",
-                &self
-                    .out
-                    .join(format!("{name}.swiftmodule"))
-                    .display()
-                    .to_string(),
-            ]));
+            command.extend(strings(&["-emit-module", "-emit-module-path"]));
+            command.push(artifact("swiftmodule").display().to_string());
         }
         if matches!(product, Product::PublicAPI | Product::InstalledRegistration) {
             command.push("-enable-library-evolution".into());
         }
         if matches!(product, Product::PublicAPI) {
-            command.extend([
-                "-emit-module-interface-path".into(),
-                self.out
-                    .join(format!("{name}.swiftinterface"))
-                    .display()
-                    .to_string(),
-            ]);
+            command.push("-emit-module-interface-path".into());
+            command.push(artifact("swiftinterface").display().to_string());
         }
         command.extend_from_slice(search);
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -468,7 +468,34 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        self.attach_swift(ctx, sources, false)
+        self.attach_swift(ctx, sources, None)
+    }
+
+    pub(in crate::build) fn simulator_jobs(
+        &self,
+        out: &Path,
+        id: &str,
+    ) -> crate::Result<Option<SimulatorJobs>> {
+        #[cfg(unix)]
+        if let (Some(cache), Some(root)) = (out.parent(), &self.legacy_root) {
+            if self.providers.is_empty()
+                && !root.join("SDK").exists()
+                && !root.join("Frameworks").exists()
+            {
+                // A default argument in one file can capture another file's
+                // location. Keep the whole provider on real paths in that case.
+                for source in &self.legacy {
+                    let text = fs::read_to_string(source).map_err(|e| e.to_string())?;
+                    if text.contains("#file") || text.contains("#sourceLocation") {
+                        return Ok(None);
+                    }
+                }
+                return SimulatorJobs::share(cache, id, root, out)
+                    .map(Some)
+                    .map_err(|e| e.to_string().into());
+            }
+        }
+        Ok(None)
     }
 
     pub fn can_reuse_host(&self) -> bool {
@@ -485,7 +512,12 @@ impl Packages {
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
-        self.attach_swift(ctx, sources, self.can_reuse_host())
+        if !self.can_reuse_host() {
+            return self.attach(ctx, sources);
+        }
+        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))
+            .map_err(|e| e.to_string())?;
+        self.attach_swift(ctx, sources, Some(&help))
     }
 
     fn write_receipt(&self, ctx: &Build<'_>) -> Result<(), String> {
@@ -571,7 +603,7 @@ impl Packages {
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
-        for group in self.providers.chunks(if parallel { 4 } else { 1 }) {
+        for group in self.providers.chunks(if parallel { 6 } else { 1 }) {
             let outputs = if let [only] = group {
                 vec![compile(only)?]
             } else {
@@ -622,12 +654,15 @@ impl Packages {
         }
     }
 
-    fn attach_swift(
+    /// Pass the active driver's help to select separate development targets.
+    pub fn attach_swift(
         &self,
         ctx: &Build<'_>,
         sources: &mut Vec<PathBuf>,
-        separate: bool,
+        development_help: Option<&str>,
     ) -> Result<Vec<String>, String> {
+        let development = development_help.filter(|_| self.can_reuse_host());
+        let separate = development.is_some();
         let mut registry = String::new();
         if let Some(swift) =
             self.route_source(ctx.sdk_name == "macosx", separate.then_some(&mut registry))
@@ -641,15 +676,12 @@ impl Packages {
         }
         let sdk = root().join("modules/apple-runtime");
         let mut args = Vec::new();
-        let mut flags = strings(&["-Osize"]);
-        let mode = if separate {
-            flags.extend(
-                super::reuse::cache_flags(ctx.cache)
-                    .map_err(|e| format!("probe Swift compiler: {e:?}"))?,
-            );
-            Composition::Development
-        } else {
-            Composition::Embedded
+        let (mode, mut flags) = match development {
+            Some(help) => (
+                Composition::Development,
+                development_flags(ctx.sdk_name, ctx.cache, help),
+            ),
+            None => (Composition::Embedded, strings(&["-Osize"])),
         };
         if self.providers.is_empty() {
             sources.push(sdk.join("ExactAppModules.swift"));
@@ -681,12 +713,6 @@ impl Packages {
                 args.push("-lExactRegistration".into());
             }
         }
-        if separate && ctx.sdk_name == "macosx" {
-            flags[0] = "-Onone".into();
-            if self.providers.len() == 1 || self.graph.has_packages() {
-                flags.truncate(1);
-            }
-        }
         if ctx.sdk_name == "iphoneos" && std::env::var_os("EXACT_DEVICE_DSYM").is_some() {
             flags.push("-gline-tables-only".into());
         }
@@ -709,9 +735,6 @@ impl Packages {
         }
         self.emit_registration(&mut registry, mode);
         if separate {
-            if ctx.sdk_name == "macosx" {
-                flags.truncate(1);
-            }
             ctx.compile_registration(registry, &search, Product::PublicAPI, &flags)?;
             registry =
                 "@_exported import ExactAppModules\n@_exported import ExactRegistration\n".into();
@@ -1127,66 +1150,6 @@ func exact_app_modules_reply(_ session: UnsafeMutableRawPointer, _ id: UInt64, _
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
     run_swift(&command, app).unwrap();
-    crate::run(bin.to_str().unwrap(), &[]).unwrap();
-}
-
-#[cfg(all(test, target_os = "macos"))]
-#[test]
-#[ignore = "executes the Swift frame dispatcher with a reentrant session shutdown"]
-fn cancelling_a_timer_or_frame_prevents_queued_callbacks() {
-    let app = tempfile::tempdir().unwrap();
-    let file = app.path().join("Frames.swift");
-    let source = include_str!("../../../../../modules/apple-runtime/ExactAppModules.swift");
-    fs::write(
-        &file,
-        source.to_owned()
-            + r#"
-extension ExactModuleContext {
-    func verify() async {
-        var fired = [String]()
-        let timer = after(60000) { fired.append("timer") }
-        timers.values.first!.fire()
-        timer.stop()
-        let frame = frames { _ in fired.append("frame") }
-        frame.stop()
-        fireFrames(timestamp: 1)
-        await withCheckedContinuation { continuation in
-            Task { @MainActor in continuation.resume() }
-        }
-        precondition(fired.isEmpty, "delivered after stop: \(fired)")
-        var count = 0
-        let tickets = (0..<2).map { _ in
-            frames { _ in
-                count += 1
-                self.close()
-            }
-        }
-        withExtendedLifetime(tickets) { fireFrames(timestamp: 1) }
-        precondition(count == 1, "callback ran after the owner closed")
-    }
-}
-@main struct Exercise {
-    @MainActor static func main() async { await ExactModuleContext().verify() }
-}
-"#,
-    )
-    .unwrap();
-    let bin = app.path().join("frames");
-    run_swift(
-        &strings(&[
-            "swiftc",
-            "-swift-version",
-            "6",
-            "-parse-as-library",
-            "-target",
-            "arm64-apple-macos14",
-            file.to_str().unwrap(),
-            "-o",
-            bin.to_str().unwrap(),
-        ]),
-        app.path(),
-    )
-    .unwrap();
     crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 

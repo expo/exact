@@ -88,7 +88,7 @@ fn native_cache_evicts_the_least_recently_used_recipe() {
     let first = open("first");
     let second = open("second");
     fs::write(first.join("archive"), "kept").unwrap();
-    fs::File::open(&second)
+    fs::File::open(second.join(".used"))
         .unwrap()
         .set_modified(std::time::UNIX_EPOCH)
         .unwrap();

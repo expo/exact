@@ -547,6 +547,152 @@ fn package_views_select_shown_input_before_a_view_mounts() {
 }
 
 #[test]
+fn simulator_edits_keep_one_object_per_source_and_reset_on_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let mut sources = vec![out.join("A.swift"), out.join("B.swift"), out.join("Core.a")];
+    let prepare = |sources: &[std::path::PathBuf]| {
+        let mut args = vec!["-Osize".into(), "-whole-module-optimization".into()];
+        args.extend(sources.iter().map(|s| s.display().to_string()));
+        super::incremental_jobs(out, out, 2..args.len(), &mut args).unwrap();
+        assert!(args.iter().any(|a| a == "-Osize"));
+        assert!(!args.iter().any(|a| a == "-whole-module-optimization"));
+        let map = args.iter().position(|a| a == "-output-file-map").unwrap();
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&args[map + 1]).unwrap()).unwrap()
+    };
+    for source in &sources {
+        fs::write(source, "first").unwrap();
+    }
+    let first = prepare(&sources);
+    assert_eq!(first.as_object().unwrap().len(), 3);
+    let object = first[sources[0].to_str().unwrap()]["object"]
+        .as_str()
+        .unwrap();
+    fs::write(object, "old").unwrap();
+    assert_eq!(prepare(&sources), first);
+    assert!(Path::new(object).exists());
+    let other = first[sources[1].to_str().unwrap()]["object"]
+        .as_str()
+        .unwrap();
+    fs::write(other, "unchanged").unwrap();
+    let original = fs::metadata(&sources[0]).unwrap().modified().unwrap();
+    fs::write(&sources[0], "other").unwrap();
+    fs::File::open(&sources[0])
+        .unwrap()
+        .set_modified(original)
+        .unwrap();
+    prepare(&sources);
+    assert!(!Path::new(object).exists());
+    assert!(Path::new(other).exists());
+    fs::write(object, "second").unwrap();
+    fs::write(out.join("Bridge.h"), "#define KEY 45").unwrap();
+    prepare(&sources);
+    fs::write(object, "second").unwrap();
+    let header = out.join("Bridge.h");
+    let time = fs::metadata(&header).unwrap().modified().unwrap();
+    fs::write(&header, "#define KEY 42").unwrap();
+    fs::File::open(&header).unwrap().set_modified(time).unwrap();
+    prepare(&sources);
+    assert!(!Path::new(object).exists());
+    fs::write(object, "second").unwrap();
+    sources[0] = out.join("Other.swift");
+    fs::write(&sources[0], "other").unwrap();
+    assert_ne!(prepare(&sources), first);
+    assert!(!Path::new(object).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn simulator_worktrees_share_identical_inputs_and_link_into_the_active_product() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prepare = |name: &str, value: &str| {
+        let out = root.join("build").join(name);
+        fs::create_dir_all(&out).unwrap();
+        let modules = root.join(name).join("modules/apple");
+        fs::create_dir_all(&modules).unwrap();
+        let modules = modules.canonicalize().unwrap();
+        let host = out.join("Host.swift");
+        let app = modules.join("Provider.swift");
+        fs::write(&host, "let host = true").unwrap();
+        fs::write(&app, value).unwrap();
+        let mut args = [host, app, out.join("Hello.app/Hello")]
+            .map(|p| p.display().to_string())
+            .to_vec();
+        fs::write(out.join("Scene.h"), "#pragma once").unwrap();
+        let lease = super::SimulatorJobs::share(root, "dev.exact.test", &modules, &out).unwrap();
+        lease.remap(&out, &mut args);
+        super::incremental_jobs(&lease.dir, &out, 0..2, &mut args).unwrap();
+        let map: serde_json::Value =
+            serde_json::from_slice(&fs::read(lease.dir.join("swift-jobs/outputs.json")).unwrap())
+                .unwrap();
+        assert_eq!(fs::read_link(lease.dir.join("product")).unwrap(), out);
+        assert_eq!(
+            fs::canonicalize(&args[1]).unwrap(),
+            modules.join("Provider.swift").canonicalize().unwrap()
+        );
+        assert_eq!(
+            Path::new(&args[2]),
+            lease.dir.join("product/Hello.app/Hello")
+        );
+        [0, 1].map(|i| std::path::PathBuf::from(map[&args[i]]["object"].as_str().unwrap()))
+    };
+    let objects = prepare("one", "let value = 1");
+    for path in &objects {
+        fs::write(path, "compiled").unwrap();
+    }
+    assert_eq!(objects, prepare("one", "let value = 1"));
+    assert!(objects.iter().all(|p| p.exists()));
+    assert_eq!(objects, prepare("two", "let value = 1"));
+    assert!(objects.iter().all(|p| p.exists()));
+    assert_eq!(objects, prepare("two", "let value = 2"));
+    assert!(objects[0].exists());
+    assert!(!objects[1].exists());
+    assert!(!objects[0]
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("product")
+        .is_symlink());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles and runs a Swift source location probe"]
+fn simulator_provider_retains_file_id_and_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let modules = root.join("modules/apple");
+    fs::create_dir_all(&modules).unwrap();
+    let source = modules.join("Widget.swift");
+    fs::write(&source, "print(#fileID, #line)").unwrap();
+    let output = root.join("probe");
+    let mut args = vec![
+        "swiftc".into(),
+        "-module-name".into(),
+        "Fixture".into(),
+        source.display().to_string(),
+        "-o".into(),
+        output.display().to_string(),
+    ];
+    let product = root.join("out");
+    fs::create_dir(&product).unwrap();
+    fs::write(product.join("Scene.h"), "").unwrap();
+    let lease =
+        super::SimulatorJobs::share(&root, "dev.exact.fixture", &modules, &product).unwrap();
+    lease.remap(&product, &mut args);
+    crate::run("xcrun", &args).unwrap();
+    let actual = crate::run(output.to_str().unwrap(), &[]).unwrap();
+    assert_eq!(actual.trim(), "Fixture/Widget.swift 1");
+    fs::write(&source, "let value = ?").unwrap();
+    let error = lease.diagnostic(&product, crate::run("xcrun", &args).unwrap_err());
+    assert!(error
+        .to_string()
+        .contains(&format!("{}:1:", source.display())));
+}
+
+#[test]
 fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
     use super::publication::ProductNames;
 
