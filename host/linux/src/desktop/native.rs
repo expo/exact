@@ -286,6 +286,29 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
     }
 }
 
+// Insets keep GTK from adding border widths to the engine's allocation.
+fn push_insets(css: &mut String, p: &exact_scene::Paint) {
+    let start = css.len();
+    for (x, y, colour) in [
+        (0., p.top, p.top_light),
+        (-p.right, 0., p.right_light),
+        (0., -p.bottom, p.bottom_light),
+        (p.left, 0., p.left_light),
+    ] {
+        if (x != 0. || y != 0.) && colour & 255 != 0 {
+            let prefix = if css.len() == start {
+                "box-shadow: "
+            } else {
+                ", "
+            };
+            write!(css, "{prefix}inset {x}px {y}px 0 #{colour:08x}").unwrap();
+        }
+    }
+    if css.len() != start {
+        css.push(';');
+    }
+}
+
 pub(super) struct Native {
     #[cfg(feature = "providers")]
     pub child: Option<views::Mount>,
@@ -1251,21 +1274,7 @@ impl Native {
                 )
                 .unwrap();
             }
-            // Insets keep GTK from adding border widths to the engine's allocation.
-            let mut shadows = Vec::new();
-            for (x, y, colour) in [
-                (0., p.top, p.top_light),
-                (-p.right, 0., p.right_light),
-                (0., -p.bottom, p.bottom_light),
-                (p.left, 0., p.left_light),
-            ] {
-                if (x != 0. || y != 0.) && colour & 255 != 0 {
-                    shadows.push(format!("inset {x}px {y}px 0 #{colour:08x}"));
-                }
-            }
-            if !shadows.is_empty() {
-                write!(properties, "box-shadow: {};", shadows.join(", ")).unwrap();
-            }
+            push_insets(&mut properties, &p);
         }
         self.background.apply(w, properties);
         w.set_sensitive(c.enabled);
