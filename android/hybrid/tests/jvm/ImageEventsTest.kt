@@ -17,6 +17,7 @@ internal object ImageEventsTest {
         val root = Files.createTempDirectory("image-events").toFile()
         val context = object : ContextWrapper(null) {
             override fun getCacheDir(): File = root
+            override fun getFilesDir(): File = File(root, "files")
         }
         val assets = File(root, "app_assets").apply { mkdir() }
         File(assets, "broken.png").writeText("broken")
@@ -66,11 +67,11 @@ internal object ImageEventsTest {
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
             }
             fun drain() {
-                check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result" }
+                check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result at revision ${scene.revision}" }
                 store.drainReadyUrls(ArrayList())
             }
             fun expect(expected: String, retry: Boolean = false) {
-                check(delivered.single() == expected) { "expected $expected, got $delivered" }
+                check(delivered.singleOrNull() == expected) { "expected $expected, got $delivered" }
                 delivered.clear()
                 pending.removeFirst()(retry)
             }
@@ -188,6 +189,31 @@ internal object ImageEventsTest {
             show(good)
             drain()
             expect("30/1/1/$IMAGE_LOAD")
+
+            val data = File(context.filesDir, "data").apply { mkdirs() }
+            val png = File(assets, "good.png")
+            png.copyTo(File(data, "held.png"))
+            val held = "app:/data/held.png"
+            show(1 to held)
+            drain()
+            expect("31/1/1/$IMAGE_LOAD")
+            show(1 to held, 2 to held)
+            drain()
+            expect("32/2/1/$IMAGE_LOAD")
+
+            val late = 1 to "app:/data/late.png"
+            show(late)
+            drain()
+            expect("33/1/1/$IMAGE_ERROR")
+            png.copyTo(File(data, "late.png"))
+            show(late, generation = 2)
+            drain()
+            expect("34/1/2/$IMAGE_LOAD")
+            File(root, "cache").mkdirs()
+            File(root, "cache/held.png").writeText("broken")
+            show(1 to "app:/cache/held.png")
+            drain()
+            expect("35/1/1/$IMAGE_ERROR")
             check(delivered.isEmpty() && pending.isEmpty())
         } finally {
             store.shutdown()

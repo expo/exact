@@ -278,7 +278,7 @@ class ExactActivity : WakeActivity() {
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
         val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
 
-        rootLayout = FrameLayout(this)
+        rootLayout = FieldScrollLayout(this)
         canvasView = ExactCanvasView(
             context = this,
             scene = scene,
