@@ -579,6 +579,60 @@ Each script path gets its own host. Shots without a script share another. Each `
 
 For a pixel comparison, use the same set of capture ticks on both runs. Earlier draws can affect later pixels even when the world hashes match. Reusing GPU resources can also change command digests. Omit `--grouped` to isolate each shot from earlier draws.
 
+## Find the closest pass in an animation
+
+A boot can clear both ends of a moving rail and still catch its toe in the middle.
+In a replay test, advance the renderer one tick at a time. Use [the boot example](#check-a-boot-between-ticks)
+to sample the toe and both ends of the rail in world space. If a second character
+carries the rail, sample its ends on that character. Match the three points at
+the same tick and phase.
+
+Project the toe onto the rail. Clamp the fraction along the rail so that a toe
+beyond either end is measured against that end. Keep the smallest gap and
+where it occurred so you can replay that pose. Here the rail rises as the toe
+dips, bringing them closest halfway through tick 7.
+
+```rust
+use exact_game_core::{math::Vec3, Tick};
+
+fn rail_gap(toe: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let edge = b - a;
+    let offset = toe - a;
+    let length2 = edge.length_squared();
+    assert!(length2 > 0.0, "the rail needs two distinct ends");
+    let along = (offset.dot(edge) / length2).clamp(0.0, 1.0);
+    (offset - edge * along).length()
+}
+
+let toe = [Vec3::Y, Vec3::Y * 0.625, Vec3::Y];
+let centre = [Vec3::ZERO, Vec3::Y * 0.5, Vec3::ZERO];
+let a = centre.map(|v| v - Vec3::X);
+let b = centre.map(|v| v + Vec3::X);
+let motion = [
+    (Tick(6), [Vec3::Y; 3], [-Vec3::X; 3], [Vec3::X; 3]),
+    (Tick(7), toe, a, b),
+];
+
+let mut closest = (f32::INFINITY, Tick(0), 0.0);
+for (tick, toe, a, b) in motion {
+    for (i, phase) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+        let gap = rail_gap(toe[i], a[i], b[i]);
+        if gap < closest.0 {
+            closest = (gap, tick, phase);
+        }
+    }
+}
+let (gap, tick, phase) = closest;
+assert!(gap > 0.1, "toe to rail {gap} m at {tick:?}, phase {phase}");
+# assert_eq!(closest, (0.125, Tick(7), 0.5));
+# assert_eq!(rail_gap(Vec3::X * 2.0, -Vec3::X, Vec3::X), 1.0);
+```
+
+Choose the threshold in world units to cover the rail radius and the clearance
+the toe needs. Repeat for the heel and sole. A closer pass can occur between
+samples. For a fast swing, sample more phases with `AnimationState::node`
+because joining the two tick positions with a straight line can miss the arc.
+
 ## Check a boot between ticks
 
 After `renderer.advance`, sample a point on the sole at the start, middle and end of a tick. This test follows one world instance with a `Place` that moves continuously and keeps a positive scale. Pass the loaded catalogue and records, the character’s `Model`, a node name such as `"Boot.R"` and the sole’s offset in that node’s local coordinates.
