@@ -148,9 +148,10 @@ fn builder_wait_times_out_with_one_notice() {
             .expect("a waiting claimant must time out")
             .to_string();
         let elapsed = start.elapsed();
+        let expected = wait..Duration::from_secs(3);
         assert!(
-            (wait..Duration::from_secs(3)).contains(&elapsed),
-            "{elapsed:?}"
+            expected.contains(&elapsed),
+            "lock wait {elapsed:?} outside {expected:?}"
         );
         assert!(error.contains(KEY), "{error}");
         assert!(
@@ -179,7 +180,7 @@ fn builder_wait_times_out_with_one_notice() {
     // The child times the lock. Leave room for process startup and exit.
     let watchdog = Instant::now() + Duration::from_secs(15);
     while child.try_wait().unwrap().is_none() && Instant::now() < watchdog {
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(50));
     }
     let hung = child.try_wait().unwrap().is_none();
     if hung {
@@ -190,7 +191,7 @@ fn builder_wait_times_out_with_one_notice() {
     assert!(!hung, "claimant remained blocked on a held lock: {stderr}");
     assert!(
         output.status.success(),
-        "{}",
+        "{}\n{stderr}",
         String::from_utf8_lossy(&output.stdout)
     );
     assert_eq!(
@@ -260,24 +261,25 @@ fn builder_marker_waits_for_publication_or_reclaims_after_a_kill() {
         let (wait_notice, waiting) = mpsc::channel();
         let claimed = host.clone();
         let waiter = std::thread::spawn(move || {
-            let outcome = (|| -> Result<&str> {
-                let next = claim_host_build_with(
-                    &claimed,
-                    KEY,
-                    open_builder_lock,
-                    Duration::from_secs(10),
-                    |_| wait_notice.send(()).unwrap(),
-                )?;
-                let Some(next) = next else {
-                    return Ok("cache hit");
-                };
-                assert!(!next.pending.join("unfinished").exists());
-                fs::write(next.pending.join("artifact"), b"second build")
-                    .map_err(|e| e.to_string())?;
-                next.publish(&claimed)?;
-                Ok("rebuilt")
-            })();
-            outcome.map_err(|error| error.to_string())
+            let next = claim_host_build_with(
+                &claimed,
+                KEY,
+                open_builder_lock,
+                Duration::from_secs(10),
+                |_| wait_notice.send(()).unwrap(),
+            )
+            .unwrap();
+            let Some(next) = next else {
+                assert!(
+                    claimed.join("artifact").is_file(),
+                    "claimant reported a cache hit before publication"
+                );
+                return "cache hit";
+            };
+            assert!(!next.pending.join("unfinished").exists());
+            fs::write(next.pending.join("artifact"), b"second build").unwrap();
+            next.publish(&claimed).unwrap();
+            "rebuilt"
         });
 
         let started = waiting.recv_timeout(Duration::from_secs(10));
@@ -307,7 +309,7 @@ fn builder_marker_waits_for_publication_or_reclaims_after_a_kill() {
             assert!(status.success(), "{status}");
             ("cache hit", "first build")
         };
-        assert_eq!(outcome.unwrap(), result);
+        assert_eq!(outcome, result);
         assert_eq!(fs::read(host.join("artifact")).unwrap(), body.as_bytes());
         assert!(!pending.exists());
         assert!(!host.join(BUILDER_HOLDER).exists());
