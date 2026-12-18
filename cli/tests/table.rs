@@ -357,7 +357,14 @@ fn verbs_and_help_bytes_are_within_their_budget() {
 fn every_verb_is_in_one_section() {
     use exact_diag::catalog::reference_anchor;
     let mut anchors = std::collections::BTreeSet::from(
-        ["exact", "Build for the web", "Verbs by section"].map(reference_anchor),
+        [
+            "exact",
+            "Build for the web",
+            "Terminal apps",
+            "The Contract compiler",
+            "Verbs by section",
+        ]
+        .map(reference_anchor),
     );
     for (title, verbs) in exact_cli::table::SECTIONS {
         assert!(
@@ -682,7 +689,7 @@ fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
     let rendered = exact_cli::render::envelope(&envelope);
     assert!(
         !rendered.contains("session's engine"),
-        "non-engine host_optional verb must not suggest session's engine:\n{rendered}"
+        "non-engine without_host verb must not suggest session's engine:\n{rendered}"
     );
 }
 

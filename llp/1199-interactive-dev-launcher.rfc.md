@@ -40,11 +40,11 @@ This RFC adds `exact dev` to `cli/tables/operations.toml` and separates human in
 
 ### D1 — `exact dev` in `cli/tables/operations.toml` and `diag/tables/diagnostics.toml`
 
-Add an explicit `host_optional = true` attribute to `cli/tables/operations.toml` (distinct from `engine = true`, which means "none: the session's engine" in `cli/src/help.rs:46-52`, `cli/src/schema.rs:19-28`, and `cli/src/parse.rs:493-497`). When `host_optional = true` and `engine = false`:
+Add an explicit `without_host` attribute to `cli/tables/operations.toml` (distinct from `engine = true`, which means "none: the session's engine" in `cli/src/help.rs`, `cli/src/schema.rs`, and `cli/src/parse.rs`). It makes the host optional and names what the verb does with none; `dev` sets `without_host = "serves the app interactively"`. When `without_host` is set and `engine = false`:
 
 - `OpSpec::usage()` prints `exact dev [host] ...`.
-- `help.rs` renders `Hosts: web, ios; optional (with none, serves the app interactively).`.
-- `schema.rs` allows `hosts` plus `null` with description `"Optional host to launch immediately; null starts the interactive launcher."`.
+- `help.rs` renders `Hosts: web, ios; optional (with none, serves the app interactively).`, taking the parenthesis from the row.
+- `schema.rs` allows `hosts` plus `null` with description `"Optional host; with none, it serves the app interactively."`.
 - `parse.rs` accepts omitted host (`request.host == None`), refuses unsupported registered host names (e.g. `exact dev android`) with `cli.host-unsupported` and a fix suggesting `exact help dev` (never `"Run it on the session's engine"`), and leaves arbitrary non-host words refused by `cli.unexpected-argument`.
 
 Add two `dev.*` diagnostic IDs (with fixtures in `diag/fixtures/`) to `diag/tables/diagnostics.toml` (raising `budget.ids` by 2):
@@ -57,7 +57,7 @@ Using `dev.*` rather than `session.*` ensures `cli/tests/table.rs:157-168` does 
 Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raising `budget.help_bytes` by the exact rendered delta, and regenerating `cli/REFERENCE.md`):
 
 - **Verb:** `dev`
-- **Hosts:** `["web", "ios"]`, `host_optional = true`
+- **Hosts:** `["web", "ios"]`, `without_host = "serves the app interactively"`
 - **Flags:**
   - `--pick`: open an interactive iOS Simulator picker on a TTY before launching iOS (refused with `dev.refused` when non-interactive, `--once`, `--json`, or `host = web`).
   - `--no-interactive`: disable TTY single-key controls and interactive pickers.
