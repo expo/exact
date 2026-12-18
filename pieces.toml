@@ -1424,6 +1424,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [10, "Publish window fit only for the document root while keeping local inset rows on each view (LLP 1245.000 S3)."],
   [-5, "Resolve the bound navigation bar for pages and sheets in the same pass (LLP 1245.000 S3)."],
   [53, "Distinguish an unconditional router pop from a press that must run before UIKit can leave a visit (LLP 1172.023.000 R10)."],
   [37, "Read live lift styles independently of the offered item and share native background roles (LLP 1263.003)."],

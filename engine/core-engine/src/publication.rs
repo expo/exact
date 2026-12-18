@@ -878,7 +878,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             if let Some(tables) = linked {
                 if let Some(viewport) = tables.viewport {
-                    viewport(&row.properties, node, sides)?;
+                    let root = self.roots.first() == Some(&row.id);
+                    viewport(&row.properties, node, root, sides)?;
                 }
                 if let Some(effect) = tables.effect {
                     let disabled = SELECT & exact_core_plan::CARRIED != 0
