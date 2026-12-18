@@ -171,48 +171,34 @@ pub(super) fn publish_media(
         Some(Value::Str(s)) => s.try_string()?,
         _ => String::new(),
     };
-    let is_url = src.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    });
-    let has_other_scheme = !is_url
-        && src.split_once(':').is_some_and(|(scheme, _)| {
-            !scheme.is_empty()
-                && !scheme.contains('/')
-                && scheme
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-        });
-    let bundled = !src.is_empty() && !is_url && !has_other_scheme;
-    let flags = video_flags(set.as_ref(), bundled);
+    let flags = video_flags(set.as_ref(), &src);
     crate::publication::insert(sides, exact_scene::VideoMedia::new(node, flags, fit), src);
     Ok(())
 }
 
 #[cfg(any(test, exact_native))]
-fn video_flags(set: &dyn exact_core::scene_delta::columns::Set, bundled: bool) -> u32 {
+fn video_flags(set: &dyn exact_core::scene_delta::columns::Set, src: &str) -> u32 {
     use exact_core::scene_delta::columns::Value;
     use exact_core_plan::vocab::PropId;
-    let flag = |id: PropId, bit: u32| -> u32 {
-        if matches!(set.get(id as u16), Some(Value::Bool(true))) {
-            bit
-        } else {
-            0
-        }
-    };
+    let has_scheme = src.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    let bundled = !src.is_empty() && !has_scheme;
+    let enabled = |id: PropId| matches!(set.get(id as u16), Some(Value::Bool(true)));
     let paused = match set.get(PropId::Paused as u16) {
         Some(Value::Bool(v)) => *v,
-        _ => match set.get(PropId::Autoplay as u16) {
-            Some(Value::Bool(v)) => !*v,
-            // Match HTML <video> default: paused unless playback is requested via `paused=false` or `autoplay=true`.
-            _ => true,
-        },
+        // Media starts paused unless the app requests playback.
+        _ => !enabled(PropId::Autoplay),
     };
     u32::from(paused)
-        | flag(PropId::Loop, 1 << 1)
-        | flag(PropId::Muted, 1 << 2)
-        | flag(PropId::Playsinline, 1 << 3)
+        | (u32::from(enabled(PropId::Loop)) << 1)
+        | (u32::from(enabled(PropId::Muted)) << 2)
+        | (u32::from(enabled(PropId::Playsinline)) << 3)
         | (u32::from(bundled) << 4)
-        | flag(PropId::Controls, 1 << 5)
+        | (u32::from(enabled(PropId::Controls)) << 5)
 }
 
 #[cfg(test)]

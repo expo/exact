@@ -277,6 +277,13 @@ the declarations. Two unnamed windows separated by a named sibling
 require four collection checks, including the parent. A nested identifier
 must leave and return with its row.
 
+A small order with one entry stores the handle and its rendered width
+inline. A collection with just one child and a parent with just its
+marker can each take a snapshot without allocating. Adding a second
+entry reserves a slice before changing the order. Removing either
+entry stores the survivor inline
+(`a_single_row_keeps_its_handle_and_width_without_allocating`).
+
 Check the requested index against the corresponding logical or rendered
 count before descending. Selection returns the handle and offset from
 the leaf it reaches. Removal uses one walk to find the entry and its
@@ -517,6 +524,8 @@ Reservations, styled runs and custom measurers take the full query.
 The layout driver table in `exact-core-layout` defines each pair of measured and inline constructors and the names the link generator emits. A plan selects its flex mode (none, rows or full), grid and button support at build time. The product links only the selected constructor.
 
 A generated Tier-1 product with one unstyled literal text root can settle its frame without a block solver. The root fills the viewport width at the origin. The driver copies text in bounded steps and asks the same leaf measurer as block layout, with the same one-unit fitting allowance. It measures again when the width or font changes or the host invalidates text metrics. A refused turn restores the previous offer, font and published frame together. The generator and admission both check `plain_text_root` so a replacement plan cannot acquire children, style or state under these links. Terminal and Tier-2 products keep their own drivers. Measurement and publication reach the Markdown parser only in products with the column that carries markup.
+
+The driver keeps its single unmount cursor inline and moves the box’s record to the undo log once it has finished with the children. Rolling back restores the complete record.
 
 Removing a table restores the ordinary child links and styles of the parts
 that leave its grid. The driver restores up to eight parts per unmount call

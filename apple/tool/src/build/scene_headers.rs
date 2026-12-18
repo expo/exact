@@ -98,83 +98,54 @@ mod tests {
         }
     }
 
+    fn catalogues() -> impl Iterator<Item = [bool; 6]> {
+        (0..64).map(|flags| [1, 2, 4, 8, 16, 32].map(|bit| flags & bit != 0))
+    }
+
     #[test]
     fn vector_headers_use_the_publishers_kind_ids_with_and_without_images() {
-        for tier2 in [false, true] {
-            for (admission, native, typography) in [
-                (false, false, false),
-                (false, false, true),
-                (false, true, true),
-                (true, true, true),
+        for flags in catalogues() {
+            let [admission, vectors, native, typography, images, tier2] = flags;
+            if !vectors {
+                continue;
+            }
+            let (_, swift) = scene_headers(admission, vectors, native, typography, images, tier2);
+            macro_rules! kind {
+                ($name:ident) => {
+                    if images {
+                        exact_scene_images::Kind::$name as u32
+                    } else {
+                        exact_scene::Kind::$name as u32
+                    }
+                };
+            }
+            for (name, value) in [
+                ("svg", kind!(Svg)),
+                ("progress", kind!(Progress)),
+                ("nativeview", kind!(NativeView)),
             ] {
-                for images in [false, true] {
-                    let (_, swift) =
-                        scene_headers(admission, true, native, typography, images, tier2);
-                    macro_rules! kind {
-                        ($name:ident) => {
-                            if images {
-                                exact_scene_images::Kind::$name as u32
-                            } else {
-                                exact_scene::Kind::$name as u32
-                            }
-                        };
-                    }
-                    for (name, value) in [
-                        ("svg", kind!(Svg)),
-                        ("progress", kind!(Progress)),
-                        ("nativeview", kind!(NativeView)),
-                    ] {
-                        let expected = format!("case `{name}` = {value}");
-                        assert!(
-                            swift.lines().any(|line| line == expected),
-                            "missing {expected} for images={images}, tier2={tier2}, native={native}, admission={admission}, typography={typography}"
-                        );
-                    }
-                }
+                let expected = format!("case `{name}` = {value}");
+                assert!(
+                    swift.lines().any(|line| line == expected),
+                    "missing {expected} for {flags:?}"
+                );
             }
         }
     }
 
     #[test]
-    fn tier2_headers_cover_all_32_combinations_across_vectors_and_images() {
-        let mut count = 0;
-        for vectors in [false, true] {
-            for images in [false, true] {
-                for scene_admission in [false, true] {
-                    for native_hints in [false, true] {
-                        for typography in [false, true] {
-                            let (h, swift) = scene_headers(
-                                scene_admission,
-                                vectors,
-                                native_hints,
-                                typography,
-                                images,
-                                true,
-                            );
-                            assert!(
-                                h.contains("ExactSceneGlyphLines"),
-                                "missing ExactSceneGlyphLines for vectors={vectors} images={images} admission={scene_admission} native={native_hints} typo={typography}"
-                            );
-                            assert!(
-                                swift.contains(".glyphlines") || swift.contains("case `glyphlines`"),
-                                "missing glyphlines in Scene.swift for vectors={vectors} images={images} admission={scene_admission} native={native_hints} typo={typography}"
-                            );
-                            assert_eq!(
-                                h.contains("ExactSceneImageSource"),
-                                images,
-                                "image record presence mismatch for vectors={vectors} images={images} admission={scene_admission} native={native_hints} typo={typography}"
-                            );
-                            assert_eq!(
-                                h.contains("ExactSceneVector"),
-                                vectors,
-                                "vector record presence mismatch for vectors={vectors} images={images} admission={scene_admission} native={native_hints} typo={typography}"
-                            );
-                            count += 1;
-                        }
-                    }
-                }
-            }
+    fn headers_match_the_active_tables_for_all_64_catalogues() {
+        for flags in catalogues() {
+            let [admission, vectors, native, typography, images, tier2] = flags;
+            let (h, swift) = scene_headers(admission, vectors, native, typography, images, tier2);
+            assert_eq!(h.contains("ExactSceneGlyphLines"), tier2, "{flags:?}");
+            assert_eq!(
+                swift.contains(".glyphlines") || swift.contains("case `glyphlines`"),
+                tier2,
+                "{flags:?}"
+            );
+            assert_eq!(h.contains("ExactSceneImageSource"), images, "{flags:?}");
+            assert_eq!(h.contains("ExactSceneVector"), vectors, "{flags:?}");
         }
-        assert_eq!(count, 32);
     }
 }

@@ -659,7 +659,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     } else {
         out.push_str("@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n");
     }
-    if hooks.owner.arrangement && hooks.window_host && hooks.scroll {
+    let arranged = hooks.owner.arrangement && hooks.window_host && hooks.scroll;
+    if arranged {
         out.push_str(include_str!("../../../swift/ArrangementBar.swift"));
         out.push_str(include_str!("../../../swift/ArrangementHost.swift"));
     }
@@ -669,7 +670,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
 @MainActor @inline(__always) func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? { nil }
 @MainActor @inline(__always) func replacedSearchRoot(_ host: SessionView, _ scene: Snapshot) -> Bool { false }
 @MainActor @inline(__always) func layoutSearchPanes(_ host: SessionView) {}
-@MainActor @inline(__always) func reportSearchKeyboards(_ host: SessionView) {}
+@MainActor @inline(__always) func reportSearchOwners(_ host: SessionView) {}
 @MainActor @inline(__always) func revealSearchResults(_ host: SessionView, _ bar: UISearchBar) {}
 @MainActor @inline(__always) func searchSidebar(_ host: SessionView, _ outlet: UInt32, _ frame: CGRect) -> CGRect { frame }
 "#);
@@ -681,8 +682,17 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str("@MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }\n");
     }
     if owner && hooks.window_host {
+        out.push_str("@MainActor func refreshMountedOwners(_ view: SessionView) {\n");
+        if arranged {
+            out.push_str(
+                r#"  if #available(iOS 27.1, *), let state = Arrangements.installed(view) {
+    for pane in state.roots.values { pane.report() }
+  }
+"#,
+            );
+        }
         out.push_str(
-            r#"@MainActor func refreshMountedOwners(_ view: SessionView) {
+            r#"  reportSearchOwners(view)
   for controller in view.controllers.values {
     if let content = controller.viewIfLoaded as? SceneContent, content.window != nil {
       view.scheduleOwnerReport(content)
@@ -696,7 +706,6 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str(
             r#"@MainActor func usesOwnerKeyboard(_ view: SessionView) -> Bool { true }
 @MainActor func refreshOwnerKeyboards(_ view: SessionView) {
-  reportSearchKeyboards(view)
   refreshMountedOwners(view)
 }
 "#,
