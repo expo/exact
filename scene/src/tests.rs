@@ -227,6 +227,10 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
+    // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
+    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Toolbar, Role::Tree] {
+        assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
+    }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
         assert_eq!(kind.tier(Host::Appkit, 0), kind.tier(Host::Uikit, 0));
@@ -357,6 +361,28 @@ fn projected_change(producer: &mut Producer, base: &mut Box<Tables>, value: &str
         )
         .unwrap()
         .unwrap()
+}
+
+#[test]
+fn an_unchanged_overlay_keeps_the_displayed_base_when_the_projection_changes() {
+    use alloc::borrow::Cow;
+    let mut producer = Producer::new(1, 1).unwrap();
+    let shown = text("shown");
+    let edited = text("edited");
+    let mut consumer = Snapshot::default();
+    let first = producer.walk_projection(None, Cow::Borrowed(&shown)).unwrap().unwrap();
+    consumer.apply(&first).unwrap();
+    producer.acknowledge(&ack(1)).unwrap();
+    assert!(producer.acknowledged_tables().is_none());
+
+    // Composition hides the edit. The caller now holds the edited projection.
+    assert!(producer.walk_projection(Some(&shown), Cow::Owned(shown.clone())).unwrap().is_none());
+    let change = producer.walk_projection(Some(&edited), Cow::Borrowed(&edited)).unwrap().unwrap();
+    assert_eq!(change.header.base, 1);
+    consumer.apply(&change).unwrap();
+    assert_eq!(consumer.tables(), edited);
+    producer.acknowledge(&ack(2)).unwrap();
+    assert!(producer.acknowledged_tables().is_none());
 }
 
 #[test]

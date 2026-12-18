@@ -56,7 +56,7 @@ impl Receiver {
     #[cfg(exact_native)]
     pub fn hold_text<const DATA: bool, const SELECT: u32>(
         &mut self,
-        tables: &mut exact_scene::Tables,
+        tables: &mut alloc::borrow::Cow<'_, exact_scene::Tables>,
         numbers: &exact_core::scene_names::NodeNumbers,
         session: &Session<DATA, SELECT>,
     ) -> Vec<u32> {
@@ -69,9 +69,9 @@ impl Receiver {
             if session.shown_target(numbers, node, *generation).is_none() {
                 retired.push(node);
             } else if let Some(text) = text {
-                publication::insert(&mut tables.sides, Text::new(node), text.clone());
+                publication::insert(&mut tables.to_mut().sides, Text::new(node), text.clone());
             } else {
-                tables.sides.texts.remove(&u64::from(node));
+                tables.to_mut().sides.texts.remove(&u64::from(node));
             }
         }
         retired
@@ -360,6 +360,7 @@ where
         entering: bool,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        use exact_core::scene_delta::StringProperty;
         let (direct, bubble) = if entering {
             (EventKind::Focus, EventKind::Focusin)
         } else {
@@ -379,23 +380,17 @@ where
                 false
             });
         }
-        let record = if route.iter().any(|(_, wants)| *wants) {
+        let mut record = None;
+        if route.iter().any(|(_, wants)| *wants) {
             let Some(row) = session.reader().get(id) else {
                 return Verdict::Dropped;
             };
-            let Ok(name) = row
-                .properties
-                .owned(exact_core::scene_delta::StringProperty::Id)
-            else {
+            let Ok(name) = row.properties.owned(StringProperty::Id) else {
                 return Verdict::AppRefused;
             };
-            Some(Value::record(vec![
-                Value::str(name.as_deref().unwrap_or("")),
-                Value::Option(None),
-            ]))
-        } else {
-            None
-        };
+            let target = Value::str(name.as_deref().unwrap_or(""));
+            record = Some(Value::record(vec![target, Value::Option(None)]));
+        }
         if session.handler(id, direct).is_some() {
             let verdict = self.deliver_action(id, direct, None, writes);
             if verdict != Verdict::Accepted {
@@ -403,11 +398,11 @@ where
             }
         }
         for (slot, wants) in route {
-            if !self
+            let live = self
                 .session
                 .as_ref()
-                .is_some_and(|session| session.reader().get(slot).is_some())
-            {
+                .is_some_and(|s| s.reader().get(slot).is_some());
+            if !live {
                 continue;
             }
             let payload = if wants { record.clone() } else { None };
