@@ -155,7 +155,7 @@ pub(super) struct OptInHosts {
     pub slider: bool,
     pub switch_control: bool,
     pub file_picker: bool,
-    pub date_picker: bool,
+    pub date_picker: crate::selection::DatePickers,
     pub material: bool,
     pub box_shadow: bool,
     pub uses_transform: bool,
@@ -210,15 +210,16 @@ pub(super) fn select_opt_in_hosts(
     let slider = crate::selection::slider(plan, canvas, resident || dynamic_core);
     let switch_control = crate::selection::switch_control(plan, canvas, resident || dynamic_core);
     let file_picker = crate::selection::file_picker(plan, canvas, resident || dynamic_core);
-    let date_picker = crate::selection::date_picker(plan, canvas, resident || dynamic_core);
+    let date_picker = crate::selection::DatePickers::select(plan, canvas, resident || dynamic_core);
     for (selected, source) in [
         (native_views, "apple/native-views/NativeViewHost.swift"),
         (select_control, "apple/swift/Select.swift"),
         (slider, "apple/swift/Slider.swift"),
         (switch_control, "apple/swift/Switch.swift"),
         (file_picker, "apple/swift/FilePicker.swift"),
-        (date_picker, "apple/scene/PickerValue.swift"),
-        (date_picker, "apple/swift/DatePicker.swift"),
+        (date_picker.any(), "apple/scene/PickerValue.swift"),
+        (date_picker.day, "apple/swift/DatePicker.swift"),
+        (date_picker.time, "apple/swift/TimePicker.swift"),
     ] {
         if selected {
             sources.push(root().join(source));
@@ -998,7 +999,8 @@ fn link_and_finalize(
     if !ctx.file_picker && index.has_root("SceneFilePicker") {
         return Err("an app without file inputs reaches SceneFilePicker".into());
     }
-    if !ctx.date_picker && index.has_root("SceneDatePicker") {
+    if !ctx.date_picker && (index.has_root("SceneDatePicker") || index.has_root("SceneTimePicker"))
+    {
         return Err("an app without date or time inputs reaches SceneDatePicker".into());
     }
     if !ctx.video && !video_roots.is_empty() {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Both pickers show local Gregorian days and anchor wall times in UTC.
-struct PickerValue {
+struct PickerValue: Equatable {
   let calendar: Calendar
   let lower: Date?, upper: Date?, chosen: Date
   let valid: Bool, emptyRange: Bool

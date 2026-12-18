@@ -988,7 +988,7 @@ extension SessionView {
         type = picker
       }
       if n.kind == SceneKind.date.rawValue || n.kind == SceneKind.time.rawValue,
-        let pickerType = datePickerType(self)
+        let pickerType = datePickerType(self, n.kind)
       {
         type = pickerType
       }
@@ -1397,7 +1397,7 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func sliderFaceHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func filePickerType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func filePickerFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func datePickerType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always) private func datePickerType<T: UIView>(_: T, _: UInt32) -> UIView.Type? { nil }
 @inline(__always) private func datePickerFace<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
