@@ -258,7 +258,7 @@ fn disabled_style_selection_reads_the_current_app_source() {
 }
 
 #[test]
-fn consulted_inputs_skip_absent_watches_and_refuse_outside_app() {
+fn consulted_inputs_skip_absent_watches_and_name_outside_inputs_by_path() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let app = root.join("apps/demo");
@@ -277,9 +277,11 @@ fn consulted_inputs_skip_absent_watches_and_refuse_outside_app() {
     let absent_design = app.join("node_modules/ui/ui.forma");
     assert_eq!(consulted_input(&app, &absent_design).unwrap(), None);
 
-    let err = consulted_input(&app, &outside).unwrap_err();
-    assert!(err.message.contains("outside the app directory"), "{err:?}");
+    // A workspace-linked input outside the app keeps its full path as its name.
+    assert_eq!(
+        consulted_input(&app, &outside).unwrap(),
+        Some(outside.as_path())
+    );
     let absent_outside = root.join("node_modules/tiny/package.json");
-    let err = consulted_input(&app, &absent_outside).unwrap_err();
-    assert!(err.message.contains("outside the app directory"), "{err:?}");
+    assert_eq!(consulted_input(&app, &absent_outside).unwrap(), None);
 }

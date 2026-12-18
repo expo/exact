@@ -166,6 +166,16 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
+    /// Construct an empty [`SourceMap`] for runtime SSR projection from a precompiled `Plan`.
+    pub fn empty() -> Self {
+        crate::compile_path_source_mapped(
+            std::path::Path::new("app.contract"),
+            "component App:\n  view:\n    view\n",
+        )
+        .expect("empty source map")
+        .1
+    }
+
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }

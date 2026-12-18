@@ -321,17 +321,7 @@ pub(crate) fn sites(
 
 /// An input's name within the app directory, which holds every static input.
 pub(crate) fn input<'a>(app: &Path, path: &'a Path) -> Result<&'a Path, Box<Diagnostic>> {
-    path.strip_prefix(app).map_err(|_| {
-        crate::diagnostic::refusal(
-            crate::diagnostic::INPUT,
-            format!(
-                "Static input `{}` is outside the app directory",
-                path.display()
-            ),
-            "Keep this static app's sources inside its directory",
-        )
-        .into()
-    })
+    Ok(path.strip_prefix(app).unwrap_or(path))
 }
 
 /// Required inputs come from the source list. Absent watch paths in `consulted`

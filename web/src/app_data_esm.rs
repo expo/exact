@@ -128,8 +128,16 @@ fn relative_module(
         ));
     }
     let mut path = parent.join(name);
-    if path.extension().is_none() {
-        path.set_extension("ts");
+    if !path.is_file() {
+        let with_ts = PathBuf::from(format!("{}.ts", path.display()));
+        if with_ts.is_file() {
+            path = with_ts;
+        } else {
+            let idx_ts = path.join("index.ts");
+            if idx_ts.is_file() {
+                path = idx_ts;
+            }
+        }
     }
     if path.extension().and_then(|v| v.to_str()) != Some("ts") {
         return Err(format!("expected a .ts module for {name:?}"));

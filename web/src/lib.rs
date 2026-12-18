@@ -91,6 +91,7 @@ pub mod sanitize;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
+pub mod ssr;
 mod static_pages;
 mod tab_keys;
 pub(crate) mod tokens;
