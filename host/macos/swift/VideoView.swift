@@ -18,7 +18,6 @@ final class SceneVideoView: NSView, MacBorderSurface {
   var controls: NSView?
   /// A disabled or inert video, or one without pointer events, hands the transport no click.
   var blocked = false
-  private var wantsControls = false
   private var looper: AVPlayerLooper?
   private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
@@ -27,13 +26,14 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private(set) var source = ""
   private struct Playback {
     var flags: UInt32 = 0b101  // paused, muted
+    var fit: UInt32 = 0
+    var showsControls: Bool { flags & (1 << 5) != 0 }
     var paused: Bool { flags & 1 != 0 }
     var looping: Bool { flags & (1 << 1) != 0 }
     var muted: Bool { flags & (1 << 2) != 0 }
     var bundled: Bool { flags & (1 << 4) != 0 }
   }
   private var playback = Playback()
-  private var fit: UInt32 = 0
   private var resolvedAssetURL: URL?
   private var boxPaint: ExactScenePaint?
   var axHidden: Bool = false
@@ -78,7 +78,6 @@ final class SceneVideoView: NSView, MacBorderSurface {
     boxPaint = nil
     applyBoxChrome()
     playback = Playback()
-    fit = 0
     axHidden = false
     setAccessibilityLabel(nil)
     setAccessibilityIdentifier("")
@@ -113,11 +112,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
     setAccessibilityLabel(label.isEmpty ? nil : label)
     setAccessibilityRole(.group)
     let previous = playback
-    playback.flags = flags
-    let showsControls = flags & (1 << 5) != 0
-    let layoutChanged = self.fit != fit || wantsControls != showsControls
-    wantsControls = showsControls
-    self.fit = fit
+    playback = Playback(flags: flags, fit: fit)
+    let layoutChanged = previous.fit != fit || previous.showsControls != playback.showsControls
     if self.source != source || previous.bundled != playback.bundled {
       self.source = source
       rebuildPlayer()
@@ -267,7 +263,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       natural.width > 0 && natural.height > 0 && natural.width.isFinite && natural.height.isFinite
     // none centers the natural picture and clips it to bounds. scale-down centers it if it fits.
     let fits = hasIntrinsic && natural.width <= bounds.width && natural.height <= bounds.height
-    let unscaled = fit == 4 || (fit == 5 && fits)
+    let unscaled = playback.fit == 4 || (playback.fit == 5 && fits)
     if unscaled && hasIntrinsic {
       let origin = CGPoint(
         x: bounds.midX - natural.width * 0.5, y: bounds.midY - natural.height * 0.5)
@@ -276,7 +272,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       playerLayer.frame = bounds
     }
     snapshotStillLayer.frame = bounds
-    switch fit {
+    switch playback.fit {
     case 1:  // fill
       playerLayer.videoGravity = .resize
       snapshotStillLayer.contentsGravity = .resize
@@ -292,7 +288,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Give the picture to AVKit's view while it shows controls and take it back afterwards.
   private func placePicture() {
-    presentMacVideoControls(self, wantsControls)
+    presentMacVideoControls(self, playback.showsControls)
     guard controls == nil, let layer else {
       // AVKit's view lies below this layer's sublayers, where a still would cover it.
       snapshotStillLayer.contents = nil
