@@ -509,7 +509,10 @@ open values. A reversed row or column can sit inside the port.
 
 The driver publishes a leaf's first-line baseline even if its box baseline
 stays fixed. It reads the current source's measurement at flush and rolls
-back its published copy with the box (LLP 1186 §3.1).
+back its published copy with the box (LLP 1186 §3.1). A plain platform
+label keeps its unwrapped measurement and, when requested, the minimum
+width. A partial answer rules out reuse as a single fixed-width offer.
+Reservations, styled runs and custom measurers take the full query.
 
 The layout driver table in `exact-core-layout` defines each pair of measured and inline constructors and the names the link generator emits. A plan selects its flex mode (none, rows or full), grid and button support at build time. The product links only the selected constructor.
 
