@@ -185,14 +185,23 @@ impl<R> Rows<R> {
         None
     }
 
-    /// Update an existing row in place reusing its `String` capacity, or insert a new row.
-    #[inline(never)]
-    pub(crate) fn upsert_text(&mut self, key: u64, row: R, text: &str) {
-        let tail = match &self.repr {
+    fn last_key(&self) -> Option<u64> {
+        match &self.repr {
             Repr::Empty => None,
             Repr::Flat(v) => v.last().map(|p| p.0),
             Repr::Chunked(c) => c.chunks.last().map(|ch| ch.max_key),
-        };
+        }
+    }
+
+    pub fn pop_last(&mut self) -> Option<Pair<R>> {
+        let key = self.last_key()?;
+        self.remove(&key).map(|value| (key, value))
+    }
+
+    /// Update an existing row in place reusing its `String` capacity, or insert a new row.
+    #[inline(never)]
+    pub(crate) fn upsert_text(&mut self, key: u64, row: R, text: &str) {
+        let tail = self.last_key();
         if let Some(slot) = tail.filter(|last| key <= *last).and_then(|_| self.get_mut(&key)) {
             slot.0 = row;
             slot.1.clear();

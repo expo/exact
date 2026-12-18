@@ -53,8 +53,13 @@ fn compact_rows_matches_btree_oracle_across_splits_merges_and_serde() {
     let json_rows = serde_json::to_string(&rows).unwrap();
     let json_oracle = serde_json::to_string(&oracle).unwrap();
     assert_eq!(json_rows, json_oracle);
-    let back: Rows<Text> = serde_json::from_str(&json_rows).unwrap();
+    let mut back: Rows<Text> = serde_json::from_str(&json_rows).unwrap();
     assert_eq!(back, rows);
+    for (&key, value) in oracle.iter().rev() {
+        assert_eq!(back.pop_last(), Some((key, value.clone())));
+    }
+    assert_eq!(back.pop_last(), None);
+    assert!(back.is_empty());
 
     // Individual removals triggering chunk merges and demotion back to flat and empty.
     for id in (10u32..=190).step_by(2) {
