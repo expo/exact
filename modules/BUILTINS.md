@@ -152,13 +152,10 @@ component App:
 
 ## Keep the screen on
 
-Set `wakelock="screen"` on an element to keep the display on while the
-element shows on the screen. Set `wakelock="none"` to release it. On iOS
-and macOS, `wakelock` is refused in apps with `worlds` in `app.json` or
-an origin collection (and on iOS, in apps with a `canvas` backed by
-`data/Cargo.toml`). On macOS, a visible window keeps the display on even
-when another app has focus; hiding, fully covering or miniaturizing the
-window withdraws its request.
+Set `wakelock="screen"` on an element to keep the screen awake while the
+element is displayed on a visible route. Scrolling it out of view leaves
+the request in place if the element stays mounted. Set `wakelock="none"`
+to withdraw that element's request.
 
 ```contract
 component App:
@@ -166,6 +163,15 @@ component App:
     column wakelock="screen":
       text "Recipe step 3"
 ```
+
+On macOS, a visible window can keep the display awake even when another
+app has focus. Hiding, fully covering or minimizing the window withdraws
+its request.
+
+On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
+origin collection or has a nonempty `worlds` object in `app.json`. On iOS,
+it also refuses `wakelock` if the app has both a `canvas` element and a
+`data/Cargo.toml` file.
 
 ## Play video and audio
 
