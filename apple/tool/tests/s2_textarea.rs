@@ -466,6 +466,18 @@ struct TextAreaProbeMain {
     // 1. Mount both UITextField (id=1) and SceneTextArea/UITextView (id=2) side by side.
     // This probe runs without UIApplication to dispatch target actions.
     final class Editor: UITextField {
+      // UIKit can deliver a pending key while the host clears the selection.
+      var pendingKey: String?
+      override var selectedTextRange: UITextRange? {
+        didSet {
+          if selectedTextRange == nil { deliverKey() }
+        }
+      }
+      func deliverKey() {
+        guard let key = pendingKey else { return }
+        pendingKey = nil
+        insertText(key)
+      }
       override func sendAction(_ action: Selector, to target: Any?, for event: UIEvent?) {
         if action == #selector(SessionView.edit(_:)), let host = target as? SessionView {
           host.edit(self)
@@ -827,6 +839,7 @@ struct TextAreaProbeMain {
     let upper = typed.uppercased()
     single.insertText(typed)
     single.layoutIfNeeded()
+    single.pendingKey = "7"
     s.texts[1] = upper
     host.fieldFace(1)
     host.settleFields()
@@ -834,7 +847,7 @@ struct TextAreaProbeMain {
     let caret = single.caretRect(for: single.endOfDocument)
     let visible = single.convert(caret, from: single.textInputView)
     check(single.bounds.intersects(visible), "uppercase reply hid the caret at \(visible)")
-    single.insertText("7")
+    single.deliverKey()
     single.removeAction(observe, for: .editingChanged)
     check(edits == [typed, upper, upper + "7"], "controlled reply reset the live editor: \(edits)")
     let posted = g_posted_texts.dropFirst(beforeReply).map { $0.1 }

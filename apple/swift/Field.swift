@@ -286,13 +286,19 @@ extension SessionView: UITextFieldDelegate {
       field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       field.replace(range, withText: value)
       field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
-      // A wider replacement can leave the caret outside the old scroll range.
-      // Clearing the selection can deliver pending keys, so read the end afterward.
-      let caret = field.caretRect(for: field.endOfDocument)
-      if !field.bounds.intersects(field.convert(caret, from: field.textInputView)) {
-        field.selectedTextRange = nil
-        let end = field.endOfDocument
-        field.selectedTextRange = field.textRange(from: end, to: end)
+      // Clearing the selection to reveal a wider reply can send pending keys to the start.
+      let canvas = field.textInputView
+      let caret = field.caretRect(for: field.selectedTextRange?.end ?? field.endOfDocument)
+      if !field.bounds.intersects(field.convert(caret, from: canvas)) {
+        field.layoutIfNeeded()
+        var ancestor: UIView? = canvas
+        while let view = ancestor, view !== field {
+          if let scroll = view as? UIScrollView {
+            scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
+            break
+          }
+          ancestor = view.superview
+        }
       }
     } else {
       input.textInputText = value
