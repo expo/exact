@@ -212,7 +212,7 @@ pub fn lower_catalogue<'a>(
     for (i, node) in plan.nodes.iter().enumerate() {
         if let Some(p) = node.parent {
             children.entry(p.0).or_default().push((node.order, i as u32));
-        } else if let Some(arm) = node.arm.filter(|_| bound_shapes) {
+        } else if let Some(arm) = node.arm.filter(|_| uikit) {
             let r = plan.region(plan.arm(arm).region);
             if r.kind == RegionKind::Each && r.parent.is_some_and(|p| plan.node(p).node_type == NodeType::Svg as u8) {
                 svg_loops.entry(arm).or_default().push(node);
