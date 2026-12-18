@@ -1138,7 +1138,7 @@ pub fn native_row_default(
     if b.kind != BindingKind::Style {
         return false;
     }
-    let Some(id) = exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str) else {
+    let Some(id) = exact_core_plan::direct(&plan.code_at(b.expr), exact_plan::Opcode::Str) else {
         return false;
     };
     let value = plan.str(exact_plan::StrId(id));
