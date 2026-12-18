@@ -156,6 +156,7 @@ async function drive(name, change = text => text, interruption, fixture = name) 
         const started = performance.now();
         await page.getByTestId('start').click();
         await page.waitForURL(new URL('/', server.url).href);
+        await page.evaluate(() => globalThis.navigation?.transition?.finished);
         after = await frame(page);
         handoffMs = performance.now() - started;
         sameDocument = await original.evaluate(documentBefore => documentBefore === document).catch(() => false);
