@@ -680,6 +680,55 @@ for await (const chunk of Bun.stdin.stream()) {
     }
   });
 
+  test('web edits share the job budget and keep the snapshot until both readers finish', async () => {
+    const game = makeFakeGame();
+    const cacheRoot = makeTemp('exact-web-pair-');
+    const artifactPath = join(cacheRoot, 'output.wasm');
+    const source = join(game.dir, 'src/lib.rs');
+    writeFileSync(join(game.dir, 'Cargo.lock'), '');
+    const calls = [];
+    const schemas = [];
+    const read = dir => readFileSync(join(dir, 'src/lib.rs'), 'utf8');
+    const loop = createWebBuildLoop({
+      game,
+      cacheRoot,
+      env: { CARGO_BUILD_JOBS: '3' },
+      webServer: { broadcast() {} },
+      compileWasm: async ({ snapshotDir, env }) => {
+        calls.push(['wasm', env.CARGO_BUILD_JOBS]);
+        if (read(snapshotDir) === 'broken') throw new Error('bad edit');
+        writeFileSync(artifactPath, read(snapshotDir));
+        return { ok: true, artifactPath };
+      },
+      compileSchema: async ({ snapshotDir, env }) => {
+        calls.push(['schema', env.CARGO_BUILD_JOBS]);
+        if (read(snapshotDir) === 'broken') {
+          writeFileSync(source, 'fixed');
+          loop.trigger();
+          // Let the rejected compile settle before this reader uses its snapshot.
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        schemas.push(read(snapshotDir));
+        return { ok: true };
+      },
+      generateSchema: async ({ snapshotDir }) => {
+        const schemaSource = read(snapshotDir);
+        calls.push(['run', schemaSource]);
+        return { ok: true, schemaSource };
+      },
+    });
+    writeFileSync(source, 'first');
+    await loop.trigger();
+    writeFileSync(source, 'broken');
+    expect((await loop.trigger()).gen).toBe(2);
+    expect(schemas).toEqual(['broken', 'fixed']);
+    expect(calls).toEqual([
+      ['wasm', '3'], ['run', 'first'],
+      ['wasm', '2'], ['schema', '1'],
+      ['wasm', '2'], ['schema', '1'], ['run', 'fixed'],
+    ]);
+  });
+
   test('web dev keeps the last good generation on failure and drains edits made during schema generation', async () => {
     const game = makeFakeGame();
     const cacheRoot = makeTemp('exact-web-recovery-');

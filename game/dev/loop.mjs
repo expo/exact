@@ -8,8 +8,10 @@ import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scanPaths } from '../scripts/determinism.mjs';
 import {
+  DEFAULT_BUILD_JOBS,
   buildCacheKey,
   compileNativeCandidate,
+  compileSchemaCandidate,
   compileWasmCandidate,
   devCacheRoot,
   generateSchemaSource,
@@ -848,7 +850,7 @@ export async function loadPageShellOptions(gameDir) {
 
 /**
  * Serialized, coalescing web build + generation broadcaster used by default `game dev`.
- * Ensures only one build touches `snapshotDir` at a time, writes both `fixture.wasm` and
+ * Ensures only one generation uses `snapshotDir` at a time, writes both `fixture.wasm` and
  * `schema.mjs` into each immutable `/gen/<id>/`, and broadcasts generations strictly in order.
  */
 export function createWebBuildLoop({
@@ -857,12 +859,13 @@ export function createWebBuildLoop({
   engineCommit,
   webServer,
   compileWasm,
+  compileSchema,
   generateSchema,
   singleBuild = false,
   env = process.env,
 }) {
   const snapshotDir = join(cacheRoot, 'snapshot');
-  const inputs = { game, snapshotDir, env };
+  const jobs = Number(env.CARGO_BUILD_JOBS ?? DEFAULT_BUILD_JOBS);
   let currentRun = null;
   let pending = false;
   let published = null;
@@ -870,15 +873,19 @@ export function createWebBuildLoop({
   async function runOnce() {
     let stage = 'snapshot';
     const timings = {};
-    async function timed(run, key) {
+    async function timed(run, key, limit) {
       const started = performance.now();
       let result;
       try {
-        result = await run(inputs);
-        if (!result?.ok) throw new Error(result?.stderr || result?.message || `no output from ${stage}`);
+        const budget = limit ? { ...env, CARGO_BUILD_JOBS: String(limit) } : env;
+        result = await run({ game, snapshotDir, env: budget });
+        if (!result?.ok) {
+          const part = key === 'compileMs' ? 'build' : 'schema';
+          throw new Error(result?.stderr || result?.message || `no output from ${part}`);
+        }
         return result;
       } finally {
-        timings[key] = result?.[key] ?? Math.round(performance.now() - started);
+        timings[key] = (timings[key] ?? 0) + (result?.[key] ?? Math.round(performance.now() - started));
       }
     }
     try {
@@ -891,8 +898,25 @@ export function createWebBuildLoop({
       }
 
       stage = 'build';
-      const built = await timed(compileWasm, 'compileMs');
+      let built;
+      if (published && compileSchema && Number.isSafeInteger(jobs) && jobs > 1 && existsSync(join(snapshotDir, 'Cargo.lock'))) {
+        // Each target has its own directory. Even a failed edit must release both
+        // readers before the next snapshot overwrites their source files.
+        const [wasm, shape] = await Promise.allSettled([
+          timed(compileWasm, 'compileMs', Math.ceil(jobs / 2)),
+          timed(compileSchema, 'schemaMs', Math.floor(jobs / 2)),
+        ]);
+        if (wasm.status === 'rejected') throw wasm.reason;
+        if (shape.status === 'rejected') {
+          stage = 'schema';
+          throw shape.reason;
+        }
+        built = wasm.value;
+      } else {
+        built = await timed(compileWasm, 'compileMs');
+      }
       if (pending) return;
+      // The schema runs game code. Only run it for a current, successful build.
       stage = 'schema';
       const schema = await timed(generateSchema, 'schemaMs');
       if (pending) return;
@@ -1017,6 +1041,7 @@ export async function dev(game, args = [], seams = {}) {
     env,
     singleBuild: opts.once,
     compileWasm: seams.compileWasm ?? forTarget('wasm32', compileWasmCandidate),
+    compileSchema: seams.compileSchema ?? forTarget('host', compileSchemaCandidate),
     generateSchema: seams.generateSchema ?? forTarget('host', generateSchemaSource),
   });
 
