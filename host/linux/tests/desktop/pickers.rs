@@ -318,25 +318,23 @@ fn seeded_file_input_delivers_one_ordered_list_to_the_current_field() {
     let a = ["app:/tmp/picked/a/0", "one", "text/plain", "3"];
     let b = ["app:/tmp/picked/a/1", "two", "image/png", "77"];
     let both = [a, b].concat().join("\0");
-    assert!(host.pick_files(plain.node, &a.join("\0")).unwrap());
-    assert!(!host.pick_files(plain.node, &both).unwrap());
-    assert!(!host.pick_files(single.node, &both).unwrap());
-    assert!(!host
-        .pick_files(t.node, &both.replace("/a/", "/../"))
-        .unwrap());
-    assert!(host.pick_files(t.node, &both).unwrap());
+    assert!(host.pick_files(plain, &a.join("\0")).unwrap());
+    assert!(!host.pick_files(plain, &both).unwrap());
+    assert!(!host.pick_files(single, &both).unwrap());
+    assert!(!host.pick_files(t, &both.replace("/a/", "/../")).unwrap());
+    assert!(host.pick_files(t, &both).unwrap());
     host.frame().unwrap();
     let next = staged.stage(controls(&host), 0);
     assert!(next.iter().any(|c| c.title
         == "Input one,two then app:/tmp/picked/a/0 text/plain 3,app:/tmp/picked/a/1 image/png 77"));
     assert!(staged.current(t, &field));
     assert!(host
-        .pick_files(t.node, &a.join("\0").replace("one", "lock"))
+        .pick_files(t, &a.join("\0").replace("one", "lock"))
         .unwrap());
     host.frame().unwrap();
     let last = staged.stage(controls(&host), 0);
     assert!(last.iter().any(|c| c.title == "Input lock"));
-    assert!(!host.pick_files(t.node, &both).unwrap());
+    assert!(!host.pick_files(t, &both).unwrap());
     staged.stage(Vec::new(), 0);
     staged.stage(controls(&host), 0);
     assert!(!staged.current(t, &field));
