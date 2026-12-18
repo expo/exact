@@ -207,8 +207,12 @@ fn seeded_a_partition_another_session_holds_is_refused_once_and_shown() {
     assert_eq!(first.notes(), ["written in the first session"]);
 
     // Asked again once the first session has closed, the second opens.
+    let generation = second.door.generation();
     drop(first);
-    second.door.retry_unlock();
+    second.door.retry_start(generation.wrapping_add(1));
+    assert_eq!(second.door.generation(), generation);
+    assert!(second.door.refused_start().is_some());
+    second.door.retry_start(generation);
     second.wait_for_lease();
     second.settle();
     assert_eq!(second.phase(), Phase::Inside);
@@ -219,6 +223,25 @@ fn seeded_a_partition_another_session_holds_is_refused_once_and_shown() {
     let mut signed_out = world.launch();
     signed_out.settle();
     assert!(refusal_shown(&mut signed_out, "cannot open").is_err());
+}
+
+#[test]
+fn seeded_retry_rechecks_the_record_before_reopening_a_partition() {
+    let world = World::new();
+    alice_signed_in(&world);
+    let (owner, _) = alice_open(&world);
+    let mut other = world.launch_with(vec![SECRET.into()], Duration::from_secs(60));
+    other.settle();
+    assert!(other.door.refused_start().is_some());
+    let generation = other.door.generation();
+    world.lock(true);
+    other.door.retry_start(generation);
+    other.settle();
+    assert_eq!(other.phase(), Phase::Outside);
+    assert!(other.door.refusal().is_some());
+    assert!(other.door.refused_start().is_none());
+    world.lock(false);
+    drop(owner);
 }
 
 /// The host is woken no later than the start's bound, and the start is then refused silent.
@@ -247,7 +270,14 @@ fn seeded_a_silent_partition_start_wakes_the_host_at_its_bound() {
     .unwrap();
     host.settle();
     let waited = began.elapsed();
+    let generation = host.door.generation();
+    host.door.retry_start(generation);
+    let after_retry = host.door.generation();
     world.gate.release();
+    assert_eq!(
+        after_retry, generation,
+        "the first writer still owns the attempt"
+    );
     assert!(
         waited >= silent && waited < Duration::from_secs(30),
         "{waited:?}"
