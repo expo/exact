@@ -4,6 +4,22 @@ use super::live;
 use super::services;
 use super::{interactions, App, Interactions, Payload, Plan, Provider};
 
+pub(super) fn text_commands(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| exact_core_plan::text_method(name).is_some())
+}
+
+pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
+    let provider = app.provider(plan);
+    let mut protocol = provider.protocol();
+    if provider.collection() && super::origin::field_actions(plan) {
+        protocol.push_str("-fields");
+    }
+    if text_commands(plan) {
+        protocol.push_str("-editor");
+    }
+    protocol
+}
+
 /// An older presenter must reject a bundle even when the listener mounts later.
 pub fn field_groups(plan: &Plan) -> bool {
     use exact_plan::EventKind::{Focusin, Focusout};

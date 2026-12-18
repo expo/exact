@@ -744,3 +744,125 @@ fn seeded_collection_markdown_projects_only_acknowledged_source() {
     assert!(!buffer.can_undo());
     assert!(rx.try_recv().is_err());
 }
+
+#[cfg(feature = "commands")]
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_commands_follow_the_live_selection_once() {
+    use native::aim::{bind, mount, run};
+    for field in ["input", "textarea", r#"textarea markup="markdown""#] {
+        let source = format!(
+            r#"component Note:
+  state draft = "a😀b"
+  action update(next: string):
+    draft = next
+  action apply:
+    setSelectionRange("note", 1, 3, "backward")
+    setRangeText("note", "é")
+    setRangeText("note", "x")
+    setRangeText("note", "x", 1, 2, "select")
+    setRangeText("missing", "no")
+  view:
+    column:
+      button "Apply" testId="apply" press=apply
+      {field} id="note" aria-label="Note" value=draft input=update height=80
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host: Host =
+            Host::boot_product(plan, "/", (), (), (320, 240), api::desktop_links()).unwrap();
+        host.take_native_aim();
+        let press = target(&host, "apply");
+        let frames = replies(
+            host,
+            [
+                Action::Presented(1),
+                Action::Press(press),
+                Action::Presented(2),
+                Action::Press(press),
+                Action::Presented(3),
+                Action::End,
+            ],
+        );
+        let mut commands = frames.into_iter().filter(|f| !f.aim.is_empty());
+        let first = commands.next().expect("command-only frame");
+        let second = commands.next().expect("repeated action");
+        assert!(commands.next().is_none());
+        assert_eq!(first.aim.len(), 4);
+        let c = first
+            .controls
+            .iter()
+            .find(|c| c.kind == Kind::Field)
+            .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let serial = Rc::new(Cell::new(0));
+        let mut native = Native::create(
+            c,
+            tx.clone(),
+            serial.clone(),
+            &Default::default(),
+            #[cfg(feature = "providers")]
+            &views::Registry::default(),
+        )
+        .unwrap();
+        native.apply(c, 0, &mut Default::default());
+        let window = Window::new();
+        window.set_child(Some(&native.widget));
+        let editors = native::Editors::watch(&window, tx);
+        editors.register(&native);
+        window.present();
+        wait_for_editor_frame(&window);
+        let body = native::editor(&native.widget);
+        let line = native
+            .widget
+            .downcast_ref::<Entry>()
+            .and_then(|e| e.delegate())
+            .and_downcast::<gtk4::Text>();
+        let selection = || {
+            if let Some(line) = &line {
+                (line.selection_bound(), line.position())
+            } else {
+                let b = body.as_ref().unwrap().buffer();
+                (
+                    b.iter_at_mark(&b.selection_bound()).offset(),
+                    b.cursor_position(),
+                )
+            }
+        };
+        let field_target = c.target;
+        let widgets = HashMap::from([(c.target, native)]);
+        let requests = |frame: Frame| {
+            mount(
+                &widgets,
+                &editors,
+                bind(frame.aim, &frame.controls, false),
+                frame.edit,
+            )
+        };
+        let mut batch = requests(first);
+        let overdue = requests(second);
+        let rest = batch.split_off(1);
+        run(batch);
+        assert_eq!(selection(), (2, 1), "{field}");
+        assert_eq!(serial.get(), 0);
+        run(rest);
+        assert_eq!(selection(), (1, 2));
+        assert_eq!(serial.get(), 2);
+        run(overdue);
+        let edits: Vec<_> = rx
+            .try_iter()
+            .filter_map(|a| match a {
+                Action::Edit(t, n, value) => Some((t, n, value)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            edits,
+            [
+                (field_target, 1, "aéb".to_string()),
+                (field_target, 2, "axb".to_string())
+            ]
+        );
+        window.close();
+    }
+}

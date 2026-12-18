@@ -171,7 +171,7 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut motion = false;
-    let mut collection_commands = false;
+    let mut collection_commands = presenter::text_commands(plan);
     let other_commands = exact_core_link::plan_uses_open_window(plan) || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
@@ -204,6 +204,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
+use presenter::package_protocol;
 pub use presenter::{field_groups, DataWindow, MotionWindow};
 mod presenter;
 
@@ -1358,15 +1359,6 @@ struct Header<A = App> {
     #[cfg(feature = "transfers")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     photos: Vec<(String, usize)>,
-}
-
-fn package_protocol(app: &App, plan: &Plan) -> String {
-    let provider = app.provider(plan);
-    let mut protocol = provider.protocol();
-    if provider.collection() && origin::field_actions(plan) {
-        protocol.push_str("-fields");
-    }
-    protocol
 }
 
 pub fn encode(app: &App, plan: &Plan) -> Result<Vec<u8>, String> {
