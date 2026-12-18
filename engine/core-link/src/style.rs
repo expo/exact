@@ -1081,8 +1081,7 @@ pub(super) struct LengthTemplate<'a> {
     pub prefix: &'a str,
     pub suffix: &'a str,
     pub subtract: bool,
-    pub combine: math::Combine,
-    pub id: u32,
+    pub source: math::Source,
 }
 
 pub(super) fn open_lengths<'a>(
@@ -1090,15 +1089,14 @@ pub(super) fn open_lengths<'a>(
     binding: &BindingsRow,
     parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
 ) -> Option<Vec<LengthTemplate<'a>>> {
-    use exact_kernel_style::StyleId::{Bottom, Height, Left, Right, Top, Width};
+    use exact_kernel_style::StyleId;
     use exact_plan::{Opcode, StrId};
     let mut out = Vec::new();
-    if ![Width, Height, Top, Right, Bottom, Left]
-        .iter()
-        .any(|id| *id as u16 == binding.id)
-    {
+    let id = StyleId::from_bit(u32::from(binding.id))?;
+    if !super::style_operand(id)?.accepts_math_input() {
         return Some(out);
     }
+    let font = id == StyleId::FontSize;
     let code = plan.code(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(code);
     let mut prefix = None;
@@ -1106,7 +1104,10 @@ pub(super) fn open_lengths<'a>(
         let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
         if op == Opcode::Str {
             let text = plan.str(StrId(args[0] as u32));
-            if text.starts_with("calc(") || matches!(text, "min(" | "max(") {
+            if (font && text.contains('('))
+                || text.starts_with("calc(")
+                || matches!(text, "min(" | "max(")
+            {
                 prefix = Some(text);
             }
         }
@@ -1124,7 +1125,17 @@ pub(super) fn open_lengths<'a>(
             continue;
         }
         let suffix = plan.str(StrId(args[0] as u32));
-        if let Some(term) = length_template(head, suffix, |s| parse(plan, binding, &Value::str(s)))
+        if font {
+            if let Some(tree) = exact_kernel_style::style::calc::font_size_template(head, suffix) {
+                out.push(LengthTemplate {
+                    prefix: head,
+                    suffix,
+                    subtract: false,
+                    source: math::Source::FontTemplate(tree),
+                });
+            }
+        } else if let Some(term) =
+            length_template(head, suffix, |s| parse(plan, binding, &Value::str(s)))
         {
             out.push(term);
         }
@@ -1183,8 +1194,7 @@ fn length_template<'a>(
         prefix,
         suffix,
         subtract,
-        combine,
-        id,
+        source: math::Source::Dimension(id, Some(combine)),
     })
 }
 
