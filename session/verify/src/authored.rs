@@ -173,7 +173,7 @@ fn run(
             if compiled.plan().encode() != bytes {
                 return Err("the app changed during verification".into());
             }
-            CoreEngine::compiled(&compiled, crate::SESSION)
+            CoreEngine::compiled_for_test(&compiled, crate::SESSION, false)
         }
     };
     let Started::New(handle) = exact_session::start_for(Some(app), &dir.0, make, Hosts::default())?
