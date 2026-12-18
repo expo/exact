@@ -4,10 +4,86 @@
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
+use exact_core::{CoreFault, Turn};
+use exact_core_eval::routes::{Routes, ViewportGeometry};
 use exact_core_eval::Step;
 use exact_plan::{Plan, SlotsId, Value};
 
 use super::{Image, State};
+
+type Changes = BTreeMap<usize, Value>;
+
+/// The router link supplies these operations at boot and during settlement.
+pub struct RouteOps {
+    pub(super) lower: fn(&Plan, &mut State, crate::BodyLink) -> Result<BTreeSet<usize>, String>,
+    pub(super) boot: fn(&Plan, &mut State) -> Result<(), String>,
+    pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, &Value, bool) -> GuardEval,
+    pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
+    pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
+    pub(super) columns: fn(
+        &Plan,
+        &mut State,
+        Option<&Value>,
+        &mut Turn<'_>,
+        ViewportGeometry,
+    ) -> Result<(), CoreFault>,
+    pub(super) stage_columns: fn(
+        &Plan,
+        &mut State,
+        &Changes,
+        bool,
+        &mut Turn<'_>,
+        &mut Option<super::splits::PaneStyleState>,
+    ) -> Result<(), CoreFault>,
+}
+
+impl RouteOps {
+    pub(crate) const fn selected<const DATA: bool>() -> &'static Self {
+        const {
+            &Self {
+                lower: lower_guards,
+                boot: enforce_boot::<DATA>,
+                guards: evaluate_active_and_tabs::<DATA>,
+                reset: committed_reset,
+                windows: prepare_windows,
+                columns: super::splits::route_columns,
+                stage_columns: super::splits::stage_columns,
+            }
+        }
+    }
+}
+
+// A reset counts only if every committed visit is fresh across all tabs (LLP 1212.000 D4).
+fn committed_reset(routes: &Routes, previous: &Value, next: &Value) -> bool {
+    let (Some(old), Some(new)) = (routes.router(previous), routes.router(next)) else {
+        return false;
+    };
+    new.next > old.next
+        && new
+            .tabs
+            .iter()
+            .flat_map(|t| &t.stack)
+            .all(|e| e.id >= old.next)
+}
+
+fn prepare_windows(
+    routes: &Routes,
+    commands: &mut [(String, Vec<Value>)],
+) -> Result<(), super::ActionError> {
+    for (cmd, args) in commands {
+        if cmd == "openWindow" {
+            let raw = args
+                .first()
+                .and_then(Value::as_str)
+                .ok_or(super::ActionError::RouterRefused)?;
+            let canon = routes
+                .canonical_url(raw)
+                .map_err(|_| super::ActionError::RouterRefused)?;
+            args[0] = Value::str(&canon);
+        }
+    }
+    Ok(())
+}
 
 /// Compiled route guard rule lowered into a session (`LLP 1212.001` D1/D2).
 pub(super) struct RouteGuardSpec {
@@ -43,13 +119,29 @@ pub(super) enum GuardEval {
     Refused,
 }
 
-/// Union of all root resource indices referenced by any guard in `guards`.
-pub(super) fn guard_resources_set(guards: &[RouteGuardSpec]) -> BTreeSet<usize> {
-    let mut out = BTreeSet::new();
-    for g in guards {
-        out.extend(g.resources.iter().copied());
+fn lower_guards(
+    p: &Plan,
+    state: &mut State,
+    lower: crate::BodyLink,
+) -> Result<BTreeSet<usize>, String> {
+    let mut all = BTreeSet::new();
+    for g in &p.route_guards {
+        let steps = lower(p.code(g.predicate))?;
+        let resources: Vec<usize> = p
+            .route_guard_resources(g)
+            .into_iter()
+            .map(|r| r as usize)
+            .collect();
+        all.extend(resources.iter().copied());
+        state.route_guards.push(RouteGuardSpec {
+            route: g.route.0 as usize,
+            steps,
+            redirect_to: g.redirect_to.0 as usize,
+            resources,
+            hold_slot: g.hold_slot,
+        });
     }
-    out
+    Ok(all)
 }
 
 /// First synthesized `@route_hold` slot among `guards`, if any guard is resource-backed.
@@ -174,7 +266,7 @@ fn tab_root_name(table: &exact_core_eval::routes::Table, mut idx: usize) -> Opti
 /// Evaluate route guards for active and background tabs in a bounded DAG fixpoint
 /// (`<= routes.len()` hops), preserving original `?next=` across hops, handling depth-1
 /// `Hold -> Redirect` safely, and failing closed on any redirect refusal (`LLP 1212.001` D1/D2).
-pub(super) fn evaluate_active_and_tabs<const DATA: bool>(
+fn evaluate_active_and_tabs<const DATA: bool>(
     plan: &Plan,
     state: &State,
     changes: &BTreeMap<usize, Value>,
@@ -183,11 +275,8 @@ pub(super) fn evaluate_active_and_tabs<const DATA: bool>(
     was_holding: bool,
 ) -> GuardEval {
     let hold = hold_slot(&state.route_guards);
-    if state.route_guards.is_empty() {
-        return GuardEval::Allow { hold_slot: hold };
-    }
     let Some(routes) = state.routes.as_ref() else {
-        return GuardEval::Allow { hold_slot: hold };
+        return GuardEval::Refused;
     };
     let Some(mut router) = routes.router(candidate) else {
         return GuardEval::Allow { hold_slot: hold };
@@ -342,10 +431,7 @@ pub(super) fn evaluate_active_and_tabs<const DATA: bool>(
 }
 
 /// Boot-time guard enforcement (`LLP 1212.001` D1/D2).
-pub(super) fn enforce_boot<const DATA: bool>(plan: &Plan, state: &mut State) -> Result<(), String> {
-    if state.route_guards.is_empty() {
-        return Ok(());
-    }
+fn enforce_boot<const DATA: bool>(plan: &Plan, state: &mut State) -> Result<(), String> {
     let Some(router_slot) = plan.router else {
         return Ok(());
     };
