@@ -119,11 +119,7 @@ struct MacScrollGeometry {
             "func openingViewportCover(_ session: UnsafeMutableRawPointer) -> Bool {{ {opening} }}\n"
         ));
         if selected.window_content_insets || selected.screen_insets {
-            let prefix = if selected.worker_engine {
-                "exact_worker_"
-            } else {
-                selected.captured.map_or("exact_session_", |c| c.prefix())
-            };
+            let prefix = selected.session_prefix();
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
                  typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; } ExactWindowFrames;\n"

@@ -14,17 +14,13 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     });
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift.push_str(include_str!("../swift/RoutePlacement.swift"));
-    if let Some(captured) = selected.captured.filter(|_| selected.route_inspectors) {
-        let source = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            captured.prefix()
-        };
+    if selected.route_inspectors && selected.captured.is_some() {
+        let prefix = selected.session_prefix();
         header.push_str(&format!(
-            "ExactColumnRect {source}inspector_column(void *);\n"
+            "ExactColumnRect {prefix}inspector_column(void *);\n"
         ));
         swift.push_str(&format!(
-            "private let macInspectorColumn = {source}inspector_column\n"
+            "private let macInspectorColumn = {prefix}inspector_column\n"
         ));
     }
     if selected.worker_engine && selected.route_inspectors {
