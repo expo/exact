@@ -979,7 +979,7 @@ fn paged_role_and_style_selection_reads_only_the_binding_bodies() {
     let mut plan = contract::compile(
         r#"component App
   view
-    column padding-top="env(safe-area-inset-top)"
+    column padding-top="env(safe-area-inset-top)" box-shadow="0 2px 6px black"
       text "Loading item" role="status"
 "#,
     )
@@ -989,6 +989,7 @@ fn paged_role_and_style_selection_reads_only_the_binding_bodies() {
     assert!(paged.is_code_paged());
     assert!(status_announcements(&paged));
     assert!(appkit_viewport(&paged));
+    assert!(exact_core_link::plan_uses_box_shadow(&paged));
     assert!(!paged.is_code_materialized());
 }
 

@@ -1567,12 +1567,11 @@ access keep Core on main.
 
 The host keeps one immutable mapping of the bundled plan for the process
 lifetime. When the base address and length both match, the worker can
-borrow that mapping across startup. The decoder lends its bytecode, data
-and pre-validated string spans so a lookup does no extra decoding, while
-keeping decoded rows owned. Delivered plans and decoded compressed
-bundles retain their own bytes. Both paths validate the input before
-admission. Validation of a stored plan uses one private page and leaves
-the dispatch cache unchanged.
+borrow that mapping across startup. The decoder borrows node rows,
+bytecode, data and validated string spans from it (LLP 1248 D4).
+Delivered plans and decoded compressed bundles retain their own bytes.
+Both paths validate the input before admission. Validation of a stored
+plan uses one private page and leaves the dispatch cache unchanged.
 
 The product links select the owned bytecode decoder at build time. A
 fixed product links paging only if its plan fits the compression budget.
