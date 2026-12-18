@@ -349,7 +349,7 @@ fn run<B: LeasedBackend + 'static>(
         session,
         Default::default(),
         Default::default(),
-        Default::default(),
+        api::Images::default(),
         row,
         zero,
         channels,
