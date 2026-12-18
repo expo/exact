@@ -295,12 +295,16 @@ fn fixed_height(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
 }
 
+fn placed_by_parent(b: &BindingsRow) -> bool {
+    !option(b, PropId::SemanticTag)
+        && !option(b, PropId::Popover)
+        && !option(b, PropId::NavigationKey)
+        && !option(b, PropId::NavigationSplit)
+}
+
 fn block_binding<const COMPONENTS: bool>(p: &Plan, id: NodesId, b: &BindingsRow) -> bool {
     if b.kind == BindingKind::Prop {
-        return !option(b, PropId::SemanticTag)
-            && !option(b, PropId::Popover)
-            && !option(b, PropId::NavigationKey)
-            && !option(b, PropId::NavigationSplit);
+        return placed_by_parent(b);
     }
     b.id != StyleId::Display as u16
         || local_values::<COMPONENTS>(p, id, b, |v| v.as_str() == Some("block"))
@@ -547,6 +551,119 @@ fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
     positive
 }
 
+#[derive(PartialEq)]
+enum FlexRole {
+    Row,
+    Port,
+    Sibling,
+}
+
+// The row supplies a lower bound in layout units. Reserve a fixed sibling's
+// whole width and one unit per equal share, including the scroll port.
+fn flex_units(p: &Plan, id: NodesId, role: FlexRole) -> Option<i32> {
+    use StyleId::*;
+    let row = role == FlexRole::Row;
+    let mut seen = exact_schema::StyleMask::EMPTY;
+    let mut width = None;
+    let mut minimum = None;
+    for b in bindings(p, id) {
+        if b.kind == BindingKind::Prop {
+            if !placed_by_parent(&b) {
+                return None;
+            }
+            continue;
+        }
+        let key = StyleId::from_bit(b.id.into())?;
+        if !key.affects_layout()
+            || matches!(
+                key,
+                Height | MinHeight | MaxHeight | FlexShrink | BoxSizing | OverflowY
+            )
+        {
+            continue;
+        }
+        if seen.has(key) {
+            return None;
+        }
+        seen.set(key);
+        let v = crate::literal_value(p, &b)?;
+        if v.as_str()
+            .is_some_and(|s| crate::theme::any_token(p, s).is_some())
+        {
+            return None;
+        }
+        match key {
+            PositionType if matches!(v.as_str(), Some("static" | "relative")) => {}
+            Appearance if v.as_str() == Some("none") => {}
+            Display if row && v.as_str() == Some("flex") => {}
+            FlexDirection if row && matches!(v.as_str(), Some("row" | "row-reverse")) => {}
+            Width if row && v.as_str() == Some("100%") => {}
+            Width => width = Some(layout_units(&v)?),
+            MinWidth => minimum = Some(layout_units(&v)?),
+            FlexGrow if row || v.as_number() == Some(1.) => {}
+            FlexBasis if row || layout_units(&v) == Some(0) || v.as_str() == Some("0%") => {}
+            _ => return None,
+        }
+    }
+    if row {
+        // A host viewport always has at least one unit of usable width.
+        return Some(width.unwrap_or(1).max(minimum.unwrap_or(0)));
+    }
+    match (seen.has(FlexGrow), seen.has(FlexBasis), width, minimum) {
+        // The port's automatic minimum can only enlarge it. A sibling's
+        // automatic minimum could consume the port's share.
+        (true, true, None, Some(0)) => Some(1),
+        (true, true, None, None) if role == FlexRole::Port => Some(1),
+        (false, false, Some(n), None | Some(0)) if role == FlexRole::Sibling => Some(n),
+        _ => None,
+    }
+}
+
+fn positive_flex_width(p: &Plan, port: NodesId) -> bool {
+    let Some(row) = p.node(port).parent else {
+        return false;
+    };
+    let root = p.node(row);
+    // A region, component call or slot can add items outside the node table.
+    if root.parent.is_some()
+        || root.arm.is_some()
+        || root.node_type != NodeType::View as u8
+        || p.regions.iter().any(|r| r.parent == Some(row))
+        || p.component_uses.iter().any(|u| u.parent == Some(row))
+        || p.component_slots.iter().any(|s| s.parent == Some(row))
+    {
+        return false;
+    }
+    let Some(mut available) = flex_units(p, row, FlexRole::Row) else {
+        return false;
+    };
+    for (i, node) in p.nodes.iter().enumerate() {
+        if node.parent != Some(row) {
+            continue;
+        }
+        let id = NodesId(i as u32);
+        if !matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::View | NodeType::List)
+        ) {
+            return false;
+        }
+        let role = if id == port {
+            FlexRole::Port
+        } else {
+            FlexRole::Sibling
+        };
+        let Some(required) = flex_units(p, id, role) else {
+            return false;
+        };
+        available -= required;
+        if available < 0 {
+            return false;
+        }
+    }
+    true
+}
+
 fn box_shape<const COMPONENTS: bool>(
     p: &Plan,
     id: NodesId,
@@ -584,7 +701,7 @@ fn box_shape<const COMPONENTS: bool>(
                 .enumerate()
                 .all(|(i, n)| n.parent != Some(id) || positive_width(NodesId(i as u32)))
         };
-        if !rows_have_width {
+        if !(rows_have_width || horizontal && positive_flex_width(p, id)) {
             count("list.eager-cross-size".into(), AdmissionSite::Node(id));
         }
     }

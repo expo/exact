@@ -97,7 +97,10 @@ pub use sites::{
     ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, file_inputs,
     needs_clips, needs_date_picker, Site,
 };
-pub use sites::{button_size, button_sizes, measured_button_style};
+pub use sites::{
+    button_size, button_size_binding, button_sizes, implicit_control_size, measured_button_style,
+    needs_button_metrics,
+};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -112,6 +115,12 @@ pub use state::{
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
+
+/// The iOS column needs literal colours even when the build host can carry roles.
+pub const fn supports_colour_roles(column: Option<StyleColumn>) -> bool {
+    cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
+        && !matches!(column, Some(StyleColumn::Ios))
+}
 
 /// Contract `InputEvent` in field order with a collapsed UTF-16 selection.
 pub fn input_record(

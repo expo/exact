@@ -49,6 +49,17 @@ fn names_the_refused_touch_action_and_admits_each_literal_repair() {
 }
 
 #[test]
+fn refused_touch_action_keeps_the_controls_own_error() {
+    let app = br#"component App:
+  view:
+    input type="time" step="30" touch-action="pan-left pan-y" aria-label="Time"
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", app)]);
+    assert!(finding(&out, "host.ios.node.0.style.touch_action").is_some());
+    assert!(finding(&out, "host.ios.time-precision").is_some());
+}
+
+#[test]
 fn distinguishes_computed_touch_action_from_other_computed_styles() {
     let source = r#"component App:
   state active = false
@@ -63,7 +74,9 @@ fn distinguishes_computed_touch_action_from_other_computed_styles() {
     let (out, _) = run("exact check ios", &[("app.contract", mixed.as_bytes())]);
     let key = "host.ios.node.1.style.touch_action";
     let refusal = finding(&out, key).unwrap();
-    assert!(refusal.message.contains("pan-left pan-y"), "{refusal:?}");
+    for choice in ["auto", "pan-left pan-y"] {
+        assert!(refusal.message.contains(choice), "{refusal:?}");
+    }
     assert!(refusal.expected.as_deref().unwrap().contains("literal"));
     assert_eq!(finding_sites(&out, key), [("app.contract", 6)]);
     assert_eq!(
