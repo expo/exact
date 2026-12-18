@@ -4,6 +4,21 @@ use exact_macos::{
 };
 use std::path::Path;
 
+#[test]
+fn authored_scroll_positions_select_the_writer_on_both_owners() {
+    let positions = contract::compile(include_str!("mail/positions.contract")).unwrap();
+    for worker in [true, false] {
+        let mut options = MacosAppConfig::defaults_for("positions");
+        options.worker_engine = worker;
+        let selected = select_for_plan(&positions, &options, true);
+        assert_eq!(selected.worker_engine, worker);
+        assert!(selected.native_hints);
+        let (_, links) = emit_links(&selected);
+        assert!(links.contains("revision.scroll_positions"));
+        assert!(links.contains("NSHashTable<SceneScrollView>"));
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
@@ -44,7 +59,15 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
     assert!(input.contains("OutsideOfEventStream, resting: true)"));
     assert!(input.contains("if resting, appDefersRestingPointer(hit) { return }"));
     assert!(!input.contains("SceneScrollView"));
+    let plan =
+        contract::compile("component App\n  view\n    scroll height=120\n      text \"Row\"\n")
+            .unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("plain"), true);
+    let (_, links) = emit_links(&selected);
+    let stub = &links[links.find("struct MacDeferredWrites").unwrap()
+        ..links.find("struct ScrollPositionWrites").unwrap()];
     run_appkit(&[
+        stub,
         &scroll,
         include_str!("../swift/NoInspectorReader.swift"),
         include_str!("../swift/SectionHeaders.swift"),
@@ -122,7 +145,11 @@ fn navigation_scroll_insets_link_only_for_native_viewport_sessions() {
             .unwrap();
     let simple = select_for_plan(&plain, &cfg, true);
     assert!(!simple.scroll_indicators);
-    assert!(!emit_links(&simple).1.contains("ExactSceneScrollPolicy"));
+    let links = emit_links(&simple).1;
+    assert!(!links.contains("ExactSceneScrollPolicy"));
+    assert!(!links.contains("ExactSceneScrollPosition"));
+    assert!(!links.contains("NSHashTable<SceneScrollView>"));
+    assert!(!include_str!("../swift/Scroll.swift").contains("NSHashTable<SceneScrollView>"));
     for attr in exact_schema::safe_area::SCROLL_PROPERTIES {
         let (key, value) = match attr {
             exact_schema::PropId::ScrollInsetAdjustment => ("inset-adjustment", "never"),

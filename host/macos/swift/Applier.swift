@@ -615,7 +615,7 @@ extension SessionView {
     }
     syncMacTabs(self, snapshot, placementIds)
     syncMacWorkspace(self, snapshot, whole, touched, removed, revision)
-    positions.apply(self)
+    positions.apply(self, revision)
     drainMacWorldCommands(self)
 
     for id in newlyMountedIds {

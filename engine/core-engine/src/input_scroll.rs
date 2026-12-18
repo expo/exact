@@ -589,9 +589,8 @@ where
                 })?;
             // A window can move within the mounted rows without a scene edit.
             self.view.forget_frames();
-            self.view
-                .status
-                .scrolled(self.session.as_ref().unwrap().core());
+            let session = self.session.as_ref().unwrap();
+            self.view.status.scrolled(session.core());
             let reached_kind = if frame.reached_start {
                 Some(exact_plan::EventKind::Reachstart)
             } else if frame.reached {
@@ -605,7 +604,6 @@ where
                 }
                 let repeated = initial.is_some();
                 let before = initial.get_or_insert_with(|| {
-                    let session = self.session.as_ref().unwrap();
                     let action = session.handler(id, kind).expect("edge receiver");
                     self.plan
                         .action(action)
@@ -652,11 +650,12 @@ where
                 // Re-clamp the absolute request until the measured end covers it
                 // within the list's own follow tolerance.
                 WindowTarget::Prepare(Some(top)) => {
+                    let requested = top.clamp(0., maximum);
                     let slack = session.list_placement(id).map_or(0., |p| p.end_slack);
-                    if frame.measured && corrected == maximum && maximum - top < slack {
+                    if frame.measured && corrected == maximum && maximum - requested < slack {
                         maximum
                     } else {
-                        top.clamp(0., maximum)
+                        requested
                     }
                 }
                 _ => corrected.clamp(0., maximum),

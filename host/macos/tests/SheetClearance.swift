@@ -10,6 +10,12 @@ class RecordingScrollView: NSScrollView {
 
 func appDialogRowsChanged(_ revision: Revision) -> Bool { !revision.dialogs.isEmpty }
 
+extension SessionView {
+  var deferredWrites: MacDeferredWrites { MacDeferredWrites() }
+}
+
+precondition(MemoryLayout<MacDeferredWrites>.size == 0)
+
 struct Revision {
   struct Header { var whole = 0 }
   var header = Header()
@@ -17,6 +23,29 @@ struct Revision {
   var dialogs: [UInt32] = []
   var scroll_extents: [UInt32] = []
   var removals: [UInt32] = []
+}
+
+MainActor.assumeIsolated {
+  let host = SessionView()
+  let list = SceneScrollView(nodeId: 3)
+  list.host = host
+  host.rowCount = 100
+  let range = CGRect(x: 0, y: -10, width: 0, height: 8650)
+  func setSlack(_ slack: Double) {
+    host.endSlack = slack
+    list.updateExtent(CGSize(width: 240, height: 9000))
+  }
+  setSlack(1)
+  precondition(list.requestedTop(8639.5, in: range, scale: 1) == 8640)
+  precondition(list.requestedTop(8639.5, in: range, scale: 2) == 8639.5)
+  precondition(list.requestedTop(8639.75, in: range, scale: 2) == 8640)
+  precondition(list.requestedTop(8639.25, in: range, scale: 1) == 8639.25)
+  let short = CGRect(x: 0, y: -10, width: 0, height: 0.5)
+  precondition(list.requestedTop(-10, in: short, scale: 1) == -10)
+  setSlack(0.5)
+  precondition(list.requestedTop(8639.5, in: range, scale: 1) == 8639.5)
+  setSlack(0)
+  precondition(list.requestedTop(8639.75, in: range, scale: 1) == 8639.75)
 }
 
 MainActor.assumeIsolated {
@@ -169,9 +198,7 @@ MainActor.assumeIsolated {
     let center = NotificationCenter.default
     center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
     if change == .knob || change == .knobUp || change == .knobAway {
-      list.isKnobDragging = true
-      list.knobShownAtEnd = true
-      list.knobShownOrigin = list.contentView.bounds.origin
+      list.knob = (list.contentView.bounds.origin, true)
     }
     if change == .swapped {
       // Redistribute the same clearance before extending the range.
