@@ -627,27 +627,47 @@ Check the sole’s height above ground midway through a swing. Seeking each tick
 grips in `Producer::frame`. A hand can swing in an arc between ticks. Moving
 the cable end along a straight line between tick positions misses that arc.
 
-Add a `CableEnd` look to each character's world instance with its end number
-(0 or 1) and model. Give your cable producer the `AnimationState` from
-`Solids::animated_models`. In `Producer::register`, call `r.look::<CableEnd>()`
-and reserve two `vec4f` values with
+Give each character’s world instance a `CableEnd` look with its end number
+(0 or 1), model and grip offset in the hand node’s local coordinates.
+Pass the `AnimationState` from `Solids::animated_models` to your cable producer.
+In `Producer::register`, call `r.look::<CableEnd>()` and reserve two `vec4f` values with
 `r.frame_buffer(5, 32, exact_gpu_device::Stages::Vertex)`.
 
 In `Producer::sync`, process `changes.of::<CableEnd>()` for the world
 (`out.view().is_none()`). [Look up the node](#check-a-boot-between-ticks)
-on the character's model when it first appears or changes. Store a `Grip` for
+on the character’s model when it first appears or changes. Store a `Grip` for
 each end and subscribe to its pose with `out.set(owner, 0, Draw::new(end).told_pose())`.
-When the look disappears, clear its grip and call `out.remove(owner, 0)`.
+When the look disappears, clear the grip for that owner and call `out.remove(owner, 0)`.
+
+When a change of scale mirrors a character, `Solids` uses the new scale
+for the whole tick. It does the same when the character flips back.
+Keep interpolating position and rotation so the cable stays in the hand.
 
 ```rust
 use exact_game_3d::AnimationState;
-use exact_game_core::{math::{Lerp, Vec3}, Owner};
+use exact_game_core::{math::{Lerp, Pose, Vec3}, Owner};
 use exact_game_render_core::{FrameAt, FrameData};
 
 struct Grip {
     owner: Owner,
     node: u32,
     offset: Vec3,
+}
+
+fn character_pose(before: Pose, now: Pose, phase: f32) -> Pose {
+    let mirrored = |s: Vec3| (s.x < 0.) ^ (s.y < 0.) ^ (s.z < 0.);
+    let mut pose = before.lerp(now, phase);
+    if mirrored(before.scale) != mirrored(now.scale) {
+        pose.scale = now.scale;
+    }
+    pose
+}
+
+fn cable_ends(points: [Option<Vec3>; 2]) -> [f32; 8] {
+    match points {
+        [Some(a), Some(b)] => [a.x, a.y, a.z, 1., b.x, b.y, b.z, 1.],
+        _ => [0.; 8],
+    }
 }
 
 fn write_cable(
@@ -658,20 +678,30 @@ fn write_cable(
         let grip = grip.as_ref()?;
         let (before, now) = data.pair(None, &grip.owner, 0)?;
         let joint = animation.node(None, &grip.owner, (at.tick, at.phase), grip.node)?;
-        Some(before.lerp(now, at.phase).transform(joint.point(grip.offset)))
+        Some(character_pose(before, now, at.phase).transform(joint.point(grip.offset)))
     };
-    let ends = match grips.each_ref().map(point) {
-        [Some(a), Some(b)] => [a.x, a.y, a.z, 1., b.x, b.y, b.z, 1.],
-        _ => [0.; 8],
-    };
+    let ends = cable_ends(grips.each_ref().map(point));
     data.write(5, 0, ends.map(f32::to_le_bytes).as_flattened());
 }
+
+let mut now = Pose::IDENTITY;
+now.translation = Vec3::X * 6.;
+now.scale.x = -1.;
+let grip = character_pose(Pose::IDENTITY, now, 0.5).transform(Vec3::X);
+assert_eq!(grip, Vec3::X * 2.);
+now.scale.x = 3.;
+assert_eq!(character_pose(Pose::IDENTITY, now, 0.5).scale.x, 2.);
+
+assert_eq!(cable_ends([Some(grip), Some(Vec3::Y)]), [2., 0., 0., 1., 0., 1., 0., 1.]);
+assert_eq!(cable_ends([Some(grip), None]), [0.; 8]);
+assert_eq!(cable_ends([None, Some(grip)]), [0.; 8]);
 ```
 
-In `Producer::draw`, use `batch.keys(0..1)` to draw one strip for the two
-records. The renderer plans the draw before calling `frame`, so call
+Register a strip of triangles with a linear colour pipeline for the lit scene.
+In `Producer::draw`, use `pass.draw(batch.clone().keys(0..1))` so only end 0
+draws the strip. The renderer plans the draw before calling `frame`, so call
 `write_cable` even when a grip is missing. In the vertex shader, read group 1,
-binding 5. Collapse the strip to a point if the first value's `w` is zero.
+binding 5. Collapse the strip to a point if the first value’s `w` is zero.
 Otherwise, interpolate between the two world positions along the strip.
 For a sag of `s` metres at the middle, subtract `4 * s * t * (1 - t)` from
 world Y as `t` goes from 0 to 1. Both ends stay on the grips.
