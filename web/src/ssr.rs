@@ -47,11 +47,12 @@ pub struct SsrDocument {
     pub answered: Vec<(String, Value)>,
 }
 
-/// Reusable per-request SSR engine holding the decoded `Plan` and prebuilt `PlanIndex`.
-/// Cheap to clone across worker threads (inner `Arc`).
+/// Reusable per-request SSR engine holding the decoded `Plan` and its source map. `PlanIndex` and `Routes` hold
+/// `Rc`s, so each `render` builds them on the calling thread. Cheap to clone across worker threads (inner `Arc`).
 #[derive(Clone)]
 pub struct SsrRenderer {
     plan: Arc<exact_plan::Plan>,
+    map: Arc<contract::SourceMap>,
     config: Arc<SsrConfig>,
 }
 
@@ -61,6 +62,7 @@ impl SsrRenderer {
         let plan = Arc::new(plan);
         Self {
             plan,
+            map: Arc::new(contract::SourceMap::empty()),
             config: Arc::new(config),
         }
     }
@@ -84,10 +86,25 @@ impl SsrRenderer {
             .is_some()
             .then(|| Routes::new(&self.plan).map(Rc::new))
             .transpose()?;
-        let matched_notfound = routes
-            .as_deref()
-            .map(|r| r.launch(url).is_err())
-            .unwrap_or(false);
+        // An unmatched URL launches the `notfound` row when the table has one, and is refused otherwise.
+        let route = match routes.as_deref() {
+            Some(r) => r
+                .launch(url)
+                .ok()
+                .and_then(|v| r.router(&v))
+                .and_then(|router| {
+                    let tab = router.tabs.into_iter().find(|t| t.name == router.tab)?;
+                    tab.stack.last().map(|e| e.name.clone())
+                }),
+            None => None,
+        };
+        let not_found = routes.is_some()
+            && route.as_deref().map_or(true, |name| {
+                self.plan
+                    .routes
+                    .iter()
+                    .any(|r| r.notfound && self.plan.str(r.name) == name)
+            });
         let (snapshot, answered) = project_request_snapshot_indexed(
             &rc_index,
             url,
@@ -95,14 +112,13 @@ impl SsrRenderer {
             slot_overrides,
             |name, args| source.query(name, args).map_err(|e| e.to_string()),
         )?;
-        let map = contract::SourceMap::empty();
         let mut census = Census::default();
         let plan_view = Plan::new(&self.plan);
         let route_list = vec![(url.to_owned(), "index.html".to_owned())];
         let mut page = projection::project_plan(
             plan_view,
             &snapshot,
-            &map,
+            &self.map,
             Path::new(&self.config.app_dir),
             &route_list,
             &mut census,
@@ -158,9 +174,8 @@ impl SsrRenderer {
                 })
                 .collect();
             let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
-            let safe = json.replace("</", "<\\/");
             html.push_str("<script id=\"__exact_ssr_data__\" type=\"application/json\">");
-            html.push_str(&safe);
+            html.push_str(&crate::sanitize::escape_inline_script(&json));
             html.push_str("</script>");
         }
         if let Some(entry) = &self.config.client_entry {
@@ -171,8 +186,8 @@ impl SsrRenderer {
         html.push_str(DOCUMENT_END);
         Ok(SsrDocument {
             html,
-            status: if matched_notfound { 404 } else { 200 },
-            route: None,
+            status: if not_found { 404 } else { 200 },
+            route,
             answered,
         })
     }
@@ -335,10 +350,16 @@ component App:
             },
         );
         let doc = renderer
-            .render("/u/senpai", &[], &mut StubSource)
+            .render("/u/ada", &[], &mut StubSource)
             .expect("render");
         assert_eq!(doc.status, 200);
-        assert!(doc.html.contains("Hello, senpai!"), "html: {}", doc.html);
+        assert_eq!(doc.route.as_deref(), Some("user"));
+        assert!(doc.html.contains("Hello, ada!"), "html: {}", doc.html);
+        let missing = renderer
+            .render("/nowhere/at/all", &[], &mut StubSource)
+            .expect("render");
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.route, None);
         assert!(doc.html.contains("__exact_ssr_data__"));
         assert!(doc.html.contains("/assets/app.js"));
     }

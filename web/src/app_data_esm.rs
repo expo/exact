@@ -127,28 +127,36 @@ fn relative_module(
             "app.ts needs a relative named TypeScript import for {name:?}"
         ));
     }
-    let mut path = parent.join(name);
-    if !path.is_file() {
-        let with_ts = PathBuf::from(format!("{}.ts", path.display()));
-        if with_ts.is_file() {
-            path = with_ts;
-        } else {
-            let idx_ts = path.join("index.ts");
-            if idx_ts.is_file() {
-                path = idx_ts;
-            }
+    let joined = parent.join(name);
+    let mut with_ts = joined.clone().into_os_string();
+    with_ts.push(".ts");
+    // An extensionless import names `<name>.ts` or `<name>/index.ts`, as in TypeScript; each is checked inside the app.
+    let candidates = [
+        joined.clone(),
+        PathBuf::from(with_ts),
+        joined.join("index.ts"),
+    ];
+    let mut outside = false;
+    for candidate in candidates
+        .iter()
+        .filter(|c| c.extension().and_then(|v| v.to_str()) == Some("ts"))
+    {
+        let Ok(path) = resolve(candidate) else {
+            continue;
+        };
+        if !path.starts_with(root) {
+            outside = true;
+        } else if path.is_file() {
+            return Ok(path);
         }
     }
-    if path.extension().and_then(|v| v.to_str()) != Some("ts") {
-        return Err(format!("expected a .ts module for {name:?}"));
-    }
-    let path = resolve(&path).map_err(|_| format!("missing TypeScript module {name:?}"))?;
-    if !path.starts_with(root) || !path.is_file() {
-        return Err(format!(
-            "TypeScript module {name:?} must be a file inside the app directory"
-        ));
-    }
-    Ok(path)
+    Err(if outside {
+        format!("TypeScript module {name:?} must be a file inside the app directory")
+    } else if joined.extension().is_some_and(|v| v != "ts") {
+        format!("expected a .ts module for {name:?}")
+    } else {
+        format!("missing TypeScript module {name:?}")
+    })
 }
 
 /// Link native ESM imports by module index. Hashing the linked group allows

@@ -1239,6 +1239,17 @@ pub fn project_static_snapshot_indexed(
     cached_routes: Option<Rc<Routes>>,
     slot_overrides: &[(&str, Value)],
 ) -> Result<DevStyleSnapshot, String> {
+    let eval = initial_eval(index, url, cached_routes, slot_overrides)?;
+    snapshot_of(index, eval, "static")
+}
+
+/// The evaluation state at `url` before any resource is answered, with `slot_overrides` applied.
+fn initial_eval(
+    index: &Rc<PlanIndex>,
+    url: &str,
+    cached_routes: Option<Rc<Routes>>,
+    slot_overrides: &[(&str, Value)],
+) -> Result<EvalState, String> {
     let plan = &index.plan;
     let routes = match cached_routes {
         Some(r) => Some(r),
@@ -1284,12 +1295,22 @@ pub fn project_static_snapshot_indexed(
             }
         }
     }
+    Ok(eval)
+}
+
+/// Build the style tree and views `eval` shows. `kind` names the projection in an apply failure.
+fn snapshot_of(
+    index: &Rc<PlanIndex>,
+    eval: EvalState,
+    kind: &str,
+) -> Result<DevStyleSnapshot, String> {
+    let plan = &index.plan;
     let mut builder = Builder::new(plan, index, &eval);
     builder.build_roots();
     let mut tree = StyleTree::new();
     if !builder.ops.is_empty() {
         tree.apply(&builder.ops)
-            .map_err(|e| format!("static style tree apply failed: {e}"))?;
+            .map_err(|e| format!("{kind} style tree apply failed: {e}"))?;
     }
     let mut core_to_kernel = HashMap::new();
     let mut kernel_to_core = HashMap::new();

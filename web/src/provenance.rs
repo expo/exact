@@ -319,7 +319,8 @@ pub(crate) fn sites(
     Ok((sites, programs))
 }
 
-/// An input's name within the app directory, which holds every static input.
+/// An input's name: its path within the app directory, or its full path for an input a workspace-linked package
+/// supplies from outside it.
 pub(crate) fn input<'a>(app: &Path, path: &'a Path) -> Result<&'a Path, Box<Diagnostic>> {
     Ok(path.strip_prefix(app).unwrap_or(path))
 }
