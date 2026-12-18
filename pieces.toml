@@ -638,6 +638,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [11, "Preserve the gallery reader as a sidebar changes width and UIKit leaves an exact fit (LLP 1245.000 S3)."],
   [21, "Apply the pushed page’s measured layout before the bar settles and keep the hold on Back navigation (LLP 1245.000 S3)."],
   [17, "Track queued native view callbacks and detach a reused Mac container until its new viewport is ready (LLP 1252)."],
   [19, "Keep the UIKit inspector reader through padding changes and recover partial travel during a fold (LLP 1245.000 S3)."],
