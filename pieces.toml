@@ -3946,6 +3946,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [29, "Keep the editing responder and selection with a live inspector when it changes windows (LLP 1263.001 D1)."],
   [49, "Recover the AppKit inspector reader through changes in native and shared bottom clearance (LLP 1263.001 D1)."],
   [15, "Keep the inspector reading position through changes in safe-area padding (LLP 1263.001 D1)."],
   [5, "Select AppKit automatic inset handling for a named scroll without a document observer (LLP 1252 D3)."],
