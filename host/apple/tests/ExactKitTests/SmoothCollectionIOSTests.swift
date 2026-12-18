@@ -343,6 +343,49 @@ final class SmoothCollectionIOSTests: XCTestCase {
         XCTAssertGreaterThan(scroll.contentOffset.y, 0.1, "set at once")
     }
 
+    func testASinglePixelAt2xLandsWithoutStartingAnAnimation() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        func move(_ revision: Int, to offset: Double) throws {
+            let seq = String(try XCTUnwrap(p.listHost.entries[1]?.cursor.sequence))
+            p.apply(wireBatch([collections(revision: revision, correction: ["scrollSequence": seq, "offset": offset, "smooth": true])]))
+        }
+        try move(2, to: 0.4)
+        XCTAssertEqual(scroll.contentOffset.y, 0.5)
+        XCTAssertFalse(p.listHost.startOwed.contains(1))
+        try move(3, to: 1.5)
+        XCTAssertTrue(p.listHost.startOwed.contains(1), "two pixels still animate")
+        try move(4, to: 0)
+        wait("the deferred start ran") { !p.listHost.startOwed.contains(1) }
+        XCTAssertNil(p.listHost.offsetDrivers[1])
+        XCTAssertFalse(p.listHost.animating.contains(1))
+        XCTAssertEqual(scroll.contentOffset.y, 0)
+    }
+
+    func testRetargetingWithinOnePixelOfTheShownOffsetStopsTheDriver() throws {
+        let p = presenter()
+        list(p, correction: NSNull())
+        let scroll = try XCTUnwrap(p.views[1]?.scroll)
+        scroll.traitOverrides.displayScale = 2
+        scroll.updateTraitsIfNeeded()
+        for started in [false, true] {
+            var finished: Int?
+            let driver = OffsetDriver(scroll: scroll, to: CGPoint(x: 0, y: 600), duration: 1, serial: 1,
+                                      done: { serial, landed in if landed { finished = serial } }, reclamp: { _ in })
+            defer { driver.cancel() }
+            driver.start()
+            if started { wait("first frame") { driver.drawn } }
+            let target = CGPoint(x: 0, y: scroll.contentOffset.y + 0.5)
+            driver.retarget(target, serial: 2)
+            XCTAssertEqual(finished, 2)
+            XCTAssertEqual(scroll.contentOffset.y, target.y)
+            XCTAssertFalse(FrameClock.shared.wants(driver))
+        }
+    }
+
     /// LLP 1116.000 D1.3: a transcript opened at its end below the bar, then
     /// moved under it (a route's scroller goes under a collapsing title once
     /// its push lands). UIKit clamps the offset to the taller frame and then

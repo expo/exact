@@ -301,8 +301,7 @@ extension CollectionHost {
     func landAnimation(_ id: UInt32) {
         guard let target = owedTargets.removeValue(forKey: id), let scroll = presenter?.views[id]?.scroll,
               !scroll.scrollsItself else { return }
-        let gap = abs(target.y - scroll.contentOffset.y) + abs(target.x - scroll.contentOffset.x)
-        guard gap > 0.5 else { return }
+        guard OffsetDriver.needsMotion(from: scroll.contentOffset, to: target) else { return }
         if ExactEnv.agentFreezes {
             if animating.contains(id) { stopAnimation(id) }
             scroll.setContentOffset(target, animated: false)
@@ -353,7 +352,7 @@ extension CollectionHost {
             }
             // Its target folded to where the port already is (an estimate,
             // then the measured row): no motion.
-            if abs(latest.y - scroll.contentOffset.y) + abs(latest.x - scroll.contentOffset.x) < 0.5 {
+            if !OffsetDriver.needsMotion(from: scroll.contentOffset, to: latest) {
                 if !PixelGrid.same(scroll.contentOffset, latest, in: scroll) {
                     ScrollView.writingOffset { scroll.setContentOffset(latest, animated: false) }
                 }
@@ -450,28 +449,12 @@ extension CollectionHost {
         // between are not (§11 declares it). Under the agent's frozen clock
         // it lands at once.
         let animate = smooth && !ExactEnv.agentFreezes && node.window != nil
-        if !animate, animating.contains(id) {
-            // An ordinary correction stops it, even where it already is.
-            stopAnimation(id)
-            if !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
-                ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
-            }
-            return
-        }
-        if animate {
-            // On its way or at rest: one motion from what shows, retargeted
-            // if one runs (`animateOffset`).
-            // A gap under half a point is no motion: 0.3 s of frames for it
-            // moved nothing anyone could see.
-            if !animating.contains(id), abs(scroll.contentOffset.y - target.y) + abs(scroll.contentOffset.x - target.x) < 0.5 {
-                if !PixelGrid.same(scroll.contentOffset, target, in: scroll) {
-                    ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
-                }
-                return
-            }
+        if animate, animating.contains(id) || OffsetDriver.needsMotion(from: scroll.contentOffset, to: target) {
             animateOffset(id, scroll, to: target)
             return
         }
+        // An ordinary correction stops it, even where it already is.
+        if animating.contains(id) { stopAnimation(id) }
         guard !PixelGrid.same(scroll.contentOffset, target, in: scroll) else { return }
         ScrollView.writingOffset { scroll.setContentOffset(target, animated: false) }
     }
@@ -578,24 +561,27 @@ final class OffsetDriver: NSObject {
     }
     /// Native offsets move by `d` under it (a page band or reach, `CollectionHost.portMoved`).
     func moveOffsets(by d: CGPoint) { from.x += d.x; from.y += d.y; to.x += d.x; to.y += d.y }
+    /// At 2× a correction under half a point can round to exactly half a point.
+    /// There is no intermediate pixel to show over the animation's 0.3 seconds.
+    fileprivate static func needsMotion(from: CGPoint, to: CGPoint) -> Bool {
+        abs(to.y - from.y) + abs(to.x - from.x) > 0.5
+    }
     func retarget(_ target: CGPoint, serial: Int) {
         guard let scroll else { return }
         self.serial = serial
-        // Before its first frame the motion has not shown: a followed end's
-        // measured row, a report after its estimate, is still its one target
-        // (LLP 1010 §6.8). After it, or once the port moved under it (content
-        // that shrank clamped it), a fresh ease from what shows.
-        if !drawn, PixelGrid.same(scroll.contentOffset, from, in: scroll) {
-            // Folded back onto the port: no motion at all.
-            if abs(target.y - from.y) + abs(target.x - from.x) < 0.5 {
-                ScrollView.writingOffset { scroll.contentOffset = target }
-                cancel(); done(serial, true)
-                return
-            }
+        let shown = scroll.contentOffset
+        if !Self.needsMotion(from: shown, to: target) {
+            ScrollView.writingOffset { scroll.contentOffset = target }
+            cancel(); done(serial, true)
+            return
+        }
+        // Before the first frame a measured row replacing its estimate is
+        // still the same motion (LLP 1010 §6.8), unless the port was clamped.
+        if !drawn, PixelGrid.same(shown, from, in: scroll) {
             to = target
             return
         }
-        from = scroll.contentOffset; to = target
+        from = shown; to = target
         began = CACurrentMediaTime()
     }
     func cancel() { FrameClock.shared.drop(self) }
