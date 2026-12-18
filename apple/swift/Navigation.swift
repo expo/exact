@@ -1299,16 +1299,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     postBack(outlet)
   }
 
-  func popStack(_ nav: UINavigationController) -> (UInt32, [ExactSceneEntry])? {
-    if let group = modals.group(of: nav), let outlet = modals.outlets[group] {
+  func popStack(_ navigationController: UINavigationController) -> (
+    UInt32, [ExactSceneEntry]
+  )? {
+    if let group = modals.group(of: navigationController), let outlet = modals.outlets[group] {
       guard modalEntryGroups().last?.group == group else { return nil }
       return (outlet, (snapshot?.entries ?? []).filter { $0.modal_group == group })
     }
     guard modalEntryGroups().isEmpty else { return nil }
     let matched: (outlet: UInt32, column: UInt32?)? =
-      navigation.first(where: { $0.value === nav })
+      navigation.first(where: { $0.value === navigationController })
       .map { (outlet: $0.key, column: splitColumnCount($0.key) > 1 ? 0 : nil) }
-      ?? splitColumnOwner(nav).map { (outlet: $0.outlet, column: $0.column) }
+      ?? splitColumnOwner(navigationController).map { (outlet: $0.outlet, column: $0.column) }
     guard let matched else { return nil }
     return (matched.outlet, entriesForPop(matched.outlet, column: matched.column))
   }
