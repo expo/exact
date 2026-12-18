@@ -120,8 +120,7 @@ impl Opening {
             let (w, h) = (side(StyleId::Width)?, side(StyleId::Height)?);
             let pixels = inputs.take_initial_pixels(path, Some((w, h)), prepare)?;
             let plain = unique && bindings().filter(|b| b.kind == BindingKind::Style).count() == 2;
-            let bytes = &inputs.files[path];
-            let png = (plain && bytes.len() < pixels.2.len() / 2).then(|| bytes.clone());
+            let png = plain && inputs.files[path].len() < pixels.2.len() / 2;
             let item = Decoded::reduced(pixels, w as i32, h as i32, png)?;
             Some((path.to_owned(), item))
         };
@@ -273,8 +272,11 @@ impl Cache {
         });
         let state = if let Some(image) = initial {
             let state = self.decoded(Some(image));
-            if self.opening.fixed_tree && matches!(state, State::Ready(_)) {
-                self.opening.inputs.files.remove(url);
+            if let (true, State::Ready(Asset::Pixels(p))) = (self.opening.fixed_tree, &state) {
+                let bytes = self.opening.inputs.files.remove(url);
+                if matches!(*p.ready.lock().unwrap(), Some((None, _))) {
+                    *p.pixels.lock().unwrap() = bytes;
+                }
             }
             state
         } else if let Some(data) = self.opening.inputs.files.get(url) {
@@ -459,12 +461,11 @@ impl Decoded {
 
     // Only exclusively owned buffers cross threads. A failed preparation leaves
     // the encoded file in the catalogue for normal decoding.
-    fn reduced(p: (u32, u32, Vec<u8>), w: i32, h: i32, png: Option<Vec<u8>>) -> Option<Arc<Self>> {
+    fn reduced(p: (u32, u32, Vec<u8>), w: i32, h: i32, png: bool) -> Option<Arc<Self>> {
         let image = Self::native(p);
         let source = Pattern::default();
         let small = image.reduce(&source, w, h).ok()?.take_data().ok()?;
-        let full = if let Some(bytes) = png {
-            *image.pixels.lock().unwrap() = Some(bytes);
+        let full = if png {
             None
         } else {
             let original = source.original.into_inner()?.ok()?.surface().ok()?;

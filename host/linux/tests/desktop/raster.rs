@@ -457,11 +457,24 @@ fn seeded_opening_paints_a_single_thumbnail_and_restores_the_exact_original() {
             "{suffix}"
         );
     }
+    // A first frame can skip the prepared node entirely.
+    let mut late = Cache::new(open(""), mpsc::channel().0);
+    late.opening.items.clear();
+    late.opening.inputs.finish_initial();
+    late.start(&(), path);
+    assert!(matches!(late.current[path], State::Ready(Asset::Pixels(_))));
+
     let mut cache = Cache::new(open(""), mpsc::channel().0);
+    let checked = cache.opening.inputs.files[path].as_ptr();
     cache.start(&(), path);
     let State::Ready(Asset::Pixels(image)) = &cache.current[path] else {
         panic!("expected a prepared picture");
     };
+    if !cfg!(feature = "commands") {
+        let original = image.pixels.lock().unwrap();
+        assert_eq!(original.as_ref().unwrap().as_ptr(), checked);
+        assert!(!cache.opening.inputs.files.contains_key(path));
+    }
     let pattern = image.pattern();
     let target = ImageSurface::create(Format::ARgb32, 512, 512).unwrap();
     let cr = Context::new(&target).unwrap();
