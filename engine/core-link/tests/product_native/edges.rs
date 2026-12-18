@@ -654,3 +654,35 @@ fn grouped_button_with_bound_disabled_links_both_ink_choices_on_ios() {
         assert!(!links.contains("parse_scalar_open"), "{disabled}");
     }
 }
+
+#[test]
+fn a_class_choice_restores_the_separator_hairline() {
+    let plan = contract::compile(
+        r#"style Wide
+  border-width=2
+style Plain
+  opacity=1
+component App
+  state wide = false
+  action toggle
+    wide = !wide
+  view
+    hr class=(wide ? Wide : Plain)
+"#,
+    )
+    .unwrap();
+    let mut session = exact_core_link::boot(
+        plan.clone(),
+        1,
+        Constraints::new(320 * 64, 640 * 64),
+        StyleColumn::Ios,
+    )
+    .unwrap();
+    for width in [1., 2., 1.] {
+        let id = session.reader().node_at(0).unwrap().id;
+        let border = session.core().computed_style(id).unwrap().painted_border();
+        assert_eq!(border[0], width);
+        session.action(exact_plan::ActionsId(0), &[]).unwrap();
+    }
+    assert!(exact_core_link::emit(&plan).unwrap().contains("Hairline"));
+}
