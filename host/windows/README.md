@@ -239,7 +239,9 @@ the caret stays beside the letters you enter.
 Ordinary fields lay out a paragraph in the background from 4,096
 UTF-16 units. This can start at 1,024 units when Han characters
 or emoji fill most of the paragraph or ASCII letters or digits often
-alternate with Han or Hangul. Try a few hundred copies of
+alternate with Han or Hangul. Even shorter paragraphs use the worker
+when they contain at least 256 units of Nko or Mandaic in total.
+Try 128 copies of `ߞߊ߲ ` or a few hundred copies of `City ࡌࡀࡍࡃࡀ `,
 `A 東京駅 B 新宿駅 C 品川駅 `, `第1区 第2区 第3区 第4区 ` or
 `1호선 2호선 3호선 4호선 `. Type two letters at the end, select
 across languages and check the selection after delete and undo.
