@@ -21,6 +21,7 @@ nothing.
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | No | Yes | Accepted | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
+| `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
 | `audio` element | Yes | No | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
@@ -179,6 +180,32 @@ On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `worlds` object in `app.json`. On iOS,
 it also refuses `wakelock` if the app has both a `canvas` element and a
 `data/Cargo.toml` file.
+
+## Lock the screen orientation
+
+Set `orientationlock` on an element to narrow the orientations the app
+allows while the element is displayed on a visible route. Use
+`"portrait"`, `"landscape"`, their `-primary` and `-secondary` forms,
+`"natural"`, `"any"`, `"current"` or `"none"`. `"current"` holds the
+orientation the screen has when the request takes effect. Hiding the
+element, removing it or setting `"none"` withdraws the request.
+
+```contract
+component App:
+  view:
+    column orientationlock="portrait":
+      text "Scan the code"
+```
+
+A request narrows `orientation` in `app.json` and never widens it. A
+literal value that shares no orientation with it is refused
+(`orientationlock-outside-manifest`), and so is a request inside a
+`dialog` or popover (`orientationlock-in-top-layer`). When the visible
+requests leave no allowed orientation, the app falls back to the
+orientations it allows without them until the conflict clears.
+
+On iOS, `exact check` refuses `orientationlock` in the same apps where it
+refuses `wakelock`.
 
 ## Play video and audio
 
