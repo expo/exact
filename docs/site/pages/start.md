@@ -159,7 +159,7 @@ The [command reference](../../@main/cli/REFERENCE.md) lists every command and fl
 
 ## Next steps
 
-- [Learn Contract](contract.md)
+- [Learn Contract: a guide for humans](contract.md)
 - [Build a website](../../@main/web/AUTHORING.md)
 - [Choose a platform](platforms/index.md)
 - [Explore the Notes app](../../@main/apps/notes/README.md)
