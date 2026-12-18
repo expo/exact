@@ -69,10 +69,10 @@ pub(super) fn timed<T>(start: Instant, boot: impl FnOnce() -> T) -> Result<T, St
     )
 }
 
-fn open(engine: &mut Collecting, start: Instant) -> Result<(), String> {
+fn open(engine: &mut Collecting, start: Instant, url: &str) -> Result<(), String> {
     timed(start, || {
         engine
-            .open("/")
+            .open(url)
             .map_err(|e| format!("could not open the collection: {e:?}"))
     })??;
     clock(engine, start)
@@ -148,7 +148,7 @@ pub(super) fn run(
         };
     };
     let zero = Instant::now();
-    open(&mut session.engine.0, zero)?;
+    open(&mut session.engine.0, zero, channels.entry.url())?;
     session.engine.0.resize(viewport(size));
     let mut host = Device {
         session,
@@ -160,7 +160,7 @@ pub(super) fn run(
         },
     };
     host.settle()?;
-    worker::drive::<false>(
+    worker::drive::<false, _>(
         host,
         Default::default(),
         catalogue,
@@ -168,6 +168,8 @@ pub(super) fn run(
         symbol,
         zero,
         channels,
+        #[cfg(feature = "signed-live")]
+        None,
     )
 }
 
@@ -194,9 +196,6 @@ struct Device {
 }
 
 impl Backend for Device {
-    fn durable(&self) -> bool {
-        true
-    }
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
     }
@@ -239,7 +238,11 @@ impl Backend for Device {
         self.session.engine.0.clock_to(now);
         self.settle()
     }
-    fn finish(self, events: &Receiver<Action>) -> Result<(), String> {
+    fn finish(
+        self,
+        events: &Receiver<Action>,
+        #[cfg(feature = "commands")] _: &super::windows::Ticket,
+    ) -> Result<(), String> {
         let notify = self.input;
         let closing = self.session.begin_close(move || {
             let _ = notify.send(Action::Wake);
@@ -318,7 +321,13 @@ impl Display {
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = engine.engine().image_and_vector_rows()?;
                 }
-                self.nav = Navigation::read(&self.scene, &companion, None);
+                let core = engine.engine();
+                self.nav = Navigation::read(&self.scene, &companion, core.selected_tab_orders());
+                if let Some(visit) = core.back_top_visit() {
+                    // The app can read top(nav) without mounting a scene entry for that visit.
+                    self.nav.visit = visit;
+                    self.nav.back = true;
+                }
                 self.companion = companion;
                 self.typed.retain(|node, _| {
                     self.companion
@@ -328,6 +337,13 @@ impl Display {
                 });
                 self.revision = Some(delta.header.revision);
                 self.dirty = true;
+            } else {
+                // A dialog command can change the active scope without changing any nodes.
+                let open = engine.engine().open_modals();
+                if self.companion.open_modals != open {
+                    self.companion.open_modals = open;
+                    self.dirty = true;
+                }
             }
         }
         Ok(())
@@ -345,6 +361,23 @@ impl Display {
                 engine.resize(viewport(*size));
                 self.dirty = true;
                 return Ok(());
+            }
+            Action::Back(_) => {
+                let core = engine.engine();
+                let modal = self.companion.open_modals.last();
+                if modal != core.open_modals().last()
+                    || self.nav.back.then_some(self.nav.visit) != core.back_top_visit()
+                {
+                    return Ok(());
+                }
+                if let Some(id) = modal {
+                    engine.close_terminal_modal_silently(id);
+                    return Ok(());
+                }
+                if !self.nav.back {
+                    return Ok(());
+                }
+                Event::Back
             }
             Action::Press(t) => Event::Press { node: t.node },
             Action::Edit(t, _, text) => {

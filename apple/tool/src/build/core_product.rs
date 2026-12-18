@@ -60,6 +60,7 @@ pub(super) struct Selected {
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
     pub(super) bar_menus: bool,
+    pub(super) arrangement: bool,
     pub(super) file_picker: bool,
     pub(super) bound_path: bool,
     pub(super) date_picker: bool,
@@ -219,6 +220,7 @@ impl Selected {
             clipboard_writer: false,
             wakelock: false,
             bar_menus: false,
+            arrangement: false,
             file_picker: false,
             bound_path: false,
             date_picker: false,
@@ -328,6 +330,7 @@ impl Selected {
             sources.push(root().join("apple/swift/LaunchMark.swift"));
         }
         if self.is_tier2() {
+            sources.push(root().join("apple/selection/GlyphLayout.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
             if self.has_tier2_stress_lab() {
                 sources.push(root().join("apple/tests/swift/Tier2StressLab.swift"));
@@ -379,6 +382,10 @@ impl Selected {
     /// Whether the product is the stampable `dev-device` dynamic-core host (LLP 1242 D2.2).
     pub(super) fn is_dynamic_core(&self) -> bool {
         self.own == Some(Own::DynamicCore)
+    }
+
+    pub(super) fn is_shared_host(&self) -> bool {
+        self.module_host || self.is_dynamic_core()
     }
 
     pub(super) fn select_haptic_commands(
@@ -551,6 +558,7 @@ impl Selected {
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
             bar_menus: self.bar_menus,
+            arrangement: self.arrangement,
             file_picker: self.file_picker,
             bound_path: self.bound_path,
             date_picker: self.date_picker,
@@ -821,6 +829,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.wall_clock, "exact_wall_clock"),
             (plan.select_control, "exact_select_control"),
             (plan.bar_menus, "exact_bar_menus"),
+            (plan.arrangement, "exact_arrangement"),
             (plan.file_picker, "exact_file_input"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
@@ -855,15 +864,16 @@ fn dynamic_recipe(
     let mut flags = vec![
         "--remap-path-prefix=.=exact3",
         "--remap-path-prefix=/rustc/=/rustc/",
-        "--cfg",
-        SELECTS,
-        "--cfg",
-        DYNAMIC,
-        "--cfg",
-        "exact_bar_menus",
-        "--cfg",
-        "exact_date_input",
     ];
+    for cfg in [
+        SELECTS,
+        DYNAMIC,
+        "exact_bar_menus",
+        "exact_arrangement",
+        "exact_date_input",
+    ] {
+        flags.extend(["--cfg", cfg]);
+    }
     if !extra_cfgs.contains(&"exact_host_appkit") {
         if catalogue.starts_with("rust-vectors") {
             flags.extend(["--cfg", "exact_bound_path"]);
@@ -968,6 +978,7 @@ pub struct CoreArchivePlan {
     pub clipboard_writer: bool,
     pub wakelock: bool,
     pub bar_menus: bool,
+    pub arrangement: bool,
     pub file_picker: bool,
     pub bound_path: bool,
     pub date_picker: bool,
@@ -1155,3 +1166,7 @@ pub(super) fn artifact_archive(messages: &str, library: &str) -> Option<PathBuf>
 #[cfg(test)]
 #[path = "core_product_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "menu_hooks_tests.rs"]
+mod menu_hooks_tests;

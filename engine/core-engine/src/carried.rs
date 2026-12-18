@@ -206,13 +206,64 @@ fn video_flags(set: &dyn exact_core::scene_delta::columns::Set, bundled: bool) -
 #[cfg(test)]
 mod video_tests;
 
+#[cfg(exact_native)]
+const ARRANGEMENTS: bool = cfg!(any(not(exact_core_product), exact_arrangement));
+
+#[cfg(exact_native)]
+pub(super) fn controller_child(scene: &exact_scene::Snapshot, node: u32) -> bool {
+    if node == 0 {
+        return false;
+    }
+    if ARRANGEMENTS
+        && scene.parent(node).is_some_and(|id| {
+            scene
+                .row::<exact_scene::NativeViewData>(id)
+                .is_some_and(|(_, payload)| payload.starts_with("arranged-panes\0"))
+                && scene.item(id).is_some_and(|item| {
+                    item.children.len() == 2
+                        && item.children.iter().all(|&child| {
+                            scene.item(child).is_some_and(|row| {
+                                row.node.kind == exact_scene::Kind::Scroll as u32
+                            })
+                        })
+                })
+        })
+    {
+        return true;
+    }
+    scene
+        .rows::<exact_scene::ChromeItem>()
+        .values()
+        .any(|(item, _)| item.results == node)
+}
+
 /// Read `<native-view>` module tag and serialized props JSON packed as `"{tag}\0{props_json}"` (`LLP 1024`).
 #[cfg(exact_native)]
 pub(super) fn native_view_payload(
+    kind: exact_scene::Kind,
     properties: &exact_core::scene_delta::Properties,
 ) -> Option<String> {
     use exact_core::scene_delta::columns::Value;
     use exact_core_plan::vocab::PropId;
+    if kind != exact_scene::Kind::NativeView {
+        if !ARRANGEMENTS || kind != exact_scene::Kind::Box {
+            return None;
+        }
+        let set = properties.carried()?;
+        let Some(Value::Str(hatch)) = set.get(PropId::Hatch as u16) else {
+            return None;
+        };
+        if *hatch != "arranged-panes" {
+            return None;
+        }
+        let Some(Value::Str(data)) = set.get(PropId::Dataset as u16) else {
+            return None;
+        };
+        return data.with_str(|dataset| {
+            exact_core_plan::presentation::pane_layout(dataset)?;
+            Some(format!("arranged-panes\0{dataset}"))
+        });
+    }
     let set = properties.carried()?;
     let tag = match set.get(PropId::NativeViewModuleName as u16) {
         Some(Value::Str(s)) => s.try_string().ok()?,
@@ -696,6 +747,10 @@ pub(super) fn transform_row(
         if paint.skip_transition[0] {
             policy.timing = Default::default();
             policy.background = Default::default();
+            policy.rotate = Default::default();
+        }
+        if let Some(duration) = paint.layout_duration {
+            policy.layout.duration = duration;
         }
         if paint.skip_transition[1] {
             policy.layout = Default::default();
@@ -758,6 +813,7 @@ pub(super) fn transform_row(
         policy.timing[2],
         policy.timing[3],
         policy.layout,
+        policy.rotate,
         policy.background,
     ))
 }
@@ -940,6 +996,7 @@ pub(super) fn merge_sides(dst: &mut exact_scene::Sides, src: exact_scene::Sides)
 /// and removals in `removals`. Returns the number of side tables compared.
 pub(super) fn diff_node_sides(
     key: u64,
+    keep_order: bool,
     held: &exact_scene::Sides,
     now: &exact_scene::Sides,
     rows: &mut exact_scene::Sides,
@@ -947,6 +1004,7 @@ pub(super) fn diff_node_sides(
 ) -> u64 {
     struct Changed<'a> {
         key: u64,
+        keep_order: bool,
         held: &'a exact_scene::Sides,
         now: &'a exact_scene::Sides,
         rows: &'a mut exact_scene::Sides,
@@ -955,7 +1013,7 @@ pub(super) fn diff_node_sides(
     }
     impl exact_scene::Visit for Changed<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            if !R::BY_NODE {
+            if !R::BY_NODE || self.keep_order && R::TABLE == exact_scene::Table::PaintOrder {
                 return;
             }
             let (held_map, now_map) = (R::of(self.held), R::of(self.now));
@@ -977,6 +1035,7 @@ pub(super) fn diff_node_sides(
     }
     let mut diff = Changed {
         key,
+        keep_order,
         held,
         now,
         rows,
