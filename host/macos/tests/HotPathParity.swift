@@ -480,6 +480,7 @@ final class SceneTextView: SceneIdentifiedView {
     clamp: Int, ellipsis: Bool, whitespace: UInt32, paint: ExactScenePaint?, runs: MacInlineRuns
   ) {}
   func refreshAppearance(font: NSFont, decoration: UInt32, spacing: Float) {}
+  func resetForRecycle() {}
 }
 
 final class SceneLinkTextView: SceneControlView {
@@ -515,7 +516,7 @@ final class SessionView: NSView {
   var isWindowKey = false
   var buttonBezels = MacButtonBezels()
   var scrollReportsStorage: AnyObject?
-  var rowRecycleAllowed = false
+  var retiredViews = MacRetiredViews()
   var editorIdle = MacEditorIdle()
   var scrollGeometry = MacScrollGeometry()
 
@@ -629,6 +630,7 @@ func makeMacFormControlView(_ id: UInt32, kind: UInt32, host: SessionView) -> NS
 func hasGlyphLinesRow(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func isMacGlyphTextView(_ v: NSView) -> Bool { false }
 func makeMacGlyphTextView() -> NSView { NSView() }
+func resetRecycledMacGlyphText(_ v: NSView, _ s: Snapshot?, _ id: UInt32) {}
 func snapshotFieldHints(_ s: Snapshot, _ id: UInt32) -> Int? { nil }
 func matchesMacFieldView(_ v: NSView, multiline: Bool, hints: Int?) -> Bool { false }
 func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: Int?, host: SessionView) -> (

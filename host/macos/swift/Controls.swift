@@ -358,24 +358,16 @@ class SceneBoxView: SceneIdentifiedView {
   }
 
   func enclosingSessionView() -> SessionView? {
-    var cur: NSView? = superview
-    while let v = cur {
+    for v in sequence(first: self as NSView, next: \.superview).dropFirst() {
       if let s = v as? SessionView { return s }
-      cur = v.superview
     }
-    var ancestor = window?.sheetParent ?? window?.parent
-    while let parentWin = ancestor {
-      if let s = parentWin.contentView as? SessionView { return s }
-      ancestor = parentWin.sheetParent
-    }
-    if let app = NSApp {
-      for win in app.windows {
-        if let s = win.contentView as? SessionView, s.views[nodeId] === self {
-          return s
-        }
+    if let first = window?.sheetParent ?? window?.parent {
+      for w in sequence(first: first, next: \.sheetParent) {
+        if let s = w.contentView as? SessionView { return s }
       }
     }
-    return nil
+    return NSApp?.windows.lazy.compactMap { $0.contentView as? SessionView }
+      .first { $0.views[nodeId] === self }
   }
 
   override func layout() {
@@ -397,28 +389,21 @@ class SceneBoxView: SceneIdentifiedView {
     // CSS `opacity: 0` stays hittable; only `isHidden` stops traversal.
     guard !isHidden else { return nil }
     let local = convert(point, from: superview)
-    let maskClipped: Bool = {
-      guard let mask = clipMaskLayer, let path = mask.path else { return false }
-      let ptInMask = layer?.convert(local, to: mask) ?? local
-      return !path.contains(ptInMask)
-    }()
+    let maskClipped =
+      clipMaskLayer?.path.map { !$0.contains(layer?.convert(local, to: clipMaskLayer) ?? local) }
+      ?? false
     // CSS `pointer-events: none` skips this view itself while still allowing descendants
     // with `pointer-events: auto` to receive hits (`apps/apple-appearance`).
     if !maskClipped && (!(layer?.masksToBounds ?? false) || bounds.contains(local)) {
       let kids = (macGlassContent(self) ?? self).subviews
       if kids.count > 1 && kids.contains(where: { ($0.layer?.zPosition ?? 0) != 0 }) {
-        let ordered = kids.enumerated().sorted { a, b in
-          let za = a.element.layer?.zPosition ?? 0
-          let zb = b.element.layer?.zPosition ?? 0
-          return za == zb ? a.offset > b.offset : za > zb
+        let ordered = kids.enumerated().sorted {
+          let (za, zb) = ($0.element.layer?.zPosition ?? 0, $1.element.layer?.zPosition ?? 0)
+          return za == zb ? $0.offset > $1.offset : za > zb
         }
-        for entry in ordered {
-          if let hit = entry.element.hitTest(local) { return hit }
-        }
+        for entry in ordered { if let hit = entry.element.hitTest(local) { return hit } }
       } else {
-        for child in kids.reversed() {
-          if let hit = child.hitTest(local) { return hit }
-        }
+        for child in kids.reversed() { if let hit = child.hitTest(local) { return hit } }
       }
     }
     guard !maskClipped, !pointerEventsNone, expandedHitBounds.contains(local),
@@ -672,11 +657,7 @@ final class SceneProgressView: SceneBoxView {
       setAccessibilityValue(next)
     }
     indicator.isHidden = next != nil
-    if next == nil {
-      indicator.startAnimation(nil)
-    } else {
-      indicator.stopAnimation(nil)
-    }
+    if next == nil { indicator.startAnimation(nil) } else { indicator.stopAnimation(nil) }
     layoutIndicator()
     needsDisplay = true
   }
@@ -697,9 +678,9 @@ final class SceneProgressView: SceneBoxView {
       CATransaction.commit()
     } else {
       let side = max(16, min(bounds.width, bounds.height))
-      let x = floor((bounds.width - side) * 0.5)
-      let y = floor((bounds.height - side) * 0.5)
-      let target = NSRect(x: max(0, x), y: max(0, y), width: side, height: side)
+      let target = NSRect(
+        x: max(0, floor((bounds.width - side) * 0.5)),
+        y: max(0, floor((bounds.height - side) * 0.5)), width: side, height: side)
       if indicator.frame != target { indicator.frame = target }
     }
   }
@@ -711,20 +692,14 @@ final class SceneProgressView: SceneBoxView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     if progressFraction != nil {
-      let dark = macViewIsDark(self)
-      if trackLayer.superlayer !== layer {
-        layer.addSublayer(trackLayer)
-      }
-      if fillLayerBar.superlayer !== trackLayer {
-        trackLayer.addSublayer(fillLayerBar)
-      }
+      if trackLayer.superlayer !== layer { layer.addSublayer(trackLayer) }
+      if fillLayerBar.superlayer !== trackLayer { trackLayer.addSublayer(fillLayerBar) }
       trackLayer.masksToBounds = true
       trackLayer.backgroundColor =
         hasAuthoredPaint
         ? NSColor.clear.cgColor
-        : (dark
-          ? NSColor(white: 1, alpha: 0.16).cgColor
-          : NSColor(white: 0, alpha: 0.10).cgColor)
+        : (macViewIsDark(self)
+          ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.10)).cgColor
       fillLayerBar.backgroundColor = NSColor.controlAccentColor.cgColor
       layoutIndicator()
     } else {
