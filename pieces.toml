@@ -637,6 +637,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [21, "Apply the pushed page’s measured layout before the bar settles and keep the hold on Back navigation (LLP 1245.000 S3)."],
   [17, "Track queued native view callbacks and detach a reused Mac container until its new viewport is ready (LLP 1252)."],
   [19, "Keep the UIKit inspector reader through padding changes and recover partial travel during a fold (LLP 1245.000 S3)."],
   [176, "Publish the displayed detail column, queue inspector and geometry reports, and acknowledge released allocations even on an idle turn (LLP 1250.001 D2)."],
