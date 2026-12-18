@@ -39,6 +39,26 @@ to build the HUD and the world together. The `app-store` and `play` plans report
 through an update, so a change to a game's simulation ships as a new store
 build. The initial Android Play product has no world renderer.
 
+## Opt a build into signed updates
+
+Place the operator-supplied `delivery.json` in the app directory before
+building a release binary. The file (at most 32 KiB) carries the signed
+trust root (`root_text` and `root_version`), `domain`, `channel`, an
+HTTPS `origin` URL (or literal loopback HTTP for local testing), and the
+binary's `target`, `runtime_abi`, `plan_format` and `schema_version`.
+
+- Native iOS builds (`exact build ios` without prebuilt stamping),
+  ordinary macOS builds (without collections or bundled HTML pages) and
+  non-fragment static web builds validate and bundle `delivery.json`
+  when it is present.
+- Linux reads `delivery.json` only when `host.linux.updates` is set in
+  `app.json`; see [Linux signed updates](../../docs/site/pages/platforms/linux.md#signed-updates).
+- The Android hybrid builder (`exact build android` and
+  `toolchain/mobile_worker.py`) does not bundle `delivery.json` yet.
+
+The CLI has no key or trust-root generator and issues no signatures; the
+release operator creates `delivery.json` and signs each `update.json`.
+
 ## Check one pair of updates
 
 Use this workflow when a release operator has supplied all of the following.
@@ -73,8 +93,15 @@ runs the named predecessor or tests recovery on hardware.
 
 ## Show the release in the app
 
-The app reads its installed release with `exactDelivery()`, such as its
-`version` and whether an update is `staged` and ready to use, and
-switches to that update with `deliveryActivate()`.
+On iOS and macOS, a build that bundles `delivery.json` checks for
+updates after first pixel and applies a staged release on the next
+launch without an app command.
+
+Contract also defines `exactDelivery()` (for `version`, `buildNumber`
+and `staged`) and `deliveryActivate()` to read and activate updates in
+the UI. Today, only Linux populates `exactDelivery()` and runs
+`deliveryActivate()` (with `host.linux.updates` in `"live"` mode). iOS,
+Android and macOS accept them in `exact check` but return default
+values and do not act on `deliveryActivate()` yet. See
 [Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
-lists the hosts that answer it and shows an example.
+for the host table and an example.

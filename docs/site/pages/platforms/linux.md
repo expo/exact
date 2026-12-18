@@ -48,3 +48,36 @@ exact build linux
 Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, with `libgtk-4-1` 4.14 or later and `libc6` 2.39 or later as its base dependencies (optional features such as symbols, camera, accounts, Vulkan or updates add extra packages). Pass `--version` with a dotted numeric version to set the `.deb` version; `--build-number` also needs `--release` and is only accepted when the app reads `exactDelivery.buildNumber`.
 
 A built or installed app keeps its data in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
+
+## Signed updates
+
+To opt a Linux build into signed updates, place the operator-supplied `delivery.json` (at most 32 KiB, with `domain` matching `app.id`) in the app directory and add `host.linux.updates` to `app.json`. Install the update presenter (`exact-linux-updates`) with `signed-updates` (plus `signed-network` for online checks and `signed-live` for in-process activation) from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml), and pass `--release` to `exact build linux`.
+
+- Next-launch updates (`"mode": "nextLaunch"`): stages verified updates to run on the next launch.
+
+```json
+{
+  "host": {
+    "linux": {
+      "updates": { "mode": "nextLaunch" }
+    }
+  }
+}
+```
+
+- Live updates (`"mode": "live"`): activates a staged update in place when the app calls `deliveryActivate()`, and also admits `deliveryCheck()`. Map every carryable root `state` slot name under `slots` to a unique non-empty semantic ID (at most 128 characters) so values carry across updates, or set `"slots": {}` for a Linux drawing app.
+
+```json
+{
+  "host": {
+    "linux": {
+      "updates": {
+        "mode": "live",
+        "slots": { "filter": "filter.v1" }
+      }
+    }
+  }
+}
+```
+
+Linux updates do not support collections, and ordinary Linux update builds require a self-contained Contract app without `app.ts`, `app.ibc` or a Rust query worker. Live mode requires the app to read `exactDelivery()`, and admits only `exactDelivery` and `exactViewport` resources and `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)` commands (plus `reload()` for live drawings). See [Build an app and check a mobile update](../../../@main/toolchain/guides/app.md) for `exact push` and [Read the app's release](../../../@main/modules/BUILTINS.md#read-the-apps-release) for an `exactDelivery()` example.

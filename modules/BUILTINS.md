@@ -16,7 +16,7 @@ nothing.
 | Built-in | Web | iOS | Android | macOS | Linux |
 |---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | No | Yes | Yes | Yes | Yes |
+| `exactDelivery` | No | Accepted | Accepted | Accepted | Yes |
 | `openURL`, `share` | Yes | Yes | No | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | No | Yes | Accepted | Accepted | Accepted |
@@ -64,12 +64,21 @@ lists the fields of each resource.
 ## Read the app's release
 
 `exactDelivery()` gives the installed release of a native app, such as
-`version`, `buildNumber` and `staged`. `staged` is `true` when an update is
-ready to use. Call `deliveryActivate()` to switch to it. On Linux,
-`deliveryActivate()` and `deliveryCheck()` require a signed live-update
-setup (`host.linux.updates` in `app.json` and `delivery.json`) and are
-refused in standalone apps; `buildNumber` reads `host.linux.buildNumber` or
-`app.buildNumber` in `app.json` (or `--build-number` on a release build).
+`version`, `buildNumber` and `staged`. Today, only Linux populates these
+fields and runs `deliveryActivate()` and `deliveryCheck()`. On Linux,
+`buildNumber` reads `host.linux.buildNumber` or `app.buildNumber` in
+`app.json` (or `--build-number` on a release build). With
+`host.linux.updates` set to `"mode": "live"` in `app.json` and
+`delivery.json` in the app directory, `staged` turns `true` when an
+update is ready, `deliveryCheck()` checks for one and
+`deliveryActivate()` switches to it; standalone Linux apps and
+`"nextLaunch"` builds refuse both commands.
+
+On iOS, Android and macOS, `exact check` accepts `exactDelivery()` and
+`deliveryActivate()` (and refuses `deliveryCheck()`), but those hosts do
+not populate release facts or act on `deliveryActivate()` yet: fields
+stay at their defaults (`staged` stays `false`) and `deliveryActivate()`
+does nothing.
 
 ```contract
 type Delivery = {
