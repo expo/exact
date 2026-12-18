@@ -47,10 +47,9 @@ fn press(s: &mut Session, id: &str) -> usize {
     s.state.as_ref().unwrap().evaluations - before
 }
 
-// Seed a reader in the reference before each write. With two outer
-// regions there is no keyed shortcut, so it must run render_whole.
-fn force(s: &Session) {
-    let id = s.target("write").unwrap();
+// Make the reference render even when no visible row reads the local.
+pub(super) fn mark_local_read(s: &Session, button: &str) {
+    let id = s.target(button).unwrap();
     let (action, _, context) = s.invocation(id, EventKind::Press, None).unwrap();
     let slot = s.plan.action(action).writes.iter().next().unwrap();
     assert!(context.render_slot(s.plan.write(slot).slot.0).is_some());
@@ -62,7 +61,7 @@ fn action_only_writes_reach_retained_handlers_and_roll_back_on_refusal() {
     let mut full = boot(SOURCE);
     assert_eq!(scene(&mut fast), scene(&mut full));
     for i in 1..=8 {
-        force(&full);
+        mark_local_read(&full, "write");
         assert!(press(&mut full, "write") > 0);
         assert_eq!(press(&mut fast, "write"), 0);
         assert_eq!(scene(&mut fast), scene(&mut full));
@@ -106,7 +105,7 @@ fn mounted_local_readers_match_whole_render_bytes() {
         let mut fast = boot(&src);
         let mut full = boot(&src);
         assert_eq!(scene(&mut fast), scene(&mut full));
-        force(&full);
+        mark_local_read(&full, "write");
         assert!(press(&mut full, "write") > 0);
         assert!(press(&mut fast, "write") > 0, "{src}");
         let delta = scene(&mut fast).expect("visible local change");
@@ -123,7 +122,7 @@ fn a_row_first_mounted_after_an_unread_write_sees_it_and_subscribes() {
     let mut fast = boot(&src);
     let mut full = boot(&src);
     assert_eq!(scene(&mut fast), scene(&mut full));
-    force(&full);
+    mark_local_read(&full, "write");
     assert!(press(&mut full, "write") > 0);
     assert_eq!(press(&mut fast, "write"), 0);
     assert_eq!(scene(&mut fast), scene(&mut full));
@@ -133,7 +132,7 @@ fn a_row_first_mounted_after_an_unread_write_sees_it_and_subscribes() {
         assert!(s.target("row-90").is_some());
     }
     assert_eq!(scene(&mut fast), scene(&mut full));
-    force(&full);
+    mark_local_read(&full, "write");
     assert!(press(&mut full, "write") > 0);
     assert!(press(&mut fast, "write") > 0);
     let delta = scene(&mut fast).expect("visible row change");
