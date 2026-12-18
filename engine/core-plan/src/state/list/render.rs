@@ -61,6 +61,14 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
 }
 
 impl RowFacts {
+    // A style that owns every read already keeps the full subscription set.
+    pub(super) fn reads(&self) -> &BTreeSet<usize> {
+        match &self.style {
+            Some((_, style)) if self.reads.is_empty() => &style.reads,
+            _ => &self.reads,
+        }
+    }
+
     pub(super) fn changed(
         &self,
         list: &List,
@@ -73,11 +81,11 @@ impl RowFacts {
         let Some((only, style)) = &self.style else {
             return !self.reads.is_disjoint(changed);
         };
-        let mut dirty = self.reads.intersection(changed);
+        let mut dirty = self.reads().intersection(changed);
         let Some(&cell) = dirty.next() else {
             return false;
         };
-        (*only != usize::MAX && (*only != cell || dirty.next().is_some()))
+        (!self.reads.is_empty() && (*only != cell || dirty.next().is_some()))
             || !style.unchanged(p, scope, scratch, &list.site, &list.row(index).item, index)
     }
 }
@@ -153,12 +161,10 @@ impl List {
         };
         // Only inputs read exclusively by captured checks can bypass the subtree.
         let style = window.style.and_then(|style| {
-            let cell = if reads.is_empty() {
-                Some(usize::MAX)
-            } else {
-                style.reads.difference(&reads).next().copied()
-            };
-            reads.extend(&style.reads);
+            let cell = style.reads.difference(&reads).next().copied();
+            if !reads.is_empty() {
+                reads.extend(&style.reads);
+            }
             cell.map(|cell| (cell, Rc::new(style)))
         });
         Ok(RenderedChild {
