@@ -22,7 +22,7 @@ internal inline fun wallClockHost(
 internal inline fun createWithWallClock(
     plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
     initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
-    window: ExactActivity.WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
+    window: WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
 ): Long = 0L
 
 internal inline fun WallClockSlot.register() {}

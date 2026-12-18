@@ -32,7 +32,7 @@ object WallClockTest {
                 "Missing WallClockNative.$method must stop the call, got $failure"
             }
         }
-        val window = ExactActivity.WindowSample(390f, 844f, 16f, 0f, 0f, 0f, 0f, 0f)
+        val window = WindowSample(390f, 844f, 16f, 0f, 0f, 0f, 0f, 0f)
         val waker = object : AuthFenceWaker {
             override fun onAuthFenceWake(): Unit = error("no session was opened")
         }

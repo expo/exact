@@ -23,7 +23,7 @@ internal fun wallClockHost(
 internal fun createWithWallClock(
     plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
     initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
-    window: ExactActivity.WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
+    window: WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker,
 ): Long {
     if (ROOT_SETTINGS) check(sharedApp != 0L) { "Persisted state requires a shared Android app session" }
     val clock = ExactWallClock.sample()

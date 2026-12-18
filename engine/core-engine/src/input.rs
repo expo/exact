@@ -840,75 +840,10 @@ where
         extra_args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let sample = self.sample_turn_clock();
+        let sample = self.prepare_input();
         let session = self.session.as_mut().expect("mounted target");
-        let changed = match session.dispatch_at_args(id, kind, extra_args, sample) {
-            Ok(changed) => changed,
-            Err(error) => {
-                self.log.refused.push((
-                    self.log.forgotten + self.log.turns.len() as u64,
-                    refusal::Reason::Action(ActionRefusal::new(
-                        session.handler(id, kind),
-                        error,
-                        false,
-                    )),
-                ));
-                return Verdict::CommitRefused;
-            }
-        };
-        let mut did_route_change = false;
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let start_write = writes.len();
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let mut write_pcs = Vec::with_capacity(changed.len());
-        for slot in changed {
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
-            write_pcs.push(session.last_write_pc(slot));
-            writes.push(journal::write(
-                &self.plan,
-                slot,
-                session.slot(slot).unwrap(),
-            ));
-            if Some(slot) == self.plan.router {
-                routing::reproject::<DATA, ROUTES, SELECT>(
-                    &self.plan,
-                    session,
-                    self.window.split_geometry(),
-                    &mut self.url,
-                    &mut self.view.entries,
-                    &self.view.covered,
-                );
-                self.view.status.changed(true);
-                did_route_change = true;
-            }
-        }
-        let (did_reset, opened_windows) =
-            Self::collect_window_commit(session, self.window.webpage_origin.as_deref());
-        let surface_messages = Self::collect_surface_messages(session);
-        self.view.status.changed(false);
-        #[cfg(not(exact_core_no_std))]
-        self.collect_host_commands(Some(id));
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
-        self.apply_window_commit(did_route_change, did_reset, opened_windows);
-        self.window.surface_messages.extend(surface_messages);
-        Verdict::Accepted
+        let result = session.dispatch_at_args(id, kind, extra_args, sample);
+        self.finish_input(id, kind, result, writes)
     }
 
     #[cfg(exact_native)]
@@ -1013,11 +948,27 @@ where
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let sample = self.prepare_input();
+        let session = self.session.as_mut().expect("mounted target");
+        let result = session.dispatch_at(id, kind, payload, sample);
+        self.finish_input(id, kind, result, writes)
+    }
+
+    pub(super) fn prepare_input(&mut self) -> Option<f64> {
         #[cfg(not(exact_core_no_std))]
         self.sync_geometry_frames();
-        let sample = self.sample_turn_clock();
+        self.sample_turn_clock()
+    }
+
+    fn finish_input(
+        &mut self,
+        id: exact_core::SlotId,
+        kind: exact_plan::EventKind,
+        result: Result<Vec<exact_plan::SlotsId>, exact_core_plan::ActionError>,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
         let session = self.session.as_mut().expect("mounted target");
-        let changed = match session.dispatch_at(id, kind, payload, sample) {
+        let changed = match result {
             Ok(changed) => changed,
             Err(error) => {
                 self.log.refused.push((
@@ -1071,7 +1022,6 @@ where
         }
         let (did_reset, opened_windows) =
             Self::collect_window_commit(session, self.window.webpage_origin.as_deref());
-        let surface_messages = Self::collect_surface_messages(session);
         self.view.status.changed(false);
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
@@ -1082,7 +1032,6 @@ where
         ))]
         self.attach_write_sources(&mut writes[start_write..], &write_pcs);
         self.apply_window_commit(did_route_change, did_reset, opened_windows);
-        self.window.surface_messages.extend(surface_messages);
         Verdict::Accepted
     }
 
@@ -1241,22 +1190,24 @@ where
         (did_reset, opened_windows)
     }
 
-    pub(super) fn collect_surface_messages(
-        session: &mut exact_core_plan::Session<DATA, SELECT>,
-    ) -> Vec<crate::SurfaceMessage> {
-        let mut out = Vec::new();
+    fn collect_surface_messages(&mut self) {
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if session.commands().is_empty() {
+            return;
+        }
         for args in session.drain_named_commands("postMessage") {
             if let (Some(text), Some(target)) = (
                 args.first().and_then(Value::as_str),
                 args.get(1).and_then(Value::as_str),
             ) {
-                out.push(crate::SurfaceMessage {
+                self.window.surface_messages.push(crate::SurfaceMessage {
                     target: target.to_owned(),
                     text: text.to_owned(),
                 });
             }
         }
-        out
     }
 
     pub(super) fn apply_window_commit(
@@ -1265,6 +1216,7 @@ where
         did_reset: bool,
         opened_windows: Vec<(String, Option<String>, bool)>,
     ) {
+        self.collect_surface_messages();
         if did_route_change {
             self.sync_window_target();
         }
