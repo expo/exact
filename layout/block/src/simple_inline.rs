@@ -267,9 +267,13 @@ fn try_answer_cold_block_inner(
         return None;
     }
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
-    let mut shrink_intrinsics: [Option<(NodeKey, MinMaxSizes)>; 8] = [None; 8];
+    let mut shrink_intrinsics = [None; 8];
     if metrics.size[0].is_none() || metrics.grows[0] {
-        if !shrink_to_fit || metrics.grows[0] || prev.is_some() || visible_kids > 8 {
+        if !shrink_to_fit
+            || metrics.grows[0]
+            || prev.is_some()
+            || visible_kids > shrink_intrinsics.len()
+        {
             return None;
         }
         let intrinsic_sp = ConstraintSpace {
@@ -306,13 +310,10 @@ fn try_answer_cold_block_inner(
                 (w, w)
             };
             if cold.recording_obs() {
-                shrink_intrinsics[sidx] = Some((
-                    ch,
-                    MinMaxSizes {
-                        min_content: lo,
-                        max_content: hi,
-                    },
-                ));
+                shrink_intrinsics[sidx] = Some(MinMaxSizes {
+                    min_content: lo,
+                    max_content: hi,
+                });
             }
             sidx += 1;
             max_content_acc = max_content_acc.max((hi + m.left + m.right).max(Z));
@@ -535,11 +536,6 @@ fn try_answer_cold_block_inner(
         }
         if rec_obs && (prev_keep_serial.is_none() || reused_prev.is_none()) {
             let child_space_id = ctx.arena.with(child_id, |f| f.key.0);
-            let intrinsic_sizes = shrink_intrinsics
-                .get(child_idx)
-                .and_then(|e| *e)
-                .filter(|(k, _)| *k == ch)
-                .map(|(_, sz)| sz);
             cold.record_obs(ColdObs {
                 parent: node,
                 parent_solver: Solver::Block,
@@ -551,7 +547,7 @@ fn try_answer_cold_block_inner(
                 space: child_space_id,
                 ineligible: false,
                 measure_unconstrained_block: false,
-                intrinsic_sizes,
+                intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
             });
         }
         let item = PlacedChild {

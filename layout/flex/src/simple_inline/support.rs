@@ -1083,31 +1083,72 @@ pub(super) fn baseline_unclamped(baseline: Option<U>, cap: OptU, req: Option<U>)
 }
 
 #[inline]
-#[allow(clippy::too_many_arguments)]
+pub(super) fn leaf_layout_space(
+    ctx: &StepContext<'_>,
+    space: &ConstraintSpace,
+    m: &ContainerMetrics,
+    single_line: bool,
+    it: &SimpleItem,
+    style: &BoxStyle,
+    cross: U,
+) -> ConstraintSpace {
+    let (a, b) = (m.a, m.b);
+    // Match the question the general solver keeps. A fixed size in place
+    // of the natural measurement would hide a later change in content.
+    let stretch = it.stretch()
+        && !(a == 0
+            && (!single_line || m.c_inner[b].is_none())
+            && cross == it.cross_used
+            && (it.has_ratio()
+                || crate::item::natural_height_item(ctx.tree, ctx.arena, it.node, style)));
+    let natural = !it.basis_definite()
+        && it.target == it.base
+        && (it.grow == 0. || m.c_inner[a].is_none())
+        && (!stretch || it.cross_known.get() == Some(cross))
+        && if a == 0 {
+            space.available[0] != Available::MinContent
+                && crate::item::natural_width_item(ctx.tree, ctx.arena, it.node, style)
+        } else {
+            single_line
+                && it.stretch()
+                && m.c_definite[0]
+                && !it.size[0].is_some()
+                && crate::item::natural_height_item(ctx.tree, ctx.arena, it.node, style)
+        };
+    let fitted = a == 1 && !it.stretch() && !it.has_ratio() && m.c_inner[0].is_some();
+    child_layout_space(
+        space.env,
+        m,
+        it,
+        !natural,
+        (stretch || fitted).then_some(cross),
+    )
+}
+
+#[inline]
 pub(super) fn child_layout_space(
     env: EnvRevision,
-    item_basis: [Option<U>; 2],
-    c_inner: [Option<U>; 2],
-    c_definite: [bool; 2],
-    a: usize,
-    b: usize,
+    m: &ContainerMetrics,
     it: &SimpleItem,
-    main_border: U,
+    fix_main: bool,
     stretched_cross: Option<U>,
 ) -> ConstraintSpace {
+    let (a, b) = (m.a, m.b);
     let mut child_space = ConstraintSpace {
-        writing: Writing::default(),
         env,
         new_formatting_context: true,
-        percent_basis: item_basis,
+        percent_basis: m.item_basis,
         ..Default::default()
     };
-    child_space.fixed[a] = Some((main_border, Definite(c_definite[a] || it.basis_definite())));
-    child_space.available[a] = Available::Definite(main_border);
+    if fix_main {
+        let main = it.target + it.edges[a];
+        child_space.fixed[a] = Some((main, Definite(m.c_definite[a] || it.basis_definite())));
+        child_space.available[a] = Available::Definite(main);
+    }
     if let Some(cb) = stretched_cross.or_else(|| it.cross_known.get()) {
         child_space.fixed[b] = Some((cb, Definite(true)));
         child_space.available[b] = Available::Definite(cb);
-    } else if let Some(v) = c_inner[b] {
+    } else if let Some(v) = m.c_inner[b] {
         child_space.ignore_own_size[b] = b == 0;
         child_space.available[b] = Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
     } else if b == 0 {

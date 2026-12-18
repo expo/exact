@@ -326,8 +326,8 @@ impl Operations {
     const CHUNK: usize = 128;
 
     #[inline]
-    fn push(&mut self, op: ReceiptOp) {
-        if self.tail.len() == Self::CHUNK {
+    fn push(&mut self, direct: bool, op: ReceiptOp) {
+        if !direct && self.tail.len() == Self::CHUNK {
             self.chunks.push(core::mem::replace(
                 &mut self.tail,
                 Vec::with_capacity(Self::CHUNK),
@@ -439,22 +439,12 @@ impl ReceiptDiffJob {
     }
 
     #[inline(always)]
-    fn emit_op(ops: &mut Operations, direct: bool, op: ReceiptOp) {
-        if direct {
-            ops.tail.push(op);
-        } else {
-            ops.push(op);
-        }
-    }
-
-    #[inline(always)]
     fn emit_insert(&mut self, direct: bool, f: &Fragment, placement: Placement) {
         let record = SceneRecord {
             geometry: Geometry::from(f),
             placement,
         };
-        Self::emit_op(
-            &mut self.ops,
+        self.ops.push(
             direct,
             ReceiptOp::Insert {
                 key: key(f),
@@ -516,14 +506,14 @@ impl ReceiptDiffJob {
                         parent: b.place.parent,
                         offset: b.place.offset,
                     };
-                    Self::emit_op(&mut self.ops, direct, op);
+                    self.ops.push(direct, op);
                 }
                 if a.place.ordinal != b.place.ordinal {
                     let op = ReceiptOp::Reorder {
                         key: k,
                         ordinal: b.place.ordinal,
                     };
-                    Self::emit_op(&mut self.ops, direct, op);
+                    self.ops.push(direct, op);
                 }
                 if a.id == b.id {
                     !new.children.is_empty()
@@ -536,7 +526,7 @@ impl ReceiptDiffJob {
                             key: k,
                             geometry: Geometry::from(new),
                         };
-                        Self::emit_op(&mut self.ops, direct, op);
+                        self.ops.push(direct, op);
                     }
                     !old.children.is_empty() || !new.children.is_empty()
                 }
@@ -548,7 +538,7 @@ impl ReceiptDiffJob {
             }
             (Some(a), None) => {
                 let f = frag(store, a.id);
-                Self::emit_op(&mut self.ops, direct, ReceiptOp::Remove { key: key(f) });
+                self.ops.push(direct, ReceiptOp::Remove { key: key(f) });
                 !f.children.is_empty()
             }
             (None, None) => unreachable!(),
@@ -606,7 +596,7 @@ impl ReceiptDiffJob {
                     break;
                 }
                 if is_old {
-                    Self::emit_op(&mut self.ops, direct, ReceiptOp::Remove { key: key(f) });
+                    self.ops.push(direct, ReceiptOp::Remove { key: key(f) });
                 } else {
                     self.emit_insert(direct, f, place);
                 }
@@ -645,12 +635,14 @@ impl ReceiptDiffJob {
         let mut work = 0usize;
         while work < limit {
             let Some(last) = self.lists.last() else {
+                if self.unmatched.is_empty() {
+                    break;
+                }
                 if let Some(pair) = self.unmatched.next_edge() {
                     self.compare(pair, store, patches, direct);
-                    work += 1 + 3 * self.unmatched.take_page_changes();
-                    continue;
                 }
-                break;
+                work += 1 + 3 * self.unmatched.take_page_changes();
+                continue;
             };
             let (old_id, new_id, mut idx) = (last.old, last.new, last.index);
             let (Some(oid), Some(nid)) = (old_id, new_id) else {
@@ -745,7 +737,7 @@ impl ReceiptDiffJob {
                                 parent: Some(new_key),
                                 offset: nc.offset,
                             };
-                            Self::emit_op(&mut self.ops, direct, op);
+                            self.ops.push(direct, op);
                         }
                         let go_down = if old_fid == nc.fragment {
                             !nf.children.is_empty()
@@ -758,7 +750,7 @@ impl ReceiptDiffJob {
                                     key: nk,
                                     geometry: Geometry::from(nf),
                                 };
-                                Self::emit_op(&mut self.ops, direct, op);
+                                self.ops.push(direct, op);
                             }
                             !of.children.is_empty() || !nf.children.is_empty()
                         };
@@ -835,9 +827,13 @@ impl ReceiptDiffJob {
         if self.finished {
             return None;
         }
-        let direct = self.ops.chunks.is_empty() && budget.remaining >= 64;
         let arena = self.arena.clone();
         let store = arena.store.borrow();
+        // One charge per arena slot covers both walks, including page changes.
+        // A later one-unit slice must never have to grow an oversized tail.
+        let direct = self.ops.chunks.is_empty()
+            && budget.remaining >= 64
+            && budget.remaining as usize >= store.fragments.len();
         if self.base.is_none() && patches.is_none() && direct && self.ops.tail.is_empty() {
             self.ops.tail.reserve(store.fragments.len());
         }

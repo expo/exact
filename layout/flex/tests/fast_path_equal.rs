@@ -1096,26 +1096,16 @@ fn zero_gutter_scroll_flex_and_shrink_block_children_match_reference() {
                 (max_w.raw() + w.raw() - 1) / w.raw()
             }
             .max(1);
-            let h = known[1].unwrap_or(LayoutUnit::from_raw(lines * self.2 * 64));
-            let c0 = MinMaxSizes {
-                min_content: min_w.min(max_w),
-                max_content: max_w,
-            };
-            let c1 = MinMaxSizes {
-                min_content: h,
-                max_content: h,
-            };
-            Ok(LeafMetrics {
-                size: [w, h],
-                has_natural_size: true,
-                contributions: [c0, c1],
-                ratio: None,
-                baseline: Some(LayoutUnit::from_raw(12 * 64)),
-            })
+            let h = LayoutUnit::from_raw(lines * self.2 * 64);
+            let mut measured = LeafMetrics::fixed([max_w, h]);
+            measured.contributions[0].min_content = min_w.min(max_w);
+            measured.size = [w, known[1].unwrap_or(h)];
+            measured.baseline = Some(px(12.).min(measured.size[1]));
+            Ok(measured)
         }
     }
 
-    let solve = |flex: SolverFactory| {
+    let solve = |flex: SolverFactory, sliced: bool| {
         let mut reg = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
         reg.flex = flex;
         reg.register_measured_leaves();
@@ -1134,6 +1124,7 @@ fn zero_gutter_scroll_flex_and_shrink_block_children_match_reference() {
                 ..Default::default()
             },
         );
+        let mut clipped = None;
         for i in 0..4 {
             let mut row_s = BoxStyle {
                 display: Display::Flex,
@@ -1175,14 +1166,28 @@ fn zero_gutter_scroll_flex_and_shrink_block_children_match_reference() {
                     ..Default::default()
                 },
             );
-            let leaf = job.txn_insert(
-                Some(chip),
-                BoxStyle {
-                    display: Display::Block,
-                    ..Default::default()
-                },
-            );
+            let mut label = BoxStyle {
+                display: Display::Block,
+                ..Default::default()
+            };
+            if i == 1 {
+                label.size[1] = LengthValue::Px(6.);
+            }
+            let leaf = job.txn_insert(Some(chip), label);
+            if i == 1 {
+                clipped = Some(leaf);
+            }
             job.txn_set_leaf(leaf, Some(std::rc::Rc::new(WrapLeaf(44 + i * 10, 24, 16))));
+            if i == 2 {
+                let child = job.txn_insert(
+                    Some(row),
+                    BoxStyle {
+                        display: Display::Block,
+                        ..Default::default()
+                    },
+                );
+                job.txn_set_leaf(child, Some(std::rc::Rc::new(WrapLeaf(30, 12, 16))));
+            }
             let grow = job.txn_insert(
                 Some(row),
                 BoxStyle {
@@ -1203,15 +1208,126 @@ fn zero_gutter_scroll_flex_and_shrink_block_children_match_reference() {
         let roots = [(scroll, sp, Solver::Flex)];
         {
             let mut task = std::pin::pin!(job.txn_revalidate_roots(&roots, &slices));
-            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            if sliced {
+                loop {
+                    if let core::task::Poll::Ready(result) =
+                        slices.poll(task.as_mut(), &mut Budget::new(1))
+                    {
+                        break result;
+                    }
+                }
+            } else {
+                slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            }
         }
         .unwrap();
         while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
-        canonicalize_fragment_tree(job.arena(), job.accepted_fragment(scroll).unwrap())
+        let tree = canonicalize_fragment_tree(job.arena(), job.accepted_fragment(scroll).unwrap());
+        let label = tree
+            .fragments
+            .iter()
+            .find(|f| Some(f.node) == clipped)
+            .unwrap();
+        assert_eq!(label.baselines.first, Some(px(6.)));
+        tree
     };
 
-    assert_eq!(
-        solve(exact_layout_flex::measured_flex_factory),
-        solve(general_flex_factory)
-    );
+    let fast = solve(exact_layout_flex::measured_flex_factory, false);
+    let reference = solve(general_flex_factory, true);
+    assert_eq!(fast, reference);
+}
+
+#[test]
+fn scrolling_flex_respects_the_content_minimum() {
+    let solve = |factory, slice, column| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(
+            None,
+            BoxStyle {
+                flex_direction: if column {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                },
+                flex_wrap: FlexWrap::Wrap,
+                align_items: AlignItems::Stretch,
+                size: [
+                    LengthValue::Px(if column { 40. } else { 100. }),
+                    LengthValue::Px(100.),
+                ],
+                overflow: [Overflow::Hidden, Overflow::Auto],
+                ..container()
+            },
+        );
+        let block = tree.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Block,
+                flex_basis: if column {
+                    LengthValue::Auto
+                } else {
+                    LengthValue::Px(20.)
+                },
+                ..Default::default()
+            },
+        );
+        tree.insert(
+            Some(block),
+            BoxStyle {
+                display: Display::Block,
+                min_size: [LengthValue::Px(80.), LengthValue::Auto],
+                size: [LengthValue::Auto, LengthValue::Px(20.)],
+                ..Default::default()
+            },
+        );
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.flex = factory;
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        job.start(root, ConstraintSpace::default(), Solver::Flex)
+            .unwrap();
+        loop {
+            match job.step(&mut Budget::new(slice)) {
+                Poll::Done(answer) => break canonicalize_fragment_tree(job.arena(), answer.root),
+                Poll::Yielded => (),
+                _ => panic!("expected layout"),
+            }
+        }
+    };
+    for column in [true, false] {
+        let fast = solve(flex_factory, u32::MAX, column);
+        let reference = solve(general_flex_factory, 1, column);
+        assert_eq!(reference.fragments[1].size.width, px(80.));
+        assert_eq!(fast.fragments[1].size.width, px(80.));
+        assert_eq!(fast, reference);
+    }
+}
+
+#[test]
+fn scroll_column_keeps_the_fitted_width_of_a_non_stretched_item() {
+    let parent = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        size: [LengthValue::Px(100.); 2],
+        align_items: AlignItems::FlexStart,
+        overflow: [Overflow::Hidden, Overflow::Auto],
+        ..container()
+    };
+    let child = BoxStyle {
+        display: Display::Flex,
+        padding: [LengthValue::Px(2.); 4],
+        ..Default::default()
+    };
+    for nested in [false, true] {
+        let solve = |factory, slice| {
+            let (mut tree, root) = flat(parent.clone(), core::slice::from_ref(&child));
+            if nested {
+                tree.insert(Some(tree.children(root)[0]), item(20.));
+            }
+            run(tree, root, ConstraintSpace::default(), factory, slice).0
+        };
+        assert_eq!(
+            solve(flex_factory, u32::MAX),
+            solve(general_flex_factory, 1)
+        );
+    }
 }

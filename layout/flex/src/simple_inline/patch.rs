@@ -292,6 +292,9 @@ fn simple_min_content_width(
     }
     let info = tree.node_info(node);
     let s = info.style;
+    if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
+        return None;
+    }
     let calc = tree.calc_table();
     let pad = if all_zero_edges(&s.padding) {
         [ZERO; 4]
