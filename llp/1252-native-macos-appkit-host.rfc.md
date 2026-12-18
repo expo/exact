@@ -1546,8 +1546,7 @@ lifetime. When the base address and length both match, the worker can
 borrow that mapping across startup. The decoder lends its bytecode, data
 and pre-validated string spans so a lookup does no extra decoding, while
 keeping decoded rows owned. Other inputs, including delivered plans, retain
-their own bytes and compress large string pools into lazily materialized
-pages. Both paths validate the same tables before admission.
+their own bytes. Both paths validate the same tables before admission.
 
 The workspace uses its own window worker for input, layout and app
 replies. AppKit owns the split view, table, panels and native editors.
