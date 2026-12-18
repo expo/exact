@@ -1302,7 +1302,7 @@ if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadow
 }
 
 #[test]
-fn reserved_literal_precedence_is_opt_in_and_both_codecs_agree_on_back() {
+fn reserved_literal_precedence_holds_in_every_table_and_both_codecs_agree_on_back() {
     let compiled = contract::compile(
         r#"routes nav:
   home "/"
@@ -1316,13 +1316,12 @@ component App:
     )
     .unwrap();
 
-    // Without web_routes.reserved_literals, literal-over-capture overlap is refused.
+    // Every table lets a literal declared before a capture reserve its path.
     let plain_plan = Plan::new(&compiled);
     let plain_params = super::super::location_params(&plain_plan);
     let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
-    assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
-    assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
+    assert!(exact_location::Routes::new(&plain_rows).is_ok());
+    assert!(CodecSpec::from_plan(&plain_plan).reserve_literals);
 
     // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
     // cannot generate that URL, and both Rust and browser codecs agree on Back (omitting the
