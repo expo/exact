@@ -63,6 +63,8 @@ impl<B: AsRef<[u8]>> Package<B> {
 }
 
 impl Package {
+    // Keep one decoder for verification and launch, including threaded preparation.
+    #[inline(never)]
     fn read<const MOTION: bool>(
         bytes: &[u8],
         provider: api::Provider,
@@ -115,12 +117,6 @@ impl Package {
             display.map(|()| app)
         })
     }
-}
-
-pub(super) fn package(
-    provider: api::Provider,
-) -> Result<Option<(Package, bool, LaunchUrl)>, String> {
-    package_for::<false>(provider)
 }
 
 pub(super) fn package_for<const MOTION: bool>(
