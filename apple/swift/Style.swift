@@ -321,7 +321,9 @@ extension SessionView {
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
     let rounded = painted.map { hasCornerRadii($0) } ?? false
     #if NAV_CHROME && VIEWPORT && SCROLL
-      if !rounded, scroll?.superview is SceneContent, fullListClip(id, r) {
+      if !rounded, scroll?.hasGlassRoom != true, scroll?.superview is SceneContent,
+        fullListClip(id, r)
+      {
         return clearClip()
       }
     #endif
@@ -344,7 +346,11 @@ extension SessionView {
       (scroll?.hasGlassRoom == true)
       ? baseRect.insetBy(dx: -SceneScroll.glassRoom, dy: -SceneScroll.glassRoom)
       : baseRect
-    (mask.frame, mask.path) = (bounds, CGPath(rect: clipRect, transform: nil))
+    (mask.frame, mask.path) = (
+      bounds,
+      CGPath(
+        rect: clipRect, transform: nil)
+    )
     if rounded, scroll?.hasGlassRoom != true, let p = painted {
       mask.path = roundedClipPath(p, in: r, size: bounds.size)
     }
