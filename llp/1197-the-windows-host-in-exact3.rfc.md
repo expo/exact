@@ -2859,6 +2859,10 @@ plain text with the same content, style and inner box.
 For a host that owns its scene, create one `Labels` on the window thread.
 Give its `platform()` to layout and its grid to the shared CPU painter
 (LLP 1231 D3). Blend coverage as well as color over a system backdrop.
+When a paragraph sets line height, measure and paint at that height.
+Split added or removed leading equally above and below the natural line.
+Include line height when reusing a layout. Two equal-sized boxes can
+contain the same text with different line spacing.
 Check a half-opaque red glyph on clear pixels and an opaque sibling over
 that glyph. Call `check()` before presenting the frame.
 
