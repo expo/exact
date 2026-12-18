@@ -4,6 +4,22 @@ use super::*;
 use crate::no_std_prelude::*;
 use exact_plan::{EventKind, Value};
 
+/// Clock batches project each turn immediately but issue window intents together.
+#[derive(Default)]
+pub(super) struct WindowCommit {
+    routed: bool,
+    reset: bool,
+    opened: Vec<(String, Option<String>, bool)>,
+}
+
+impl WindowCommit {
+    pub(super) fn append(&mut self, next: Self) {
+        self.routed |= next.routed;
+        self.reset |= next.reset;
+        self.opened.extend(next.opened);
+    }
+}
+
 #[cfg(not(exact_core_no_std))]
 pub(super) fn field_kind(action: &exact_engine_api::FieldAction) -> exact_plan::EventKind {
     use exact_engine_api::FieldAction::*;
@@ -552,7 +568,7 @@ where
                 let Some(id) = self.live_native_slot(target, check) else {
                     return Verdict::Dropped;
                 };
-                self.dispatch_focus(id, check, writes)
+                self.dispatch_focus(id, check, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop
             | NativeEvent::LocalDropPreviewed
@@ -786,7 +802,7 @@ where
         }
     }
 
-    fn deliver_action_args(
+    pub(super) fn deliver_action_args(
         &mut self,
         id: exact_core::SlotId,
         kind: exact_plan::EventKind,
@@ -938,60 +954,11 @@ where
         let offset_only = kind == exact_plan::EventKind::Scroll
             && changed.is_empty()
             && session.commands().is_empty();
-        let mut did_route_change = false;
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let start_write = writes.len();
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let mut write_pcs = Vec::with_capacity(changed.len());
-        for slot in changed {
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
-            write_pcs.push(session.last_write_pc(slot));
-            writes.push(journal::write(
-                &self.plan,
-                slot,
-                session.slot(slot).unwrap(),
-            ));
-            if Some(slot) == self.plan.router {
-                routing::reproject::<DATA, ROUTES, SELECT>(
-                    &self.plan,
-                    session,
-                    self.window.split_geometry(),
-                    &mut self.url,
-                    &mut self.view.entries,
-                    &self.view.covered,
-                );
-                self.view.status.changed(true);
-                did_route_change = true;
-            }
-        }
-        let (did_reset, opened_windows) =
-            Self::collect_window_commit(session, &mut self.view, &self.window);
-        if offset_only {
-            self.view.status.scrolled(session.core());
-        } else {
-            self.view.status.changed(false);
-        }
+        self.append_writes(&changed, writes);
+        let windows = self.project_changes(&changed, offset_only);
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        self.attach_write_sources(&mut writes[start_write..], &write_pcs);
-        self.apply_window_commit(did_route_change, did_reset, opened_windows);
+        self.apply_changes(windows);
         Verdict::Accepted
     }
 
@@ -1016,7 +983,8 @@ where
         let resolved = if named {
             Some((Some(format!("exact:window:{link_target}")), true))
         } else if link_target.starts_with("_exact_") {
-            session.route().and_then(|(routes, _)| {
+            let route = if ROUTES { session.route() } else { None };
+            route.and_then(|(routes, _)| {
                 routes
                     .entity_key(url, reuse_override, self.window.webpage_origin.as_deref())
                     .ok()
@@ -1109,6 +1077,40 @@ where
         out
     }
 
+    pub(super) fn project_changes(
+        &mut self,
+        slots: &[exact_plan::SlotsId],
+        offset_only: bool,
+    ) -> WindowCommit {
+        let session = self.session.as_mut().expect("committed session");
+        let routed = ROUTES && self.plan.router.is_some_and(|id| slots.contains(&id));
+        if routed {
+            routing::reproject::<DATA, ROUTES, SELECT>(
+                &self.plan,
+                session,
+                self.window.split_geometry(),
+                &mut self.url,
+                &mut self.view.entries,
+                &self.view.covered,
+            );
+        }
+        let (reset, opened) = Self::collect_window_commit(session, &mut self.view, &self.window);
+        if offset_only {
+            self.view.status.scrolled(session.core());
+        } else {
+            self.view.status.changed(routed);
+        }
+        WindowCommit {
+            routed,
+            reset,
+            opened,
+        }
+    }
+
+    pub(super) fn apply_changes(&mut self, windows: WindowCommit) {
+        self.apply_window_commit(windows.routed, windows.reset, windows.opened);
+    }
+
     /// Collect and deliver any host commands on action turns.
     pub(super) fn collect_window_commit(
         session: &mut exact_core_plan::Session<DATA, SELECT>,
@@ -1135,8 +1137,8 @@ where
                     Some(Value::Bool(b)) => Some(*b),
                     _ => None,
                 };
-                let (target_id, reuse) = session
-                    .route()
+                let route = if ROUTES { session.route() } else { None };
+                let (target_id, reuse) = route
                     .map(|(routes, _)| {
                         let key = routes
                             .entity_key(url, reuse_override, window.webpage_origin.as_deref())
