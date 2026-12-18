@@ -229,6 +229,48 @@ where
         Verdict::Accepted
     }
 
+    #[cfg(not(any(exact_core_no_std, exact_native, exact_core_product)))]
+    pub(super) fn dispatch_field(
+        &mut self,
+        node: u32,
+        action: &exact_engine_api::FieldAction,
+        writes: &mut Vec<exact_engine_api::Write>,
+    ) -> exact_engine_api::Verdict {
+        use exact_engine_api::Verdict;
+        let session = self.session.as_ref().expect("mounted target");
+        let Some(id) = self.view.numbers.resolve(&session.reader(), node) else {
+            return Verdict::Dropped;
+        };
+        {
+            let reader = session.reader();
+            if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+                return Verdict::Dropped;
+            }
+        }
+        use exact_engine_api::FieldAction::*;
+        if matches!(action, Control(_) | Choose(_)) {
+            #[cfg(feature = "form-controls")]
+            return self.dispatch_shown_control(node, id, action, writes);
+            #[cfg(not(feature = "form-controls"))]
+            return Verdict::AppRefused;
+        }
+        if !matches!(
+            self.view.sites.site(session.core(), id),
+            Some((Kind::Field, _))
+        ) {
+            return Verdict::Dropped;
+        }
+        let kind = super::field_kind(action);
+        if session.handler(id, kind).is_none() {
+            return Verdict::Dropped;
+        }
+        let value = match action {
+            Change(text) => Some(Value::str(text)),
+            _ => None,
+        };
+        self.deliver_action(id, kind, value, writes)
+    }
+
     /// Deliver `Event::Text` to a `date` or `time` control, matching UIKit's `input` then
     /// `change` order while enforcing canonical syntax, `min`/`max` bounds, and `readonly`.
     #[cfg(any(not(exact_core_product), exact_date_input))]
