@@ -325,7 +325,7 @@ impl Session {
         self.pending_theme_refresh = false;
         let whole = rev.header.whole != 0 || force_whole;
         #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
-        let held = (self.engine.has_frame_dialog_commands()
+        let held = (self.engine.has_in_flight_dialog_commands()
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
         self.encode_delta(&rev, &renewed, force_whole);

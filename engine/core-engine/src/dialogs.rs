@@ -153,8 +153,7 @@ where
     }
 
     pub(super) fn has_pending_dialog_commands(&self) -> bool {
-        self.view.dialogs.selected
-            && (!self.view.dialogs.pending_ids.is_empty() || !self.view.dialogs.pending.is_empty())
+        self.view.dialogs.selected && self.pending_dialog_command_count() != 0
     }
 
     pub(super) fn has_resolved_dialog_commands(&self) -> bool {
@@ -170,9 +169,9 @@ where
         }
     }
 
-    /// The host applies the current scene's dialog transitions only after acceptance.
-    pub fn has_frame_dialog_commands(&self) -> bool {
-        matches!(&self.view.dialogs.in_flight, Some((_, batch)) if !batch.is_empty())
+    /// Does the host need to acknowledge this revision to receive a dialog command?
+    pub fn has_in_flight_dialog_commands(&self) -> bool {
+        matches!(&self.view.dialogs.in_flight, Some((_, commands)) if !commands.is_empty())
     }
 
     /// True when an imperative `showModal` command is staged or in flight to the host.
@@ -202,8 +201,10 @@ where
         if verdict != Verdict::Accepted {
             return Err(verdict);
         }
-        let flight = &mut self.view.dialogs.in_flight;
-        Ok(state::take_commands(flight, shown))
+        Ok(state::take_commands(
+            &mut self.view.dialogs.in_flight,
+            shown,
+        ))
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {

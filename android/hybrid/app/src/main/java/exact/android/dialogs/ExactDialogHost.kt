@@ -1231,6 +1231,7 @@ internal class ExactDialogHost(
                 }
             }
             presented[spec.node] = record
+            sheetCanvas.applyAuthoredScroll()
             updateSheet(record, spec, darkMode, density)
             dialog.show()
             if (recreatedSameSheet) {

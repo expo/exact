@@ -302,30 +302,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(ident) = identity(key) else {
             return Ok(None);
         };
-        let owner = match outer {
-            Some(value) => match identity(value) {
-                Some(key) => Some(key),
-                None => return Ok(None),
-            },
-            None => None,
-        };
+        let owner = outer.and_then(identity);
+        if outer.is_some() && owner.is_none() {
+            return Ok(None);
+        }
         let resolved = {
             let Some(windows) = self.window_reader() else {
                 return Ok(None);
             };
             let reader = self.core.reader();
-            let matches_id = |slot: SlotId| {
-                reader.get(slot).is_some_and(|row| {
-                    row.properties
-                        .owned(exact_core::scene_delta::StringProperty::Id)
-                        .ok()
-                        .flatten()
-                        .as_deref()
-                        == Some(list_id)
-                })
-            };
-            let resolve_slot = |slot: SlotId| -> Option<(SlotId, usize, f64)> {
-                if !matches_id(slot) {
+            let resolve_slot = |slot: SlotId| {
+                let row = reader.get(slot)?;
+                if row
+                    .properties
+                    .owned(exact_core::scene_delta::StringProperty::Id)
+                    .ok()??
+                    != list_id
+                {
                     return None;
                 }
                 let (list, _) = windows.get(slot)?;
@@ -339,31 +332,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         return None;
                     }
                 }
-                let index = list.index.borrow();
-                let pos = index.position(&ident)?;
-                let top = index.prefix(pos)?;
-                let port = self.core.scroll_port(slot)?;
-                let max_offset = physical_max(&index, &port);
-                if !top.is_finite() || !max_offset.is_finite() {
-                    return None;
-                }
-                let height = f64::from(port.height);
-                let top = top + f64::from(port.padding[0]);
-                let extent = index.height(pos)?;
-                let target = match block {
-                    "center" => top - (height - extent) / 2.,
-                    "end" => top + extent - height,
-                    "nearest" if top >= list.offset + index.leading() => top + extent - height,
-                    _ => top,
-                };
-                Some((slot, pos, target.clamp(0.0, max_offset)))
+                Some((slot, list.index.borrow().position(&ident)?))
             };
             match windows {
                 WindowReader::Single(parent, ..) => resolve_slot(parent),
                 WindowReader::Forest(windows) => windows.slots().find_map(resolve_slot),
             }
         };
-        let Some((slot, pos, target_offset)) = resolved else {
+        let Some((slot, pos)) = resolved else {
+            return Ok(None);
+        };
+        let canvas = cfg!(exact_android_canvas) && !force;
+        let target = |session: &Self| {
+            let list = session.list(slot)?;
+            let index = list.index.borrow();
+            let top = index.prefix(pos)?;
+            let port = session.core.scroll_port(slot)?;
+            let max_offset = physical_max(&index, &port);
+            if !top.is_finite() || !max_offset.is_finite() {
+                return None;
+            }
+            let height = f64::from(port.height);
+            let top = top + f64::from(port.padding[0]);
+            let extent = index.height(pos)?;
+            let end = top + extent - height;
+            let target = match block {
+                "center" => top - (height - extent) / 2.,
+                "end" => end,
+                "nearest" if canvas => list.observed_offset.clamp(top.min(end), top.max(end)),
+                "nearest" if top >= list.offset + index.leading() => end,
+                _ => top,
+            };
+            Some(target.clamp(0.0, max_offset))
+        };
+        let Some(mut offset) = target(self) else {
             return Ok(None);
         };
         // A directed reveal supersedes passive follow and anchors for its turn.
@@ -380,12 +382,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         // The clip may have moved within a quiet interval. Let the presenter
         // align an existing row using the actual, possibly unreported position.
-        if !force {
+        if !force && (!canvas || self.unmeasured_window_offset(slot).is_none()) {
             if let Some(row) = mounted(self) {
                 return Ok(Some(row));
             }
         }
-        self.report_window(slot, target_offset)?;
+        // The canvas aligns the measured wrapper. Its first band can still
+        // use estimates, even for mounted rows. Recompute the keyed target
+        // while sizes change, leaving edge actions for the host report.
+        for _ in 0..10_000 {
+            let frame = self.measure_window(slot, offset, !canvas)?;
+            if !canvas || frame.measured {
+                break;
+            }
+            let Some(next) = target(self) else { break };
+            offset = next;
+        }
         Ok(mounted(self))
     }
 
