@@ -3608,6 +3608,7 @@ grow = [
   [23, "Resolve Windows selections before layout and distinguish line breaks from font changes on painted rows (LLP 1197 D2)."],
   [24, "Follow the leading or trailing edge of a letter during Windows arrow movement before layout (LLP 1197 D2)."],
   [32, "Retain fenced code styles across local Windows edits and recheck possible closing fences (LLP 1197 D2)."],
+  [43, "Keep Windows Markdown list items and their continuations local and recheck changed item boundaries (LLP 1197 D2)."],
 ]
 
 [[piece]]
