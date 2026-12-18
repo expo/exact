@@ -97,6 +97,8 @@ The `core` unit in `loop/tables/units/core.toml` checks the family smoke cases. 
 
 The hourly acceptance commands are `cargo test -p exact-core`, `cargo test -p exact-core-http` and `cargo test -p exact-core-plan`. They run the complete suites, including the completion schedules, the ten-thousand-row controls and the plan census. The VM acceptance target is `cargo test -p exact-core --test slot_identity` within the core suite. Each suite keeps its failure seeds as tests. `exact-core-engine` implements the `engine/api` boundary for admitted format-6 plans. The hostless probes also exercise `CoreSession` directly.
 
+When a conditional returns fixed colours, the product generator includes every reachable colour even if only one branch calls a helper. A jump over an inlined helper skips that helper’s local cleanup. The plan reader strips only cleanup shared by both branches. A branch that returns a runtime value keeps the set open (`a_paint_choice_can_call_a_helper_in_just_its_last_arm`).
+
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
 
 When `top(nav)` chooses a font size, the generator checks both alternatives for named text styles. It links the reader for those styles even if only the second tab uses one. Two fixed sizes need no reader (`route_font_size_checks_closed_alternatives_for_named_text_styles`). For `min(-exact-body, 19px)`, the scene follows the host body size up to 19 px across tab changes and resizes (`route_font_size_tracks_the_selected_tab_and_the_host_body`).
@@ -930,6 +932,23 @@ still requires a new stacking pass. A product without that pass keeps
 the rank computed from the node itself
 (`a_label_update_keeps_the_verified_rank`).
 
+During a list refill, index a published row by slot and check its
+generation before using the stored position. Keep colliding generations
+under their full identities. Layout pages likewise compare the full key
+when a recycled node shares an index with a live node.
+
+A native refill can reuse navigation rows when the edits leave the
+routes, visited entries, back actions, headers and named targets unchanged.
+If the engine cannot establish that, rebuild the projection. The
+`refill_equivalence` tests compare both paths through scrolling, height
+changes, a route push and a tab badge update.
+
+The `hidden_bar_list` tests require the same counts of comparisons,
+bytes copied and sites projected when unrelated labels grow from two
+to 140. They compare against a full projection after refusal and retry,
+when a covered visit reveals a header, and when an edit replaces a
+scroll target, Back control or menu trigger.
+
 A first mount uses the slot plus one. For reused slots, index the
 generation and number by slot, and the slot identity by number. Keep
 each index in sorted pages of at most 256 entries. Split a full page
@@ -1126,7 +1145,7 @@ The AppKit engine resolves `scrollIntoView` in the ordered host command stream. 
 
 Native key input is limited to 256 UTF-8 bytes at decode and queue entry, including sessions without a key receiver. A Mac key event names one shown target. On AppKit, collect enabled listeners from the live target up to its modal boundary. Deliver `keycapture` from outermost to innermost, then `keydown` from the target outwards. A scalar shortcut owns the key. A handler that takes a keyboard record or contains an event command lets the key continue unless a committed action calls `stopPropagation()`. Resolve the key and record after any bound arguments. Recheck the target generation and availability after each action. Keeping one event preserves the original field's recording policy for the key and all writes in the turn. `secure_key_captured_by_parent_is_absent_from_the_recorder` checks this on a password field.
 
-Publication is separate from turn commit. Taking a revision freezes its core epoch. When the pending delta only updates nodes in place, the adapter rebuilds those nodes' rows beside its last projection and reads one row per updated node; a created, removed or moved node and a route change are published from the delta's records, child lists and the router's entries (C9.2). A recovery and the changes C9.2 names walk the reader, since their rows depend on nodes the delta does not name. Native navigation chrome also needs that comparison unless a row replacement preserves every input to the bar resolver (LLP 1270.007). A native catalogue's scene producer takes whole tables and compares them with the previous ones, so there a property-only revision still costs that comparison and a copy of the tables in proportion to the published nodes; a receipt input to `exact-scene` that takes the delta's rows removes it. A revision the producer refuses numbers no host node: numbering runs on a staged copy. Acknowledgement releases that epoch, even if a newer turn has committed. Refusal abandons that publication without acknowledging it or reclaiming slots from it. The next take is a fresh whole snapshot of the latest committed reader. A receipt for a different session or document generation is refused before either publisher changes.
+Publication is separate from turn commit. Taking a revision freezes its core epoch. When the pending delta only updates nodes in place, the adapter rebuilds those nodes' rows beside its last projection and reads one row per updated node; a created, removed or moved node and a route change are published from the delta's records, child lists and the router's entries (C9.2). A recovery, native navigation chrome and the changes C9.2 names walk the reader, since their rows depend on nodes the delta does not name. A native catalogue's scene producer takes whole tables and compares them with the previous ones, so there a property-only revision still costs that comparison and a copy of the tables in proportion to the published nodes; a receipt input to `exact-scene` that takes the delta's rows removes it. A revision the producer refuses numbers no host node: numbering runs on a staged copy. Acknowledgement releases that epoch, even if a newer turn has committed. Refusal abandons that publication without acknowledging it or reclaiming slots from it. The next take is a fresh whole snapshot of the latest committed reader. A receipt for a different session or document generation is refused before either publisher changes.
 
 A plan that calls `setRootFontSize` keeps the host's body size and the app's preference separately. A positive number fixes the size in points, a positive percentage follows the host and `medium` restores the host's size. The last valid command in a turn determines layout and inherited scene fonts in that revision. A refused turn keeps both prior values. A root-relative length reads the body even below a fixed-size parent. Resolve signed `rem` letter spacing against that body before measurement and inheritance. A descendant inherits the resulting distance in points. In a calculated font size, `rem` reads the session body font, percentages read the parent font, and viewport units read the current viewport in points. A resize or body-font change reevaluates the expressions that read that input and propagates changed sizes to their descendants. Box lengths that combine `rem` inside CSS math with the command still refuse at admission because their evaluator uses a fixed basis.
 
