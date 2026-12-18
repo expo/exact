@@ -144,8 +144,8 @@ impl Prefixes {
                 }
             }
         }
-        let (node, key) = best?;
-        self.entries[node].values_mut().nth(key)?.rule.as_mut()
+        let (node, index) = best?;
+        self.entries[node].values_mut().nth(index)?.rule.as_mut()
     }
 }
 
@@ -315,7 +315,7 @@ impl Table {
             .fetch
             .entries
             .iter()
-            .flatten()
+            .flat_map(BTreeMap::values)
             .filter_map(|filter| filter.rule.as_ref())
             .chain(self.calls.values())
             .filter_map(Armed::unmet)
