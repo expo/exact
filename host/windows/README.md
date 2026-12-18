@@ -324,6 +324,13 @@ Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
 These keys keep their order while Windows wraps the paragraph. Tab
 finishes the edits before moving focus.
 
+Place the caret at the end of a long note. Make the window taller,
+type until a word wraps and press Backspace to remove what you typed.
+Shorten the window again. The caret and the last word should stay
+visible. Scroll up until the caret leaves the field, then shorten the
+window again. The top line should stay in place even if part of it
+is out of view.
+
 Moving the window keeps a scrolled note in place. Try scrolling far
 enough to hide the caret, then resize the window or change the text
 size in Windows. The passage at the top should stay in view. Type a
