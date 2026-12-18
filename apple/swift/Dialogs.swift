@@ -823,8 +823,11 @@ final class DialogHost: NSObject, UIAdaptivePresentationControllerDelegate {
       controller = replacement
     }
     let dialog = row(id)
-    // UIKit can replace the presentation controller after dismissal.
-    if let sheet = controller as? SheetController, let dialog { configure(sheet, dialog) }
+    // Dismissal can clear the modal flag and replace the presentation controller.
+    if let sheet = controller as? SheetController, let dialog {
+      sheet.view.accessibilityViewIsModal = true
+      configure(sheet, dialog)
+    }
     let dialogKind = dialog?.kind
     if let host, let dialogKind, dialogKind == 2 || dialogKind == 3 {
       configurePopoverAnchor(

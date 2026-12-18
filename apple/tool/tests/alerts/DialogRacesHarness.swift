@@ -311,17 +311,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           && !sheetVC.isBeingPresented
       }
 
+      check(d.coversAccessibility(of: rootVC), "The open sheet must hide its presenter")
       let originalHeight = sheetVC.view.bounds.height
       d.close(10)
       let closed = await waitUntil {
         sheetVC.presentingViewController == nil && sheetVC.transitionCoordinator == nil
       }
       check(closed, "The sheet must finish closing before it reopens")
+      // UIKit can clear the modal flag on dismissal when accessibility is active.
+      sheetVC.view.accessibilityViewIsModal = false
       d.show(10, animated: false)
       await waitShown(10)
       check(
         abs(sheetVC.view.bounds.height - originalHeight) < 1,
         "Reopening a sheet must restore its content height")
+      check(d.coversAccessibility(of: rootVC), "The reopened sheet must hide its presenter")
 
       for growth: CGFloat in [80, 0] {
         s.nodes[10]!.height = Float(240 + growth)
