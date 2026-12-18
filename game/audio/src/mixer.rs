@@ -108,7 +108,8 @@ pub struct Rendered {
     pub ticks: Range<Tick>,
     /// The first frame's sample, counted from the mixer's first.
     pub first: u64,
-    /// Left then right, frame by frame, each within ±1.
+    /// Left then right, frame by frame. [`Mixer::render`] clamps each sample
+    /// to ±1. [`Mixer::render_unclamped`] preserves values beyond that range.
     pub samples: Vec<f32>,
     /// Each bus's level for each tick, the master first, in registration order.
     pub levels: Vec<(BusId, Vec<Level>)>,
@@ -427,6 +428,54 @@ impl Mixer {
     /// `[-1.0, 1.0]`, enabling opt-in pre-clamp music mixing (LLP 1183.024).
     /// Callers combining this with an external master gain keep `BusId::MASTER`
     /// at unity (`1.0`) so master gain is applied once before the final clamp.
+    ///
+    /// To check for clipping, [`Self::render`] already measures peaks before
+    /// clamping. To locate the peak, keep the unclamped samples. Each pair is
+    /// one stereo frame. [`Span`] counts frames from the start of the mix.
+    ///
+    /// Here the mixer has already played one tick. In the next tick a tap
+    /// ends before a drum and a bell overlap. Find the first frame that
+    /// reaches the peak and list the sounds playing then.
+    ///
+    /// ```
+    /// use exact_game_audio::{AudioFacts, Rendered};
+    /// use exact_game_core::Tick;
+    /// # use exact_game_audio::{Audio, AudioCommand, AudioKind, BusId, Gain, Mixer, Pitch, Play,
+    /// #     Samples, SoundId, Source, Stream, PLAY};
+    /// # use exact_game_core::CueKey;
+    /// # let hit = Source::Samples(Samples::mono(48_000, vec![24_576; 200]));
+    /// # let bank = Audio::new()
+    /// #     .sound("tap", hit.clone())
+    /// #     .sound("drum", hit.clone())
+    /// #     .sound("bell", hit);
+    /// # let mut mixer = Mixer::new(48_000, &bank);
+    /// # let mut stream = Stream::begin(1, Tick(0), 48_000, 60);
+    /// # let play = |name, n, offset| AudioCommand {
+    /// #     at: Tick(1), offset, kind: AudioKind::Play {
+    /// #         key: CueKey { tick: Tick(1), kind: PLAY.id, source: None, n },
+    /// #         play: Play { sound: SoundId::named(name), bus: BusId::MASTER, gain: Gain::UNITY,
+    /// #             pitch: Pitch::UNITY, place: None },
+    /// #     },
+    /// # };
+    /// # let hits = [play("tap", 0, 0), play("drum", 1, 400), play("bell", 2, 450)];
+    /// # mixer.push(&stream.batch(hits)).unwrap();
+    /// # mixer.render(Tick(0)..Tick(1), 60, &mut Rendered::default()).unwrap();
+    ///
+    /// let mut mix = Rendered::default();
+    /// mixer.render_unclamped(Tick(1)..Tick(2), 60, &mut mix).unwrap();
+    /// let facts = AudioFacts::from_rendered(&mix);
+    /// assert!(facts.clipped_samples > 0);
+    ///
+    /// let peak = mix.samples.iter()
+    ///     .position(|x| x.abs() == facts.peak_linear)
+    ///     .unwrap();
+    /// let frame = mix.first + (peak / 2) as u64;
+    /// let active: Vec<_> = mix.sounds.iter()
+    ///     .filter(|s| s.from <= frame && s.end.is_none_or(|end| frame < end))
+    ///     .map(|s| bank.sound_name(s.sound).unwrap())
+    ///     .collect();
+    /// assert_eq!(active, ["drum", "bell"]);
+    /// ```
     pub fn render_unclamped(
         &mut self,
         ticks: Range<Tick>,
