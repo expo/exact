@@ -130,7 +130,7 @@ import UIKit
     struct Position {
       var offset: CGPoint
       let leading: CGPoint
-      let height: CGFloat
+      let size: CGSize
       let top: Bool
       var bottom: Bool
       var left, right: Bool
@@ -138,13 +138,13 @@ import UIKit
         offset = scroll.contentOffset
         let inset = scroll.adjustedContentInset
         leading = CGPoint(x: inset.left, y: inset.top)
-        height = scroll.contentSize.height
+        size = scroll.contentSize
         top = offset.y <= -inset.top + 0.5
         bottom =
-          !top && offset.y >= height + inset.bottom - scroll.bounds.height - 0.5
+          !top && offset.y >= size.height + inset.bottom - scroll.bounds.height - 0.5
         left = offset.x <= -inset.left + 0.5
         right =
-          !left && offset.x >= scroll.contentSize.width + inset.right - scroll.bounds.width - 0.5
+          !left && offset.x >= size.width + inset.right - scroll.bounds.width - 0.5
       }
     }
     struct Policy: Equatable {
@@ -520,10 +520,14 @@ import UIKit
           terms.keyboard.bottom > 0 && content.bottom > old.content.bottom
           ? takeSearchOrigin(self, id, scroll) ?? floatingY : nil
         var shift = CGPoint(x: padding.left - old.padding.left, y: padding.top - old.padding.top)
-        // Only a list placement request follows new rows. Clearance alone
-        // keeps the last row above the obstruction.
-        let paddingGrowth = shift.y + (padding.bottom - old.padding.bottom)
-        if position.bottom && scroll.contentSize.height > position.height + paddingGrowth {
+        // Clearance alone keeps the last item visible. Appending content
+        // leaves the reader in place unless a list requests a new position.
+        let width = position.size.width + shift.x + (padding.right - old.padding.right)
+        let height = position.size.height + shift.y + (padding.bottom - old.padding.bottom)
+        if position.right && scroll.contentSize.width > width {
+          position.right = false
+        }
+        if position.bottom && scroll.contentSize.height > height {
           position.bottom = false
         }
         // UIKit may have moved the reader with a bar since the extent was sampled.
@@ -563,8 +567,6 @@ import UIKit
       }
       var affected = Set(scrollInsets.mounted.keys)
       if cover != scrollInsets.cover {
-        // A fit change can leave UIKit’s bounds and safe area unchanged.
-        refreshMountedOwners(self)
         for (route, ids) in scrollInsets.scrolls where !hasScrollInsetBar(route) {
           affected.formUnion(ids)
         }
@@ -622,7 +624,7 @@ import UIKit
       return previous
     }
     func restoreBarReader(_ scroll: UIScrollView, _ prior: ViewportScrollInsets.Position) {
-      guard prior.height == scroll.contentSize.height else { return }
+      guard prior.size.height == scroll.contentSize.height else { return }
       let live = ViewportScrollInsets.Position(scroll)
       let lost = prior.offset.y + prior.leading.y - live.offset.y - live.leading.y
       if prior.bottom ? !live.bottom : lost > 0.5 {
@@ -795,4 +797,7 @@ private func sendViewportSample<T: UIView>(
 
 @inline(__always) private func sampleViewGeometry<T: UIView>(_: T) -> Bool { false }
 
-@inline(__always) private func refreshMountedOwners<T: UIView>(_: T) {}
+@MainActor
+func isFixedCoverViewport(_ session: SessionView) -> Bool {
+  session.bounds.size == session.viewport && session.viewportCover
+}
