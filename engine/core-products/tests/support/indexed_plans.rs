@@ -1,4 +1,4 @@
-use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+use exact_plan::{asm::Asm, builder::PlanBuilder, Stdlib, TypeKind, Value};
 use std::{fmt::Write, fs, path::Path};
 
 /// Write release links whose bodies exceed the slice pattern cutoff, and a copy whose added
@@ -15,6 +15,11 @@ pub fn write(output: &Path) {
         let body = builder.constant(&Value::Number(f64::from(i) + 0.5));
         builder.derive(&format!("d{i}"), num, body);
     }
+    // Calls share one opcode but each needs its own selected handler.
+    let mut calls = Asm::new();
+    calls.number(1.5).call(Stdlib::Round).call(Stdlib::Floor);
+    let body = builder.code(calls);
+    builder.derive("rounded", num, body);
     for (name, plan) in [("indexed", indexed), ("capped", builder.finish().unwrap())] {
         fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();
         let links = exact_core_link::emit(&plan).unwrap();

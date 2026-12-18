@@ -58,12 +58,16 @@ fn indexed_release_bodies_match_lowering_and_refuse_foreign_wires() {
     assert!(wires >= 320);
 }
 
-/// Above the step cap, the table holds only the admitted wire bytes (LLP 1172.008.002 D1).
+/// The capped fixture uses five opcode handlers and two distinct standard calls.
 #[test]
 fn indexed_release_bodies_above_the_step_cap_lower_only_admitted_wires() {
     const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/capped.links.rs"));
     let source = include_str!(concat!(env!("OUT_DIR"), "/capped.links.rs"));
-    assert!(source.contains("Ok(i) => exact_core_eval::lower(BODIES[i].0),"));
+    assert!(!source.contains("exact_core_eval::lower("));
+    assert_eq!(source.matches("exact_core_eval::op::").count(), 5);
+    assert_eq!(source.matches("exact_core_eval::calls::").count(), 2);
+    assert!(source.contains("exact_core_eval::calls::floor"));
+    assert!(source.contains("exact_core_eval::calls::round"));
     assert!(!source.contains("exact_core_eval::Step {"));
     assert!(source.contains("opcodes: |_| true,"));
     let wires = check(

@@ -1,8 +1,4 @@
-use exact_plan::{
-    asm::{Arg, Asm},
-    builder::PlanBuilder,
-    Opcode, Plan, Stdlib, TypeKind, Value,
-};
+use exact_plan::{asm::Asm, builder::PlanBuilder, Opcode, Plan, Stdlib, TypeKind, Value};
 
 #[test]
 fn development_links_do_not_embed_app_operands_or_change_other_selections() {
@@ -68,28 +64,26 @@ fn plan_with_large_wire_bytes(body_count: usize, additions_per_body: usize) -> P
     builder.finish().unwrap()
 }
 
-/// Plans above the static body count or wire-byte cap keep only the admitted wire bytes and
-/// lower a hit on boot, still failing closed on invalid or unsupported bodies at build time
-/// (LLP 1172 P9, LLP 1172.008.002 D1).
+/// Large releases select handlers at build time and lower admitted bodies on boot.
 #[test]
 fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
     let over_count = plan_with_literal_bodies(4_100);
     assert_capped(&exact_core_link::emit(&over_count).unwrap());
 
-    // Exceeding the wire-byte cap with <= 4,096 distinct bodies also uses `lower`.
-    let over_bytes = plan_with_large_wire_bytes(300, 100);
-    let wire_bytes: usize = {
+    // The byte limit applies on both sides of the 256-pattern cutoff.
+    for (count, additions) in [(200, 150), (300, 100)] {
+        let plan = plan_with_large_wire_bytes(count, additions);
         let mut unique = std::collections::BTreeSet::new();
-        over_bytes.each_code(&mut |row| {
+        plan.each_code(&mut |row| {
             if row.len > 0 {
-                unique.insert(over_bytes.code(row));
+                unique.insert(plan.code(row));
             }
         });
+        assert_eq!(unique.len() <= 256, count <= 256);
         assert!(unique.len() <= 4_096);
-        unique.iter().map(|b| b.len()).sum()
-    };
-    assert!(wire_bytes > 262_144);
-    assert_capped(&exact_core_link::emit(&over_bytes).unwrap());
+        assert!(unique.iter().map(|b| b.len()).sum::<usize>() > 262_144);
+        assert_capped(&exact_core_link::emit(&plan).unwrap());
+    }
 
     // Fail closed when a capped plan carries an unsupported stdlib call.
     let unsupported = Stdlib::ALL
@@ -102,7 +96,7 @@ fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
     for _ in 0..unsupported.arity() {
         call_asm.number(0.0);
     }
-    call_asm.op(Opcode::Call, &[Arg::Enum(unsupported as u8)]);
+    call_asm.call(unsupported);
     let call_code = builder.code(call_asm);
     builder.derive("bad_call", num, call_code);
     let bad_call = builder.finish().unwrap();
@@ -118,13 +112,14 @@ fn large_plans_cap_static_body_tables_and_still_validate_at_build() {
 
 fn assert_capped(links: &str) {
     assert!(links.contains("static BODIES:"));
-    assert!(links.contains("Ok(i) => exact_core_eval::lower(BODIES[i].0),"));
+    assert!(!links.contains("exact_core_eval::lower("));
+    assert_eq!(links.matches("exact_core_eval::op::number").count(), 1);
+    assert!(!links.contains("exact_core_eval::calls::"));
     assert!(links.contains("opcodes: |_| true,"));
     assert!(!links.contains("exact_core_eval::Step {"));
     assert!(!links.contains("body: exact_core_eval::lower"));
 }
 
-/// Medium plans keep the static body table and small/reference plans stay byte-identical.
 #[test]
 fn medium_and_small_plans_keep_static_body_tables() {
     let medium = plan_with_literal_bodies(300);
