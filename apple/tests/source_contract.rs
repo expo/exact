@@ -816,7 +816,7 @@ fresh.replace([url], start: startPhoto, cancel: stopPhoto)
 precondition(attempted == firstTwelve + [url] && !fresh.exhausted)
 precondition(ImagePriority.visible > .nearby && ImagePriority.nearby > .lookahead)
 for active in 0...24 {
-  for (priority, cap) in [(ImagePriority.visible, 24), (.nearby, 12), (.lookahead, 6), (.behind, 6), (.prefetch, 6)] {
+  for (priority, cap) in [(ImagePriority.visible, 24), (.nearby, 6), (.lookahead, 6), (.behind, 6), (.prefetch, 6)] {
     precondition(priority.canFetch(active: active, limit: 24, lookahead: 6) == (active < cap), "wrong fetch cap at \(active)")
   }
 }

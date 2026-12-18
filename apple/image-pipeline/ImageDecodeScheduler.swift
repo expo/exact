@@ -129,7 +129,7 @@ enum ImagePriority: Int, Comparable {
 
   func canFetch(active: Int, limit: Int, lookahead: Int) -> Bool {
     active < limit
-      && (self == .visible || (self == .nearby && active < limit / 2) || active < lookahead)
+      && (self == .visible || active < lookahead)
   }
 
   var taskPriority: Float {
