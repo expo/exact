@@ -818,14 +818,17 @@ struct TextAreaProbeMain {
 
     // UIKit must see the replacement in the live editor. Only the typed keys go to the app.
     single.text = ""
+    single.frame.size.width = 20
     let beforeReply = g_posted_texts.count
     var edits = [String]()
     let observe = UIAction { _ in edits.append(single.text ?? "") }
     single.addAction(observe, for: .editingChanged)
     single.insertText("ab")
+    single.layoutIfNeeded()
     s.texts[1] = "AB"
     host.fieldFace(1)
     host.settleFields()
+    check(!single.layer.needsLayout(), "controlled reply left the caret layout pending")
     single.insertText("7")
     single.removeAction(observe, for: .editingChanged)
     check(edits == ["ab", "AB", "AB7"], "controlled reply reset the live editor: \(edits)")

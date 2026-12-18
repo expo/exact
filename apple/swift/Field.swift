@@ -280,11 +280,12 @@ extension SessionView: UITextFieldDelegate {
       listensToFieldEdits(),
       let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
     {
-      // Assigning text can discard keys UIKit is still delivering. Replace through
-      // the live editor and keep its synchronous change out of the app's input stream.
+      // Assigning text can drop pending keys. Suppress the live replacement's echo
+      // and finish layout so a wider value keeps the caret in view.
       field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       field.replace(range, withText: value)
       field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
+      field.layoutIfNeeded()
     } else {
       input.textInputText = value
     }
