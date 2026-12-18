@@ -4,6 +4,9 @@ import java.nio.ByteBuffer
 
 internal const val FIELD_COMMANDS = true
 
+internal fun ByteBuffer.blursSurface(surface: Int, top: Int): Boolean =
+    surface == top && (position() + 4 until limit() step 24).any { getInt(it) == 4 }
+
 // Pass each run of reveals, including its insets, to the canvas in authored order.
 internal inline fun ByteBuffer.applyFieldCommands(reveal: (ByteBuffer, Boolean) -> Unit, focus: (Int) -> Unit) {
     val end = limit()

@@ -319,3 +319,177 @@ fn the_new_editor_and_keyed_reveal_share_one_ordered_frame() {
     assert_eq!(*focus, [editor, 3, 0, 0, 0, 0]);
     assert!(session.take_delta().is_none());
 }
+
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+const EDITOR: &str = r#"component App:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+    showModal("editor")
+    focus("query")
+  action done:
+    close("editor")
+    focus("search")
+  view:
+    column:
+      input id="search" aria-label="Search" testId="search" height=48
+      button "Edit" press=edit testId="edit"
+      text edits.toString() testId="edits"
+      dialog id="editor" closedby="any" testId="editor":
+        column:
+          input id="title" aria-label="Title" testId="title" height=48
+          input id="query" aria-label="Query" testId="query" height=48
+          button "Done" press=done testId="done"
+"#;
+
+/// Apply and acknowledge every frame. Return each focus command with the dialog on top of
+/// the host's stack when it arrived: the host takes that dialog's fields, or the page's.
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+fn focus_surfaces(session: &mut Session, scene: &mut wire::Mirror) -> Vec<(u32, Option<u32>)> {
+    let mut out = Vec::new();
+    for _ in 0..8 {
+        let Some(delta) = session.take_delta() else {
+            return out;
+        };
+        scene.apply(delta);
+        let top = scene
+            .dialogs
+            .as_ref()
+            .and_then(|t| t.open_stack.last().copied());
+        out.extend(
+            scene
+                .reveals
+                .iter()
+                .filter(|r| r[1] == 3)
+                .map(|r| (r[0], top)),
+        );
+        assert!(session.acknowledge_in_flight());
+    }
+    panic!("the session kept publishing");
+}
+
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+#[test]
+fn focus_after_show_modal_or_close_reaches_the_surface_the_action_left_on_top() {
+    for source in [
+        EDITOR.to_owned(),
+        EDITOR.replace("    edits = edits + 1\n", ""),
+    ] {
+        let mut session = boot_app(&source).unwrap();
+        let mut scene = wire::Mirror::default();
+        assert!(focus_surfaces(&mut session, &mut scene).is_empty());
+        let editor = scene.any_by_test_id("editor")[0];
+        let query = scene.any_by_test_id("query")[0];
+        let search = scene.by_test_id("search").unwrap();
+
+        press(&mut session, &scene, "edit");
+        assert_eq!(
+            focus_surfaces(&mut session, &mut scene),
+            [(query, Some(editor))],
+            "the second field of the dialog opened by the same action"
+        );
+
+        let done = scene.any_by_test_id("done")[0];
+        assert!(session.press(scene.revision, done, scene.nodes[&done].generation, 1));
+        assert_eq!(
+            focus_surfaces(&mut session, &mut scene),
+            [(search, None)],
+            "the page field once the same action closed the dialog"
+        );
+    }
+}
+
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+#[test]
+fn neither_a_refused_dialog_revision_nor_a_refused_command_tail_replays_focus() {
+    for refuse_tail in [false, true] {
+        let mut session = boot_app(EDITOR).unwrap();
+        let mut scene = wire::Mirror::default();
+        assert!(focus_surfaces(&mut session, &mut scene).is_empty());
+        press(&mut session, &scene, "edit");
+        scene.apply(session.take_delta().unwrap());
+        assert!(scene.reveals.is_empty());
+        if refuse_tail {
+            assert!(session.acknowledge_in_flight());
+            scene.apply(session.take_delta().unwrap());
+            let query = scene.any_by_test_id("query")[0];
+            assert_eq!(scene.reveals, [[query, 3, 0, 0, 0, 0]]);
+        }
+        let exact_android::flight::FlightState::InFlight {
+            flight_seq,
+            revision,
+            generation,
+            ..
+        } = session.flight_state()
+        else {
+            panic!("missing flight")
+        };
+        assert!(!session.refuse_delta(flight_seq + 1, revision, generation));
+        assert!(session.refuse_delta(flight_seq, revision, generation));
+        assert!(focus_surfaces(&mut session, &mut scene).is_empty());
+    }
+}
+
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+#[test]
+fn a_dialog_invoker_and_theme_refresh_focus_the_new_surface() {
+    let source = EDITOR
+        .replace("    edits = edits + 1\n", "")
+        .replace("    showModal(\"editor\")\n", "")
+        .replace(
+            "press=edit",
+            r#"commandfor="editor" command="show-modal" press=edit"#,
+        );
+    let mut session = boot_app(&source).unwrap();
+    let mut scene = wire::Mirror::default();
+    assert!(focus_surfaces(&mut session, &mut scene).is_empty());
+    let editor = scene.any_by_test_id("editor")[0];
+    let query = scene.any_by_test_id("query")[0];
+    for refresh in [true, false] {
+        press(&mut session, &scene, "edit");
+        if refresh {
+            assert!(session.set_dark(true));
+        }
+        assert_eq!(
+            focus_surfaces(&mut session, &mut scene),
+            [(query, Some(editor))],
+            "a previous close must not suppress a new open"
+        );
+        let done = scene.any_by_test_id("done")[0];
+        assert!(session.press(scene.revision, done, scene.nodes[&done].generation, 1));
+        assert_eq!(
+            focus_surfaces(&mut session, &mut scene),
+            [(scene.by_test_id("search").unwrap(), None)]
+        );
+    }
+}
+
+#[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+#[test]
+fn closing_focus_precedes_the_next_revision_from_the_close_handler() {
+    let source = EDITOR
+        .replace("  view:", "  action closed:\n    edits = edits + 1\n    focus(\"other\")\n  view:")
+        .replace("      button \"Edit\"", "      input id=\"other\" aria-label=\"Other\" testId=\"other\" height=48\n      button \"Edit\"")
+        .replace("closedby=", "close=closed closedby=");
+    let mut session = boot_app(&source).unwrap();
+    let mut scene = wire::Mirror::default();
+    assert!(focus_surfaces(&mut session, &mut scene).is_empty());
+    let search = scene.by_test_id("search").unwrap();
+    let other = scene.by_test_id("other").unwrap();
+    press(&mut session, &scene, "edit");
+    focus_surfaces(&mut session, &mut scene);
+    let done = scene.any_by_test_id("done")[0];
+    assert!(session.press(scene.revision, done, scene.nodes[&done].generation, 1));
+    scene.apply(session.take_delta().unwrap());
+    assert!(scene.reveals.is_empty());
+    let revision = scene.revision;
+    assert!(session.take_delta().is_none());
+    assert!(session.acknowledge_in_flight());
+    scene.apply(session.take_delta().unwrap());
+    assert_eq!(scene.revision, revision);
+    assert!(scene.dialogs.as_ref().unwrap().open_stack.is_empty());
+    assert_eq!(scene.reveals, [[search, 3, 0, 0, 0, 0]]);
+    assert!(session.acknowledge_in_flight());
+    assert_eq!(focus_surfaces(&mut session, &mut scene), [(other, None)]);
+    assert!(scene.revision > revision);
+}

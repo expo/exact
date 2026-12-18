@@ -173,6 +173,15 @@ where
         }
     }
 
+    /// The host applies the current scene's dialog transitions only after acceptance.
+    pub fn has_frame_dialog_commands(&self) -> bool {
+        self.view
+            .dialogs
+            .in_flight
+            .as_ref()
+            .is_some_and(|(_, batch)| !batch.is_empty())
+    }
+
     /// True when an imperative `showModal` command is staged or in flight to the host.
     pub fn has_pending_dialog_show(&self) -> bool {
         let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);

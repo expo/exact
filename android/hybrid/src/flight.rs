@@ -145,9 +145,7 @@ impl Session {
             if !dialog_commands.is_empty() {
                 let _ = self.apply_dialog_commands(&dialog_commands);
             }
-            if !self.dialogs.deferred_invokers.is_empty() {
-                self.flush_deferred_invokers(self.dialogs.last_now_ms);
-            }
+            self.flush_deferred_invokers(self.dialogs.last_now_ms);
         }
         true
     }
@@ -166,6 +164,8 @@ impl Session {
             if self.engine.refuse(ack) != Verdict::Accepted {
                 return false;
             }
+            #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+            self.host_commands.clear();
             self.need_whole_delta = !skip_reset;
         } else {
             self.pending_theme_refresh = true;
@@ -190,6 +190,15 @@ impl Session {
     pub fn take_delta(&mut self) -> Option<&[u8]> {
         if self.flight.is_in_flight() {
             return None;
+        }
+        // Deliver the accepted scene's commands with its dialog stack before
+        // another revision can replace their targets.
+        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        if !self.host_commands.is_empty() {
+            let h = self.snapshot.header;
+            self.encode_tail_only(h.revision, h.generation);
+            self.loan(false, true);
+            return Some(&self.delta_buf);
         }
         let rev = {
             let mut chosen = None;
@@ -286,15 +295,13 @@ impl Session {
             if self.roots.is_empty() {
                 return None;
             }
+            #[cfg(all(exact_native, exact_dialogs))]
+            self.flush_deferred_invokers(self.dialogs.last_now_ms);
             let whole = self.pending_theme_refresh || self.need_whole_delta;
             if whole {
                 self.pending_theme_refresh = false;
                 self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
             } else {
-                #[cfg(all(exact_native, exact_dialogs))]
-                if !self.dialogs.deferred_invokers.is_empty() {
-                    self.flush_deferred_invokers(self.dialogs.last_now_ms);
-                }
                 if !self.has_pending_revision() {
                     return None;
                 }
@@ -317,7 +324,15 @@ impl Session {
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;
         self.pending_theme_refresh = false;
         let whole = rev.header.whole != 0 || force_whole;
+        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        let held = (self.engine.has_frame_dialog_commands()
+            || !self.dialogs.deferred_invokers.is_empty())
+        .then(|| std::mem::take(&mut self.host_commands));
         self.encode_delta(&rev, &renewed, force_whole);
+        #[cfg(all(exact_native, exact_dialogs, exact_field_commands))]
+        if let Some(commands) = held {
+            self.host_commands = commands;
+        }
         if self.seed_eager_ack {
             let _ = self.engine.acknowledge(ack);
             self.need_whole_delta = false;

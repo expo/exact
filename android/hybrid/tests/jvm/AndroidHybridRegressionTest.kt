@@ -287,6 +287,10 @@ object AndroidHybridRegressionTest {
         val margin = intArrayOf(2, 0, 64, 0, 0, 0)
         val reveal = intArrayOf(2, 1, 0, 3, 1, 0)
         val mixed = commands(blur, margin, reveal, focus, reveal, blur)
+        check(mixed.blursSurface(0, 0)) { "dismiss must not restore a blurred page field" }
+        check(!mixed.blursSurface(0, 7)) { "a dialog blur must leave the page restoration intact" }
+        check(commands(reveal, blur, focus).blursSurface(7, 7)) { "a blur may follow a reveal" }
+        check(!commands(reveal, focus).blursSurface(7, 7)) { "focus alone must not cancel restoration" }
         val order = mutableListOf<Int>()
         val finalBatches = mutableListOf<Boolean>()
         mixed.applyFieldCommands({ batch, finalBatch ->
@@ -485,7 +489,7 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int) {
+        fun style(flags: Int, lines: Int = 0) {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
@@ -493,8 +497,10 @@ object AndroidHybridRegressionTest {
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
             buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            if (lines > 1) buf.putInt(lines)
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
+            requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf)
@@ -502,6 +508,10 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
+        style(0x8f, 2)
+        style(0x8f, 3)
+        check(!label.singleLine && label.ellipsize)
+        requireHybridEquals(label.text, label.layoutText(label.text), "keep hard breaks")
         style(0x0f)
         check(!label.singleLine && !label.ellipsize)
         requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")

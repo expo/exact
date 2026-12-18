@@ -38,7 +38,7 @@ internal class ExactDialogHost(
     fun hasOpenDialog(): Boolean = false
     fun topFields(): ExactFieldHost? = null
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
-    fun sync(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}
+    @Suppress("UNUSED_PARAMETER") fun sync(darkMode: Boolean, commands: ByteBuffer?) {}
     fun layoutFrame() {}
     fun invalidateCanvases() {}
     fun onThemeChanged(@Suppress("UNUSED_PARAMETER") darkMode: Boolean) {}

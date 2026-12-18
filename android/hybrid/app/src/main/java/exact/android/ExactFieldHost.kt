@@ -1148,8 +1148,9 @@ internal class ExactFieldHost(
         val node = scene.nodes[id] ?: return
         val generation = node.generation
         val edit = binding.view
+        // A shown dialog has a view root before its first traversal attaches the editor.
         if (binding.generation != generation || node.inert || node.isCovered || node.isDisabled ||
-            node.isReadonlyField || !edit.isAttachedToWindow || !edit.isShown || !edit.requestFocus()
+            node.isReadonlyField || !edit.isShown || !edit.requestFocus()
         ) return
         savedFocusByScope.remove(scene.enclosingEntryVisit(id))
         // Let Android attach the input connection first. A later command in the
@@ -1181,17 +1182,12 @@ internal class ExactFieldHost(
     fun restoreDeferredFocus() {
         pruneStaleFocusScopes()
         if (suppressFocusRestore() || bindings.isEmpty() || savedFocusByScope.isEmpty()) return
-        for (binding in bindings.values) {
-            if (binding.view.isFocused) return
-        }
+        if (bindings.values.any { it.view.isFocused }) return
         restoreSavedFocusIfEligible(bindings.keys)
     }
 
     fun restoreFocusIfLive(saved: SavedFieldFocus): Boolean {
-        if (suppressFocusRestore()) return false
-        for (binding in bindings.values) {
-            if (binding.view.isFocused) return false
-        }
+        if (suppressFocusRestore() || bindings.values.any { it.view.isFocused }) return false
         val binding = bindings[saved.nodeId] ?: return false
         val node = scene.nodes[saved.nodeId] ?: return false
         if (binding.generation != saved.generation || node.generation != saved.generation ||

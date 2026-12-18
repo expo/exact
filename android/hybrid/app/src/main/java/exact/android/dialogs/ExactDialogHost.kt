@@ -523,7 +523,7 @@ internal class ExactDialogHost(
         openOrder.addAll(decoded.second)
     }
 
-    fun sync(darkMode: Boolean) {
+    fun sync(darkMode: Boolean, commands: ByteBuffer?) {
         awaitingRecoverySync = false
         val themeChanged = pendingThemeRebuild || darkMode != lastDarkMode
         pendingThemeRebuild = false
@@ -538,10 +538,13 @@ internal class ExactDialogHost(
         }
         val desiredSet = desiredOrder.toHashSet()
 
-        for (id in ArrayList(presented.keys)) {
-            if (!desiredSet.contains(id)) {
-                dismissProgrammatically(id)
-            }
+        for (held in ArrayList(presented.values)) {
+            if (held.spec.node in desiredSet) continue
+            // Android posts onDismiss after this batch has already cleared the field.
+            if (FIELD_COMMANDS && activityActive &&
+                commands?.blursSurface(held.restoreParentDialogId, desiredOrder.lastOrNull() ?: 0) == true
+            ) held.restoreFieldFocus = null
+            dismissProgrammatically(held.spec.node)
         }
 
         // Preserve modal stack z-order: if any dialog at index `k` needs recreation (generation,
