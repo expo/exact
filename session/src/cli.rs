@@ -1346,9 +1346,10 @@ pub fn verify(request: &Request) -> Outcome {
             offline_images: offline_images(),
         });
         let info = ask(client, op, pick!(Answer::Handle, h => h))?;
-        let at_once = request.flags.get("handle").copied().unwrap_or(false);
-        let within_ms = if at_once { 0 } else { VERIFY_WAIT_MS };
-        match wait_handle(client, info.handle.clone(), within_ms) {
+        if request.flag("handle") {
+            return Ok(handle_outcome(info, client.checkpoint()));
+        }
+        match wait_handle(client, info.handle.clone(), VERIFY_WAIT_MS) {
             Err(d) if d.id == ids::SESSION_WAIT_MISSED.name => {
                 let handles = ask(client, Op::Handles, pick!(Answer::Handles, h => h))?;
                 let now = handles.into_iter().find(|h| h.handle == info.handle);
