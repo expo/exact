@@ -45,11 +45,10 @@ func resolveMacFont(
 
 func macNumericFont(_ font: NSFont, _ numeric: UInt32) -> NSFont {
   guard numeric == 1 else { return font }
-  let desc = font.fontDescriptor.addingAttributes([
-    .featureSettings: [
-      [.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]
-    ]
-  ])
+  let settings: [[NSFontDescriptor.FeatureKey: Int]] = [
+    [.typeIdentifier: kNumberSpacingType, .selectorIdentifier: kMonospacedNumbersSelector]
+  ]
+  let desc = font.fontDescriptor.addingAttributes([.featureSettings: settings])
   return NSFont(descriptor: desc, size: font.pointSize) ?? font
 }
 
