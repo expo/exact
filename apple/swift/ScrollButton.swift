@@ -1,6 +1,6 @@
 import UIKit
 
-class SceneButtonBase: UIButton, SceneTapTarget {
+class SceneButtonBase: UIButton, ScrollPressTracking {
   var pressOrigin: CGPoint?
 
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {

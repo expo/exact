@@ -1,11 +1,13 @@
 import UIKit
 
+protocol SceneTapTarget: AnyObject {}
+
 @MainActor
-protocol SceneTapTarget: UIControl {
+protocol ScrollPressTracking: UIControl, SceneTapTarget {
   var pressOrigin: CGPoint? { get set }
 }
 
-extension SceneTapTarget {
+extension ScrollPressTracking {
   func beginPress(_ touch: UITouch) {
     let inScroll = sequence(first: self as UIView, next: \.superview).contains {
       $0 is SceneTapScroll
@@ -24,7 +26,7 @@ extension SceneTapTarget {
   }
 }
 
-class SceneControlBase: UIControl, SceneTapTarget {
+class SceneControlBase: UIControl, ScrollPressTracking {
   var pressOrigin: CGPoint?
 
   override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
