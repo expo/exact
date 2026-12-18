@@ -133,6 +133,61 @@ internal object ImageEventsTest {
             show(1 to "exact-vec:0,0,24,24,1:M0,0;L1,1;Z;")
             drain()
             expect("17/1/1/$IMAGE_LOAD")
+
+            // A covered route cannot accept the cached failure. Its sibling can still load.
+            fun cover(covered: Boolean) {
+                scene.revision++
+                scene.nodes[3] = SceneNode(3).apply { flags = if (covered) FLAG_COVERED else 0 }
+                scene.nodes.getValue(1).parentId = 3
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            }
+            show(missing, 2 to good.second)
+            cover(true)
+            drain()
+            expect("19/2/1/$IMAGE_LOAD")
+            check(delivered.isEmpty()) { "covered image posted $delivered" }
+            cover(false)
+            drain()
+            expect("20/1/1/$IMAGE_ERROR")
+            cover(true)
+            cover(false)
+            store.drainReadyUrls(ArrayList())
+            check(delivered.isEmpty()) { "an accepted result was replayed" }
+
+            // Both listeners share a response while the first is temporarily inert.
+            val shared = "https://example.invalid/inert.png"
+            show(1 to shared, 2 to shared)
+            val finish = checkNotNull(replies.poll(5, TimeUnit.SECONDS))
+            scene.nodes.getValue(1).inert = true
+            finish(HttpReply(404, emptyList(), null))
+            drain()
+            expect("23/2/1/$IMAGE_ERROR")
+            check(delivered.isEmpty())
+            scene.nodes.getValue(1).inert = false
+            scene.revision++
+            syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            drain()
+            expect("24/1/1/$IMAGE_ERROR")
+
+            // A publication can disable the target before the owner retries its result.
+            show(good)
+            drain()
+            scene.nodes.getValue(1).flags = FLAG_DISABLED
+            scene.revision++
+            syncSceneImageDemands(scene, store, 1f, 100f, 100f)
+            expect("25/1/1/$IMAGE_LOAD", retry = true)
+            check(delivered.isEmpty()) { "disabled image retried $delivered" }
+            show(good)
+            drain()
+            expect("27/1/1/$IMAGE_LOAD")
+
+            show(missing)
+            cover(true)
+            drain()
+            check(delivered.isEmpty())
+            show(good)
+            drain()
+            expect("30/1/1/$IMAGE_LOAD")
             check(delivered.isEmpty() && pending.isEmpty())
         } finally {
             store.shutdown()

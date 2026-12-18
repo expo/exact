@@ -15,6 +15,7 @@ import exact.android.HTTP_PRIORITY_NORMAL
 import exact.android.HttpCallHandle
 import exact.android.HttpTransport
 import exact.android.IMAGE_BODY_CEILING_BYTES
+import exact.android.IMAGE_EVENTS
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -39,9 +40,7 @@ data class ImageDemandSpec(
     val heightPx: Int,
     val fit: Int,
     val priority: Int,
-) {
-    internal var nodeId = 0
-}
+) : ImageTarget()
 
 /**
  * Prioritized, decoupled Android image pipeline with size-bucketed RAM LRU, `onTrimMemory`
@@ -54,8 +53,7 @@ class ImageStore(
     private val transport: HttpTransport,
     private val address: (String) -> String,
     private val onBatchReady: () -> Unit,
-) {
-    internal var results: ImageResults? = null
+) : ImageEventHost() {
     private val maxRamBytes = (Runtime.getRuntime().maxMemory() / 8L)
         .coerceIn(12L * 1024L * 1024L, 32L * 1024L * 1024L)
         .toInt()
@@ -78,16 +76,11 @@ class ImageStore(
         @Volatile var handle: HttpCallHandle? = null,
         @Volatile var cancelled: Boolean = false,
         var completed: Boolean = false,
-    ) {
-        private var listeners: MutableMap<ImageRequest, ImageCacheKey>? = null
-
+    ) : FlightTargets() {
         /** Attach a demand if this flight is still open; returns false once cancelled or completed. */
-        fun addDemand(key: ImageCacheKey, priority: Int, request: ImageRequest? = null): Boolean = synchronized(this) {
+        fun addDemand(key: ImageCacheKey, priority: Int, spec: ImageDemandSpec? = null): Boolean = synchronized(this) {
             if (cancelled || completed) return false
-            if (request != null) {
-                val targets = listeners ?: LinkedHashMap<ImageRequest, ImageCacheKey>().also { listeners = it }
-                targets[request] = key
-            }
+            if (IMAGE_EVENTS) listen(spec, key)
             val prev = demands[key]
             demands[key] = if (prev != null) maxOf(prev, priority) else priority
             true
@@ -104,16 +97,6 @@ class ImageStore(
             }
             completed = true
             null
-        }
-
-        /** A failed fetch has no decoded keys. A shared fetch can decode only some sizes. */
-        fun finish(results: ImageResults, decoded: Set<ImageCacheKey>): Boolean = synchronized(this) {
-            completed = true
-            if (cancelled) return false
-            val targets = listeners ?: return false
-            listeners = null
-            for ((request, key) in targets) results.complete(request, key in decoded)
-            true
         }
 
         /** Install network handle atomically; cancels it immediately if flight was already cancelled. */
@@ -196,7 +179,7 @@ class ImageStore(
             val url = pendingUrls.poll() ?: break
             out.add(url)
         }
-        if (!shutdown.get()) results?.flush()
+        if (IMAGE_EVENTS && !shutdown.get()) flushTargets()
     }
 
     private fun scheduleBatch() {
@@ -214,20 +197,17 @@ class ImageStore(
     /** Trigger prefetch/fetches directly from committed scene delta nodes and cancel retired URLs. */
     fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>) {
         if (shutdown.get()) return
-        results?.sync()
+        if (IMAGE_EVENTS && syncTargets()) scheduleBatch()
         val liveUrls = HashSet<String>(liveSpecs.size)
         for (spec in liveSpecs) {
             if (spec.url.isEmpty()) continue
-            val request = results?.request(spec.nodeId, spec.url)
+            if (IMAGE_EVENTS) watch(spec)
             if (spec.url.startsWith("exact-vec:")) {
-                if (request != null) {
-                    results?.complete(request, true)
-                    scheduleBatch()
-                }
+                if (IMAGE_EVENTS && reportCached(spec, true)) scheduleBatch()
                 continue
             }
             liveUrls.add(spec.url)
-            requestIfNeeded(spec.url, spec.widthPx, spec.heightPx, spec.fit, spec.priority, request)
+            requestIfNeeded(cacheKey(spec.url, spec.widthPx, spec.heightPx, spec.fit), spec.priority, spec)
         }
         val it = flights.entries.iterator()
         while (it.hasNext()) {
@@ -244,44 +224,34 @@ class ImageStore(
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         cache.get(key)?.let { return it }
         if (!shutdown.get()) {
-            requestIfNeeded(url, reqWidthPx, reqHeightPx, fit, HTTP_PRIORITY_HIGH)
+            requestIfNeeded(key, HTTP_PRIORITY_HIGH, null)
         }
         return null
     }
 
-    private fun requestIfNeeded(
-        url: String,
-        reqWidthPx: Int,
-        reqHeightPx: Int,
-        fit: Int,
-        priority: Int,
-        request: ImageRequest? = null,
-    ) {
+    private fun requestIfNeeded(key: ImageCacheKey, priority: Int, spec: ImageDemandSpec?) {
         if (shutdown.get()) return
+        val url = key.url
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val assetPath = if (isHttp) null else bundledAssetPath(url)
-        val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
         val loaded = cache.get(key) != null
-        val failed = if (isHttp) {
+        val failed = !loaded && if (isHttp) {
             failedHttp[url]?.let { isHttpRetrySuppressed(it, SystemClock.uptimeMillis()) } == true
         } else {
             assetPath == null || failedAssets.contains(url)
         }
         if (loaded || failed) {
-            if (request != null) {
-                results?.complete(request, loaded)
-                scheduleBatch()
-            }
+            if (IMAGE_EVENTS && reportCached(spec, loaded)) scheduleBatch()
             return
         }
 
         val flight = Flight(url)
-        flight.addDemand(key, priority, request)
+        flight.addDemand(key, priority, spec)
         while (true) {
             if (shutdown.get()) return
             val existing = flights.putIfAbsent(url, flight)
             if (existing == null) break
-            if (existing.addDemand(key, priority, request)) return
+            if (existing.addDemand(key, priority, spec)) return
             // Existing flight already completed or was cancelled; remove stale map entry and retry.
             flights.remove(url, existing)
         }
@@ -370,7 +340,7 @@ class ImageStore(
     private fun failFetch(flight: Flight, status: Int) {
         if (!flight.cancelled && !shutdown.get()) {
             recordHttpFailure(flight.url, status, SystemClock.uptimeMillis())
-            if (results?.let { flight.finish(it, emptySet()) } == true) scheduleBatch()
+            if (IMAGE_EVENTS && finishFlight(flight)) scheduleBatch()
         }
         flight.cancel()
         flights.remove(flight.url, flight)
@@ -515,14 +485,13 @@ class ImageStore(
         storeUrl: String?,
     ) {
         val processed = HashSet<ImageCacheKey>(4)
-        val decoded = results?.let { HashSet<ImageCacheKey>() }
         var anyDecoded = false
         while (true) {
             val key = flight.nextUnprocessedOrComplete(processed) ?: break
             processed.add(key)
             if (flight.cancelled || shutdown.get()) return
             if (cache.get(key) != null) {
-                decoded?.add(key)
+                if (IMAGE_EVENTS) flight.decoded(key)
                 anyDecoded = true
                 continue
             }
@@ -530,7 +499,7 @@ class ImageStore(
             if (bmp != null) {
                 bmp.prepareToDraw()
                 cache.put(key, bmp)
-                decoded?.add(key)
+                if (IMAGE_EVENTS) flight.decoded(key)
                 anyDecoded = true
             }
         }
@@ -549,7 +518,7 @@ class ImageStore(
         } else if (processed.isNotEmpty() && assetPath == null) {
             recordHttpFailure(flight.url, 422, SystemClock.uptimeMillis())
         }
-        val completed = results?.let { flight.finish(it, decoded.orEmpty()) } == true
+        val completed = IMAGE_EVENTS && finishFlight(flight)
         if (anyDecoded || completed) scheduleBatch()
     }
 

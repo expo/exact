@@ -327,10 +327,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-app-sources --has-video --has-transforms --has-layout-motion "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-routes --tier2-text --has-paragraphs --has-wakelock --has-root-settings --has-image-events \
+    --has-font-typography --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-date-picker --has-routes --tier2-text --has-paragraphs --has-wakelock --has-root-settings --has-image-events \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_ibc has_video has_transforms has_layout_motion has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_routes has_tier2 has_paragraphs has_wakelock has_root_settings has_image_events < "$stage/plan-flags"
+    has_font_typography has_color_scheme has_accent_color has_colour_roles has_dialogs has_date_picker has_routes has_tier2 has_paragraphs has_wakelock has_root_settings has_image_events < "$stage/plan-flags"
 rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ "$has_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
@@ -382,6 +382,9 @@ if [ "$has_video" = "1" ]; then
 fi
 if [ "$has_dialogs" = "1" ]; then
     rustflags="--cfg exact_dialogs $rustflags"
+fi
+if [ "$has_date_picker" = 1 ]; then
+    rustflags="--cfg exact_date_input $rustflags"
 fi
 if [ "$has_predictive_back" = "1" ]; then
     rustflags="--cfg exact_back_fence $rustflags"
@@ -696,6 +699,9 @@ echo "[3/6] Compiling Kotlin/Java sources..."
 set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = ExactPickerHostStub.kt ] && [ "$has_date_picker" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/pickers/ExactPickerHost.kt"
+    fi
     if [ "$base" = SettingsStub.kt ] && [ "$has_root_settings" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/settings/Settings.kt"
     fi
@@ -828,8 +834,11 @@ fi
 if [ "$has_images" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
-        if [ "$has_image_events" != "1" ] && [ "${imf##*/}" = "ImageEvents.kt" ]; then
-            continue
+        if [ "$has_image_events" != "1" ]; then
+            case "${imf##*/}" in
+                ImageEvents.kt) continue ;;
+                ImageResults.kt) imf="$root/android/hybrid/compile/ImageResultsStub.kt" ;;
+            esac
         fi
         set -- "$@" "$imf"
     done
@@ -1007,11 +1016,15 @@ compile_host() {
         fi
     fi
     # The image event stub has only a constant and unreachable extension functions.
-    rm -f "$stage/classes/exact/android/ImageEventsStubKt.class"
+    rm -f "$stage/classes/exact/android/ImageEventsStubKt.class" \
+        "$stage/classes/exact/android/images/ImageResultsStubKt.class"
     # The default activity base is a compile-time Kotlin type alias.
     rm -f "$stage/classes/exact/android/SettingsStubKt.class"
     rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
         "$stage/classes/exact/android/power/WakeActivityStubKt.class"
+    if [ "$has_date_picker" = 0 ]; then
+        rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class"
+    fi
     if [ "$has_local_calls" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactLocalCallsStubKt.class"
     fi
