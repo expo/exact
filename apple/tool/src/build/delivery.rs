@@ -81,17 +81,13 @@ pub(super) fn stage_bundle_assets(
     let exls = exact_loader::exls::encode_for_plan(plan);
     write_bundle(bundle, canonical, origin, plan, ibc, exls.as_deref())?;
     fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
-    let exls_path = bundle.join("launch.exls");
-    if let Some(exls_bytes) = &exls {
-        fs::write(&exls_path, exls_bytes).map_err(|e| e.to_string())?;
-    } else if exls_path.exists() {
-        let _ = fs::remove_file(&exls_path);
-    }
-    let asset = bundle.join("app.ibc");
-    if let Some(bytes) = ibc {
-        fs::write(asset, bytes).map_err(|e| e.to_string())?;
-    } else if asset.exists() {
-        fs::remove_file(asset).map_err(|e| e.to_string())?;
+    for (name, bytes) in [("launch.exls", exls.as_deref()), ("app.ibc", ibc)] {
+        let path = bundle.join(name);
+        if let Some(bytes) = bytes {
+            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        } else if path.exists() {
+            let _ = fs::remove_file(&path);
+        }
     }
     Ok(())
 }
@@ -195,21 +191,7 @@ pub(super) fn build_archive_with_code(
     }
     let output = catalogue::run_recipe_command(root, cargo, "cargo", &args)
         .map_err(|e| format!("{package} build failed for {target}: {e}"))?;
-    output
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|row| {
-            row["reason"] == "compiler-artifact" && row["target"]["name"] == library.as_str()
-        })
-        .filter_map(|row| {
-            row["filenames"]
-                .as_array()?
-                .iter()
-                .filter_map(|path| path.as_str())
-                .map(PathBuf::from)
-                .find(|path| path.extension().is_some_and(|ext| ext == "a"))
-        })
-        .next()
+    core_product::artifact_archive(&output, &library)
         .ok_or_else(|| format!("Cargo did not report the {package} archive").into())
 }
 
