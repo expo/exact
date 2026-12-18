@@ -251,6 +251,9 @@ where
         let Some((Kind::Field, _)) = self.view.sites.site(session.core(), id) else {
             return Verdict::Dropped;
         };
+        if matches!(action, Focus | Blur) {
+            return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
+        }
         let kind = super::field_kind(action);
         if session.handler(id, kind).is_none() {
             return Verdict::Dropped;

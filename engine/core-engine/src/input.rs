@@ -576,7 +576,7 @@ where
                 let Some(id) = self.live_native_slot(target, check) else {
                     return Verdict::Dropped;
                 };
-                self.dispatch_focus(id, check, writes)
+                self.dispatch_focus(id, check, writes, Verdict::Accepted)
             }
             NativeEvent::LocalDrop
             | NativeEvent::LocalDropPreviewed
