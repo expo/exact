@@ -2,8 +2,8 @@
 // native binary once, captures one or more `--held --screenshot` frames, decodes
 // each PNG directly in JS, and reports objective luminance, clipping, contrast,
 // color dominance, and frame-to-frame pixel deltas alongside exact PNG paths.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { cargoEnv, Refusal } from './line.mjs';
 
@@ -594,7 +594,7 @@ export async function inspect(game, argv = [], seams = {}) {
   rmSync(reportPath, { force: true });
   const binName = opts.example ?? binaryName(game, opts.bin);
   const cargo = cargoEnv(game, [], env);
-  const executable = await buildBin(game, binName, cargo, opts.example ? '--example' : '--bin');
+  const built = await buildBin(game, binName, cargo, opts.example ? '--example' : '--bin');
 
   mkdirSync(opts.out, { recursive: true });
   const results = [];
@@ -616,7 +616,14 @@ export async function inspect(game, argv = [], seams = {}) {
     for (const [source, target] of pending) renameSync(source, target);
     pending.clear();
   };
+  let executable = built;
   try {
+    // Cargo can replace the binary between launches. Keep one copy beside its assets.
+    if (groups.size > 1) {
+      const copy = join(dirname(built), `.inspect-${crypto.randomUUID()}${extname(built)}`);
+      copyFileSync(built, copy, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      executable = copy;
+    }
     for (const shot of opts.shots) {
       shot.png = join(opts.out, `${shot.name}.png`);
       shot.report = join(opts.out, `${shot.name}.report.json`);
@@ -672,6 +679,7 @@ export async function inspect(game, argv = [], seams = {}) {
     }
     publish();
   } finally {
+    if (executable !== built) rmSync(executable, { force: true });
     rmSync(stage, { force: true, recursive: true });
   }
 
