@@ -189,3 +189,40 @@ fn refusing_a_higher_slot_preserves_the_root_and_the_snapshot() {
     );
     low(&snapshot);
 }
+
+#[test]
+fn scene_directories_refuse_slots_above_the_last_leaf() {
+    let mut tree = Tree::default();
+    let set = |tree: &mut Tree<u32>, slot| {
+        tree.set(
+            slot,
+            Some(slot),
+            #[cfg(debug_assertions)]
+            &mut CoreCounters::default(),
+        )
+    };
+    set(&mut tree, 0).unwrap();
+    set(&mut tree, 0).unwrap();
+    assert_eq!(tree.pool.allocated_slots(), 1);
+    for slot in [0, 15, 16, 255, 256, 4095, 4096, SLOT_LIMIT - 1] {
+        let retained = tree.clone();
+        let previous = tree.len();
+        set(&mut tree, slot).unwrap();
+        assert_eq!(tree.rank(slot), tree.len() - 1);
+        assert_eq!(tree.select(tree.len() - 1), Some(slot));
+        for invalid in [SLOT_LIMIT, 1 << 28, u32::MAX] {
+            assert_eq!(set(&mut tree, invalid), Err(CoreFault::OutOfBounds));
+            let row = tree.values.put(invalid).unwrap();
+            let result = tree.set_handle(
+                invalid,
+                Some(row),
+                #[cfg(debug_assertions)]
+                &mut CoreCounters::default(),
+            );
+            assert_eq!(result, Err(CoreFault::OutOfBounds));
+            assert_eq!((tree.get(invalid), tree.rank(invalid)), (None, tree.len()));
+            assert_eq!(retained.len(), previous);
+            assert_eq!(tree.get(slot), Some(slot));
+        }
+    }
+}

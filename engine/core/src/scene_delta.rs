@@ -95,6 +95,7 @@ const _: () = assert!(SLOT_LIMIT == 1 << (ROOT_SHIFT + 4));
 struct Link<T> {
     page: Handle<Page<T>>,
     len: u32,
+    shift: u32,
 }
 #[derive(Clone)]
 enum Page<T> {
@@ -111,7 +112,6 @@ struct Tree<T> {
     #[cfg(debug_assertions)]
     row_reads: Rc<Cell<u64>>,
     root: Option<Link<T>>,
-    shift: u32,
 }
 impl<T> Default for Tree<T> {
     fn default() -> Self {
@@ -121,7 +121,6 @@ impl<T> Default for Tree<T> {
             #[cfg(debug_assertions)]
             row_reads: Rc::default(),
             root: None,
-            shift: 0,
         }
     }
 }
@@ -133,13 +132,15 @@ impl<T: Clone> Tree<T> {
             #[cfg(debug_assertions)]
             row_reads: self.row_reads.clone(),
             root: None,
-            shift: 0,
         }
     }
     fn read_row<'a>(&self, value: &'a Handle<T>) -> core::cell::Ref<'a, T> {
         #[cfg(debug_assertions)]
         self.row_reads.set(self.row_reads.get().saturating_add(1));
         value.get()
+    }
+    fn shift(&self) -> u32 {
+        self.root.as_ref().map_or(0, |root| root.shift)
     }
     fn len(&self) -> u32 {
         self.root.as_ref().map_or(0, |r| r.len)
@@ -184,7 +185,7 @@ impl<T: Clone> Tree<T> {
         self.at(slot, |r| self.read_row(r).clone())
     }
     fn at<R>(&self, slot: u32, read: impl FnOnce(&Handle<T>) -> R) -> Option<R> {
-        if slot >> (self.shift + 4) != 0 {
+        if slot >> (self.shift() + 4) != 0 {
             return None;
         }
         // Each page is read where it is: a lookup retains none of the pages on its path.
@@ -201,15 +202,15 @@ impl<T: Clone> Tree<T> {
                 _ => None,
             })
         }
-        walk(self.root.as_ref()?, self.shift, slot, read)
+        walk(self.root.as_ref()?, self.shift(), slot, read)
     }
     fn rank(&self, slot: u32) -> u32 {
-        if slot >> (self.shift + 4) != 0 {
+        if slot >> (self.shift() + 4) != 0 {
             return self.len();
         }
         let mut rank = 0;
         let mut link = self.root.clone();
-        for shift in (0..=self.shift).rev().step_by(4) {
+        for shift in (0..=self.shift()).rev().step_by(4) {
             let Some(current) = link else { break };
             let i = ((slot >> shift) & 15) as usize;
             link = current.page.read(|p| match p {
@@ -250,7 +251,11 @@ impl<T: Clone> Tree<T> {
     ) -> Result<(), CoreFault> {
         // Stage new directory levels above a held root. Keep that root
         // intact until the new branch and its row have both succeeded.
-        let mut shift = self.shift;
+        if slot >= SLOT_LIMIT {
+            return Err(CoreFault::OutOfBounds);
+        }
+        let original = self.shift();
+        let mut shift = original;
         let mut root = if slot >> (shift + 4) == 0 {
             self.root.take()
         } else {
@@ -264,6 +269,7 @@ impl<T: Clone> Tree<T> {
                     let mut children = core::array::from_fn(|_| None);
                     children[0] = branch;
                     branch = Some(Link {
+                        shift,
                         len: self.len(),
                         page: self.pool.put(Page::Branch(children))?,
                     });
@@ -283,8 +289,7 @@ impl<T: Clone> Tree<T> {
             #[cfg(debug_assertions)]
             counts,
         );
-        if shift == self.shift || result.is_ok() {
-            self.shift = if root.is_none() { 0 } else { shift };
+        if shift == original || result.is_ok() {
             self.root = root;
         }
         result
@@ -339,6 +344,7 @@ impl<T: Clone> Tree<T> {
                 None => (Page::Branch(core::array::from_fn(|_| None)), 0),
             };
             *link = Some(Link {
+                shift,
                 len,
                 page: self.pool.put(page)?,
             });
@@ -400,7 +406,7 @@ impl<T: Clone> Tree<T> {
     }
     fn select(&self, mut index: u32) -> Option<T> {
         let mut link = self.root.clone()?;
-        for _ in 0..self.shift / 4 {
+        for _ in 0..self.shift() / 4 {
             link = link.page.read(|p| {
                 let Page::Branch(b) = p else { return None };
                 b.iter()
