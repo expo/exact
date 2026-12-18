@@ -172,6 +172,7 @@ final class MacDialogHost {
     let invoker: UInt32?
     let invokerGeneration: UInt32?
   }
+  private let nativePopovers = MacPopoverHost()
   private var openPopovers: [UInt32: Popover] = [:]
   private var lastDismissal: (popover: Popover, time: TimeInterval)?
   private var stack: [MacDialogOpening] = []
@@ -268,9 +269,13 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false, retiring: true)
         continue
       }
-      guard let sheet = openSheets[id], let surface = opening.surface,
-        let node = snapshot.node(id)
-      else { continue }
+      guard let node = snapshot.node(id) else { continue }
+      if opening.kind == 3 {
+        // The scene applier skips externally hosted views.
+        nativePopovers.resize(id, to: node.frame.size)
+        continue
+      }
+      guard let sheet = openSheets[id], let surface = opening.surface else { continue }
       if let row = revision.dialogs.first(where: { $0.node == id }) {
         let (title, detents) = snapshot.dialogAttributes(row)
         guard let height = MacSheetHeight(detents) else {
@@ -375,8 +380,9 @@ final class MacDialogHost {
       let dTarget = snapshot.dialogTarget(dialogId)
     else { return }
 
-    let parent = background ? nil : stack.last { openSheets[$0.node] != nil }
-    let presenter = parent.flatMap { openSheets[$0.node] } ?? host.routeSheets.front ?? host.window
+    let parent = stack.last { openSheets[$0.node] != nil }
+    let sheet = background ? nil : parent.flatMap { openSheets[$0.node] }
+    let presenter = sheet ?? host.routeSheets.front ?? host.window
     let opening = MacDialogOpening(node: dialogId, generation: dTarget.generation, kind: spec.kind)
     if spec.kind == 0 || spec.kind == 2 {
       // Alert / action sheet -> native `NSAlert` sheet (or immediate non-blocking record in headless probe).
@@ -451,7 +457,10 @@ final class MacDialogHost {
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
-        showAppPopover(host, dialogId, content, anchorView) { [weak self] closedId in
+        // A status item's source view stays hidden even when its button is visible.
+        let anchor = invoker.flatMap { macStatusButton(host, $0) } ?? anchorView
+        content.setFrameSize(NSSize(width: spec.width, height: spec.height))
+        nativePopovers.show(dialogId, content: content, anchor: anchor) { [weak self] closedId in
           self?.popoverClosedByPlatform(closedId)
         }
       }
@@ -466,9 +475,13 @@ final class MacDialogHost {
       host.presentRefusal("Invalid sheet height. Publish the admitted navigationDetent.")
       return
     }
-    opening.surface = surface
+    // A preview draws every scrim over the document, but a nested sheet
+    // takes its height from the parent card just as it does in a window.
+    let card = background ? parent.flatMap { host.views[$0.node] } : nil
+    let sizingSurface = card ?? surface
+    opening.surface = sizingSurface
     opening.height = height
-    let h = height.resolve(content: spec.height, available: availableHeight(in: surface))
+    let h = height.resolve(content: spec.height, available: availableHeight(in: sizingSurface))
     let frame = NSRect(x: 0, y: 0, width: w, height: h)
     let sheetWin: NSWindow
     if let panel = macGlassPanel(self, dialogId, snapshot, frame) {
@@ -578,7 +591,7 @@ final class MacDialogHost {
     guard alert != nil || sheetWin != nil || hadPopover else { return }
     sheetWin?.makeFirstResponder(nil)
     if !background, let window = alertWin ?? sheetWin { transitions.end(window) }
-    if hadPopover, !background, let host { closeAppPopover(host, dialogId) }
+    if hadPopover { nativePopovers.close(dialogId) }
     if retiring {
       // The new scene decides visibility and placement, even for a former alert.
       host?.views[dialogId]?.isHidden = false

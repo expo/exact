@@ -44,9 +44,11 @@ component App:
                 text "Finish"
               button commandfor="finish-dialog" command="close":
                 text "Cancel"
-            dialog id="details" aria-label="Details" navigationDetent="medium":
+            dialog id="details" aria-label="Details" navigationDetent="medium" testId="detail-sheet":
               button commandfor="details" command="close" testId="done":
                 text "Done"
+              button press=resize testId="resize-parent":
+                text "Resize review"
               button press=cancelReview testId="cancel-review":
                 text "Cancel review"
             dialog id="confirm" role="alertdialog" aria-label="Confirm?":
