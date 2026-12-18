@@ -19,6 +19,6 @@ component App:
       row role="radiogroup" aria-label="Reversed" direction="rtl":
         for item in ["A", "B"] key=item:
           button role="radio" aria-checked=(current == item) disabled=(current == "A" && item == "B") press=choose(item) flex-grow=1 flex-basis=0:
-            text `Reverse ${item}` direction="ltr"
+            text `Reverse ${item}` text-align="center"
       button "Toggle choices" press=toggle
       text `Mode ${current}`

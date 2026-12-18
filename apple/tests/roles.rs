@@ -223,9 +223,14 @@ fn radio_groups_keep_their_own_appearance_and_checked_buttons() {
         assert!(scene.row::<exact_scene::Paint>(id).is_none());
         assert!(scene.row::<exact_scene::ClipRect>(id).is_none());
     }
-    let reverse = |name| scene.item(named(&scene, name)).unwrap().node;
-    assert!(reverse("Reverse A").x > reverse("Reverse B").x);
-    assert_ne!(reverse("Reverse B").flags & exact_scene::flag::DISABLED, 0);
+    let button = |name| {
+        let node = scene.item(named(&scene, name)).unwrap().node;
+        assert_eq!(node.kind, exact_scene::Kind::Button as u32, "{name}");
+        node
+    };
+    let reverse_b = button("Reverse B");
+    assert!(button("Reverse A").x > reverse_b.x);
+    assert_ne!(reverse_b.flags & exact_scene::flag::DISABLED, 0);
     assert_eq!(row(&scene, a).0.state, state::CHECKED);
     press(&mut session, &mut scene, "B");
     assert_eq!(row(&scene, a).0.state, 0);
