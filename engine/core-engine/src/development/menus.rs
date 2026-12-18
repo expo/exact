@@ -1,18 +1,10 @@
-//! The active surface for authored field focus and auto menus (LLP 1021).
+//! The active surface for authored taps and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
-use super::{
-    BTreeMap, CoreEngine, DataPath, EventKind, HostCommand, Kind, StringProperty, Verdict, Write,
-};
+use super::{CoreEngine, DataPath, Event, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
 use exact_core::SlotId;
 use exact_core_plan::native_tables::{is_alertdialog_role, is_popover_hide_action};
 use exact_core_plan::vocab::PropId;
-
-#[derive(Clone, Default)]
-pub(super) struct Autofocus {
-    epoch: Option<u64>,
-    fields: BTreeMap<SlotId, u32>,
-}
 
 fn auto_menu(props: &Properties) -> bool {
     props.string(StringProperty::RoleTokens).is_some_and(|role| role == "menu")
@@ -143,205 +135,89 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
-    /// Whether the node is on a surface a person can press now: the open dialog when one
-    /// is open, else outside every dialog, and in no menu an authored test holds closed.
-    pub(super) fn on_open_surface(&self, reader: &ReaderProjection, id: SlotId) -> bool {
-        let session = self.session.as_ref();
-        let modal = session
+    fn surface<'a>(&'a self, reader: &'a ReaderProjection, id: SlotId) -> Surface<'a> {
+        let modal = self
+            .session
+            .as_ref()
             .and_then(|session| session.open_modals())
             .and_then(|stack| stack.last())
             .map(String::as_str);
-        let from = Surface::at(reader, id, modal);
-        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored);
-        from.active() && !dev.is_some_and(|dev| from.closed(dev))
+        Surface::at(reader, id, modal)
     }
 
-    pub(super) fn visible_mount(&self, id: SlotId) -> Option<u32> {
+    /// Names and focus both require a displayed node on the open dialog or page.
+    pub(super) fn shown_mount(
+        &self,
+        reader: &ReaderProjection,
+        shown: &crate::wake::Shown,
+        id: SlotId,
+    ) -> Option<u32> {
+        let row = self.judge_wake(reader, shown, id)?;
+        let from = self.surface(reader, id);
+        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored);
+        (row.eligible && from.active() && !dev.is_some_and(|dev| from.closed(dev)))
+            .then_some(row.mount)
+    }
+
+    /// A visible control can still be disabled. Dispatch checks that separately.
+    pub(crate) fn visible_mount(&self, id: SlotId) -> Option<u32> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
-        let row = self.judge_wake(&reader, &shown, id)?;
-        (row.eligible
-            && self.on_open_surface(&reader, id)
-            && !self.view.slot_inert(&reader, id)
-            && !self.view.slot_disabled(&reader, id)
-            && !self.covers(id, reader.get(id)?.number))
-        .then(|| {
-            session
-                .style_reader()
-                .list_generation(id)
-                .unwrap_or(row.mount)
-        })
+        let mount = self.shown_mount(&reader, &shown, id)?;
+        (!self.covers(id, reader.get(id)?.number)).then_some(mount)
     }
 
-    /// A field mounted again in the same slot has a new focus lifetime.
-    pub fn authored_focus(&self) -> Option<u32> {
-        let (id, generation) = self.inspect.dev.as_ref()?.focused_field?;
-        if self.visible_mount(id) != Some(generation) {
+    pub(crate) fn focusable_mount(&self, id: SlotId) -> Option<u32> {
+        let reader = self.session.as_ref()?.reader();
+        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return None;
         }
-        self.view
-            .numbers
-            .held(id)
-            .or_else(|| self.session.as_ref()?.reader().number(id))
+        self.visible_mount(id)
     }
 
-    fn change_focus(&mut self, target: Option<(SlotId, u32)>, writes: &mut Vec<Write>) -> Verdict {
-        let previous = self.inspect.dev.as_ref().unwrap().focused_field;
-        if previous == target {
-            return Verdict::Accepted;
-        }
-        if let Some((old, generation)) = previous {
-            if self.visible_mount(old) == Some(generation) {
-                let verdict = self.dispatch_focus(old, false, writes, Verdict::Accepted);
-                if verdict != Verdict::Accepted {
-                    return verdict;
-                }
-            }
-            self.inspect.dev.as_mut().unwrap().focused_field = None;
-            // Blur can remove or cover the next editor.
-            if target.is_some_and(|(id, mount)| self.visible_mount(id) != Some(mount)) {
-                return Verdict::Accepted;
-            }
-        }
-        if let Some((id, _)) = target {
-            let verdict = self.dispatch_focus(id, true, writes, Verdict::Accepted);
-            if verdict != Verdict::Accepted {
-                return verdict;
-            }
-        }
-        self.inspect.dev.as_mut().unwrap().focused_field = target;
-        Verdict::Accepted
-    }
-
-    fn autofocus_candidates(&mut self) -> Vec<(SlotId, u32)> {
-        let mut candidates = Vec::new();
-        let Some(seen) = self.inspect.dev.as_mut().unwrap().autofocus.as_mut() else {
-            return candidates;
-        };
-        let session = self.session.as_ref().unwrap();
-        if seen.epoch == Some(session.core().scene_base().head) {
-            return candidates;
-        }
-        let reader = session.reader();
-        let style = session.style_reader();
-        seen.epoch = Some(reader.epoch());
-        // A retained field cannot retry if it lost focus or its flag changed.
-        let previous = core::mem::take(&mut seen.fields);
-        for (row, _) in reader.preorder(&self.view.sites.roots).flatten() {
-            let id = row.id;
-            if !matches!(
-                self.view.sites.site(session.core(), id),
-                Some((Kind::Field, _))
-            ) {
-                continue;
-            }
-            let mount = style.list_generation(id).unwrap_or(row.mount_generation);
-            seen.fields.insert(id, mount);
-            if previous.get(&id) != Some(&mount)
-                && row.properties.flag(PropId::Autofocus as u16) == Some(true)
-            {
-                candidates.push((id, mount));
-            }
-        }
-        candidates
-    }
-
-    fn focus_target(&self, node: u32) -> Option<(SlotId, u32)> {
-        let session = self.session.as_ref()?;
-        let id = session.reader().resolve(node)?;
-        let (Kind::Field, _) = self.view.sites.site(session.core(), id)? else {
-            return None;
-        };
-        Some((id, self.visible_mount(id)?))
-    }
-
-    pub(super) fn present_focus(&mut self, writes: &mut Vec<Write>) -> Result<bool, Verdict> {
-        self.resolve_host_commands();
-        let commands: Vec<_> = self
-            .window
-            .resolved_host_commands
-            .extract_if(.., |cmd| {
-                matches!(cmd, HostCommand::Focus(_) | HostCommand::Blur)
-            })
-            .collect();
-        let mut candidates = self.autofocus_candidates();
-        let changed = !commands.is_empty();
-        for command in commands {
-            // Blur dismisses the old editor. Only a named focus request replaces
-            // a new page's autofocus request.
-            let target = match command {
-                HostCommand::Blur => None,
-                HostCommand::Focus(node) => {
-                    candidates.clear();
-                    let Some(target) = self.focus_target(node) else {
-                        continue;
-                    };
-                    Some(target)
-                }
-                _ => unreachable!(),
-            };
-            let verdict = self.change_focus(target, writes);
-            if verdict != Verdict::Accepted {
-                return Err(verdict);
-            }
-        }
-        if candidates.is_empty() || self.authored_focus().is_some() {
-            return Ok(changed);
-        }
-        let Some(target) = candidates
-            .into_iter()
-            .find(|&(id, mount)| self.visible_mount(id) == Some(mount))
-        else {
-            return Ok(changed);
-        };
-        match self.change_focus(Some(target), writes) {
-            Verdict::Accepted => Ok(true),
-            other => Err(other),
-        }
-    }
-
-    pub(crate) fn authored_press(
+    pub(crate) fn authored_activation(
         &mut self,
         id: SlotId,
-        context: bool,
+        event: &Event,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         if const { SELECT & exact_core_plan::CARRIED == 0 } {
             return None;
         }
-        let dev = self.inspect.dev.as_ref()?;
-        if !dev.authored {
-            return None;
-        }
+        let dev = self.inspect.dev.as_ref().filter(|dev| dev.authored)?;
         let session = self.session.as_ref()?;
-        if !context && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
-            let Some(mount) = self.visible_mount(id) else {
+        if matches!(event, Event::Enter { .. }) {
+            let site = self.view.sites.site(session.core(), id);
+            if !matches!(site, Some((Kind::Field, _)))
+                || session.handler(id, EventKind::Submit).is_none()
+                || session.handler(id, EventKind::Key).is_some()
+                || self.focusable_mount(id).is_none()
+            {
                 return Some(Verdict::Dropped);
-            };
-            return Some(self.change_focus(Some((id, mount)), writes));
+            }
+            return Some(self.deliver_action(id, EventKind::Submit, None, writes));
+        }
+        let context = matches!(event, Event::ContextMenu { .. });
+        if !context && self.authored_kind(id, EventKind::Press) == EventKind::Focus {
+            return Some(match self.focus_mount(id) {
+                Some(target) => self.transfer_focus(Some(target), writes),
+                None => Verdict::Dropped,
+            });
+        }
+        if self.visible_mount(id).is_none() {
+            return Some(Verdict::Dropped);
         }
         let reader = session.reader();
         let button = reader.get(id)?;
-        let modal = session
-            .open_modals()
-            .and_then(|stack| stack.last())
-            .map(String::as_str);
-        let from = Surface::at(&reader, id, modal);
-        if from.closed(dev) {
-            return Some(Verdict::Dropped);
-        }
         let columns = button.properties.carried();
         if context {
-            if self.visible_mount(id).is_none() {
-                return Some(Verdict::Dropped);
-            }
             let target = columns
                 .as_ref()
                 .and_then(|set| nonempty(set.get(PropId::ContextPopover as u16)));
             let menu = match target {
                 Some(name) => {
-                    let root = from.target(name)?;
+                    let root = self.surface(&reader, id).target(name)?;
                     if self.view.slot_inert(&reader, root.id) {
                         return Some(Verdict::Dropped);
                     }
@@ -363,23 +239,12 @@ where
             dev.open_menu = menu;
             return Some(Verdict::Accepted);
         }
-        let invocation = columns.as_ref().and_then(|set| {
-            if nonempty(set.get(PropId::Commandfor as u16)).is_some() {
-                return None;
-            }
-            nonempty(set.get(PropId::Popovertarget as u16))
-        });
-        let root = invocation.and_then(|name| from.target(name));
-        // Outside a menu, ordinary dispatch runs the handler or refuses
-        // a button with no action. Only a live auto menu needs a presenter.
-        if from.menu.is_none() && root.is_none() {
+        let set = columns.as_ref()?;
+        if nonempty(set.get(PropId::Commandfor as u16)).is_some() {
             return None;
         }
-        if !from.active() || self.covers(id, button.number) {
-            return Some(Verdict::Dropped);
-        }
-        let root = root?;
-        let set = columns.as_ref()?;
+        let name = nonempty(set.get(PropId::Popovertarget as u16))?;
+        let root = self.surface(&reader, id).target(name)?;
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),
