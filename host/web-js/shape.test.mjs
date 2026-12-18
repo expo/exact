@@ -25,6 +25,14 @@ test('a list checks changed rows and the field after the list even when it reuse
   }
 });
 
+test('a changed record can reuse an inner list without hiding an invalid field', () => {
+  const type = '[{[nb}', values = [1, 2], row = [values, true], old = [row, row];
+  expect(conforms([[values, false], row], type, [0], old)).toBe(true);
+  const cursor = [0];
+  expect(conforms([row, [values, 0]], type, cursor, old)).toBe(false);
+  expect(cursor[0]).toBe(type.indexOf('b') + 1);
+});
+
 test('a string with a lone surrogate does not conform, and is said', () => {
   const cut = '😀 reply'.slice(0, 1); // half an emoji, as `.slice(0, n)` through one leaves it
   expect(conforms('a 😀', 's')).toBe(true);
