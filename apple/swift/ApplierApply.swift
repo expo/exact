@@ -528,6 +528,13 @@ extension SessionView {
           let port = mounting as? UIScrollView
           #if VIEWPORT && SCROLL
             let oldHeight = framing ? port?.bounds.height : nil
+            // Moving below a bar can shift the offset before we withdraw the old inset.
+            // Keep the earlier position if the document grew first.
+            if framing, let port, let old = scrollInsets.applied[id], old.content != .zero,
+              positions[id] == nil
+            {
+              positions[id] = .init(port)
+            }
           #endif
           if let port, !(port is UITextView) { scrolls.insert(id) }
           if let scroll = previousParent as? UIScrollView, !(scroll is UITextView) {
