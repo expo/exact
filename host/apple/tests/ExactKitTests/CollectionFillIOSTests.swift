@@ -128,7 +128,7 @@ final class CollectionFillIOSTests: XCTestCase {
             settleAnimated(session)
             waitForMainQueue("initial grid continuations")
             var time = CACurrentMediaTime(), landings = 0, retirements = 0
-            var offset = scroll.contentOffset.y
+            var remainder: CGFloat = 0
             let feedback = p.listHost.onFeedback
             p.listHost.onFeedback = { bytes in
                 if bytes.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 92, as: UInt32.self) }) & 4 != 0 { retirements += 1 }
@@ -150,8 +150,11 @@ final class CollectionFillIOSTests: XCTestCase {
                     time += 1.0 / 60
                     let step = direction * 3000 * pow(0.998, Double(frame) * 1000 / 60) / 60
                     let maximum = scroll.contentSize.height - scroll.bounds.height
-                    offset = min(maximum, max(0, offset + step))
-                    scroll.contentOffset.y = offset.rounded() // Feed 2× and 3× displays the same path without accumulating pixel rounding.
+                    // Keep sub-point travel across frames while following any offset change the host made.
+                    let offset = min(maximum, max(0, scroll.contentOffset.y + remainder + step))
+                    let sample = offset.rounded()
+                    remainder = offset - sample
+                    scroll.contentOffset.y = sample
                     p.scrollPump.slice(until: .infinity)
                     Owner.shared.sync {}
                     waitForMainQueue("frame's owner publication and pump")
