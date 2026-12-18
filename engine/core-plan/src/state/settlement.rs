@@ -358,7 +358,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // runs lifted `Destination::Resource` and regions.
             if !state.route_guards.is_empty() {
                 let router_slot_idx = self.plan.router.map(|s| s.0 as usize);
-                let hold_slot_idx = guards::hold_slot(&state.route_guards).map(|s| s.0 as usize);
+                let hold_slot_idx = self.plan.route_hold_slot().map(|s| s.0 as usize);
                 let mut deferred = Vec::new();
                 while let Some(index) = affected.pop_first() {
                     let binding = &state.graph.bindings[index];
@@ -397,79 +397,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     stage(&mut candidate, turn, &mut affected, slot.0 as usize, v)?;
                 }
                 affected.extend(deferred);
-                if let Some(router_slot) = self.plan.router {
-                    let current_router = candidate
-                        .changes
-                        .get(&(router_slot.0 as usize))
-                        .or_else(|| {
-                            state
-                                .graph
-                                .slots
-                                .get(router_slot.0 as usize)
-                                .map(|s| &s.value)
-                        })
-                        .cloned();
-                    if let Some(router_val) = current_router {
-                        let was_holding = hold_slot_idx
-                            .and_then(|idx| {
-                                candidate
-                                    .changes
-                                    .get(&idx)
-                                    .or_else(|| state.graph.slots.get(idx).map(|s| &s.value))
-                            })
-                            .is_some_and(|v| matches!(v, Value::Bool(true)));
-                        let link = state.router.ok_or(CoreFault::InvalidPlan)?;
-                        let hold_next = match (link.operations.guards)(
-                            &self.plan,
-                            state,
-                            &candidate.changes,
-                            &settled_view,
-                            &router_val,
-                            was_holding,
-                        ) {
-                            guards::GuardEval::Refused => {
-                                return Err(refuse(
-                                    ActionError::RouterRefused,
-                                    CoreFault::InvalidPlan,
-                                ));
-                            }
-                            guards::GuardEval::Hold { hold_slot } => {
-                                hold_slot.map(|slot| (slot, true))
-                            }
-                            guards::GuardEval::Allow { hold_slot } => {
-                                hold_slot.filter(|_| was_holding).map(|slot| (slot, false))
-                            }
-                            guards::GuardEval::Redirect {
-                                router,
-                                hold_slot,
-                                is_reset,
-                            } => {
-                                admit_router(state, &self.plan, &router)
-                                    .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-                                stage(
-                                    &mut candidate,
-                                    turn,
-                                    &mut affected,
-                                    router_slot.0 as usize,
-                                    router,
-                                )?;
-                                if is_reset {
-                                    did_reset = true;
-                                    settled_view.clear();
-                                }
-                                hold_slot.filter(|_| was_holding).map(|slot| (slot, false))
-                            }
-                        };
-                        if let Some((slot, held)) = hold_next {
-                            stage(
-                                &mut candidate,
-                                turn,
-                                &mut affected,
-                                slot.0 as usize,
-                                Value::Bool(held),
-                            )?;
-                        }
-                    }
+                let link = state.router.ok_or(CoreFault::InvalidPlan)?;
+                let writes = (link.operations.guards)(
+                    &self.plan,
+                    state,
+                    &candidate.changes,
+                    &settled_view,
+                    false,
+                )
+                .ok_or_else(|| refuse(ActionError::RouterRefused, CoreFault::InvalidPlan))?;
+                for (index, value) in writes.slots.into_iter().flatten() {
+                    stage(&mut candidate, turn, &mut affected, index, value)?;
+                }
+                if writes.reset {
+                    did_reset = true;
+                    settled_view.clear();
                 }
             }
             if did_reset && !self.plan.route_guards.is_empty() {

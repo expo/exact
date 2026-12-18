@@ -5,9 +5,9 @@
 use crate::vocab::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::{CoreFault, Turn};
-use exact_core_eval::routes::{Routes, ViewportGeometry};
+use exact_core_eval::routes::{self, Entry, Routes, ViewportGeometry};
 use exact_core_eval::Step;
-use exact_plan::{Plan, SlotsId, Value};
+use exact_plan::{Plan, Value};
 
 use super::{Image, State};
 
@@ -16,8 +16,7 @@ type Changes = BTreeMap<usize, Value>;
 /// The router link supplies these operations at boot and during settlement.
 pub struct RouteOps {
     pub(super) lower: fn(&Plan, &mut State, crate::BodyLink) -> Result<BTreeSet<usize>, String>,
-    pub(super) boot: fn(&Plan, &mut State) -> Result<(), String>,
-    pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, &Value, bool) -> GuardEval,
+    pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, bool) -> Option<GuardWrites>,
     pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
     pub(super) columns: fn(
@@ -42,7 +41,6 @@ impl RouteOps {
         const {
             &Self {
                 lower: lower_guards,
-                boot: enforce_boot::<DATA>,
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
                 windows: prepare_windows,
@@ -91,7 +89,6 @@ pub(super) struct RouteGuardSpec {
     pub(super) steps: Vec<Step>,
     pub(super) redirect_to: usize,
     pub(super) resources: Vec<usize>,
-    pub(super) hold_slot: Option<SlotsId>,
 }
 
 /// 3-valued result of validating all retained tabs on a restored [`exact_route::Router`]
@@ -103,20 +100,10 @@ pub enum TabGuardVerdict {
     Redirect,
 }
 
-/// Outcome of evaluating route guards during boot or turn settlement.
-pub(super) enum GuardEval {
-    Allow {
-        hold_slot: Option<SlotsId>,
-    },
-    Hold {
-        hold_slot: Option<SlotsId>,
-    },
-    Redirect {
-        router: Value,
-        hold_slot: Option<SlotsId>,
-        is_reset: bool,
-    },
-    Refused,
+/// Apply a redirect before the hold flag, both at boot and in a staged turn.
+pub(super) struct GuardWrites {
+    pub(super) slots: [Option<(usize, Value)>; 2],
+    pub(super) reset: bool,
 }
 
 fn lower_guards(
@@ -138,15 +125,9 @@ fn lower_guards(
             steps,
             redirect_to: g.redirect_to.0 as usize,
             resources,
-            hold_slot: g.hold_slot,
         });
     }
     Ok(all)
-}
-
-/// First synthesized `@route_hold` slot among `guards`, if any guard is resource-backed.
-pub(super) fn hold_slot(guards: &[RouteGuardSpec]) -> Option<SlotsId> {
-    guards.iter().find_map(|g| g.hold_slot)
 }
 
 /// Format a guard redirect URL, preserving `orig_url` + `orig_fragment` across multi-hop
@@ -178,7 +159,7 @@ fn guard_redirect_url(
         let sep = if url.contains('?') { '&' } else { '?' };
         url.push(sep);
         url.push_str("next=");
-        url.push_str(&exact_core_eval::routes::encode_uri_component(&full_orig));
+        url.push_str(&routes::encode_uri_component(&full_orig));
     }
     url
 }
@@ -214,7 +195,7 @@ fn eval_route_rules<const DATA: bool>(
     SingleVerdict::Allow
 }
 
-fn route_index(routes: &exact_core_eval::routes::Routes, name: &str) -> Option<usize> {
+fn route_index(routes: &routes::Routes, name: &str) -> Option<usize> {
     routes.table.routes.iter().position(|r| r.name == name)
 }
 
@@ -225,7 +206,7 @@ pub(super) fn check_all_tabs<const DATA: bool>(
     state: &State,
     changes: &BTreeMap<usize, Value>,
     settled: &BTreeSet<usize>,
-    router: &exact_core_eval::routes::Router,
+    router: &routes::Router,
 ) -> TabGuardVerdict {
     if state.route_guards.is_empty() {
         return TabGuardVerdict::Allow;
@@ -253,7 +234,7 @@ pub(super) fn check_all_tabs<const DATA: bool>(
     }
 }
 
-fn tab_root_name(table: &exact_core_eval::routes::Table, mut idx: usize) -> Option<&str> {
+fn tab_root_name(table: &routes::Table, mut idx: usize) -> Option<&str> {
     loop {
         let r = table.routes.get(idx)?;
         if r.tab {
@@ -271,63 +252,58 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     state: &State,
     changes: &BTreeMap<usize, Value>,
     settled: &BTreeSet<usize>,
-    candidate: &Value,
-    was_holding: bool,
-) -> GuardEval {
-    let hold = hold_slot(&state.route_guards);
-    let Some(routes) = state.routes.as_ref() else {
-        return GuardEval::Refused;
+    boot: bool,
+) -> Option<GuardWrites> {
+    let routes = state.routes.as_ref()?;
+    let current = |i: usize| {
+        changes
+            .get(&i)
+            .or_else(|| state.graph.slots.get(i).map(|s| &s.value))
     };
-    let Some(mut router) = routes.router(candidate) else {
-        return GuardEval::Allow { hold_slot: hold };
+    let slot = plan.router?.0 as usize;
+    let hold = plan.route_hold_slot().map(|s| s.0 as usize);
+    let was_holding = !boot && matches!(hold.and_then(current), Some(Value::Bool(true)));
+    let writes = |redirect: Option<Value>, held: bool, reset| {
+        let flag = hold.filter(|_| boot || held || was_holding);
+        Some(GuardWrites {
+            slots: [
+                redirect.map(|v| (slot, v)),
+                flag.map(|i| (i, Value::Bool(held))),
+            ],
+            reset,
+        })
     };
-    let Some(initial_top) = exact_core_eval::routes::top(&router).cloned() else {
-        return GuardEval::Allow { hold_slot: hold };
+    let Some(mut router) = routes.router(current(slot)?) else {
+        return writes(None, false, false);
     };
-    let orig_url = initial_top.url.clone();
-    let orig_fragment = initial_top.fragment.clone();
+    let Some(initial) = routes::top(&router) else {
+        return writes(None, false, false);
+    };
+    let orig_url = initial.url.clone();
+    let orig_fragment = initial.fragment.clone();
+    let blocked = |stack: &[Entry]| {
+        stack.iter().enumerate().find_map(|(pos, entry)| {
+            let index = route_index(routes, &entry.name)?;
+            let verdict = eval_route_rules::<DATA>(plan, state, changes, settled, index);
+            (!matches!(verdict, SingleVerdict::Allow)).then_some((pos, verdict))
+        })
+    };
     let max_hops = plan.routes.len().max(1);
     let mut redirected_any = false;
     let mut is_reset = false;
-    let mut holding = false;
 
     for _ in 0..max_hops {
-        let Some(top) = exact_core_eval::routes::top(&router).cloned() else {
+        let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) else {
             break;
         };
-        let active_tab_entries: Vec<String> = router
-            .tabs
-            .iter()
-            .find(|t| t.name == router.tab)
-            .map(|t| t.stack.iter().map(|e| e.name.clone()).collect())
-            .unwrap_or_default();
-        let mut active_verdict = SingleVerdict::Allow;
-        for entry_name in &active_tab_entries {
-            let Some(ridx) = route_index(routes, entry_name) else {
-                continue;
-            };
-            match eval_route_rules::<DATA>(plan, state, changes, settled, ridx) {
-                SingleVerdict::Allow => {}
-                SingleVerdict::Hold => {
-                    active_verdict = SingleVerdict::Hold;
-                    break;
-                }
-                SingleVerdict::Redirect(target) => {
-                    active_verdict = SingleVerdict::Redirect(target);
-                    break;
-                }
-            }
-        }
-        match active_verdict {
-            SingleVerdict::Allow => break,
-            SingleVerdict::Hold => {
-                holding = true;
-                break;
-            }
-            SingleVerdict::Redirect(target_idx) => {
+        match blocked(&tab.stack) {
+            None | Some((_, SingleVerdict::Allow)) => break,
+            Some((_, SingleVerdict::Hold)) => return writes(None, true, false),
+            Some((_, SingleVerdict::Redirect(target_idx))) => {
+                let top = tab.stack.last()?;
                 let target_url =
                     guard_redirect_url(plan, &top.name, &orig_url, &orig_fragment, target_idx);
-                let stack_len = active_tab_entries.len();
+                let stack_len = tab.stack.len();
                 let target_tab = tab_root_name(&routes.table, target_idx);
                 let same_tab = target_tab.is_none_or(|t| t == router.tab);
                 let (next_router, refusal) =
@@ -337,7 +313,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
                             .iter()
                             .map(String::as_str)
                             .collect();
-                        let (r, err) = exact_core_eval::routes::replace_entity(
+                        let (r, err) = routes::replace_entity(
                             &routes.table,
                             router.clone(),
                             &target_url,
@@ -346,13 +322,13 @@ fn evaluate_active_and_tabs<const DATA: bool>(
                         if err.is_none() {
                             (r, None)
                         } else {
-                            exact_core_eval::routes::open(&routes.table, router, &target_url)
+                            routes::open(&routes.table, router, &target_url)
                         }
                     } else {
-                        exact_core_eval::routes::open(&routes.table, router, &target_url)
+                        routes::open(&routes.table, router, &target_url)
                     };
                 if refusal.is_some() {
-                    return GuardEval::Refused;
+                    return None;
                 }
                 router = next_router;
                 redirected_any = true;
@@ -360,123 +336,46 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         }
     }
 
-    if holding {
-        return GuardEval::Hold { hold_slot: hold };
-    }
-
-    // Check background tabs (`LLP 1212.001` D1/D2):
-    // - If any background tab has an unsettled guard, hold the whole restore/turn
-    //   so lifted `resources.each` never fires for background tabs during `Hold`.
-    // - If a background tab has a settled forbidden visit, evict it back to its
-    //   unguarded tab root; if the tab root itself is forbidden, reset to redirect target.
+    // Truncate a background stack before its first forbidden visit. A forbidden
+    // root requires a reset. Hold lifted resources until the remaining tabs settle.
     let mut bg_reset_target: Option<usize> = None;
     let mut bg_hold = false;
     for tab in &mut router.tabs {
         if tab.name == router.tab {
             continue;
         }
-        let mut forbidden_at: Option<(usize, usize)> = None;
-        for (pos, entry) in tab.stack.iter().enumerate() {
-            let Some(ridx) = route_index(routes, &entry.name) else {
-                continue;
-            };
-            match eval_route_rules::<DATA>(plan, state, changes, settled, ridx) {
-                SingleVerdict::Allow => {}
-                SingleVerdict::Hold => {
-                    bg_hold = true;
-                    break;
-                }
-                SingleVerdict::Redirect(target) => {
-                    forbidden_at = Some((pos, target));
-                    break;
-                }
-            }
-        }
-        if let Some((pos, target)) = forbidden_at {
-            if pos == 0 {
+        match blocked(&tab.stack) {
+            None | Some((_, SingleVerdict::Allow)) => {}
+            Some((_, SingleVerdict::Hold)) => bg_hold = true,
+            Some((0, SingleVerdict::Redirect(target))) => {
                 bg_reset_target = Some(target);
                 break;
-            } else {
+            }
+            Some((pos, SingleVerdict::Redirect(_))) => {
                 tab.stack.truncate(pos);
                 redirected_any = true;
             }
         }
     }
     if let Some(target_idx) = bg_reset_target {
-        let top_name = exact_core_eval::routes::top(&router)
-            .map(|e| e.name.as_str())
-            .unwrap_or("");
+        let top_name = routes::top(&router).map(|e| e.name.as_str()).unwrap_or("");
         let target_url = guard_redirect_url(plan, top_name, &orig_url, &orig_fragment, target_idx);
-        let (next_router, refusal) =
-            exact_core_eval::routes::reset(&routes.table, router, &target_url);
+        let (next_router, refusal) = routes::reset(&routes.table, router, &target_url);
         if refusal.is_some() {
-            return GuardEval::Refused;
+            return None;
         }
         router = next_router;
         redirected_any = true;
         is_reset = true;
     } else if bg_hold && !redirected_any {
-        return GuardEval::Hold { hold_slot: hold };
+        return writes(None, true, false);
     }
 
-    if redirected_any {
-        GuardEval::Redirect {
-            router: routes.value(&router),
-            hold_slot: hold,
-            is_reset,
+    let redirect = redirected_any.then(|| routes.value(&router));
+    if let Some(value) = &redirect {
+        if !boot && !state.router?.admits(plan, routes, value) {
+            return None;
         }
-    } else {
-        GuardEval::Allow { hold_slot: hold }
     }
-}
-
-/// Boot-time guard enforcement (`LLP 1212.001` D1/D2).
-fn enforce_boot<const DATA: bool>(plan: &Plan, state: &mut State) -> Result<(), String> {
-    let Some(router_slot) = plan.router else {
-        return Ok(());
-    };
-    let current = match state.graph.slots.get(router_slot.0 as usize) {
-        Some(slot) => slot.value.clone(),
-        None => return Ok(()),
-    };
-    let empty = BTreeMap::new();
-    match evaluate_active_and_tabs::<DATA>(
-        plan,
-        state,
-        &empty,
-        &state.settled_guard_resources,
-        &current,
-        false,
-    ) {
-        GuardEval::Allow { hold_slot } => {
-            if let Some(slot) = hold_slot {
-                if let Some(s) = state.graph.slots.get_mut(slot.0 as usize) {
-                    s.value = Value::Bool(false);
-                }
-            }
-            Ok(())
-        }
-        GuardEval::Hold { hold_slot } => {
-            if let Some(slot) = hold_slot {
-                if let Some(s) = state.graph.slots.get_mut(slot.0 as usize) {
-                    s.value = Value::Bool(true);
-                }
-            }
-            Ok(())
-        }
-        GuardEval::Redirect {
-            router, hold_slot, ..
-        } => {
-            if let Some(slot) = state.graph.slots.get_mut(router_slot.0 as usize) {
-                slot.value = router;
-            }
-            if let Some(slot) = hold_slot {
-                if let Some(s) = state.graph.slots.get_mut(slot.0 as usize) {
-                    s.value = Value::Bool(false);
-                }
-            }
-            Ok(())
-        }
-        GuardEval::Refused => Err("route guard redirect refused at boot".into()),
-    }
+    writes(redirect, false, is_reset)
 }

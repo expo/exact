@@ -472,7 +472,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         // 3-phase guarded boot (`LLP 1212.001` D1/D2):
         // Phase 1: evaluate R(guard) boot questions and non-router root derives.
         let router_slot_idx = p.router.map(|s| s.0);
-        let hold_slot_idx = guards::hold_slot(&state.route_guards).map(|s| s.0);
+        let hold_slot_idx = p.route_hold_slot().map(|s| s.0);
         let mut deferred_derives = BTreeSet::new();
         let mut deferred_order = Vec::new();
         for index in root_order {
@@ -523,7 +523,17 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
         let link = state.router.ok_or("link the guarded router")?;
-        (link.operations.boot)(p, &mut state)?;
+        let writes =
+            (link.operations.guards)(p, &state, &changes, &state.settled_guard_resources, true)
+                .ok_or("route guard redirect refused at boot")?;
+        for (index, value) in writes.slots.into_iter().flatten() {
+            state
+                .graph
+                .slots
+                .get_mut(index)
+                .ok_or("missing guard slot")?
+                .value = value;
+        }
         // Phase 3: evaluate remaining router-dependent derives and lifted `each` resources.
         for index in deferred_order {
             if DATA && index >= p.derives.len() {
