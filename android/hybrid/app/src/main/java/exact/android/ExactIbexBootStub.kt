@@ -17,10 +17,14 @@ internal object ExactIbexBoot {
         savedNav: ByteArray?,
         plan: ByteArray,
         keptBytes: ByteArray?,
-        window: ExactActivity.WindowSample,
+        window: WindowSample,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
+        if (EXACT_WALL_CLOCK) return createWithWallClock(
+            plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
+            null, window, measurer, waker,
+        )
         val (width, height, font, top, right, bottom, left) = window
         val created = if (sharedApp != 0L) {
             try {

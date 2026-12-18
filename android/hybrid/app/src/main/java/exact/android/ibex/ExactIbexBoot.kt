@@ -57,13 +57,17 @@ internal object ExactIbexBoot {
         savedNav: ByteArray?,
         plan: ByteArray,
         keptBytes: ByteArray?,
-        window: ExactActivity.WindowSample,
+        window: WindowSample,
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
-        val (width, height, font, top, right, bottom, left) = window
         val ibcBytes = assets.open("app.ibc").use { it.readBytes() }
         check(ibcBytes.isNotEmpty()) { "assets/app.ibc is empty" }
+        if (EXACT_WALL_CLOCK) return createWithWallClock(
+            plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
+            ibcBytes, window, measurer, waker,
+        )
+        val (width, height, font, top, right, bottom, left) = window
         if (sharedApp != 0L) {
             val created = IbexNative.createInAppWithIbc(
                 sharedApp, sidArg, primaryArg, rootedArg, initialUrl,
