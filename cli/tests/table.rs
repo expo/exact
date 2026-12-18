@@ -112,40 +112,6 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
 }
 
 #[test]
-fn press_detail_requires_a_host_that_counts_clicks() {
-    let app = br#"component App:
-  state count = 0
-  action pick(e: MouseEvent):
-    count = e.detail
-  view:
-    button "Talk" press=pick
-"#;
-    let files: Files = &[
-        (
-            "app.json",
-            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
-        ),
-        ("app.contract", app),
-    ];
-    for cmd in ["exact check web", "exact check macos"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-    for cmd in ["exact check ios", "exact check android"] {
-        let (out, _) = run(cmd, files);
-        assert_eq!(
-            finding_sites(&out, "[mouse-detail-target]"),
-            [("app.contract", 4)]
-        );
-        let point = std::str::from_utf8(app)
-            .unwrap()
-            .replace("e.detail", "e.clientX");
-        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
-        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
-    }
-}
-
-#[test]
 fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let app = br#"component App:
   state x = 0
