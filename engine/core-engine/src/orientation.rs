@@ -144,22 +144,15 @@ impl Holders {
         if mask == ALL {
             return;
         }
+        let adjusted = |n: usize| if add { n + 1 } else { n - 1 };
         let count = self.constraints.entry((site, mask)).or_default();
-        if add {
-            *count += 1;
-        } else {
-            *count -= 1;
-            if *count == 0 {
-                self.constraints.remove(&(site, mask));
-            }
+        *count = adjusted(*count);
+        if *count == 0 {
+            self.constraints.remove(&(site, mask));
         }
         for (i, n) in self.excluded.iter_mut().enumerate() {
             if mask & (1 << i) == 0 {
-                if add {
-                    *n += 1;
-                } else {
-                    *n -= 1;
-                }
+                *n = adjusted(*n);
             }
         }
     }
@@ -194,12 +187,8 @@ impl Holders {
             let mask = match holder.request {
                 Request::Fixed(mask) => mask,
                 Request::Natural => self.natural,
-                Request::Current => match prior {
-                    Some(Holder {
-                        request: Request::Current,
-                        active: Activation::Mask(mask),
-                        ..
-                    }) => mask,
+                Request::Current => match prior.map(|h| (h.request, h.active)) {
+                    Some((Request::Current, Activation::Mask(mask))) => mask,
                     _ => self.observed,
                 },
             };

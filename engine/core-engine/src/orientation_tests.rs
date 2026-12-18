@@ -320,6 +320,22 @@ component Player:
 }
 
 #[test]
+fn repeated_rows_keep_the_site_constraint_until_the_last_withdraws() {
+    let mut holders = Holders {
+        base: ALL,
+        ..Holders::default()
+    };
+    let mut lines = Vec::new();
+    for (add, expected) in [(true, 12), (true, 12), (false, 12), (false, ALL)] {
+        holders.count(1, 12, add);
+        holders.commit(&mut lines);
+        assert_eq!(holders.state.mask, expected);
+        assert_eq!(holders.constraints.contains_key(&(1, 12)), expected != ALL);
+    }
+    assert!(lines.is_empty());
+}
+
+#[test]
 fn distinct_conflicts_fall_back_to_base_in_either_mount_order_and_recover_on_removal() {
     for (a, b, survivor) in [("portrait", "landscape", 1), ("landscape", "portrait", 12)] {
         let mut app = App::new(&format!(
