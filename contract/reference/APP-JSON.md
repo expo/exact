@@ -238,7 +238,7 @@ Per-platform host settings, how people install the app and where its updates com
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
 | `toolchainRelease` | object | Written by the updater with the pin: the accepted signed toolchain release. |
 | `toolchainVerifiedRelease` | object | Written by `exact update --check`: a newer signed release it verified, removed when the update is applied. |
-| `toolchainTrustMigrated` | object | Written by trust enrollment and by an update verified through the app's trust state. |
+| `toolchainTrustMigrated` | boolean | Set by trust enrollment and by an update verified through the app's trust state. |
 
 Do not edit the four `toolchain` keys by hand.
 
