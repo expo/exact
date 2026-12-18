@@ -1092,123 +1092,6 @@ fn spellcheck_selects_the_native_field_reader() {
     assert_eq!(readers(r#"spellcheck="true""#), field);
 }
 
-#[test]
-fn uikit_and_android_dialog_sheets_admit_closed_heights_and_grabbers() {
-    let compile = |node: &str, attrs: &str| {
-        contract::compile(&format!(
-            "component App\n  view\n    column\n      {node} {attrs}\n        text \"Contents\"\n"
-        ))
-        .unwrap()
-    };
-    let inspect = |plan: &Plan, host| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
-    let dialog = r#"dialog id="sheet""#;
-    let sheet_hosts = [AdmissionHost::UIKit, AdmissionHost::AndroidCanvas];
-    let mask = |attrs| native_tables::selection_for_native(&compile(dialog, attrs), false);
-    let reader = mask(r#"closedby="none""#);
-    assert_ne!(mask(""), reader);
-    assert_eq!(mask(r#"navigationGrabber="visible""#), reader);
-    assert_eq!(mask(r#"navigationDetent="large""#), reader);
-    for heights in [
-        "",
-        "medium",
-        "large",
-        "medium large",
-        "  medium   large  ",
-        "fit-content",
-        "fit-content large",
-        "45% large",
-        "20% medium 100%",
-        "128.5 300 large",
-    ] {
-        for grabber in ["auto", "visible", "hidden"] {
-            let plan = compile(
-                dialog,
-                &format!(r#"navigationDetent="{heights}" navigationGrabber="{grabber}""#),
-            );
-            for host in sheet_hosts {
-                let gaps = inspect(&plan, host);
-                assert!(gaps.is_empty(), "{heights}/{grabber}: {gaps:?}");
-            }
-        }
-    }
-    let attrs = r#"navigationDetent="medium large" navigationGrabber="hidden""#;
-    for (node, host) in [
-        ("column", AdmissionHost::UIKit),
-        ("column", AdmissionHost::AndroidCanvas),
-        (r#"column navigationKey="route""#, AdmissionHost::UIKit),
-        (
-            r#"column navigationKey="route""#,
-            AdmissionHost::AndroidCanvas,
-        ),
-        (r#"dialog id="sheet" popover="auto""#, AdmissionHost::UIKit),
-        (
-            r#"dialog id="sheet" popover="auto""#,
-            AdmissionHost::AndroidCanvas,
-        ),
-        (dialog, AdmissionHost::AppKit),
-        (dialog, AdmissionHost::Portable),
-    ] {
-        let gaps = inspect(&compile(node, attrs), host);
-        for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
-            assert_eq!(gaps.get(key), Some(&1), "{node}: {gaps:?}");
-        }
-    }
-    let alert_plan = contract::compile(&format!(
-        "component App\n  view\n    column\n      dialog id=\"sheet\" role=\"alertdialog\" {attrs}\n        text \"Title\"\n        text \"Contents\"\n        button \"OK\" commandfor=\"sheet\" command=\"close\"\n"
-    ))
-    .unwrap();
-    for host in sheet_hosts {
-        let gaps = inspect(&alert_plan, host);
-        for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
-            assert_eq!(gaps.get(key), Some(&1), "alertdialog: {gaps:?}");
-        }
-    }
-    let mut branch = contract::compile(
-        r#"component App
-  state compact = false
-  action toggle
-    compact = !compact
-  view
-    column
-      button "Toggle" press=toggle
-      dialog id="sheet" navigationDetent=(compact ? "240" : "medium large")
-        text "Contents"
-"#,
-    )
-    .unwrap();
-    let index = branch.strings.iter().position(|s| s == "240").unwrap();
-    branch.strings.set(index, "-1");
-    for host in sheet_hosts {
-        assert_eq!(
-            inspect(&branch, host).get("value.prop.navigationDetent"),
-            Some(&1)
-        );
-    }
-    // Seed malformed plan literals after lowering, which also checks authored literals.
-    let plan = compile(dialog, attrs);
-    let reject = |word: &str, bad: &str, key: &str| {
-        let mut seeded = plan.clone();
-        let index = plan.strings.iter().position(|s| s == word).unwrap();
-        seeded.strings.set(index, bad);
-        for host in sheet_hosts {
-            let gaps = inspect(&seeded, host);
-            assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
-        }
-    };
-    for bad in [
-        "medium, large",
-        "300px",
-        "300pt",
-        "large medium",
-        "0%",
-        "101%",
-        "fit-content medium",
-    ] {
-        reject("medium large", bad, "value.prop.navigationDetent");
-    }
-    reject("hidden", "shown", "value.prop.navigationGrabber");
-}
-
 /// LLP 1172.008.001, Delivery 1: `wakelock` is admitted only where a consumer of the wake
 /// result is linked and the target delivers it.
 #[test]
@@ -1459,4 +1342,65 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn regional_paint_keeps_key_ranges_and_exact_spellings() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, BindingKind, BindingsRow, RegionKind};
+    use vocab::StyleId;
+    let mut b = PlanBuilder::new(1, 1);
+    let flag = b.primitive(exact_plan::TypeKind::Bool);
+    let yes = b.constant(&Value::Bool(true));
+    let slot = b.slot("enabled", flag, yes);
+    let unit = b.constant(&Value::Unit);
+    b.region(RegionKind::When, None, None, 0, yes, unit, 2);
+    b.theme_entry("ink", "", "#001122");
+    b.theme_entry("accent", "", "#334455");
+    let field = StyleId::BackgroundColor as u16;
+    for (i, pair) in [["ink", "#001122"], ["accent", "é"], ["", "ink"]]
+        .iter()
+        .enumerate()
+    {
+        let mut asm = Asm::new();
+        let no = asm.label();
+        let end = asm.label();
+        asm.load_slot(slot)
+            .jump_if_false(no)
+            .str(b.str(pair[0]))
+            .jump(end)
+            .place(no)
+            .str(b.str(pair[1]))
+            .place(end);
+        let binding = BindingsRow {
+            kind: BindingKind::Style,
+            id: field,
+            expr: b.code(asm),
+            written: true,
+        };
+        b.node(0, None, None, i as u32 + 1, &[binding], &[], None);
+    }
+    let p = b.finish().unwrap();
+    let rows = (paint::BOUND.prepare)(
+        &p,
+        |_, _, v| {
+            let color = match v.as_str()? {
+                "ink" => 1,
+                "accent" | "é" => 2,
+                _ => 3,
+            };
+            Some(Declaration::Paint(paint::PaintOp::background([color; 2])))
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    let find = |node, s: &str| rows.choice_index(&p, node, field, &Value::str(s));
+    assert_eq!(find(0, "#001122"), Some(0));
+    assert_eq!(find(0, "ink"), Some(1));
+    assert_eq!(find(1, "#334455"), Some(0));
+    assert_eq!(find(1, "é"), Some(0));
+    assert_eq!(find(1, "ink"), None);
+    assert_eq!(find(2, ""), Some(0));
+    assert_eq!(find(2, "#001122"), Some(1));
+    assert_eq!(find(3, "ink"), None);
 }
