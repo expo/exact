@@ -34,16 +34,9 @@ export type HygieneProblem = {
 };
 
 export const LEGACY_LEAK_CEILING: Record<string, Partial<Record<HygieneProblemKind, number>>> = {
-  '@main/web/DATA.md': {
-    'todo-checkbox': 5,
-    'llp-citation': 1,
-    'internal-harness': 1,
-    'internal-rust-line-link': 1,
-  },
   '@main/apps/notes/README.md': { 'internal-harness': 1 },
   '@main/modules/AUTHORING.md': { 'llp-citation': 1 },
   '@main/game/GUIDE.md': { 'llp-citation': 4 },
-  '@main/toolchain/guides/app.md': { 'llp-citation': 1 },
   '@main/toolchain/guides/store.md': { 'llp-citation': 1 },
 };
 
