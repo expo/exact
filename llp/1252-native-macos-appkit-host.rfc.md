@@ -1493,6 +1493,13 @@ capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
+The host keeps one immutable mapping of the bundled plan for the process
+lifetime. When the base address and length both match, the worker can
+borrow that mapping across startup. The decoder lends its bytecode and
+data pools. It keeps decoded rows and strings so a lookup does no extra
+decoding. Other inputs, including delivered plans, retain their own bytes.
+Both paths validate the same tables before admission.
+
 The workspace uses its own window worker for input, layout and app
 replies. AppKit owns the split view, table, panels and native editors.
 Before a close or quit decision, check the engine, outstanding calls and
