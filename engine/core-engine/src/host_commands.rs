@@ -1,4 +1,5 @@
 use super::*;
+use exact_core_plan::host_facts::NATIVE_SHARE;
 use exact_plan::Value;
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
@@ -94,7 +95,7 @@ where
         let apple = cfg!(any(exact_host_appkit, target_os = "ios"));
         let drained = session.drain_command_overloads(|name, n| {
             matches!(name, "setScheme" | "focus" | "blur")
-                || (apple && name == "share")
+                || (NATIVE_SHARE && name == "share")
                 || (apple && Self::HOST_REVEALS && name == "scrollBy" && n == 3)
                 || (apple && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
@@ -104,7 +105,7 @@ where
         let session_id = self.view.scene.session();
         for (name, args) in drained {
             let command = match (name.as_str(), args.as_slice()) {
-                ("share", args) if apple => {
+                ("share", args) if NATIVE_SHARE => {
                     let node = origin.and_then(|slot| {
                         self.view
                             .numbers
