@@ -3705,6 +3705,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [3, "Take checked pixels once for a first frame and release unused buffers (LLP 1231.000 D3)."],
   [6, "Collect account work once per Linux turn and wake after synchronous dispatch failures (LLP 1231.000 D23)."],
   [42, "Attach native menus to Linux collection windows and retire them with their screen (LLP 1231.000 D15)."],
   [36, "Check large launch packages while GTK connects to the display and preserve the first refusal (LLP 1231.000 D2)."],
@@ -3903,6 +3904,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [49, "Keep checked large PNGs for fixed first-frame sources and verify the file digest before reuse (LLP 1231.000 D3)."],
   [56, "Distinguish collection menu properties from controls and window requests (LLP 1231.000 D15)."],
   [32, "Check field handlers and distinguish collection presenters that can commit them (LLP 1231.000 D10)."],
   [-1, "Use the existing route support for Linux device collections (LLP 1231.000 D10)."],

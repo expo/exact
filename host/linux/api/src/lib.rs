@@ -32,7 +32,7 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use images::{origin as http_origin, png, png_pixels, raster, Images, Raster};
+pub use images::{open_window, origin as http_origin, png, png_pixels, raster, Images, Raster};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -297,7 +297,7 @@ fn describe_inner(
             vectors.insert(item.site, exact_vector::record::try_encode(&item.record)?);
         }
     }
-    let app = App {
+    let mut app = App {
         world: world::binding(&json)?,
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
@@ -315,7 +315,7 @@ fn describe_inner(
     if let Some(profile) = app.regions {
         profile.validate(&app, plan)?;
     }
-    admit::<true, true>(&app, plan)?;
+    admit::<true, true>(&mut app, plan)?;
     Ok(app)
 }
 
@@ -587,7 +587,7 @@ fn sheet_transitions(p: &Plan) -> Result<std::collections::BTreeSet<u32>, String
     Ok(accepted)
 }
 
-fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<(), String> {
+fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Result<(), String> {
     if app.id.len() > 120
         || !app.id.contains('.')
         || app.id.split('.').any(|s| {
@@ -1444,9 +1444,14 @@ pub fn decode_for<const MOTION: bool>(bytes: &[u8]) -> Result<(App, Plan), Strin
 pub fn decode_desktop<const MOTION: bool, const DATA: bool>(
     bytes: &[u8],
 ) -> Result<(App, Plan), String> {
+    let (header, plan) = unpack_plan(bytes)?;
+    Ok((validate_header::<MOTION, DATA>(header, &plan)?, plan))
+}
+
+fn unpack_plan(bytes: &[u8]) -> Result<(Header, Plan), String> {
     let (header, payload) = unpack(bytes)?;
-    let p = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
-    Ok((validate_header::<MOTION, DATA>(header, &p)?, p))
+    let plan = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
+    Ok((header, plan))
 }
 
 fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
@@ -1473,7 +1478,7 @@ fn unpack(bytes: &[u8]) -> Result<(Header, &[u8]), String> {
 }
 
 fn validate_header<const MOTION: bool, const DATA: bool>(
-    header: Header,
+    mut header: Header,
     p: &Plan,
 ) -> Result<App, String> {
     if header.protocol != package_protocol(&header.app, p)
@@ -1481,6 +1486,6 @@ fn validate_header<const MOTION: bool, const DATA: bool>(
     {
         return Err("incompatible Linux application".into());
     }
-    admit::<MOTION, DATA>(&header.app, p)?;
+    admit::<MOTION, DATA>(&mut header.app, p)?;
     Ok(header.app)
 }
