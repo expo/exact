@@ -142,11 +142,7 @@ extension SessionView {
       let node = snapshot.node(id)
     {
       // The default glass interaction follows the pressable owner's enabled state.
-      if macosHasMaterial && box.isPressable,
-        let _: ExactSceneMaterial = snapshot.row(id, .material)
-      {
-        return false
-      }
+      if box.isPressable && macHasMaterial(snapshot, id) { return false }
       let inert = snapshot.inert(id)
       box.isDisabled = inert || node.flags & SceneFlag.disabled != 0
       box.syncAccessibilityState(
