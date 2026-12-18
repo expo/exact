@@ -3,6 +3,9 @@
 //! Each nonempty table starts with one sorted vector. Above 64 rows, binary search
 //! first finds the chunk by its last key. A split or merge shifts chunk descriptors
 //! in the outer vector but moves rows only in the affected chunks.
+//!
+//! Keep mutations out of the table visitors so the linker can fold identical code
+//! for records with the same layout.
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::Index;
@@ -119,6 +122,7 @@ impl<R> Rows<R> {
         self.get(key).is_some()
     }
 
+    #[inline(never)]
     pub fn insert(&mut self, key: u64, value: (R, String)) -> Option<(R, String)> {
         match &mut self.repr {
             Repr::Empty => {
@@ -182,6 +186,7 @@ impl<R> Rows<R> {
     }
 
     /// Update an existing row in place reusing its `String` capacity, or insert a new row.
+    #[inline(never)]
     pub(crate) fn upsert_text(&mut self, key: u64, row: R, text: &str) {
         let tail = match &self.repr {
             Repr::Empty => None,
@@ -204,6 +209,7 @@ impl<R> Rows<R> {
 
     /// Populate an empty table from an exact-length iterator of strictly ascending keys,
     /// allocating tightly packed chunks once without intermediate growth or searches.
+    #[inline(never)]
     pub(crate) fn populate_sorted<I>(&mut self, iter: I)
     where
         I: ExactSizeIterator<Item = (u64, (R, String))>,
@@ -272,6 +278,7 @@ impl<R> Rows<R> {
         Ok(false)
     }
 
+    #[inline(never)]
     pub fn remove(&mut self, key: &u64) -> Option<(R, String)> {
         let k = *key;
         match &mut self.repr {
@@ -307,6 +314,7 @@ impl<R> Rows<R> {
     }
 
     /// Trim the boundary chunks and drop any whole chunks in `first..=last`.
+    #[inline(never)]
     pub(crate) fn remove_range(&mut self, first: u64, last: u64) {
         if first > last {
             return;
@@ -392,6 +400,7 @@ impl<R> Rows<R> {
         }
     }
 
+    #[inline(never)]
     pub fn retain<F>(&mut self, mut f: F)
     where
         F: FnMut(&u64, &mut (R, String)) -> bool,

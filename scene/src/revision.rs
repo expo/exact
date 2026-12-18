@@ -1,7 +1,7 @@
 /// A side table's rows by key, each with its string (the record's string range is empty).
-#[cfg(exact_core_no_std)]
-pub type Rows<R> = BTreeMap<u64, (R, String)>;
-#[cfg(not(exact_core_no_std))]
+#[cfg(not(any(test, exact_chunked_rows)))]
+pub type Rows<R> = alloc::collections::BTreeMap<u64, (R, String)>;
+#[cfg(any(test, exact_chunked_rows))]
 pub use crate::rows::Rows;
 /// A value, or a refusal that names its fix.
 pub(crate) type Refused<T> = Result<T, String>;

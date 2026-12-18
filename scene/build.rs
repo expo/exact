@@ -589,6 +589,15 @@ fn main() {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
     }
     let images = env!("CARGO_PKG_NAME") == "exact-scene-images";
+    // The base iOS catalogue and the core without std share the smaller map implementation.
+    println!("cargo:rustc-check-cfg=cfg(exact_chunked_rows)");
+    let base_ios = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios")
+        && env::var_os("CARGO_CFG_EXACT_NATIVE").is_none()
+        && env::var_os("CARGO_CFG_EXACT_TYPOGRAPHY").is_none()
+        && !images;
+    if !base_ios && env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_none() {
+        println!("cargo:rustc-cfg=exact_chunked_rows");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_scene_images)");
     if scene_colours() {
         println!("cargo:rustc-cfg=exact_scene_colours");

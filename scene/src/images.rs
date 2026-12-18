@@ -27,6 +27,7 @@ pub mod row_pairs;
 #[cfg(test)]
 #[path = "row_pairs_tests.rs"]
 mod row_pairs_tests;
+#[cfg(any(test, exact_chunked_rows))]
 #[path = "rows.rs"]
 mod rows;
 #[path = "sides.rs"]

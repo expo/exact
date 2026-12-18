@@ -244,7 +244,7 @@ impl Visit for DiffEncode<'_> {
             }
             return;
         }
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(any(test, exact_chunked_rows))]
         if wiped.is_empty() {
             let rev = &mut *self.revision;
             match Rows::diff_aligned(old, new, |change| match change {
@@ -412,7 +412,7 @@ impl Sides {
                         w.retirement_searches += core::mem::take(&mut self.gone.searches)
                     });
                 } else {
-                    #[cfg(not(exact_core_no_std))]
+                    #[cfg(any(test, exact_chunked_rows))]
                     if let Some((first, last)) = self.gone.run {
                         self.reads += self.gone.ids.len();
                         held.remove_range(u64::from(first), u64::from(last));
@@ -465,7 +465,7 @@ impl Pass<'_> {
                 *self.touched += incoming.len();
             }
             if !R::HAS_TEXT {
-                #[cfg(not(exact_core_no_std))]
+                #[cfg(any(test, exact_chunked_rows))]
                 if held.is_empty() && incoming.windows(2).all(|pair| pair[0].key() < pair[1].key())
                 {
                     held.populate_sorted(incoming.iter().map(|row| {
@@ -481,7 +481,7 @@ impl Pass<'_> {
                 return;
             }
             let utf8 = &self.revision.utf8;
-            #[cfg(not(exact_core_no_std))]
+            #[cfg(any(test, exact_chunked_rows))]
             if held.is_empty() && incoming.windows(2).all(|pair| pair[0].key() < pair[1].key()) {
                 held.populate_sorted(incoming.iter().map(|row| {
                     let mut clean = *row;
@@ -509,9 +509,9 @@ impl Pass<'_> {
                     let end = start + count as usize;
                     core::str::from_utf8(&utf8[start..end]).unwrap()
                 };
-                #[cfg(not(exact_core_no_std))]
+                #[cfg(any(test, exact_chunked_rows))]
                 held.upsert_text(clean.key(), clean, slice);
-                #[cfg(exact_core_no_std)]
+                #[cfg(not(any(test, exact_chunked_rows)))]
                 held.insert(
                     clean.key(),
                     (clean, if slice.is_empty() { String::new() } else { slice.to_owned() }),
