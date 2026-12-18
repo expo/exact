@@ -70,3 +70,11 @@ Use a fresh directory under an existing parent. Check the release identities
 and the file receipts. The local result contains `stage/candidate.json` and
 verified blobs. Neither command changes a live origin, verifies that a device
 runs the named predecessor or tests recovery on hardware.
+
+## Show the release in the app
+
+The app reads its installed release with `exactDelivery()`, such as its
+`version` and whether an update is `staged` and ready to use, and
+switches to that update with `deliveryActivate()`.
+[Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
+lists the hosts that answer it and shows an example.
