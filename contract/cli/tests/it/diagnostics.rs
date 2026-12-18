@@ -362,6 +362,20 @@ fn unknown_record_fields_name_declared_choices_at_the_original_import() {
     );
 }
 
+fn unknown_type(name: &str, in_scope: &[&str]) -> String {
+    let builtins = "AtomEvent AtomFace ClipboardEvent DOMRect DOMRectReadOnly DragDataItem
+        DragEvent Failure FocusEvent FrameCapture FrameDownload FrameNavigation FrameNewWindow
+        FrameUserPrompt Geometry HistorySwipeEvent InputEvent IntersectionObserverEntry
+        KeyboardEvent KeyboardGeometryEvent MIDIMessageEvent MarkdownSelection MediaMetadata
+        MediaSessionActionDetails MouseEvent Picked PointerEvent ReorderEvent ScrollDragEvent
+        ScrollEvent Selection TextDecorationSpan TextDecorations ToggleEvent WheelEvent";
+    let mut names: Vec<_> = builtins.split_whitespace().collect();
+    names.extend_from_slice(in_scope);
+    names.sort_unstable();
+    let choices = names.join("`, `");
+    format!("unknown type `{name}`; known named types: `number`, `string`, `bool`, `unit`, `action`, `{choices}`")
+}
+
 #[test]
 fn unknown_types_list_named_choices_at_the_original_import() {
     let app = App::new("type-choices");
@@ -381,7 +395,10 @@ fn unknown_types_list_named_choices_at_the_original_import() {
         .unwrap();
     let expected = contract::compile_path(&root).unwrap_err();
     assert_eq!(expected.id, "type-unknown");
-    assert_eq!(expected.message, "unknown type `Contcat`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `Contact`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`, `Wrapper`, `Zulu`");
+    assert_eq!(
+        expected.message,
+        unknown_type("Contcat", &["Contact", "Wrapper", "Zulu"])
+    );
     let errors = diagnostics(&app.run(&[root.to_str().unwrap(), "--json"]), 1);
     same_error(&errors[0], &expected);
     assert_eq!(errors[0]["file"], model.to_str().unwrap());
@@ -399,43 +416,28 @@ fn unknown_types_list_named_choices_at_the_original_import() {
 fn type_choices_follow_the_resolver_without_duplicate_or_unavailable_names() {
     let app = App::new("type-choice-namespaces");
     let body = "component App\n  props\n    value: strng\n  view\n    text \"hello\"\n";
-    let primitive_names = "`number`, `string`, `bool`, `unit`, `action`";
-    for prefix in [
-        "",
-        "type string = {}\n",
-        "type Later = {\n  value: number,\n}\n",
+    for (prefix, extra) in [
+        ("", vec![]),
+        ("type string = {}\n", vec![]),
+        ("type Later = {\n  value: number,\n}\n", vec!["Later"]),
+        (
+            "routes nav\n  home \"/\"\n",
+            vec!["Entry", "Params", "Router", "SharedFiles", "Tab"],
+        ),
     ] {
         let root = app.write("app.contract", &format!("{prefix}{body}"));
         let error = contract::compile_path(&root).unwrap_err();
-        // `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`,
-        // `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`,
-        // `ToggleEvent` and `WheelEvent` are the clipboard, `drop`, `key`, `select`, `press`,
-        // file `change`, pointer, `reorderdrop`, scroll, `selectionchange`, `toggle` and wheel payloads
-        // every file can name, `Geometry` what `frame` and `measure` answer, and
-        // `Failure` what `failure(x)` does.
-        let extra = if prefix.contains("Later") {
-            ", `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `Later`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`"
-        } else {
-            ", `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`"
-        };
+        let mut names = vec!["ExactAccount", "ExactTime"];
+        names.extend(extra);
         assert_eq!(error.id, "type-unknown");
-        assert_eq!(
-            error.message,
-            format!("unknown type `strng`; known named types: {primitive_names}{extra}")
-        );
+        assert_eq!(error.message, unknown_type("strng", &names), "{prefix}");
     }
-    let root = app.write("app.contract", &format!("routes nav\n  home \"/\"\n{body}"));
-    let error = contract::compile_path(&root).unwrap_err();
-    assert_eq!(error.id, "type-unknown");
-    assert_eq!(error.message, format!("unknown type `strng`; known named types: {primitive_names}, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragEvent`, `Entry`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Params`, `Picked`, `PointerEvent`, `ReorderEvent`, `Router`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `SharedFiles`, `Tab`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`"));
     // Field resolution has already seen later declarations, even when it fails
     // while resolving the first shape's fields.
     let root = app.write("app.contract", "type First = {\n  value: Ltaer,\n}\ntype Later = {\n  value: string,\n}\ncomponent App:\n  view:\n    text \"hello\"\n");
     let error = contract::compile_path(&root).unwrap_err();
     assert_eq!(error.id, "type-unknown");
-    assert!(error
-        .message
-        .ends_with("`First`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `Later`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`"));
+    assert_eq!(error.message, unknown_type("Ltaer", &["First", "Later"]));
 }
 
 #[test]
