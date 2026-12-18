@@ -691,28 +691,7 @@ fn wall_at(
 mod origin;
 
 #[cfg(feature = "origin")]
-pub fn run_origin() -> Result<(), String> {
-    let Some((bundle, dev, entry)) = package(api::Provider::Origin)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.decode(api::origin::decode)?;
-    entry.check(plan.plan())?;
-    if dev && !app.dev {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    let catalogue = vector::decode(&app)?;
-    let name = app.name.clone();
-    window(
-        name,
-        Options {
-            entry,
-            dev,
-            drain_on_close: true,
-            ..Default::default()
-        },
-        move |font, channels| origin::run(data_dir(&app)?, app, plan, catalogue, font, channels),
-    )
-}
+pub use origin::run_product as run_origin;
 
 #[cfg(feature = "sends")]
 pub fn run_sends() -> Result<(), String> {
@@ -967,6 +946,17 @@ struct Options {
 }
 
 impl Options {
+    #[cfg(feature = "origin")]
+    fn collection<const COMMANDS: bool>(_plan: &exact_plan::Plan, dev: bool) -> Self {
+        Self {
+            dev,
+            drain_on_close: true,
+            #[cfg(feature = "commands")]
+            commands: COMMANDS.then(|| commands::Policy::read(_plan)),
+            ..Default::default()
+        }
+    }
+
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);

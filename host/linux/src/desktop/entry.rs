@@ -89,8 +89,8 @@ pub(super) fn package_for<const MOTION: bool>(
         .with_file_name("app.exact");
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     #[cfg(feature = "origin")]
-    if provider == api::Provider::Origin && args.len() == 1 && args[0] == "--verify" {
-        api::origin::decode(&bytes)?;
+    if provider.base() == api::Provider::Origin && args.len() == 1 && args[0] == "--verify" {
+        super::origin::decode(&bytes, provider)?;
         return Ok(None);
     }
     #[cfg(feature = "activities")]
