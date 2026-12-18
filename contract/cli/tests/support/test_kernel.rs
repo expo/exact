@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 use super::{DevStyleSnapshot, Engine, EngineViewport, Plan};
+use exact_engine_api::{Measurement, Metrics, StyledPlatform};
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{
     ColorValue, Env, NodeType, PropList, Rect, RowValue, StyleId, StyleMask, StyleProps,
@@ -28,6 +29,30 @@ impl Offer {
 
     pub fn definite(width: f32, height: f32) -> Self {
         Self { width, height }
+    }
+}
+
+pub struct Mono;
+impl StyledPlatform for Mono {
+    fn measure(&self, r: &Measurement<'_>) -> Metrics {
+        use exact_kernel_style::mono_text::{
+            FromStyleRows as _, Monospace, Paragraph, TextRun, TextStyle,
+        };
+        let text: String = r.runs.iter().map(|run| run.text.as_ref()).collect();
+        let size = r.runs[0].style.font_size;
+        let runs = [TextRun::new(
+            &text,
+            TextStyle {
+                font_size: size,
+                ..TextStyle::from_style(&Default::default())
+            },
+        )];
+        let m = Monospace::default().measure(
+            &runs,
+            &Paragraph::from_style(&Default::default()),
+            r.width,
+        );
+        Metrics::new(m.width, m.height, m.first_baseline.unwrap_or(0.))
     }
 }
 
