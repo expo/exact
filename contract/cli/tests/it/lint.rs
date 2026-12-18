@@ -630,7 +630,7 @@ fn conditional_style_checks_preserve_computation_and_match_bindings() {
 
 #[test]
 fn a_platform_colour_is_a_plan_literal_never_data() {
-    use crate::style_host::{style, Live};
+    use crate::style_snapshot::{style, Live};
     // LLP 1095 D3: state may choose between the plan's literals; a string
     // that came from an action's argument names no platform colour.
     let source = r##"component App

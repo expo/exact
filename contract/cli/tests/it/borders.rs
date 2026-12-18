@@ -4,7 +4,7 @@
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{DataError, DataSource, Event, Runner};
-use crate::style_host::{project, style};
+use crate::style_snapshot::{project, style};
 use exact_kernel_style::{BorderStyle, Color, ColorValue, StyleId, StyleMask, StyleProps};
 use exact_plan::Value;
 
@@ -533,9 +533,7 @@ fn a_longhand_list_is_not_split_and_keywords_ignore_case() {
     let r = project(
         "component A\n  state c = \"10px 20px\"\n  view\n    column\n      box testId=\"corner\" border-top-left-radius=c\n      box testId=\"auto\" margin=\"0 Auto\" width=10 height=10\n",
     );
-    assert!(!style(&r, "corner")
-        .mask
-        .has(StyleId::BorderRadiusTopLeft));
+    assert!(!style(&r, "corner").mask.has(StyleId::BorderRadiusTopLeft));
     let journal: Vec<_> = r.journal().collect();
     assert!(
         journal.iter().any(|l| l.contains("10px 20px")),

@@ -1,7 +1,7 @@
 //! LLP 1017 P6: named styles, proven on the kernel's rows after boot.
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
-use crate::style_host::{project, style};
+use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::style_snapshot::{project, style};
 use exact_kernel_style::{Color, Dimension, WhiteSpace};
 use exact_plan::Value;
 use std::path::Path;

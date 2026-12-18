@@ -159,7 +159,7 @@ fn a_preference_is_a_bool_and_the_boot_fact_is_the_first_answer() {
 /// expression; a lone percentage and a value ending in one both arrive.
 #[test]
 fn transform_origin_is_css_from_a_literal_or_an_expression() {
-    use crate::style_host::{style, Live};
+    use crate::style_snapshot::{style, Live};
     use exact_kernel_style::svg::TransformOrigin;
     use exact_kernel_style::Dimension::{Percent, Points};
     let src = concat!(

@@ -666,7 +666,7 @@ fn a_class_choice_is_the_class_it_chooses() {
             node("ba", "(on ? B : A)"),
         );
         let plan = contract::bake(contract::compile(&src).unwrap(), NoData).unwrap();
-        let mut live = crate::style_host::Live::new(plan, |id, literal| {
+        let mut live = crate::style_snapshot::Live::new(plan, |id, literal| {
             !literal && matches!(id, OverflowX | OverflowY)
         });
         for on in [true, false] {

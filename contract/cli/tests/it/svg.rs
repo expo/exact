@@ -2,9 +2,9 @@
 //! and props on the kernel, the keyframes resolved onto the `animation` row,
 //! the longhands composed, and every refusal by its id.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
 use crate::exact_runner::Kernel;
-use crate::style_host::{node, project};
+use crate::exact_runner::{DataError, DataSource, Runner};
+use crate::style_snapshot::{node, project};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_motion::{Direction, Easing, FillMode, Property};
 use exact_plan::Value;

@@ -343,10 +343,10 @@ fn review_cases_values_in_keyframes_composites_and_author_names() {
     )
     .is_none());
     // An author's own name that looks like an old token stays theirs (D5).
-    let snapshot = crate::style_host::project(&app(
+    let snapshot = crate::style_snapshot::project(&app(
         "      view testId=\"grid\" display=\"grid\" grid-template-columns=\"[underline-line-through] 1fr\"\n      view -exact-animation-trigger=\"none\"\n",
     ));
-    let grid = crate::style_host::style(&snapshot, "grid");
+    let grid = crate::style_snapshot::style(&snapshot, "grid");
     assert_eq!(
         grid.rare.grid_template_columns.css(),
         "[underline-line-through] 1fr"
