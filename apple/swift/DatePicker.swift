@@ -1,10 +1,9 @@
 import UIKit
 
 /// Keep an empty field distinct from the month the calendar opens on.
-final class SceneDatePicker: UIButton, UICalendarSelectionSingleDateDelegate,
+final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDelegate,
   UIPopoverPresentationControllerDelegate
 {
-  private weak var host: SessionView?
   private weak var sheet: UINavigationController?
   private weak var selection: UICalendarSelectionSingleDate?
   private var target: NativeTarget?
@@ -42,25 +41,14 @@ final class SceneDatePicker: UIButton, UICalendarSelectionSingleDateDelegate,
   }
 
   @objc private func openCalendar() {
-    guard sheet == nil, let host, let id = UInt32(exactly: tag), host.views[id] === self,
-      isEnabled, let snapshot = host.snapshot, !snapshot.inert(id),
-      let input = snapshot.nativeTarget(id),
-      snapshot.acceptsTarget(id, generation: input.target.generation), let value, !value.emptyRange,
-      let owner = sequence(first: next, next: { $0?.next }).compactMap({ $0 as? UIViewController })
-        .first,
-      owner.presentedViewController == nil, owner.view.window != nil
+    guard sheet == nil, let value, let range = value.availableDays,
+      let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
     days.calendar = value.calendar
     days.timeZone = value.calendar.timeZone
     days.backgroundColor = .systemBackground
-    // A missing upper bound includes every four-digit year. An authored upper day is inclusive.
-    let calendar = value.calendar
-    guard let first = value.lower ?? calendar.date(from: DateComponents(year: 1, month: 1, day: 1)),
-      let after = value.upper.flatMap({ calendar.date(byAdding: .day, value: 1, to: $0) })
-        ?? calendar.date(from: DateComponents(year: 10000, month: 1, day: 1)), first < after
-    else { return }
-    days.availableDateRange = DateInterval(start: first, end: after.addingTimeInterval(-1))
+    days.availableDateRange = range
     let components = value.calendar.dateComponents([.year, .month, .day], from: value.chosen)
     days.visibleDateComponents = components
     let choice = UICalendarSelectionSingleDate(delegate: self)
@@ -75,13 +63,11 @@ final class SceneDatePicker: UIButton, UICalendarSelectionSingleDateDelegate,
     let panel = UINavigationController(rootViewController: page)
     panel.modalPresentationStyle = .popover
     panel.preferredContentSize = days.intrinsicContentSize
-    panel.popoverPresentationController?.sourceView = self
-    panel.popoverPresentationController?.sourceRect = bounds
     panel.presentationController?.delegate = self
     sheet = panel
     selection = choice
     target = input
-    owner.present(panel, animated: true)
+    present(panel, from: owner)
   }
 
   func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -99,21 +85,9 @@ final class SceneDatePicker: UIButton, UICalendarSelectionSingleDateDelegate,
   func dateSelection(_ selection: UICalendarSelectionSingleDate, didSelectDate day: DateComponents?)
   {
     guard self.selection === selection, let sheet, sheet.presentingViewController != nil,
-      !sheet.isBeingDismissed, let value, let host, let target
+      !sheet.isBeingDismissed, let target
     else { return }
     close()
-    let id = target.target.node
-    guard let day, isEnabled, !value.emptyRange, window != nil, host.views[id] === self,
-      let snapshot = host.snapshot, !snapshot.inert(id),
-      snapshot.acceptsTarget(id, generation: target.target.generation),
-      let date = value.calendar.date(from: day), value.lower.map({ $0 <= date }) ?? true,
-      value.upper.map({ date <= $0 }) ?? true,
-      let text = PickerValue.display(date, isTime: false, zone: value.calendar.timeZone)
-    else { return }
-    // Both events belong to the same shown day, even if the input action replaces the field.
-    guard host.postNativeInput(target, .controlinput, value: text) else { return }
-    let changed = host.postNativeInput(target, .controlchange, value: text)
-    host.runPosted(shown: true)
-    if changed { host.runPosted(shown: true) }
+    if let day, let text = value?.selectedDay(day) { deliver(target, text) }
   }
 }

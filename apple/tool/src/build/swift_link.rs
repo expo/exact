@@ -216,6 +216,10 @@ pub(super) fn select_opt_in_hosts(
         (select_control, "apple/swift/Select.swift"),
         (slider, "apple/swift/Slider.swift"),
         (switch_control, "apple/swift/Switch.swift"),
+        (
+            file_picker || date_picker.day,
+            "apple/swift/PickerButton.swift",
+        ),
         (file_picker, "apple/swift/FilePicker.swift"),
         (date_picker.any(), "apple/scene/PickerValue.swift"),
         (date_picker.day, "apple/swift/DatePicker.swift"),

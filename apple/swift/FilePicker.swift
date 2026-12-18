@@ -56,8 +56,7 @@ final class DocumentRequest {
   }
 }
 
-final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
-  private weak var host: SessionView?
+final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
   private var request: DocumentRequest?
   private var types: [UTType] = []
   private var multiple = false
@@ -97,19 +96,12 @@ final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
   }
 
   @objc private func choose() {
-    guard request?.active != true, isEnabled, let host, let id = UInt32(exactly: tag),
-      host.views[id] === self, let target = host.snapshot?.nativeTarget(id),
-      let owner = sequence(first: next, next: { $0?.next }).compactMap({ $0 as? UIViewController })
-        .first,
-      owner.presentedViewController == nil, owner.view.window != nil
-    else { return }
+    guard request?.active != true, let (owner, target) = presentation() else { return }
     let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
     picker.allowsMultipleSelection = multiple
     picker.delegate = self
-    picker.popoverPresentationController?.sourceView = self
-    picker.popoverPresentationController?.sourceRect = bounds
     request = DocumentRequest(picker, target)
-    owner.present(picker, animated: true)
+    present(picker, from: owner)
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -145,19 +137,5 @@ final class SceneFilePicker: UIButton, UIDocumentPickerDelegate {
         }
       }
     }
-  }
-
-  private func deliver(_ target: NativeTarget, _ payload: String) -> Bool {
-    let id = target.target.node
-    guard let host, host.views[id] === self, isEnabled, window != nil,
-      let snapshot = host.snapshot, !snapshot.inert(id),
-      snapshot.acceptsTarget(id, generation: target.target.generation)
-    else { return false }
-    // Queue both events against the same selection before either action can redraw.
-    let runs = [SceneNativeEvent.controlinput, .controlchange].filter {
-      host.postNativeInput(target, $0, value: payload)
-    }.count
-    for _ in 0..<runs { host.runPosted(shown: true) }
-    return runs > 0
   }
 }

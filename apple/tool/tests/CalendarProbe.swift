@@ -27,12 +27,12 @@ final class Snapshot {
   }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { generation == self.generation }
 }
+enum SceneNativeEvent { case controlinput, controlchange }
 final class SessionView {
-  enum Kind { case controlinput, controlchange }
   var snapshot: Snapshot?
   var views = [UInt32: UIView]()
   var events = [String]()
-  func postNativeInput(_ target: NativeTarget, _ kind: Kind, value: String) -> Bool {
+  func postNativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, value: String) -> Bool {
     events.append("\(kind) \(value)")
     return true
   }

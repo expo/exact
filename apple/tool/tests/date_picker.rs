@@ -63,6 +63,11 @@ fn date_picker_release_links_only_for_date_inputs() {
                 "{name} {symbol}"
             );
         }
+        assert_eq!(
+            symbols.contains("ScenePickerButton"),
+            matches!(name, "date-control" | "file-control"),
+            "{name}"
+        );
         for (kind, controls) in [
             ("date-control", ["UICalendarView", "SceneDatePicker"]),
             ("time-control", ["UIDatePicker", "SceneTimePicker"]),
@@ -184,6 +189,7 @@ fn empty_day_is_unselected_until_chosen() {
                 "arm64-apple-ios16.0-simulator"
             ])
             .arg(apple.join("scene/PickerValue.swift"))
+            .arg(apple.join("swift/PickerButton.swift"))
             .arg(&picker)
             .arg(&main)
             .arg("-o")

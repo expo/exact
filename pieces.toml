@@ -639,8 +639,9 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
-  [139, "Keep an empty date unselected in the native calendar and link the compact time picker independently (LLP 1172.001)."],
+  [63, "Keep a full-window controller and its retained frames in the UIKit rotation transaction (LLP 1245.000 S3)."],
   [9, "Keep the UIKit reader in place when padding replaces an authored scroll inset (LLP 1245.000 S3)."],
+  [150, "Present an unselected calendar, share picker delivery and link date and time independently (LLP 1172.001)."],
   [11, "Preserve the gallery reader as a sidebar changes width and UIKit leaves an exact fit (LLP 1245.000 S3)."],
   [21, "Apply the pushed page’s measured layout before the bar settles and keep the hold on Back navigation (LLP 1245.000 S3)."],
   [17, "Track queued native view callbacks and detach a reused Mac container until its new viewport is ready (LLP 1252)."],
@@ -3659,6 +3660,7 @@ grow = [
   [9, "Keep the previous window size beside the original during a Windows resize within the shared editing budget (LLP 1197 D2)."],
   [74, "Reuse the pixels of saved Windows color text when the layout and palette still match (LLP 1197 D2)."],
   [129, "Draw adjacent Windows color glyphs together when every pen position stays exact (LLP 1197 D2)."],
+  [11, "Reuse overlapping rows when a Windows color paragraph scrolls in either direction (LLP 1197 D2)."],
 ]
 
 [[piece]]
