@@ -181,15 +181,7 @@ mod tests {
         assert!(mouse("1e80,2,1,1").is_none());
         assert_eq!(
             mouse("-17,2.5,6,2"),
-            Some(Value::record(vec![
-                Value::Bool(false),
-                Value::Bool(true),
-                Value::Bool(true),
-                Value::Bool(false),
-                Value::Number(-17.),
-                Value::Number(2.5),
-                Value::Number(2.),
-            ]))
+            Some(exact_core_plan::mouse_record(6, -17., 2.5, 2.))
         );
     }
 

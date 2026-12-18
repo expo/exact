@@ -298,23 +298,14 @@ component Choice(id: string, choose: action):
         let mut live = boot_components(&plan);
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
-        let record = Value::record(vec![
-            Value::Bool(true),
-            Value::Bool(false),
-            Value::Bool(false),
-            Value::Bool(true),
-            Value::Number(17.5),
-            Value::Number(9.),
-            Value::Number(2.),
-        ]);
-        live.dispatch(one, EventKind::Press, Some(record.clone()))
-            .unwrap();
-        assert_eq!(
-            live.slot_by_name("chosen"),
-            Some(&Value::str("oneMS17.5/9/2"))
-        );
-        live.dispatch(two, EventKind::Press, Some(record)).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
+            let record = mouse_record(flags, 17.5, 9., 2.);
+            live.dispatch(one, EventKind::Press, Some(record.clone()))
+                .unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
+            live.dispatch(two, EventKind::Press, Some(record)).unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        }
         live.dispatch(one, EventKind::Press, None).unwrap();
         assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
     }
