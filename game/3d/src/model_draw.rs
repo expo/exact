@@ -52,31 +52,38 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
     solids.shape_order.models(&mut s, r);
     a.placeholder = Some(geometry(r, &mut s, &placeholder));
     register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
+    drop(s);
+    pipelines(a, solids, |p| r.pipeline(p));
+}
+
+fn pipelines<M: Mode>(
+    a: &mut Attached<M>,
+    solids: &mut Solids<M>,
+    mut pipeline: impl FnMut(Pipeline) -> PipelineId,
+) {
     for kind in 0..4 {
-        a.pipelines.push(r.pipeline(model(
+        a.pipelines.push(pipeline(model(
             solids.colour(kind, ["lit_opaque", "lit_cutout"][kind / 2]),
         )));
     }
     for kind in 0..4 {
         a.pipelines
-            .push(solids.view_depth(kind, |p| r.pipeline(model(p))));
+            .push(solids.view_depth(kind, |p| pipeline(model(p))));
     }
     a.at = [[0, 4, 0]; 2];
     if let Some((shadows, parts)) = solids.shadows {
         a.at[1] = [a.pipelines.len(), a.pipelines.len() + 4, 0];
         for kind in 0..4 {
-            a.pipelines.push(r.pipeline((parts.read)(
+            a.pipelines.push(pipeline((parts.read)(
                 model(solids.colour(kind, ["lit_opaque_sun", "lit_cutout_sun"][kind / 2])),
                 &shadows,
             )));
         }
         for kind in 0..4 {
-            a.pipelines.push(
-                r.pipeline(
-                    model(solids.depth(kind))
-                        .depth_bias(crate::cascade::BIAS.0, crate::cascade::BIAS.1),
-                ),
-            );
+            a.pipelines.push(pipeline(
+                model(solids.depth(kind))
+                    .depth_bias(crate::cascade::BIAS.0, crate::cascade::BIAS.1),
+            ));
         }
     }
     for (sun, entry) in ["lit_blended", "lit_blended_sun"].into_iter().enumerate() {
@@ -93,7 +100,7 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
                 let (shadows, parts) = solids.shadows.expect("shadows");
                 p = (parts.read)(p, &shadows);
             }
-            a.pipelines.push(r.pipeline(p));
+            a.pipelines.push(pipeline(p));
         }
     }
     for sun in 0..=usize::from(solids.shadows.is_some()) {
@@ -106,7 +113,7 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
         }
         for mut p in [colour, depth] {
             p.vertex = "model_missing_vertex".into();
-            a.missing.push(r.pipeline(p));
+            a.missing.push(pipeline(p));
         }
     }
 }
@@ -356,7 +363,8 @@ pub(super) mod animated {
         assert_eq!(r.payload_record(&placeholder).index(), 1);
         a.placeholder = Some(geometry(r, &mut s, &placeholder));
         register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
-        let motion = a.motion.motion();
+        drop(s);
+        let motion = a.motion.motion().cloned();
         if let Some(motion) = &motion {
             motion.borrow_mut().register(r);
         }
@@ -367,61 +375,7 @@ pub(super) mod animated {
                 r.pipeline(p)
             }
         };
-        for kind in 0..4 {
-            a.pipelines.push(pipeline(model(
-                solids.colour(kind, ["lit_opaque", "lit_cutout"][kind / 2]),
-            )));
-        }
-        for kind in 0..4 {
-            a.pipelines
-                .push(solids.view_depth(kind, |p| pipeline(model(p))));
-        }
-        a.at = [[0, 4, 0]; 2];
-        if let Some((shadows, parts)) = solids.shadows {
-            a.at[1] = [a.pipelines.len(), a.pipelines.len() + 4, 0];
-            for kind in 0..4 {
-                a.pipelines.push(pipeline((parts.read)(
-                    model(solids.colour(kind, ["lit_opaque_sun", "lit_cutout_sun"][kind / 2])),
-                    &shadows,
-                )));
-            }
-            for kind in 0..4 {
-                a.pipelines.push(pipeline(
-                    model(solids.depth(kind))
-                        .depth_bias(crate::cascade::BIAS.0, crate::cascade::BIAS.1),
-                ));
-            }
-        }
-        for (sun, entry) in ["lit_blended", "lit_blended_sun"].into_iter().enumerate() {
-            if sun == 1 && solids.shadows.is_none() {
-                break;
-            }
-            a.at[sun][2] = a.pipelines.len();
-            for kind in 4..6 {
-                let mut p = model(solids.colour(kind, entry))
-                    .blend(Blend::Alpha)
-                    .depth_write(false)
-                    .back_to_front();
-                if sun == 1 {
-                    let (shadows, parts) = solids.shadows.expect("shadows");
-                    p = (parts.read)(p, &shadows);
-                }
-                a.pipelines.push(pipeline(p));
-            }
-        }
-        for sun in 0..=usize::from(solids.shadows.is_some()) {
-            let mut colour = model(solids.colour(0, ["lit_opaque", "lit_opaque_sun"][sun]));
-            let mut depth = model(solids.depth(0));
-            if sun == 1 {
-                let (shadows, parts) = solids.shadows.expect("shadows");
-                colour = (parts.read)(colour, &shadows);
-                depth = depth.depth_bias(crate::cascade::BIAS.0, crate::cascade::BIAS.1);
-            }
-            for mut p in [colour, depth] {
-                p.vertex = "model_missing_vertex".into();
-                a.missing.push(pipeline(p));
-            }
-        }
+        pipelines(a, solids, &mut pipeline);
         if !a.motion.animation().borrow().sockets() {
             return;
         }

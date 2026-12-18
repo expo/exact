@@ -236,17 +236,18 @@ impl Solids {
 }
 
 impl<M: models::Mode> Solids<M> {
+    // Keep the guard inline so a later dither_discard(false) can drop the default shader.
+    #[inline(always)]
     pub(crate) fn unregistered(&self, what: &str, id: u32) {
-        assert!(
-            self.drawn.is_none(),
-            "{what} {id} is given to a producer a renderer has: give every {what} first"
-        );
+        #[cold]
+        fn already_registered(what: &str, id: u32) -> ! {
+            panic!("{what} {id} is given to a producer a renderer has: give every {what} first")
+        }
+        if self.drawn.is_some() {
+            already_registered(what, id);
+        }
     }
-}
 
-macro_rules! solids {
-    ($mode:ty; $($generic:tt)*) => {
-impl $($generic)* Solids<$mode> {
     /// Marks a pipeline lazy unless `SolidsFault::EagerPipelines` is seeded.
     fn lazy(&self, pipeline: Pipeline) -> Pipeline {
         match self.fault(SolidsFault::EagerPipelines) {
@@ -283,21 +284,31 @@ impl $($generic)* Solids<$mode> {
         self.face_cull(self.lazy(pipeline), kind)
     }
 
-    fn view_depth(&mut self, kind: usize, mut register: impl FnMut(Pipeline) -> PipelineId) -> PipelineId {
+    fn view_depth(
+        &mut self,
+        kind: usize,
+        mut register: impl FnMut(Pipeline) -> PipelineId,
+    ) -> PipelineId {
         let p = self.depth(kind);
-        let Some((_, fx)) = self.effects.as_ref().filter(|(fx, _)| !fx.no_dither_discard) else {
+        let Some(dither) = self.effects.as_ref().and_then(|(fx, _)| fx.dither) else {
             return register(p);
         };
-        let entry = fx.depth_entries[usize::from(p.fragment.is_some())];
+        let entry = dither.entries[usize::from(p.fragment.is_some())];
         match &mut self.local_shadows {
-            Some((state, hooks)) if self.shadows.is_none() => (hooks.split_depth)(state, p, entry, &mut register),
+            Some((state, hooks)) if self.shadows.is_none() => {
+                (hooks.split_depth)(state, p, entry, &mut register)
+            }
             _ => register(p.fragment(entry)),
         }
     }
 
     fn pass_depth(&self, pass: &Pass<'_>, view: PipelineId) -> PipelineId {
         match &self.local_shadows {
-            Some((state, hooks)) if self.shadows.is_none() && pass.name() == crate::local_shadows::ATLAS_NAME => (hooks.atlas_depth)(state, view),
+            Some((state, hooks))
+                if self.shadows.is_none() && pass.name() == crate::local_shadows::ATLAS_NAME =>
+            {
+                (hooks.atlas_depth)(state, view)
+            }
             _ => view,
         }
     }
@@ -314,7 +325,11 @@ impl $($generic)* Solids<$mode> {
     pub(crate) fn fault(&self, fault: SolidsFault) -> bool {
         cfg!(debug_assertions) && self.faults & 1 << fault as u64 != 0
     }
+}
 
+macro_rules! solids {
+    ($mode:ty; $($generic:tt)*) => {
+impl $($generic)* Solids<$mode> {
     /// The shader text: the crate's, with each seeded fault's change made.
     #[cfg(not(exact_baked_shaders))]
     fn text(&self) -> String {
@@ -325,9 +340,10 @@ impl $($generic)* Solids<$mode> {
         if let Some(panes) = self.panes {
             (panes.text)(&mut text, self.shadows.is_some());
         }
-        if let Some((_, hooks)) = self.effects.as_ref().filter(|(fx, _)| !fx.no_dither_discard) {
+        if let Some(dither) = self.effects.as_ref().and_then(|(fx, _)| fx.dither) {
             // Animated models also wrap these fragments for mirrored winding.
-            text.push_str(hooks.depth);
+            let over = if self.models.is_some() { "in.over" } else { "0u" };
+            text.push_str(&dither.text.replaced("FX_OVER", over));
         }
         if let Some((models, hooks)) = &self.models {
             (hooks.text)(models, &mut text);
