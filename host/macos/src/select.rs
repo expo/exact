@@ -425,14 +425,9 @@ pub(crate) fn select_with_modules(
     }) || plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style && b.id == exact_schema::StyleId::Cursor as u16
     });
-    let hover = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Hover);
-    let key_capture = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Keycapture);
+    let handles = |event| plan.handlers.iter().any(|h| h.event == event);
+    let hover = handles(exact_plan::EventKind::Hover);
+    let key_capture = handles(exact_plan::EventKind::Keycapture);
     let field_keys = key_capture
         || plan.handlers.iter().any(|h| {
             matches!(
@@ -559,6 +554,7 @@ pub(crate) fn select_with_modules(
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         arrangement: false,
+        key_routes: false,
         file_picker: false,
         bound_path: false,
         date_picker: selection::date_picker(plan, false, false),
@@ -801,6 +797,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             clipboard_writer: false,
             bar_menus: false,
             arrangement: false,
+            key_routes: false,
             file_picker: false,
             bound_path: false,
             date_picker: true,
