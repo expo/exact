@@ -18,26 +18,16 @@ where
         kind: exact_plan::EventKind,
         payload: Option<Value>,
     ) -> Result<(), String> {
-        let slot = {
-            let session = self.session.as_ref().ok_or("session ended")?;
-            self.view
-                .numbers
-                .resolve(&session.reader(), node)
-                .ok_or_else(|| format!("unknown node {node}"))?
-        };
-        let mut writes = Vec::new();
-        let verdict = self.deliver_action(slot, kind, payload, &mut writes);
-        if verdict == Verdict::Accepted {
-            Ok(())
-        } else {
-            let detail = self
-                .log
-                .refused
-                .last()
-                .map(|(_, r)| format!("{r:?}"))
-                .unwrap_or_else(|| format!("{verdict:?}"));
-            Err(detail)
-        }
+        let slot = self.node_slot(node)?;
+        self.dispatch_slot(slot, kind, payload)
+    }
+
+    fn node_slot(&self, node: Node) -> Result<exact_core::SlotId, String> {
+        let session = self.session.as_ref().ok_or("session ended")?;
+        self.view
+            .numbers
+            .resolve(&session.reader(), node)
+            .ok_or_else(|| format!("unknown node {node}"))
     }
 
     /// Dispatch an authored event directly to a mounted node resolved by `testId`.
@@ -47,14 +37,20 @@ where
         kind: exact_plan::EventKind,
         payload: Option<Value>,
     ) -> Result<(), String> {
-        let slot = {
-            let session = self.session.as_ref().ok_or("session ended")?;
-            session
-                .target(test_id)
-                .ok_or_else(|| format!("unknown testId `{test_id}`"))?
-        };
-        let mut writes = Vec::new();
-        let verdict = self.deliver_action(slot, kind, payload, &mut writes);
+        let session = self.session.as_ref().ok_or("session ended")?;
+        let slot = session
+            .target(test_id)
+            .ok_or_else(|| format!("unknown testId `{test_id}`"))?;
+        self.dispatch_slot(slot, kind, payload)
+    }
+
+    fn dispatch_slot(
+        &mut self,
+        slot: exact_core::SlotId,
+        kind: exact_plan::EventKind,
+        payload: Option<Value>,
+    ) -> Result<(), String> {
+        let verdict = self.deliver_action(slot, kind, payload, &mut Vec::new());
         if verdict == Verdict::Accepted {
             Ok(())
         } else {
@@ -75,13 +71,7 @@ where
         kind: exact_plan::EventKind,
         args: &[Value],
     ) -> Result<(), String> {
-        let slot = {
-            let session = self.session.as_ref().ok_or("session ended")?;
-            self.view
-                .numbers
-                .resolve(&session.reader(), node)
-                .ok_or_else(|| format!("unknown node {node}"))?
-        };
+        let slot = self.node_slot(node)?;
         let sample = self.sample_turn_clock();
         let session = self.session.as_mut().ok_or("session ended")?;
         let changed = session
@@ -188,6 +178,17 @@ where
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<true, EDITS, ROUTES, SELECT>
 {
+    /// Publish optimistic values through the same graph as the answers they cover.
+    pub fn overlay_resources(&mut self, values: Vec<(usize, Value)>) -> Result<(), String> {
+        let session = self.session.as_mut().ok_or("session ended")?;
+        let changed = session
+            .overlay_resources(values)
+            .map_err(|e| format!("{e:?}"))?;
+        let windows = self.project_changes(&changed, false);
+        self.apply_changes(windows);
+        Ok(())
+    }
+
     /// An app source can decide which HTTP request to send only after the call is released.
     pub fn take_source_calls(&mut self) -> Vec<(Call<Capability>, bool, Option<WorkTarget>)> {
         self.map_calls(|engine, call, forced| {
