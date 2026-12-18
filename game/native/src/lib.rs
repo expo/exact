@@ -396,13 +396,35 @@ fn offscreen_by<G: Game<Args: Send>>(
     };
     let make = move |pixels, _: Option<()>| make(pixels);
     let world = spawn_by::<G, ()>(options, &command, make, rx, wake, tell, None, None)?;
-    if let Some(seconds) = command.seconds {
-        std::thread::sleep(Duration::from_secs_f64(seconds));
-        let _ = events.send(Event::Close);
-    }
-    let note = note.recv().ok();
+    let note = wait_offscreen(&events, &note, command.seconds);
     let _ = world.join();
     report(note.ok_or("the world ended without a note")?, started)
+}
+
+fn wait_offscreen(
+    events: &mpsc::Sender<Event>,
+    note: &Receiver<Note>,
+    seconds: Option<f64>,
+) -> Option<Note> {
+    let wait = seconds.map_or(Duration::MAX, Duration::from_secs_f64);
+    match note.recv_timeout(wait) {
+        Ok(ended) => Some(ended),
+        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            let _ = events.send(Event::Close);
+            note.recv().ok()
+        }
+    }
+}
+
+#[test]
+fn a_refused_offscreen_run_ends_before_the_timer_requests_close() {
+    let (events, rx) = mpsc::channel();
+    let (notes, note) = mpsc::channel();
+    let stopped = Note::Stopped("invalid script".into());
+    notes.send(stopped.clone()).unwrap();
+    assert_eq!(wait_offscreen(&events, &note, Some(0.0)), Some(stopped));
+    assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
 }
 
 fn drawable_sizes(times: &[Timed]) -> String {

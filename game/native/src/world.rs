@@ -1200,7 +1200,7 @@ mod tests {
         reference.session.advance(1)?;
         let expected = reference.session.hash()?;
 
-        let run = |release| -> Result<_, String> {
+        let run = |release, suspend| -> Result<_, String> {
             let mut world = make()?;
             world.script = Some([(4, key(true)), (release, key(false))].into());
             assert!(world.close().unwrap_err().contains("tick 4"));
@@ -1218,16 +1218,30 @@ mod tests {
                 assert_ne!(world.turn(Duration::from_millis(ms))?, Next::Wait);
             }
             assert_eq!(world.sim().tick().0, 3);
-            world.turn(Duration::from_millis(101))?;
+            let mut end = Duration::from_millis(101);
+            if suspend {
+                // Stop between the press and release without inventing a focus loss.
+                let at = Duration::from_millis(84);
+                let away = Duration::from_secs(1);
+                world.turn(at)?;
+                world.apply(Event::Suspend(true))?;
+                assert_eq!(world.turn(at + away)?, Next::Wait);
+                world.apply(Event::Suspend(false))?;
+                world.turn(at + away)?;
+                assert!(world.held().contains(&crate::Held::Key("KeyD".into())));
+                end += away;
+            }
+            world.turn(end)?;
             let Note::Closed(summary) = world.close()? else {
                 unreachable!()
             };
             assert_eq!(summary.ticks, 6);
             Ok(summary.script_hash)
         };
-        assert_eq!(run(5)?, Some(expected));
+        assert_eq!(run(5, false)?, Some(expected));
+        assert_eq!(run(5, true)?, Some(expected));
         // Moving the release onto the press erases the tap.
-        assert_ne!(run(4)?, Some(expected));
+        assert_ne!(run(4, false)?, Some(expected));
         Ok(())
     }
 

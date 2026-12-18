@@ -18,9 +18,12 @@ fn timed_input_needs_a_duration_and_no_held_options() {
         "",
         "--offscreen",
         "--held --seconds 2",
+        "--seconds 2 --ticks 0",
         "--seconds 2 --ticks 4",
         "--seconds 2 --save out",
         "--seconds 2 --screenshot out",
+        #[cfg(debug_assertions)]
+        "--seconds 2 --reload-stdio",
     ] {
         assert!(parse(&format!("--input keys {flags}")).is_err(), "{flags}");
     }
