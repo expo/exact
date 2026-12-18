@@ -3649,6 +3649,7 @@ grow = [
   [8, "Schedule Windows layout for Nko and Mandaic even in shorter paragraphs (LLP 1197 D2)."],
   [9, "Keep the previous window size beside the original during a Windows resize within the shared editing budget (LLP 1197 D2)."],
   [74, "Reuse the pixels of saved Windows color text when the layout and palette still match (LLP 1197 D2)."],
+  [129, "Draw adjacent Windows color glyphs together when every pen position stays exact (LLP 1197 D2)."],
 ]
 
 [[piece]]
