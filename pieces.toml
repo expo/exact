@@ -4018,6 +4018,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [2, "Refresh custom AppKit controls whose accessible names depend on changed descendants (LLP 1253.000 D1)."],
   [31, "Link AppKit document translation only for eligible scroll plans to keep unused row metadata out of text-only apps (LLP 1253.000 D1)."],
   [49, "Move direct AppKit rows together through the document bounds and place later updates in that coordinate system (LLP 1253.000 D1)."],
   [34, "Carry a scroll column through a top inset change in one AppKit view and recheck its mount when siblings change (LLP 1253.000 D1)."],
