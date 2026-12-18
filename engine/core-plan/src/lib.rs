@@ -431,7 +431,7 @@ impl Links {
                 })
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
-                .or_else(|| (SELECT & CARRIED != 0).then(|| self.screen_lookup(host, key)).flatten())
+                .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| {
@@ -456,26 +456,6 @@ impl Links {
                 // A row with no unit is in the table of the links that select it.
                 .or_else(|| metadata(support::unread_key::<SELECT>(self.property_mask, key)))
         }
-    }
-
-    /// A target admits a screen request only alongside its selected consumer (LLP 1172.008.001).
-    fn screen_lookup(self, host: AdmissionHost, key: &str) -> Option<Lower> {
-        use AdmissionHost as H;
-        if support::ORIENTATION_ROWS
-            && matches!(host, H::UIKit | H::Portable)
-            && self.property_mask & ORIENTATIONLOCK != 0
-            && key == "prop.orientationlock"
-        {
-            return Some(Lower::Column(
-                crate::vocab::PropId::Orientationlock as u16,
-                exact_core::scene_delta::columns::Kind::Str,
-            ));
-        }
-        (support::WAKE_ROWS
-            && matches!(host, H::UIKit | H::AppKit | H::AndroidCanvas | H::Portable)
-            && self.property_mask & WAKELOCK != 0
-            && key == support::WAKELOCK_KEY)
-            .then_some(support::WAKELOCK_COLUMN)
     }
 
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {
