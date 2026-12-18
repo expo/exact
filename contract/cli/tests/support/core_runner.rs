@@ -772,7 +772,8 @@ impl<D: DataSource> Runner<D> {
         self.host_go(location)
     }
 
-    pub fn store_changed(&mut self, _entries: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+    pub fn store_changed(&mut self, entries: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        self.store.refresh_snapshot(entries);
         self.refresh();
         Ok(())
     }
