@@ -655,41 +655,38 @@ impl Lowering<'_> {
             }
         };
         let paint = KPaint::parse(s).filter(|p| what != Dynamic::Color || *p != KPaint::None);
-        let paint = paint.or_else(|| self.token(s).map(KPaint::Color));
-        match paint {
-            Some(KPaint::None) => Some(Paint::None),
-            Some(KPaint::CurrentColor) => Some(current),
-            Some(KPaint::Color(ParsedColor::Fixed(c))) => Some(Paint::Color { light: c, dark: c }),
-            Some(KPaint::Color(ParsedColor::LightDark(a, b))) => Some(Paint::Color { light: a, dark: b }),
-            Some(KPaint::Url(..)) => {
-                self.refuse(
-                    site,
-                    format!("the paint {s:?}: gradients and patterns"),
-                    "Use a colour, currentColor or none",
-                );
-                None
-            }
-            Some(KPaint::Color(c)) => {
-                self.refuse(
-                    site,
-                    format!("the colour {s:?} ({c:?}): roles, platform colours and wide-gamut colours"),
-                    "Use a hex, rgb(), named or light-dark() colour, or a theme token",
-                );
-                None
-            }
-            None => {
-                self.refuse(site, format!("the paint {s:?}"), "Use a colour, currentColor, none or a theme token");
-                None
+        let plan = self.plan;
+        let token = match paint {
+            Some(_) => None,
+            None => plan.theme.iter().find(|t| plan.str(t.name) == s).map(|t| plan.str(t.value)),
+        };
+        let paint = paint.or_else(|| token.and_then(parse_color_value).map(KPaint::Color));
+        let is_role = |v: &str| svg::COLOR_ROLES.contains(&v.strip_prefix("-exact-").unwrap_or(v));
+        match (paint, token) {
+            (Some(KPaint::None), _) => return Some(Paint::None),
+            (Some(KPaint::CurrentColor), _) => return Some(current),
+            (Some(KPaint::Color(ParsedColor::Fixed(c))), _) => return Some(Paint::Color { light: c, dark: c }),
+            (Some(KPaint::Color(ParsedColor::LightDark(a, b))), _) => return Some(Paint::Color { light: a, dark: b }),
+            (Some(KPaint::Url(..)), _) => self.refuse(
+                site,
+                format!("the paint {s:?}: gradients and patterns"),
+                "Use a colour, currentColor or none",
+            ),
+            (_, Some(value)) if is_role(value) => self.refuse(
+                site,
+                format!("the theme token {s:?} as SVG paint because its value is the system role {value:?}"),
+                format!("Set {s} to an explicit pair such as light-dark(#FFFFFF, #1C1C1E)"),
+            ),
+            (Some(KPaint::Color(c)), _) => self.refuse(
+                site,
+                format!("the colour {s:?} ({c:?}): roles, platform colours and wide-gamut colours"),
+                "Use a hex, rgb(), named or light-dark() colour, or a theme token",
+            ),
+            (None, _) => {
+                self.refuse(site, format!("the paint {s:?}"), "Use a colour, currentColor, none or a theme token")
             }
         }
-    }
-
-    /// A theme token's colour, from the plan's theme rows.
-    fn token(&self, name: &str) -> Option<ParsedColor> {
-        let plan = self.plan;
-        let row = plan.theme.iter().find(|t| plan.str(t.name) == name)?;
-        let v = plan.str(row.value);
-        parse_color_value(v)
+        None
     }
 
     fn paint(&mut self, site: u32, b: &Bindings, inherited: &Inherited) -> Inherited {
