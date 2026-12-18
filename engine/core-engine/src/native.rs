@@ -1248,15 +1248,13 @@ pub(super) fn present<const SELECT: u32>(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     presentation: exact_core_plan::presentation::Presentation,
 ) -> Result<(), String> {
-    // Leave the first request pending until a window has rows to position.
-    if kind == Kind::Scroll
-        && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0))
-    {
+    if kind == Kind::Scroll {
         use exact_core_plan::lists::scroll_offset;
         let left = scroll_offset(&row.properties, PropId::ScrollLeft);
         let top = scroll_offset(&row.properties, PropId::ScrollTop);
         let axes = u32::from(left.is_some()) | (u32::from(top.is_some()) << 1);
-        if axes != 0 {
+        // Leave the first request pending until a window has rows to position.
+        if axes != 0 && (!cfg!(exact_host_appkit) || core.list_total_count(row.id) != Some(0)) {
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
             side(sides, exact_scene::ScrollPosition::new(node, axes, x, y));
         }
