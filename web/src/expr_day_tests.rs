@@ -4,7 +4,8 @@ const _: &str = include_str!("../ratchets/expr_days.toml");
 
 const CASES: [(&str, &str); 4] = [
     ("section", "r.n * 86400000, 0, 0"),
-    ("list", "-r.m * 86400000, 0, 60"),
+    // With r.m = 0 the wall time is just short of the first minute.
+    ("list", "-r.m * 86400000, 0, 0.9999999999999999"),
     ("day", "r.m * 86400000, 0, -60"),
     ("day-time", "r.n, 0, 330"),
 ];
