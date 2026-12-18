@@ -564,6 +564,7 @@ impl Selected {
             date_picker: self.date_picker,
             select_control: self.select_control,
             wall_clock: self.wall_clock,
+            localized: false,
             button_metrics: self.button_metrics,
             root_settings: self.root_settings,
             mac_store: None,
@@ -751,57 +752,25 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let catalogue = &plan.catalogue;
     let piece = plan.piece.as_str();
     let mut args = core_archive_args(directory, target, piece);
+    let session = piece == "session";
+    let clipboard = matches!(piece, "session" | "inputs" | "shown");
+    let stress = plan.tier2_stress_lab;
+    let views_only = plan.app_module_views && !plan.app_modules;
     let mut features = Vec::new();
-    if plan.tier2 {
-        let name = if plan.tier2_stress_lab {
-            "tier2-stress-lab"
-        } else {
-            "tier2-text"
-        };
-        features.push(if piece == "session" {
-            name.to_owned()
-        } else {
-            format!("exact-apple-session/{name}")
-        });
-    }
-    if plan.gestures {
-        features.push(if piece == "session" {
-            "gestures".to_owned()
-        } else {
-            "exact-apple-session/gestures".to_owned()
-        });
-    }
-    if plan.app_modules || plan.app_module_views {
-        let feature = if plan.app_modules {
-            "app-modules"
-        } else {
-            "app-module-views"
-        };
-        features.push(if piece == "session" {
-            feature.to_owned()
-        } else {
-            format!("exact-apple-session/{feature}")
-        });
-    }
-    if plan.ibex_carrier {
-        features.push(if piece == "session" {
-            "ibex-carrier".to_owned()
-        } else {
-            "exact-apple-session/ibex-carrier".to_owned()
-        });
-    }
-    if plan.clipboard_writer {
-        features.push(
-            if matches!(piece, "session" | "inputs" | "shown") {
-                "clipboard-writer"
-            } else {
-                "exact-apple-session/clipboard-writer"
-            }
-            .to_owned(),
-        );
-    }
-    if plan.worker_haptics {
-        features.push("worker-haptics".to_owned());
+    for (enabled, local, name) in [
+        (plan.tier2 && stress, session, "tier2-stress-lab"),
+        (plan.tier2 && !stress, session, "tier2-text"),
+        (plan.gestures, session, "gestures"),
+        (plan.app_modules, session, "app-modules"),
+        (views_only, session, "app-module-views"),
+        (plan.ibex_carrier, session, "ibex-carrier"),
+        (plan.clipboard_writer, clipboard, "clipboard-writer"),
+        (plan.worker_haptics, true, "worker-haptics"),
+    ] {
+        if enabled {
+            let prefix = if local { "" } else { "exact-apple-session/" };
+            features.push(format!("{prefix}{name}"));
+        }
     }
     if !features.is_empty() {
         args.push("--features".into());
@@ -827,6 +796,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.root_settings, "exact_root_settings"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.wall_clock, "exact_wall_clock"),
+            (plan.localized, "exact_localized"),
             (plan.select_control, "exact_select_control"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.arrangement, "exact_arrangement"),
@@ -984,6 +954,7 @@ pub struct CoreArchivePlan {
     pub date_picker: bool,
     pub select_control: bool,
     pub wall_clock: bool,
+    pub localized: bool,
     pub button_metrics: bool,
     pub root_settings: bool,
     pub mac_store: Option<PathBuf>,
@@ -1037,6 +1008,9 @@ pub fn core_archive_recipe(
         extra_cfgs.push("exact_host_appkit");
         if plan.development && links_path.is_none() && (plan.app_modules || plan.app_module_views) {
             extra_cfgs.extend([SELECTS, DYNAMIC]);
+            if plan.localized {
+                extra_cfgs.extend(["exact_wall_clock", "exact_localized"]);
+            }
         }
         if plan.mac_reader {
             extra_cfgs.push("exact_mac_reader");

@@ -4,6 +4,26 @@
 
 use crate::build::SelectedPlan;
 
+/// The language list and regional settings can have different first choices.
+pub(crate) fn emit_locale(swift: &mut String) {
+    swift.push_str(
+        r#"@_cdecl("exact_mac_locale")
+public func exactMacLocale(
+  _ language: UnsafeMutablePointer<CChar>, _ format: UnsafeMutablePointer<CChar>, _ size: Int
+) -> Bool {
+  let current = Locale.current
+  var components = Locale.Components(locale: current)
+  if current.hourCycle != Locale(identifier: current.identifier).hourCycle {
+    components.hourCycle = current.hourCycle
+  }
+  let tag = Locale.preferredLanguages.first ?? current.identifier(.bcp47)
+  let regional = Locale(components: components).identifier(.bcp47)
+  return strlcpy(language, tag, size) < size && strlcpy(format, regional, size) < size
+}
+"#,
+    );
+}
+
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
 
 pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
@@ -14,12 +34,8 @@ pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, sw
     });
     swift.push_str(include_str!("../swift/RouteOwners.swift"));
     swift.push_str(include_str!("../swift/RoutePlacement.swift"));
-    if let Some(captured) = selected.captured.filter(|_| selected.route_inspectors) {
-        let source = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            captured.prefix()
-        };
+    if selected.captured.is_some() && selected.route_inspectors {
+        let source = selected.link_prefix();
         header.push_str(&format!(
             "ExactColumnRect {source}inspector_column(void *);\n"
         ));
@@ -58,11 +74,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         });
     }
     if selected.archive_plan.clipboard_writer {
-        let prefix = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            selected.captured.map_or("exact_session_", |c| c.prefix())
-        };
+        let prefix = selected.link_prefix();
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainClipboardWrites(_: SessionView) {}\n@inline(__always) func closeClipboardWriter(_: SessionView) {}\n");
@@ -1374,21 +1386,15 @@ struct MacPointerInput {
     }
 
     if selected.host_commands && !selected.worker_engine && !selected.origin && !selected.no_std {
-        let (take_sym, ack_sym) = if let Some(captured) = selected.captured {
-            let prefix = captured.prefix();
-            let t = format!("{prefix}take_host_commands");
-            let a = format!("{prefix}acknowledge_host_commands");
+        let prefix = selected.link_prefix();
+        let take_sym = format!("{prefix}take_host_commands");
+        let ack_sym = format!("{prefix}acknowledge_host_commands");
+        if selected.captured.is_some() {
             header.push_str(&format!(
-                "uint32_t {t}(void *, void *, void (*)(void *, uint32_t, uint32_t));\n\
-                 uint32_t {a}(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));\n"
+                "uint32_t {take_sym}(void *, void *, void (*)(void *, uint32_t, uint32_t));\n\
+                 uint32_t {ack_sym}(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));\n"
             ));
-            (t, a)
-        } else {
-            (
-                "exact_session_take_host_commands".to_owned(),
-                "exact_session_acknowledge_host_commands".to_owned(),
-            )
-        };
+        }
         swift.push_str(&format!(
             r#"func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   var cmds: [(UInt32, UInt32)] = []

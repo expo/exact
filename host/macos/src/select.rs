@@ -136,6 +136,15 @@ impl SelectedPlan {
     pub fn segmented_controls(&self) -> bool {
         self.tab_strips || self.radio_strips
     }
+
+    /// The symbol prefix of the session entry points the generated links call.
+    pub(crate) fn link_prefix(&self) -> &'static str {
+        if self.worker_engine {
+            "exact_worker_"
+        } else {
+            self.captured.map_or("exact_session_", |c| c.prefix())
+        }
+    }
 }
 
 /// Target triple for native Apple Silicon / Intel macOS builds.
@@ -563,7 +572,8 @@ pub(crate) fn select_with_modules(
         bound_path: false,
         date_picker: selection::date_picker(plan, false, false),
         select_control: false,
-        wall_clock: false,
+        wall_clock: plan.locale.is_some(),
+        localized: plan.locale.is_some(),
         button_metrics: false,
         root_settings: plan.root_settings_required(),
         mac_store: config.store.then(|| "store.rs".into()),
@@ -806,6 +816,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             date_picker: true,
             select_control: false,
             wall_clock: false,
+            localized: false,
             button_metrics: false,
             root_settings: false,
             mac_store: None,

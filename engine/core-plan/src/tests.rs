@@ -442,14 +442,6 @@ component Page
 "#;
     let route_plan = Plan::decode(&contract::compile(route_src).unwrap().encode()).unwrap();
     let route_adm = DYNAMIC.admit(&route_plan).unwrap();
-    assert!(route_adm.missing.is_empty(), "{:?}", route_adm.missing);
-    keys.extend(
-        route_adm
-            .used
-            .keys()
-            .filter(|k| support::keys().any(|name| name == k.as_str()))
-            .cloned(),
-    );
     let poll_src = r#"
 type Reading = {
   timestamp: number,
@@ -494,14 +486,6 @@ component App:
     assert_eq!((clock.args.len, clock.context), (1, 1));
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
     assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
-    assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
-    keys.extend(
-        poll_adm
-            .used
-            .keys()
-            .filter(|k| support::keys().any(|name| name == k.as_str()))
-            .cloned(),
-    );
     let refresh_src = r#"
 component App:
   state busy = false
@@ -513,14 +497,16 @@ component App:
 "#;
     let refresh_plan = Plan::decode(&contract::compile(refresh_src).unwrap().encode()).unwrap();
     let refresh_adm = DYNAMIC.admit(&refresh_plan).unwrap();
-    assert!(refresh_adm.missing.is_empty(), "{:?}", refresh_adm.missing);
-    keys.extend(
-        refresh_adm
-            .used
-            .keys()
-            .filter(|k| support::keys().any(|name| name == k.as_str()))
-            .cloned(),
-    );
+    for admission in [route_adm, poll_adm, refresh_adm] {
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+        keys.extend(
+            admission
+                .used
+                .keys()
+                .filter(|key| support::keys().any(|name| name == key.as_str()))
+                .cloned(),
+        );
+    }
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -543,6 +529,8 @@ component App:
             .filter(|f| exact_core_eval::calls::handler(*f).is_some())
             .map(|f| format!("stdlib.{}", f.name())),
     );
+    assert!(positive.remove("stdlib.t"));
+    keys.insert("command.setLocale".into());
     let pan = ["handlers.event.pan", "handlers.event.pancancel"];
     keys.extend(pan.map(String::from));
     for host in [
@@ -552,7 +540,7 @@ component App:
         AdmissionHost::AndroidCanvas,
         AdmissionHost::Portable,
     ] {
-        let lookup = DYNAMIC.target_lookup::<UNREAD_ROWS>(host);
+        let lookup = DYNAMIC.target_lookup::<{ UNREAD_ROWS | STATEFUL }>(host);
         let mut classified = Admission::default();
         for k in &keys {
             let supported = match k.strip_prefix("opcode.") {
@@ -569,6 +557,9 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
+            expected.extend(support::LOCALIZED.iter().map(|row| row.0.to_owned()));
+        }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if !apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
