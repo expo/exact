@@ -1263,6 +1263,10 @@ final class SessionView: UIView {
                 .display()
                 .to_string(),
             root()
+                .join("apple/swift/ScrollButton.swift")
+                .display()
+                .to_string(),
+            root()
                 .join("apple/selection/SelectableParagraph.swift")
                 .display()
                 .to_string(),
