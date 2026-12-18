@@ -127,18 +127,15 @@ final class CollectionFillIOSTests: XCTestCase {
             let scroll = try XCTUnwrap(node.scrollView)
             settleAnimated(session)
             waitForMainQueue("initial grid continuations")
-            var time = CACurrentMediaTime(), landings = 0, retirements = 0
-            var remainder: CGFloat = 0
-            let feedback = p.listHost.onFeedback
-            p.listHost.onFeedback = { bytes in
+            var time = CACurrentMediaTime(), remainder: CGFloat = 0
+            var landings = 0, retirements = 0, rescues = 0
+            p.listHost.onFeedback = { [feedback = p.listHost.onFeedback] bytes in
                 if bytes.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 92, as: UInt32.self) }) & 4 != 0 { retirements += 1 }
                 feedback?(bytes)
             }
             p.scrollPump.clock = { time }
             session.onLandForTests = { kind, _ in if case .fill = kind { landings += 1 } }
-            var rescues = 0
-            let rescue = p.listHost.rescued
-            p.listHost.rescued = { rescues += 1; rescue?() }
+            p.listHost.rescued = { [rescue = p.listHost.rescued] in rescues += 1; rescue?() }
             let encoded = CollectionFacts.encodedReports, flushes = p.listHost.flushes
             let posts = Owner.shared.postedJobsForTests
             let entries = Owner.shared.sync { session.runtime.collectionFeedbackEntries }
