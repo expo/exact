@@ -20,7 +20,7 @@ pub struct Workspace {
 
 fn package_name(dir: &Path) -> Option<String> {
     let m = discover::manifest(dir).ok()?;
-    Some(m.get("package")?.get("name")?.as_str()?.to_string())
+    discover::string(m.get("package"), "name").map(String::from)
 }
 
 /// Which ignored tests run.
@@ -38,7 +38,6 @@ struct Cargo<'a> {
     sub: &'a str,
     packages: Vec<(String, PathBuf)>,
     kinds: Vec<Kind>,
-    tests: bool,
     features: Vec<&'a str>,
     all_features: bool,
     no_defaults: bool,
@@ -114,26 +113,20 @@ impl Workspace {
             "run" if c.packages.len() == 1 => {
                 let (name, dir) = &c.packages[0];
                 let targets = discover::package(dir)?.targets;
-                let bins: Vec<_> = targets.iter().filter(|t| t.kind == Kind::Bin).collect();
+                let mut bins = targets.iter().filter(|t| t.kind == Kind::Bin);
                 let manifest = discover::manifest(dir)?;
-                let bin = manifest
-                    .get("package")
-                    .and_then(|p| p.get("default-run")?.as_str());
                 let wanted = match c.named.as_slice() {
-                    [] => bin,
+                    [] => discover::string(manifest.get("package"), "default-run"),
                     [(Kind::Bin, name)] => Some(*name),
                     _ => return Err(format!("{name}: expected one binary target")),
                 };
-                if match wanted {
-                    Some(w) => bins.iter().any(|b| b.name == w),
-                    None => bins.len() == 1,
-                } {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "{name}: name an existing binary target with `--bin <name>`"
-                    ))
-                }
+                let found = match wanted {
+                    Some(w) => bins.any(|b| b.name == w),
+                    None => bins.count() == 1,
+                };
+                found.then_some(()).ok_or_else(|| {
+                    format!("{name}: name an existing binary target with `--bin <name>`")
+                })
             }
             _ => Err(
                 "write `cargo test -p <package>` or `cargo run -p <package> --bin <name>`".into(),
@@ -169,7 +162,7 @@ impl Workspace {
                 (false, "--lib") => c.kinds.push(Kind::Lib),
                 (false, "--bins") => c.kinds.push(Kind::Bin),
                 (false, "--examples") => c.kinds.push(Kind::Example),
-                (false, "--tests") => c.tests = true,
+                (false, "--tests") => c.kinds.push(Kind::Test),
                 (false, "--all-targets") => {
                     c.kinds
                         .extend([Kind::Lib, Kind::Bin, Kind::Test, Kind::Example])
@@ -194,6 +187,8 @@ impl Workspace {
                 _ => {}
             }
         }
+        // Cargo gives a group selector precedence over names of the same kind.
+        c.named.retain(|(kind, _)| !c.kinds.contains(kind));
         let mut workspace = None;
         if let Some(path) = manifest_path {
             let path = self.root.join(path);
@@ -278,13 +273,14 @@ fn selected<'t>(c: &Cargo, name: &str, package: &'t Package) -> Result<Vec<&'t T
             return Err(format!("{name}'s {word} target `{wanted}` sets `harness = false`; what it runs is not read"));
         }
     }
-    let defaults = c.tests || (c.kinds.is_empty() && c.named.is_empty());
+    // `--tests` selects every target with `test = true`, including examples.
+    let defaults = c.kinds.contains(&Kind::Test) || (c.kinds.is_empty() && c.named.is_empty());
     Ok(targets
         .iter()
         .filter(|t| t.harness && enabled(t))
         .filter(|t| {
             (defaults && t.by_default)
-                || c.kinds.contains(&t.kind)
+                || (t.kind != Kind::Test && c.kinds.contains(&t.kind))
                 || c.named.contains(&(t.kind, t.name.as_str()))
         })
         .collect())
@@ -292,17 +288,15 @@ fn selected<'t>(c: &Cargo, name: &str, package: &'t Package) -> Result<Vec<&'t T
 
 /// The names a filter may have meant: tests whose name ends in its last
 /// segment.
-fn near(filter: &str, tests: &[Test]) -> Vec<String> {
+fn near<'a>(filter: &str, tests: &'a [Test]) -> impl Iterator<Item = &'a str> {
     let last = filter.rsplit("::").next().unwrap_or(filter);
-    let mut out: Vec<String> = tests
+    tests
         .iter()
-        .filter(|t| t.name.rsplit("::").next() == Some(last) || t.name.ends_with(filter))
-        .map(|t| t.name.clone())
-        .collect();
-    out.sort();
-    out.dedup();
-    out.truncate(3);
-    out
+        .map(|t| t.name.as_str())
+        .filter(|name| name.rsplit("::").next() == Some(last) || name.ends_with(filter))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .take(3)
 }
 
 impl Workspace {
@@ -318,34 +312,32 @@ impl Workspace {
             return Err("a test check names its packages with `-p`".into());
         }
         let mut all: Vec<Test> = Vec::new();
-        let mut chosen = 0;
+        let mut chosen = false;
         for (name, dir) in &c.packages {
             let mut cache = self.targets.borrow_mut();
             if !cache.contains_key(dir) {
                 cache.insert(dir.clone(), discover::package(dir)?);
             }
             let picked = selected(c, name, &cache[dir])?;
-            let tests: Vec<&Test> = picked.iter().flat_map(|t| t.tests.iter()).collect();
-            let run = tests.iter().filter(|t| runs(c, t)).count();
-            if c.filters.is_empty() && run == 0 {
+            let tests = picked.into_iter().flat_map(|t| &t.tests);
+            if tests.clone().any(|t| runs(c, t)) {
+                chosen = true;
+            } else if c.filters.is_empty() {
                 return Err(format!("the command runs no `#[test]` function of {name}"));
+            } else if !chosen {
+                all.extend(tests.cloned());
             }
-            chosen += run;
-            all.extend(tests.into_iter().cloned());
         }
-        if chosen > 0 {
+        if chosen {
             return Ok(());
         }
         let filters = c.filters.join("`, `");
-        let mut message = format!(
-            "no `#[test]` function the command builds is selected by `{filters}`{}",
-            if c.exact {
-                " under `--exact`, which compares the whole name"
-            } else {
-                ""
-            }
-        );
-        let candidates: Vec<String> = c.filters.iter().flat_map(|f| near(f, &all)).collect();
+        let mut message =
+            format!("no `#[test]` function the command builds is selected by `{filters}`");
+        if c.exact {
+            message.push_str(" under `--exact`, which compares the whole name");
+        }
+        let candidates: Vec<_> = c.filters.iter().flat_map(|f| near(f, &all)).collect();
         if !candidates.is_empty() {
             message.push_str(&format!(
                 "; the harness names it `{}`",
