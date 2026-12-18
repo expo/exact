@@ -870,3 +870,64 @@ component Feed(keyName: string, step: number):
     assert!(matches!(&action.body[0], crate::Stmt::More { target, .. } if *target == r.name));
     assert!(matches!(&action.body[1], crate::Stmt::Retry { target, .. } if *target == r.name));
 }
+
+/// A lifted action that took every capture of its component would still
+/// work, but each use would carry props its handlers never read.
+#[test]
+fn a_lifted_action_takes_only_the_captures_it_reads() {
+    let file = crate::parse(
+        r#"component App:
+  state n = 3
+  state m = 4
+  view:
+    Pair(first=n, second=m)
+component Pair:
+  props:
+    first: number
+    second: number
+  state last = 0
+  derive next = first + 1
+  action keep:
+    last = next
+  action save:
+    keep()
+  action clear:
+    last = 0
+  view:
+    column:
+      text `${second}`
+      button press=save():
+        text "save"
+      button press=clear():
+        text "clear"
+"#,
+    )
+    .unwrap();
+    let expanded = super::expand(&file).unwrap();
+    let params = |name: &str| {
+        let a = expanded
+            .root
+            .actions
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        a.params.len()
+    };
+    assert_eq!(params("keep#1"), 1, "`keep` reads `first` through `next`");
+    assert_eq!(params("save#1"), 1, "`save` calls `keep`");
+    assert_eq!(params("clear#1"), 0, "`clear` reads no prop");
+    let presses: Vec<&Expr> = crate::Node::walk(&expanded.root.view)
+        .filter_map(|node| match node {
+            crate::Node::Element { tag, attrs, .. } if tag == "button" => {
+                attrs.iter().find(|a| a.name == "press").map(|a| &a.value)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(presses[..], [Expr::Call(save, ref held, _), Expr::Call(clear, ref none, _)]
+            if save == "save#1" && matches!(held[..], [Expr::Ident(ref n, _)] if n == "n")
+                && clear == "clear#1" && none.is_empty()),
+        "{presses:?}"
+    );
+}

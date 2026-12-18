@@ -642,92 +642,92 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
     loop {
         let mut changed = false;
         round += 1;
-    for ai in 0..c.actions.len() {
-        if !has_call(&c.actions[ai].body) {
-            continue;
-        }
-        #[cfg(test)]
-        crate::scope_tests::same_declarations(&declarations, &types.component_scope(c, ct));
-        let mut scope = declarations.clone();
-        scope.push(
-            c.actions[ai]
-                .params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
+        for ai in 0..c.actions.len() {
+            if !has_call(&c.actions[ai].body) {
+                continue;
+            }
+            #[cfg(test)]
+            crate::scope_tests::same_declarations(&declarations, &types.component_scope(c, ct));
+            let mut scope = declarations.clone();
+            scope.push(
+                c.actions[ai]
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            p.name.clone(),
+                            Ref::Param(i as u32),
+                            ct.actions[ai][i].clone(),
+                        )
+                    })
+                    .collect(),
+            );
+            scope.enter_action();
+            let mut calls = Vec::new();
+            each_call(&c.actions[ai].body, &scope, shapes, &mut calls);
+            let mut refined = Vec::new();
+            for (stmt, scope) in calls {
+                let Stmt::Call {
+                    action,
+                    args,
+                    authored,
+                    curried,
+                    ..
+                } = stmt
+                else {
+                    continue;
+                };
+                let Some(ci) = names.actions.get(action.as_str()).copied() else {
+                    continue;
+                };
+                // The whole list when it fits (a lifted callee's captures are
+                // passed too); else the call's own, at the cut.
+                let captures = declarations.action_captures(Ref::Action(ci as u32));
+                let (given, from) = if args.len() == ct.actions[ci].len() {
+                    (&args[..], 0)
+                } else {
                     (
-                        p.name.clone(),
-                        Ref::Param(i as u32),
-                        ct.actions[ai][i].clone(),
+                        &args[args.len().saturating_sub(*authored)..],
+                        captures + curried,
                     )
-                })
-                .collect(),
-        );
-        scope.enter_action();
-        let mut calls = Vec::new();
-        each_call(&c.actions[ai].body, &scope, shapes, &mut calls);
-        let mut refined = Vec::new();
-        for (stmt, scope) in calls {
-            let Stmt::Call {
-                action,
-                args,
-                authored,
-                curried,
-                ..
-            } = stmt
-            else {
-                continue;
-            };
-            let Some(ci) = names.actions.get(action.as_str()).copied() else {
-                continue;
-            };
-            // The whole list when it fits (a lifted callee's captures are
-            // passed too); else the call's own, at the cut.
-            let captures = declarations.action_captures(Ref::Action(ci as u32));
-            let (given, from) = if args.len() == ct.actions[ci].len() {
-                (&args[..], 0)
-            } else {
-                (
-                    &args[args.len().saturating_sub(*authored)..],
-                    captures + curried,
-                )
-            };
-            for (i, arg) in given.iter().enumerate() {
-                let at = from + i;
-                if at >= ct.actions[ci].len() {
-                    break;
-                }
-                if let Ok(t) = infer(arg, &scope, shapes) {
-                    // Actions are not call arguments (D1). Propagating their
-                    // unknown parameter types can double a type at each call.
-                    if contains_action(&t)
-                        || ct.actions[ci][at].contains_enum()
-                        || (c.actions[ci].params[at].ty.is_some()
-                            && ct.actions[ci][at].contains_list_maximum())
-                    {
-                        continue;
+                };
+                for (i, arg) in given.iter().enumerate() {
+                    let at = from + i;
+                    if at >= ct.actions[ci].len() {
+                        break;
                     }
-                    if let Some(u) = ct.actions[ci][at].unify(&t) {
-                        if ct.actions[ci][at] != u {
-                            ct.actions[ci][at] = u;
-                            refined.push(ci);
+                    if let Ok(t) = infer(arg, &scope, shapes) {
+                        // Actions are not call arguments (D1). Propagating their
+                        // unknown parameter types can double a type at each call.
+                        if contains_action(&t)
+                            || ct.actions[ci][at].contains_enum()
+                            || (c.actions[ci].params[at].ty.is_some()
+                                && ct.actions[ci][at].contains_list_maximum())
+                        {
+                            continue;
+                        }
+                        if let Some(u) = ct.actions[ci][at].unify(&t) {
+                            if ct.actions[ci][at] != u {
+                                ct.actions[ci][at] = u;
+                                refined.push(ci);
+                            }
                         }
                     }
                 }
             }
+            // This caller's scope shares the declarations; let it go first, or
+            // the refresh copies them.
+            drop(scope);
+            refined.sort_unstable();
+            refined.dedup();
+            if !refined.is_empty() {
+                changed = true;
+            }
+            for ci in refined {
+                declarations.retype(first_action + ci, Ty::Action(Some(ct.actions[ci].clone())));
+            }
         }
-        // This caller's scope shares the declarations; let it go first, or
-        // the refresh copies them.
-        drop(scope);
-        refined.sort_unstable();
-        refined.dedup();
-        if !refined.is_empty() {
-            changed = true;
-        }
-        for ci in refined {
-            declarations.retype(first_action + ci, Ty::Action(Some(ct.actions[ci].clone())));
-        }
-    }
         if !changed || round > c.actions.len() {
             break;
         }

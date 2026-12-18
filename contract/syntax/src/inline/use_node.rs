@@ -745,7 +745,9 @@ fn prepare_use<'a>(
             .iter()
             .zip(&action_caps)
             .map(|(a, caps)| {
-                let own = caps.iter().map(|&k| (captures[k].0.name.clone(), captures[k].0.span));
+                let own = caps
+                    .iter()
+                    .map(|&k| (captures[k].0.name.clone(), captures[k].0.span));
                 (names[&a.name].clone(), own.collect())
             })
             .collect();
