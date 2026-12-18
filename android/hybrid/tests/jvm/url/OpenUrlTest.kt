@@ -31,7 +31,7 @@ object Native {
 object OpenUrlTest {
     @Suppress("UNUSED_PARAMETER")
     fun measure(text: String, size: Float, weight: Int, family: Int, italic: Boolean,
-        line: Float, tabular: Boolean, max: Float, out: FloatArray) {
+        line: Float, tabular: Boolean, max: Float, maxLines: Int, out: FloatArray) {
         floatArrayOf(50f, 20f, 16f).copyInto(out)
     }
 
