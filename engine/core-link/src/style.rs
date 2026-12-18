@@ -9,6 +9,7 @@
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
+use exact_core_plan::supports_colour_roles;
 use exact_kernel_style::style::metrics::Column;
 use exact_plan::{BindingsRow, Plan, Value};
 
@@ -20,8 +21,6 @@ pub mod math;
 pub(crate) mod paint_values;
 #[path = "theme_batch.rs"]
 pub(crate) mod theme_batch;
-
-pub const DEFAULT_ALLOW_ROLES: bool = cfg!(not(any(target_os = "ios", exact_no_scene_colours)));
 
 pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
     if exact_core_plan::LineHeights::needs_theme(p) {
@@ -35,11 +34,10 @@ pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
 /// A valid row with additional context or precision stays outside the admission domain,
 /// and so does a value a metric column decides: no column is given here.
 pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_with_roles(plan, binding, value, DEFAULT_ALLOW_ROLES)
+    parse_with_roles(plan, binding, value, supports_colour_roles(None))
 }
 
-/// Like [`parse`], rejecting platform colour roles when `allow_roles` is `false`
-/// (literal-colour Apple product emission, `LLP 1252` D2.2).
+/// Resolve roles to their Apple colour pairs for literal products (LLP 1252 D2.2).
 pub fn parse_literal_colours(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
     parse_with_roles(plan, b, value, false)
 }
@@ -650,7 +648,7 @@ fn set(
 /// base length an author names, as that column has it. A product embeds only the
 /// representable answers for its own literals, one for each column that has one.
 pub fn metric(plan: &Plan, b: &BindingsRow, value: &Value, column: Column) -> Option<Declaration> {
-    metric_with_roles(plan, b, value, column, DEFAULT_ALLOW_ROLES)
+    metric_with_roles(plan, b, value, column, supports_colour_roles(Some(column)))
 }
 
 pub(super) fn appkit_metric(
@@ -700,9 +698,10 @@ pub(super) fn parse_in_column(
     value: &Value,
     column: Column,
 ) -> Option<Declaration> {
+    let allow_roles = supports_colour_roles(Some(column));
     match in_column(plan, b, value, column) {
-        Some(written) => parse_metric(plan, b, value, &written, column, DEFAULT_ALLOW_ROLES),
-        None => parse(plan, b, value),
+        Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
+        None => parse_with_roles(plan, b, value, allow_roles),
     }
 }
 

@@ -1351,9 +1351,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         p.regions
             .iter()
             .filter_map(|r| r.parent.map(|n| n.0 as usize)),
-        cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
-            && links.style_column != Some(StyleColumn::Ios)
-            && links.property_mask & LITERAL_COLOURS == 0,
+        supports_colour_roles(links.style_column) && links.property_mask & LITERAL_COLOURS == 0,
         |key| a.count_str(key, 1, true),
     );
     for (key, &n) in &a.used {
