@@ -362,9 +362,9 @@ fn revision_arrays(table: &Value) -> Vec<RevisionArray<'_>> {
     let arenas = list(&table["arenas"]).iter().map(|a| {
         (s(a), s(&a["rust"]), s(&a["swift"]).into(), s(&a["doc"]).into(), a["sparse"] == true)
     });
-    // Each array keeps its number in every catalogue and in each reader generated from one:
-    // the tables, the arenas, then a sparse table only some catalogues carry (its number held
-    // in the others), then a sparse arena, added last.
+    // The audio version bit distinguishes catalogues with one extra table before
+    // the arenas. Within each family, reserve the sparse table's number even when
+    // absent so the sparse arena that follows keeps its number.
     let (extensions, by_table): (Vec<_>, Vec<_>) = by_table.partition(|a| a.4);
     let (sparse, arenas): (Vec<_>, Vec<_>) = arenas.partition(|a| a.4);
     let held = table["reserved_arrays"].as_u64().unwrap_or(0) as usize;
@@ -561,6 +561,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_measure)");
     for cfg in [
         "typography",
+        "audio",
         "native",
         "scene_admission",
         "scene_colours",

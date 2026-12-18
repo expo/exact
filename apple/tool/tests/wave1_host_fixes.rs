@@ -151,6 +151,9 @@ typealias SceneScrollBase = UIScrollView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
+@MainActor func hasMenuInteraction(_ view: UIView) -> Bool {
+  view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction }
+}
 
 struct ExactScenePaintOrder { var node: UInt32 = 0; var rank: Int32 = 0 }
 struct ExactSceneClipRect { var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0 }
@@ -340,6 +343,40 @@ struct StyleHitTestMain {
       print("STYLE_SCROLL_EDGE_CHECKED")
     }
 
+    // A non-pressable view hosting a UIEditMenuInteraction or UIContextMenuInteraction receives hits.
+    final class MenuDelegate: NSObject, UIContextMenuInteractionDelegate {
+      func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+      ) -> UIContextMenuConfiguration? { nil }
+    }
+    let menuHost = SceneBox(frame: CGRect(x: 130, y: 130, width: 50, height: 50))
+    menuHost.host = host
+    menuHost.tag = 6
+    scene.nodes[6] = ExactSceneNode(node: 6, flags: 0, frame: menuHost.frame)
+    host.addSubview(menuHost)
+    check(
+      menuHost.hitTest(CGPoint(x: 20, y: 20), with: nil) == nil,
+      "plain non-pressable SceneBox must not intercept hits"
+    )
+    let editMenu = UIEditMenuInteraction(delegate: nil)
+    menuHost.addInteraction(editMenu)
+    check(
+      menuHost.hitTest(CGPoint(x: 20, y: 20), with: nil) === menuHost
+        && host.hitTest(CGPoint(x: 150, y: 150), with: nil) === menuHost,
+      "SceneBox with UIEditMenuInteraction must receive hits"
+    )
+    menuHost.removeInteraction(editMenu)
+    let menuDelegate = MenuDelegate()
+    let contextMenu = UIContextMenuInteraction(delegate: menuDelegate)
+    menuHost.addInteraction(contextMenu)
+    check(
+      menuHost.hitTest(CGPoint(x: 20, y: 20), with: nil) === menuHost
+        && host.hitTest(CGPoint(x: 150, y: 150), with: nil) === menuHost,
+      "SceneBox with UIContextMenuInteraction must receive hits"
+    )
+    menuHost.removeInteraction(contextMenu)
+    withExtendedLifetime(menuDelegate) {}
+
     print("STYLE_ZPOSITION_HITTEST_PASSED")
     exit(0)
   }
@@ -401,6 +438,13 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     let unbounded = style_src.replacen("return z - scroll.topPaintRank", "return z", 1);
     assert_ne!(unbounded, style_src);
     let over_edge = compile(tmp.path(), &unbounded, "style_over_edge");
+    let no_menu = style_src.replacen(
+        "!(inside && !clipped && hasMenuInteraction(view)),\n    n.flags",
+        "n.flags",
+        1,
+    );
+    assert_ne!(no_menu, style_src, "W1 menuInteractive anchor must exist");
+    let no_menu_bin = compile(tmp.path(), &no_menu, "style_no_menu");
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
@@ -427,6 +471,10 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     }
     expect_failure(&flattened, "positioned wrapper lost its paint rank");
     expect_failure(&seeded_bin, "higher zPosition child must win hitTest");
+    expect_failure(
+        &no_menu_bin,
+        "SceneBox with UIEditMenuInteraction must receive hits",
+    );
 }
 
 const VIEWPORT_KB_HARNESS_SWIFT: &str = r#"
@@ -1435,42 +1483,5 @@ fn check_simulator_probe(source: &str, success: &str) {
     assert!(String::from_utf8_lossy(&result.stdout).contains(success));
 }
 
-#[test]
-fn foreground_audio_loops_pauses_and_releases_on_retirement() {
-    let (view, _) = include_str!("../../video/Audio.swift")
-        .split_once("extension SessionView {")
-        .unwrap();
-    let probe = include_str!("AudioPlayback.swift");
-    check_simulator_probe(&format!("{view}\n{probe}"), "audio playback passed");
-}
-
-#[test]
-#[ignore = "links two release products with the iOS Simulator SDK"]
-fn foreground_audio_symbols_are_absent_from_hello() {
-    use exact_apple_tool::build::{build_app_core_from, Options};
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("app.contract");
-    fs::write(
-        &source,
-        "component App\n  view\n    audio \"app:/assets/quiet.wav\" paused=true\n",
-    )
-    .unwrap();
-    let hello = repo_root().join("apps/hello/app.contract");
-    for (app, entry, selected) in [
-        ("audio-control", hello, false),
-        ("audio-player", source, true),
-    ] {
-        let options = Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        };
-        let product = build_app_core_from(options, app, &entry).unwrap();
-        let symbols =
-            fs::read_to_string(product.bundle.parent().unwrap().join("symbols.txt")).unwrap();
-        for token in ["SceneAudioView", "OBJC_CLASS_$_AVPlayer"] {
-            assert_eq!(symbols.contains(token), selected, "{app}: {token}");
-        }
-        assert!(!symbols.contains("SceneVideoView"));
-    }
-}
+#[path = "audio/playback.rs"]
+mod playback;

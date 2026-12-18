@@ -59,7 +59,7 @@ mod sdui;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
-pub use world::link_swift_product;
+pub use world::{link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
@@ -195,6 +195,7 @@ fn build_at(
     let manifest_id = publication::manifest_id(&action, &manifest)?;
     let launch_link = launch_link(&manifest.json)?;
     let app_worlds = worlds(&manifest.json)?;
+    let default_world = app_worlds.keys().next().map_or("world", String::as_str);
     let contact_surfaces = world::contact_surfaces(&manifest.json, &app_worlds)?;
     let Options {
         simulator,
@@ -338,7 +339,8 @@ fn build_at(
     let simulator_checks = simulator && !own.module_host;
     let observed = simulator_checks || own.observed();
     let appearance_acceptance = (development || simulator) && app == "apple-appearance";
-    let accessibility_fixture = matches!(app, "product-tabs" | "hidden-row-access");
+    let accessibility_fixture =
+        matches!(app, "product-tabs" | "hidden-row-access" | "inline-access");
     let notes_checks = development && app == "notes" && resident.is_none();
     let captured_input_checks = simulator
         && matches!(
@@ -369,9 +371,9 @@ fn build_at(
         _ => out,
     };
     let swift_cache_root = matrix.as_deref().unwrap_or(&out);
-    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let bundle = out.join("Hello.app");
-    publication::prepare_bundle(&bundle)?;
+    let shared_host = resident.is_some() || reference || own.is_shared_host();
+    let (names, bundle, executable) =
+        publication::ProductNames::prepare(&out, &manifest, shared_host)?;
     let sdk_name = if simulator {
         "iphonesimulator"
     } else {
@@ -386,7 +388,6 @@ fn build_at(
         resident.map(|(id, _, _)| id),
         probe.map(|p| p.name),
     );
-    let executable = bundle.join("Hello");
     let (
         mut navigation,
         mut appearance,
@@ -752,7 +753,8 @@ fn build_at(
         routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         text_styles = field || typography || crate::selection::text_styles(&plan);
-        swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
+        let inline_controls =
+            swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
@@ -969,8 +971,8 @@ fn build_at(
         }
         heading = navigation || crate::selection::heading(&plan);
         button = reloadable || crate::selection::native(&plan, "Button");
-        let scroll_touch =
-            scroll && (button || hrefs || crate::selection::native(&plan, "Pressable"));
+        let scroll_touch = scroll
+            && (button || hrefs || inline_controls || crate::selection::native(&plan, "Pressable"));
         if reports {
             sources.push(root().join("apple/swift/Reports.swift"));
             sources.push(root().join("apple/swift/RowRecycle.swift"));
@@ -1098,6 +1100,7 @@ fn build_at(
             heading,
             text_styles,
             typography,
+            inline_controls,
             button,
             field,
             padded_fields,
@@ -1161,7 +1164,7 @@ fn build_at(
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.clock)),
             canvas,
             worlds: !app_worlds.is_empty(),
-            world_surface: app_worlds.keys().next().cloned(),
+            world_selector: world_surface_selector(&plan, default_world),
             contact_surfaces: contact_surfaces.clone(),
             sdui,
             canvas_field_events,
@@ -1213,7 +1216,7 @@ fn build_at(
         has_acceptance = hooks.has_acceptance();
         hooks.select_header_search(search && origin.is_none(), &mut sources);
         hooks.select_chrome_badges(nav_chrome, &mut sources);
-        swift_hooks::window_hooks::select_menus(
+        hooks.select_menus(
             &mut registry,
             &mut sources,
             nav_chrome,
@@ -1376,6 +1379,7 @@ fn build_at(
             out: &out,
             bundle: &bundle,
             executable: &executable,
+            names: &names,
             identifier: &identifier,
             sdk_name,
             sdk: &sdk,

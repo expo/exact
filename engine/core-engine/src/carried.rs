@@ -775,6 +775,9 @@ pub(super) fn transform_row(
             policy.background = Default::default();
             policy.rotate = Default::default();
         }
+        if let Some(duration) = paint.layout_duration {
+            policy.layout.duration = duration;
+        }
         if paint.skip_transition[1] {
             policy.layout = Default::default();
         }
@@ -1019,6 +1022,7 @@ pub(super) fn merge_sides(dst: &mut exact_scene::Sides, src: exact_scene::Sides)
 /// and removals in `removals`. Returns the number of side tables compared.
 pub(super) fn diff_node_sides(
     key: u64,
+    keep_order: bool,
     held: &exact_scene::Sides,
     now: &exact_scene::Sides,
     rows: &mut exact_scene::Sides,
@@ -1026,6 +1030,7 @@ pub(super) fn diff_node_sides(
 ) -> u64 {
     struct Changed<'a> {
         key: u64,
+        keep_order: bool,
         held: &'a exact_scene::Sides,
         now: &'a exact_scene::Sides,
         rows: &'a mut exact_scene::Sides,
@@ -1034,7 +1039,7 @@ pub(super) fn diff_node_sides(
     }
     impl exact_scene::Visit for Changed<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            if !R::BY_NODE {
+            if !R::BY_NODE || self.keep_order && R::TABLE == exact_scene::Table::PaintOrder {
                 return;
             }
             let (held_map, now_map) = (R::of(self.held), R::of(self.now));
@@ -1056,6 +1061,7 @@ pub(super) fn diff_node_sides(
     }
     let mut diff = Changed {
         key,
+        keep_order,
         held,
         now,
         rows,

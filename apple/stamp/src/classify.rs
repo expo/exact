@@ -14,6 +14,7 @@ use exact_module_schema::closure::{
     check_ota_containment, ArtifactKind, ArtifactSurfaceSet, SurfaceEntry,
 };
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
+use exact_schema::PropId;
 use exact_toolchain_api::{plan_ios_build_mode, HostBuildMode, HostEnvironment, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -636,13 +637,15 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
+fn uses_any_prop(plan: &Plan, props: &[PropId]) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Prop && props.iter().any(|&prop| prop as u16 == b.id))
+}
+
 /// Only a linked UIKit host installs controller preferences (LLP 1105).
 pub fn system_bars(plan: &Plan) -> bool {
-    use exact_schema::PropId;
-    plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && (b.id == PropId::StatusBarStyle as u16 || b.id == PropId::SystemBarsHidden as u16)
-    })
+    uses_any_prop(plan, &[PropId::StatusBarStyle, PropId::SystemBarsHidden])
 }
 
 fn classify_plan(
@@ -651,51 +654,33 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for (kind, unsupported) in [
-        ("list_placement_unlinked", unlinked_list_placement(plan)),
-        ("audio_unlinked", unlinked_audio(plan)),
-        ("wakelock_unlinked", unlinked_wakelock(plan)),
+    let scroll = uses_any_prop(plan, &exact_schema::safe_area::SCROLL_PROPERTIES);
+    let margins = uses_any_prop(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
+        || uses_any_prop(plan, &[PropId::RespectsSystemMinimumLayoutMargins]);
+    let detail = |refusal: Option<(&str, &'static str)>| refusal.map(|(_, message)| message);
+    let placement = detail(unlinked_list_placement(plan));
+    for (kind, reason) in [
+        ("list_placement_unlinked", placement),
+        ("audio_unlinked", detail(unlinked_audio(plan))),
+        ("wakelock_unlinked", detail(unlinked_wakelock(plan))),
+        (
+            "scroll_policy_unlinked",
+            scroll.then_some("Authored scroll insets require a per-app UIKit link."),
+        ),
+        (
+            "view_margins_unlinked",
+            margins.then_some("View margins require a per-app UIKit link."),
+        ),
+        (
+            "system_bars_unlinked",
+            system_bars(plan).then_some(
+                "Status bar style and system bar visibility require a per-app UIKit link.",
+            ),
+        ),
     ] {
-        if let Some((_, message)) = unsupported {
+        if let Some(message) = reason {
             push(reasons, kind, message, Some("app.contract"), None);
         }
-    }
-    if plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && exact_schema::safe_area::SCROLL_PROPERTIES
-                .iter()
-                .any(|&prop| prop as u16 == b.id)
-    }) {
-        push(
-            reasons,
-            "scroll_policy_unlinked",
-            "Authored scroll insets require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
-        );
-    }
-    if plan.bindings.iter().any(|b| {
-        b.kind == BindingKind::Prop
-            && exact_schema::safe_area::MARGIN_PROPERTIES
-                .iter()
-                .any(|&p| p as u16 == b.id)
-    }) {
-        push(
-            reasons,
-            "view_margins_unlinked",
-            "View margins require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
-        );
-    }
-    if system_bars(plan) {
-        push(
-            reasons,
-            "system_bars_unlinked",
-            "Status bar style and system bar visibility require a per-app UIKit link.",
-            Some("app.contract"),
-            None,
-        );
     }
     if crate::gesture::needs_gesture_bridge(plan) {
         push(

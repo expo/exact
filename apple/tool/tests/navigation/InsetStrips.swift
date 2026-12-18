@@ -225,6 +225,30 @@ extension FoldHostProbeMain {
       check(strip.contentOffset.x == 1 - left, "a replacement extent inherited the old position")
       strip.contentSize.width = width + 40
     }
+    // A compact window may finish with no side bands on either edge.
+    let credit = host.sideCredit
+    for interim in [CGFloat(1), 0] {
+      for start in [CGFloat(21), 40] {
+        strip.contentOffset.x = start - left
+        host.sideCredit = nil
+        apply()
+        strip.frame.size.width = strip.contentSize.width - interim
+        apply()
+        check(strip.contentOffset.x == interim, "expected an interim UIKit clamp")
+        strip.frame.size.width = strip.contentSize.width - 10
+        apply()
+        check(strip.contentOffset.x == 10, "compact strip lost the reader during resize")
+        strip.frame.size.width = width - 28
+        apply()
+        let expected: CGFloat = start == 40 ? 68 : start
+        check(
+          strip.contentOffset.x == expected,
+          "compact strip lost the reader at \(start), got \(strip.contentOffset.x)")
+        strip.frame = group.bounds
+        host.sideCredit = credit
+        apply()
+      }
+    }
     strip.contentOffset.x = 21 - left
     group.clipsToBounds = true
     apply()
@@ -323,6 +347,39 @@ extension FoldHostProbeMain {
     }
   }
 
+  private static func appendedCards() {
+    for growth: CGFloat in [0, 80] {
+      for (left, right): (CGFloat, CGFloat) in [(0, 84), (42, 42), (84, 0)] {
+        let host = SessionView(frame: CGRect(x: 0, y: 0, width: 320, height: 140))
+        host.snapshot?.header.revision = 9
+        let strip = UIScrollView(frame: host.bounds)
+        let native = UIScrollView(frame: host.bounds)
+        for port in [strip, native] {
+          host.addSubview(port)
+          port.contentSize = CGSize(width: 920, height: 140)
+          port.contentOffset.x = 600
+        }
+        host.views[11] = strip
+        host.locateScrollInset(11, under: host)
+        let saved = ViewportScrollInsets.Position(strip)
+        native.contentSize.width += growth
+        strip.contentSize.width += left + right + growth
+        host.terms.overlap.left = Float(left)
+        host.terms.overlap.right = Float(right)
+        host.padding = host.terms.overlap
+        host.applyReportedInsets([11: saved])
+        let expected = native.contentOffset.x + left + (growth == 0 ? right : 0)
+        check(
+          strip.contentOffset.x == expected,
+          "clearance followed appended cards: expected \(expected), got \(strip.contentOffset.x)")
+        check(strip.contentInset == .zero, "the cards duplicated the safe area")
+        check(strip.horizontalScrollIndicatorInsets.right == right, "last card hid the indicator")
+        host.applyReportedInsets()
+        check(strip.contentOffset.x == expected, "the repeated sample moved the strip")
+      }
+    }
+  }
+
   private static func changedLeadingInsets() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
     host.snapshot?.header.revision = 9
@@ -408,6 +465,7 @@ extension FoldHostProbeMain {
 
   static func movingScrollGroup() {
     appendedRows()
+    appendedCards()
     changedLeadingInsets()
     returningBar()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -689,5 +747,37 @@ extension FoldHostProbeMain {
       port.contentInset.top == 3 && port.verticalScrollIndicatorInsets == .zero
         && port.horizontalScrollIndicatorInsets == .zero,
       "withdrawal discarded another writer's contribution")
+  }
+}
+
+extension FoldHostProbeMain {
+  static func exerciseSignedClearance(_ host: SessionView, _ list: ViewportScroll) {
+    let margin = UIEdgeInsets(top: -14, left: -5, bottom: -21, right: -9)
+    host.policy = .init(mode: .never, automaticIndicators: false, content: margin)
+    for paid in [false, true] {
+      host.padding = paid ? host.terms.overlap : ExactSafeAreaInsets()
+      if paid { host.padding.bottom = 140 }
+      host.applyReportedInsets()
+      list.contentOffset = CGPoint(x: 40, y: 90)
+      let queries = host.queries.count
+      let edges = host.scrollInsets.applied[11]?.reorder.edges ?? .zero
+      var g = [Double](repeating: 0, count: 9)
+      check(reorderViewport(list, in: host, &g, credit: edges), "missing signed inset list")
+      check(
+        Array(g.prefix(4)) == [24, 64, 320, 196],
+        "signed margins moved a drop under an obstruction: \(g)")
+      check(
+        g[4] == (paid ? 76 : 140) && g[5] == (paid ? 465 : 669)
+          && g[1] - g[8] - g[4] == -90 && g[7] == -40,
+        "visible edges changed native travel: \(g)")
+      check(host.queries.count == queries, "a drop queried layout again")
+    }
+    host.padding = ExactSafeAreaInsets()
+    host.policy?.content = UIEdgeInsets(top: 8, left: 6, bottom: 9, right: 4)
+    host.applyReportedInsets()
+    check(host.scrollInsets.applied[11]?.reorder.edges == .zero, "credited a positive margin")
+    host.policy = nil
+    host.applyReportedInsets()
+    check(host.scrollInsets.applied[11]?.reorder.edges == .zero, "retained a signed margin")
   }
 }
