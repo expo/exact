@@ -209,8 +209,7 @@ fn strip_cold_data_k(html: &str) -> String {
 }
 
 fn build_wake_door(plan: &Plan) -> String {
-    let body = crate::sanitize::escape_inline_script(
-        "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
+    let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
@@ -247,11 +246,11 @@ const u=new URL(e.destination.url);if(u.origin!==location.origin)return;\
 e.intercept({focusReset:'manual',scroll:'manual',async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
 on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
-})();",
-    );
-    let body = body.replace(
+})();";
+    let script = script.replace(
         "/*click*/",
         crate::active::events::replay_click(plan.takes_mouse_record()),
     );
+    let body = crate::sanitize::escape_inline_script(&script);
     format!("<script>{body}</script>")
 }
