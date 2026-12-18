@@ -231,17 +231,27 @@ struct Pin {
 }
 
 impl Pin {
-    fn inset(&self, field: &Widget, layer: &Layer, x: f32, y: f32) -> Option<f32> {
+    fn inset(
+        &self,
+        field: &Widget,
+        layer: &Layer,
+        span: std::ops::Range<f32>,
+        y: f32,
+    ) -> Option<f32> {
         let header = self.widget.upgrade()?;
-        if !header.is_mapped() || header.opacity() == 0. || field.is_ancestor(&header) {
+        if !header.is_mapped()
+            || header.opacity() == 0.
+            || *field == header
+            || field.is_ancestor(&header)
+        {
             return None;
         }
         let bounds = header.compute_bounds(layer)?;
         let h = bounds.height();
-        // Reserve space only where the heading can pass over this line.
+        // The heading can cover any part of the control or insertion point.
         let start = self.sticky.top + h;
-        (x >= bounds.x()
-            && x < bounds.x() + bounds.width()
+        (span.end > bounds.x()
+            && span.start < bounds.x() + bounds.width()
             && y >= start
             && y < start + self.sticky.travel)
             .then_some(h)
@@ -444,7 +454,7 @@ fn insertion_line(view: &gtk4::TextView) -> (i32, i32, i32) {
 
 fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
     let mut marked = None;
-    let (at, height) = if let Some(text) = field.downcast_ref::<gtk4::Text>() {
+    let area = if let Some(text) = field.downcast_ref::<gtk4::Text>() {
         let start = text.position() as usize;
         let at = |pos| text.compute_cursor_extents(pos).0;
         let cursor = if let Some(context) = context {
@@ -463,18 +473,44 @@ fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
             .and_downcast::<Entry>()
             .and_then(|entry| entry.compute_bounds(field))
             .unwrap_or(cursor);
-        (graphene::Point::new(x, frame.y()), frame.height())
+        graphene::Rect::new(x, frame.y(), 1., frame.height())
     } else if let Some(view) = field.downcast_ref::<gtk4::TextView>() {
         // Keep the same clearance under the heading as at the start of the view.
         let (x, y, height) = insertion_line(view);
         let margin = view.top_margin().min(y).max(0);
-        (
-            graphene::Point::new(x as f32, (y - margin) as f32),
-            (height + margin) as f32,
-        )
+        graphene::Rect::new(x as f32, (y - margin) as f32, 1., (height + margin) as f32)
     } else {
         return;
     };
+    reveal_area(field, area, marked);
+}
+
+pub(super) fn reveal_keyboard_focus(window: &Window) {
+    let Some(widget) = gtk4::prelude::GtkWindowExt::focus(window) else {
+        return;
+    };
+    // Let GTK handle ordinary viewports. Wait for focus to settle so a
+    // second move cannot pull a previous control back into view.
+    if !layers(&widget).any(|layer| !layer.imp().rows.pins.borrow().is_empty()) {
+        return;
+    }
+    let weak = widget.downgrade();
+    glib::idle_add_local_once(move || {
+        let Some(widget) = weak
+            .upgrade()
+            .filter(|w| w.has_visible_focus() && w.is_mapped())
+        else {
+            return;
+        };
+        if let Some(bounds) = widget.compute_bounds(&widget) {
+            reveal_area(&widget, bounds, None);
+        }
+    });
+}
+
+fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>) {
+    let at = area.top_left();
+    let height = area.height();
     let (mut dx, mut dy) = (0., 0.);
     for layer in layers(field) {
         let rows = &layer.imp().rows;
@@ -487,7 +523,7 @@ fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
             .pins
             .borrow()
             .iter()
-            .filter_map(|pin| pin.inset(field, &layer, x, y))
+            .filter_map(|pin| pin.inset(field, &layer, x..x + area.width(), y))
             .fold(0., f32::max);
         let Some(port) = layer
             .ancestor(Viewport::static_type())
