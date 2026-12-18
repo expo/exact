@@ -636,8 +636,12 @@ fn seeded_text_commands_ignore_a_retired_account() {
         input.send(Action::Presented(resized.receipt.id)).unwrap();
         input.send(Action::Press(press)).unwrap();
         let command = page(pages);
-        assert!(
-            matches!(command.aim.as_slice(),[(node,crate::host::Aimed::Edit(exact_core_engine::EditorCommand::Replace(edit)))] if *node==field.node && edit.text=="Oak")
-        );
+        use crate::host::Aimed;
+        use exact_core_engine::EditorCommand;
+        let [(node, Aimed::Edit(EditorCommand::Replace(edit)))] = command.aim.as_slice() else {
+            panic!("expected one replacement");
+        };
+        assert_eq!(*node, field.node);
+        assert_eq!(edit.text, "Oak");
     });
 }

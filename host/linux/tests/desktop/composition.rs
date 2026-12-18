@@ -841,17 +841,58 @@ fn seeded_text_commands_follow_the_live_selection_once() {
                 frame.edit,
             )
         };
+        use crate::host::Aimed;
+        use exact_core_engine::EditorCommand;
+        let select = || Aimed::Edit(EditorCommand::Select);
+        let requested = || vec![(field_target.node, select())];
+        assert!(bind(requested(), &first.controls, true).is_empty());
+        for stale in [
+            Target {
+                visit: field_target.visit + 1,
+                ..field_target
+            },
+            Target {
+                generation: field_target.generation + 1,
+                ..field_target
+            },
+        ] {
+            assert!(mount(&widgets, &editors, vec![(stale, select())], 0).is_empty());
+        }
         let mut batch = requests(first);
         let overdue = requests(second);
         let rest = batch.split_off(3);
         run(batch);
         assert_eq!(selection(), (2, 1), "{field}");
         assert_eq!(serial.get(), 0);
+        let editor: Widget = match &line {
+            Some(text) => text.clone().upcast(),
+            None => body.as_ref().unwrap().clone().upcast(),
+        };
+        let rejected = |command| {
+            run(mount(
+                &widgets,
+                &editors,
+                vec![(field_target, Aimed::Edit(command))],
+                0,
+            ));
+            assert_eq!(selection(), (2, 1));
+            assert_eq!(serial.get(), 0);
+        };
+        rejected(EditorCommand::Range {
+            offsets: [2, 3],
+            backward: false,
+        });
+        editor.emit_by_name::<()>("preedit-changed", &[&"木"]);
+        rejected(EditorCommand::Select);
+        editor.emit_by_name::<()>("preedit-changed", &[&""]);
+        rejected(EditorCommand::Select);
+        settle_composition();
         run(rest);
         wait_for_editor_frame(&window);
         assert_eq!(selection(), (1, 2));
         assert_eq!(serial.get(), 2);
         run(overdue);
+        assert_eq!(selection(), (1, 2));
         let edits: Vec<_> = rx
             .try_iter()
             .filter_map(|a| match a {
