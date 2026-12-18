@@ -263,6 +263,7 @@ extension NavigationHost {
                     guard stillInstalling() else { return nil }
                 }
                 let drawn = DrawnTabContainer()
+                drawn.host = self
                 drawn.setViewControllers(navs, selected: p.at)
                 guard stillInstalling() else {
                     drawn.setViewControllers([], selected: 0)
@@ -681,6 +682,8 @@ extension NavigationHost {
     /// `app:/`, read through no link (`AppFiles.open`), else a bundled asset
     /// of the session's resolver.
     private func raster(_ source: String) -> UIImage? {
+        // A guest app reads none of the app's files or assets (LLP 1217 D3)
+        if presenter.session?.isGuest == true { return nil }
         if source.hasPrefix("app:/") { return AppFiles.open(source).flatMap { try? $0.readToEnd() }.flatMap { UIImage(data: $0) } }
         return presenter.session?.app.resolver?.url(source, maximumBytes: 4 << 20).flatMap { UIImage(contentsOfFile: $0.path) }
     }

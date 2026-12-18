@@ -2971,8 +2971,9 @@ processes".
 
 A `tool` line offers a root action to callers outside the app: the agent
 driver, and, through its face in `app.json` `intents.tools`, Siri and
-Shortcuts (App Intents) and a browser's agent
-([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
+Shortcuts (App Intents), Android's assistants
+([AppFunctions](https://developer.android.com/ai/appfunctions)) and a
+browser's agent ([WebMCP](https://webmachinelearning.github.io/webmcp/)). Every door
 answers one envelope (LLP 1111 D4), and `state.intents.calls` keeps the
 last twenty with their `door`:
 
@@ -3000,8 +3001,7 @@ cancelling an intent's task, cancels the call (the door sends
 commit has landed and what it started is the app's to finish; its record
 says `cancelled: true`, and the journal that the caller left.
 
-**A face's doors.** `doors` defaults to `apple`, `android` (AppFunctions: not
-built yet) and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
+**A face's doors.** `doors` defaults to `apple`, `android` and `web`; a `destroys` tool's is `apple` alone. `mcp` (MCP clients
 on the same Mac) is never a default, and a `destroys` tool may name it. A face
 that names `apple`, `android` or `web` takes and returns only strings, numbers,
 bools and enums, else `intents-face-type`; a face that names only `mcp` keeps the
@@ -3058,6 +3058,26 @@ offers to open the app.
   a scanner that reads the page's scripts without running them finds every
   tool's schemas and annotations there.
 
+**On Android 16 and later**, the APK's generated `AppFunctionService`
+offers one function per tool whose face names `android`. An assistant
+with permission to call app functions uses `exact.app.ExactAppFunctions#<tool>`.
+
+- The assistant sees the face's title and the tool's description, plus each
+  parameter's title and description. An integer parameter uses `Long` and
+  other numbers use `Double`.
+- For an entity, supply an id or title. An exact id wins. Otherwise the text
+  must occur in the title or description of exactly one indexed entry of
+  that kind (`@exact/search-index`), ignoring case and accents. The tool
+  receives its id. An ambiguous argument returns up to five matching titles.
+- A call uses the running session or starts one without a window. Cancelling
+  its coroutine cancels the call. The function is disabled while the tool's
+  `available when` is false.
+- `ok` returns the value. An `AppFunctionException` carries the message for
+  other outcomes. The reasons `arguments`, `unavailable`, `busy` and
+  `cancelled` map to invalid argument, disabled, limit exceeded and cancelled
+  respectively. Other failures use the app's unknown error. A tool that
+  fails through `fails when` can return a nonblank string as the message.
+
 An app may also declare its own `AppIntent` in `modules/apple/*.swift` or a module's
 `apple/launch/*.swift`. Apple builds extract those modules' constants and combine their
 metadata with generated faces in the app's `Metadata.appintents`, even with no faced tools.
@@ -3091,7 +3111,7 @@ The generated action copies the file before calling the tool; only the path cros
 The tool receives an `app:/tmp/picked/…` path, as a file input does. Each file is at most 64 MiB;
 the copy lasts until the next process launch, including after the caller cancels. Read it under
 `fs.read app:/tmp/picked`, or copy it to durable app storage before returning if it must survive.
-WebMCP takes JSON arguments with no file handoff, and AppFunctions' door is not built;
+WebMCP and AppFunctions take their arguments as values, with no file handoff;
 a file face naming either is refused at build time. The call's existing time bounds stay the same.
 
 ### Global shortcuts
@@ -7245,6 +7265,27 @@ a few frames first. The platter's ground is the node's own fill, or UIKit's whit
 mode) where it has none; `-exact-lift-background` sets it, `transparent` for none. Layout, hit
 testing and accessibility don't change, and other hosts draw no platter. The compiler refuses
 both inside a grouped list's section and on an inline run (LLP 1094.000 D4, LLP 1077 D20).
+
+`-exact-lift-shape="painted"` lifts a node in the outline of what it and what it holds draw, for
+a node that draws nothing around its parts: a chat balloon whose body and tail are boxes of
+their own lifts as the two together, not as its rectangle. Fills, borders, shapes, pictures,
+text, videos, materials and glass each add their own outline, with their corners as drawn,
+`clip-path` and transforms; text and pictures add their whole boxes, and a border its whole box.
+A parent's clip or mask cuts what it holds. Keep the parts inside the node's own box, as the
+outer box's `padding-bottom` does for the tail below, since UIKit's copy is not known to show
+what lies past it; a box that `-exact-safe-area-extend` mirrors past its border box adds no fill
+or picture of its own. The ground is the one a node with no fill lifts on, UIKit's in the menu
+and clear in the drag, so text or a picture outside any fill lifts on UIKit's ground (white, or
+black in dark mode) in the menu; the node's own fill draws in its own shape. UIKit shows the
+view's rectangle on that ground for the first frames of a lift whose outline is not one rounded
+rectangle; `-exact-lift-background="transparent"` avoids both. A `box-shadow` does not lift.
+
+```
+box position="relative" padding-bottom=6 margin-bottom=-6 -exact-lift-shape="painted" contextmenu=aim contextPopover="message-menu"
+  box position="absolute" left=0 bottom=0 width=24 height=28 background-color="#e9e9eb" clip-path="polygon(0 0, 100% 0, 0 100%)" scale="-1 1"
+  box border-radius=18 padding="8px 14px" background-color="#e9e9eb"
+    text body
+```
 
 A drag's `url` (`DataTransfer(url=…)`) must be a web link: it starts with `http://` or
 `https://` (in any letter case), has a host, and holds no space or control character
