@@ -24,18 +24,28 @@ extension SceneAudioView {
     ) { _ in MainActor.assumeIsolated { counter.ends += 1 } }
     defer { center.removeObserver(observer) }
     configure(source: source, flags: 6, volume: 0.4, rate: 1.5)
-    let deadline = Date(timeIntervalSinceNow: 10)
-    while counter.ends < 2 {
-      precondition(Date() < deadline, "the loop did not play twice")
-      RunLoop.main.run(mode: .default, before: deadline)
+    func waitForEnds(_ count: Int) {
+      let deadline = Date(timeIntervalSinceNow: 10)
+      while counter.ends < count {
+        precondition(Date() < deadline, "expected \(count) completions, got \(counter.ends)")
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
     }
+    waitForEnds(2)
     suspend()
     precondition(player.rate == 0)
     resume()
     precondition(player.rate == 1.5)
     configure(source: source, flags: 1, volume: 0.7, rate: 1)
     precondition(player.rate == 0 && !player.isMuted && player.volume == 0.7)
-    configure(source: source, flags: 6, volume: 1, rate: 1)
+    configure(source: source, flags: 0, volume: 1, rate: 1)
+    waitForEnds(3)
+    suspend()
+    resume()
+    precondition(player.rate == 0, "foregrounding restarted a finished track")
+    configure(source: source, flags: 1, volume: 1, rate: 1)
+    configure(source: source, flags: 0, volume: 1, rate: 1)
+    waitForEnds(4)
     configure(source: "", flags: 1, volume: 1, rate: 1)
     precondition(player.currentItem == nil && player.rate == 0)
     configure(source: source, flags: 6, volume: 1, rate: 1, bundle: bundle)

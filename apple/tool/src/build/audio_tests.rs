@@ -45,6 +45,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         for host in [
             exact_core_plan::AdmissionHost::Portable,
             exact_core_plan::AdmissionHost::AppKit,
+            exact_core_plan::AdmissionHost::AndroidCanvas,
         ] {
             let admission = portable.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(admission.missing.contains_key("node.Audio"));
@@ -57,6 +58,12 @@ fn foreground_audio_agrees_at_check_and_build() {
         .select_app_providers(&plan, &serde_json::Value::Null, false)
         .is_err());
     assert!(crate::admit_ios_plan(&plan, dir.path(), true).is_err());
+    for mode in [Own::Seed, Own::DynamicCore] {
+        let mut shared = Selected::of(&BuildAction::LinkOwn(mode));
+        assert!(shared
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .is_err());
+    }
     let background = serde_json::json!({"app":{"id":"org.exact.audio","name":"Audio"},"host":{"ios":{"backgroundModes":["audio"]}}});
     std::fs::write(dir.path().join("app.json"), background.to_string()).unwrap();
     assert!(own.select_app_providers(&plan, &background, true).is_err());
@@ -111,5 +118,32 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(swift.contains("SceneVideoView"), picture);
         let (header, _) = own.scene_headers(false, false, true, true, false);
         assert_eq!(header.contains("ExactSceneAudioPlayback"), sound);
+    }
+}
+
+#[test]
+fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
+    let version = |swift: &str| {
+        swift
+            .lines()
+            .find_map(|line| line.strip_prefix("let sceneSchema: UInt32 = "))
+            .unwrap()
+            .parse::<u32>()
+            .unwrap()
+    };
+    for mode in [Own::Core, Own::Tier2] {
+        let mut own = Selected::of(&BuildAction::LinkOwn(mode));
+        for admission in [false, true] {
+            for vectors in [false, true] {
+                for images in [false, true] {
+                    let [plain, audio] = [false, true].map(|enabled| {
+                        own.audio = enabled;
+                        let (_, swift) = own.scene_headers(admission, vectors, true, true, images);
+                        version(swift)
+                    });
+                    assert_eq!(plain ^ audio, 1 << 16);
+                }
+            }
+        }
     }
 }
