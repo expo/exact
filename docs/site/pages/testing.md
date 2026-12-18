@@ -28,7 +28,9 @@ Its tests press the buttons and read the result.
 test "Add one raises the count":
   expect text "count" == "1"
   expect disabled "reset"
+  expect name "increment" == "Add one"
   tap "increment"
+  expect no requests
   expect text "count" == "2"
   expect enabled "reset"
 
@@ -43,21 +45,36 @@ A step finds a node by its `testId`. Give each control and each value you check 
 
 ## Steps
 
+Put `prefer` lines first to set preferences before the app opens, or between steps to change them while it runs. A reload keeps the latest preferences and viewport.
+
 | Step | What it does |
 | --- | --- |
+| `at "/notes/1"`, `before data` | Sets the launch URL or skips the wait for initial data. Put these lines at the start of the test. |
+| `prefer prefers-reduced-motion reduce` | Requests reduced motion. Use `no-preference` to clear the setting. |
+| `prefer prefers-color-scheme dark` | Sets the color scheme to `dark` or `light`. |
+| `prefer root-font-size "24px"` | Sets the size of `1rem`. Quote a positive number with or without `px`. |
+| `prefer visibility-state hidden` | Hides the page and clears its focus. Use `visible` to show it and restore focus. |
+| `prefer safe-area "47 0 34 0"` | Sets the top, right, bottom and left insets in logical points. Use four nonnegative numbers. |
+| `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. |
 | `tap "id"` | Presses the node. A disabled control fails the step. |
 | `type "id" "text"` | Sets a field's text. |
+| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
+| `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
+| `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. |
-| `at "/notes/1"`, `before data` | Launch lines, first in a test: open at a URL, and stop before the first data lands. |
 | `expect text "id" == "…"` | Checks the text the node shows. |
-| `expect name "id" == "…"` | Checks a control’s full accessible name in the hostless scene. Supply its test ID and a nonblank name. |
+| `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
+| `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state name == value` | Checks a state, derive or resource. `>=` and `<=` also work. |
+| `expect state count == 2` | Checks a state, derive or resource. `>=` and `<=` also work. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
-| `expect request PATCH "url" {…}`, `expect no requests` | Checks the request the last input sent, or that it sent none. |
+| `expect request GET "https://api.example.com/meal"` | Checks for exactly one request with this method and full URL. If it has a JSON body, include it after the URL. |
+| `expect no requests` | Checks that the app sent no HTTP requests. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
+
+For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 
 The [Contract lookup card](../../@main/contract/reference/CARD.md) lists more steps. `exact test` names the step when it cannot run one without a host.
 
@@ -70,9 +87,12 @@ answer fetch "https://api.example.com/meal" method GET with 200 {"title":"Breakf
 
 test "The meal loads":
   expect text "title" == "Breakfast"
+  expect request GET "https://api.example.com/meal"
 ```
 
-Because that answer arrives at once, a `fail fetch` in the same file finds no request left to fail. Put failure tests in their own file:
+Each launch, reload or user input starts a new count of HTTP requests. A request assertion includes requests that a fixture answered and clears the count after reading it.
+
+At the same URL prefix, the rule with `method GET` takes precedence over a `fail fetch` that matches any method. Put this failure test in its own file.
 
 ```contract-test
 test "A lost connection shows the error":
@@ -120,7 +140,7 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
 
-`exact verify` also picks up every test in `app.test.contract` that contains `expect request` or `expect no requests`, and lists each one as a claim. For `exact verify` to confirm such a test, it must start with `before data`, use only `at`, `tap` and `type` steps, and end with a `tap` immediately before the request assertion. Keep multi-step `answer fetch` tests that also assert `expect request` in a separate `*.test.contract` file so they do not leave `unknown` claims in `exact verify`.
+`exact verify` also reports a claim for each test in `app.test.contract`. It runs the same steps and fixtures as `exact test` in a fresh session per test. A test that needs a host is `unknown`.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
 
