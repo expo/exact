@@ -1437,6 +1437,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [66, "Share civil date and wall time validation with the desktop form reader (LLP 1231.000 D22)."],
   [10, "Publish window fit only for the document root while keeping local inset rows on each view (LLP 1245.000 S3)."],
   [-5, "Resolve the bound navigation bar for pages and sheets in the same pass (LLP 1245.000 S3)."],
   [53, "Distinguish an unconditional router pop from a press that must run before UIKit can leave a visit (LLP 1172.023.000 R10)."],
@@ -3671,6 +3672,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [423, "Keep date and time drafts local to GTK and check each confirmation on the session worker (LLP 1231.000 D22)."],
   [184, "Freeze the visible Linux link under the grab point and refresh its lift style between drags (LLP 1231.000 D21)."],
   [24, "Launch Linux transfer windows with the selected data service (LLP 1231.000 D21)."],
   [21, "Withdraw the active Linux drag when its window receives Escape (LLP 1231.000 D21)."],
@@ -3860,6 +3862,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
+  [9, "Select a compatible Linux command presenter for date and time inputs (LLP 1231.000 D22)."],
   [17, "Check lift shape pairs and background roles on draggable Linux links (LLP 1231.000 D21)."],
   [40, "Match Linux transfer packages to their window service and runner before launch (LLP 1231.000 D21)."],
   [8, "Select the Linux transfer presenter for routed spring links and check local receiver plans (LLP 1231.000 D21)."],
