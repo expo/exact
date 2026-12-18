@@ -108,6 +108,7 @@ final class SessionView: NSView {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    viewport.stop()
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)
       rootTrackingArea = nil

@@ -1419,3 +1419,7 @@ fn worker_deferred_open_reports_clock_refusals_and_anchors_frame_wakes() {
         assert_eq!(text.split_once(':').unwrap().0, "1");
     }
 }
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[path = "tests/system_scheme.rs"]
+mod system_scheme;
