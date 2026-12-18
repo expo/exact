@@ -1227,7 +1227,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let start = navigation.find("  func barsMoving()").unwrap();
     let end = start + navigation[start..].find("\n  }").unwrap() + 4;
     let text = format!(
-        "{}\nextension SessionView {{\n{}\n}}\n",
+        "{}\nextension SessionView {{\n{}\n}}\n@inline(__always) private func isRefreshControlHook<T: UIView>(_: T, _: UIView) -> Bool {{ false }}\n",
         fs::read_to_string(&source).unwrap(),
         &navigation[start..end]
     );
@@ -1444,4 +1444,46 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "{from}: {result:?}"
         );
     }
+}
+
+#[test]
+fn one_time_code_removes_pad_accessory_on_reused_fields() {
+    let root = repo_root();
+    let source = fs::read_to_string(root.join("apple/swift/FieldSubmit.swift")).unwrap();
+    let start = source.find("  func updateFieldAccessory(").unwrap();
+    let end = start + source[start..].find("\n  }").unwrap() + 4;
+    let tmp = tempfile::tempdir().unwrap();
+    let method = tmp.path().join("Accessory.swift");
+    fs::write(
+        &method,
+        format!(
+            "import UIKit\nextension SessionView {{\n{}\n}}\n",
+            &source[start..end]
+        ),
+    )
+    .unwrap();
+    let probe = root.join("apple/tool/tests/fields/PadAccessory.swift");
+    let bin = tmp.path().join("pad-accessory");
+    compile_swift(&[&method, &probe], &[], &bin);
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no simulator available");
+        return;
+    };
+    let out = run_on_sim(&sim, &bin);
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("accessory-ok"),
+        "{out:?}"
+    );
+
+    let original = fs::read_to_string(&method).unwrap();
+    let seeded = original.replace("field.textContentType != .oneTimeCode, ", "");
+    assert_ne!(original, seeded);
+    fs::write(&method, seeded).unwrap();
+    compile_swift(&[&method, &probe], &[], &bin);
+    let out = run_on_sim(&sim, &bin);
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout).contains("unexpected OTP toolbar"),
+        "{out:?}"
+    );
 }

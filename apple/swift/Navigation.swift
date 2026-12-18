@@ -1,14 +1,5 @@
 import UIKit
 
-#if BACK_GUARDS && !NAV_CHROME
-  extension UINavigationItem {
-    fileprivate var routeBackAction: UIAction? {
-      get { backAction }
-      set { backAction = newValue }
-    }
-  }
-#endif
-
 extension SessionView: UINavigationControllerDelegate, UISheetPresentationControllerDelegate {
   /// The first stack in scene order sets the viewport. Outlet IDs carry no order.
   var viewportOutlet: UInt32? {
@@ -594,14 +585,11 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       default:
         nav.modalPresentationStyle = .automatic
         if let sheet = nav.sheetPresentationController, registered == nil {
-          let rootEntry = item.entries.first
-          let route = rootEntry?.route ?? 0
-          let detents =
-            self.routeDetents[route]
-            ?? self.declaredRouteDetents(route, visit: rootEntry?.visit ?? 0)
-            ?? [.medium(), .large()]
-          sheet.detents = detents
-          sheet.prefersGrabberVisible = detents.count > 1
+          let r = item.entries.first
+          configureSheetDetents(
+            sheet, overrideDetents: self.routeDetents[r?.route ?? 0],
+            declared: { self.declaredRouteDetents(r?.route ?? 0, visit: r?.visit ?? 0) },
+            declaredInitial: { routeInitialDetent(self, r?.route ?? 0) })
         }
       }
       nav.presentationController?.delegate = self
@@ -1238,9 +1226,20 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   // A detached sidebar can keep its last presentation layer until it returns.
   func barsMoving() -> Bool {
     func moving(_ l: CALayer) -> Bool {
+      if let v = l.delegate as? UIView,
+        isRefreshControlHook(self, v) || UInt32(exactly: v.tag).map({ views[$0] === v }) == true
+      {
+        return false
+      }
       let keys = l.animationKeys() ?? []
       let standing =
-        !keys.isEmpty && keys.allSatisfy { l.animation(forKey: $0)?.duration == .infinity }
+        !keys.isEmpty
+        && keys.allSatisfy {
+          l.animation(forKey: $0).map {
+            $0.duration >= .greatestFiniteMagnitude || $0.repeatDuration >= .greatestFiniteMagnitude
+              || $0.repeatCount >= .greatestFiniteMagnitude
+          } ?? false
+        }
       if !standing, let p = l.presentation(),
         p.opacity != l.opacity || p.position != l.position || p.bounds != l.bounds
           || !CATransform3DEqualToTransform(p.transform, l.transform)
@@ -1411,15 +1410,20 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
       updatePopGuard()
     }
 
+    // A replacement hides UIKit's Back button even while the bar is visible.
+    fileprivate var needsPopDelegate: Bool {
+      viewControllers.count > 1
+        && (isNavigationBarHidden || topViewController?.navigationItem.hidesBackButton == true)
+    }
+
     func updatePopGuard() {
       let guarded = topViewController?.navigationItem.routeBackAction != nil
-      // Keep the standard pop gestures available while the bar is hidden.
-      edge.hiddenStack = isNavigationBarHidden && viewControllers.count > 1 ? self : nil
-      edge.update(interactivePopGestureRecognizer, guarded: guarded || edge.hiddenStack != nil)
+      edge.stack = needsPopDelegate ? self : nil
+      edge.update(interactivePopGestureRecognizer, guarded: guarded || edge.stack != nil)
       if #available(iOS 26.0, *) {
-        content.hiddenStack = edge.hiddenStack
+        content.stack = edge.stack
         content.update(
-          interactiveContentPopGestureRecognizer, guarded: guarded || content.hiddenStack != nil)
+          interactiveContentPopGestureRecognizer, guarded: guarded || content.stack != nil)
       }
     }
   }
@@ -1438,12 +1442,13 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
       }
     }
 
-    weak var hiddenStack: UINavigationController?
+    weak var stack: GuardedNavigationController?
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-      guard let nav = hiddenStack, nav.isNavigationBarHidden, nav.viewControllers.count > 1,
+      guard let nav = stack, nav.needsPopDelegate,
         nav.transitionCoordinator == nil, nav.presentedViewController == nil,
-        nav.topViewController?.navigationItem.routeBackAction == nil
+        let item = nav.topViewController?.navigationItem, item.routeBackAction == nil,
+        !item.hidesBackButton || item.leftBarButtonItem?.isEnabled == true
       else { return false }
       if gestureRecognizer === nav.interactivePopGestureRecognizer { return true }
       guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
@@ -1481,13 +1486,14 @@ func deferPendingModalBarHidden(_ view: SessionView, group: UInt32, hidden: Bool
 }
 
 @inline(__always) private func usesOwnerViewport<T: UIView>(_: T) -> Bool { false }
-
 @inline(__always) private func searchDetailBase<T: UIViewController>(_ controller: T?) -> UInt64? {
   nil
 }
-
 @MainActor private func makeSystemBarStack<T: UIView>(_: T, _: UInt32) -> UINavigationController? {
   nil
 }
-
 @MainActor private func refreshSystemBars<T: UIView>(_: T) {}
+@inline(__always) private func routeInitialDetent<T: UIView>(_: T, _: UInt32)
+  -> UISheetPresentationController.Detent.Identifier?
+{ nil }
+@inline(__always) private func isRefreshControlHook<T: UIView>(_: T, _: UIView) -> Bool { false }

@@ -2,7 +2,7 @@
 //! breaker qualifies on Windows. A hard break bounds shaping context.
 use super::{line::Navigation, prepare::Key, require, Decoration, Line, Motion, Reveal, Store};
 use ropey::{Rope, RopeSlice};
-use std::{collections::VecDeque, ops::Range, rc::Rc};
+use std::{cell::OnceCell, collections::VecDeque, ops::Range, rc::Rc};
 use windows::Win32::{
     Foundation::*,
     Graphics::{
@@ -79,6 +79,9 @@ pub(super) struct Paragraph {
     text: Text,
     effects: Effects,
     pub layout: IDWriteTextLayout,
+    // Soft wraps belong to this layout. An earlier edit can move
+    // the paragraph or change its line ending without reshaping it.
+    wraps: OnceCell<Rc<[u32]>>,
     pub x: f32,
     pub y: f32,
     pub height: f32,
@@ -87,6 +90,39 @@ pub(super) struct Paragraph {
 impl Paragraph {
     pub(super) fn effects(&self) -> &[Effect] {
         self.effects.as_deref().unwrap_or_default()
+    }
+
+    fn wraps(&self, pitch: f32) -> Result<&[u32]> {
+        let wraps = if let Some(wraps) = self.wraps.get() {
+            wraps
+        } else {
+            let mut rows =
+                vec![DWRITE_LINE_METRICS::default(); (self.height / pitch).ceil() as usize + 1];
+            let mut count = 0;
+            unsafe {
+                self.layout.GetLineMetrics(Some(&mut rows), &mut count)?;
+            }
+            self.wraps.get_or_init(|| {
+                let mut units = 0;
+                rows[..count.saturating_sub(1) as usize]
+                    .iter()
+                    .map(|row| {
+                        units += row.length;
+                        units
+                    })
+                    .collect()
+            })
+        };
+        // A final separator can leave an empty DirectWrite row at
+        // the document end. It adds no second stop at that offset.
+        let wraps = wraps.as_ref();
+        if wraps
+            .last()
+            .is_some_and(|&n| self.start + n as usize == self.next)
+        {
+            return Ok(&wraps[..wraps.len() - 1]);
+        }
+        Ok(wraps)
     }
 
     fn origin(&self) -> (usize, f32, f32) {
@@ -285,6 +321,7 @@ impl Builder<'_> {
             (unchanged || p.text == text)
                 && p.effects().iter().map(|(span, _)| span).eq(&decorations)
         });
+        let wraps = cached.map(|p| p.wraps.clone()).unwrap_or_default();
         let (layout, height, effects) = if let Some(p) = cached {
             (p.layout.clone(), p.height, p.effects.clone())
         } else {
@@ -310,6 +347,7 @@ impl Builder<'_> {
             }
         };
         Ok(Paragraph {
+            wraps,
             number,
             start,
             next,
@@ -872,37 +910,43 @@ impl Layout {
         Ok((boxes, clipped))
     }
 
-    pub(super) fn line_stop(
+    pub(super) fn paragraph_range(&self) -> Range<usize> {
+        let start = self.paragraphs[0].number;
+        start..start + self.paragraphs.len()
+    }
+
+    pub(super) fn line_steps(
         &self,
         number: usize,
         at: usize,
         forward: bool,
-    ) -> Result<Option<usize>> {
-        let Some(p) = self.paragraphs.iter().find(|p| p.number == number) else {
+        limit: usize,
+    ) -> Result<Option<(usize, usize)>> {
+        let Some(p) = number
+            .checked_sub(self.paragraphs[0].number)
+            .and_then(|i| self.paragraphs.get(i))
+        else {
             return Ok(None);
         };
-        let mut rows =
-            vec![DWRITE_LINE_METRICS::default(); (p.height / self.pitch).ceil() as usize + 1];
-        let mut count = 0;
-        unsafe {
-            p.layout.GetLineMetrics(Some(&mut rows), &mut count)?;
+        let wraps = p.wraps(self.pitch)?;
+        // At a shared edge the direction picks the row to enter.
+        let index = wraps.partition_point(|&offset| {
+            let end = p.start + offset as usize;
+            end < at || (forward && end == at)
+        });
+        if forward {
+            let steps = limit.min(wraps.len() + 1 - index);
+            let end = wraps
+                .get(index + steps - 1)
+                .map_or(p.next, |&n| p.start + n as usize);
+            Ok(Some((end, steps)))
+        } else {
+            let steps = limit.min(index + 1);
+            let start = index
+                .checked_sub(steps)
+                .map_or(p.start, |i| p.start + wraps[i] as usize);
+            Ok(Some((start, steps)))
         }
-        let mut start = p.start;
-        for (i, row) in rows[..count as usize].iter().enumerate() {
-            let end = if i + 1 == count as usize {
-                p.next
-            } else {
-                start + row.length as usize
-            };
-            if forward && end > at {
-                return Ok(Some(end));
-            }
-            if !forward && end >= at {
-                return Ok(Some(start));
-            }
-            start = end;
-        }
-        Ok(None)
     }
 
     pub(super) fn visible_spans(&self) -> Result<Vec<Range<usize>>> {
@@ -1149,6 +1193,24 @@ fn inward(doc: &crate::Document, at: usize, forward: bool, crossing: bool) -> Op
 impl Store {
     fn early_arrow(&self, at: usize, right: bool) -> Option<Hit> {
         let doc = self.document.borrow();
+        // Moving into the letter on this side of the caret cannot
+        // cross a wrap. The opposite key may enter another row or run.
+        let forward = !self.trailing.get();
+        let next = doc.adjacent(at, forward).ok()?;
+        if next != at {
+            let i = doc.text.utf16_cu_to_char(at.min(next));
+            let c = doc.text.char(i);
+            if at.abs_diff(next) == c.len_utf16()
+                && super::edge::letter_rtl(c) == Some(right != forward)
+                && doc.adjacent(next, !forward).ok() == Some(at)
+                && self.implicit(&doc)
+            {
+                return Some(Hit {
+                    at: next,
+                    trailing: forward,
+                });
+            }
+        }
         if self.multiline {
             let next = inward(&doc, at, right, false)?;
             return self.implicit(&doc).then_some(Hit {
@@ -1209,13 +1271,31 @@ impl Store {
                 at: if right { range.end } else { range.start },
                 trailing: false,
             };
-            if self.multiline && self.preparing() && !self.is_composing() {
-                // Across a hard break, the two ends are on different rows
-                // even if the runs on both sides read right to left.
+            if self.preparing() && !self.is_composing() {
                 let doc = self.document.borrow();
-                let line = |i| doc.text.char_to_line(doc.text.utf16_cu_to_char(i));
-                if line(range.start) != line(range.end) {
-                    return Ok(boundary);
+                let text = &doc.text;
+                let start = text.utf16_cu_to_char(range.start);
+                let end = text.utf16_cu_to_char(range.end);
+                if text.char_to_line(start) != text.char_to_line(end) {
+                    // A hard break puts the endpoints on different rows.
+                    if self.multiline {
+                        return Ok(boundary);
+                    }
+                } else if layout.is_none() {
+                    // A visible level-zero letter at either edge separates
+                    // the two hits even if the intervening runs reverse.
+                    let last = text.char(end - 1);
+                    let inside_break = last == '\r' && text.get_char(end) == Some('\n');
+                    if !inside_break
+                        && (super::edge::base_letter(text.char(start))
+                            || super::edge::base_letter(last))
+                        && self.implicit(&doc)
+                    {
+                        return Ok(Hit {
+                            trailing: right,
+                            ..boundary
+                        });
+                    }
                 }
             }
             if let Some(view) = layout {
@@ -1223,7 +1303,15 @@ impl Store {
                 if range.start >= p.start && range.end <= p.end() {
                     let (x1, y1, _) = p.position(range.start, false)?;
                     let (x2, y2, _) = p.position(range.end, true)?;
-                    let end = right == ((y2, x2) > (y1, x1));
+                    // Fallback fonts can give two hits on one line different
+                    // heights. If the last hit is no farther right, check for
+                    // a line break before treating it as a later row.
+                    let forward = x2 > x1
+                        || (y1 != y2
+                            && view
+                                .line_steps(p.number, range.start, true, 1)?
+                                .is_some_and(|(stop, _)| stop < range.end));
+                    let end = right == forward;
                     return Ok(Hit {
                         at: if end { range.end } else { range.start },
                         trailing: end,
