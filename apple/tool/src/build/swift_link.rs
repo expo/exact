@@ -302,6 +302,14 @@ pub(super) fn select_opt_in_hosts(
     })
 }
 
+pub(super) fn sdk_name(simulator: bool) -> &'static str {
+    if simulator {
+        "iphonesimulator"
+    } else {
+        "iphoneos"
+    }
+}
+
 /// Resident templates and the reference executable have no per-app deployment target.
 pub(super) fn deployment_target(
     simulator: bool,
@@ -319,6 +327,7 @@ pub(super) fn deployment_target(
 
 pub(super) struct SwiftLinkInputs<'a> {
     pub clipboard_writer: bool,
+    pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
     pub manifest: &'a contract::Manifest,
@@ -1099,6 +1108,16 @@ fn link_and_finalize(
     opts.authentication_schemes = ctx.own.packages.callbacks.iter().cloned().collect();
     for scheme in ctx.own.packages.url_schemes() {
         opts.add_url_scheme(&scheme);
+    }
+    if !ctx.shared_host {
+        module_pack::compile_icon(
+            ctx.manifest,
+            ctx.app_dir,
+            ctx.bundle,
+            ctx.out,
+            ctx.sdk_name,
+            &mut opts,
+        )?;
     }
     let plist = ctx
         .own

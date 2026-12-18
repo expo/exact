@@ -188,9 +188,11 @@ fn build_at(
     let qualify_origin =
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
-    let app_dir = source
-        .parent()
-        .ok_or("app source needs a parent directory")?;
+    let app_dir = match source.parent() {
+        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
+        Some(dir) => dir,
+        None => return Err("app source needs a parent directory".into()),
+    };
     let manifest = contract::Manifest::read(app_dir)?;
     let manifest_id = publication::manifest_id(&action, &manifest)?;
     let launch_link = launch_link(&manifest.json)?;
@@ -374,11 +376,7 @@ fn build_at(
     let shared_host = resident.is_some() || reference || own.is_shared_host();
     let (names, bundle, executable) =
         publication::ProductNames::prepare(&out, &manifest, shared_host)?;
-    let sdk_name = if simulator {
-        "iphonesimulator"
-    } else {
-        "iphoneos"
-    };
+    let sdk_name = swift_link::sdk_name(simulator);
     let app_target = (resident.is_none() && !reference).then_some(&manifest);
     let (triple, minimum_os) = swift_link::deployment_target(simulator, app_target)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
@@ -1370,6 +1368,7 @@ fn build_at(
     swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
             clipboard_writer: own.clipboard_writer,
+            shared_host,
             manifest: &manifest,
             app,
             app_dir,
