@@ -990,6 +990,8 @@ impl Rows {
         let mut moves = order_edits.into_iter().peekable();
         #[cfg(test)]
         let mut eager = self.bytes;
+        // Bound duplicate comparisons to the first changing leaf.
+        let mut check_fields = stationary;
         for ((keyed, index), nested_only) in ordered {
             let old = self.get_at(index, &keyed.identity);
             if nested_only {
@@ -1085,7 +1087,19 @@ impl Rows {
             match old {
                 Some(old) => {
                     let before = patch.dropped.len();
-                    for (&id, node) in old.slots.iter().zip(r.nodes) {
+                    for (&id, mut node) in old.slots.iter().zip(r.nodes) {
+                        if check_fields
+                            && !node.fields.is_empty()
+                            && node.children.is_empty()
+                            && turn.collection(id).is_none()
+                        {
+                            check_fields = same_fields(previous.fields(id), &node.fields);
+                            if check_fields {
+                                node.fields.clear();
+                                updated.push(Placed::Update { id, node });
+                                continue;
+                            }
+                        }
                         subtree(turn, id, &mut patch.dropped);
                         updated.push(Placed::Update { id, node });
                     }
@@ -1385,6 +1399,18 @@ fn collect_dropped(patch: &Patch, out: &mut Vec<SlotId>) {
     for (_, _, nested) in &patch.nested {
         collect_dropped(nested, out);
     }
+}
+
+fn same_fields(old: &[(Field, Option<Value>)], new: &[(Field, Option<Value>)]) -> bool {
+    old.len() == new.len()
+        && old.iter().zip(new).all(|((a, v), (b, w))| {
+            a == b
+                && match (v, w) {
+                    (Some(v), Some(w)) => equivalent(v, w),
+                    (None, None) => true,
+                    _ => false,
+                }
+        })
 }
 
 /// Every slot at or under `id`, through the keyed collections mounted below it, added to
