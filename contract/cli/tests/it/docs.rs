@@ -159,6 +159,7 @@ fn testing_guide_covers_hostless_steps_and_each_example_parses() {
         "pick",
         "expect focused",
         "expect name",
+        "expect fetch",
         "expect request",
         "expect no requests",
     ] {

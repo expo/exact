@@ -70,8 +70,9 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
 | `expect state count == 2` | Checks a state, derive or resource. `>=` and `<=` also work. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
-| `expect request GET "https://api.example.com/meal"` | Checks for exactly one request with this method and full URL. If it has a JSON body, include it after the URL. |
-| `expect no requests` | Checks that the app sent no HTTP requests. |
+| `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
+| `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
+| `expect no requests` | Checks that the latest batch is empty. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
@@ -88,9 +89,12 @@ answer fetch "https://api.example.com/meal" method GET with 200 {"title":"Breakf
 test "The meal loads":
   expect text "title" == "Breakfast"
   expect request GET "https://api.example.com/meal"
+  expect fetch "https://api.example.com/" times == 1
 ```
 
-Each launch, reload or user input starts a new count of HTTP requests. A request assertion includes requests that a fixture answered and clears the count after reading it.
+Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
+
+`expect fetch` counts each request as soon as the app sends it, even if it gets no answer, fails or is cancelled. Reading the count leaves the batch intact. Clearing the batch leaves the count intact.
 
 At the same URL prefix, the rule with `method GET` takes precedence over a `fail fetch` that matches any method. Put this failure test in its own file.
 
@@ -100,6 +104,14 @@ test "A lost connection shows the error":
   fail fetch "https://api.example.com/meal" times 1
   expect tree has "error"
   expect tree missing "title"
+```
+
+To check that opening a note sends no PATCH requests, filter by method. The two GETs for the list and the note can still run.
+
+```contract-test
+test "Opening a note sends no edits":
+  at "/notes/1"
+  expect fetch "https://notes.example/notes/1" method PATCH times == 0
 ```
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) check the body of each save request with `expect request` and retry after a failed read.
@@ -140,7 +152,7 @@ Add `--json` for each test's inputs, failures, injected replies and checkpoint. 
 
 Each claim is `held`, `false` or `unknown`. The verdict is `verified (hostless)` only when no claim is false and none is unknown. An unknown claim names what would decide it, and a false one carries a counterexample: the inputs from launch and a failing test you can add to `app.test.contract`. Either one makes the command exit with status 1.
 
-`exact verify` also reports a claim for each test in `app.test.contract`. It runs the same steps and fixtures as `exact test` in a fresh session per test. A test that needs a host is `unknown`.
+`exact verify` also reports a claim for each test in `app.test.contract`. Each test starts in a fresh session with request counts at zero. It runs the same steps and fixtures as `exact test`, even when the walk has a lower depth limit. A test that needs a host is `unknown`.
 
 The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`. A long walk can return a handle at once (`--handle`); take its receipt with `exact wait`.
 
