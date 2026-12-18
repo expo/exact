@@ -31,7 +31,8 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         &fixture,
     )?;
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let mut device = Simulator::named(&format!("inline-access-{}", std::process::id()))?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-access-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
         let path = device.documents(&product)?.join("accessibility.json");
