@@ -1184,7 +1184,7 @@ fn seeded_backspace_restores_the_previous_wrapped_emoji() -> Result<()> {
         assert_eq!(line.draw_cost(&store, RECTANGLE, dpi, 0)?, (1, false));
         let initial = picture()?;
         assert!(initial.3[0].start > 0);
-        for letter in [b'W', b'X'] {
+        for letter in *b"WX" {
             binding.character(u16::from(letter))?;
             assert_eq!(line.draw_cost(&store, RECTANGLE, dpi, 0)?, (1, false));
             assert!(picture()?.4 != initial.4);
