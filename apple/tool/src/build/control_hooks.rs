@@ -20,38 +20,49 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func selectViewType(_ view: SessionView) -> UIView.Type? {{ SceneSelect.self }}\n                 @MainActor @inline(__always) func makeSelectViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSelect.self else {{ return nil }}; let s = SceneSelect(type: .system); s.host = view; return s }}\n                 @MainActor @inline(__always) func selectFaceHook(_ view: SessionView, _ id: UInt32) {{ view.syncSelectFace(id) }}\n                 @MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
+                "@MainActor @inline(__always) func makeSelectViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSelect.self else {{ return nil }}; let s = SceneSelect(type: .system); s.host = view; return s }}\n                 @MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child) }}\n                 extension SessionView {{ func deliverSelectValue(_ id: UInt32, _ value: String) {{ guard let session, let snapshot, let n = snapshot.node(id), !snapshot.inert(n.node), n.flags & SceneFlag.disabled == 0 else {{ return }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver} }} }}"
             );
         }
+        let controls = [
+            (self.slider, "range", "Slider", false),
+            (self.select_control, "select", "Select", false),
+            (self.switch_control, "switch", "Switch", false),
+            (self.file_picker, "file", "FilePicker", true),
+            (self.date_picker.day, "date", "DatePicker", true),
+            (self.date_picker.time, "time", "TimePicker", true),
+        ];
+        let mut types = String::new();
+        let mut faces = String::new();
         let mut pickers = Vec::new();
-        if self.file_picker {
-            out.push_str(
-                "@MainActor @inline(__always) func filePickerType(_ view: SessionView) -> UIView.Type? { SceneFilePicker.self }\n\
-                 @MainActor @inline(__always) func filePickerFace(_ view: SessionView, _ id: UInt32) { (view.views[id] as? SceneFilePicker)?.apply(view, id) }\n",
-            );
-            pickers.push("child is SceneFilePicker".to_owned());
-        }
-        if self.date_picker.any() {
-            let kinds = [
-                (self.date_picker.day, "date", "SceneDatePicker"),
-                (self.date_picker.time, "time", "SceneTimePicker"),
-            ]
-            .into_iter()
-            .filter(|(enabled, _, _)| *enabled);
-            out.push_str("@MainActor func datePickerType(_ view: SessionView, _ kind: UInt32) -> UIView.Type? {\n");
-            for (_, kind, class) in kinds.clone() {
+        for (enabled, kind, class, picker) in controls {
+            if !enabled {
+                continue;
+            }
+            let case = format!("  case SceneKind.{kind}.rawValue:");
+            let _ = writeln!(types, "{case} return Scene{class}.self");
+            if picker {
                 let _ = writeln!(
-                    out,
-                    "  if kind == SceneKind.{kind}.rawValue {{ return {class}.self }}"
+                    faces,
+                    "{case} (view.views[id] as? Scene{class})?.apply(view, id)"
                 );
+                pickers.push(format!("child is Scene{class}"));
+            } else {
+                let _ = writeln!(faces, "{case} view.sync{class}Face(id)");
             }
-            out.push_str("  return nil\n}\n@MainActor func datePickerFace(_ view: SessionView, _ id: UInt32) {\n");
-            for (_, _, class) in kinds {
-                let _ = writeln!(out, "  (view.views[id] as? {class})?.apply(view, id)");
-                pickers.push(format!("child is {class}"));
-            }
-            out.push_str("}\n");
         }
+        if types.is_empty() {
+            return;
+        }
+        let _ = writeln!(out, "@MainActor func controlViewType(_ view: SessionView, _ kind: UInt32) -> UIView.Type? {{
+  switch kind {{
+{types}  default: return nil
+  }}
+}}
+@MainActor func applyControlFace(_ view: SessionView, _ id: UInt32, _ kind: UInt32) {{
+  switch kind {{
+{faces}  default: break
+  }}
+}}");
         if pickers.is_empty() {
             return;
         }

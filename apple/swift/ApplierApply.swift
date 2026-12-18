@@ -989,21 +989,7 @@ extension SessionView {
       #if BUTTON
         if n.kind == SceneKind.button.rawValue { type = SceneButton.self }
       #endif
-      type = sliderViewType(self, n.kind) ?? type
-      if n.kind == SceneKind.file.rawValue, let picker = filePickerType(self) {
-        type = picker
-      }
-      if n.kind == SceneKind.date.rawValue || n.kind == SceneKind.time.rawValue,
-        let pickerType = datePickerType(self, n.kind)
-      {
-        type = pickerType
-      }
-      if n.kind == SceneKind.select.rawValue, let selectType = selectViewType(self) {
-        type = selectType
-      }
-      if n.kind == SceneKind.switch.rawValue, let switchType = switchViewType(self) {
-        type = switchType
-      }
+      type = controlViewType(self, n.kind) ?? type
       #if ACCESSIBILITY
         type = separatorViewType(self, id, type)
         if let progress = progressType(n) { type = progress }
@@ -1084,11 +1070,7 @@ extension SessionView {
     applyForegroundBlur(self, id)
     prepareButtonMaterialHook(self, id)
     controlFace(id)
-    selectFaceHook(self, id)
-    sliderFaceHook(self, id)
-    switchFaceHook(self, id)
-    filePickerFace(self, id)
-    datePickerFace(self, id)
+    applyControlFace(self, id, n.kind)
     bindPressFeedback(self, id)
     vectorFace(id)
     hrefFace(id)
@@ -1399,23 +1381,15 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func paragraphOwner<T: UIView>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func retireBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func sliderViewType<T>(_: T, _: UInt32) -> UIView.Type? { nil }
-@inline(__always) private func sliderFaceHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func filePickerType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always) private func filePickerFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func datePickerType<T: UIView>(_: T, _: UInt32) -> UIView.Type? { nil }
-@inline(__always) private func datePickerFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func selectViewType<T: UIView>(_: T) -> UIView.Type? { nil }
+@inline(__always) private func controlViewType<T>(_: T, _: UInt32) -> UIView.Type? { nil }
+@inline(__always) private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
 @inline(__always) private func makeSelectViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
   nil
 }
 @inline(__always) private func bindPressFeedback<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func selectFaceHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always) private func switchViewType<T: UIView>(_: T) -> UIView.Type? { nil }
 @inline(__always) private func makeSwitchViewHook<T: UIView>(_: T, _: UIView.Type) -> UIView? {
   nil
 }
-@inline(__always) private func switchFaceHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) func syncBoxShadowTransformHook<T: UIView>(
   _: T, _: UInt32, _: CATransform3D
 ) {}

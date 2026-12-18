@@ -77,6 +77,7 @@ final class SessionView {
     }
     let top = owner.presentedViewController as! UINavigationController
     let calendar = top.topViewController!.view as! UICalendarView
+    precondition(calendar.calendar.identifier == .gregorian && calendar.timeZone == .current)
     return calendar.selectionBehavior as! UICalendarSelectionSingleDate
   }
   func cancel() async {
@@ -98,7 +99,7 @@ final class SessionView {
     update("")
     precondition(picker.configuration?.title == nil && picker.accessibilityValue == nil)
     let first = await open()
-    precondition(picker.accessibilityLabel == "Sample date")
+    precondition(picker.accessibilityLabel == "Sample date" && picker.configuration?.image != nil)
     if first.selectedDate != nil {
       print("Unexpected selected day")
       fflush(stdout)
@@ -108,13 +109,21 @@ final class SessionView {
     picker.dateSelection(first, didSelectDate: today)
     precondition(host.events.isEmpty)
     update("2024-02-29")
-    precondition(picker.accessibilityValue != nil)
+    precondition(picker.configuration?.image == nil && picker.configuration?.title != nil)
+    precondition(picker.accessibilityValue == picker.configuration?.title)
     let prior = await open()
     precondition(prior.selectedDate?.day == 29)
     update("")
     await wait { self.owner.presentedViewController == nil }
+    let detached = await open()
+    precondition(detached.selectedDate == nil && picker.configuration?.title == nil)
+    precondition(picker.accessibilityValue == nil && picker.configuration?.image != nil)
+    picker.removeFromSuperview()
+    await wait { self.owner.presentedViewController == nil }
+    owner.view.addSubview(picker)
+    picker.dateSelection(detached, didSelectDate: today)
     let second = await open()
-    precondition(second.selectedDate == nil && picker.configuration?.title == nil)
+    precondition(second.selectedDate == nil)
     picker.dateSelection(prior, didSelectDate: today)
     precondition(host.events.isEmpty)
     picker.dateSelection(second, didSelectDate: today)

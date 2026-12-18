@@ -114,11 +114,6 @@ pub(super) fn text_sources(
     controls
 }
 
-pub(super) const SLIDER_HOOKS: &str = "\
-@MainActor @inline(__always) func sliderViewType(_ view: SessionView, _ kind: UInt32) -> UIView.Type? { kind == SceneKind.range.rawValue ? SceneSlider.self : nil }
-@MainActor @inline(__always) func sliderFaceHook(_ view: SessionView, _ id: UInt32) { view.syncSliderFace(id) }
-";
-
 pub(super) const REFRESH_HOOKS: &str = "\
 @MainActor @inline(__always) func refreshFaceHook(_ view: SessionView, _ id: UInt32) { view.syncRefresh(id) }
 @MainActor @inline(__always) func flushPendingBeginRefreshingHook(_ view: SessionView) { view.flushPendingBeginRefreshing() }
@@ -139,9 +134,7 @@ pub(super) fn switch_hooks(colour_scopes: bool) -> String {
         "nil"
     };
     format!(
-        "@MainActor @inline(__always) func switchViewType(_ view: SessionView) -> UIView.Type? {{ SceneSwitch.self }}
-@MainActor @inline(__always) func makeSwitchViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSwitch.self else {{ return nil }}; let s = SceneSwitch(); s.host = view; return s }}
-@MainActor @inline(__always) func switchFaceHook(_ view: SessionView, _ id: UInt32) {{ view.syncSwitchFace(id) }}
+        "@MainActor @inline(__always) func makeSwitchViewHook(_ view: SessionView, _ type: UIView.Type) -> UIView? {{ guard type == SceneSwitch.self else {{ return nil }}; let s = SceneSwitch(); s.host = view; return s }}
 extension SessionView {{ func switchAccent(_ snapshot: Snapshot, _ id: UInt32) -> UIColor? {{ {accent} }} }}
 "
     )
@@ -363,7 +356,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub slider: bool,
     pub switch_control: bool,
     pub file_picker: bool,
-    pub date_picker: bool,
+    pub date_picker: crate::selection::DatePickers,
     pub material: bool,
     pub box_shadow: bool,
     pub transform: bool,
@@ -1003,9 +996,11 @@ fn link_and_finalize(
     if !ctx.file_picker && index.has_root("SceneFilePicker") {
         return Err("an app without file inputs reaches SceneFilePicker".into());
     }
-    if !ctx.date_picker && (index.has_root("SceneDatePicker") || index.has_root("SceneTimePicker"))
-    {
-        return Err("an app without date or time inputs reaches SceneDatePicker".into());
+    if !ctx.date_picker.day && index.has_root("SceneDatePicker") {
+        return Err("an app without date inputs reaches SceneDatePicker".into());
+    }
+    if !ctx.date_picker.time && index.has_root("SceneTimePicker") {
+        return Err("an app without time inputs reaches SceneTimePicker".into());
     }
     if !ctx.video && !video_roots.is_empty() {
         return Err(format!("an app without video reaches {video_roots:?}; select VideoView.swift and AVFoundation only by use").into());

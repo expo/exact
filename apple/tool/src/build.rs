@@ -1412,7 +1412,7 @@ fn build_at(
             native_views: hosts.native_views,
             select_control: hosts.select_control,
             file_picker: hosts.file_picker,
-            date_picker: hosts.date_picker.any(),
+            date_picker: hosts.date_picker,
             slider: hosts.slider,
             switch_control: hosts.switch_control,
             material: hosts.material,
