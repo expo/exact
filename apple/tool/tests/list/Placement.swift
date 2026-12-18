@@ -70,7 +70,33 @@ final class Snapshot {
   var views: [UInt32: UIView] = [7: UIScrollView(7)]
   func sessionError() -> String { "unexpected refusal" }
   func refuse(_ message: String) { fatalError(message) }
-  func take() {}
+  struct Report { var interactive = false }
+  struct Reports { var pending = [UInt32: Report]() }
+  var reports = Reports()
+  var holding = false
+  var removeAtTake = false
+  var recycleOnFlush = false
+  func flushReports(finishedOnly: Bool) {
+    if finishedOnly && reports.pending[7]?.interactive == true { return }
+    guard reports.pending.removeValue(forKey: 7) != nil else { return }
+    if recycleOnFlush {
+      snapshot?.mounted = Snapshot.Node(generation: 2)
+      return
+    }
+    removeAtTake = true
+    take()
+  }
+  func take() {
+    guard !holding else { return }
+    if removeAtTake {
+      removeAtTake = false
+      snapshot?.row = nil
+      noteListPlacementsHook(self, Revision())
+      applyListPlacementsHook(self)
+      return
+    }
+    finishListRestHook(self)
+  }
 }
 var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
 @MainActor func exact_session_placed(
@@ -149,6 +175,52 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   resumeListPlacementsHook(view, scroll)
   DispatchQueue.main.drain()
   check(scroll.contentOffset.y == 75, "a fresh run inherited the previous anchor")
+
+  // A revision awaiting acknowledgement can hide a cancellation in core.
+  // The old acknowledgement can also schedule its take behind the rest callback.
+  for held in [false, true] {
+    view.snapshot = Snapshot()
+    scroll.contentOffset.y = 40
+    beginListGestureHook(view, scroll)
+    place(1, kind: 1)
+    view.holding = held
+    if held { view.removeAtTake = true } else { view.reports.pending[7] = .init() }
+    resumeListPlacementsHook(view, scroll)
+    DispatchQueue.main.drain()
+    if held {
+      applyListPlacementsHook(view)
+      view.holding = false
+      view.take()
+    }
+    check(scroll.contentOffset.y == 40, "applied a correction retired while the finger was down")
+    check(!view.removeAtTake, "the outstanding revision was never taken")
+  }
+
+  view.snapshot = Snapshot()
+  beginListGestureHook(view, scroll)
+  place(1, kind: 1)
+  view.holding = true
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  beginListGestureHook(view, scroll)
+  view.holding = false
+  view.take()
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.y == 40, "the prior rest interrupted a new gesture")
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentOffset.y == 65, "a surviving correction never landed")
+
+  view.snapshot = Snapshot()
+  beginListGestureHook(view, scroll)
+  view.reports.pending[7] = .init(interactive: true)
+  view.recycleOnFlush = true
+  let count = answers.count
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(view.reports.pending[7] == nil, "the last scroll sample did not reach the list")
+  check(answers.count == count, "a recycled node answered for the previous mount")
+  view.recycleOnFlush = false
 
   // The controller can change its top inset before a drag settles. The list
   // reports distance from its adjusted origin throughout the gesture.

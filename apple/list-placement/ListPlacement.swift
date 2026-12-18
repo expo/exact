@@ -55,6 +55,17 @@ import UIKit
 @MainActor private final class ListPlacementHost {
   // Kept sorted by node id so per-frame application iterates without allocating or sorting keys.
   var entries: [(id: UInt32, state: AppliedPlacement)] = []
+  var resting = Set<UInt32>()
+
+  // Both a newer revision and a successful empty take have seen the last
+  // scroll report. An older revision's delayed acknowledgement has not.
+  func releaseRest() -> Bool {
+    guard !resting.isEmpty else { return false }
+    for id in resting { existingState(id)?.gesture = false }
+    resting.removeAll(keepingCapacity: true)
+    return true
+  }
+
   private static let token = NSObject()
   private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
 
@@ -94,6 +105,7 @@ extension SessionView {
   func noteListPlacements(_ nodes: [UInt32]) {
     guard let snapshot else { return }
     var host = ListPlacementHost.existing(on: snapshot)
+    _ = host?.releaseRest()
     // Acknowledging a request removes its row, but the list keeps its input epoch.
     host?.entries.removeAll { id, state in
       // The next layout or a recycled mount needs the scene's coordinates.
@@ -140,7 +152,9 @@ extension SessionView {
     guard views[id] === scroll, let session, let snapshot, let node = snapshot.node(id) else {
       return
     }
-    let state = ListPlacementHost.on(snapshot).state(id, node.generation)
+    let host = ListPlacementHost.on(snapshot)
+    host.resting.remove(id)
+    let state = host.state(id, node.generation)
     state.epoch &+= 1
     state.gesture = true
     answer(session, snapshot, scroll, state, epoch: state.epoch)
@@ -151,24 +165,41 @@ extension SessionView {
   func resumeListPlacements(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
-    else {
-      return
-    }
+    else { return }
     let epoch = state.epoch
     DispatchQueue.main.async { [weak self, weak scroll, weak snapshot, weak state] in
       guard let self, let scroll, let snapshot, self.snapshot === snapshot,
-        let state, state.epoch == epoch, self.views[id] === scroll, let session = self.session,
+        let state, state.epoch == epoch, self.views[id] === scroll,
+        snapshot.node(id)?.generation == state.generation,
         !scroll.isDragging, !scroll.isDecelerating
       else { return }
+      // The last motion can retire a correction while a previous revision
+      // still awaits acknowledgement. Keep deferring until take catches up.
+      if let report = self.reports.pending[id] {
+        self.flushReports(finishedOnly: !report.interactive)
+      }
+      guard let session = self.session, self.snapshot === snapshot, self.views[id] === scroll,
+        state.epoch == epoch, snapshot.node(id)?.generation == state.generation,
+        !scroll.isDragging, !scroll.isDecelerating,
+        let host = ListPlacementHost.existing(on: snapshot),
+        host.existingState(id) === state, host.resting.insert(id).inserted
+      else { return }
       if state.gesture {
-        state.gesture = false
         self.answer(session, snapshot, scroll, state, epoch: epoch)
       }
-      self.applyListPlacements()
+      self.take()
     }
   }
 
-  /// Stage the rows with layout. Apply the native offset only after acknowledgement and rest.
+  /// A successful empty take has seen the result of the last scroll report.
+  func finishListRest() {
+    guard let snapshot, ListPlacementHost.existing(on: snapshot)?.releaseRest() == true else {
+      return
+    }
+    applyListPlacements()
+  }
+
+  /// Stage rows during layout and defer the native offset until acknowledgement and rest.
   func applyListPlacements(staging: Bool = false) {
     guard let session, let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       !host.entries.isEmpty
@@ -190,7 +221,8 @@ extension SessionView {
       }
       let epoch = state.epoch
       // A resting touch has no drag-end callback to retry a deferred request.
-      let live = state.gesture || scroll.isDragging || scroll.isDecelerating
+      let live =
+        state.gesture || scroll.isDragging || scroll.isDecelerating || host.resting.contains(id)
       let stale = row.kind == 0 && row.input_epoch < epoch
       if state.deferred?.run != row.run { state.deferred = nil }
       if live && !stale {
