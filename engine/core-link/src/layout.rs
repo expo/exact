@@ -26,47 +26,16 @@ pub(super) fn driver(
             exact_core_plan::TEXT_ROOT,
         );
     }
-    // Only a possible column needs the driver that resumes a kept column.
-    let name = if flex && !exact_core_plan::flex_columns(p) {
-        match (tier2, grid, buttons) {
-            (false, true, true) => {
-                "Some(exact_core_layout::driver_grid_rows_buttons_without_inline)"
-            }
-            (false, true, false) => "Some(exact_core_layout::driver_grid_rows_without_inline)",
-            (false, false, true) => "Some(exact_core_layout::driver_rows_buttons_without_inline)",
-            (false, false, false) => "Some(exact_core_layout::driver_rows_without_inline)",
-            (true, true, true) => "Some(exact_core_layout::driver_grid_rows_buttons_tier2)",
-            (true, true, false) => "Some(exact_core_layout::driver_grid_rows_tier2)",
-            (true, false, true) => "Some(exact_core_layout::driver_rows_buttons_tier2)",
-            (true, false, false) => "Some(exact_core_layout::driver_rows_tier2)",
-        }
+    use exact_core_layout::FlexMode;
+    let flex = if !flex {
+        FlexMode::Off
+    } else if exact_core_plan::flex_columns(p) {
+        FlexMode::Full
     } else {
-        match (tier2, grid, flex, buttons) {
-            (false, true, true, true) => "Some(exact_core_layout::driver_all_without_inline)",
-            (false, true, true, false) => {
-                "Some(exact_core_layout::driver_grid_flex_without_inline)"
-            }
-            (false, true, false, true) => {
-                "Some(exact_core_layout::driver_grid_buttons_without_inline)"
-            }
-            (false, true, false, false) => "Some(exact_core_layout::driver_grid_without_inline)",
-            (false, false, true, true) => {
-                "Some(exact_core_layout::driver_flex_buttons_without_inline)"
-            }
-            (false, false, true, false) => "Some(exact_core_layout::driver_flex_without_inline)",
-            (false, false, false, true) => {
-                "Some(exact_core_layout::driver_block_buttons_without_inline)"
-            }
-            (false, false, false, false) => "Some(exact_core_layout::driver_block_without_inline)",
-            (true, true, true, true) => "Some(exact_core_layout::driver_all_tier2)",
-            (true, true, true, false) => "Some(exact_core_layout::driver_grid_flex_tier2)",
-            (true, true, false, true) => "Some(exact_core_layout::driver_grid_buttons_tier2)",
-            (true, true, false, false) => "Some(exact_core_layout::driver_grid_tier2)",
-            (true, false, true, true) => "Some(exact_core_layout::driver_flex_buttons_tier2)",
-            (true, false, true, false) => "Some(exact_core_layout::driver_flex_tier2)",
-            (true, false, false, true) => "Some(exact_core_layout::driver_block_buttons_tier2)",
-            (true, false, false, false) => "Some(exact_core_layout::driver_block_tier2)",
-        }
+        FlexMode::Rows
     };
-    (name, 0)
+    (
+        exact_core_layout::solver_link(flex, grid, buttons, tier2),
+        0,
+    )
 }
