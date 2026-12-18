@@ -475,6 +475,18 @@ async function defaultBuildBin(game, binName, env, target) {
   return executable;
 }
 
+// Cargo can replace the binary between launches. Keep one copy beside its assets.
+function copyExecutable(built) {
+  const copy = join(dirname(built), `.inspect-${crypto.randomUUID()}${extname(built)}`);
+  try {
+    copyFileSync(built, copy, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  } catch (err) {
+    throw new Refusal(`cannot copy ${built} for inspection (${err.code})`,
+      err.code === 'ENOENT' ? 'rerun inspect after other builds finish' : 'check free space and write access in the build directory');
+  }
+  return copy;
+}
+
 /** Keep a failed shot's cause and fix together on the CLI's single refusal line. */
 export function heldRefusal(stderr, stdout, code) {
   const lines = (stderr.trim() || stdout.trim()).split(/[\r\n\u2028\u2029]+/).map(line => line.trim());
@@ -618,18 +630,13 @@ export async function inspect(game, argv = [], seams = {}) {
   };
   let executable = built;
   try {
-    // Cargo can replace the binary between launches. Keep one copy beside its assets.
-    if (groups.size > 1) {
-      const copy = join(dirname(built), `.inspect-${crypto.randomUUID()}${extname(built)}`);
-      copyFileSync(built, copy, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      executable = copy;
-    }
     for (const shot of opts.shots) {
       shot.png = join(opts.out, `${shot.name}.png`);
       shot.report = join(opts.out, `${shot.name}.report.json`);
       rmSync(shot.png, { force: true });
       if (opts.report) rmSync(shot.report, { force: true });
     }
+    if (groups.size > 1) executable = copyExecutable(built);
     for (const shot of opts.shots) {
       if (!shot.capture) {
         await captureGroup(groups.get(key(shot)), opts, stage, args => runShot(executable, args, game.dir, env));
@@ -679,8 +686,11 @@ export async function inspect(game, argv = [], seams = {}) {
     }
     publish();
   } finally {
-    if (executable !== built) rmSync(executable, { force: true });
-    rmSync(stage, { force: true, recursive: true });
+    try {
+      if (executable !== built) rmSync(executable, { force: true });
+    } finally {
+      rmSync(stage, { force: true, recursive: true });
+    }
   }
 
   const report = { game: game.name, ...(opts.example ? { example: opts.example } : {}), out: opts.out, reportPath, shots: results };
