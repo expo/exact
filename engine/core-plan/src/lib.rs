@@ -279,7 +279,10 @@ impl Links {
                     } else {
                         0
                     })
-                    | (if s.baked.is_some() || s.paint.is_some() {
+                    | (if s.baked.is_some()
+                        || s.paint.is_some()
+                        || matches!(self.native, Some(n) if n.sheet_headers.is_some())
+                    {
                         MOUNTED_STYLE
                     } else {
                         0

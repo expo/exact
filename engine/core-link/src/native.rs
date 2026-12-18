@@ -257,6 +257,52 @@ fn capped_bodies(out: &mut String, bodies: BTreeSet<&[u8]>) -> Result<(), String
 }
 
 #[test]
+fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
+    let src = r#"component App:
+  view:
+    main:
+      dialog id="sheet":
+        header:
+          text "Title" role="heading"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains(".with_sheet_headers()"));
+    assert!(links.contains("driver_rows_without_inline"));
+    assert!(links.contains("styles: Some("));
+    let mut missing = crate::dynamic(StyleColumn::Ios);
+    missing.product = Some(&exact_core_plan::Product {
+        flex: false,
+        grid: false,
+        buttons: false,
+        bound_edges: &[],
+    });
+    assert_eq!(
+        missing
+            .admit(&plan)
+            .unwrap()
+            .missing
+            .get("layout.solver.flex"),
+        Some(&1)
+    );
+    let appkit = emit_appkit(&plan, false, false, true, false).unwrap();
+    assert!(!appkit.contains(".with_sheet_headers()"));
+    assert!(appkit.contains("driver_block_without_inline"));
+    for custom in [
+        src.replace("header:", "header padding=0:"),
+        src.replace(" role=", " font-size=20 role="),
+        src.replace("heading", "note"),
+        src.replace("header:", "text \"First\"\n        header:"),
+        format!("{src}          if true:\n            text \"More\"\n"),
+    ] {
+        let plan = contract::compile(&custom).unwrap();
+        let links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert!(!links.contains(".with_sheet_headers()"), "{custom}");
+        assert!(links.contains("driver_block_without_inline"), "{custom}");
+    }
+}
+
+#[test]
 fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let mut code = exact_plan::asm::Asm::new();
     let start = code.label();

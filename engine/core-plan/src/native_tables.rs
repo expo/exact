@@ -149,6 +149,10 @@ pub(crate) fn handlers(plan: &Plan) -> u8 {
     0
 }
 
+pub fn needs_sheet_headers(plan: &Plan) -> bool {
+    !crate::tags::sheet_headers(plan).is_empty()
+}
+
 pub fn selection(plan: &Plan) -> u8 {
     #[cfg(exact_native)]
     return plan
@@ -206,6 +210,7 @@ pub struct NativeTables {
     #[cfg(feature = "gtk-live")]
     pub(crate) live_delivery: bool,
     mask: u8,
+    pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
     #[cfg(any(not(exact_native), target_os = "linux"))]
     pub(crate) host: crate::AdmissionHost,
     #[cfg(exact_native)]
@@ -247,7 +252,7 @@ impl NativeTables {
     #[cfg(not(exact_native))]
     pub const UIKIT_TEST: Self = Self {
         host: crate::AdmissionHost::UIKit,
-        ..Self::select::<{ u8::MAX }>()
+        ..Self::select::<{ u8::MAX }>().with_sheet_headers()
     };
 
     pub const fn select<const MASK: u8>() -> Self {
@@ -255,6 +260,7 @@ impl NativeTables {
             #[cfg(feature = "gtk-live")]
             live_delivery: false,
             mask: MASK,
+            sheet_headers: None,
             #[cfg(any(not(exact_native), target_os = "linux"))]
             host: crate::AdmissionHost::CURRENT,
             #[cfg(exact_native)]
@@ -314,6 +320,11 @@ impl NativeTables {
         }
     }
 
+    pub const fn with_sheet_headers(mut self) -> Self {
+        self.sheet_headers = Some(crate::tags::prepare_headers);
+        self
+    }
+
     pub const fn mask(self) -> u8 {
         self.mask
     }
@@ -336,24 +347,10 @@ fn grabber(value: &str) -> Option<u32> {
     }
 }
 
-/// The build tool checks the same closed choices as the mounted Apple readers.
-#[cfg(not(exact_core_no_std))]
-pub(crate) fn check_sheet(
-    plan: &Plan,
-    node: &exact_plan::NodesRow,
-    binding: &exact_plan::BindingsRow,
-    apple: bool,
-    admission: &mut crate::Admission,
-) {
-    use exact_schema::PropId;
-    let valid: fn(&str) -> bool = match PropId::from_wire(binding.id) {
-        Some(PropId::NavigationDetent) => |s| exact_schema::detents::validate(s).is_ok(),
-        Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
-        _ => return,
-    };
-    if !apple
-        || !crate::sites::dialog_block(plan, node)
-        || node.bindings.iter().any(|id| {
+pub(crate) fn sheet_dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use crate::vocab::PropId;
+    crate::sites::dialog_block(plan, node)
+        && !node.bindings.iter().any(|id| {
             let b = plan.binding(id);
             if b.kind != BindingKind::Prop {
                 return false;
@@ -369,7 +366,24 @@ pub(crate) fn check_sheet(
                 _ => false,
             }
         })
-    {
+}
+
+/// The build tool checks the same closed choices as the mounted Apple readers.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn check_sheet(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    binding: &exact_plan::BindingsRow,
+    apple: bool,
+    admission: &mut crate::Admission,
+) {
+    use exact_schema::PropId;
+    let valid: fn(&str) -> bool = match PropId::from_wire(binding.id) {
+        Some(PropId::NavigationDetent) => |s| exact_schema::detents::validate(s).is_ok(),
+        Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
+        _ => return,
+    };
+    if !apple || !sheet_dialog(plan, node) {
         *admission
             .missing
             .entry(crate::binding_name(binding))

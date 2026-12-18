@@ -782,7 +782,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let publish_row = crate::field::repeated::<SELECT>(
             &self.plan,
             state.columns::<SELECT>(),
-            self.styles.as_ref().and_then(|s| s.paint()),
+            self.styles.as_deref(),
             region.links.descriptions,
         );
         let kept = region

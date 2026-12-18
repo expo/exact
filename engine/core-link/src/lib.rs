@@ -180,7 +180,12 @@ pub const DYNAMIC: Links = Links {
     )),
     theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
-    native: Some(const { &exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>() }),
+    native: Some(
+        const {
+            &exact_core_plan::native_tables::NativeTables::select::<{ u8::MAX }>()
+                .with_sheet_headers()
+        },
+    ),
 };
 
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
@@ -495,6 +500,9 @@ fn emit_for_with_sites(
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
+    let sheet_headers =
+        host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
+    let flex = flex || sheet_headers;
     let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
@@ -696,10 +704,15 @@ fn emit_for_with_sites(
         Some(admission) => exact_core_plan::native_tables::selection_for_native(p, admission),
         None => exact_core_plan::native_tables::selection(p),
     };
+    let headers = if sheet_headers {
+        ".with_sheet_headers()"
+    } else {
+        ""
+    };
     let native = match native_mask {
-        0 => "None".to_owned(),
+        0 if !sheet_headers => "None".to_owned(),
         mask => format!(
-            "Some(const {{ &exact_core_plan::native_tables::NativeTables::select::<{mask}>() }})"
+            "Some(const {{ &exact_core_plan::native_tables::NativeTables::select::<{mask}>(){headers} }})"
         ),
     };
     let columns = if panels {
