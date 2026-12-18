@@ -28,7 +28,7 @@ extension SessionView {
   }
 
   // UIKit may call both layout and safe-area callbacks during apply. Resolve the
-  // mount again on the next main-loop turn, after the snapshot is acknowledged.
+  // mount again on the next main-loop turn, when UIKit has laid out the page.
   func scheduleOwnerReport(_ content: SceneContent) {
     guard content.host === self, let node = UInt32(exactly: content.tag),
       let entry = entryByNode[node],
@@ -69,9 +69,9 @@ extension SessionView {
     let sheet =
       nav?.presentingViewController?.presentedViewController === nav
       && nav?.presentationController is UISheetPresentationController
-    let useControllerInsets = self.viewportCover || rect == bounds
+    let cover = self.viewportCover
     let safe =
-      useControllerInsets
+      cover || rect == bounds
       ? content.safeAreaInsets
       : UIEdgeInsets(
         top: max(0, rect.minY - bounds.minY), left: max(0, rect.minX - bounds.minX),
@@ -84,7 +84,7 @@ extension SessionView {
       width: Float(bounds.width), height: Float(bounds.height),
       safe_area: ExactSafeAreaInsets(
         top: Float(safe.top), right: Float(safe.right), bottom: Float(safe.bottom),
-        left: Float(safe.left)), cover: useControllerInsets && !sheet ? 1 : 0)
+        left: Float(safe.left)), cover: cover && !sheet ? 1 : 0)
     // The root view’s layout margins already include safe-area clearance.
     let minimum =
       controller.viewRespectsSystemMinimumLayoutMargins
@@ -110,6 +110,9 @@ extension SessionView {
     if result < 0 { self.refuse(self.sessionError()) }
     if result >= 0 {
       let measured = sampleViewGeometry(self)
+      if result > 0, acknowledgement != nil, isPushing(controller) {
+        pendingPushOwner = controller
+      }
       if result > 0 || measured { self.take() }
     }
     // Cover can change only the inset terms, with no new scene to take.
