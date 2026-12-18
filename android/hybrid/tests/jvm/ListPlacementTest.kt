@@ -62,6 +62,30 @@ object ListPlacementTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        for (renewed in listOf(false, true)) with(Trace()) {
+            publish()
+            val drag = Any()
+            begin(drag)
+            scene.resetOnDecodeFailure()
+            rest(drag)
+            publish(1, 1, 40f, renewed = renewed)
+            check(node.scrollY == 40f) { "recovery left the finished drag holding a correction" }
+            check(answers().single().epoch == if (renewed) 0 else 1)
+            check(reports.count { it.completed } == if (renewed) 0 else 1)
+        }
+
+        with(Trace()) {
+            publish(top = 800f)
+            reports.clear()
+            publish(top = 900f)
+            check(reports.singleOrNull()?.offset == 600f) {
+                "a changed top clamped to the same end lost its report"
+            }
+            reports.clear()
+            publish(top = 900f)
+            check(reports.isEmpty())
+        }
+
         with(Trace()) {
             publish(top = 0f)
             val drag = Any()

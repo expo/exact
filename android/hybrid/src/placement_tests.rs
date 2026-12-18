@@ -266,3 +266,57 @@ fn an_authored_top_report_mounts_the_requested_window_without_a_gesture() {
     assert_eq!(chat.row(), None);
     assert!(chat.session.take_delta().is_none());
 }
+
+#[test]
+fn an_authored_jump_supersedes_a_prepend_and_passive_follow_once() {
+    for offset in [400., 7800.] {
+        let mut chat = Chat::open(
+            200,
+            "scrollFollowEnd=true scrollTop=(before == 0 ? 0 : 1600)",
+        );
+        chat.scroll(offset, 7800., true);
+        chat.scroll(offset, 7800., false);
+        chat.press("prepend");
+        let feed = chat.target("feed");
+        let (position, _) = chat
+            .session
+            .snapshot()
+            .row::<exact_scene::ScrollPosition>(feed.node)
+            .unwrap();
+        assert_eq!((position.axes, position.top), (2, 1600.));
+        assert_eq!(
+            chat.row(),
+            None,
+            "passive placement overrode the jump from {offset}"
+        );
+        chat.session
+            .list_scroll(feed, 1600., 7840., false, false, 2);
+        chat.take();
+        chat.target("item-40");
+        chat.press("add");
+        assert_eq!(chat.row(), None, "the jump left the reader pinned");
+        chat.press("prepend");
+        assert_eq!(chat.row().map(|r| (r.kind, r.total)), Some((1, 40.)));
+    }
+}
+
+#[test]
+fn the_initial_top_does_not_cancel_the_first_measured_end() {
+    for count in [200, 0] {
+        let mut chat = Chat::open(
+            count,
+            r#"scroll-start="end" scrollFollowEnd=true scrollTop=0"#,
+        );
+        if count == 0 {
+            assert_eq!(chat.row(), None);
+            chat.press("fill");
+        }
+        let first = chat
+            .row()
+            .expect("the initial top displaced the starting end");
+        assert_eq!(first.kind, 0);
+        chat.answer(Some(first), 0, 7800., false);
+        chat.press("add");
+        assert_eq!(chat.row().map(|r| r.kind), Some(0));
+    }
+}

@@ -44,6 +44,8 @@ internal class ListPlacement {
         val sequence: Int, val epoch: Int, val end: Boolean, val run: Int, val total: Float,
     )
 
+    private object RestOnRecovery
+
     private class Mount(val generation: Int) {
         var offset = 0f
         var top: Float? = null
@@ -131,7 +133,8 @@ internal class ListPlacement {
             val state = mounts[id]?.takeIf { it.generation == row.first }
                 ?: Mount(row.first).also { mounts[id] = it }
             state.top = scene.scrollRequests?.get(id)?.top
-            if (state.gesture != null && scene.wroteScroll(id, false) && state.offset != node.scrollY) {
+            val wroteTop = scene.wroteScroll(id, false)
+            if (state.gesture != null && state.gesture !== RestOnRecovery && wroteTop && state.offset != node.scrollY) {
                 move(scene, node, force = false)
             }
             val request = row.second
@@ -140,7 +143,8 @@ internal class ListPlacement {
                 if (request?.run != state.request?.run) state.deferredFrom = null
                 state.request = request
             }
-            settle(scene, node, state)
+            if (state.gesture === RestOnRecovery) rest(scene, id, RestOnRecovery)
+            else settle(scene, node, state, wroteTop)
         }
         recovering = false
     }
@@ -188,8 +192,15 @@ internal class ListPlacement {
 
     fun rest(scene: SceneState, id: Int, gesture: Any?) {
         val state = mounts[id] ?: return
+        if (gesture == null || state.gesture !== gesture) return
+        // The finger can lift while a refused delta has left the node pool empty.
+        // Commit retires replaced mounts before it delivers a surviving rest.
+        if (recovering && gesture !== RestOnRecovery) {
+            state.gesture = RestOnRecovery
+            return
+        }
         val node = scene.nodes[id] ?: return
-        if (gesture == null || state.gesture !== gesture || node.generation != state.generation) return
+        if (node.generation != state.generation) return
         state.gesture = null
         state.liveReport = null
         // Even a drag entirely inside the quiet band must reach the planner.
@@ -199,7 +210,7 @@ internal class ListPlacement {
         settle(scene, node, state)
     }
 
-    private fun settle(scene: SceneState, node: SceneNode, state: Mount) {
+    private fun settle(scene: SceneState, node: SceneNode, state: Mount, wroteTop: Boolean = false) {
         val request = state.request
         val stale = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
         if (state.gesture != null && !stale) {
@@ -231,7 +242,7 @@ internal class ListPlacement {
         }
         val stationary = state.offset == node.scrollY && old == node.scrollY
         state.offset = node.scrollY
-        if (request == null && stationary && previous == maximum) return
+        if (!wroteTop && request == null && stationary && previous == maximum) return
         val observed = report(scene, node)
         if (request != null) {
             state.request = null

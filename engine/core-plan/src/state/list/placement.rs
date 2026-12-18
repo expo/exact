@@ -24,6 +24,9 @@ pub(super) struct Placement {
     directed: bool,
     /// The offset an acknowledgement observed: its echo starts nothing.
     echo: Option<f64>,
+    #[cfg(all(exact_android_canvas, exact_android_placement))]
+    // The first value is a baseline. An absent value can later become a write.
+    requested_top: Option<Option<u32>>,
 }
 
 impl Placement {
@@ -45,12 +48,51 @@ impl Placement {
             revealed: false,
             directed: false,
             echo: None,
+            #[cfg(all(exact_android_canvas, exact_android_placement))]
+            requested_top: None,
         }
+    }
+
+    #[cfg(all(exact_android_canvas, exact_android_placement))]
+    fn writes_top(&self, top: Option<u32>) -> bool {
+        top.is_some() && self.requested_top.is_some_and(|last| last != top)
     }
 
     pub(super) fn reveal(&mut self) {
         self.revealed = true;
         self.directed = true;
+    }
+}
+
+impl List {
+    /// Subscribe separately from the keys. A policy-only change must not walk
+    /// the membership, and an append must capture its anchor under the new policy.
+    pub(super) fn read_follow(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
+        let Some(reader) = &self.options.follow_reader else {
+            return Ok(());
+        };
+        let earlier = scope.reads().map(core::mem::take);
+        let value = window_inputs(&self.site.context, scope, &|_| {}, |scope| {
+            exact_core_eval::run(&reader.body, p, scope)
+        })?;
+        let follow = value.as_bool().ok_or(Trap::Malformed { pc: 0 })?;
+        if let (Some(earlier), Some(cells)) = (earlier, scope.reads()) {
+            let reads = core::mem::replace(cells, earlier);
+            self.options.follow_reader = Some(Rc::new(crate::lists::FollowReader {
+                body: reader.body.clone(),
+                reads,
+            }));
+        }
+        if follow != self.options.follow_end {
+            self.options.follow_end = follow;
+            if const { PLACES } {
+                let gap = self
+                    .port
+                    .map(|(h, ..)| self.index.borrow().max_offset(h) - self.offset);
+                self.placement.planner.set_follow_end(follow, gap);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -61,6 +103,20 @@ fn end_measured(index: &SizeIndex, viewport: f64) -> bool {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    // Compare the authored coordinates at wire precision. A repeated top
+    // must not take control again after the reader moves away.
+    #[cfg(all(exact_android_canvas, exact_android_placement))]
+    fn requested_top(&self, id: SlotId) -> Option<u32> {
+        use exact_core::scene_delta::columns::Value;
+        let reader = self.reader();
+        let row = reader.get(id)?;
+        let columns = row.properties.carried()?;
+        let Value::Float(bits) = columns.get(exact_schema::PropId::ScrollTop as u16)? else {
+            return None;
+        };
+        Some((f64::from_bits(*bits) as f32).to_bits())
+    }
+
     /// The host offset at which to settle the list's window before publication:
     /// its end, while the planner holds the end and the window there is unsettled.
     pub fn list_end_pending(&self, id: SlotId) -> Option<f64> {
@@ -75,6 +131,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             || list.len() == 0
             || height <= 0.
         {
+            return None;
+        }
+        #[cfg(all(exact_android_canvas, exact_android_placement))]
+        if list.placement.writes_top(self.requested_top(id)) {
             return None;
         }
         let index = list.index.borrow();
@@ -93,9 +153,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return;
         };
         let height = f64::from(port.height);
+        #[cfg(all(exact_android_canvas, exact_android_placement))]
+        let top = self.requested_top(id);
         let Some((list, _)) = self.window_mut(id) else {
             return;
         };
+        #[cfg(all(exact_android_canvas, exact_android_placement))]
+        {
+            let placement = &mut list.placement;
+            if placement.writes_top(top) {
+                placement.echo = None;
+                placement.reveal();
+            }
+            placement.requested_top = Some(top);
+        }
         let geometry = {
             let index = list.index.borrow();
             Geometry {
