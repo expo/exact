@@ -375,8 +375,7 @@ fn make_leaf(tree: &StyleTree, node: &StyleNodeRef<'_>) -> Rc<dyn MeasureLeaf> {
         NodeType::Text => {
             let mut text = String::new();
             collect_text_runs(tree, node.id, &mut text);
-            let mut resolved = node.style.clone();
-            resolved.font_size = em;
+            let resolved = node.computed_style(exact_kernel_style::StyleMask::INHERITED);
             let paragraph = Paragraph::from_style(&resolved);
             Rc::new(TextLeaf { text, paragraph })
         }
