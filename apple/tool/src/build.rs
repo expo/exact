@@ -238,11 +238,8 @@ fn build_at(
             origin.is_some(),
         )
         .map_err(|why| Failure::finding(why, &fix))?;
-        if !compile_only && resident.is_none() && manifest.json.pointer("/widgets/0").is_some() {
-            return Err(Failure::check(
-                "The iOS builder cannot package a WidgetKit extension (.appex). \
-                 Remove `widgets` from app.json to build the app alone.",
-            ));
+        if !compile_only && resident.is_none() {
+            publication::check_extensions(&manifest.json)?;
         }
         let has_world = !app_worlds.is_empty();
         if has_world && resident.is_some() {

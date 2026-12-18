@@ -1,6 +1,6 @@
 //! Authorize, deliver and report a reply from its own turn.
 use super::*;
-use crate::test_faults::{Faults, Hit, Table};
+use crate::test_faults::{Faults, Hit, Release, Table};
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     pub(super) fn answer_report(
@@ -73,7 +73,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
             if self.test_live(ticket) {
-                served |= table.deliver(&work.url, Some(&work.method), |reply| {
+                served |= table.deliver(Release::Fetch(&work), |reply| {
                     self.test_delivery(ticket, reply)
                 });
             } else {
