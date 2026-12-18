@@ -1417,9 +1417,9 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     {
         if SELECT & STATEFUL == 0 {
             a.count_str("evaluator.unlinked", 1, false);
-        } else if links.product.is_some() && a.missing.is_empty() {
+        } else if let Some(admits) = links.body.admits.filter(|_| a.missing.is_empty()) {
             for (offset, len, count) in code_counts.iter_pairs() {
-                if len != 0 && (links.body)(p.code(exact_plan::Code { offset, len })).is_err() {
+                if len != 0 && !admits(p.code(exact_plan::Code { offset, len })) {
                     a.count_str("evaluator.body-unlinked", count, false);
                 }
             }
