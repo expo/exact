@@ -626,6 +626,8 @@ component App:
         assert_eq!(row.tx, if drag { 31. } else { 100. });
         assert_eq!(row.translate_timing.duration, if drag { 0. } else { 0.22 });
         assert_eq!(row.opacity_timing.duration, if drag { 0. } else { 0.1 });
+        assert_eq!(row.opacity_timing.curve, if drag { u32::MAX } else { 0 });
+        assert_eq!(row.background_timing.curve, if drag { u32::MAX } else { 1 });
         assert_eq!(row.layout_timing.duration, if drag { 0. } else { 0.3 });
         let other = scene.row::<exact_scene::Transform>(peer).unwrap().0;
         assert_eq!(scale.scale_timing.duration, if drag { 0.45 } else { 0. });
@@ -1311,139 +1313,143 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
     }
 }
 
+const VOICE: &str = include_str!("fixtures/voice/app.contract");
+
 #[test]
-fn search_field_hint_carries_input_type_through_trait_overrides() {
-    let manifest = r#"{"name":"Search","app":{"id":"org.example.search","name":"Search"}}"#;
-    let plan = compile_app(
-        manifest,
+fn transition_through_a_derive() {
+    check_voice(VOICE, &["voice"]);
+}
+
+#[test]
+fn transition_inline() {
+    let source = VOICE.replace(
+        "transition=motion",
+        r#"transition=(pressed ? "opacity 110ms linear" : "opacity 500ms ease-out")"#,
+    );
+    check_voice(&source, &["voice"]);
+}
+
+#[test]
+fn transition_through_two_styles() {
+    let styles = r#"style Active:
+  transition="opacity 110ms linear"
+style Rest:
+  transition="opacity 500ms ease-out"
+
+"#;
+    let source = VOICE.replace("transition=motion", "class=(pressed ? Active : Rest)");
+    check_voice(&format!("{styles}{source}"), &["voice"]);
+}
+
+#[test]
+fn transition_per_keyed_row() {
+    check_voice(
         r#"component App:
-  state query = ""
-  state isSearch = false
-  action edit(value: string):
-    query = value
+  state pressed = false
   action toggle:
-    isSearch = !isSearch
+    pressed = !pressed
   view:
     column:
-      input type="search" value=query input=edit aria-label="Bare search" testId="bare-search"
-      input type="search" value=query input=edit aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
-      input type="text" value=query input=edit aria-label="Text with search hints" enterkeyhint="search" inputmode="search" testId="text-search-hints"
-      input type="search" appearance="none" value=query input=edit aria-label="Unstyled search" testId="appearance-none-search"
-      input type="search" padding-top=6 padding-right=12 padding-bottom=8 padding-left=16 value=query input=edit aria-label="Padded search" testId="padded-search"
-      input type=(isSearch ? "search" : "text") value=query input=edit aria-label="Dynamic field" testId="dynamic-field"
-      button "Toggle" press=toggle testId="toggle"
+      for name in ["voice", "peer"] key=name:
+        button "Voice" testId=name press=toggle opacity=(pressed ? 0.5 : 1)
+          transition=(pressed == (name == "voice") ? "opacity 110ms linear" : "opacity 500ms ease-out")
 "#,
-    )
-    .unwrap();
-    let host = HostInputs {
-        viewport: Viewport {
-            width: 390.0,
-            height: 844.0,
-            font: 16.0,
-        },
-        platform: Box::new(FixedMeasure),
-        column: StyleColumn::Web,
-    };
-    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
-    let mut snapshot = Snapshot::default();
-    engine.open("/").unwrap();
-    apply_next(&mut engine, &mut snapshot);
-
-    let find = |engine: &mut CoreEngine, id: &str| match engine
-        .sync(Question::Find { test_id: id.into() })
-    {
-        Ok(Answered::Node(Some(node))) => node,
-        other => panic!("missing testId `{id}`: {other:?}"),
-    };
-    let bare = find(&mut engine, "bare-search");
-    let overridden = find(&mut engine, "override-search");
-    let text_hints = find(&mut engine, "text-search-hints");
-    let unstyled = find(&mut engine, "appearance-none-search");
-    let padded = find(&mut engine, "padded-search");
-    let dynamic = find(&mut engine, "dynamic-field");
-    let toggle = find(&mut engine, "toggle");
-
-    let hints = |snap: &Snapshot, node: u32| snap.row::<exact_scene::FieldHints>(node).unwrap().0;
-    let flags = |snap: &Snapshot, node: u32| snap.item(node).unwrap().node.flags;
-
-    let bare_h = hints(&snapshot, bare);
-    assert_eq!(bare_h.search, 1, "bare input type=search sets search hint");
-    assert_eq!(
-        bare_h.keyboard,
-        exact_scene::field_keyboard("search").unwrap()
-    );
-    assert_eq!(
-        bare_h.returnkey,
-        exact_scene::field_returnkey("search").unwrap()
-    );
-    assert_eq!(flags(&snapshot, bare) & exact_scene::flag::FIELDBARE, 0);
-
-    let overridden_h = hints(&snapshot, overridden);
-    assert_eq!(
-        overridden_h.search, 1,
-        "input type=search keeps search hint when inputmode and enterkeyhint override traits"
-    );
-    assert_eq!(
-        overridden_h.keyboard,
-        exact_scene::field_keyboard("numeric").unwrap()
-    );
-    assert_eq!(
-        overridden_h.returnkey,
-        exact_scene::field_returnkey("done").unwrap()
-    );
-    assert_eq!(
-        flags(&snapshot, overridden) & exact_scene::flag::FIELDBARE,
-        0
-    );
-
-    let text_h = hints(&snapshot, text_hints);
-    assert_eq!(
-        text_h.search, 0,
-        "input type=text with search keyboard/return hints must not set search hint"
-    );
-    assert_eq!(
-        text_h.keyboard,
-        exact_scene::field_keyboard("search").unwrap()
-    );
-    assert_eq!(
-        text_h.returnkey,
-        exact_scene::field_returnkey("search").unwrap()
-    );
-
-    let unstyled_h = hints(&snapshot, unstyled);
-    assert_eq!(unstyled_h.search, 1);
-    assert_ne!(
-        flags(&snapshot, unstyled) & exact_scene::flag::FIELDBARE,
-        0,
-        "appearance=none sets FIELDBARE so UIKit keeps the bare box"
-    );
-
-    let padded_h = hints(&snapshot, padded);
-    assert_eq!(padded_h.search, 1);
-    assert_eq!(flags(&snapshot, padded) & exact_scene::flag::FIELDBARE, 0);
-    let (insets, _) = snapshot
-        .row::<exact_scene::FieldInsets>(padded)
-        .expect("padded search carries FieldInsets");
-    assert_eq!(
-        (insets.top, insets.right, insets.bottom, insets.left),
-        (6.0, 12.0, 8.0, 16.0)
-    );
-
-    assert_eq!(hints(&snapshot, dynamic).search, 0);
-    assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut snapshot);
-    assert_eq!(
-        hints(&snapshot, dynamic).search,
-        1,
-        "dynamic type flip to search sets FieldHints.search"
-    );
-    assert_eq!(engine.post(Event::Press { node: toggle }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    apply_next(&mut engine, &mut snapshot);
-    assert_eq!(
-        hints(&snapshot, dynamic).search,
-        0,
-        "dynamic type flip back to text clears FieldHints.search"
+        &["voice", "peer"],
     );
 }
+
+#[test]
+fn transition_tracks_reduce_motion_without_changing_the_target() {
+    let source = VOICE
+        .replace("component App:", "type Media = { prefersReducedMotion: bool }\ncomponent App:\n  resource media = exactViewport() as shape Media")
+        .replace("motion = ", r#"motion = media.prefersReducedMotion ? "none" : "#);
+    let (mut engine, mut scene, nodes) = mount_voice(&source, &["voice"]);
+    let node = nodes[0];
+    let mut sample = engine.viewport_sample();
+    for (preference, opacity, duration, curve) in [
+        (Some(1), 1., 0., u32::MAX),
+        (None, 0.5, 0., u32::MAX),
+        (Some(0), 0.5, 0.11, 0),
+        (None, 1., 0.5, 3),
+    ] {
+        if let Some(bits) = preference {
+            sample.preferences = bits;
+            assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
+        } else {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        apply_next(&mut engine, &mut scene);
+        let target = scene
+            .row::<exact_scene::Effect>(node)
+            .map_or(1., |e| e.0.opacity);
+        assert_eq!(target, opacity);
+        let row = scene.row::<exact_scene::Transform>(node).unwrap().0;
+        assert_eq!(row.transitions, 2);
+        let t = row.opacity_timing;
+        assert_eq!((t.duration, t.curve), (duration, curve));
+    }
+}
+
+fn mount_voice(source: &str, names: &[&str]) -> (CoreEngine, Snapshot, Vec<u32>) {
+    let plan =
+        contract::compile(&source.replace(r#""Voice" press"#, r#""Voice" testId="voice" press"#))
+            .unwrap();
+    let host = HostInputs {
+        column: StyleColumn::Ios,
+        platform: Box::new(FixedMeasure),
+        viewport: Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    apply_next(&mut engine, &mut scene);
+    let nodes: Vec<_> = names
+        .iter()
+        .map(|&name| {
+            match engine
+                .sync(Question::Find {
+                    test_id: name.into(),
+                })
+                .unwrap()
+            {
+                Answered::Node(Some(id)) => id,
+                _ => panic!("missing {name}"),
+            }
+        })
+        .collect();
+    (engine, scene, nodes)
+}
+
+fn check_voice(source: &str, names: &[&str]) {
+    let (mut engine, mut scene, nodes) = mount_voice(source, names);
+    for pressed in [false, true, false] {
+        for (i, &node) in nodes.iter().enumerate() {
+            let row = scene.row::<exact_scene::Transform>(node).unwrap().0;
+            let opacity = scene
+                .row::<exact_scene::Effect>(node)
+                .map_or(1., |e| e.0.opacity);
+            assert_eq!(opacity, if pressed { 0.5 } else { 1. });
+            assert_eq!(row.transitions, 2);
+            let t = row.opacity_timing;
+            let fast = pressed == (i == 0);
+            assert_eq!(
+                (t.duration, t.curve),
+                if fast { (0.11, 0) } else { (0.5, 3) }
+            );
+        }
+        assert_eq!(
+            engine.post(Event::Press { node: nodes[0] }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+    }
+}
+
+#[path = "native_views/search.rs"]
+mod search;
