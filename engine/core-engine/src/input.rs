@@ -10,7 +10,8 @@ pub(super) fn field_kind(action: &exact_engine_api::FieldAction) -> exact_plan::
     use exact_plan::EventKind;
     match action {
         Focus => EventKind::Focus,
-        Change(_) => EventKind::Change,
+        Control(exact_engine_api::ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Change(_) | Control(_) | Choose(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
     }
@@ -247,6 +248,39 @@ where
         Some(id)
     }
 
+    pub(super) fn accepts_shown(&self, target: Target, input: &Event) -> bool {
+        #[cfg(all(
+            feature = "form-controls",
+            not(any(exact_core_no_std, exact_native, exact_core_product))
+        ))]
+        if matches!(
+            input,
+            Event::Field {
+                action: exact_engine_api::FieldAction::Control(
+                    exact_engine_api::ControlEdit::Adjust { .. }
+                ),
+                ..
+            }
+        ) {
+            // A slider takes adjustments without becoming a press target.
+            return self
+                .displayed(target, |scene, t| {
+                    t.revision <= scene.header.revision
+                        && scene.item(t.node).is_some_and(|item| {
+                            let node = &item.node;
+                            node.generation == t.generation
+                                && Kind::of(node.kind) == Some(Kind::Range)
+                                && node.flags & exact_scene::flag::DISABLED == 0
+                                && !scene.inert(t.node)
+                        })
+                })
+                .is_some();
+        }
+        let _ = input;
+        self.displayed(target, exact_scene::Snapshot::accepts_target)
+            .is_some()
+    }
+
     pub(super) fn displayed(
         &self,
         mut target: Target,
@@ -318,15 +352,22 @@ where
                 };
                 {
                     let reader = session.reader();
-                    if self.view.slot_inert(&reader, id)
-                        || self.view.slot_disabled(&reader, id)
-                        || !matches!(
-                            self.view.sites.site(session.core(), id),
-                            Some((Kind::Field, _))
-                        )
-                    {
+                    if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
                         return Verdict::Dropped;
                     }
+                }
+                use exact_engine_api::FieldAction::*;
+                if matches!(action, Control(_) | Choose(_)) {
+                    #[cfg(feature = "form-controls")]
+                    return self.dispatch_shown_control(*node, id, action, writes);
+                    #[cfg(not(feature = "form-controls"))]
+                    return Verdict::AppRefused;
+                }
+                if !matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::Field, _))
+                ) {
+                    return Verdict::Dropped;
                 }
                 let kind = field_kind(action);
                 if session.handler(id, kind).is_none() {
