@@ -12,7 +12,9 @@ On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) a
 exact dev macos
 ```
 
-The first run compiles the macOS host, which takes a few minutes. The app then opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too: press `w` to also serve the web build, or `i` to add the iOS Simulator.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. Run `exact why macos/publication` in the app directory to see what the last build reused.
+
+The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
 The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
 
