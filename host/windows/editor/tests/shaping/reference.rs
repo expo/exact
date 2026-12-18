@@ -575,7 +575,7 @@ mod local {
         // letter contributes two. The intervening Latin text contributes none.
         for letter in [
             'ߞ', 'ࡌ', 'ස', 'བ', 'ᜀ', 'ᠮ', 'ᤁ', 'ᥐ', 'ᨠ', 'ᬓ', 'ⵜ', 'ꠍ', 'ꤰ', 'ꦏ', 'ꪀ', 'ꯀ', '𐕰',
-            '𐺀', '𑀅', '𑊀', '𓀀', '𖹀', '𘬀', '𛰀', '𞊐', '𞤀',
+            '𐺀', '𑀅', '𑊀', '𓀀', '𖄀', '𖹀', '𖼀', '𘬀', '𛰀', '𞊐', '𞤀',
         ] {
             let count = 256 / letter.len_utf16();
             let mut text = letter.to_string().repeat(count - 1);
