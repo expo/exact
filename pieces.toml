@@ -3938,6 +3938,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [15, "Keep the inspector reading position through changes in safe-area padding (LLP 1263.001 D1)."],
   [5, "Select AppKit automatic inset handling for a named scroll without a document observer (LLP 1252 D3)."],
   [67, "Keep the named list’s reading position across AppKit inspector placement (LLP 1263.001 D1)."],
   [12, "Share native column reports across session modes and wait for the worker to release stale pane bounds before presenting a sheet (LLP 1263.001 D1)."],
