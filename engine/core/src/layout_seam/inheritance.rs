@@ -7,7 +7,7 @@ use crate::slot::{try_box, CompactSlot};
 pub(super) enum Subscribers {
     #[default]
     Empty,
-    One(u16, SlotId),
+    One((u16, SlotId)),
     Many(Box<[Vec<(u16, SlotId)>; 1]>),
 }
 
@@ -17,7 +17,7 @@ impl Subscribers {
     pub(super) fn try_copy(&self) -> Result<Self, CoreFault> {
         Ok(match self {
             Self::Empty => Self::Empty,
-            Self::One(mask, head) => Self::One(*mask, *head),
+            Self::One(pair) => Self::One(*pair),
             Self::Many(boxed) => {
                 let mut heads = Vec::new();
                 heads.try_reserve_exact(boxed[0].len())?;
@@ -26,66 +26,53 @@ impl Subscribers {
             }
         })
     }
-    fn head(&self, mask: u16) -> Option<SlotId> {
+    fn entries(&self) -> &[(u16, SlotId)] {
         match self {
-            Self::Empty => None,
-            Self::One(m, head) => (*m == mask).then_some(*head),
-            Self::Many(boxed) => boxed[0]
-                .binary_search_by_key(&mask, |r| r.0)
-                .ok()
-                .map(|i| boxed[0][i].1),
+            Self::Empty => &[],
+            Self::One(pair) => core::slice::from_ref(pair),
+            Self::Many(boxed) => &boxed[0],
         }
     }
+    fn head(&self, mask: u16) -> Option<SlotId> {
+        let entries = self.entries();
+        entries
+            .binary_search_by_key(&mask, |r| r.0)
+            .ok()
+            .map(|i| entries[i].1)
+    }
     fn set(&mut self, mask: u16, head: Option<SlotId>) -> Result<(), CoreFault> {
-        match (self, head) {
-            (this @ Self::Empty, Some(id)) => *this = Self::One(mask, id),
-            (Self::Empty, None) => {}
-            (Self::One(m, existing), Some(id)) if *m == mask => *existing = id,
-            (this @ Self::One(..), Some(id)) => {
-                let Self::One(m, existing) = *this else {
-                    unreachable!()
-                };
-                let mut heads = Vec::new();
-                heads.try_reserve_exact(2)?;
-                if mask < m {
-                    heads.push((mask, id));
-                    heads.push((m, existing));
-                } else {
-                    heads.push((m, existing));
-                    heads.push((mask, id));
-                }
-                *this = Self::Many(try_box(heads)?);
-            }
-            (this @ Self::One(..), None) => {
-                if let Self::One(m, _) = *this {
-                    if m == mask {
-                        *this = Self::Empty;
+        let index = self.entries().binary_search_by_key(&mask, |r| r.0);
+        match (index, head) {
+            (Ok(i), Some(id)) => match self {
+                Self::Empty => unreachable!(),
+                Self::One(pair) => pair.1 = id,
+                Self::Many(boxed) => boxed[0][i].1 = id,
+            },
+            (Ok(i), None) => match self {
+                Self::Empty => unreachable!(),
+                Self::One(_) => *self = Self::Empty,
+                Self::Many(boxed) => {
+                    boxed[0].remove(i);
+                    if let [pair] = boxed[0].as_slice() {
+                        *self = Self::One(*pair);
                     }
                 }
-            }
-            (this @ Self::Many(_), head) => {
-                let Self::Many(boxed) = this else {
-                    unreachable!()
-                };
-                let heads = &mut boxed[0];
-                match (heads.binary_search_by_key(&mask, |r| r.0), head) {
-                    (Ok(i), Some(id)) => heads[i].1 = id,
-                    (Ok(i), None) => {
-                        heads.remove(i);
-                        if heads.is_empty() {
-                            *this = Self::Empty;
-                        } else if heads.len() == 1 {
-                            let (m, id) = heads[0];
-                            *this = Self::One(m, id);
-                        }
-                    }
-                    (Err(i), Some(id)) => {
-                        heads.try_reserve(1)?;
-                        heads.insert(i, (mask, id));
-                    }
-                    (Err(_), None) => {}
+            },
+            (Err(i), Some(id)) => match self {
+                Self::Empty => *self = Self::One((mask, id)),
+                Self::One(pair) => {
+                    let mut heads = Vec::new();
+                    heads.try_reserve_exact(2)?;
+                    heads.push(*pair);
+                    heads.insert(i, (mask, id));
+                    *self = Self::Many(try_box(heads)?);
                 }
-            }
+                Self::Many(boxed) => {
+                    boxed[0].try_reserve(1)?;
+                    boxed[0].insert(i, (mask, id));
+                }
+            },
+            (Err(_), None) => {}
         }
         Ok(())
     }
@@ -141,22 +128,7 @@ impl LayoutSeam {
         if changes == 0 {
             return Ok(());
         }
-        let slice: &[(u16, SlotId)] = match heads {
-            Subscribers::Empty => &[],
-            Subscribers::One(m, head) => {
-                if m & changes != 0 {
-                    let mut child = Some(*head);
-                    while let Some(id) = child {
-                        todo.try_reserve(1)?;
-                        todo.push(id);
-                        child = self.row(id)?.inherit_next.get();
-                    }
-                }
-                return Ok(());
-            }
-            Subscribers::Many(boxed) => &boxed[0],
-        };
-        for &(mask, head) in slice {
+        for &(mask, head) in heads.entries() {
             if mask & changes == 0 {
                 continue;
             }

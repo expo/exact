@@ -29,7 +29,7 @@ impl SlotId {
     }
 }
 
-/// Fallible single-element box using `Vec::try_reserve_exact(1)` (8 bytes, zero `unsafe`).
+/// Reserve one value fallibly before boxing the exact allocation.
 pub(crate) fn try_box<T>(value: T) -> Result<Box<[T; 1]>, CoreFault> {
     let mut v = Vec::new();
     v.try_reserve_exact(1)?;
