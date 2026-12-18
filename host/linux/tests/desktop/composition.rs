@@ -907,6 +907,16 @@ fn seeded_text_commands_follow_the_live_selection_once() {
                 (field_target, 2, "axb".to_string())
             ]
         );
+        if let Some(text) = &line {
+            text.activate_action("text.undo", None).unwrap();
+            assert_eq!(
+                text.text(),
+                "aéb",
+                "Undo must restore the previous replacement"
+            );
+            text.activate_action("text.undo", None).unwrap();
+            assert_eq!(text.text(), "a😀b");
+        }
         window.close();
     }
 }

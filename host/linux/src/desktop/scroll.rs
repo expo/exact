@@ -381,19 +381,22 @@ impl Drop for Candidate {
     }
 }
 
+pub(super) fn input_context(field: &Widget) -> Option<gtk4::IMContext> {
+    field
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .flatten()
+        .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
+        .find_map(|k| k.im_context())
+}
+
 impl Candidate {
     fn follow(field: &Widget) -> Option<Self> {
         if !field.has_focus() {
             return None;
         }
         let clock = field.frame_clock()?;
-        let context = field
-            .observe_controllers()
-            .iter::<glib::Object>()
-            .flatten()
-            .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
-            .find_map(|k| k.im_context())?
-            .downgrade();
+        let context = input_context(field)?.downgrade();
         let weak = field.downgrade();
         let input = context.clone();
         let last = Cell::new(None);

@@ -160,6 +160,9 @@ mod field {
         fn replace(&self, [a, z]: [i32; 2], value: &str) {
             match self {
                 Self::Line(text) => {
+                    if history::commit(text, [a, z], value) {
+                        return;
+                    }
                     // Keep PRIMARY on X11 by moving a live selection onto the
                     // inserted text before removing the original characters.
                     let max = text.max_length();
@@ -224,6 +227,7 @@ mod field {
             };
             if !field.focus()
                 || !valid()
+                || field.source() != source
                 || !self
                     .editors
                     .focused(&window)
@@ -241,6 +245,9 @@ mod field {
                 }
             }
             field.select(change.selection);
+            if let Field::Line(text) = &field {
+                history::selection(text, &edit);
+            }
             scroll::reveal(&self.widget, false);
         }
     }
