@@ -114,6 +114,11 @@ Without one of the two, a reviewer refuses the change.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-18)
 
+- **UIKit length aliases in Forma** (LLP 1190), granted 2026-12-18 under the owner's delegation, pending ratification.
+  A length token may name one base length without axes, conditions or a role
+  override. The app's definition takes precedence over the host scale.
+  Expressions over base lengths remain deferred.
+
 - **Stored settings in authored tests** (LLP 1172.025.000 §1.1). Granted on
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may supply a declared root `persist`

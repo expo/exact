@@ -50,6 +50,33 @@ fn main() {
         fs::write(output.join(format!("apple-form-{name}.rs")), links).unwrap();
     }
 
+    let card = include_str!("fixtures/length-alias/app.contract").replace(
+        "column ",
+        r#"column width="100%" height="100%" box-sizing="border-box" padding-left="card.inset" "#,
+    );
+    let design = include_str!("fixtures/length-alias/app.forma");
+    let theme = format!("{design}  card.inset: length = space.xs\n");
+    let direct = card
+        .replace("corner.card", "radius.lg")
+        .replace("card.inset", "space.xs");
+    let overridden = format!("{theme}  radius.lg: length = 18px\n");
+    for (name, source, forma) in [
+        ("direct", &direct, ""),
+        ("alias", &card, theme.as_str()),
+        ("override", &card, overridden.as_str()),
+    ] {
+        let folder = output.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("app.contract"), source).unwrap();
+        if !forma.is_empty() {
+            fs::write(folder.join("app.forma"), forma).unwrap();
+        }
+        let plan = contract::compile_path(&folder.join("app.contract")).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();
+        fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
+    }
+
     indexed_plans::write(&output);
 
     for (name, source) in [
