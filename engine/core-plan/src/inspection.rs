@@ -866,19 +866,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let has_list_props = has_prop(vocab::PropId::Virtualized)
         || has_prop(vocab::PropId::InitialItemCount)
         || has_prop(vocab::PropId::ReachMargin);
-    for (index, n) in p.nodes.iter().enumerate() {
-        if SELECT & LISTS != 0
-            && links.property_mask & LISTS != 0
-            && (n.node_type == vocab::NodeType::List as u8
-                || !n.handlers.is_empty()
-                || has_list_props)
-        {
-            let id = exact_plan::NodesId(index as u32);
-            lists::inspect::<SELECT>(p, id, links, host, &mut |key, row| {
-                site(row, &key);
-                a.count_str(&key, 1, true);
-            });
-        }
+    for n in p.nodes.iter() {
         if let Some(parent) = n.parent {
             children[parent.0 as usize] += 1;
         }
@@ -923,6 +911,17 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let (mut arm_nodes, mut surface_nodes) = (0usize, 0usize);
     for (i, n) in p.nodes.iter().enumerate() {
         let node_id = exact_plan::NodesId(i as u32);
+        if SELECT & LISTS != 0
+            && links.property_mask & LISTS != 0
+            && (n.node_type == vocab::NodeType::List as u8
+                || !n.handlers.is_empty()
+                || has_list_props)
+        {
+            lists::inspect::<SELECT>(p, node_id, links, host, &fixed_children, &mut |key, row| {
+                site(row, &key);
+                a.count_str(&key, 1, true);
+            });
+        }
         if filters {
             for id in n.bindings.iter().filter(|id| {
                 let b = p.binding(*id);
@@ -1387,7 +1386,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     if const { SELECT & WINDOWS != 0 && SELECT & COMPONENTS != 0 } && !p.component_slots.is_empty()
     {
         let mut filled = alloc::collections::BTreeSet::new();
-        let windows = lists::window_arms(p, theme::contextual(links), &mut filled);
+        let windows = lists::window_arms(p, &links, &mut filled);
         for slot in &p.component_slots {
             if let Some(list) = slot
                 .arm
