@@ -175,7 +175,7 @@ describe('delivery byte table', () => {
     assert.throws(() => check(['Value', 'Pose', 'Moved']), error => {
       assert(error.message.includes(NIGHTLY));
       assert.match(error.message, /Added \["Layer","Scene"\], removed \["Moved","Value"\]/);
-      assert.match(error.message, /"Layer" at byte 6.*game::Layergame::map::Scene.*Rust path.*Registrar::named_look/);
+      assert.match(error.message, /"Layer" at byte 6.*game::Layergame::map::Scene.*Rust path.*Registrar::named_look.*data::shown/);
       assert.doesNotMatch(error.message, /reword|"Scene" at byte/);
       return true;
     });
@@ -821,6 +821,7 @@ describe('stable delivery name checking through the build path', () => {
     assert.equal(clean.code, 0, `clean stable drift build failed:\n${clean.err}`);
     const seeded = await runBuild(['--game', 'drift', '--toolchain', 'stable', '--check', '--seed-name', 'Glow']);
     assert.notEqual(seeded.code, 0, 'stable drift build must refuse a seeded sidecar name');
+    assert.match(seeded.err, /Checked stable Wasm .*Added \["Glow"\]/);
     assert.match(seeded.err, /delivery wasm holds names the sidecar owns:.*Glow/);
   }, 120_000);
 });
