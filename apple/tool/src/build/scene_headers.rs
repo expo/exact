@@ -10,17 +10,11 @@ impl super::core_product::Selected {
         typography: bool,
         images: bool,
     ) -> (&'static str, &'static str) {
+        let tier2 = self.is_tier2();
         if self.audio {
-            exact_scene::audio_headers((admission, vectors, images, self.is_tier2()))
+            exact_scene::audio_headers((admission, vectors, images, tier2))
         } else {
-            scene_headers(
-                admission,
-                vectors,
-                native,
-                typography,
-                images,
-                self.is_tier2(),
-            )
+            scene_headers(admission, vectors, native, typography, images, tier2)
         }
     }
 }
@@ -34,74 +28,43 @@ pub fn scene_headers(
     images: bool,
     tier2_text: bool,
 ) -> (&'static str, &'static str) {
-    let index = if scene_admission {
-        3
-    } else if native_hints {
-        2
-    } else if typography {
-        1
-    } else {
-        0
+    use exact_scene as scene;
+    use exact_scene_images as img;
+    let index = match (scene_admission, native_hints, typography) {
+        (true, _, _) => 3,
+        (_, true, _) => 2,
+        (_, _, true) => 1,
+        _ => 0,
     };
-    if vectors && !images {
-        return if tier2_text {
-            exact_scene::TIER2_VECTORS_HEADERS[index]
-        } else {
-            exact_scene::VECTORS_HEADERS[index]
-        };
-    }
-    if tier2_text {
-        return if vectors {
-            exact_scene_images::TIER2_VECTORS_HEADERS[index]
-        } else if images {
-            exact_scene_images::TIER2_IMAGES_HEADERS[index]
-        } else {
-            exact_scene::TIER2_HEADERS[index]
-        };
-    }
-    if scene_admission {
-        if vectors {
-            exact_scene_images::VECTORS_ADMISSION_HEADERS
-        } else {
-            exact_scene::ADMISSION_HEADERS[usize::from(images)]
-        }
-    } else if vectors && native_hints {
-        (
-            exact_scene_images::VECTORS_NATIVE_C_HEADER,
-            exact_scene_images::VECTORS_NATIVE_SWIFT,
-        )
-    } else if vectors && typography {
-        (
-            exact_scene_images::VECTORS_TYPOGRAPHY_C_HEADER,
-            exact_scene_images::VECTORS_TYPOGRAPHY_SWIFT,
-        )
-    } else if vectors {
-        (
-            exact_scene_images::VECTORS_C_HEADER,
-            exact_scene_images::VECTORS_SWIFT,
-        )
-    } else if native_hints && images {
-        (
-            exact_scene::NATIVE_IMAGES_C_HEADER,
-            exact_scene::NATIVE_IMAGES_SWIFT,
-        )
-    } else if native_hints {
-        (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
-    } else if typography && images {
-        (
-            exact_scene_images::TYPOGRAPHY_C_HEADER,
-            exact_scene_images::TYPOGRAPHY_SWIFT,
-        )
-    } else if typography {
-        (
-            exact_scene::TYPOGRAPHY_C_HEADER,
-            exact_scene::TYPOGRAPHY_SWIFT,
-        )
-    } else if images {
-        (exact_scene_images::C_HEADER, exact_scene_images::SWIFT)
-    } else {
-        (exact_scene::C_HEADER, exact_scene::SWIFT)
-    }
+    let headers = match (tier2_text, vectors, images) {
+        (true, true, true) => img::TIER2_VECTORS_HEADERS,
+        (true, true, false) => scene::TIER2_VECTORS_HEADERS,
+        (true, false, true) => img::TIER2_IMAGES_HEADERS,
+        (true, false, false) => scene::TIER2_HEADERS,
+        (false, true, false) => scene::VECTORS_HEADERS,
+        (false, true, true) => [
+            (img::VECTORS_C_HEADER, img::VECTORS_SWIFT),
+            (
+                img::VECTORS_TYPOGRAPHY_C_HEADER,
+                img::VECTORS_TYPOGRAPHY_SWIFT,
+            ),
+            (img::VECTORS_NATIVE_C_HEADER, img::VECTORS_NATIVE_SWIFT),
+            img::VECTORS_ADMISSION_HEADERS,
+        ],
+        (false, false, true) => [
+            (img::C_HEADER, img::SWIFT),
+            (img::TYPOGRAPHY_C_HEADER, img::TYPOGRAPHY_SWIFT),
+            (scene::NATIVE_IMAGES_C_HEADER, scene::NATIVE_IMAGES_SWIFT),
+            scene::ADMISSION_HEADERS[1],
+        ],
+        (false, false, false) => [
+            (scene::C_HEADER, scene::SWIFT),
+            (scene::TYPOGRAPHY_C_HEADER, scene::TYPOGRAPHY_SWIFT),
+            (scene::NATIVE_C_HEADER, scene::NATIVE_SWIFT),
+            scene::ADMISSION_HEADERS[0],
+        ],
+    };
+    headers[index]
 }
 
 #[cfg(test)]

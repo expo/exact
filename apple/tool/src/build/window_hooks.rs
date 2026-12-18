@@ -900,7 +900,9 @@ impl super::SwiftHooks {
         }
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
-            if self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan)) {
+            self.delete_rows =
+                self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
+            if self.delete_rows {
                 sources.push(crate::root().join("apple/swift/DeleteDismissal.swift"));
             }
             if self.sidebar_lists() {
@@ -939,11 +941,18 @@ impl super::SwiftHooks {
 }
 "#);
         }
-        if self.pinned_headers {
-            let _ = writeln!(out, "typealias SectionScrollBase = {scroll}");
-            out.push_str("typealias SceneScrollBase = SectionScroll\n");
-        } else {
-            let _ = writeln!(out, "typealias SceneScrollBase = {scroll}");
+        let mut base = scroll;
+        for (name, selected) in [
+            ("DeleteScroll", self.delete_rows),
+            ("SectionScroll", self.pinned_headers),
+        ] {
+            if selected {
+                let _ = writeln!(out, "typealias {name}Base = {base}");
+                base = name;
+            }
+        }
+        let _ = writeln!(out, "typealias SceneScrollBase = {base}");
+        if !self.pinned_headers {
             out.push_str("@inline(__always) func applySectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ owners: Set<UInt32>, _ touched: Set<UInt32>) {}\n");
         }
     }
