@@ -1,5 +1,10 @@
 import UIKit
 
+@MainActor func appliedScrollMarginWidth(_ view: SessionView, _ id: UInt32) -> CGFloat {
+  guard let margin = view.scrollInsets.applied[id]?.policy?.content else { return 0 }
+  return margin.left + margin.right
+}
+
 @MainActor func scrollPolicyHook(_ view: SessionView, _ id: UInt32) -> ViewportScrollInsets.Policy?
 {
   guard let row: ExactSceneScrollPolicy = view.snapshot?.row(id, .scrollpolicy) else { return nil }
