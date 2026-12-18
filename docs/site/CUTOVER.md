@@ -1,123 +1,90 @@
-# Exact Docs Major-Version Cutover Playbook
+# Exact Docs major-version cutover
 
-Follow this checklist whenever `expo/exact` `main` bumps the major package name in root `package.json` (for example `"exact3"` to `"exact4"`), or when `docs/site/tools/gen.ts` reports a mismatch between root `package.json` `"name"` and `CURRENT_DOCS_VERSION`.
+Use this checklist when the root `package.json` name changes for a major release, or when `tools/gen.ts` reports a version mismatch. Read the [site guide](AGENTS.md) and [repository rules](../../rules/RULES.md) first. Run commands from the repository root. Paths such as `constants/navigation.ts` and `tools/gen.ts` refer to files in `docs/site/`.
 
-Read [`docs/site/AGENTS.md`](AGENTS.md) and [`rules/RULES.md`](../../rules/RULES.md) before editing.
+## 1. Prepare the cutover
 
-## 1. Branch and single-branch `main` rule
+1. Identify the outgoing version (`<old>`) from `CURRENT_DOCS_VERSION` in `constants/versions.ts` and the incoming name from the planned change to `package.json`. The examples use `exact3` and `exact4`. If the mismatch is accidental, correct it without creating an archive.
+2. Keep the site, guides and [docs workflow](../../.github/workflows/docs.yml) together on `main`. Test the new compiler on a short-lived branch. Only `main` publishes to production.
+3. Record the last commit with the outgoing guides and navigation. For Exact 3, check that `tools/snapshot-version.ts` copies both `site/pages/` and `@main/` sources and that `tools/gen.ts` reads the frozen copies. Stop if the tool only copies top-level `docs/*.md`, recipes and prompts. That leaves the archive without a start page and its guides tied to live files.
+4. Pause `exact-docs-watcher` before replacing Latest. Keep the outgoing revision available until you verify the archive.
 
-1. Read root `package.json` `"name"` as `<new>` and `CURRENT_DOCS_VERSION` in `docs/site/constants/versions.ts` as `<old>`. Confirm `<old> !== <new>` and `docs/versions/<old>/` does not exist yet.
-2. Keep docs content, `docs/site/`, and `.github/workflows/docs.yml` deploying from `main`. Never keep a long-lived `docs/<new>` publishing branch once `<new>`'s compiler can build `docs/site/`. If a temporary bring-up branch is used while porting the site, delete it as soon as the first `main` deploy succeeds.
+## 2. Archive the outgoing version
 
-## 2. Archive the outgoing version (`snapshot-version`)
+Check `docs/versions/<old>/` and `archivedVersions` first. If the archive already exists, verify its files and recorded commit below. Skip the snapshot and set `CURRENT_DOCS_VERSION` to the new package name when the new guides are ready. Investigate a partial archive before proceeding.
 
-Run the snapshot tool from the repository root:
+For a new archive, use lowercase letters, digits and hyphens in the ID, starting with a letter. Avoid `latest`, `versions`, `site`, `assets`, and the first segment of any Latest route under `/docs/`. IDs such as `exact3` and `exact-3` produce the same route prefix and cannot coexist.
+
+Install the pinned dependencies and snapshot once. Use the same change for the archive, the new Latest guides, the package name and the version registry.
 
 ```bash
-bun run --cwd docs/site snapshot-version <old> --from-git --next <new>
+bun install --frozen-lockfile
+bun install --frozen-lockfile --cwd docs/site
+bun run --cwd docs/site snapshot-version exact3 --from-git --next exact4
 ```
 
-- `--from-git` finds the last commit whose root `package.json` `"name"` matched `<old>` (or pass `--from-ref <ref>` explicitly), copies top-level `docs/*.md` (excluding `diary.md` and `issues.md`), `docs/recipes/`, `docs/site/prompts/` (when present), and a stripped, frozen `navigation.ts` into `docs/versions/<old>/`, registers `<old>` in `docs/site/constants/versions.ts` with that commit SHA (so archived links to repository files outside the snapshot open on GitHub at that commit), and updates `CURRENT_DOCS_VERSION` to `<new>`.
-- If running before overwriting top-level docs and root `package.json`, run `bun run --cwd docs/site snapshot-version <old> --label "<Label>"` and pass `--next <new>` in the cutover commit that bumps `package.json`.
-- `tools/gen.ts` fails whenever root `package.json` `"name"` differs from `CURRENT_DOCS_VERSION`, even if `<old>` is already archived. Always pass `--next <new>` (or update `CURRENT_DOCS_VERSION` once top-level `docs/` holds `<new>`).
-- Keep `docs/versions/<old>/recipes/` and `docs/versions/<old>/prompts/` intact because archived pages depend on them. Remove unreferenced top-level `docs/site/prompts/` only if `<new>` no longer ships those recipes.
-- Version IDs must start with a lowercase letter and use only lowercase letters, digits, and hyphens (`/^[a-z][a-z0-9-]*$/`). Reserved prefixes (`latest`, `versions`, `site`, `assets`, and any top-level `/docs/<segment>` used by Latest) are rejected, and two IDs that normalize to the same route prefix (such as `exact3` and `exact-3`) are refused.
-- There is no manual feature flag: the version switcher renders whenever `archivedVersions` in `docs/site/constants/versions.ts` is non-empty.
+`--from-git` uses the last commit with the outgoing package name, including `HEAD` if it still matches. If the guides changed before the package name, replace `--from-git` with `--from-ref <commit>` to select the recorded revision. Use `--label "Exact 3"` to supply a display label if needed. `--next` sets `CURRENT_DOCS_VERSION`. The generator checks that value against the root package name even if the old version is archived.
 
-## 3. Brand naming
+- Verify the full commit in `constants/versions.ts`. Check that the frozen `navigation.ts` includes `/docs/start` and that each source exists inside `docs/versions/<old>/`, including the copies under `@main/`. Check local images and links to repository files at the recorded revision.
+- Preserve any archived recipes and prompts. For releases with top-level `docs/*.md`, expect copies of those guides except `diary.md` and `issues.md`. Compare the archive with the outgoing navigation before replacing Latest. Landing pages and hidden fixtures stay out of the archive.
 
-Call the framework **Exact** (never `"Exact 4"` or another versioned name) in `<title>`, Open Graph and Twitter share tags, JSON-LD, `<meta name="description">`, `/llms.txt`, and general docs copy. Use version numbers only in the version switcher, the archived page banner, and `/docs/migrate`.
+## 3. Update the guides and navigation
 
-## 4. Preserve SEO, AEO, GEO, and Core Web Vitals invariants
+- Use **Exact** in general copy, page titles, descriptions, share tags and JSON-LD. Use version numbers where readers need to distinguish releases, including the switcher, archive banner, archive indexes and migration guide.
+- Update `constants/navigation.ts`. Group Learn and Reference by topic and refresh `homeCards`, `searchSuggestions` and `headTitles`. Check `TYPES` and `prerequisites()` in `tools/postbuild.ts` against the new sections and guide paths in `sitemap.md`.
+- Review each published guide, including any README, for contributor notes, LLPs and internal checklists. Start Markdown with its H1. A leading HTML comment can prevent `tools/postbuild.ts` from inserting `<AgentInstructions>` below the heading.
+- Match every `@main/` path to both the push and pull request filters in the docs workflow. Check the docs entry in the repository's `copied/contract.toml` and any units in `loop/tables/units/` that read the changed paths.
+- Compare the two versions' navigation with `modules/registry/declarations/*.json` and `cli/tables/operations.toml`. Account for shipped modules, language features, commands, testing and delivery. Check `cli/REFERENCE.md`, `diag/REFERENCE.md` and generated Contract references for retired commands. Fix their sources and regenerate.
+- Run the commands in `pages/migrate.md` using separate checkouts of the outgoing release and the incoming version. Verify that the guide says which checkout to use for each command.
 
-When updating or porting `docs/site/` to a new major compiler, keep every static delivery and discovery invariant intact:
+## 4. Keep published URLs working
 
-- **Zero render-blocking stylesheets:** inline `tokens.css` before `assets/site.css` inside `<head>` with no external `<link rel="stylesheet">` tags.
-- **Fonts without layout shift:** emit content-hashed `.woff2` files with `font-display: optional`, `<link rel="preload" as="font" type="font/woff2" crossorigin>`, and `Cache-Control: public, max-age=31536000, immutable` in `_headers`.
-- **Minimal client JavaScript:** static `render=build` routes ship zero framework runtime JavaScript beyond the deferred `site.js`, `analytics.js`, and content-hashed `webmcp-<hash>.js` scripts. Keep static `mc.registerTool` literals in `webmcp-<hash>.js` and the inline `<head>` prepaint script that wires `window.exact.webmcpReady` into `document.modelContext.waitForToolsUntil`.
-- **Search and agent discovery:** preserve JSON-LD `@graph` (`TechArticle`, `BreadcrumbList`, `WebSite`, `Organization`), `robots.txt` `Content-Signal` directives, Latest-only `/llms.txt` (with a single footnote linking to archived `/docs/<old>/llms.txt`), Latest-only `/sitemap.xml` and `/sitemap.md`, archived `/docs/<old>/llms.txt` plus `<meta name="robots" content="noindex, follow">` and wildcard `X-Robots-Tag: noindex` for `/docs/<old>/*`, `/.well-known/ard.json`, `/.well-known/ai-catalog.json`, `/mcp` (and `/mcp/server-card`), `/ask`, `.md` mirrors (with `version` and `archived: true` frontmatter on archived pages), and `Accept: text/markdown` plus `AI_USER_AGENTS` content negotiation.
-- **Mobile layout and accessibility:** verify inline code (`.ex-ic`) and tables do not cause horizontal overflow on 390 px mobile viewports, native `<select>` elements do not carry a redundant `role="combobox"` attribute, and the version switcher has an accessible label.
+Run `bun run --cwd docs/site gen` against the committed routes in `app.contract`. Fix each missing route in `constants/redirects.ts`. Point a renamed page at its replacement under `/docs/`. Point a removed page at its archived copy if it has no replacement. Include pages split from renamed headings.
 
-## 5. Reconcile redirects, version UI, navigation, and agent metadata
+Check for route collisions, invalid redirect sources and targets, and broken links and anchors. Inspect links outside the generated pages separately. Verify that `/docs/<old>` and `/docs/<old>/` both redirect once to `/docs/<old>/start` with status 301. Check the Markdown redirects for moved pages too.
 
-1. **Redirects (`docs/site/constants/redirects.ts`):**
-   - Run `bun run --cwd docs/site gen`. `docs/site/tools/gen.ts` checks `movedWithoutRedirect` (routes removed from `app.contract` without a redirect), invalid redirect sources or targets, colliding paths, and broken internal doc links and anchors. Manually audit renamed paths inside `docs/versions/<old>/` and repository link targets outside published docs (along with any additional checks `tools/gen.ts` enforces).
-   - Redirect renamed pages that have a `<new>` equivalent to the new `/docs/...` path (never to the archive), and redirect removed pages to `/docs/<old>/...`.
-   - Confirm `/docs/<old>` and `/docs/<old>/` 301-redirect to `/docs/<old>/start` (emitted by `docs/site/tools/postbuild.ts`). If a `/docs/<old>.md` redirect rule is configured in `docs/site/tools/postbuild.ts`, confirm `/docs/<old>.md` 301-redirects to `/docs/<old>/start.md` as well.
-   - Confirm generated `dist.pages/_redirects` stays under Cloudflare Pages' 2,000-rule limit and `dist.pages/_headers` stays under Cloudflare Pages' 100-rule limit (enforced by `docs/site/tools/pages.ts`).
-2. **Version switcher UI, chunking, WebMCP version list, and archived feedback CLI:**
-   - Update `docs/site/components/version.contract` to replace the hardcoded Latest version label (for example `"Exact 3"`) and archived banner link text (`"Switch to Exact 3"`) with the new version label.
-   - Update archived chunk-splitting prefixes in `docs/site/tools/gen.ts` (which currently match `docsExact2Learn`, `docsExact2Recipes`/`exact2Recipe`, and `docsExact2Reference` when writing `pages-archived-*.json`) so archived chunks stay balanced for additional archived versions.
-   - Update `ARCHIVED_VERSIONS` in `docs/site/assets/webmcp.source.js` (or read archived versions from `site-data.json`) so browser WebMCP tools recognize the newly archived version prefix and banner callout.
-   - Check `agentInstructions()` in `docs/site/tools/postbuild.ts` and the CLI check in `docs/site/tools/markdown-check.ts`: both currently emit and require `bun exact.mjs feedback` for all archived versions, so update them if archived versions newer than Exact 2 use `exact feedback` instead.
-3. **Navigation and sitemap metadata:**
-   - Organize `Learn` and `Reference` into scannable sections instead of flat lists.
-   - Register every Latest section title in `TYPES` in `docs/site/tools/postbuild.ts` (or `SITEMAP_SECTION_TYPES` in `docs/site/tools/page-lists.ts` if extracted there) so `sitemap.md` classifies every section accurately.
-   - Refresh `homeCards`, `searchSuggestions`, and `headTitles` in `docs/site/constants/navigation.ts` to point at `<new>`'s primary pages.
-4. **Agent metadata and examples:**
-   - Update `prerequisites()` (and any website guide path list it checks) plus the `/.well-known/ard.json` and `/.well-known/ai-catalog.json` representative queries in `docs/site/tools/postbuild.ts`.
-   - Update `get_page_markdown` example paths, `INSTRUCTIONS`, and error messages in `docs/site/worker/mcp.ts` so agents never see retired `<old>` paths or titles.
-5. **Docs guide, browser tests, and routes:**
-   - Update `docs/site/AGENTS.md`, `docs/site/tests/browser.test.mjs`, `docs/site/tests/article-layout.mjs` (in particular, the lone Previous/Next card check if the last page of the `Home` tab changes), and `docs/site/tests/versioning.mjs` (which asserts the switcher label and `"Switch to ..."` banner link).
-   - Commit the regenerated routes block in `docs/site/app.contract`.
+## 5. Update the version switcher and agent tools
 
-## 6. Enforce public-doc hygiene and path sync
+- In `components/version.contract`, change the Latest label, accessible name, menu options and “Switch to Exact 3” banner link. The switcher appears when `archivedVersions` has entries.
+- Keep the archived page groups in `tools/gen.ts` aligned with the lookups in `app.contract`. Check the `docsExact2Learn`, `docsExact2Recipes`, `exact2Recipe` and `docsExact2Reference` prefixes and the fallback for other archives. Load a page from each group to catch an empty article.
+- Update `ARCHIVED_VERSIONS` in `assets/webmcp.source.js` and check the archive notice returned by `get_page_markdown`. Match the feedback command in `agentInstructions()` in `tools/postbuild.ts` and its check in `tools/markdown-check.ts` to each version. Exact 2 uses `bun exact.mjs feedback` and Exact 3 uses `exact feedback`.
+- Check representative queries in `tools/postbuild.ts` for `/.well-known/ard.json` and `/.well-known/ai-catalog.json`. Refresh `INSTRUCTIONS`, example paths and error messages in `worker/mcp.ts`.
+- Update [AGENTS.md](AGENTS.md) and the affected tests. Extend `tests/versioning.mjs` and `tests/pages.test.ts` to exercise the new archive as well as the first registered archive. Review `tests/browser.test.mjs` and the last Home page's navigation in `tests/article-layout.mjs`.
 
-- Never wire internal crate `README.md` files (such as `web/README.md` or internal host and app crate READMEs that hold contributor workflows, `EXACT_BLESS=1`, ratchets, LLPs, or `- [ ]` checklists) into `docs/site/constants/navigation.ts` outside explicitly approved clean example READMEs. Keep public documentation in dedicated user guides or `docs/site/pages/`.
-- Keep contributor notes, LLPs, and `- [ ]` checklists out of published guides (keep them in `README.md` or `issues/`). Only place a top `<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->` HTML notice comment on line 1 of a `@main/` guide when `docs/site/tools/markdown-headings.ts` strips it; otherwise a leading HTML comment breaks `<AgentInstructions>` injection after the H1 in `docs/site/tools/postbuild.ts` and fails `docs/site/tools/markdown-check.ts`.
-- Keep every `@main/` guide path synchronized across:
-  1. `docs/site/constants/navigation.ts`
-  2. Both `on.push.paths` and `on.pull_request.paths` in `.github/workflows/docs.yml`
-  3. Any docs gate unit files under `loop/tables/units/` when present so `scripts/gate` runs on edits.
+## 6. Verify the build and publication workflow
 
-## 7. Verify CI workflows, CLI caching, and repo gate registration
+Check that the docs workflow builds `exact-cli` with `--profile host-dev` on a cache miss. Verify that `tools/cli-cache-key.ts` allows fallback for docs-only pull requests and rejects it for compiler changes. Check that the preview publish and cleanup workflows use `CLOUDFLARE_PAGES_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Keep deployment credentials out of the build job.
 
-- Confirm `.github/workflows/docs.yml` builds `exact-cli` with `--profile host-dev` and caches `.cache/exact-cli` via `docs/site/tools/cli-cache-key.ts` with `allow_fallback=true` on docs-only pull requests.
-- Confirm `.github/workflows/docs-preview-publish.yml` and `.github/workflows/docs-preview-cleanup.yml` both reference `CLOUDFLARE_PAGES_API_TOKEN` (and `CLOUDFLARE_ACCOUNT_ID`).
-- Confirm repository gate metadata (`owners.toml`, `pieces.toml`, `copied/contract.toml`, `loop/tables/units/`, and `loop/tables/recorded.jsonl`) is up to date and `scripts/gate` passes, including the privacy check (`rules/RULES.md` §Privacy: use `$HOME/` instead of literal home-directory paths, omit people's names, other frameworks, raw non-reserved emails, private URLs, and internal issue references).
-
-## 8. Run a content and command parity audit
-
-Do not treat a green build as a complete cutover. Audit for silent gaps:
-
-1. **Topic parity:** diff `docs/versions/<old>/navigation.ts` against Latest `docs/site/constants/navigation.ts`, and cross-check `modules/registry/declarations/*.json`, `cli/tables/operations.toml`, and user-facing guides linked from published docs so shipped modules, commands, language features, testing, and delivery workflows are documented or tracked.
-2. **Migration commands:** execute every command in `/docs/migrate` (`docs/site/pages/migrate.md`) against a real `<old>` checkout or release tag.
-3. **Generated references:** verify generated references (`cli/REFERENCE.md`, `diag/REFERENCE.md`, and Contract reference outputs) contain zero retired `<old>` commands.
-
-## 9. Local verification
-
-Run these checks from the repository root (set `EXACT_BIN=/path/to/exact` when reusing a prebuilt binary such as `target/host-dev/exact`; `docs/site/tools/build-web.ts` checks `EXACT_BIN`, `target/release/exact`, and `target/debug/exact` before falling back to `cargo run`):
+Regenerate, review and stage the routes block in `docs/site/app.contract`. The following checks assume the intended routes are staged or committed. Set `EXACT_BIN` to the absolute path of the new compiler to avoid picking up a stale release or debug binary.
 
 ```bash
-bun run --cwd docs/site gen && git diff --exit-code -- docs/site/app.contract
-SITE_PUBLISH=1 bun run --cwd docs/site build:pages
+cargo build --profile host-dev --locked -p exact-cli --bin exact
+export EXACT_BIN="$PWD/target/host-dev/exact"
+bun run --cwd docs/site gen
+git diff --exit-code -- docs/site/app.contract
+bun run --cwd docs/site build:pages
 bun test --timeout 30000 docs/site/tests/*.test.ts
 bun run --cwd docs/site test:browser
-scripts/gate
+git diff --exit-code -- docs/site/app.contract
+scripts/gate --base origin/main
 ```
 
-`SITE_PUBLISH=1` omits the hidden `/dev-components` route from `docs/site/app.contract`, so re-run `bun run --cwd docs/site gen` before committing if you run `build:pages` locally.
+`build:pages` sets `SITE_PUBLISH=1` and omits the hidden `/dev-components` route. The browser build restores it. If you stop after the Pages build, run `bun run --cwd docs/site gen` before committing. Include the archive, version registry and regenerated routes. Check ownership and source limits in `owners.toml` and `pieces.toml`. Run the [queue preview](../../loop/README.md#queue) with the squash message and confirm all privacy categories were checked.
 
-Inspect the built site in Chrome across desktop and mobile viewports in both light and dark themes:
+## 7. Inspect the published files and browser behavior
 
-- Version switcher (new Latest label and `<old> (archived)`), slug preservation when switching versions, and fallback to `/docs/start` or `/docs/<old>/start` when a slug does not exist in the target version.
-- Archived top banner, `<meta name="robots" content="noindex, follow">`, and `/docs/<old>/llms.txt`, while `/sitemap.xml` and `/llms.txt` remain Latest-only.
-- Mobile menu drawer and `Cmd+K` / `Ctrl+K` search dialog.
+- Check `dist.pages/_redirects` and `dist.pages/_headers` against the limits in `tools/pages.ts` (2,000 redirect rules and 100 header rules).
+- Keep static `render=build` routes free of runtime JavaScript from the framework. Inline `tokens.css` before `assets/site.css` with no blocking stylesheet. Check font preloads, `font-display: optional` and one-year immutable caching for content-hashed fonts.
+- Keep `site.js`, `analytics.js` and the hashed WebMCP script deferred. Check the static `mc.registerTool` calls and the prepaint script that passes `window.exact.webmcpReady` to `document.modelContext.waitForToolsUntil`.
+- Check canonical URLs, Markdown alternates and JSON-LD for articles, breadcrumbs, the site and the organization. Archived HTML needs `noindex, follow`. Verify the `X-Robots-Tag: noindex` rule for `/docs/<old>/*` and the `version` and `archived: true` fields on archived Markdown.
+- In Chrome, test light and dark themes on desktop and at 390 px. Check inline code and tables for horizontal overflow, native selects for redundant roles, the mobile drawer and keyboard search. Switch versions in both directions. Shared paths should stay on the same guide. Missing paths should fall back to the destination's start page. Check the accessible label and archive banner.
 
-## 10. Post-deploy production checks (`https://exact.expo.dev`)
+## 8. Check production
 
-After the cutover merges to `main`:
+After the docs workflow's `Publish` step succeeds on `main`, check [the live site](https://exact.expo.dev).
 
-1. **Deployment and live endpoints:** confirm the `docs` workflow `Publish` step succeeded on `main`, then verify:
-   - `/robots.txt` (`Content-Signal` directives and `Sitemap: https://exact.expo.dev/sitemap.xml`)
-   - `/llms.txt` (Latest-only, all listed URLs return `200`, single archived footnote)
-   - `/docs/<old>/llms.txt` (`200` and `X-Robots-Tag: noindex`)
-   - `/docs/<old>/start` (`200`, archived banner, `<meta name="robots" content="noindex, follow">`, and `X-Robots-Tag: noindex`)
-   - `/docs/<old>` and `/docs/<old>/` (`301` to `/docs/<old>/start`; also verify `/docs/<old>.md` redirects to `/docs/<old>/start.md` if that redirect rule is configured in `docs/site/tools/postbuild.ts`)
-   - `/sitemap.xml` (zero `/docs/<old>/` URLs)
-   - `Accept: text/markdown` content negotiation on Latest and archived routes
-   - `POST /mcp` (`tools/list`, `search_docs`, `get_page_markdown`, `get_site_overview`) and `POST /ask`
-2. **Algolia Crawler (`exact_docs`):** add `"!https://exact.expo.dev/docs/<old>/**"` to `pathsToMatch` in the Algolia dashboard, save, start a fresh crawl, and confirm `POST https://exact.expo.dev/mcp` `search_docs` returns zero `/docs/<old>/...` hits.
-3. **GA4 (`G-L6GVXZ5W6J`):** add a deploy annotation for the cutover date (at most 150 characters) in the GA4 property.
-4. **Docs watcher:** pause `exact-docs-watcher` during the cutover, then reset its cursor once `<new>` Latest docs are live on `main` and confirm it targets `main`.
-5. **Cleanup:** delete any temporary migration or bring-up branch once `main` has deployed cleanly.
+1. Verify the content signals and sitemap URL in `/robots.txt`. Both `/sitemap.xml` and `/sitemap.md` should list only Latest. Follow every link in `/llms.txt`. Its single archive footnote should link to every version's index.
+2. Repeat the redirect checks. Confirm that `/docs/<old>/start` and `/docs/<old>/llms.txt` return 200 with `X-Robots-Tag: noindex`. Request both Latest and archived pages with `Accept: text/markdown` and with a client listed in `AI_USER_AGENTS`. Compare each response with its `.md` copy.
+3. Check both agent catalogs, `/mcp/server-card` and `POST /ask`. On `POST /mcp`, list the tools and call `search_docs`, `get_page_markdown` and `get_site_overview`.
+4. Add `!https://exact.expo.dev/docs/<old>/**` to the Algolia Crawler's `pathsToMatch` exclusions for `exact_docs`. Start a fresh crawl. Confirm that keyboard search, `/ask` and `search_docs` return Latest results and no archived hits.
+5. Annotate the cutover date in the site's GA4 property. Reset the `exact-docs-watcher` cursor to the cutover on `main` and resume it. Remove any temporary migration branch once production checks pass.
