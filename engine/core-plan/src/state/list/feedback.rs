@@ -188,9 +188,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let binding = p.binding(b);
                     binding.kind == BindingKind::Style
                         && binding.id == StyleId::Display as u16
-                        && !crate::direct(p.code(binding.expr), Opcode::Str).is_some_and(|key| {
-                            matches!(p.str(exact_plan::StrId(key)), "flex" | "block")
-                        })
+                        && !crate::direct(&p.code_at(binding.expr), Opcode::Str).is_some_and(
+                            |key| matches!(p.str(exact_plan::StrId(key)), "flex" | "block"),
+                        )
                 })
             {
                 return None;
@@ -207,7 +207,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 return None;
             }
             if binding.id == PropId::ImageSource as u16 {
-                let [first, 0, 0, get, lo, hi, end] = *p.code(binding.expr) else {
+                let [first, 0, 0, get, lo, hi, end] = *p.code_at(binding.expr) else {
                     return None;
                 };
                 if first != Opcode::LoadItem as u8
@@ -591,10 +591,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // A paint change invalidates the height tokens too. Only skip reports
             // if every live wrapper still matches its indexed extent. The next
             // report must measure normally and record the current readers.
-            let reader = self.core.reader();
             for m in list.mounted.iter() {
                 if let Child::Row(i) = m.child {
-                    let height = reader.get(m.slot?)?.frame()[3];
+                    let height = self.core.reader_frame(m.slot?)?[3];
                     if f64::from(height) != index.height(i)? {
                         return None;
                     }
@@ -688,7 +687,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let leading = f64::from(port.padding[0]);
         let trailing = f64::from(port.padding[2]);
         let body = self.core.body_font();
-        let reader = self.core.reader();
         let geometry = old.index.clone();
         let zeroes = old.zeroes.clone();
         let before = {
@@ -710,7 +708,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             cfg!(exact_host_appkit) && !handles_start && !handles_end && !next.options.follow_end;
         // A run of nearest reveals can cross the fling threshold while
         // advancing one row at a time inside the quiet interval.
-        let reveal = next.placement.take_mac_reveal() && step.abs() < height
+        let reveal = core::mem::take(&mut next.placement.nearest) && step.abs() < height
             || same_landing && matches!(old.jump_buffer, Some(JumpBuffer::Reveal));
         next.jump_buffer = if reveal
             && shift_at_edges
@@ -805,10 +803,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             for m in old.mounted.iter().filter(|_| !new_width) {
                 if let Child::Row(i) = m.child {
                     let slot = m.slot.expect("placed wrapper");
-                    let size = f64::from(reader.get(slot).expect("live wrapper").frame()[3]);
+                    let size = self.core.reader_frame(slot).expect("live wrapper")[3];
+                    let size = f64::from(size);
                     let token = index.measurement_token_at(i).expect("mounted position");
                     index.set_measured_height_at(i, token, size)?;
-                    next.measured_reads.record(i, &m.facts.reads);
+                    next.measured_reads.record(i, m.facts.reads());
                     let key = &old.row(i).identity;
                     let mut zeroes = zeroes.borrow_mut();
                     if size == 0. && !zeroes.contains(key) {

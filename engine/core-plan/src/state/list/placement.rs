@@ -22,7 +22,7 @@ pub(super) struct Placement {
     /// A reveal ran since the last host report.
     directed: bool,
     /// AppKit can reuse mounted rows when it measures the next nearest reveal.
-    nearest: bool,
+    pub(super) nearest: bool,
     #[cfg(exact_host_appkit)]
     top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
@@ -55,10 +55,6 @@ impl Placement {
         self.revealed = true;
         self.directed = true;
         self.nearest = cfg!(exact_host_appkit) && nearest;
-    }
-
-    pub(super) fn take_mac_reveal(&mut self) -> bool {
-        cfg!(exact_host_appkit) && core::mem::take(&mut self.nearest)
     }
 }
 
@@ -137,42 +133,49 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (!settled).then(|| (end + index.leading()).max(0.))
     }
 
-    /// Run the list's planner over this turn's geometry and the reading row's
-    /// displacement since its last turn.
-    pub fn place_list(&mut self, id: SlotId, pixel: f64, offer_end: bool) {
-        if const { !PLACES } {
-            return;
+    /// Mark a request as carried only when projecting the scene. Planning a
+    /// reveal before projection must leave the change visible to placements_moved.
+    pub fn publish_list(&mut self, id: SlotId, pixel: f64, offer_end: bool) -> bool {
+        self.plan_list(id, pixel, offer_end).is_some_and(|p| {
+            let pending = p.planner.pending();
+            core::mem::replace(&mut p.published, pending) != pending
+        })
+    }
+
+    /// An acknowledgement can clear a request even without a measured port.
+    fn plan_list(&mut self, id: SlotId, pixel: f64, offer_end: bool) -> Option<&mut Placement> {
+        if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
+            return None;
         }
-        let Some(port) = self.core.scroll_port(id) else {
-            return;
-        };
-        let height = f64::from(port.height);
-        let Some((list, _)) = self.window_mut(id) else {
-            return;
-        };
-        let geometry = {
-            let index = list.index.borrow();
-            Geometry {
-                count: list.len(),
-                extent: index.scroll_extent() + index.leading(),
-                viewport: height,
-                insets: [index.leading(), index.trailing()],
-                // An empty list is measured before any report sizes its port.
-                end_measured: list.len() == 0
-                    || (list.port.is_some() && end_measured(&index, height)),
+        let port = self.core.scroll_port(id);
+        let (list, _) = self.window_mut(id)?;
+        if let Some(port) = port {
+            let height = f64::from(port.height);
+            let geometry = {
+                let index = list.index.borrow();
+                Geometry {
+                    count: list.len(),
+                    extent: index.scroll_extent() + index.leading(),
+                    viewport: height,
+                    insets: [index.leading(), index.trailing()],
+                    // An empty list is measured before any report sizes its port.
+                    end_measured: list.len() == 0
+                        || (list.port.is_some() && end_measured(&index, height)),
+                }
+            };
+            let displacement = core::mem::take(&mut list.displacement);
+            let reveal = core::mem::take(&mut list.placement.revealed);
+            list.placement.planner.set_pixel(pixel);
+            list.placement.planner.turn(Turn {
+                geometry,
+                displacement,
+                reveal,
+            });
+            if offer_end {
+                list.placement.planner.publish_end(true);
             }
-        };
-        let displacement = core::mem::take(&mut list.displacement);
-        let reveal = core::mem::take(&mut list.placement.revealed);
-        list.placement.planner.set_pixel(pixel);
-        list.placement.planner.turn(Turn {
-            geometry,
-            displacement,
-            reveal,
-        });
-        if offer_end {
-            list.placement.planner.publish_end(true);
         }
+        Some(&mut list.placement)
     }
 
     /// Whether a request changed or AppKit needs one to resolve an element reveal.
@@ -186,23 +189,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 p.planner.pending() != p.published || (offer_end && p.planner.measured_end_wanted())
             })
         })
-    }
-
-    /// Whether any list's request differs from the one the last projection
-    /// carried. Each is marked as carried: the next projection reads it.
-    pub fn take_moved_placements(&mut self) -> bool {
-        if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
-            return false;
-        }
-        let mut moved = false;
-        for id in self.virtualized_list_slots() {
-            if let Some((list, _)) = self.window_mut(id) {
-                let pending = list.placement.planner.pending();
-                moved |= pending != list.placement.published;
-                list.placement.published = pending;
-            }
-        }
-        moved
     }
 
     pub fn list_request(&self, id: SlotId) -> Option<Request> {

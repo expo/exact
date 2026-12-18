@@ -91,6 +91,7 @@ where
         let (Some(session), Some(pixel)) = (self.session.as_ref(), self.view.places_lists) else {
             return false;
         };
+        let mut moved = false;
         for id in session.virtualized_list_slots() {
             #[cfg(exact_host_appkit)]
             if let Some(session) = self.session.as_mut() {
@@ -101,12 +102,10 @@ where
                 let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
             }
             if let Some(session) = self.session.as_mut() {
-                session.place_list(id, pixel, offer_end);
+                moved |= session.publish_list(id, pixel, offer_end);
             }
         }
-        self.session
-            .as_mut()
-            .is_some_and(|session| session.take_moved_placements())
+        moved
     }
 
     /// Apply placement requests to the session's windowed lists: the host consumes
