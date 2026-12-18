@@ -657,7 +657,10 @@ in closed arms. Fields, subjects, keys, local initializers and component
 arguments share the steps selected on first use. String literals share an
 instruction pair and supply their own pool index. A field descriptor, binding
 id and program id occupy 12 bytes. Child sites, fields and argument ids use
-flat tables. The 1,024-arm fixture in `forest_storage` retains at most eight
+flat tables. Ordinary and panel renders walk the same sites. Both initialize
+an arm in slot order so each initializer can read the slots before it, even
+when other arms own intervening slots. A held panel defers that work until
+selection. The 1,024-arm fixture in `forest_storage` retains at most eight
 allocations before render, excluding the plan. The 2,000 repeated rows in
 `template_bodies` require ten validation calls.
 

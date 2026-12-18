@@ -95,14 +95,6 @@ pub struct Forest {
     fill_callers: Vec<bool>,
 }
 type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
-/// Where a branch renders: its region, which arm, the path of its site and its key.
-#[derive(Clone, Copy)]
-struct Arm<'a> {
-    region: u32,
-    branch: usize,
-    path: &'a str,
-    key: &'a str,
-}
 /// An occurrence of a keyed region: its identity among the region's keys, its item, the
 /// bytes its key charges to the render's budget, and whether its key read nothing but its
 /// item and index.
@@ -245,40 +237,9 @@ impl Scope for CallerScope<'_> {
     fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
         super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
-    fn derive(&mut self, id: u32, pc: usize) -> Result<Value, Trap> {
-        self.base.derive(id, pc)
-    }
-    fn resource(
-        &mut self,
-        index: u32,
-        part: exact_core_eval::ResourcePart,
-        pc: usize,
-    ) -> Result<Value, Trap> {
-        self.base.resource(index, part, pc)
-    }
-    fn mutation(&mut self, index: usize, failed: bool, pc: usize) -> Result<Value, Trap> {
-        self.base.mutation(index, failed, pc)
-    }
-    fn resource_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.base.resource_failure(index, pc)
-    }
-    fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
-        self.base.mutation_failure(index, pc)
-    }
-    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
-        self.base.executable(id)
-    }
+    crate::forward_reads!(base);
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         self.context.cut(region)
-    }
-    fn clock(&mut self) -> Option<f64> {
-        self.base.clock()
-    }
-    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
-        self.base.routes()
-    }
-    fn refuse(&mut self, intent: &str, message: &str) {
-        self.base.refuse(intent, message)
     }
     fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
         self.context
@@ -297,9 +258,6 @@ impl Scope for CallerScope<'_> {
             .item(depth)
             .map(|(_, i)| Value::Number(i as f64))
             .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn reads(&mut self) -> Option<&mut alloc::collections::BTreeSet<usize>> {
-        self.base.reads()
     }
 }
 
@@ -359,6 +317,12 @@ pub trait Sole {
     /// Charge the enclosing traversal before it evaluates the next site.
     fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap>;
     fn release_outer(&mut self, bytes: usize);
+    fn outer_bytes(&self) -> usize {
+        0
+    }
+    fn retain(&mut self, _path: &str, _outer: usize) -> bool {
+        false
+    }
     fn panel_facts(&mut self, facts: Box<dyn core::any::Any>);
     fn collects_panel_facts(&self) -> bool;
     /// The panel facts of the rows of the window at the node `node`, as this render leaves
@@ -403,29 +367,19 @@ pub fn within<T>(
     scope: &mut dyn Scope,
     f: impl FnOnce(&mut dyn Scope) -> T,
 ) -> T {
-    within_tracking(frames, scope, false, f)
-}
-
-pub(crate) fn within_tracking<T>(
-    frames: &[Enclosing],
-    scope: &mut dyn Scope,
-    track_owned: bool,
-    f: impl FnOnce(&mut dyn Scope) -> T,
-) -> T {
     match frames.split_first() {
         None => f(scope),
         Some((e, rest)) => {
             if let Some(call) = &e.lazy {
-                let mut frame = call.frame(e.region, &e.context, scope, track_owned, None);
-                return within_tracking(rest, &mut frame, track_owned, f);
+                let mut frame = call.frame(e.region, &e.context, scope, false, None);
+                return within(rest, &mut frame, f);
             }
             let mut item = super::Item {
                 index: e.index,
                 context: e.context.clone(),
-                track_owned,
                 ..super::Item::branch(scope, Some(e.region), e.value.as_ref())
             };
-            within_tracking(rest, &mut item, track_owned, f)
+            within(rest, &mut item, f)
         }
     }
 }
@@ -816,17 +770,6 @@ fn fill_callers(p: &Plan, scopes: &[ComponentScope]) -> Vec<bool> {
     marked
 }
 
-fn charge_binding(
-    hook: &mut Option<&mut (dyn Sole + '_)>,
-    p: &Plan,
-    value: Option<Value>,
-) -> Result<Option<Value>, Trap> {
-    if let (Some(keep), Some(v)) = (hook.as_deref_mut(), &value) {
-        keep.charge_outer(p, v.text_len())?;
-    }
-    Ok(value)
-}
-
 impl Forest {
     fn region(&self, index: u32, p: &Plan) -> Result<Region<Steps<'_>>, Trap> {
         let row = &self.regions[index as usize];
@@ -875,105 +818,21 @@ impl Forest {
         writes: &LocalWrites<Value>,
         hook: &mut Hook<'_>,
     ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap> {
-        let mut live = Instances::default();
-        let mut rows = Vec::new();
-        let mut budget = Budget(0);
-        self.append(
-            self.tree.root,
-            "",
-            p,
-            scope,
-            &Context::default(),
-            previous,
-            writes,
-            &mut live,
-            &mut rows,
-            &mut budget,
-            hook,
-            ScopePath::default(),
-        )?;
-        Ok((rows, live))
+        gated::render(self, p, scope, previous, writes, &mut gated::Ungated, hook)
     }
-    /// One branch of a region at `path`, keyed `key`, in its frame: the arm's state and
-    /// its nodes, appended to `rows`.
-    #[allow(clippy::too_many_arguments)]
-    fn arm(
+
+    // Each slot can read the values initialized before it in this arm.
+    fn initialize_arm(
         &self,
-        at: Arm<'_>,
+        arm: u32,
         p: &Plan,
         frame: &mut super::Item<'_>,
-        context: &Context<Value>,
-        previous: &Instances<Value>,
-        writes: &LocalWrites<Value>,
-        live: &mut Instances<Value>,
-        rows: &mut Vec<Node<Value>>,
-        budget: &mut Budget,
-        hook: &mut Hook<'_>,
-        slots: ScopePath<'_>,
-    ) -> Result<(), Trap> {
-        frame.track_owned = hook.as_deref().is_some_and(Sole::tracks_owned);
-        let i = at.region as usize;
-        let Some(arm) = p.regions[i].arms.iter().nth(at.branch) else {
-            return Ok(());
-        };
-        let prefix = address(at.path, at.key);
-        budget.charge(
-            prefix.len(),
-            &self.programs.steps(self.regions[i].subject, p)?,
-        )?;
-        if let Some(keep) = hook.as_deref_mut() {
-            keep.charge_outer(p, prefix.len())?;
+    ) -> Result<alloc::collections::BTreeMap<u32, Value>, Trap> {
+        for (slot, body) in self.initializers(arm) {
+            let value = self.initial(slot, body, p, frame)?;
+            frame.initializing.insert(slot.0, value);
         }
-        let next = arm.0 as usize;
-        frame.context = if self.scoped(next) {
-            live.enter_in(
-                previous,
-                writes,
-                context,
-                prefix.clone(),
-                frame.value.cloned(),
-                frame.index,
-                Some(at.region),
-                || {
-                    for (slot, body) in self.initializers(arm.0) {
-                        let value = self.initial(slot, body, p, frame)?;
-                        frame.initializing.insert(slot.0, value);
-                    }
-                    Ok(core::mem::take(&mut frame.initializing))
-                },
-            )?
-        } else {
-            context.clone()
-        };
-        let context = frame.context.clone();
-        // The enclosing frames are recorded only for a render that keeps nested regions.
-        let link = hook.is_some().then(|| Link {
-            frame: Enclosing {
-                region: at.region,
-                value: frame.value.cloned(),
-                index: frame.index,
-                context: context.clone(),
-                lazy: None,
-            },
-            up: slots.chain,
-        });
-        self.append(
-            Group::Arm(arm.0),
-            &prefix,
-            p,
-            frame,
-            &context,
-            previous,
-            writes,
-            live,
-            rows,
-            budget,
-            hook,
-            ScopePath {
-                chain: link.as_ref(),
-                ..slots
-            },
-        )
+        Ok(core::mem::take(&mut frame.initializing))
     }
 
     /// The root's keyed region when the root holds exactly that region: its rows can then
@@ -1001,7 +860,9 @@ impl Forest {
         scope: &mut dyn Scope,
         kept: &dyn Kept,
     ) -> Result<Occurrences, Trap> {
-        self.charged_occurrences(region, p, scope, kept, |_| Ok(()))
+        self.region(region, p)?
+            .occurrences_with_runs(p, scope, region, kept)
+            .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
     /// Key the suffix of a page turn that preserves every earlier item.
@@ -1025,32 +886,7 @@ impl Forest {
             return Ok(None);
         }
         program
-            .append_keys(
-                suffix,
-                key,
-                p,
-                scope,
-                region,
-                kept,
-                len,
-                Budget(bytes),
-                &mut |_| Ok(()),
-            )
-            .map_err(|e| e.at(ReadSite::Region(region)))
-    }
-
-    /// [`Forest::occurrences`], each key's bytes passed to `charge` as the key is read,
-    /// before the next key runs.
-    pub(crate) fn charged_occurrences(
-        &self,
-        region: u32,
-        p: &Plan,
-        scope: &mut dyn Scope,
-        kept: &dyn Kept,
-        mut charge: impl FnMut(usize) -> Result<(), Trap>,
-    ) -> Result<Occurrences, Trap> {
-        self.region(region, p)?
-            .occurrences_with_runs(p, scope, region, kept, &mut charge)
+            .append_keys(suffix, key, p, scope, region, kept, len, Budget(bytes))
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
@@ -1073,232 +909,18 @@ impl Forest {
         index: usize,
         hook: &mut Hook<'_>,
     ) -> Result<Rendered, Trap> {
-        let earlier = scope.reads().map(core::mem::take);
-        let mut frame = super::Item {
-            context: context.clone(),
-            ..super::Item::row(scope, Some(region), &keyed.item, index)
-        };
-        let mut rows = Vec::new();
-        let mut budget = Budget(0);
-        let at = Arm {
-            region,
-            branch: 0,
-            path,
-            key: &keyed.identity,
-        };
-        let result = (|| {
-            if let Some(keep) = hook.as_deref_mut() {
-                keep.charge_outer(p, keyed.bytes)?;
-            }
-            self.arm(
-                at,
-                p,
-                &mut frame,
-                context,
-                previous,
-                writes,
-                live,
-                &mut rows,
-                &mut budget,
-                hook,
-                ScopePath::default(),
-            )
-        })();
-        let reads = crate::finish_reads(scope, earlier);
-        result.map_err(|e| e.at(ReadSite::Region(region)))?;
-        Ok(Rendered {
-            nodes: rows,
-            reads,
-            bytes: budget.0 + keyed.bytes,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn append(
-        &self,
-        at: Group,
-        prefix: &str,
-        p: &Plan,
-        scope: &mut dyn Scope,
-        context: &Context<Value>,
-        previous: &Instances<Value>,
-        writes: &LocalWrites<Value>,
-        live: &mut Instances<Value>,
-        rows: &mut Vec<Node<Value>>,
-        budget: &mut Budget,
-        hook: &mut Hook<'_>,
-        slots: ScopePath<'_>,
-    ) -> Result<(), Trap> {
-        for (position, (_, site)) in self.tree.children(at).iter().enumerate() {
-            let mut path = String::with_capacity(prefix.len() + 4);
-            path.push_str(prefix);
-            path.push('/');
-            push_decimal(&mut path, position);
-            match site {
-                Site::Node(id) => {
-                    if !p.node(NodesId(*id)).handlers.is_empty() {
-                        live.bind(path.clone(), *id, context);
-                    }
-                    budget.charge(path.len(), &[])?;
-                    if let Some(keep) = hook.as_deref_mut() {
-                        keep.charge_outer(p, path.len())?;
-                    }
-                    let watch = match at {
-                        Group::Arm(a) if self.initializers(a).next().is_none() => {
-                            Some(p.arms[a as usize].region.0)
-                        }
-                        _ => None,
-                    };
-                    let declaration = *id;
-                    let mut last_expr: Option<(exact_plan::Code, Option<Value>)> = None;
-                    let mut node =
-                        self.nodes
-                            .evaluate(*id, path.clone(), |field, (id, body)| {
-                                let body = &self.programs.steps(*body, p)?;
-                                let expr = p.binding(*id).expr;
-                                let value = if !field.unsets_on_refusal()
-                                    && last_expr.as_ref().is_some_and(|(e, _)| *e == expr)
-                                {
-                                    Ok(last_expr.as_ref().unwrap().1.clone())
-                                } else if field.unsets_on_refusal() {
-                                    super::text(body, p, scope, budget)
-                                } else {
-                                    // The row caches the field as it is published: its
-                                    // NaNs are the one NaN (LLP 1190 C10).
-                                    let watch = watch
-                                        .filter(|_| {
-                                            matches!(field, Field::HostStyle(_) | Field::Style(..))
-                                        })
-                                        .and_then(|r| hook.as_deref_mut()?.row_style(r))
-                                        .filter(|_| scope.reads().is_some_and(|r| r.is_empty()));
-                                    run(body, p, scope).and_then(|v| {
-                                        budget.charge(v.text_len(), body)?;
-                                        let v = exact_core_eval::one_nan(v);
-                                        if let Some(slot) = watch {
-                                            RowStyle::capture(slot, scope, declaration, *id, &v);
-                                        }
-                                        let v = Some(v);
-                                        last_expr = Some((expr, v.clone()));
-                                        Ok(v)
-                                    })
-                                };
-                                value
-                                    .and_then(|v| charge_binding(hook, p, v))
-                                    .map_err(|e| e.at(ReadSite::Binding(*id)))
-                            })?;
-                    let sole = hook.as_deref_mut().and_then(|h| {
-                        let region = self.sole(Group::Node(*id))?;
-                        h.keeps(p, region, slots.call.is_some())
-                            .then_some((region, h))
-                    });
-                    match sole {
-                        Some((region, sole)) => {
-                            let site = slots.site(region, path, context);
-                            let (children, bytes) =
-                                sole.render(self, site, p, scope, writes, live)?;
-                            budget
-                                .charge(bytes, &[])
-                                .map_err(|e| e.at(ReadSite::Region(region)))?;
-                            node.children = children;
-                        }
-                        None => self.append(
-                            Group::Node(*id),
-                            &path,
-                            p,
-                            scope,
-                            context,
-                            previous,
-                            writes,
-                            live,
-                            &mut node.children,
-                            budget,
-                            hook,
-                            slots,
-                        )?,
-                    }
-                    rows.push(node);
-                }
-                Site::Branch(i) => self
-                    .region(*i, p)?
-                    .visit(
-                        p,
-                        scope,
-                        *i,
-                        budget,
-                        hook,
-                        |branch, key, frame, budget, hook| {
-                            let at = Arm {
-                                region: *i,
-                                branch,
-                                path: &path,
-                                key: &key,
-                            };
-                            self.arm(
-                                at, p, frame, context, previous, writes, live, rows, budget, hook,
-                                slots,
-                            )
-                        },
-                    )
-                    .map_err(|e| e.at(ReadSite::Region(*i)))?,
-                Site::Use(id) => {
-                    let mut call = self.enter_component(
-                        p,
-                        (*id, &path, slots),
-                        CallerScope {
-                            context,
-                            base: scope,
-                            track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
-                        },
-                        previous,
-                        writes,
-                        live,
-                    )?;
-                    let child = call.frame.context.clone();
-                    self.append(
-                        call.body,
-                        &call.path,
-                        p,
-                        &mut call.frame,
-                        &child,
-                        previous,
-                        writes,
-                        live,
-                        rows,
-                        budget,
-                        hook,
-                        ScopePath::enter(&call.link),
-                    )?;
-                }
-                Site::Slot(slot_idx) => {
-                    let sl = &p.component_slots[*slot_idx as usize];
-                    if let Some((context, fill_arm, caller_path)) =
-                        slots.fill(sl.def.0, hook.as_deref())
-                    {
-                        let slot_path = address(&path, &format!("s{slot_idx}"));
-                        let mut caller = CallerScope {
-                            context,
-                            base: scope,
-                            track_owned: hook.as_deref().is_some_and(Sole::tracks_owned),
-                        };
-                        self.append(
-                            Group::Arm(fill_arm),
-                            &slot_path,
-                            p,
-                            &mut caller,
-                            context,
-                            previous,
-                            writes,
-                            live,
-                            rows,
-                            budget,
-                            hook,
-                            caller_path,
-                        )?;
-                    }
-                }
-            }
-        }
-        Ok(())
+        gated::occurrence(
+            self,
+            (region, path),
+            context,
+            p,
+            scope,
+            (previous, writes),
+            live,
+            (keyed, index),
+            &mut gated::Ungated,
+            hook,
+        )
     }
 }
 
@@ -1319,7 +941,7 @@ fn is_literal_code(code: &[u8]) -> bool {
     )
 }
 
-/// The panel link's render through a gate; generic, so only a product with the link holds it.
+/// Forest traversal with an optional panel gate.
 #[path = "gated.rs"]
 pub mod gated;
 
