@@ -1,54 +1,41 @@
-//! Event arguments and action bodies are kept only once they run and lowered with exact capacity.
-use exact_core_eval::{lower, Step};
+//! Count allocations during lowering and reuse of mounted bodies.
+use exact_core_eval::{handler, lower, lower_linked};
 use exact_core_regions::mounted::Bodies;
-use exact_plan::{Code, Opcode, Plan};
+use exact_plan::{asm::Asm, Code, Opcode, Plan, StrId};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::rc::Rc;
 
-// Per thread, so the other tests of this binary do not count.
 thread_local! {
     static CALLS: Cell<usize> = const { Cell::new(0) };
-    static LIVE: Cell<isize> = const { Cell::new(0) };
-}
-fn count(calls: usize, live: isize) {
-    CALLS.with(|c| c.set(c.get() + calls));
-    LIVE.with(|c| c.set(c.get() + live));
-}
-fn counted() -> (usize, isize) {
-    (CALLS.with(Cell::get), LIVE.with(Cell::get))
 }
 
-struct Counting;
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        count(1, l.size() as isize);
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        count(0, -(l.size() as isize));
-        unsafe { System.dealloc(p, l) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
-        count(1, size as isize - l.size() as isize);
-        unsafe { System.realloc(p, l, size) }
-    }
-}
 #[global_allocator]
 static ALLOC: Counting = Counting;
+struct Counting;
 
-/// `n` returning a number, after `k` dropped strings: `k * 2 + 2` steps.
-fn body(n: u32, k: u32) -> Vec<u8> {
-    let mut b = Vec::new();
-    for _ in 0..k {
-        b.push(Opcode::Str as u8);
-        b.extend(0u32.to_le_bytes());
-        b.push(Opcode::Pop as u8);
+// SAFETY: All requests go to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.alloc(layout) }
     }
-    b.push(Opcode::Number as u8);
-    b.extend(f64::from(n).to_bits().to_le_bytes());
-    b.push(Opcode::Return as u8);
-    b
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let _ = CALLS.try_with(|c| c.set(c.get() + 1));
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+}
+
+fn body(n: u32, dropped: u32) -> Vec<u8> {
+    let mut asm = Asm::new();
+    for _ in 0..dropped {
+        asm.str(StrId(0)).simple(Opcode::Pop);
+    }
+    asm.number(f64::from(n));
+    asm.finish()
 }
 
 fn push_code(plan: &mut Plan, bytes: &[u8]) -> Code {
@@ -61,30 +48,27 @@ fn push_code(plan: &mut Plan, bytes: &[u8]) -> Code {
     }
 }
 
-fn same(a: &[Step], b: &[Step]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(a, b)| a.pc == b.pc && a.operand == b.operand)
-}
-
 #[test]
 fn a_body_is_kept_only_after_its_first_use_and_then_reused() {
     let mut plan = Plan::default();
     let spans: Vec<_> = (0..1000)
         .map(|i| push_code(&mut plan, &body(i, i % 7)))
         .collect();
-    let live = counted().1;
+    let before = CALLS.get();
     let bodies = Bodies::new(lower);
-    assert_eq!(counted().1 - live, 0, "boot keeps no steps");
-    let first = bodies.resolve(&plan, spans[41]).unwrap();
-    assert!(same(&first, &lower(plan.code(spans[41])).unwrap()));
-    // The cache holds the one other reference.
-    assert_eq!(Rc::strong_count(&first), 2);
-    let live = counted().1;
-    let again = bodies.resolve(&plan, spans[41]).unwrap();
-    assert!(Rc::ptr_eq(&first, &again));
-    assert_eq!(counted().1 - live, 0, "a second run lowers nothing");
+    assert_eq!(CALLS.get(), before);
+    for span in spans {
+        let first = bodies.resolve(&plan, span).unwrap();
+        let expected = lower(plan.code(span)).unwrap();
+        assert_eq!(first.len(), expected.len());
+        for (step, want) in first.iter().zip(expected) {
+            assert_eq!((step.pc, step.operand), (want.pc, want.operand));
+        }
+        let before = CALLS.get();
+        let again = bodies.resolve(&plan, span).unwrap();
+        assert_eq!(CALLS.get(), before, "a cache hit allocated");
+        assert!(Rc::ptr_eq(&first, &again));
+    }
 }
 
 #[test]
@@ -92,42 +76,53 @@ fn malformed_and_unconfigured_bodies_refuse_resolution() {
     let mut plan = Plan::default();
     let ok = push_code(&mut plan, &body(1, 1));
     let bad_op = push_code(&mut plan, &[0xff]);
+    let short = push_code(&mut plan, &[Opcode::Unit as u8, Opcode::Number as u8, 0]);
     let bad_jump = push_code(&mut plan, &[Opcode::Jump as u8, 0, 0, 0, 0]);
     let bodies = Bodies::new(lower);
     assert!(bodies.resolve(&plan, bad_op).is_err());
     assert!(bodies.resolve(&plan, bad_jump).is_err());
+    assert_eq!(
+        bodies.resolve(&plan, short).err().unwrap(),
+        "Malformed { pc: 1 }"
+    );
     assert!(Bodies::default().resolve(&plan, ok).is_err());
 }
 
 #[test]
 fn lower_allocates_exact_capacity_without_growing() {
-    let bytes = body(7, 40);
-    let (calls, _) = counted();
-    let steps = lower(&bytes).unwrap();
-    assert_eq!(counted().0 - calls, 1, "one exact allocation per body");
-    assert_eq!(steps.len(), 82);
-    assert_eq!(steps.capacity(), steps.len());
-}
-
-static LOWERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-fn counting(bytes: &[u8]) -> Result<Vec<Step>, String> {
-    LOWERED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    lower(bytes)
+    // Branches have a separate scratch vector for jump targets.
+    for dropped in [40, 0, 1] {
+        let bytes = body(7, dropped);
+        let calls = [lower, |wire: &[u8]| lower_linked(wire, |op, _| handler(op))].map(|resolve| {
+            let before = CALLS.get();
+            let steps = resolve(&bytes).unwrap();
+            let calls = CALLS.get() - before;
+            assert_eq!(steps.len(), dropped as usize * 2 + 2);
+            assert_eq!(steps.capacity(), steps.len());
+            calls
+        });
+        assert_eq!(calls, [1, 1], "dynamic and linked allocations");
+    }
 }
 
 #[test]
 fn duplicate_spans_share_one_lowered_slice() {
+    thread_local! {
+        static LOWERED: Cell<usize> = const { Cell::new(0) };
+    }
     let mut plan = Plan::default();
     let shared = body(7, 3);
-    let other = body(8, 1);
     let first = push_code(&mut plan, &shared);
-    let second = push_code(&mut plan, &other);
+    let second = push_code(&mut plan, &body(8, 3));
     let duplicate = push_code(&mut plan, &shared);
-    let bodies = Bodies::new(counting);
+    let bodies = Bodies::new(|bytes| {
+        LOWERED.set(LOWERED.get() + 1);
+        lower(bytes)
+    });
     let a = bodies.resolve(&plan, first).unwrap();
     let b = bodies.resolve(&plan, second).unwrap();
     let c = bodies.resolve(&plan, duplicate).unwrap();
     assert!(Rc::ptr_eq(&a, &c));
     assert!(!Rc::ptr_eq(&a, &b));
-    assert_eq!(LOWERED.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(LOWERED.get(), 2);
 }

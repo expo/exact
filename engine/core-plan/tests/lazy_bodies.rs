@@ -1,4 +1,4 @@
-//! Bodies lowered on first use are refused at boot exactly as when lowered eagerly.
+//! Boot checks unused bodies. Each press evaluates the cached code against the current state.
 use exact_plan::{EventKind, Plan, SlotsId, Value};
 
 const SOURCE: &str = r#"component App
@@ -9,7 +9,7 @@ const SOURCE: &str = r#"component App
     count = 100
   view
     column
-      button press=add(2) testId="go"
+      button press=add(count + 2) testId="go"
         text "go"
 "#;
 
@@ -17,8 +17,7 @@ fn boot(p: &Plan) -> Result<exact_core_plan::Session, String> {
     exact_core_link::boot(p, 1, Default::default(), exact_core_plan::StyleColumn::Web)
 }
 
-/// `p` with `code` replaced by a body that jumps backward. Admission refuses it before any
-/// action runs; `tests/bodies.rs` in `exact-core-regions` covers what only lowering refuses.
+/// Replace one body with a backward jump that format admission must reject.
 fn malformed(mut p: Plan, code: impl FnOnce(&mut Plan) -> &mut exact_plan::Code) -> Plan {
     let offset = p.code.len() as u32;
     use exact_plan::Opcode::{Jump, Return, Unit};
@@ -45,12 +44,12 @@ fn a_malformed_action_or_argument_that_never_runs_still_refuses_boot() {
 }
 
 #[test]
-fn a_lazily_lowered_argument_and_action_give_the_same_result_each_run() {
+fn a_cached_argument_reads_the_current_slot_on_every_press() {
     let plan = contract::compile(SOURCE).unwrap();
     let mut s = boot(&plan).unwrap();
     let go = s.target("go").unwrap();
-    for n in 1..=3 {
+    for expected in [2., 6., 14.] {
         s.dispatch(go, EventKind::Press, None).unwrap();
-        assert_eq!(s.slot(SlotsId(0)), Some(&Value::Number(2. * f64::from(n))));
+        assert_eq!(s.slot(SlotsId(0)), Some(&Value::Number(expected)));
     }
 }
