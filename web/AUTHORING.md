@@ -1,6 +1,6 @@
 # Build a website
 
-A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. This guide covers pages, routes, script, data, styles and serving in that order. [Embedding a game](#embed-a-game) comes last.
+A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. For a game, see [Package a game and its Contract HUD](#package-a-game-and-its-contract-hud).
 
 ## Start with one page
 
@@ -81,9 +81,13 @@ component App:
 
 - **Static pages.** Links and browser controls can work without app script. A tab list can still need script for keyboard focus. Measure a release build because `--dev` can add inspection code.
 - **Interactive regions.** Exact puts the initial text or field value in the HTML and updates the existing DOM after activation. In the [counter example](../apps/web-fixture/counter), a press updates `/counter` while `/` stays static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after. Its script accounts for 260 and 150 bytes respectively.
-- **Browser sessions.** Parameterized routes, live URL bindings and navigation actions use a session to track the route. Supported visit state, live resources and controls can share it. Bindings and actions determine which code ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip). See [Preview another app](INTERACTIONS.md#preview-another-app) for fixed and interactive iframe examples and the readiness callback.
+- **Browser sessions.** Parameterized routes, live URL bindings and navigation actions use a session to track the route. Supported visit state, live resources and controls can share it. Bindings and actions determine which code ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip).
 
-## Data and `app.ts`
+### Preview another app
+
+See [Preview another app](INTERACTIONS.md#preview-another-app) for fixed and interactive iframe examples and the readiness callback.
+
+## Data layers and `app.ts`
 
 The [web data guide](DATA.md) covers declared sources, porting TypeScript logic, routed saves and recovery. Use [typed runs for a feed](DATA.md#formatted-replies-and-ordered-history) or [live Markdown for a selected document or a keyed transcript](DATA.md#preview-a-selected-markdown-document). The [streaming example](DATA.md#follow-a-declared-stream) receives ordered events on one connection.
 
@@ -96,8 +100,6 @@ The [web data guide](DATA.md) covers declared sources, porting TypeScript logic,
 ## Elements and styles
 
 The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS emitted for each Contract spelling. Some properties, values and interactions have further limits: omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](README.md#refusals).
-
-### Text, lists and images
 
 - For a static list, use `column role="list"` with `role="listitem"` on each row. For a heading with a related link, place the `link` beside the heading.
 - Use `markup="markdown"` on constant text (or baked static `data` fields). Write numeric `line-height` without quotes.
@@ -113,23 +115,23 @@ The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS
 - To fill a compact cell with a native color well, set the color input’s `appearance="none" padding=0 border-width=0`, give it the cell’s width and height, and set `border-width=0` inside its `::color-swatch` block.
 - A native range input accepts `height` and `background-color` in `::slider-track`, `background-color` in `::slider-fill`, and `width`, `background-color` and `box-shadow` in `::slider-thumb`. Use `:hover::slider-thumb` and `:active::slider-thumb` to change the shadow while the range is hovered or dragged. Inside `::slider-thumb`, `transition="box-shadow 110ms ease"` animates the shadow unless the user requests reduced motion or forced colors. The thumb is round. Its width sets the diameter. The fill follows the current value and bounds, including updates from another control.
 
-### Colors and themes
+### Colors, themes and animation
 
 - For light and dark colours, write a `light-dark(light, dark)` pair and leave `color-scheme` unset to inherit the scheme. Use a single `light` or `dark` to fix a subtree's scheme, or call `setScheme("system" | "light" | "dark")` inside an action to build a theme toggle. Form controls inherit browser defaults unless you set `background-color`/`color`, and `disabled` buttons with an explicit `background-color` need authored `opacity`.
 - Use `::selection` with `color` and `background-color` on the editor that owns a selection theme. For a scrolling panel, `scrollbar-color="rail.ink transparent"` sets the thumb and track. These colors accept Forma color tokens, inherit through the subtree and yield to forced colors.
 - To change a hover color with selection, declare a Forma token such as `tool-hover` with values for `selection=idle` and `selection=selected`. Set `-exact-mode=(on ? "selection=selected" : "selection=idle")` on the button and use `background-color="var(--tool-hover)"` in its `:hover` block.
 - On macOS, `-webkit-font-smoothing="antialiased"` requests grayscale smoothing. Omit it to use the browser default or set `"auto"` to reset an inherited choice. Browsers that do not support the property ignore it.
-
-### Animation and gestures
-
 - Use a Contract `keyframes` declaration and the `animation` shorthand on a standalone page (for example `animation="appear 200ms ease-out both"`). A state binding can switch between that shorthand and `"none"`, and a constant animation can ship zero JavaScript. See the [two-animation example](../contract/corpus/keyframes.contract).
-- Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). Gesture builds include `exact-motion.mjs` and `motion.wasm`; from a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first, or set `EXACT_WEB_MOTION_WASM` to `exact_web_motion.wasm` for a standalone publisher.
+
+### Publish gestures
+
+- Bind `dblclick` to a control with `gesture="tap(taps=2)"` to handle its second tap (tracked per mounted control, including in `if` branches and keyed rows). Gesture builds include `exact-motion.mjs` and `motion.wasm`. The publisher builds missing WebAssembly offline. From a checkout, install the `wasm32-unknown-unknown` Rust target and fetch the locked crates first. For a standalone publisher, set `EXACT_WEB_MOTION_WASM` to the path of `exact_web_motion.wasm` from the matching checkout.
 
 ## Serve and deploy
 
 For links with literal paths, serve `dist` over HTTP and return `404.html` with status 404 for unknown paths. Serve the shell of a [route with a parameter](#routes-with-parameters) with status 200. Publish content-hashed files before the documents that reference them, as [deployment](README.md#deployment) describes. From an [Exact checkout](README.md), run `exact --static-web build APP --out dist --json > dist.json` and then `bun web/serve/serve.mjs --publication dist`. The server reads the build record in `dist.json` and sends each document’s Content Security Policy. Only this device can connect by default. Pass `--lan` to listen on all IPv4 interfaces.
 
-## Embed a game
+## Package a game and its Contract HUD
 
 Package a game and its Contract HUD from a checkout with the [game toolchain](../game/GUIDE.md) installed. The command builds a release by default; add `--check` to enforce the page's recorded size and tier, `--development` for a debug build, or `--serve --port 8088` to play locally. Choose a new directory or the previous game publication; a failed build leaves the publication in place.
 

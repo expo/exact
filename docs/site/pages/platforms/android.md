@@ -7,12 +7,12 @@ Exact builds an Android app as an APK for 64-bit Arm phones and emulators. There
 On a Mac or Linux computer, follow [Install Exact](../start.md#install-exact), then install:
 
 - JDK 17 or later. Set `JAVA_HOME` if the build cannot find it.
-- The Android SDK with platform 36, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
+- The Android SDK with platform 36, platform-tools for `adb`, build-tools 37.0.0 and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK directory. Without it, the build looks in `$HOME/Library/Android/sdk` on macOS and `$HOME/Android/Sdk` on Linux.
 - A Kotlin compiler. On macOS the build uses the one in Android Studio. Otherwise put `kotlinc` on your `PATH` or set `KOTLINC` to it.
 - The Rust target for Android, added from the clone so that it matches the pinned Rust version.
 
 ```sh
-sdkmanager 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;27.1.12297006'
 rustup target add aarch64-linux-android
 ```
 
@@ -21,6 +21,8 @@ rustup target add aarch64-linux-android
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools), including `exact-ts-build`.
 
 ## Build and install the app
+
+Start an emulator or connect a phone with USB debugging enabled. Run the following commands in the app directory.
 
 ```sh
 exact check android

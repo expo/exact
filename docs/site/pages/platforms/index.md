@@ -1,6 +1,6 @@
 # Choose a platform
 
-One app directory runs on the web, iOS, macOS, Android, Linux, Windows and the terminal. Start on the web: `exact dev` serves an app on any computer. Each guide lists the tools a platform needs, how to run the app while you work and how to build it.
+Start with `exact dev` on the web. You can keep the same app directory for other platforms. The terminal uses its own view in `terminal.contract`. Each guide lists the tools a platform needs, how to run the app while you work and how to build it.
 
 | Platform | Build on | Run while you work | Status |
 | --- | --- | --- | --- |
@@ -12,11 +12,13 @@ One app directory runs on the web, iOS, macOS, Android, Linux, Windows and the t
 | [Terminal](terminal.md) | A Mac or Linux computer | `exact tui dev` | Ready to try |
 | [Linux](linux.md) | Linux x86-64 with GTK 4 | `exact dev linux` | Alpha |
 
-`exact setup` reports which of the web, iOS, macOS, Linux and Android this computer can build for. It does not check Windows or the terminal.
+`exact setup` checks the main build tools for the web, iOS, macOS, Linux and Android. It does not check Windows or the terminal.
 
 ## Check a platform without its tools
 
-`exact check` takes a platform name and reports what that platform cannot show, without its SDK or a device. Run it for each platform you plan to ship before you install that platform's tools.
+Run `exact check` for each platform you plan to ship. It catches unsupported features without a platform SDK or device. Apps with `app.ts` still need the [TypeScript tools](../start.md#typescript-tools) for the macOS and Linux checks.
+
+Try the app on the target platform too. The checks can miss differences in how [controls and events](../interactions.md) work. For example, [Android](android.md#what-android-shows) accepts some controls that it does not draw.
 
 ```sh
 exact check web
@@ -37,4 +39,4 @@ The beta release targets the web, iOS and Android, and work on macOS, Windows an
 - **More Android controls.** The [Android guide](android.md#what-android-shows) lists what Android shows today. The rest are decided by measurement on phones.
 - **A Windows package.** `exact build windows` refuses: no Windows packager exists yet. Run a compiled plan with `exact-windows`.
 
-The [beta scope](https://github.com/expo/exact/blob/main/rules/DEFERRED.md) lists every deferral.
+See the [beta scope](https://github.com/expo/exact/blob/main/rules/DEFERRED.md) for other deferrals.

@@ -10,23 +10,23 @@ The Linux host is an alpha. It shows an app in a GTK 4 window on Wayland or X11,
 exact check linux
 ```
 
-The alpha runs static controls. It refuses an app with animations, sounds, embedded surfaces or tools, and names the reason:
+For example, a keyframe animation produces this message.
 
 ```text
 Linux alpha supports static controls without tools, embedded surfaces, sounds or animations
 ```
 
-It also refuses `looks` declarations and form controls other than `button`, `progress`, `select`, `checkbox`, `switch` and `range`.
+Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
-On Linux x86-64 with GTK 4.14 or later, follow [Install Exact](../start.md#install-exact) and install a C compiler, `pkg-config` and the GTK 4 development files. On Ubuntu:
+On Linux x86-64, install a C compiler, `pkg-config` and the GTK 4.14 or later development files. On Ubuntu 24.04, run the following command.
 
 ```sh
 sudo apt install build-essential pkg-config libgtk-4-dev
 ```
 
-`exact` shows a Linux app through a presenter: a GTK program that it looks for beside itself. Install the core presenters from the clone:
+Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for GTK programs called presenters. Install the core presenters from the clone.
 
 ```sh
 cargo install --locked --path host/linux --features local,sends,commands,script --bins

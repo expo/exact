@@ -40,7 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
-- iOS refuses a plain checkbox. Use a switch, `input type="checkbox" switch`, which every host draws.
+- iOS refuses a plain checkbox. Use a switch, `input type="checkbox" switch`. [Android](platforms/android.md#what-android-shows) accepts both forms but draws neither.
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 

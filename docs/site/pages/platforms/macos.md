@@ -52,6 +52,6 @@ exact build macos --release --profile direct --dmg \
 ## Known limits
 
 - Only Macs with Apple silicon. There is no Intel build.
-- A CSS keyframe animation can only change `opacity` with fixed timing choices. `exact check macos` refuses keyframes that animate other properties or use dynamic timing.
+- Keyframe animations support `opacity`, `translate` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `scale`.
 - Pull-to-refresh (`refresh=` / `refreshing=`) and tactile press feedback (`-exact-press-opacity` or `:active` scale, opacity or background) are refused by `exact check macos`.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.
