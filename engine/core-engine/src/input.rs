@@ -895,7 +895,7 @@ where
         }
     }
 
-    fn deliver_action_args(
+    pub(super) fn deliver_action_args(
         &mut self,
         id: exact_core::SlotId,
         kind: exact_plan::EventKind,

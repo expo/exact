@@ -52,3 +52,63 @@ pub(super) fn record_with_arrival(
         arrival,
     });
 }
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+where
+    Self: DataPath,
+{
+    pub(super) fn record_with_arrival(
+        &mut self,
+        cause: Cause,
+        verdict: Verdict,
+        writes: Vec<Write>,
+        arrival: Option<Arrival>,
+    ) -> Verdict {
+        let verdict = self.record_turn(cause, verdict, writes, arrival);
+        #[cfg(not(exact_core_no_std))]
+        if matches!(verdict, Verdict::Accepted | Verdict::CommitRefused) {
+            self.timing.arm.commit_arrival(arrival);
+            self.retire_clock_arm();
+        }
+        verdict
+    }
+
+    pub(super) fn record_turn(
+        &mut self,
+        cause: Cause,
+        verdict: Verdict,
+        writes: Vec<Write>,
+        arrival: Option<Arrival>,
+    ) -> Verdict {
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        let (verdict, write_count, writes) = {
+            let mut writes = writes;
+            let verdict = self.present_authored(verdict, &mut writes);
+            (verdict, writes.len(), writes)
+        };
+        let effects = self.work_events();
+        let index = self.recorded();
+        journal::record_with_arrival(
+            &mut self.log.turns,
+            index,
+            &self.url,
+            cause,
+            verdict,
+            writes,
+            effects,
+            arrival,
+        );
+        #[cfg(all(
+            feature = "development",
+            not(exact_core_no_std),
+            not(exact_core_product)
+        ))]
+        self.record_dev_detail(index, write_count);
+        verdict
+    }
+}

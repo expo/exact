@@ -312,3 +312,173 @@ fn an_offset_follows_its_range_when_the_content_shrinks() {
     press(&mut engine, "fit");
     assert_eq!(travelled(&mut engine, "across"), [0., 0.]);
 }
+
+#[test]
+fn a_reveal_uses_the_id_mounted_by_the_action_and_reports_only_movement() {
+    let source = r#"component App:
+  state shown = false
+  state y = 0
+  state ends = 0
+  action moved(left: number, top: number):
+    y = top
+  action stop:
+    ends = ends + 1
+  action show:
+    shown = true
+    scrollIntoView("end", block="end", behavior="instant")
+  view:
+    column:
+      button "Jump" press=show testId="show"
+      list listStyle="none" height=120 testId="chat" scroll=moved scrollend=stop:
+        column height=480 flex-shrink=0 testId="end"
+        if shown:
+          column id="end" height=1
+"#;
+    let (_dir, mut engine) = open(source, true);
+    press(&mut engine, "show");
+    assert_eq!(travelled(&mut engine, "chat"), [0., 361.]);
+    let turn = engine.turns(0).pop().unwrap();
+    assert!(turn
+        .writes
+        .iter()
+        .any(|w| w.slot == "y" && w.value == "361"));
+    press(&mut engine, "show");
+    assert_eq!(
+        engine.state(&["y".into(), "ends".into()]).unwrap(),
+        ["361", "1"]
+    );
+}
+
+#[test]
+fn a_nested_reveal_moves_the_inner_clip_before_aligning_the_outer_one() {
+    let source = r#"component App:
+  action jump:
+    scrollIntoView("item", block="center", inline="end")
+  action nearest:
+    scrollIntoView("item", block="nearest")
+  view:
+    column:
+      button "Jump" press=jump testId="jump"
+      button "Nearest" press=nearest testId="nearest"
+      scroll width=200 height=160 testId="outer":
+        column height=250 flex-shrink=0
+        scroll width=200 height=100 flex-shrink=0 testId="inner" scrollTop=20:
+          column height=200 flex-shrink=0
+          scroll width=100 height=20 overflow-x="auto" overflow-y="hidden" scroll-padding-right=5 testId="across":
+            row:
+              column width=160 height=20 flex-shrink=0
+              column width=20 height=20 flex-shrink=0 id="item" scroll-margin-right=10
+              column width=200 height=20 flex-shrink=0
+          column height=200 flex-shrink=0
+        column height=250 flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    for action in ["jump", "nearest"] {
+        press(&mut engine, action);
+        assert_eq!(travelled(&mut engine, "across"), [95., 0.]);
+        assert_eq!(travelled(&mut engine, "inner"), [0., 160.]);
+        assert_eq!(travelled(&mut engine, "outer"), [0., 220.]);
+    }
+}
+
+#[test]
+fn a_resize_reports_the_content_box_once_per_size_and_mount() {
+    let source = r#"component App:
+  state shown = true
+  state reports = 0
+  state w = 0
+  state h = 0
+  state edge = 0
+  action sized(width: number, height: number, box: DOMRectReadOnly):
+    reports = reports + 1
+    w = width
+    h = height
+    edge = box.right
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      if shown:
+        column width="100%" height=90 box-sizing="border-box" padding=8 border-style="solid" border-width=2 border-color="black" resize=sized
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(engine.state(&["reports".into()]).unwrap(), ["1"]);
+    let viewport = Viewport {
+        width: 320.,
+        height: 500.,
+        ..DEFAULT_VIEWPORT
+    };
+    assert_eq!(engine.resize(viewport), Verdict::Accepted);
+    assert_eq!(engine.resize(viewport), Verdict::Accepted);
+    press(&mut engine, "toggle");
+    press(&mut engine, "toggle");
+    let paths = ["w", "h", "edge", "reports"].map(str::to_owned);
+    assert_eq!(engine.state(&paths).unwrap(), ["300", "70", "308", "3"]);
+}
+
+#[test]
+fn resize_and_reveal_settle_before_the_next_firing_in_the_same_clock_step() {
+    let source = r#"component App:
+  state tall = false
+  state h = 0
+  state seen = 0
+  action sized(width: number, height: number):
+    h = height
+    scrollIntoView("end", block="end")
+  action grow:
+    tall = true
+  action read:
+    let last = frame("end")
+    seen = h + last.y
+  task first mount:
+    after(100, grow)
+  task second mount:
+    after(200, read)
+  view:
+    scroll width=200 height=120 testId="port":
+      column resize=sized width=200 height=(tall ? 480 : 50) flex-shrink=0
+      column id="end" height=1
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let arm = engine.armed_deadline().unwrap();
+    assert_eq!(engine.post_deadline(arm, 300.), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.state(&["seen".into()]).unwrap(), ["599"]);
+    assert_eq!(travelled(&mut engine, "port"), [0., 361.]);
+    let (_dir, mut replay) = open(source, true);
+    for turn in engine.turns(0) {
+        if let Cause::ClockFired(firing) = turn.cause {
+            assert_eq!(replay.replay_clock_step(&firing), Verdict::Accepted);
+        }
+    }
+    assert_eq!(replay.turns(0), engine.turns(0));
+}
+
+#[test]
+fn a_resize_skips_retired_listeners_and_detects_cycles() {
+    let source = r#"component App:
+  state shown = true
+  state looped = false
+  state calls = 0
+  action hide(width: number, height: number):
+    shown = false
+  action count(width: number, height: number):
+    calls = calls + 1
+  action cycle:
+    looped = true
+  view:
+    column:
+      column height=20 resize=hide
+      if shown:
+        column height=10 resize=count
+      if looped:
+        column height=(calls % 2 + 10) resize=count
+      button "Cycle" press=cycle testId="cycle"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(engine.state(&["calls".into()]).unwrap(), ["0"]);
+    let node = node(&mut engine, "cycle");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::AppRefused);
+}

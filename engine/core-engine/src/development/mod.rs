@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod authored_scroll;
 mod menus;
 mod named;
+mod viewport;
 
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,6 +191,7 @@ pub(super) struct DevState {
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
+    sizes: Option<Box<viewport::Sizes>>,
     #[cfg(debug_assertions)]
     visits: core::cell::Cell<usize>,
 }
@@ -208,8 +210,21 @@ impl DevState {
             details: BTreeMap::new(),
             viewport,
             scroll_requests: None,
+            sizes: None,
             #[cfg(debug_assertions)]
             visits: Default::default(),
+        }
+    }
+
+    pub(super) fn opened(&mut self) {
+        self.focused_field = None;
+        self.tracks_context = false;
+        self.open_menu = None;
+        if let Some(sizes) = self.sizes.as_mut() {
+            **sizes = Default::default();
+        }
+        if let Some(requests) = self.scroll_requests.as_mut() {
+            requests.clear();
         }
     }
 
@@ -346,6 +361,15 @@ impl CoreEngine {
         };
         let mut dev = app.dev.clone();
         dev.authored = test;
+        if test
+            && app
+                .plan
+                .handlers
+                .iter()
+                .any(|h| h.event == EventKind::Resize)
+        {
+            dev.sizes = Some(Box::default());
+        }
         dev.scroll_requests = (test && authored_scroll::bound(&app.plan)).then(BTreeMap::new);
         engine.inspect.dev = Some(Box::new(dev));
         Ok(engine)
@@ -610,33 +634,23 @@ where
         )
     }
 
-    pub(super) fn record_dev_detail(
-        &mut self,
-        index: u64,
-        target: Option<String>,
-        handler: Option<String>,
-        write_count: usize,
-    ) {
-        if self.inspect.dev.is_none() {
+    pub(super) fn record_dev_detail(&mut self, index: u64, write_count: usize) {
+        let Some(dev) = &mut self.inspect.dev else {
             return;
-        }
+        };
         let refusal = self.log.reason(index).map(|reason| match reason {
             refusal::Reason::Named(key) => (*key).to_string(),
             refusal::Reason::Message(msg) => msg.clone(),
             refusal::Reason::Action(action) => action.message(&self.plan),
         });
-        if let Some(dev) = &mut self.inspect.dev {
-            dev.details.insert(
-                index,
-                Detail {
-                    target,
-                    handler,
-                    old: vec![None; write_count],
-                    refusal,
-                },
-            );
-        }
-        self.apply_authored_offsets();
+        dev.details.insert(
+            index,
+            Detail {
+                old: vec![None; write_count],
+                refusal,
+                ..Default::default()
+            },
+        );
     }
 
     pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
