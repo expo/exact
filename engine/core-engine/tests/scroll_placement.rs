@@ -15,6 +15,10 @@ impl StyledPlatform for Fixed {
 /// `count` 40-point rows in a 200-point port: twenty end at 600, two hundred at
 /// 7800. Row 180 grows by 20 points once a row is added to two hundred.
 fn source(options: &str, count: usize) -> String {
+    page_source(options, count, 76, 1)
+}
+
+fn page_source(options: &str, count: usize, prepend: usize, append: usize) -> String {
     format!(
         r#"component App
   state count = {count}
@@ -22,11 +26,11 @@ fn source(options: &str, count: usize) -> String {
   action jump
     scrollIntoView("feed", 0, block="start")
   action add
-    count = count + 1
+    count = count + {append}
   action prepend
     before = before + 2
   action page
-    before = 76 - before
+    before = {prepend} - before
   view
     column width="100%" height="100%"
       button testId="jump" press=jump
@@ -889,4 +893,100 @@ fn an_empty_following_list_opens_its_first_overflow_at_the_end() {
         ordinary.press("add");
     }
     assert_eq!(ordinary.row(), None);
+}
+
+#[test]
+fn a_large_pending_page_remains_covered_until_the_host_answers() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(400., 7800.);
+    lab.press("page");
+    let row = lab.row().unwrap();
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(480., 10840.);
+    assert_eq!(lab.row(), Some(row));
+    assert!(
+        lab.mounted("item-12"),
+        "rest can precede placement on the host"
+    );
+    assert!(lab.mounted("item-88"));
+    lab.notice(2, 480.);
+    assert!(
+        lab.mounted("item-12"),
+        "the next drag can interrupt settlement"
+    );
+}
+
+#[test]
+fn a_pending_correction_cannot_hide_departure_in_a_quiet_interval() {
+    let mut lab = Lab::from_source(&page_source("", 200, 8, 1), Some(0.));
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1000., 7800.);
+    lab.press("page");
+    lab.scroll(1001., 8120.);
+    assert_eq!(lab.row().map(|r| r.total), Some(320.));
+    let quiet = lab.engine.scroll_quiet_interval(lab.list);
+    assert!(
+        quiet.is_none_or(|(lo, hi)| lo >= 800. && hi <= 1200.),
+        "{quiet:?}"
+    );
+}
+
+#[test]
+fn retiring_a_large_prepend_keeps_the_normal_swipe_reserve() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(4000., 7800.);
+    lab.press("page");
+    lab.scroll(3799., 10840.);
+    assert_eq!(lab.row(), None);
+    assert!(
+        lab.mounted("item-90"),
+        "dropping a correction is not a multi-screen jump"
+    );
+}
+
+#[test]
+fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
+    let mut lab = Lab::from_source(&page_source("scrollFollowEnd=true", 200, 76, 76), Some(0.));
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(7800., 7800.);
+    lab.press("add");
+    assert!(
+        lab.mounted("item-195"),
+        "append removed the end under the finger"
+    );
+    assert!(lab.mounted("item-275"), "the end is not measured");
+    assert!(!lab.mounted("item-240"), "mounted the intervening page");
+    assert!(lab.row().is_none());
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(7800., 10840.);
+    let row = lab.row().unwrap();
+    assert_eq!(row.kind, 0);
+    assert!(
+        lab.mounted("item-195"),
+        "rest came before the end was applied"
+    );
+    assert!(lab.mounted("item-275"));
+    lab.answer(row, 0., 10840.);
+    lab.scroll(10840., 10840.);
+    assert!(!lab.mounted("item-195"));
+}
+
+#[test]
+fn departure_after_a_quiet_return_keeps_the_reader_in_place() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1800., 7800.);
+    lab.press("page");
+    lab.scroll(2000., 10840.);
+    assert_eq!(lab.row().map(|r| r.total), Some(3040.));
+    lab.scroll(2001., 10840.);
+    assert!(lab.row().is_none());
+    lab.scroll(1800., 10840.);
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(1800., 10840.);
+    assert!(lab.row().is_none());
+    assert!(lab.mounted("item-45"));
+    assert!(!lab.mounted("item-121"));
 }

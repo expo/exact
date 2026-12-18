@@ -72,13 +72,13 @@ impl Placement {
 }
 
 impl List {
-    /// A live port can still show the rows before both the published correction
-    /// and this edit, which reaches the planner after row selection.
+    /// A touch can hold the old port while an edit changes the destination.
+    /// The last scroll report can precede the host's answer to that request.
     pub(super) fn deferred_offset(&self) -> Option<f64> {
         let planner = &self.placement.planner;
         if self.placement.revealed
-            || planner.gesture_epoch().is_none()
-            || planner.unapplied() + self.displacement == 0.
+            || (planner.gesture_epoch().is_none() && planner.pending().is_none())
+            || (!planner.from_end() && planner.unapplied() + self.displacement == 0.)
         {
             return None;
         }
@@ -275,9 +275,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         live: bool,
         pixel: f64,
     ) -> f64 {
-        let Some(placement) = self.placement_mut(id) else {
+        if const { !PLACES } {
+            return offset;
+        }
+        let Some((list, _)) = self.window_mut(id) else {
             return offset;
         };
+        let placement = &mut list.placement;
         placement.planner.set_pixel(pixel);
         // A gesture's epoch notice marks its reports as the reader's, though the
         // host suppressed the live ones.
@@ -294,6 +298,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         placement.nearest &= origin == Origin::Directed;
         placement.directed = false;
         placement.resume_at_clip = false;
+        let previous = placement.planner.host_offset();
+        let before = placement.planner.unapplied();
         placement.planner.report(Report {
             epoch: 0,
             offset,
@@ -301,6 +307,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             live,
             origin,
         });
+        // After dropping a displacement, measure the reader's step
+        // from the last host position in the same coordinate system.
+        if before != 0. && placement.planner.unapplied() == 0. {
+            if let Some(at) = previous {
+                list.offset = at - list.index.borrow().leading();
+            }
+        }
         placement.planner.observed(offset)
     }
 
