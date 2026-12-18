@@ -516,7 +516,7 @@ fn intl_date_time_format_resolved_options() {
     use exact_js_intl_pack::{pack_base, PackFilter};
 
     let blob = pack_base(&PackFilter {
-        locales: Some(&["en-US", "de-DE", "ar-EG", "fr-FR"]),
+        locales: Some(&["en-US", "de-DE", "ar-EG", "fr-FR", "ja-JP"]),
         calendars: Some(&["gregory", "buddhist"]),
     })
     .expect("pack date locales");
@@ -537,11 +537,26 @@ fn intl_date_time_format_resolved_options() {
             if (ny.resolvedOptions !== method || method.call(tokyo).timeZone !== "Asia/Tokyo") {
                 throw Error("resolvedOptions must use the receiver");
             }
-            try {
-                method.call(Object.create(Intl.DateTimeFormat.prototype));
-                throw Error("accepted an uninitialized formatter");
-            } catch (e) {
-                if (!(e instanceof TypeError)) throw e;
+            const number = new Intl.NumberFormat("en-US");
+            if (Object.keys(ny).length || Object.keys(number).length) {
+                throw Error("enumerable formatter methods");
+            }
+            for (const [fn, receiver] of [
+                [method, Object.create(Intl.DateTimeFormat.prototype)],
+                [method, Object.create(ny)], [method, new Proxy(ny, {})],
+                [method, number], [number.resolvedOptions, ny], [ny.formatToParts, number],
+            ]) {
+                try { fn.call(receiver); } catch (e) {
+                    if (e instanceof TypeError) continue;
+                    throw e;
+                }
+                throw Error("accepted an incompatible formatter");
+            }
+            const parts = ny.formatToParts.call(tokyo, {valueOf() {
+                return tokyo.resolvedOptions().timeZone === "Asia/Tokyo" ? 0 : NaN;
+            }});
+            if (parts.map(p => p.value).join("") !== tokyo.format(0)) {
+                throw Error("formatToParts must use the receiver");
             }
             const copy = ny.resolvedOptions();
             copy.timeZone = "UTC";
@@ -549,6 +564,10 @@ fn intl_date_time_format_resolved_options() {
             return [
                 zone, ny.format(0), tokyo.format(0), tokyo.resolvedOptions().timeZone,
                 JSON.stringify(ny.resolvedOptions()),
+                JSON.stringify(resolve("en-US", {weekday: "short", month: "long", day: "numeric"})),
+                JSON.stringify(resolve("fr-FR", {weekday: "narrow"})),
+                JSON.stringify(resolve("ja-JP", {weekday: "long", year: "numeric", month: "short", day: "numeric"})),
+                JSON.stringify(resolve("en-US", {year: "numeric", month: "2-digit", day: "2-digit"})),
                 JSON.stringify(resolve("en-US-u-hc-h23", {timeStyle: "medium"})),
                 JSON.stringify(resolve("fr-FR-u-co-emoji-nu-invalid")),
                 JSON.stringify(resolve("de-DE", {timeStyle: "short"})),
@@ -567,6 +586,10 @@ fn intl_date_time_format_resolved_options() {
 1/1/1970
 Asia/Tokyo
 {"locale":"en-US","calendar":"gregory","numberingSystem":"latn","timeZone":"America/New_York","year":"numeric","month":"numeric","day":"numeric"}
+{"locale":"en-US","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","weekday":"short","month":"long","day":"numeric"}
+{"locale":"fr-FR","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","weekday":"narrow"}
+{"locale":"ja-JP","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","weekday":"long","year":"numeric","month":"numeric","day":"numeric"}
+{"locale":"en-US","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","year":"numeric","month":"2-digit","day":"2-digit"}
 {"locale":"en-US-u-hc-h23","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h23","hour12":false,"timeStyle":"medium"}
 {"locale":"fr-FR","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","year":"numeric","month":"2-digit","day":"2-digit"}
 {"locale":"de-DE","calendar":"gregory","numberingSystem":"latn","timeZone":"UTC","hourCycle":"h23","hour12":false,"timeStyle":"short"}
@@ -645,6 +668,125 @@ fn intl_postcard_provider_drives_js_intl_formatters_across_pair_c_resets() {
             Some("1,234.50|1.234,50|Jan 1, 1970|other|a, b, and c|yesterday")
         );
     }
+}
+
+#[cfg(feature = "intl")]
+#[test]
+fn intl_number_format_resolved_options() {
+    use exact_js_intl_pack::{pack_base, PackFilter};
+
+    let blob = pack_base(&PackFilter {
+        locales: Some(&["en-US"]),
+        calendars: Some(&["gregory"]),
+    })
+    .expect("pack en-US icu.postcard");
+    let module = compile_module(
+        "intl_resolved_options.ts",
+        r#"
+        export function available() { return typeof Intl === "object"; }
+
+        export function precision() {
+            return new Intl.NumberFormat("en-US").resolvedOptions().maximumFractionDigits;
+        }
+
+        export function check() {
+            function expect(actual, expected) {
+                if (JSON.stringify(actual) !== JSON.stringify(expected))
+                    throw Error(JSON.stringify(actual) + " expected " + JSON.stringify(expected));
+            }
+            const nf = (options = {}, locale = "en-US") => new Intl.NumberFormat(locale, options);
+            expect(nf().resolvedOptions(), {
+                locale: "en-US", numberingSystem: "latn", style: "decimal", minimumIntegerDigits: 1,
+                minimumFractionDigits: 0, maximumFractionDigits: 3, useGrouping: "auto",
+                notation: "standard", signDisplay: "auto", roundingIncrement: 1,
+                roundingMode: "halfExpand", roundingPriority: "auto", trailingZeroDisplay: "auto",
+            });
+            const input = {
+                style: "currency", currency: "usd", currencyDisplay: "code", useGrouping: false,
+                maximumFractionDigits: 1, roundingMode: "floor", trailingZeroDisplay: "stripIfInteger",
+            };
+            const price = nf(input, "en-us-x-shop");
+            input.maximumFractionDigits = 4;
+            const first = price.resolvedOptions();
+            first.maximumFractionDigits = 5;
+            const { resolvedOptions } = Intl.NumberFormat.prototype;
+            const o = resolvedOptions.call(price, 99);
+            expect(first === o, false);
+            expect([o.locale, o.style, o.currency, o.currencyDisplay, o.currencySign, o.useGrouping],
+                ["en-US", "currency", "USD", "code", "standard", false]);
+            expect([o.minimumFractionDigits, o.maximumFractionDigits, o.roundingMode, o.trailingZeroDisplay],
+                [1, 1, "floor", "stripIfInteger"]);
+            const parts = price.formatToParts({ valueOf() {
+                return price.resolvedOptions().maximumFractionDigits + 0.29;
+            }});
+            expect(parts.map(p => p.value).join(""), price.format(1.29));
+            expect(nf().formatToParts()[0].type, "nan");
+            const limits = options => {
+                const r = nf(options).resolvedOptions();
+                return [r.minimumFractionDigits, r.maximumFractionDigits];
+            };
+            expect(limits({ style: "currency", currency: "JPY" }), [0, 0]);
+            expect(limits({ style: "currency", currency: "USD" }), [2, 2]);
+            expect(limits({ style: "percent" }), [0, 0]);
+            expect(limits({ minimumFractionDigits: 5 }), [5, 5]);
+            const c = nf({ notation: "compact", compactDisplay: "long" }).resolvedOptions();
+            expect([c.maximumFractionDigits, c.minimumSignificantDigits, c.maximumSignificantDigits,
+                c.useGrouping, c.notation, c.compactDisplay, c.roundingPriority],
+                [0, 1, 2, "min2", "compact", "long", "morePrecision"]);
+            expect(nf({}, "en-US-u-nu-thai").resolvedOptions().numberingSystem, "thai");
+            expect(nf({}, "en-US-u-nu-foobar").resolvedOptions().locale, "en-US");
+            for (const bad of [{}, Object.create(price), new Proxy(price, {}), null]) {
+                try { resolvedOptions.call(bad); } catch (e) {
+                    if (e instanceof TypeError) continue;
+                    throw e;
+                }
+                throw Error("invalid NumberFormat receiver accepted");
+            }
+            return true;
+        }
+        "#,
+    )
+    .expect("compile intl_resolved_options.ts");
+    let mut engine = IbexEngine::new(EngineConfig::default()).expect("engine");
+    let before = engine
+        .call_stateless(&module, "available", &[], None)
+        .unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&before.value_bytes).unwrap(),
+        PlanValue::Bool(false)
+    );
+    assert!(engine.last_used_template());
+    let mut engine = engine
+        .with_intl_postcard(&blob)
+        .expect("attach icu.postcard");
+    let out = engine
+        .call_stateless(&module, "precision", &[], None)
+        .unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&out.value_bytes).unwrap(),
+        PlanValue::Number(3.0)
+    );
+    let out = engine.call_stateless(&module, "check", &[], None).unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&out.value_bytes).unwrap(),
+        PlanValue::Bool(true)
+    );
+    assert!(engine.last_used_template());
+
+    let fresh = compile_module(
+        "price.ts",
+        r#"
+        const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+        export function digits() { return price.resolvedOptions().maximumFractionDigits; }
+        "#,
+    )
+    .unwrap();
+    let out = engine.call_stateless(&fresh, "digits", &[], None).unwrap();
+    assert_eq!(
+        PlanValue::from_bytes(&out.value_bytes).unwrap(),
+        PlanValue::Number(2.0)
+    );
+    assert!(!engine.last_used_template());
 }
 
 #[cfg(feature = "intl")]

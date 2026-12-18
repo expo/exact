@@ -19,8 +19,16 @@ pub use catalogue::{
     NumberOptions, NumberStyle, PluralKind, RelativeNumeric, RelativeUnit, RelativeWidth,
     RoundingMode, StyleLength, TrailingZeroDisplay, MAX_FORMATTER_CACHE_ENTRIES,
 };
-pub use datetime::DateTimePattern;
-pub use number_parts::NumberFormatPart;
+pub use datetime::{DateComponents, DateTimePattern};
+
+/// A localized field or literal in ECMA-402 output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormatPart {
+    pub part_type: &'static str,
+    pub value: String,
+}
+
+pub use FormatPart as NumberFormatPart;
 
 #[cfg(test)]
 mod tests {
