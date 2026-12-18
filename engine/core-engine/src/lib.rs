@@ -106,7 +106,9 @@ mod draw_resources;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
 mod drawing;
 #[cfg(all(exact_canvas_draw, feature = "canvas-draw", not(exact_core_no_std)))]
-pub use drawing::{requires_draws, CoreDrawing, DrawingCapability};
+pub use drawing::{
+    requires_draws, CanvasBinding, CoreDrawing, DrawingCapability, DrawingPresentation,
+};
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
 #[cfg(not(exact_core_no_std))]
@@ -136,8 +138,10 @@ mod publisher;
 mod refusal;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 mod reorder;
-#[cfg(any(exact_native, all(not(exact_core_no_std), feature = "typed-drag")))]
+#[cfg(any(exact_native, not(exact_core_no_std)))]
 mod transfer;
+#[cfg(all(feature = "development", not(exact_core_no_std)))]
+pub use carried::Offered;
 #[cfg(not(exact_core_no_std))]
 pub use reorder::ReorderPart;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
@@ -412,21 +416,20 @@ where
         host: HostInputs,
         links: Links,
     ) -> Result<Self, String> {
-        Self::product_with(plan.into_plan(), id, host, links, Admitted::new)
+        Self::product_with(plan, id, host, links, Admitted::new)
     }
 
-    fn product_with(
-        shared: exact_core_plan::PlanRef,
+    fn product_with<P: IntoPlan>(
+        shared: P,
         id: u64,
         host: HostInputs,
         mut links: Links,
-        admit: impl FnOnce(exact_core_plan::PlanRef, Links) -> Result<Admitted<DATA, SELECT>, String>,
+        admit: impl FnOnce(P, Links) -> Result<Admitted<DATA, SELECT>, String>,
     ) -> Result<Self, String> {
         // Explicit product metrics can differ from the host's typography.
         links.style_column.get_or_insert(host.column);
         let column = exact_core_plan::vocab::column_index(host.column);
-        // A product without a router (`ROUTES` false) links no location check either.
-        links.routes = links.routes.filter(|_| ROUTES).map(routing::checked);
+        routing::link::<ROUTES>(&mut links);
         let sample = sample(host.viewport)
             .map_err(LayoutRefusalKey::key)?
             .ok_or("use a representable viewport and body font")?;
@@ -880,6 +883,8 @@ where
             self.calls.reset();
             #[cfg(all(feature = "development", not(exact_core_product)))]
             if let Some(dev) = &mut self.inspect.dev {
+                dev.focused_field = None;
+                dev.tracks_context = false;
                 dev.open_menu = None;
             }
             #[cfg(feature = "app-modules")]
@@ -1032,6 +1037,7 @@ where
         {
             let node = match **input {
                 Event::Press { node } | Event::Text { node, .. } => node,
+                Event::Field { node, .. } => node,
                 _ => {
                     #[cfg(not(exact_core_no_std))]
                     self.finish_timed_arrival(false);
@@ -1039,10 +1045,7 @@ where
                 }
             };
             let target = exact_scene::Target::new(*revision, node, *generation);
-            if self
-                .displayed(target, exact_scene::Snapshot::accepts_target)
-                .is_none()
-            {
+            if !self.accepts_shown(target, input) {
                 #[cfg(not(exact_core_no_std))]
                 self.finish_timed_arrival(false);
                 return Verdict::Dropped;
@@ -1260,6 +1263,7 @@ where
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
+        session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
         // An answer can retire a list's placement request without changing the core.
         #[cfg(exact_native)]
         let placing = session.placements_moved();
