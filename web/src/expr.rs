@@ -190,8 +190,9 @@ pub(crate) struct Scope {
     pub(crate) optional_style: bool,
     pub(crate) finite_items: bool,
     credential_alternatives: Option<fn(&str) -> bool>,
-    // Lowering that charges expr_alternatives::BUDGET: a probe that only asks a yes or no gives up past it.
-    pub(crate) budgeted: bool,
+    // Printed bytes charged against expr_alternatives::BUDGET; clones share it, so a probe that only asks a yes or no
+    // gives up past it.
+    pub(crate) budget: Option<std::rc::Rc<std::cell::Cell<usize>>>,
     pub(crate) command_site: Option<crate::commands::HandlerSite>,
     prove_id_text: bool,
     command_args: Option<exact_plan::ArgsRange>,
@@ -500,9 +501,7 @@ fn lower_checked(
     let prove_id_text =
         scope.prove_id_text || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     for (at, i) in ops.iter().enumerate() {
-        if scope.budgeted && !alternatives::spend(stack.last().map_or(0, |e| e.js.len())) {
-            return Err(alternatives::EXHAUSTED.into());
-        }
+        alternatives::spend(&scope.budget, stack.last().map_or(0, |e| e.js.len()))?;
         loop {
             if joins
                 .last()
@@ -522,8 +521,8 @@ fn lower_checked(
                         format!("l{}_", i.pc),
                     )
                 });
-                let bounded = scope.budgeted;
-                merge_entries(&mut locals, join.locals, &test, local_arms, bounded)?;
+                let budget = &scope.budget;
+                merge_entries(&mut locals, join.locals, &test, local_arms, budget)?;
                 let stack_arms = staged.then(|| {
                     (
                         &mut yes_statements,
@@ -531,7 +530,7 @@ fn lower_checked(
                         format!("b{}_", i.pc),
                     )
                 });
-                merge_entries(&mut stack[..base], join.stack, &test, stack_arms, bounded)?;
+                merge_entries(&mut stack[..base], join.stack, &test, stack_arms, budget)?;
                 let statement_branch = join.value.is_none();
                 match join.value {
                     Some(mut yes) => {
@@ -540,14 +539,8 @@ fn lower_checked(
                         }
                         let mut no = pop(&mut stack)?;
                         let pure = yes_statements.is_empty() && no_statements.is_empty();
-                        if bounded
-                            && !alternatives::spend(
-                                condition.len() + yes.js.len() + no.js.len()
-                                    + yes_statements.len() + no_statements.len(),
-                            )
-                        {
-                            return Err(alternatives::EXHAUSTED.into());
-                        }
+                        let arms = yes_statements.len() + no_statements.len() + condition.len();
+                        alternatives::spend(budget, arms + yes.js.len() + no.js.len())?;
                         let js = if staged {
                             let name = format!("b{}", i.pc);
                             materialize(name.clone(), &mut yes, &mut yes_statements);

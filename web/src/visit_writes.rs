@@ -6,9 +6,9 @@ use crate::{
 };
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::bytecode::instructions;
-use exact_plan::{Code, Opcode, RegionKind, Stdlib, StrId};
+use exact_plan::{Code, NodesRow, Opcode, RegionKind, Stdlib, StrId};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
 };
 
@@ -37,20 +37,15 @@ pub(crate) type Excluded = OnceCell<Result<Vec<bool>, String>>;
 pub(crate) fn first_sensitive_field(plan: &Plan) -> Option<usize> {
     // Classification may lower expressions, but it must not select page helpers.
     let probe = Plan::new(plan);
-    let failures = RefCell::new(vec![None; plan.regions.len()]);
+    let mut failures = vec![None; plan.regions.len()];
     probe
         .nodes
         .iter()
         .enumerate()
-        .find_map(|(site, node)| sensitive(&probe, &failures, site, &node).then_some(site))
+        .find_map(|(site, node)| sensitive(&probe, &mut failures, site, &node).then_some(site))
 }
 
-fn sensitive(
-    plan: &Plan,
-    failures: &RefCell<Vec<Option<bool>>>,
-    site: usize,
-    node: &exact_plan::NodesRow,
-) -> bool {
+fn sensitive(plan: &Plan, failures: &mut [Option<bool>], site: usize, node: &NodesRow) -> bool {
     let could_be_input = if node.node_type == NodeType::TextInput as u8 {
         true
     } else {
@@ -60,15 +55,14 @@ fn sensitive(
             _ => true,
         }
     };
-    let property = |id, test: &dyn Fn(&str) -> bool| {
+    let mut property = |id, test: &dyn Fn(&str) -> bool| {
         props::binding(plan, site, id).is_some_and(|binding| {
             if let Some(value) = crate::routes::split::literal_value(plan, binding.expr) {
                 return test(value);
             }
-            let mut scope =
-                props::site_scope_cached(plan, node.parent, node.arm, &mut failures.borrow_mut());
+            let mut scope = props::site_scope_cached(plan, node.parent, node.arm, failures);
             scope.finite_items = true;
-            scope.budgeted = true;
+            scope.budget = Some(Default::default());
             crate::expr::finite(
                 plan,
                 binding.expr,
@@ -114,18 +108,17 @@ fn autofill(value: &str, sensitive: bool) -> bool {
 fn credential<'p>(
     raw: &'p exact_plan::Plan,
     probe: &OnceCell<Plan<'p>>,
-    failures: &RefCell<Vec<Option<bool>>>,
+    failures: &mut [Option<bool>],
     site: usize,
     node: &exact_plan::NodesRow,
 ) -> bool {
-    let property = |id, test: fn(&str) -> bool| {
+    let mut property = |id, test: fn(&str) -> bool| {
         props::binding(raw, site, id).is_some_and(|binding| {
             if let Some(value) = crate::routes::split::literal_value(raw, binding.expr) {
                 return test(value);
             }
             let plan = probe.get_or_init(|| Plan::new(raw));
-            let mut scope =
-                props::site_scope_cached(plan, node.parent, node.arm, &mut failures.borrow_mut());
+            let mut scope = props::site_scope_cached(plan, node.parent, node.arm, failures);
             scope.finite_items = true;
             crate::expr::any_finite_alternative(plan, binding.expr, &scope, test)
         })
@@ -136,10 +129,10 @@ fn credential<'p>(
 
 fn excluded(plan: &Plan) -> Result<Vec<bool>, String> {
     let probe = Plan::new(plan);
-    let failures = RefCell::new(vec![None; plan.regions.len()]);
+    let mut failures = vec![None; plan.regions.len()];
     let mut private = vec![false; plan.actions.len()];
     for (site, node) in plan.nodes.iter().enumerate() {
-        if !node.handlers.is_empty() && sensitive(&probe, &failures, site, &node) {
+        if !node.handlers.is_empty() && sensitive(&probe, &mut failures, site, &node) {
             for handler in node.handlers.iter() {
                 private[plan.handler(handler).action.0 as usize] = true;
             }
@@ -179,14 +172,15 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
         return Ok(Vec::new());
     }
     let probe = OnceCell::new();
-    let failures = RefCell::new(vec![None; raw.regions.len()]);
+    let mut failures = vec![None; raw.regions.len()];
     let sites: Vec<_> = raw
         .nodes
         .iter()
         .enumerate()
         .filter_map(|(site, node)| {
-            (address_payloads::control(&node) && credential(raw, &probe, &failures, site, &node))
-                .then_some(site)
+            (address_payloads::control(&node)
+                && credential(raw, &probe, &mut failures, site, &node))
+            .then_some(site)
         })
         .collect();
     if sites.is_empty() {

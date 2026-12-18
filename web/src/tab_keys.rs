@@ -32,7 +32,7 @@ pub(crate) fn select(plan: &Plan) -> Selection {
         }
         let mut scope = props::site_scope_cached(&guarded, node.parent, node.arm, &mut failures);
         scope.finite_items = true;
-        scope.budgeted = true;
+        scope.budget = Some(Default::default());
         let mut roles = BTreeSet::new();
         let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
             if let Some(role) = value.as_str() {
@@ -149,23 +149,5 @@ pub(crate) fn idempotent_inline_install(authored: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn select_detects_unauthored_and_authored_tablists() {
-        let unauthored = contract::compile(
-            r#"component App:
-  view:
-    row role="tablist":
-      button role="tab":
-        text "One"
-"#,
-        )
-        .unwrap();
-        let plan = Plan::new(&unauthored);
-        let sel = select(&plan);
-        assert!(sel.enabled);
-        assert!(sel.authored.is_empty());
-    }
-}
+#[path = "tab_keys_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 use super::{lower_checked, Entry, Scope};
 use crate::plan::Plan;
-use exact_plan::{Code, Opcode, Value};
+use exact_plan::{ArmsId, Code, Opcode, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 // Root writes already go through the turn journal. Private rows and the router write directly,
@@ -128,11 +128,8 @@ pub(crate) fn constant(plan: &Plan, code: Code, scope: &Scope) -> Option<Value> 
     scope.alternatives = true;
     scope.finite_items = true;
     // Nested choices can double the printed text per level (a large generated form never finished): past the budget an
-    // expression is not constant, so the arm it guards is kept.
-    // Inside an outer budgeted probe, keep spending its budget.
-    if !std::mem::replace(&mut scope.budgeted, true) {
-        super::alternatives::reset();
-    }
+    // expression is not constant, so the arm it guards is kept. Inside an outer probe, spend its budget.
+    scope.budget.get_or_insert_default();
     let lowered = lower_checked(plan, code, &scope, None, &mut false, None).ok()?;
     lowered.value
 }
@@ -197,7 +194,7 @@ impl Scope {
     pub fn at_arm(plan: &Plan, arm: exact_plan::ArmsId) -> Self {
         Self::with_arm_cache(plan, arm, &mut [])
     }
-    pub(crate) fn with_arm_cache(plan: &Plan, arm: exact_plan::ArmsId, failures: &mut [Option<bool>]) -> Self {
+    pub(crate) fn with_arm_cache(plan: &Plan, arm: ArmsId, failures: &mut [Option<bool>]) -> Self {
         let mut arms = vec![];
         let mut enclosing = Some(arm);
         while let Some(arm) = enclosing {
