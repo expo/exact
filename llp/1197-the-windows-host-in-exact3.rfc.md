@@ -2062,6 +2062,14 @@ and with a layout reply pending at 96 DPI. Without the saved row the
 first visible offset moved from 7,148 to 7,200 at 96 DPI. Using the
 glyph position directly moved the selection one pixel at 120 DPI.
 
+In a single-line field, save the horizontal offset with the matching
+painted selection. On rejection, restore that offset within the usual
+bounds for the text and caret. Repeat the conversion with the last 12
+and 104 characters of a long subject selected backwards. Move the active
+end one character to the right before converting. At 96 DPI the longer
+selection used to move the first visible offset from 688 to 689.
+Check both lengths at all four scales.
+
 On Windows 11, [open the emoji picker](https://support.microsoft.com/en-us/windows/hardware/input-devices/windows-keyboard-tips-and-tricks)
 with Windows + period. [Search for a fox](../host/windows/tests/emoji.rs)
 in the Emoji tab. Combined search can also return GIFs. Require a
