@@ -235,6 +235,7 @@ extension SessionView {
     var placementSet = Set<UInt32>()
     var movedParents = Set<UInt32>()
     var changedColumns: [UInt32] = []
+    var motion = MacDocumentMotion()
     var extentTriggers = Set<UInt32>()
     var scrollExtentDirty = Set<UInt32>()
     let grid = PixelGrid(scale: textScale)
@@ -297,10 +298,12 @@ extension SessionView {
         }) ?? true {
           extentTriggers.insert(row.node)
         }
+        var sameChildren = true
         if row.children_count > 0 {
           let next = children.dropFirst(Int(row.children_offset)).prefix(Int(row.children_count))
           let oldKids = snapshot.children(row.node)
           let changedKids = !oldKids.elementsEqual(next)
+          sameChildren = !changedKids
           var reparented = false
           if changedKids || row.children_count == 1 {
             for child in next {
@@ -331,6 +334,9 @@ extension SessionView {
         }
         guard let before else { continue }
         if before.generation != row.generation { transitions.placing(self, snapshot, row.node) }
+        if !newScale && sameChildren && before.y != row.y {
+          motion.collect(self, snapshot, before, row, grid)
+        }
         let changed = before.flags ^ row.flags
         if changed & SceneFlag.authoredInert != 0 { inertRoots.append(row.node) }
         if changed & focusFlags != 0
@@ -409,6 +415,7 @@ extension SessionView {
       updates = snapshot.all
     } else {
       var set = Set(revision.nodes.map(\.node))
+      if resnapRoots.isEmpty { motion.apply(self, snapshot, &set) }
       set.formUnion(changedRoots)
       for id in changedColumns where snapshot.node(id) != nil { set.insert(id) }
       set.formUnion(revision.presented)
@@ -562,7 +569,7 @@ extension SessionView {
         continue
       }
       let (targetParent, frame, absOrigin) = cachedPlacement(id)
-      let snapped = grid.snapRect(frame, origin: absOrigin)
+      let snapped = grid.snapRect(frame, origin: absOrigin, in: targetParent)
       if !whole { transitions.placing(self, snapshot, id) }
       var attachedOrMoved = false
       var placedBeforeAttachment = false
