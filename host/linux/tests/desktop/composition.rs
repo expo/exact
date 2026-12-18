@@ -908,29 +908,22 @@ fn seeded_text_commands_follow_the_live_selection_once() {
 
         use gtk4::gdk::{Key, ModifierType as M};
         let history = |key: Key, mods: M, expected: &str| {
+            let keys = editor
+                .observe_controllers()
+                .iter::<glib::Object>()
+                .flatten()
+                .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
+                .find(|k| {
+                    k.propagation_phase() == gtk4::PropagationPhase::Capture
+                        && k.im_context().is_none()
+                })
+                .expect("history controller");
+            keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &(mods | M::CONTROL_MASK)]);
+            wait_for_editor_frame(&window);
             if let Some(text) = &line {
-                let keys = text
-                    .observe_controllers()
-                    .iter::<glib::Object>()
-                    .flatten()
-                    .filter_map(|c| c.downcast::<gtk4::EventControllerKey>().ok())
-                    .find(|k| {
-                        k.propagation_phase() == gtk4::PropagationPhase::Capture
-                            && k.im_context().is_none()
-                    })
-                    .expect("history controller");
-                keys.emit_by_name::<bool>("key-pressed", &[&key, &0u32, &(mods | M::CONTROL_MASK)]);
-                wait_for_editor_frame(&window);
                 assert_eq!(text.text(), expected);
             } else {
                 let b = body.as_ref().unwrap().buffer();
-                if key == Key::z && mods.is_empty() {
-                    if b.can_undo() {
-                        b.undo();
-                    }
-                } else if b.can_redo() {
-                    b.redo();
-                }
                 let (a, z) = b.bounds();
                 assert_eq!(b.text(&a, &z, true), expected);
             }
