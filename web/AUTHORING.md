@@ -80,7 +80,7 @@ component App:
 ## When a page ships script
 
 - **Static pages.** Links and browser controls can work without app script. A tab list can still need script for keyboard focus. Measure a release build because `--dev` can add inspection code.
-- **Interactive regions.** Exact puts the initial text or field value in the HTML and updates the existing DOM after activation. In the [counter example](../apps/web-fixture/counter), a press updates `/counter` while `/` stays static. The release counter page is 1,009 bytes before Brotli compression and 375 bytes after. Its script accounts for 260 and 150 bytes respectively.
+- **Interactive regions.** Exact puts the initial text or field value in the HTML and updates the existing DOM after activation. In the [counter example](../apps/web-fixture/counter), a press updates `/counter` while `/` stays static. From the checkout, run `exact --static-web build apps/web-fixture/counter --out dist-counter --json`. Compare the `raw` and `brotli` byte counts for `index.html` and `counter/index.html` in `result.files`.
 - **Browser sessions.** Parameterized routes, live URL bindings and navigation actions use a session to track the route. Supported visit state, live resources and controls can share it. Bindings and actions determine which code ships. Build errors point to the source when available. See [browser interactions](INTERACTIONS.md) for early input, editor shortcuts, dialog dismissal and [tooltips](INTERACTIONS.md#show-a-tooltip).
 
 ### Preview another app
