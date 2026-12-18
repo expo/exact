@@ -301,6 +301,12 @@ fn a_runtime_inverted_interval_has_no_range_and_can_recover() {
         assert_eq!(props.get(PropId::Start).is_some(), valid);
         assert_eq!(props.get(PropId::End).is_some(), valid);
         assert_eq!(props.get(PropId::Value).is_some(), valid);
+        assert_eq!(props.get(PropId::Max).is_some(), valid);
+        let columns = r.engine.carried(r.core_node(bar));
+        for prop in [PropId::Start, PropId::End, PropId::Max] {
+            assert_eq!(columns.iter().any(|(id, _)| *id == prop as u16), valid);
+        }
+        assert_eq!(r.timer_due_ms(), valid.then_some(1000.));
     }
 }
 
@@ -378,4 +384,46 @@ fn fallback_runs_return_when_the_bound_instant_cannot_be_formatted() {
     r.act("restore", vec![]).unwrap();
     assert_eq!(presented_width(&r, "time"), initial);
     assert_eq!(text(&r, "time"), "00:00");
+}
+
+#[test]
+fn progress_alone_schedules_the_interval_and_stops_at_its_end() {
+    let source = r#"component App
+  view
+    column
+      progress start=500 end=3000 testId="timed"
+      progress value=1 max=2 testId="fixed"
+      progress testId="spinner"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert_eq!(r.timer_due_ms(), Some(500.));
+    assert_eq!(prop(&r, "timed", PropId::Value), "0");
+    for (at, value, due) in [
+        (500., "0", Some(1500.)),
+        (1500., "0.4", Some(2500.)),
+        (2500., "0.8", Some(3000.)),
+        (4000., "1", None),
+    ] {
+        r.advance(at).unwrap();
+        assert_eq!(prop(&r, "timed", PropId::Value), value);
+        assert_eq!(prop(&r, "timed", PropId::Max), "1");
+        assert_eq!(r.timer_due_ms(), due);
+    }
+    assert_eq!(prop(&r, "fixed", PropId::Value), "1");
+    assert_eq!(prop(&r, "fixed", PropId::Max), "2");
+    let spinner = r.kernel().find_by_test_id("spinner")[0];
+    assert!(r
+        .kernel()
+        .node(spinner)
+        .unwrap()
+        .props
+        .get(PropId::Value)
+        .is_none());
 }

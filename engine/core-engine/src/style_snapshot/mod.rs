@@ -1159,29 +1159,38 @@ where
                     core_to_kernel.insert(c, r);
                     kernel_to_core.insert(r, c);
                     if let Some(row) = reader.get(slot_id) {
-                        use exact_core::scene_delta::StringProperty;
-                        use exact_kernel_style::PropId;
-                        let mut set = |prop, value: &str| {
-                            if tree
-                                .node(r)
-                                .is_some_and(|n| n.props.str(prop) != Some(value))
-                            {
-                                live_overrides.push(Op::SetProp {
-                                    id: r,
-                                    prop,
-                                    value: value.into(),
+                        use exact_core::scene_delta::{columns::Value as Column, StringProperty};
+                        use exact_kernel_style::{PropId, PropValue};
+                        let props = tree.node(r).unwrap().props;
+                        let mut set = |prop, value: Option<PropValue>| {
+                            if props.get(prop) != value.as_ref() {
+                                live_overrides.push(match value {
+                                    Some(value) => Op::SetProp { id: r, prop, value },
+                                    None => Op::ClearProp { id: r, prop },
                                 });
                             }
                         };
                         if let Some(value) = row.properties.string(StringProperty::Value) {
-                            value.with_str(|text| set(PropId::Value, text));
+                            value.with_str(|text| set(PropId::Value, Some(text.into())));
+                        }
+                        if props.contains(PropId::Start) || props.contains(PropId::End) {
+                            let columns = row.properties.carried();
+                            for prop in [PropId::Start, PropId::End, PropId::Max] {
+                                let value = match columns.as_ref().and_then(|c| c.get(prop as u16))
+                                {
+                                    Some(Column::Float(bits)) => Some(f64::from_bits(*bits).into()),
+                                    Some(Column::Str(text)) => Some(text.with_str(|s| s.into())),
+                                    _ => None,
+                                };
+                                set(prop, value);
+                            }
                         }
                         if let Some(reservation) = session.text_reservation(slot_id) {
-                            set(PropId::TextReservation, reservation);
+                            set(PropId::TextReservation, Some(reservation.into()));
                         }
                         row.text.with_str(|text| {
-                            if !text.is_empty() {
-                                set(PropId::Text, text);
+                            if !text.is_empty() && props.str(PropId::Text) != Some(text) {
+                                set(PropId::Text, Some(text.into()));
                             }
                         });
                     }
