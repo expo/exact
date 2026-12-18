@@ -167,7 +167,9 @@ fn frozen_bakes_false_and_unknown_page_fields_refuse() {
         Value::from_bytes(plan.bytes(plan.resources[0].initial)).unwrap(),
         Value::record(vec![Value::Bool(false)])
     );
-    let platform = source.replace("bool", "string").replace("frozen", "platform");
+    let platform = source
+        .replace("bool", "string")
+        .replace("frozen", "platform");
     contract::compile(&platform).unwrap();
     for field in ["unknown", "frozen"] {
         let bad = source.replace("bool", "string").replace("frozen", field);

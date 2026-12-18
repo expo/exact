@@ -580,7 +580,10 @@ fn collection_edges_name_the_required_shape_and_the_plain_feed_alternative() {
 #[test]
 fn a_hyphenated_name_no_built_in_has_says_so_before_the_module_note() {
     let style = stdout(&vocab(&["outline-width"]));
-    assert!(style.starts_with("outline-width: style attribute"), "{style}");
+    assert!(
+        style.starts_with("outline-width: style attribute"),
+        "{style}"
+    );
     let out = stdout(&vocab(&["sample-panel"]));
     assert!(
         out.starts_with("sample-panel: not a built-in tag or attribute, so a built-in tag refuses an attribute of that name; a hyphenated tag"),
