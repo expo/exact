@@ -818,22 +818,27 @@ struct TextAreaProbeMain {
 
     // UIKit must see the replacement in the live editor. Only the typed keys go to the app.
     single.text = ""
-    single.frame.size.width = 20
+    single.frame.size.width = 80
     let beforeReply = g_posted_texts.count
     var edits = [String]()
     let observe = UIAction { _ in edits.append(single.text ?? "") }
     single.addAction(observe, for: .editingChanged)
-    single.insertText("ab")
+    let typed = "abcdefghijklmnopq"
+    let upper = typed.uppercased()
+    single.insertText(typed)
     single.layoutIfNeeded()
-    s.texts[1] = "AB"
+    s.texts[1] = upper
     host.fieldFace(1)
     host.settleFields()
-    check(!single.layer.needsLayout(), "controlled reply left the caret layout pending")
+    single.layoutIfNeeded()
+    let caret = single.caretRect(for: single.endOfDocument)
+    let visible = single.convert(caret, from: single.textInputView)
+    check(single.bounds.intersects(visible), "uppercase reply hid the caret at \(visible)")
     single.insertText("7")
     single.removeAction(observe, for: .editingChanged)
-    check(edits == ["ab", "AB", "AB7"], "controlled reply reset the live editor: \(edits)")
+    check(edits == [typed, upper, upper + "7"], "controlled reply reset the live editor: \(edits)")
     let posted = g_posted_texts.dropFirst(beforeReply).map { $0.1 }
-    check(posted == ["ab", "AB7"], "controlled input posted \(posted)")
+    check(posted == [typed, upper + "7"], "controlled input posted \(posted)")
 
     // 7. Recycle each editor after an edit.
     single.isSecureTextEntry = true
