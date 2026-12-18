@@ -809,6 +809,7 @@ fn build_at(
             && !video
             && !own.packages.selected()
             && !own.wakelock
+            && !own.orientationlock
             && !image_events.any()
             && !select_control
             && !input_controls
@@ -1229,13 +1230,7 @@ fn build_at(
         if own.clipboard_writer {
             clipboard::link(prefix, &mut header, &mut registry, &mut sources);
         }
-        wakelock::link(
-            own.wakelock,
-            prefix,
-            &mut header,
-            &mut registry,
-            &mut sources,
-        )?;
+        own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
