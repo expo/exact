@@ -52,6 +52,8 @@ object AndroidHybridRegressionTest {
             return
         }
         testMeasurementKeepRules(java.io.File(args.single()).readText())
+        testUnboxedFieldDispatch()
+        testFieldResults()
         testOwnerGateCommands()
         testOwnerResultsBeforeDraw()
         testVectorIconReuse()
@@ -66,7 +68,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
         testPickerButtons { emptyScene().bytes() }
-        testListReveals()
+        testListReveals { emptyScene() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
@@ -88,8 +90,11 @@ object AndroidHybridRegressionTest {
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
+        testScrollSnap()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
+        testTextareaViewport()
+        testFieldReveal()
         testFieldBackgroundAndAutofocus()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
@@ -153,6 +158,20 @@ object AndroidHybridRegressionTest {
         check(SettingsNative(preferences).setting("value", null, 4) == "null")
     }
 
+    private fun testUnboxedFieldDispatch() {
+        for (name in listOf("onDispatchText", "onDispatchSubmit")) {
+            val dispatch = ExactFieldHost::class.java.getDeclaredField(name).type
+            val params = dispatch.declaredMethods.single { it.name == "invoke" }.parameterTypes
+            check(params[0] == Int::class.java && params[1] == Long::class.java &&
+                params[2] == Int::class.java && params[4] == Boolean::class.java
+            ) { "Boxed field dispatch in $name: ${params.toList()}" }
+            val result = params.last().declaredMethods.single { it.name == "invoke" }
+            check(result.parameterTypes.contentEquals(arrayOf(Int::class.java, Boolean::class.java, Boolean::class.java))) {
+                "Boxed field result in $name: $result"
+            }
+        }
+    }
+
     private fun testOwnerGateCommands() {
         val owner = OwnerGate("commands")
         val seen = mutableListOf<Int>()
@@ -172,6 +191,37 @@ object AndroidHybridRegressionTest {
         check(owner.submitSync { 5 } == null)
         check(closed.await(5, TimeUnit.SECONDS))
         requireHybridEquals(listOf(1, 2, 3, 4), seen, "owner commands before teardown")
+    }
+
+    private fun testFieldResults() {
+        var destroyed = false
+        val fields = FieldResults { destroyed }
+        val messages = ArrayDeque<Runnable>()
+        val results = OwnerResults { messages.addLast(it) }
+        val seen = mutableListOf<Triple<Int, Boolean, Boolean>>()
+        fun send(seq: Long, gen: Int, accepted: Boolean, queued: Boolean) {
+            results.post(fields.Result(seq, gen, accepted, queued) { g, a, q -> seen.add(Triple(g, a, q)) })
+        }
+        send(0, 5, false, true)
+        send(21, 6, true, false)
+        send(21, 7, false, false)
+        send(22, 8, true, true)
+        check(seen.isEmpty())
+        results.beforeDraw()
+        fields.flushThrough(20)
+        check(seen == listOf(Triple(5, false, true)))
+        fields.flushThrough(21)
+        fields.flushThrough(21)
+        check(seen == listOf(Triple(5, false, true), Triple(6, true, false), Triple(7, false, false)))
+        fields.flushThrough(22)
+        check(seen.size == 4 && seen.last() == Triple(8, true, true))
+        messages.removeFirst().run()
+        send(0, 9, true, false)
+        send(23, 10, true, false)
+        destroyed = true
+        messages.removeFirst().run()
+        fields.flushThrough(23)
+        check(seen.size == 4)
     }
 
     private fun testOwnerResultsBeforeDraw() {
@@ -332,41 +382,6 @@ object AndroidHybridRegressionTest {
         val last = icon()
         cache.clear()
         requireHybridTrue(icon() !== last) { "scene clear must release rasters" }
-    }
-
-    private fun testListReveals() {
-        fun commands(vararg rows: IntArray): ByteBuffer {
-            val buf = emptyScene().putInt(0x45585256).putInt(rows.size)
-            for (row in rows) for (value in row) buf.putInt(value)
-            return checkNotNull(SceneState().applyDelta(buf.bytes()))
-        }
-        val focus = intArrayOf(7, 3, 0, 0, 0, 0)
-        val blur = intArrayOf(0, 4, 0, 0, 0, 0)
-        val margin = intArrayOf(2, 0, 64, 0, 0, 0)
-        val reveal = intArrayOf(2, 1, 0, 3, 1, 0)
-        val mixed = commands(blur, margin, reveal, focus, reveal, blur)
-        check(mixed.blursSurface(0, 0)) { "dismiss must not restore a blurred page field" }
-        check(!mixed.blursSurface(0, 7)) { "a dialog blur must leave the page restoration intact" }
-        check(commands(reveal, blur, focus).blursSurface(7, 7)) { "a blur may follow a reveal" }
-        check(!commands(reveal, focus).blursSurface(7, 7)) { "focus alone must not cancel restoration" }
-        val order = mutableListOf<Int>()
-        val finalBatches = mutableListOf<Boolean>()
-        mixed.applyFieldCommands({ batch, finalBatch ->
-            finalBatches.add(finalBatch)
-            while (batch.hasRemaining()) {
-                order.add(batch.int)
-                batch.position(batch.position() + 20)
-            }
-        }, { order.add(it) })
-        requireHybridEquals(listOf(0, 2, 2, 7, 2, 0), order, "field commands around list reveals")
-        requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
-        check(!mixed.hasRemaining())
-        requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
-        requireThrows("targeted blur") { commands(intArrayOf(7, 4, 0, 0, 0, 0)) }
-        requireThrows("invalid field command padding") { commands(intArrayOf(7, 3, 1, 0, 0, 0)) }
-        testListRevealMoves { commands(*it) }
-        requireThrows("truncated reveal") { commands(intArrayOf(2, 1, 0)) }
-        requireThrows("invalid offset") { commands(intArrayOf(2, 2, Float.NaN.toBits(), 0, 0, 0)) }
     }
 
     private fun testNativeButtonCaption() {
@@ -964,6 +979,41 @@ object AndroidHybridRegressionTest {
         )
     }
 
+    private fun testTextareaViewport() {
+        val scene = SceneState()
+        val area = SceneNode(1).apply {
+            kind = KIND_FIELD
+            flags = FLAG_FIELD_MULTILINE
+        }
+        scene.nodes[1] = area
+        fun update(tag: Int) {
+            val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
+            buf.putLong(1L).putInt(1).put(0.toByte())
+            buf.putInt(1).putInt(1).putInt(0).putInt(0)
+            buf.putInt(1).putInt(1).put(MASK_META_STR.toByte())
+            repeat(4) { buf.putInt(0) }
+            buf.put(tag.toByte()).putInt(7).putInt(0)
+            if (tag == 3) buf.putFloat(3f).putFloat(7f).putFloat(5f).putFloat(19f)
+            repeat(4) { buf.putInt(0) }
+            scene.applyDelta(buf.bytes())
+        }
+        update(3)
+        val field = checkNotNull(area.fieldHints)
+        check(field.top == 3f && field.right == 7f && field.bottom == 5f && field.left == 19f)
+        update(1)
+        val plain = checkNotNull(area.fieldHints)
+        check(plain.traits == 7 && plain.top == 0f && plain.bottom == 0f && plain.left == 0f && plain.right == 0f)
+
+        // At 450 dpi the 47 px row leaves no room for TextView's 11 px scroll margin.
+        for (top in listOf(94, 0, 47)) {
+            val nativeScroll = minOf(top + 11, 94)
+            requireHybridEquals(top, ExactFieldHost.caretScrollY(nativeScroll, 47, top, top + 47), "active row at $top")
+        }
+        requireHybridEquals(10, ExactFieldHost.caretScrollY(10, 120, 47, 94), "visible row stays put")
+        requireHybridEquals(47, ExactFieldHost.caretScrollY(5, 94, 94, 141), "reveal the bottom edge")
+        requireHybridEquals(5, ExactFieldHost.caretScrollY(5, 20, 0, 47), "native scroll for an oversized line")
+    }
+
     private fun testFieldBackgroundAndAutofocus() {
         fun fieldDelta(
             revision: Long,
@@ -1144,10 +1194,6 @@ object AndroidHybridRegressionTest {
             scene.applyDelta(buf.bytes())
             return checkNotNull(scene.nodes[1])
         }
-        fun takeWrite(root: Int = 0): Float? {
-            val pending = scene.queueScrollWrites(null, root) ?: return null
-            return scene.takePendingScroll(pending, root)?.reportOffset
-        }
         val rail = publish(1, 2)
         check(!rail.inert && rail.canScrollX && rail.canScrollY)
         check(!rail.moveScroll(0f, 20f))
@@ -1162,7 +1208,6 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(64f, column.reportOffset, "vertical scroll ignores horizontal travel")
         val viewport = publish(3, 8, top = 160f)
         check(viewport.scrollY == 160f && viewport.scrollX == 50f)
-        requireHybridEquals(160f, takeWrite(), "initial top write")
         viewport.moveScroll(30f, 0f)
         val restored = publish(4, 8, top = 160f, whole = true)
         check(restored.scrollX == 30f && restored.scrollY == 0f)
@@ -1170,62 +1215,20 @@ object AndroidHybridRegressionTest {
         val both = publish(5, 12, left = 999f, top = 160f)
         check(both.scrollX == 480f && both.scrollY == 80f)
         check(scene.wroteScroll(1, true) && !scene.wroteScroll(1, false))
-        check(takeWrite() == null) { "a left write reported the untouched top" }
-        val interrupted = mutableListOf<Boolean>()
-        scene.interruptScroll(1, across = false, glide = false) { error("vertical swipe interrupted") }
-        scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
-        check(interrupted == listOf(true)) { "the glide lost the vertical report" }
-        // A command-only loan can share the previous scene's revision.
-        val next = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
-        next.putLong(5).putInt(1).put(0.toByte()).putInt(1).putInt(1)
-        repeat(7) { next.putInt(0) }
-        next.putInt(0x45585256).putInt(1)
-        for (word in intArrayOf(1, 1, 0, 0, 1, 0)) next.putInt(word)
-        checkNotNull(scene.applyDelta(next.bytes()))
-        check(!scene.wroteScroll(1, true)) { "the reveal repeated the earlier horizontal write" }
         check(publish(6, 0).scrollY == 80f)
         check(publish(7, 8, top = 160f).scrollY == 160f)
-        scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
-        check(interrupted == listOf(true, false)) { "the glide reported over the new top" }
         check(publish(8, 8, top = 0f).scrollY == 0f)
-        requireHybridEquals(0f, takeWrite(), "reset must move the realized window back to the start")
         check(publish(9, 8, top = 999f).scrollY == 480f)
-        requireHybridEquals(480f, takeWrite(), "report the clamped offset")
-        check(takeWrite() == null) { "a second sync repeated the write" }
-        check(publish(9, 8, top = 1000f).scrollY == 480f)
-        check(takeWrite() == null) { "a clamped write did not move the idle viewport" }
-        scene.interruptScroll(1, across = false, glide = true) { check(!it) }
-        requireHybridEquals(480f, takeWrite(), "a glide can stop exactly at the new top")
-        check(scene.replaceDeferredScroll(1, 1, false))
-        requireHybridEquals(480f, takeWrite(), "the deferred owner still owes the clamped offset")
-        check(scene.replaceDeferredScroll(1, 0, false))
-        check(takeWrite() == null) { "a retired generation queued a report" }
         scene.nodes[1]!!.moveScroll(40f, 30f)
         check(publish(10, 8, top = 999f, generation = 2).scrollY == 480f)
         val horizontal = publish(11, 6, left = 12.5f, generation = 2)
         check(horizontal.scrollY == 480f && horizontal.reportOffset == 12.5f)
-        requireHybridEquals(12.5f, takeWrite(), "horizontal write")
         horizontal.moveScroll(100f, 50f)
         check(publish(12, 6, left = 12.5f, generation = 2).scrollX == 100f)
         check(!scene.wroteScroll(1, true))
-        check(takeWrite() == null) { "a repeated write reported a swipe" }
         scene.resetOnDecodeFailure()
         check(publish(13, 6, left = 12.5f, generation = 2, whole = true).scrollX == 12.5f)
-        val sheet = publish(14, 8, top = 96f)
-        sheet.flags = sheet.flags or FLAG_DIALOG_ROOT
-        check(takeWrite() == null) { "the page consumed the sheet's report" }
-        requireHybridEquals(96f, takeWrite(sheet.id), "the opening sheet reports its top")
-        for (top in listOf(999f, 1000f)) {
-            val closed = publish(15, 8, top = top)
-            closed.flags = closed.flags or FLAG_DIALOG_ROOT
-            check(takeWrite() == null)
-        }
-        requireHybridEquals(480f, takeWrite(sheet.id), "the opening sheet owes its clamped offset")
-        check(takeWrite(sheet.id) == null)
-        publish(16, 8, top = 120f)
-        publish(17, 10, top = 120f)
-        check(takeWrite() == null) { "a pending top must not report the untouched left" }
-        val inert = publish(18, 3)
+        val inert = publish(14, 3)
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)

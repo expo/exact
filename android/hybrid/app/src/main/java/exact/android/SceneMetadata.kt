@@ -116,6 +116,15 @@ internal fun applyAccessibilityNodeRoleAndRange(info: AccessibilityNodeInfo, nod
     }
 }
 
+internal class FieldHints(
+    val traits: Int,
+    val placeholderColor: Int,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+    val left: Float = 0f,
+)
+
 // Validate the entire batch before changing focus or moving a viewport.
 internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x45585256) return null

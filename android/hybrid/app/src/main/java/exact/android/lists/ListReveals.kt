@@ -38,7 +38,7 @@ private class RowReveal(
 ) {
     // Resolve the complete chain before moving anything. A hidden outer scroller
     // must not let an inner view move under a closed dialog or a retired route.
-    fun steps(scene: SceneState, settled: Boolean = false): List<ListStep> {
+    fun steps(scene: SceneState, root: Int, settled: Boolean = false): List<ListStep> {
         val row = scene.nodes[id] ?: return emptyList()
         if (row.generation != generation || row.width <= 0f || row.height <= 0f) return emptyList()
         val margin = edges[id]
@@ -47,7 +47,7 @@ private class RowReveal(
         val width = (row.width + row.x - x + (margin?.get(1) ?: 0f)).coerceAtLeast(0f)
         val height = (row.height + row.y - y + (margin?.get(2) ?: 0f)).coerceAtLeast(0f)
         val steps = ArrayList<ListStep>()
-        val attached = scene.walkScrollChain(row, 0) { node ->
+        val attached = scene.walkScrollChain(row, root) { node ->
             if (node !== row) {
                 if (node.isScrollable && (offset == null || steps.isEmpty())) {
                     if (node.width <= 0f || node.height <= 0f) return emptyList()
@@ -78,8 +78,8 @@ private class RowReveal(
         return if (attached) steps else emptyList()
     }
 
-    fun landing(scene: SceneState, owner: Int, gen: Int): ListLanding = {
-        steps(scene, settled = true).firstOrNull { it.owner.id == owner && it.owner.generation == gen }?.let {
+    fun landing(scene: SceneState, root: Int, owner: Int, gen: Int): ListLanding = {
+        steps(scene, root, settled = true).firstOrNull { it.owner.id == owner && it.owner.generation == gen }?.let {
             it.left to it.top
         }
     }
@@ -92,6 +92,7 @@ internal fun SceneState.revealRows(
     reportDrag: (SceneNode) -> Unit,
     glideId: Int,
     stopGlide: () -> Unit,
+    root: Int = 0,
     move: (SceneNode, Float, Float, ListLanding?) -> Unit,
 ) {
     var edges = HashMap<Int, FloatArray>()
@@ -110,7 +111,7 @@ internal fun SceneState.revealRows(
         if (row != null) {
             val reveal = RowReveal(id, row.generation, block, inline, if (kind == 2) Float.fromBits(block) else null, edges)
             // The new destination can be exactly where a previous glide is passing.
-            val steps = reveal.steps(this).filter { step ->
+            val steps = reveal.steps(this, root).filter { step ->
                 val moving = step.left != step.owner.scrollX || step.top != step.owner.scrollY
                 if (!moving && step.owner.id == glideId) stopGlide()
                 moving
@@ -123,7 +124,7 @@ internal fun SceneState.revealRows(
                 // One OverScroller drives the canvas. Finish inner moves before
                 // animating the outermost move, which depends on their endpoints.
                 val animate = smooth && !fingerDown && !buf.hasRemaining() && owner === steps.last().owner
-                val landing = if (animate) reveal.landing(this, owner.id, owner.generation) else null
+                val landing = if (animate) reveal.landing(this, root, owner.id, owner.generation) else null
                 move(owner, left, top, landing)
             }
         }
