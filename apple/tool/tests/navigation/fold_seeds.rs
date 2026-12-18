@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 24] {
+) -> [(PathBuf, &'static str, bool); 26] {
     [
         (
             "clipped_title",
@@ -46,6 +46,18 @@ pub fn viewport_seeds(
             "shift.x == 0 ? after.left : before.left",
             "before.left",
             "credited inset exchange moved",
+        ),
+        (
+            "short_list_strip",
+            "parent.contentSize.width <= parent.bounds.width,",
+            "parent.contentSize.width <= parent.bounds.width, parent.contentSize.height > parent.bounds.height,",
+            "a fitting list clipped the gallery at the safe edge",
+        ),
+        (
+            "wide_list_strip",
+            "parent.contentSize.width <= parent.bounds.width,",
+            "true,",
+            "a scrolling parent lent its horizontal clearance",
         ),
         (
             "staged_strip",
