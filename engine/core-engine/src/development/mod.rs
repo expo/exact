@@ -485,7 +485,6 @@ impl CoreEngine {
                 dev.autofocus = Some(Box::default());
             }
             dev.scroll_requests = authored_scroll::bound(&app.plan).then(BTreeMap::new);
-            dev.offline_images = offline_images::configured(&app.plan);
             if app
                 .plan
                 .handlers

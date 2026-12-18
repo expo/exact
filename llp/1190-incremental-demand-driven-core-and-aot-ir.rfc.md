@@ -105,6 +105,8 @@ When a conditional returns fixed colours, the product generator includes every r
 
 Only an open border, background, pressed background or text colour links the sRGB parser (`only_open_colours_link_the_srgb_parser`). It shares the literal reader’s hex, named, RGB, HSL and HWB rules and reads both colours of a `light-dark()` pair. A malformed colour refuses the whole turn, including any text change from the same press (`live_border_and_label_commit_together_on_press`).
 
+On each border side, an `includes()` condition can choose between two literal colours. Whether the condition appears inline or in a `derive`, UIKit and AppKit links carry both colours without the runtime parser. Android needs no dynamic palette for that choice. If either branch uses `currentcolor`, a visible solid border needs a literal text colour or a host that supports colour roles (`includes_keeps_border_colour_choices_closed_on_every_side`).
+
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
 
 When `top(nav)` chooses a font size, the generator checks both alternatives for named text styles. It links the reader for those styles even if only the second tab uses one. Two fixed sizes need no reader (`route_font_size_checks_closed_alternatives_for_named_text_styles`). For `min(-exact-body, 19px)`, the scene follows the host body size up to 19 px across tab changes and resizes (`route_font_size_tracks_the_selected_tab_and_the_host_body`).
@@ -601,6 +603,12 @@ When a design edit renumbers strings, the running session applies the new token 
 | `calc()` and data-driven values | Compile a typed expression over scalar, length, color, custom-property and layout inputs. Validate units and result types. A reply field with a declared color domain can decode its permitted hex representation into a color word at ingestion. A style binding consumes the typed word. |
 
 A change can reach every site that actually depends on it. No global restyle walk discovers those sites. Precompile finite string alternatives. Before Slice 3, audit every corpus plan for arbitrary dynamic style strings and record the app, source site, accepted domain and disposition, including an explicit empty result if none exist. Type the input, enumerate alternatives or leave the app on interim with a source diagnostic. A shipped app never parses free-form CSS text.
+
+A `width` guard may read a list or string length. The product compiles both
+widths before mount because the length only selects between them. In
+`list_length_selects_a_calculated_width_on_mount_and_update`, a 390-point
+viewport gives two rows 294 points each. Removing one widens the other
+to 342 points.
 
 A display binding can match an optional root state slot outside a region. The `some` arm discards its payload and the `none` arm discards the empty option. Each arm leaves a distinct literal at the same return. Admission checks both jumps and parses both keywords before selecting the layout solver. Only a product with such a match selects `OPTIONAL_DISPLAY`. An ordinary comparison with `none` needs no such link (`engine/core-products/tests/selection.rs`).
 
@@ -1208,9 +1216,12 @@ AppKit admits a layout `pan` without a gesture program or pointer handler. The t
 A press may take a trailing `MouseEvent`. Resolve the mounted component
 action and its bound arguments before checking whether the action needs
 this record. Two uses of one row can have different signatures. Fill an
-unsupplied record with false modifiers and zero client coordinates for
-keyboard or assistive activation. An AppKit mouse activation carries
-finite client x and y followed by the four integral modifier bits. Check
+unsupplied record with false modifiers, zero client coordinates and a
+zero click count for keyboard or assistive activation without a pointer.
+On web and AppKit, `detail` is the platform click count. Refuse reads at
+check time on hosts that cannot distinguish these activations. An AppKit
+mouse activation carries finite client x and y, the four integral
+modifier bits and a positive integer click count, in that order. Check
 the payload before action delivery. Bind the fields in declaration order
 and retain the original input for replay.
 
