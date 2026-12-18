@@ -389,6 +389,15 @@ struct Contribution {
     bytes_in_output: u64,
 }
 
+fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
+    let meta: Metafile = serde_json::from_slice(&fs::read(stage.join("meta.json"))?)
+        .map_err(|e| bundle_error(format!("invalid metafile: {e}")))?;
+    for path in meta.inputs.keys() {
+        snapshot::input(stage, path)?;
+    }
+    Ok(meta)
+}
+
 fn run_bundler(
     tools: &Tools,
     stage: &Path,
@@ -423,16 +432,12 @@ fn run_bundler(
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let mut meta: Metafile = serde_json::from_slice(&fs::read(stage.join("meta.json"))?)
-        .map_err(|e| bundle_error(format!("invalid metafile: {e}")))?;
+    let mut meta = checked_metafile(stage)?;
     let output_names: Vec<_> = meta.outputs.keys().map(String::as_str).collect();
     if output_names != [BUNDLE_FILENAME, MAP] {
         return Err(bundle_error(format!(
             "expected only {BUNDLE_FILENAME} and its source map, got {output_names:?}"
         )));
-    }
-    for path in meta.inputs.keys() {
-        snapshot::input(stage, path)?;
     }
     let out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
