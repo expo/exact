@@ -316,11 +316,11 @@ where
         let before = self.recorded();
         let (verdict, halted) = self.clock_due_armed(&arm, end, arrival);
         self.timing.arm.retire();
-        if self.timing.clock.is_none() && !halted {
-            let needs_turn = self.recorded() == before;
+        if !halted && self.timing.clock.is_none() {
+            let empty = self.recorded() == before;
             let session = self.session.as_mut().expect("open session");
             let remaining = (end - session.now()).max(0.);
-            if needs_turn || remaining > 0. {
+            if empty || remaining > 0. {
                 let _ = session.advance(remaining);
                 let now_ms = session.now();
                 let firing = ClockFiring {
@@ -425,14 +425,7 @@ where
         {
             return Verdict::AppRefused;
         }
-        let verdict = self.replay_single_clock_step(firing, step);
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        self.apply_authored_offsets();
-        verdict
+        self.replay_single_clock_step(firing, step)
     }
 
     pub(super) fn post_worker_input(
