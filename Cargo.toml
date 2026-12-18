@@ -305,3 +305,4 @@ incremental = true
 strip = false
 [profile.host-dev.build-override]
 strip = false
+opt-level = 3
