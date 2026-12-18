@@ -157,7 +157,7 @@ fn viewport_only(plan: &Plan) -> bool {
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
-    menus: bool,
+    collection_commands: bool,
     other_commands: bool,
 }
 
@@ -171,19 +171,24 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use PropId::*;
     let mut motion = false;
-    let mut menus = false;
+    let mut collection_commands = false;
     let mut other_commands = exact_core_link::plan_uses_open_window(plan) || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
             Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
-            Some(AccessibilityKeyShortcuts) => menus |= !drawing,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => menus = true,
+            Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(Type) => {
                 if let Some(id) =
                     exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
                 {
-                    other_commands |= command_control(plan.str(exact_plan::StrId(id)));
+                    let name = plan.str(exact_plan::StrId(id));
+                    if name == "file" {
+                        other_commands |= cfg!(feature = "commands");
+                    } else {
+                        collection_commands |= command_control(name);
+                    }
                 }
             }
             _ => {}
@@ -198,7 +203,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     });
     Interactions {
         motion,
-        menus,
+        collection_commands,
         other_commands,
     }
 }
@@ -623,7 +628,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     let drawing = false;
     let Interactions {
         motion,
-        menus,
+        collection_commands,
         other_commands,
     } = interactions(p, drawing);
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
@@ -636,7 +641,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     {
         return Err("Linux application requires a data provider".into());
     }
-    if menus || other_commands || app.workspace.is_some() {
+    if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
             provider if provider.collection() && !other_commands && app.workspace.is_none() => {}
