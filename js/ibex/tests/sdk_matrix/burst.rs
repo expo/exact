@@ -2,9 +2,7 @@
 //!
 //! Cost law of a burst of `N` calls of one fixture on one engine: one module evaluation and
 //! one template capture (an eligible module) or `N` fresh evaluations (an ineligible one),
-//! `N` template resets or none, the same pumps on every call, the same fuel on calls `2..N`
-//! and no more on call 1 (so a warm cache that only the first call fills is refused), the
-//! same charged bytes
+//! `N` template resets or none, the same fuel and pumps on every call, the same charged bytes
 //! on calls `2..N`, and each call's answer, host effects, console lines and entropy draws
 //! equal to a fresh evaluation's.
 use super::replay::{self, Fixture, ReplayHost, Run};
@@ -46,14 +44,7 @@ pub fn check_calls(fixture: &Fixture, runs: &[Run], fresh: &[Run]) -> Vec<String
                 fresh[index].effects()
             ));
         }
-        // Call 1 may spend less than call 2, never more (`pinned_ibex_spends_more_after_the_
-        // first_pumped_call`): a cache that call 1 fills makes call 1 the dearer.
-        let fuel_differs = if index == 0 {
-            run.fuel > steady.fuel
-        } else {
-            run.fuel != steady.fuel
-        };
-        if fuel_differs || run.pumps != steady.pumps {
+        if run.fuel != steady.fuel || run.pumps != steady.pumps {
             failures.push(format!(
                 "call {call}: fuel and pumps {:?} differ from call 2's {:?}",
                 (run.fuel, run.pumps),
