@@ -2,11 +2,11 @@
 //! breaker qualifies on Windows. A hard break bounds shaping context.
 use super::{line::Navigation, prepare::Key, require, Decoration, Line, Motion, Reveal, Store};
 use ropey::{Rope, RopeSlice};
-use std::{collections::VecDeque, ops::Range};
+use std::{cell::OnceCell, collections::VecDeque, ops::Range, rc::Rc};
 use windows::Win32::{
     Foundation::*,
     Graphics::{
-        Direct2D::{Common::D2D1_COLOR_F, ID2D1DCRenderTarget},
+        Direct2D::{Common::D2D1_COLOR_F, ID2D1DCRenderTarget, ID2D1SolidColorBrush},
         DirectWrite::*,
         Gdi::*,
     },
@@ -21,14 +21,7 @@ fn background(line: RopeSlice<'_>) -> bool {
     units >= 4096 || super::fallback::defer_layout(units, line.chunks().flat_map(str::encode_utf16))
 }
 
-pub(super) fn content(line: RopeSlice<'_>) -> RopeSlice<'_> {
-    let mut tail = line.chars_at(line.len_chars());
-    if tail.prev() != Some('\n') {
-        return line;
-    }
-    let breaks = 1 + usize::from(tail.prev() == Some('\r'));
-    line.slice(..line.len_chars() - breaks)
-}
+pub(super) use crate::content;
 
 // Keep a snapshot of just this paragraph until DirectWrite needs
 // UTF-16. A superseding edit can then skip the conversion entirely.
@@ -69,19 +62,69 @@ pub(super) struct Hit {
     pub trailing: bool,
 }
 
+impl Decoration {
+    pub(super) fn color(&self) -> D2D1_COLOR_F {
+        let [r, g, b, a] = self.rgba.to_be_bytes().map(|n| n as f32 / 255.);
+        D2D1_COLOR_F { r, g, b, a }
+    }
+}
+
+type Effect = (Decoration, ID2D1SolidColorBrush);
+type Effects = Option<Rc<[Effect]>>;
+
 pub(super) struct Paragraph {
     number: usize,
     start: usize,
     next: usize,
     text: Text,
-    decorations: Vec<Decoration>,
+    effects: Effects,
     pub layout: IDWriteTextLayout,
+    // Soft wraps belong to this layout. An earlier edit can move
+    // the paragraph or change its line ending without reshaping it.
+    wraps: OnceCell<Rc<[u32]>>,
     pub x: f32,
     pub y: f32,
     pub height: f32,
 }
 
 impl Paragraph {
+    pub(super) fn effects(&self) -> &[Effect] {
+        self.effects.as_deref().unwrap_or_default()
+    }
+
+    fn wraps(&self, pitch: f32) -> Result<&[u32]> {
+        let wraps = if let Some(wraps) = self.wraps.get() {
+            wraps
+        } else {
+            let mut rows =
+                vec![DWRITE_LINE_METRICS::default(); (self.height / pitch).ceil() as usize + 1];
+            let mut count = 0;
+            unsafe {
+                self.layout.GetLineMetrics(Some(&mut rows), &mut count)?;
+            }
+            self.wraps.get_or_init(|| {
+                let mut units = 0;
+                rows[..count.saturating_sub(1) as usize]
+                    .iter()
+                    .map(|row| {
+                        units += row.length;
+                        units
+                    })
+                    .collect()
+            })
+        };
+        // A final separator can leave an empty DirectWrite row at
+        // the document end. It adds no second stop at that offset.
+        let wraps = wraps.as_ref();
+        if wraps
+            .last()
+            .is_some_and(|&n| self.start + n as usize == self.next)
+        {
+            return Ok(&wraps[..wraps.len() - 1]);
+        }
+        Ok(wraps)
+    }
+
     fn origin(&self) -> (usize, f32, f32) {
         (self.start, self.x, self.y)
     }
@@ -183,6 +226,8 @@ pub(super) struct Layout {
 
 struct Builder<'a> {
     source: Rope,
+    #[cfg(feature = "markdown")]
+    markdown: Option<crate::Markdown>,
     cache: [Option<&'a Layout>; 3],
     renderer: &'a Line,
     format: IDWriteTextFormat,
@@ -262,39 +307,52 @@ impl Builder<'_> {
             (Text::Deferred(line.into()), Vec::new())
         } else {
             let text: Vec<_> = line.chunks().flat_map(str::encode_utf16).collect();
-            let decorations = (self.renderer.decorate)(number, &text);
+            let decorate = || (self.renderer.decorate)(number, &text);
+            #[cfg(feature = "markdown")]
+            let decorations = self
+                .markdown
+                .as_mut()
+                .map_or_else(decorate, |m| m.line(number));
+            #[cfg(not(feature = "markdown"))]
+            let decorations = decorate();
             (Text::Local(text), decorations)
         };
         let cached = self.cached(number, matches!(text, Text::Deferred(_)), |p, unchanged| {
-            p.decorations == decorations && (unchanged || p.text == text)
+            (unchanged || p.text == text)
+                && p.effects().iter().map(|(span, _)| span).eq(&decorations)
         });
-        let (layout, height) = if let Some(p) = cached {
-            (p.layout.clone(), p.height)
+        let wraps = cached.map(|p| p.wraps.clone()).unwrap_or_default();
+        let (layout, height, effects) = if let Some(p) = cached {
+            (p.layout.clone(), p.height, p.effects.clone())
         } else {
             self.shaped += 1;
             match &text {
-                Text::Deferred(source) => self
-                    .renderer
-                    .prepare
-                    .as_ref()
-                    .ok_or(E_UNEXPECTED)?
-                    .paragraph(
-                        self.key,
-                        number,
-                        source,
-                        &self.renderer.factory,
-                        &self.format,
-                        self.queued_span,
-                    )?,
-                Text::Local(units) => self.local_layout(units, &decorations)?,
+                Text::Deferred(source) => {
+                    let (layout, height) = self
+                        .renderer
+                        .prepare
+                        .as_ref()
+                        .ok_or(E_UNEXPECTED)?
+                        .paragraph(
+                            self.key,
+                            number,
+                            source,
+                            &self.renderer.factory,
+                            &self.format,
+                            self.queued_span,
+                        )?;
+                    (layout, height, None)
+                }
+                Text::Local(units) => self.local_layout(units, decorations)?,
             }
         };
         Ok(Paragraph {
+            wraps,
             number,
             start,
             next,
             text,
-            decorations,
+            effects,
             layout,
             x: 0.,
             y: 0.,
@@ -305,13 +363,14 @@ impl Builder<'_> {
     fn local_layout(
         &self,
         text: &[u16],
-        decorations: &[Decoration],
-    ) -> Result<(IDWriteTextLayout, f32)> {
+        decorations: Vec<Decoration>,
+    ) -> Result<(IDWriteTextLayout, f32, Effects)> {
         unsafe {
             let layout =
                 self.renderer
                     .factory
                     .CreateTextLayout(text, &self.format, self.width, f32::MAX)?;
+            let mut effects = Vec::with_capacity(decorations.len());
             for span in decorations {
                 let boundary =
                     |i: usize| i <= text.len() && !matches!(text.get(i), Some(0xdc00..=0xdfff));
@@ -324,15 +383,21 @@ impl Builder<'_> {
                     startPosition: span.range.start as u32,
                     length: span.range.len() as u32,
                 };
-                let [r, g, b, a] = span.rgba.to_be_bytes().map(|n| n as f32 / 255.);
                 let brush = self
                     .renderer
                     .target
-                    .CreateSolidColorBrush(&D2D1_COLOR_F { r, g, b, a }, None)?;
+                    .CreateSolidColorBrush(&span.color(), None)?;
                 layout.SetDrawingEffect(&brush, range)?;
+                if span.bold {
+                    layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
+                }
+                if span.strike {
+                    layout.SetStrikethrough(true, range)?;
+                }
                 if span.italic {
                     layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
                 }
+                effects.push((span, brush));
             }
             let plain = if self.renderer.prepare.is_some() {
                 text
@@ -341,7 +406,8 @@ impl Builder<'_> {
             };
             let metrics = super::fallback::measure(&self.renderer.factory, &layout, plain, None)?;
             require(metrics.height > 0.)?;
-            Ok((layout, metrics.height))
+            let effects = (!effects.is_empty()).then(|| effects.into());
+            Ok((layout, metrics.height, effects))
         }
     }
 
@@ -369,10 +435,11 @@ impl Layout {
         caret_width: i32,
         navigation: Navigation,
     ) -> Result<Self> {
-        let (source, selection, revision) = {
-            let doc = store.document.borrow();
-            (doc.text.clone(), doc.selection(), doc.revision())
-        };
+        let doc = store.document.borrow();
+        let (source, selection, revision) = (doc.text.clone(), doc.selection(), doc.revision());
+        #[cfg(feature = "markdown")]
+        let markdown = doc.markdown();
+        drop(doc);
         let active_end = store.active_end(&selection);
         // Reflow can retire every layout while the reader is several
         // screens away from the caret. Keys still need the caret's rows.
@@ -461,6 +528,8 @@ impl Layout {
         };
         let mut builder = Builder {
             source,
+            #[cfg(feature = "markdown")]
+            markdown,
             cache: [old, recent, older],
             renderer,
             format,
@@ -841,37 +910,43 @@ impl Layout {
         Ok((boxes, clipped))
     }
 
-    pub(super) fn line_stop(
+    pub(super) fn paragraph_range(&self) -> Range<usize> {
+        let start = self.paragraphs[0].number;
+        start..start + self.paragraphs.len()
+    }
+
+    pub(super) fn line_steps(
         &self,
         number: usize,
         at: usize,
         forward: bool,
-    ) -> Result<Option<usize>> {
-        let Some(p) = self.paragraphs.iter().find(|p| p.number == number) else {
+        limit: usize,
+    ) -> Result<Option<(usize, usize)>> {
+        let Some(p) = number
+            .checked_sub(self.paragraphs[0].number)
+            .and_then(|i| self.paragraphs.get(i))
+        else {
             return Ok(None);
         };
-        let mut rows =
-            vec![DWRITE_LINE_METRICS::default(); (p.height / self.pitch).ceil() as usize + 1];
-        let mut count = 0;
-        unsafe {
-            p.layout.GetLineMetrics(Some(&mut rows), &mut count)?;
+        let wraps = p.wraps(self.pitch)?;
+        // At a shared edge the direction picks the row to enter.
+        let index = wraps.partition_point(|&offset| {
+            let end = p.start + offset as usize;
+            end < at || (forward && end == at)
+        });
+        if forward {
+            let steps = limit.min(wraps.len() + 1 - index);
+            let end = wraps
+                .get(index + steps - 1)
+                .map_or(p.next, |&n| p.start + n as usize);
+            Ok(Some((end, steps)))
+        } else {
+            let steps = limit.min(index + 1);
+            let start = index
+                .checked_sub(steps)
+                .map_or(p.start, |i| p.start + wraps[i] as usize);
+            Ok(Some((start, steps)))
         }
-        let mut start = p.start;
-        for (i, row) in rows[..count as usize].iter().enumerate() {
-            let end = if i + 1 == count as usize {
-                p.next
-            } else {
-                start + row.length as usize
-            };
-            if forward && end > at {
-                return Ok(Some(end));
-            }
-            if !forward && end >= at {
-                return Ok(Some(start));
-            }
-            start = end;
-        }
-        Ok(None)
     }
 
     pub(super) fn visible_spans(&self) -> Result<Vec<Range<usize>>> {
@@ -1118,6 +1193,24 @@ fn inward(doc: &crate::Document, at: usize, forward: bool, crossing: bool) -> Op
 impl Store {
     fn early_arrow(&self, at: usize, right: bool) -> Option<Hit> {
         let doc = self.document.borrow();
+        // Moving into the letter on this side of the caret cannot
+        // cross a wrap. The opposite key may enter another row or run.
+        let forward = !self.trailing.get();
+        let next = doc.adjacent(at, forward).ok()?;
+        if next != at {
+            let i = doc.text.utf16_cu_to_char(at.min(next));
+            let c = doc.text.char(i);
+            if at.abs_diff(next) == c.len_utf16()
+                && super::edge::letter_rtl(c) == Some(right != forward)
+                && doc.adjacent(next, !forward).ok() == Some(at)
+                && self.implicit(&doc)
+            {
+                return Some(Hit {
+                    at: next,
+                    trailing: forward,
+                });
+            }
+        }
         if self.multiline {
             let next = inward(&doc, at, right, false)?;
             return self.implicit(&doc).then_some(Hit {
@@ -1178,13 +1271,31 @@ impl Store {
                 at: if right { range.end } else { range.start },
                 trailing: false,
             };
-            if self.multiline && self.preparing() && !self.is_composing() {
-                // Across a hard break, the two ends are on different rows
-                // even if the runs on both sides read right to left.
+            if self.preparing() && !self.is_composing() {
                 let doc = self.document.borrow();
-                let line = |i| doc.text.char_to_line(doc.text.utf16_cu_to_char(i));
-                if line(range.start) != line(range.end) {
-                    return Ok(boundary);
+                let text = &doc.text;
+                let start = text.utf16_cu_to_char(range.start);
+                let end = text.utf16_cu_to_char(range.end);
+                if text.char_to_line(start) != text.char_to_line(end) {
+                    // A hard break puts the endpoints on different rows.
+                    if self.multiline {
+                        return Ok(boundary);
+                    }
+                } else if layout.is_none() {
+                    // A visible level-zero letter at either edge separates
+                    // the two hits even if the intervening runs reverse.
+                    let last = text.char(end - 1);
+                    let inside_break = last == '\r' && text.get_char(end) == Some('\n');
+                    if !inside_break
+                        && (super::edge::base_letter(text.char(start))
+                            || super::edge::base_letter(last))
+                        && self.implicit(&doc)
+                    {
+                        return Ok(Hit {
+                            trailing: right,
+                            ..boundary
+                        });
+                    }
                 }
             }
             if let Some(view) = layout {
@@ -1192,7 +1303,15 @@ impl Store {
                 if range.start >= p.start && range.end <= p.end() {
                     let (x1, y1, _) = p.position(range.start, false)?;
                     let (x2, y2, _) = p.position(range.end, true)?;
-                    let end = right == ((y2, x2) > (y1, x1));
+                    // Fallback fonts can give two hits on one line different
+                    // heights. If the last hit is no farther right, check for
+                    // a line break before treating it as a later row.
+                    let forward = x2 > x1
+                        || (y1 != y2
+                            && view
+                                .line_steps(p.number, range.start, true, 1)?
+                                .is_some_and(|(stop, _)| stop < range.end));
+                    let end = right == forward;
                     return Ok(Hit {
                         at: if end { range.end } else { range.start },
                         trailing: end,
