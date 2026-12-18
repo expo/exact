@@ -127,6 +127,15 @@ func closeOrientationLock(_ view: SessionView) {
   host.apply(host.policy.receive(view.identity, nil))
 }
 
+extension ScreenController {
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    guard let window = viewIfLoaded?.window, let host = WindowOrientation.attached(window) else {
+      return super.supportedInterfaceOrientations
+    }
+    return InterfaceDirections.mask(host.policy.mask)
+  }
+}
+
 extension AppDelegate {
   func application(
     _ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?
@@ -181,11 +190,13 @@ extension SceneDelegate {
     } else {
       supported = UIApplication.shared.supportedInterfaceOrientations(for: window)
     }
+    let controller = screen.supportedInterfaceOrientations
     write([
       "manifest": InterfaceDirections.bits(host.manifest),
       "platform": InterfaceDirections.bits(host.platform),
       "mask": host.policy.mask,
-      "supported": InterfaceDirections.bits(supported),
+      "controller": InterfaceDirections.bits(controller),
+      "supported": InterfaceDirections.bits(supported.intersection(controller)),
       "observed": observed,
       "right": direction == .landscapeRight,
       "left": direction == .landscapeLeft,

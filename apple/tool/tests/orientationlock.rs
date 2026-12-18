@@ -84,7 +84,8 @@ fn orientationlock_matches_hostless_masks_and_rotates_both_ways() -> Result<()> 
             .observe_orientation(bits("manifest"), bits("platform"), 1, bits("observed"))
             .unwrap();
         assert_eq!(bits("mask"), state.mask, "{name}: {row}");
-        assert_eq!(bits("supported") & base, state.mask, "{name}: {row}");
+        assert_eq!(bits("controller"), state.mask, "{name}: {row}");
+        assert_eq!(bits("supported"), state.mask, "{name}: {row}");
         assert_eq!(state.mask & !base, 0, "{name}: {row}");
         match name {
             "right" | "left" => assert_eq!(row[name], true, "{row}"),
