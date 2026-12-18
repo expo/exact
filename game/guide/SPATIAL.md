@@ -435,6 +435,49 @@ The example uses a fade so the clips can run at different speeds. Each tick star
 
 `Animate` samples each node’s translation, rotation and scale separately. If only one clip with positive weight supplies a curve, it has full influence. If none does, that channel keeps its rest value. For a transition where both clips should affect the same joint, let the fade advance normally. For example, to fade from a run to a stop, key the legs at rest in `idle`. If you omit those curves, the legs keep running until the run weight reaches zero.
 
+### Trace the clips on a joint and its parents
+
+A wrist can keep swinging during a reach because the run still keys the wrist or one of its parents. In a test, [find the owner, model and baked node](#check-a-boot-between-ticks), then call `trace_clips(sim.looks(), owner, rig, node)` after `renderer.advance`.
+
+```rust
+use exact_game_3d::Animate;
+use exact_game_asset::{animation::AnimatedModel, model::NONE};
+use exact_game_clips::ONE;
+use exact_game_core::{Looks, Owner};
+
+fn trace_clips(looks: &Looks, owner: &Owner, rig: AnimatedModel<'_>, mut node: u32) {
+    let (Animate(clips), _) = looks.row::<Animate>(owner).expect("owner needs Animate");
+    let mut active = Vec::new();
+    for frame in clips.at(0.0_f32) {
+        let clip = (0..rig.clip_count())
+            .map(|i| rig.clip(i).unwrap())
+            .find(|c| c.id == frame.id)
+            .expect("clip missing from this model");
+        assert_eq!(clip.length, frame.length, "clip length changed");
+        if frame.weight > 0.0 {
+            active.push((clip, frame.position as f64 / f64::from(ONE)));
+        }
+    }
+
+    while node != NONE {
+        let part = rig.node(node).unwrap();
+        eprintln!("{node} {}", part.name);
+        for (clip, tick) in &active {
+            for (i, channel) in ["translation", "rotation", "scale"].into_iter().enumerate() {
+                if !clip.curve(node, i as u32).unwrap().is_empty() {
+                    eprintln!("  {channel} {} at tick {tick}", clip.name);
+                }
+            }
+        }
+        node = part.parent;
+    }
+}
+```
+
+At frame phase one the renderer reads the current `Animate` at offset zero. The trace lists each local channel keyed by a clip with positive weight. A key at rest counts. A channel with no entry keeps its rest value.
+
+For example, if the wrist lists `rotation run at tick 8.25` and the shoulder lists `rotation reach at tick 3`, check whether the run should still turn the wrist. If the wrist should follow the shoulder alone, remove its rotation keys from the run.
+
 ## Make a 3D scene look great
 
 Every lit-3D feature is opt-in so a game pays only for what it enables:
