@@ -128,6 +128,8 @@ async function drive(name, change = text => text, interruption, fixture = name) 
     let after, direct, sameDocument, abandoned, handoffMs;
     try {
       if (covers(name)) {
+        // A split page imports its navigation listener after DOMContentLoaded.
+        if (source.includes('const regionPress=')) await page.evaluate('import(regionPress).then(() => {})');
         if (interruption) {
           await page.evaluate(() => {
             window.departure = navigation.navigate('/').finished.then(
