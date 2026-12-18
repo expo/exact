@@ -140,7 +140,7 @@ pub fn plan_uses_material(p: &Plan) -> bool {
             _ => false,
         },
         BindingKind::Style => {
-            b.id == StyleId::ControlSize as u16
+            exact_core_plan::button_size_binding(&b)
                 || b.id == StyleId::GlassTint as u16 && word_binding_active(&b, active_text)
         }
     })
