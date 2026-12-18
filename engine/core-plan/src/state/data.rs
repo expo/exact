@@ -48,15 +48,26 @@ impl Baked {
 }
 
 impl State {
-    pub(super) fn resource_cell(&self, i: usize) -> &Value {
-        let index = self.data.as_ref().unwrap().cell(i, ResourcePart::Value);
-        let value = &self.graph.slots[index].value;
-        if matches!(value, Value::Unit) {
-            if let Some(baked) = self.baked.get(&i) {
-                return baked.read(self, i, false);
-            }
+    pub(super) fn released_baked(&self, i: usize) -> Option<&Baked> {
+        self.baked
+            .get(&i)
+            .filter(|b| matches!(self.graph.slots[b.cell].value, Value::Unit))
+    }
+
+    // An equal write, including a revert in the same turn, keeps the cell empty.
+    pub(super) fn resource_write(&self, i: usize, value: Value) -> Value {
+        match self.released_baked(i) {
+            Some(b) if exact_core_eval::equivalent(b.read(self, i, false), &value) => Value::Unit,
+            _ => value,
         }
-        value
+    }
+
+    pub(super) fn resource_cell(&self, i: usize) -> &Value {
+        if let Some(baked) = self.released_baked(i) {
+            return baked.read(self, i, false);
+        }
+        let index = self.data.as_ref().unwrap().cell(i, ResourcePart::Value);
+        &self.graph.slots[index].value
     }
 }
 
@@ -300,30 +311,27 @@ pub(super) fn stage_question<const SELECT: u32>(
         question.failed(),
         data.question_current(resource, question),
     )?;
-    if let Some(flags) = tail_flags::<SELECT>(question) {
-        let start = data.cell(resource, ResourcePart::HasMore);
-        for (offset, value) in flags.into_iter().enumerate() {
-            candidate.stage(
-                &state.graph,
-                turn,
-                start + offset,
-                value,
-                affected,
-                exact_core_eval::equivalent,
-            )?;
-        }
-    }
-    if let Some(index) = state.failure_cell(resource) {
+    let mut stage = |index, value| {
         candidate.stage(
             &state.graph,
             turn,
             index,
-            exact_core_data::Failure::option(data.cause(resource, question)),
+            value,
             affected,
             exact_core_eval::equivalent,
-        )?;
+        )
+    };
+    if let Some(flags) = tail_flags::<SELECT>(question) {
+        let start = data.cell(resource, ResourcePart::HasMore);
+        for (offset, value) in flags.into_iter().enumerate() {
+            stage(start + offset, value)?;
+        }
     }
-    let next = match question {
+    if let Some(index) = state.failure_cell(resource) {
+        let cause = data.cause(resource, question);
+        stage(index, exact_core_data::Failure::option(cause))?;
+    }
+    let value = match question {
         Question::Sample(value) | Question::Baked { value, .. } | Question::Unmount(value) => {
             Some(value.clone())
         }
@@ -333,8 +341,9 @@ pub(super) fn stage_question<const SELECT: u32>(
             .and_then(|kept| kept.match_resource(plan, resource, args)),
         _ => None,
     };
-    if let Some(value) = next {
-        stage_value(plan, state, turn, candidate, affected, resource, value)?;
+    if let Some(value) = value {
+        let next = state.resource_write(resource, value);
+        stage(cell(plan, resource, ResourcePart::Value), next)?;
     }
     if question.list_changed() {
         let index = cell(plan, resource, ResourcePart::Value);
@@ -353,14 +362,7 @@ pub(super) fn stage_question<const SELECT: u32>(
             }
         }
         let turn_value = Value::Bool(state.graph.slots[index].value != Value::Bool(true));
-        candidate.stage(
-            &state.graph,
-            turn,
-            index,
-            turn_value,
-            affected,
-            exact_core_eval::equivalent,
-        )?;
+        stage(index, turn_value)?;
     }
     Ok(())
 }
@@ -397,39 +399,16 @@ pub(super) fn stage_reply(
         )?;
     }
     if let Ok(value) = answer {
-        stage_value(plan, state, turn, candidate, affected, resource, value)?;
+        candidate.stage(
+            &state.graph,
+            turn,
+            cell(plan, resource, ResourcePart::Value),
+            state.resource_write(resource, value),
+            affected,
+            exact_core_eval::equivalent,
+        )?;
     }
     Ok(())
-}
-
-fn stage_value(
-    plan: &Plan,
-    state: &State,
-    turn: &mut Turn<'_>,
-    candidate: &mut Candidate<Value>,
-    affected: &mut BTreeSet<usize>,
-    resource: usize,
-    value: Value,
-) -> Result<(), CoreFault> {
-    let index = cell(plan, resource, ResourcePart::Value);
-    // A released value still compares as its compiled payload. Preserve the
-    // empty cell on an equal write, including a revert in the same turn.
-    let next = if matches!(state.graph.slots[index].value, Value::Unit)
-        && state.baked.contains_key(&resource)
-        && exact_core_eval::equivalent(state.resource_cell(resource), &value)
-    {
-        Value::Unit
-    } else {
-        value
-    };
-    candidate.stage(
-        &state.graph,
-        turn,
-        index,
-        next,
-        affected,
-        exact_core_eval::equivalent,
-    )
 }
 
 /// The committed writes at the carrier boundary. A continuation is a second turn and can
@@ -623,6 +602,24 @@ impl<const SELECT: u32> Session<true, SELECT> {
         receipt.refused.map_or(Ok(receipt.writes), |(_, e)| Err(e))
     }
 
+    /// Recompute readers of app-source overlays without spending a work capability.
+    #[cfg(not(exact_core_no_std))]
+    pub fn overlay_resources(
+        &mut self,
+        values: Vec<(usize, Value)>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        self.settle_with_reply(
+            &Context::default(),
+            |_, _| Ok(ActionIntents::default()),
+            |_, _| Ok(()),
+            None,
+            false,
+            values,
+            #[cfg(feature = "app-modules")]
+            None,
+        )
+    }
+
     /// Commit one subscription value without spending the resource's end token.
     /// The book still owns cancellation when its gate closes or arguments change.
     #[cfg(feature = "app-modules")]
@@ -650,6 +647,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
             |_, _| Ok(()),
             None,
             false,
+            [],
             Some((index, value)),
         )
     }
@@ -667,6 +665,7 @@ impl<const SELECT: u32> Session<true, SELECT> {
             before_settlement,
             Some((cap, value)),
             landed,
+            [],
             #[cfg(feature = "app-modules")]
             None,
         );

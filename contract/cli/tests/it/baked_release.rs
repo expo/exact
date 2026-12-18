@@ -188,6 +188,13 @@ fn a_live_answer_replaces_the_released_compiled_value() {
     let first = first_row(&r);
     r.act("edit", vec![]).unwrap();
     assert!(!alive(&first));
+
+    let inspected = first_row(&r);
+    let same = r.resource("initial").unwrap().clone();
+    r.engine.overlay_resources(vec![(0, same)]).unwrap();
+    r.advance(0.).unwrap();
+    assert!(!alive(&inspected), "an unchanged overlay pinned the row");
+
     r.act("reload", vec![]).unwrap();
     let live = r.data_ref().value();
     assert_eq!(

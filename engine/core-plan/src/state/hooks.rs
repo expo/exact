@@ -5,6 +5,7 @@
 use super::*;
 use alloc::rc::Rc;
 use core::cell::RefCell;
+use exact_core_eval::ResourcePart;
 
 /// Only boxes whose visible bounds differ from layout need a second entry.
 #[derive(Default)]
@@ -18,6 +19,15 @@ pub(super) struct ActionFrames {
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
+}
+
+impl State {
+    fn resource_flag(&self, index: usize, part: ResourcePart) -> bool {
+        self.data
+            .as_ref()
+            .and_then(|data| self.graph.slots.get(data.cell(index, part)))
+            .is_some_and(|slot| slot.value == Value::Bool(true))
+    }
 }
 
 impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
@@ -210,32 +220,39 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     fn resource_index(&self, name: &str) -> Option<usize> {
+        if !DATA {
+            return None;
+        }
         self.plan
             .resources
             .iter()
-            .position(|r| self.plan.str(r.name) == name)
+            .position(|row| self.plan.str(row.name) == name)
     }
 
+    /// Read the canonical asked arguments held for root resource `name`, if any.
     pub fn resource_asked_by_name(&self, name: &str) -> Option<&[Value]> {
-        self.state
-            .as_ref()?
-            .data
-            .as_ref()?
-            .resource_asked(self.resource_index(name)?)
+        let index = self.resource_index(name)?;
+        self.state.as_ref()?.data.as_ref()?.resource_asked(index)
     }
 
+    /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         self.resource_value(self.resource_index(name)?)
     }
 
+    /// Read a scalar resource's settled value (excluding failed or never-loaded resources).
     pub fn resource_settled_value(&self, name: &str) -> Option<&Value> {
-        let i = self.resource_index(name)?;
+        let index = self.resource_index(name)?;
         let state = self.state.as_ref()?;
         let data = state.data.as_ref()?;
-        let value = self.resource_value(i)?;
-        let flag = |part| state.graph.slots[data.cell(i, part)].value == Value::Bool(true);
-        use exact_core_eval::ResourcePart::{Failed, Pending};
-        (!flag(Failed) && !(flag(Pending) && value == data.stand_in(i))).then_some(value)
+        if state.resource_flag(index, ResourcePart::Failed) {
+            return None;
+        }
+        let value = self.resource_value(index)?;
+        if state.resource_flag(index, ResourcePart::Pending) && value == data.stand_in(index) {
+            return None;
+        }
+        Some(value)
     }
 
     /// Committed tail cells for a paginated resource in the development snapshot.
@@ -262,14 +279,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         name: &str,
     ) -> Option<(bool, bool, bool, Value, Option<String>)> {
         let i = self.resource_index(name)?;
-        let (pending, _, current, _, failure) = self.resource_snapshot_at(i)?;
-        Some((
-            pending,
-            failure.is_some(),
-            current,
-            self.resource_value(i)?.clone(),
-            failure,
-        ))
+        let (pending, _, current, value, failure) = self.resource_snapshot_at(i)?;
+        let value = value.or_else(|| self.resource_value(i).cloned())?;
+        Some((pending, failure.is_some(), current, value, failure))
     }
 
     /// The projection reads (pending, placeholder, current, value, failure).
@@ -282,15 +294,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let state = self.state.as_ref()?;
         let data = state.data.as_ref()?;
         self.plan.resources.get(i)?;
-        let flag = |part| state.graph.slots[data.cell(i, part)].value == Value::Bool(true);
+        let flag = |part| state.resource_flag(i, part);
         let failure = match self.failed_resource(i) {
             Some((FailureTarget::Head(_), message)) => Some(message.to_owned()),
             _ => None,
         };
         let pending = flag(Pending);
-        let released = state.baked.get(&i).is_some_and(|b| {
-            !b.kept.get() && matches!(state.graph.slots[b.cell].value, Value::Unit)
-        });
+        let released = state.released_baked(i).is_some_and(|b| !b.kept.get());
         let value = if released && !pending {
             None
         } else {
@@ -351,13 +361,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         let state = self.state.as_ref()?;
         let data = state.data.as_ref()?;
-        let failed = |part| {
-            state
-                .graph
-                .slots
-                .get(data.cell(index, part))
-                .is_some_and(|slot| slot.value == Value::Bool(true))
-        };
         let message = |cell: usize| {
             let Value::Option(Some(inner)) = &state.graph.slots.get(cell)?.value else {
                 return None;
@@ -367,7 +370,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             };
             fields.get(1)?.as_str()
         };
-        if failed(Failed) {
+        if state.resource_flag(index, Failed) {
             let detail = state
                 .failure_cell(index)
                 .and_then(message)
@@ -380,7 +383,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .plan
                 .pagination(exact_plan::ResourcesId(index as u32))
                 .is_some()
-            && failed(FailedMore)
+            && state.resource_flag(index, FailedMore)
         {
             let detail = message(data.cell(index, FailureMore)).unwrap_or("failed");
             return Some((FailureTarget::Tail(index), detail));
