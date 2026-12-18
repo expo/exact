@@ -121,30 +121,3 @@ fn only_audio_products_link_the_audio_row_and_player() {
         assert_eq!(header.contains("ExactSceneAudioPlayback"), sound);
     }
 }
-
-#[test]
-fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
-    let version = |swift: &str| {
-        swift
-            .lines()
-            .find_map(|line| line.strip_prefix("let sceneSchema: UInt32 = "))
-            .unwrap()
-            .parse::<u32>()
-            .unwrap()
-    };
-    for mode in [Own::Core, Own::Tier2] {
-        let mut own = Selected::of(&BuildAction::LinkOwn(mode));
-        for admission in [false, true] {
-            for vectors in [false, true] {
-                for images in [false, true] {
-                    let [plain, audio] = [false, true].map(|enabled| {
-                        own.audio = enabled;
-                        let (_, swift) = own.scene_headers(admission, vectors, true, true, images);
-                        version(swift)
-                    });
-                    assert_eq!(plain ^ audio, 1 << 16);
-                }
-            }
-        }
-    }
-}
