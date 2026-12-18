@@ -142,6 +142,7 @@ extension SessionView: UIScrollViewDelegate {
     scroll.panGestureRecognizer.isEnabled = false
     if #available(iOS 17.4, *) { scroll.stopScrollingAndZooming() }
     scroll.setContentOffset(.zero, animated: false)
+    (scroll as? SceneScroll)?.dropGlassRoom()
     scroll.panGestureRecognizer.isEnabled = true
     scroll.delegate = delegate
     reports.retire(id)
