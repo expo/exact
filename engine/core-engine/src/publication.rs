@@ -35,6 +35,7 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(feature = "development")]
     unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
+    pub drawn_bars: bool,
     uikit: bool,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
@@ -169,6 +170,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(feature = "development")]
             unsupported_colours: crate::border::unsupported_colours(plan),
             back_guards: false,
+            drawn_bars: false,
             uikit: links.uikit_scene(),
             #[cfg(exact_canvas_images)]
             portable_symbols: false,
@@ -347,7 +349,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         let mut navigation = self
             .navigation
-            .then(|| crate::native::Navigation::new(&self.plan));
+            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]

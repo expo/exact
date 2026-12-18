@@ -274,17 +274,27 @@ impl CodecSpec {
     }
 
     pub(crate) fn param_names(&self) -> Vec<String> {
-        let mut names = Vec::new();
-        for r in &self.routes {
-            for seg in split_parts(&r.pattern, r.notfound) {
-                if let Some(name) = seg.strip_prefix(':') {
-                    if !names.iter().any(|n| n == name) {
-                        names.push(name.to_owned());
-                    }
-                }
-            }
-        }
-        names
+        self.param_names_by(|name| name)
+    }
+
+    pub(super) fn param_names_by<'a, K: Eq + std::hash::Hash>(
+        &'a self,
+        mut key: impl FnMut(&'a str) -> K,
+    ) -> Vec<String> {
+        use std::collections::HashSet;
+        #[cfg(test)]
+        use std::hash::{BuildHasherDefault, DefaultHasher};
+
+        #[cfg(not(test))]
+        let mut seen = HashSet::new();
+        #[cfg(test)]
+        let mut seen = HashSet::<_, BuildHasherDefault<DefaultHasher>>::default();
+        self.routes
+            .iter()
+            .flat_map(|r| &r.path_params)
+            .filter(|param| seen.insert(key(&param.name)))
+            .map(|param| param.name.clone())
+            .collect()
     }
 
     pub(crate) fn all_query_names(&self) -> Vec<String> {

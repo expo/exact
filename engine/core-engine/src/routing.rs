@@ -813,6 +813,12 @@ where
         self.window.back_to_first_tab = enabled;
     }
 
+    /// Keep each route's header and tablist drawn where they are authored, for a host that
+    /// puts no native bar over them.
+    pub fn set_drawn_bars(&mut self, enabled: bool) {
+        self.view.sites.drawn_bars = enabled;
+    }
+
     fn tab_return(&self) -> Option<(u64, &str)> {
         if !ROUTES || !self.window.back_to_first_tab || self.window.rooted {
             return None;
