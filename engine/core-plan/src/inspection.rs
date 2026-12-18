@@ -9,14 +9,8 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32>(
     links: Links,
     site: impl FnMut(AdmissionSite, &str),
 ) -> Result<Admission, String> {
-    const WITHOUT_PAGES: u128 =
-        exact_plan::table_id::ALL_MASK & !exact_plan::table_id::PAGINATED_MASK;
-    let p = if links.admits_pages::<SELECT>() {
-        input.validated::<{ exact_plan::table_id::ALL_MASK }>()
-    } else {
-        input.validated::<WITHOUT_PAGES>()
-    }
-    .map_err(|e| format!("invalid format-7 plan: {e}"))?;
+    let p = (links.decoder.validate)(input, links.admits_pages::<SELECT>())
+        .map_err(|e| format!("invalid format-7 plan: {e}"))?;
     if p.kernel_schema_digest != catalog::KERNEL_DIGEST {
         return Err("kernel schema digest differs; recompile the plan".into());
     }

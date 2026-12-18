@@ -6,33 +6,9 @@
 //! block codec when that saves meaningful memory, and served through a small
 //! bounded LRU hot-page cache.
 
+use crate::{Code, Plan};
 use alloc::{borrow::Cow, boxed::Box, vec::Vec};
 use core::{fmt, ops::Deref};
-
-impl crate::Plan {
-    /// Read the entire pool without retaining a flat copy or warming the page cache.
-    /// Use [`Self::code_at`] for a single body.
-    pub fn code_bytes(&self) -> Cow<'_, [u8]> {
-        match &self.code_pages {
-            Some(pages) => Cow::Owned(pages.to_vec()),
-            None => Cow::Borrowed(&self.code),
-        }
-    }
-
-    /// Detach this plan's bytecode for editing. Shared plans keep their pages.
-    pub fn code_mut(&mut self) -> &mut Vec<u8> {
-        if let Some(pages) = self.code_pages.take() {
-            self.code = Cow::Owned(pages.to_vec());
-        }
-        self.code.to_mut()
-    }
-
-    /// Install a rewritten pool without first decompressing the old one.
-    pub fn replace_code(&mut self, bytes: Vec<u8>) {
-        self.code_pages = None;
-        self.code = Cow::Owned(bytes);
-    }
-}
 
 /// Minimum bytecode pool size in bytes before paged compression is attempted.
 pub(crate) const PAGED_CODE_THRESHOLD: usize = 64 * 1024;
@@ -60,9 +36,9 @@ type SharedPage = alloc::sync::Arc<Box<[u8]>>;
 type SharedPage = alloc::rc::Rc<Box<[u8]>>;
 
 #[cfg(not(exact_core_no_std))]
-type SharedPaged = alloc::sync::Arc<PagedInner>;
+type SharedPaged = alloc::sync::Arc<dyn Pages + Send + Sync>;
 #[cfg(exact_core_no_std)]
-type SharedPaged = alloc::rc::Rc<PagedInner>;
+type SharedPaged = alloc::rc::Rc<dyn Pages>;
 
 #[cfg(not(exact_core_no_std))]
 type CacheLock = std::sync::Mutex<PageCache>;
@@ -73,6 +49,216 @@ type CacheLock = core::cell::RefCell<PageCache>;
 type OnceBox = std::sync::OnceLock<Box<[u8]>>;
 #[cfg(exact_core_no_std)]
 type OnceBox = core::cell::OnceCell<Box<[u8]>>;
+
+/// Bytecode storage. A write to a clone leaves the original mapping or pages intact.
+#[derive(Debug, Clone)]
+pub struct CodePool(Storage);
+
+#[derive(Debug, Clone)]
+enum Storage {
+    Flat(Cow<'static, [u8]>),
+    Paged(SharedPaged),
+}
+
+impl Default for CodePool {
+    fn default() -> Self {
+        Self(Storage::Flat(Cow::Borrowed(&[])))
+    }
+}
+
+impl From<Vec<u8>> for CodePool {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Storage::Flat(Cow::Owned(bytes)))
+    }
+}
+
+impl From<Cow<'static, [u8]>> for CodePool {
+    fn from(bytes: Cow<'static, [u8]>) -> Self {
+        Self(Storage::Flat(bytes))
+    }
+}
+
+impl Deref for CodePool {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            Storage::Flat(bytes) => bytes,
+            Storage::Paged(pages) => pages.materialize(),
+        }
+    }
+}
+
+impl PartialEq for CodePool {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Storage::Flat(a), Storage::Flat(b)) => a == b,
+            (Storage::Paged(a), Storage::Paged(b)) => {
+                SharedPaged::ptr_eq(a, b) || a.eq_paged(b.data())
+            }
+            (Storage::Paged(p), Storage::Flat(b)) | (Storage::Flat(b), Storage::Paged(p)) => {
+                p.eq_slice(b)
+            }
+        }
+    }
+}
+
+impl CodePool {
+    pub(crate) fn compact(bytes: &[u8]) -> Self {
+        match PagedCode::try_compress(bytes) {
+            Some(pages) => Self(Storage::Paged(pages.into_shared())),
+            None => bytes.to_vec().into(),
+        }
+    }
+
+    /// Logical length in bytes, including cold pages.
+    #[inline]
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Storage::Flat(bytes) => bytes.len(),
+            Storage::Paged(pages) => pages.data().len(),
+        }
+    }
+
+    /// Whether there are no instructions.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Copy the pool without retaining a second copy in the plan.
+    pub fn to_vec(&self) -> Vec<u8> {
+        self.contiguous().into_owned()
+    }
+
+    pub(crate) fn contiguous(&self) -> Cow<'_, [u8]> {
+        match &self.0 {
+            Storage::Flat(bytes) => Cow::Borrowed(bytes),
+            Storage::Paged(pages) => Cow::Owned(pages.to_vec()),
+        }
+    }
+
+    /// Detach for editing. The returned vector becomes the only source of bytecode.
+    pub fn to_mut(&mut self) -> &mut Vec<u8> {
+        if let Storage::Paged(pages) = &self.0 {
+            *self = pages.to_vec().into();
+        }
+        let Storage::Flat(bytes) = &mut self.0 else {
+            unreachable!()
+        };
+        bytes.to_mut()
+    }
+
+    pub(crate) fn write_all(&self, out: &mut Vec<u8>) {
+        match &self.0 {
+            Storage::Flat(bytes) => out.extend_from_slice(bytes),
+            Storage::Paged(pages) => pages.write_all(out),
+        }
+    }
+
+    pub(crate) fn range(&self, c: Code) -> Option<CodeSlice<'_>> {
+        let start = c.offset as usize;
+        let len = c.len as usize;
+        match &self.0 {
+            Storage::Flat(bytes) => bytes
+                .get(start..start.checked_add(len)?)
+                .map(CodeSlice::borrowed),
+            Storage::Paged(pages) => pages.get(start, len),
+        }
+    }
+
+    pub(crate) fn reader(&self) -> CodeReader<'_> {
+        match &self.0 {
+            Storage::Flat(bytes) => CodeReader::Flat(bytes),
+            Storage::Paged(pages) => CodeReader::Paged(pages, None),
+        }
+    }
+}
+
+/// Validation reads directly from the input or reuses one private page. Scanning
+/// a running plan must leave the dispatch cache and its eviction order intact.
+pub(crate) enum CodeReader<'a> {
+    Flat(&'a [u8]),
+    Paged(&'a SharedPaged, Option<(usize, SharedPage)>),
+}
+
+impl<'a> CodeReader<'a> {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Flat(bytes) => bytes.len(),
+            Self::Paged(pages, _) => pages.data().len(),
+        }
+    }
+
+    pub(crate) fn get(&mut self, c: Code) -> Option<CodeSlice<'a>> {
+        let start = c.offset as usize;
+        let len = c.len as usize;
+        match self {
+            Self::Flat(bytes) => bytes
+                .get(start..start.checked_add(len)?)
+                .map(CodeSlice::borrowed),
+            Self::Paged(pages, last) => pages.validate_range(start, len, last),
+        }
+    }
+}
+
+impl Plan {
+    /// Whether this plan benefits from the paged owned decoder at build time.
+    pub fn needs_code_paging(&self) -> bool {
+        self.is_code_paged() || PagedCode::try_compress(&self.code).is_some()
+    }
+
+    /// Read the entire pool without retaining a flat copy or warming the page cache.
+    pub fn code_bytes(&self) -> Cow<'_, [u8]> {
+        self.code.contiguous()
+    }
+
+    /// Detach this plan's bytecode for editing. Shared plans keep their pages.
+    pub fn code_mut(&mut self) -> &mut Vec<u8> {
+        self.code.to_mut()
+    }
+
+    /// Install a rewritten pool without first decompressing the old one.
+    pub fn replace_code(&mut self, bytes: Vec<u8>) {
+        self.code = bytes.into();
+    }
+
+    /// Read one validated range, assembling only bodies that cross pages.
+    pub fn code_at(&self, c: Code) -> CodeSlice<'_> {
+        self.code.range(c).expect("validated code range")
+    }
+
+    /// Logical byte length of the bytecode pool.
+    pub fn code_len(&self) -> usize {
+        self.code.len()
+    }
+
+    /// Payload, offsets, cached bytes and any contiguous copy retained by the pool.
+    pub fn code_owned_bytes(&self) -> usize {
+        match &self.code.0 {
+            Storage::Flat(Cow::Borrowed(_)) => 0,
+            Storage::Flat(Cow::Owned(bytes)) => bytes.len(),
+            Storage::Paged(pages) => pages.data().owned_bytes(),
+        }
+    }
+
+    /// Whether the bytecode uses compressed pages.
+    pub fn is_code_paged(&self) -> bool {
+        matches!(self.code.0, Storage::Paged(_))
+    }
+
+    /// Whether contiguous access has expanded a paged pool.
+    pub fn is_code_materialized(&self) -> bool {
+        matches!(&self.code.0, Storage::Paged(pages) if pages.data().is_materialized())
+    }
+
+    /// Number of decompressed pages held for reuse.
+    pub fn code_cache_pages(&self) -> usize {
+        match &self.code.0 {
+            Storage::Flat(_) => 0,
+            Storage::Paged(pages) => pages.data().cached_pages(),
+        }
+    }
+}
 
 /// A read-only view of one bytecode body from a [`crate::Plan`].
 ///
@@ -131,7 +317,7 @@ impl<'a> CodeSlice<'a> {
 
     /// Fast 64-bit word-at-a-time digest of the underlying bytecode bytes.
     #[inline]
-    pub fn fnv64(&self) -> u64 {
+    fn digest(&self) -> u64 {
         let bytes = self.as_slice();
         let mut h = (bytes.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
         let mut chunks = bytes.chunks_exact(8);
@@ -148,31 +334,31 @@ impl<'a> CodeSlice<'a> {
 
 /// Deduplicates identical bytecode bodies across a [`crate::Plan`] by content
 /// without holding decompressed pages pinned in memory.
-pub struct CodeInterner<V> {
+pub struct CodeInterner<'a, V> {
+    plan: &'a Plan,
     buckets: alloc::collections::BTreeMap<(u64, u32), Vec<(crate::Code, V)>>,
 }
 
-impl<V> Default for CodeInterner<V> {
-    fn default() -> Self {
+impl<'a, V: Clone> CodeInterner<'a, V> {
+    /// Keep all stored bytecode ranges relative to one immutable plan.
+    pub fn new(plan: &'a Plan) -> Self {
         Self {
+            plan,
             buckets: alloc::collections::BTreeMap::new(),
         }
     }
-}
 
-impl<V: Clone> CodeInterner<V> {
     /// Return the value for a previously seen identical body, or compute and store one.
     pub fn get_or_try_insert<E>(
         &mut self,
-        plan: &crate::Plan,
         code: crate::Code,
         build: impl FnOnce(&[u8]) -> Result<V, E>,
     ) -> Result<V, E> {
-        let bytes = plan.code_at(code);
-        let bucket = self.buckets.entry((bytes.fnv64(), code.len)).or_default();
+        let bytes = self.plan.code_at(code);
+        let bucket = self.buckets.entry((bytes.digest(), code.len)).or_default();
         if let Some((_, value)) = bucket
             .iter()
-            .find(|&&(prev, _)| prev == code || plan.code_at(prev) == bytes)
+            .find(|&&(prev, _)| prev == code || self.plan.code_at(prev) == bytes)
         {
             return Ok(value.clone());
         }
@@ -191,6 +377,12 @@ impl Deref for CodeSlice<'_> {
     }
 }
 
+impl core::borrow::Borrow<[u8]> for CodeSlice<'_> {
+    fn borrow(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
 impl AsRef<[u8]> for CodeSlice<'_> {
     #[inline]
     fn as_ref(&self) -> &[u8] {
@@ -204,10 +396,10 @@ impl fmt::Debug for CodeSlice<'_> {
     }
 }
 
-impl PartialEq for CodeSlice<'_> {
+impl<T: AsRef<[u8]> + ?Sized> PartialEq<T> for CodeSlice<'_> {
     #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
+    fn eq(&self, other: &T) -> bool {
+        self.as_slice() == other.as_ref()
     }
 }
 
@@ -227,41 +419,6 @@ impl Ord for CodeSlice<'_> {
     }
 }
 
-impl core::hash::Hash for CodeSlice<'_> {
-    #[inline]
-    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.as_slice().hash(state);
-    }
-}
-
-impl PartialEq<[u8]> for CodeSlice<'_> {
-    #[inline]
-    fn eq(&self, other: &[u8]) -> bool {
-        self.as_slice() == other
-    }
-}
-
-impl PartialEq<&[u8]> for CodeSlice<'_> {
-    #[inline]
-    fn eq(&self, other: &&[u8]) -> bool {
-        self.as_slice() == *other
-    }
-}
-
-impl<const N: usize> PartialEq<[u8; N]> for CodeSlice<'_> {
-    #[inline]
-    fn eq(&self, other: &[u8; N]) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl PartialEq<Vec<u8>> for CodeSlice<'_> {
-    #[inline]
-    fn eq(&self, other: &Vec<u8>) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
 struct PageCache {
     pages: [u32; CACHE_SLOTS],
     ticks: [u64; CACHE_SLOTS],
@@ -269,10 +426,11 @@ struct PageCache {
     clock: u64,
     live_bytes: usize,
     occupied: usize,
+    capacity: usize,
 }
 
 impl PageCache {
-    fn new() -> Self {
+    fn new(capacity: usize) -> Self {
         Self {
             pages: [u32::MAX; CACHE_SLOTS],
             ticks: [0; CACHE_SLOTS],
@@ -280,12 +438,15 @@ impl PageCache {
             clock: 0,
             live_bytes: 0,
             occupied: 0,
+            capacity,
         }
     }
 
     #[inline]
     fn get(&mut self, page: u32) -> Option<SharedPage> {
-        let idx = self.pages.iter().position(|&id| id == page)?;
+        let idx = self.pages[..self.occupied]
+            .iter()
+            .position(|&id| id == page)?;
         self.clock = self.clock.wrapping_add(1);
         self.ticks[idx] = self.clock;
         self.slots[idx].clone()
@@ -295,13 +456,14 @@ impl PageCache {
         if let Some(existing) = self.get(page) {
             return existing;
         }
-        let slot = if let Some(empty) = self.pages.iter().position(|&id| id == u32::MAX) {
+        let slot = if self.occupied < self.capacity {
+            let empty = self.occupied;
             self.occupied += 1;
             empty
         } else {
             let mut victim = 0;
             let mut oldest = self.ticks[0];
-            for (i, &tick) in self.ticks.iter().enumerate().skip(1) {
+            for (i, &tick) in self.ticks[..self.occupied].iter().enumerate().skip(1) {
                 if tick < oldest {
                     oldest = tick;
                     victim = i;
@@ -321,7 +483,25 @@ impl PageCache {
     }
 }
 
-struct PagedInner {
+// Only the optional compressor constructs this trait object. A flat product
+// has no references to the page readers or the cache destructor.
+pub(crate) trait Pages: fmt::Debug {
+    fn data(&self) -> &PagedCode;
+    fn write_all(&self, out: &mut Vec<u8>);
+    fn to_vec(&self) -> Vec<u8>;
+    fn eq_slice(&self, other: &[u8]) -> bool;
+    fn eq_paged(&self, other: &PagedCode) -> bool;
+    fn get(&self, offset: usize, len: usize) -> Option<CodeSlice<'_>>;
+    fn validate_range(
+        &self,
+        start: usize,
+        len: usize,
+        last: &mut Option<(usize, SharedPage)>,
+    ) -> Option<CodeSlice<'_>>;
+    fn materialize(&self) -> &[u8];
+}
+
+pub(crate) struct PagedCode {
     len: usize,
     offsets: Box<[u32]>,
     payload: Box<[u8]>,
@@ -329,142 +509,37 @@ struct PagedInner {
     materialized: OnceBox,
 }
 
-/// Shared paged compressed bytecode storage.
-#[derive(Clone)]
-pub(crate) struct PagedCode {
-    inner: SharedPaged,
-}
-
-impl fmt::Debug for PagedCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PagedCode")
-            .field("len", &self.inner.len)
-            .field("pages", &self.page_count())
-            .field("compressed_bytes", &self.compressed_bytes())
-            .finish()
-    }
-}
-
-impl PagedCode {
-    /// Compress `raw` into fixed-size pages when `raw` meets the size threshold
-    /// and compresses by at least 12.5% including page-offset metadata.
-    pub(crate) fn try_compress(raw: &[u8]) -> Option<Self> {
-        if raw.len() < PAGED_CODE_THRESHOLD || raw.len() > u32::MAX as usize {
-            return None;
-        }
-        let page_count = raw.len().div_ceil(PAGE_SIZE);
-        let mut offsets = Vec::with_capacity(page_count + 1);
-        offsets.push(0u32);
-        let mut payload = Vec::with_capacity(raw.len() / 4);
-        let mut table4 = [[0u16; 2]; HASH4_SIZE];
-        let mut table8 = [0u16; HASH8_SIZE];
-        let mut scratch = Vec::with_capacity(PAGE_SIZE);
-        let limit = (raw.len() * 7) / 8;
-        let meta_bytes = (page_count + 1) * core::mem::size_of::<u32>();
-        if meta_bytes >= limit {
-            return None;
-        }
-        let max_payload = limit - meta_bytes;
-
-        for chunk in raw.chunks(PAGE_SIZE) {
-            if lz4_compress_block(chunk, &mut table4, &mut table8, &mut scratch)
-                && scratch.len() < chunk.len()
-            {
-                payload.extend_from_slice(&scratch);
-            } else {
-                payload.extend_from_slice(chunk);
-            }
-            if payload.len() > max_payload {
-                return None;
-            }
-            offsets.push(u32::try_from(payload.len()).ok()?);
-        }
-
-        Some(Self {
-            inner: SharedPaged::new(PagedInner {
-                len: raw.len(),
-                offsets: offsets.into_boxed_slice(),
-                payload: payload.into_boxed_slice(),
-                cache: new_cache_lock(),
-                materialized: OnceBox::new(),
-            }),
-        })
-    }
-
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.inner.len
-    }
-
-    #[inline]
-    pub(crate) fn page_count(&self) -> usize {
-        self.inner.offsets.len().saturating_sub(1)
-    }
-
-    #[inline]
-    pub(crate) fn compressed_bytes(&self) -> usize {
-        self.inner.payload.len() + self.inner.offsets.len() * core::mem::size_of::<u32>()
-    }
-
-    /// Total heap bytes currently held by compressed pages, offset table,
-    /// cached pages, and any legacy materialized buffer.
-    pub(crate) fn owned_bytes(&self) -> usize {
-        let cached = self.with_cache(|c| c.live_bytes);
-        let flat = self.inner.materialized.get().map_or(0, |b| b.len());
-        self.compressed_bytes() + cached + flat
-    }
-
-    /// Number of decompressed pages currently resident in the bounded hot-page cache.
-    pub(crate) fn cached_pages(&self) -> usize {
-        self.with_cache(|c| c.occupied)
-    }
-
-    /// Whether the legacy contiguous buffer was ever materialized.
-    pub(crate) fn is_materialized(&self) -> bool {
-        self.inner.materialized.get().is_some()
+impl Pages for PagedCode {
+    fn data(&self) -> &PagedCode {
+        self
     }
 
     /// Borrow or reconstruct `offset..offset + len` without materializing the pool.
-    pub(crate) fn get(&self, offset: usize, len: usize) -> Option<CodeSlice<'_>> {
-        let end = offset.checked_add(len)?;
-        if end > self.inner.len {
-            return None;
-        }
-        if len == 0 {
-            return Some(CodeSlice::borrowed(&[]));
-        }
-        let first_page = offset >> PAGE_SHIFT;
-        let last_page = (end - 1) >> PAGE_SHIFT;
-        if first_page == last_page {
-            let page_off = offset & (PAGE_SIZE - 1);
-            let stored = self.stored_page(first_page);
-            if stored.len() == self.raw_page_len(first_page) {
-                return Some(CodeSlice::borrowed(&stored[page_off..page_off + len]));
+    fn get(&self, offset: usize, len: usize) -> Option<CodeSlice<'_>> {
+        self.get_with(offset, len, |i| self.load_page(i))
+    }
+
+    fn validate_range(
+        &self,
+        start: usize,
+        len: usize,
+        last: &mut Option<(usize, SharedPage)>,
+    ) -> Option<CodeSlice<'_>> {
+        self.get_with(start, len, |i| {
+            if let Some((index, page)) = last {
+                if *index == i {
+                    return page.clone();
+                }
             }
-            let page = self.load_page(first_page);
-            return Some(CodeSlice::from_page(page, page_off, page_off + len));
-        }
-        let mut out = Vec::with_capacity(len);
-        let mut pos = offset;
-        for page_idx in first_page..=last_page {
-            let page_start = page_idx << PAGE_SHIFT;
-            let local_start = pos - page_start;
-            let take = (end - pos).min(self.raw_page_len(page_idx) - local_start);
-            let stored = self.stored_page(page_idx);
-            if stored.len() == self.raw_page_len(page_idx) {
-                out.extend_from_slice(&stored[local_start..local_start + take]);
-            } else {
-                let page = self.load_page(page_idx);
-                out.extend_from_slice(&page[local_start..local_start + take]);
-            }
-            pos += take;
-        }
-        Some(CodeSlice::owned(out))
+            let page = self.decompress(i);
+            *last = Some((i, page.clone()));
+            page
+        })
     }
 
     /// Stream every uncompressed byte into `out` without polluting the hot-page cache.
-    pub(crate) fn write_all(&self, out: &mut Vec<u8>) {
-        out.reserve(self.inner.len);
+    fn write_all(&self, out: &mut Vec<u8>) {
+        out.reserve(self.len);
         let mut scratch = Vec::with_capacity(PAGE_SIZE);
         for page_idx in 0..self.page_count() {
             let slice = self.read_page_uncached(page_idx, &mut scratch);
@@ -473,15 +548,15 @@ impl PagedCode {
     }
 
     /// Reconstruct a fresh uncompressed copy without populating the legacy cache.
-    pub(crate) fn to_vec(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.inner.len);
+    fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.len);
         self.write_all(&mut out);
         out
     }
 
-    /// Compare uncompressed bytes against a flat slice without allocating or caching.
-    pub(crate) fn eq_slice(&self, other: &[u8]) -> bool {
-        if self.inner.len != other.len() {
+    /// Compare uncompressed bytes against a flat slice without filling the hot cache.
+    fn eq_slice(&self, other: &[u8]) -> bool {
+        if self.len != other.len() {
             return false;
         }
         let mut scratch = Vec::with_capacity(PAGE_SIZE);
@@ -496,15 +571,12 @@ impl PagedCode {
         true
     }
 
-    /// Compare two paged pools byte-for-byte without allocating or caching.
-    pub(crate) fn eq_paged(&self, other: &Self) -> bool {
-        if SharedPaged::ptr_eq(&self.inner, &other.inner) {
-            return true;
-        }
-        if self.inner.len != other.inner.len {
+    /// Compare two paged pools byte-for-byte without filling the hot cache.
+    fn eq_paged(&self, other: &Self) -> bool {
+        if self.len != other.len {
             return false;
         }
-        if self.inner.offsets == other.inner.offsets && self.inner.payload == other.inner.payload {
+        if self.offsets == other.offsets && self.payload == other.payload {
             return true;
         }
         let mut a = Vec::with_capacity(PAGE_SIZE);
@@ -520,23 +592,163 @@ impl PagedCode {
     }
 
     /// Legacy fallback for callers using `Plan::code(&self, c) -> &[u8]`.
-    pub(crate) fn materialize(&self) -> &[u8] {
-        self.inner
-            .materialized
+    fn materialize(&self) -> &[u8] {
+        self.materialized
             .get_or_init(|| self.to_vec().into_boxed_slice())
+    }
+}
+
+impl fmt::Debug for PagedCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PagedCode")
+            .field("len", &self.len)
+            .field("pages", &self.page_count())
+            .field("compressed_bytes", &self.compressed_bytes())
+            .finish()
+    }
+}
+
+impl PagedCode {
+    /// Compress `raw` into fixed-size pages when `raw` meets the size threshold
+    /// and saves at least one eighth with a full cache and the offset table.
+    pub(crate) fn try_compress(raw: &[u8]) -> Option<Self> {
+        if raw.len() < PAGED_CODE_THRESHOLD || raw.len() > u32::MAX as usize {
+            return None;
+        }
+        let page_count = raw.len().div_ceil(PAGE_SIZE);
+        let mut offsets = Vec::with_capacity(page_count + 1);
+        offsets.push(0u32);
+        let mut payload = Vec::with_capacity(raw.len() / 4);
+        let mut table4 = [[0u16; 2]; HASH4_SIZE];
+        let mut table8 = [0u16; HASH8_SIZE];
+        let mut scratch = Vec::with_capacity(PAGE_SIZE);
+        let limit = raw.len() - raw.len().div_ceil(8);
+        let meta_bytes = (page_count + 1) * core::mem::size_of::<u32>();
+        // Reserve one hot page before deciding whether the pool is worth paging.
+        let budget = limit.checked_sub(meta_bytes)?;
+        let max_payload = budget.checked_sub(PAGE_SIZE)?;
+
+        for chunk in raw.chunks(PAGE_SIZE) {
+            if lz4_compress_block(chunk, &mut table4, &mut table8, &mut scratch)
+                && scratch.len() < chunk.len()
+            {
+                payload.extend_from_slice(&scratch);
+            } else {
+                payload.extend_from_slice(chunk);
+            }
+            if payload.len() > max_payload {
+                return None;
+            }
+            offsets.push(u32::try_from(payload.len()).ok()?);
+        }
+
+        let capacity = ((budget - payload.len()) / PAGE_SIZE).min(CACHE_SLOTS);
+        Some(Self {
+            len: raw.len(),
+            offsets: offsets.into_boxed_slice(),
+            payload: payload.into_boxed_slice(),
+            cache: CacheLock::new(PageCache::new(capacity)),
+            materialized: OnceBox::new(),
+        })
+    }
+
+    fn into_shared(self) -> SharedPaged {
+        #[cfg(not(exact_core_no_std))]
+        {
+            alloc::sync::Arc::new(self)
+        }
+        #[cfg(exact_core_no_std)]
+        {
+            alloc::rc::Rc::new(self)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub(crate) fn page_count(&self) -> usize {
+        self.offsets.len().saturating_sub(1)
+    }
+
+    #[inline]
+    pub(crate) fn compressed_bytes(&self) -> usize {
+        self.payload.len() + self.offsets.len() * core::mem::size_of::<u32>()
+    }
+
+    /// Total heap bytes currently held by compressed pages, offset table,
+    /// cached pages, and any legacy materialized buffer.
+    pub(crate) fn owned_bytes(&self) -> usize {
+        let cached = self.with_cache(|c| c.live_bytes);
+        let flat = self.materialized.get().map_or(0, |b| b.len());
+        self.compressed_bytes() + cached + flat
+    }
+
+    /// Number of decompressed pages currently resident in the bounded hot-page cache.
+    pub(crate) fn cached_pages(&self) -> usize {
+        self.with_cache(|c| c.occupied)
+    }
+
+    /// Whether the legacy contiguous buffer was ever materialized.
+    pub(crate) fn is_materialized(&self) -> bool {
+        self.materialized.get().is_some()
+    }
+
+    fn get_with(
+        &self,
+        offset: usize,
+        len: usize,
+        mut load: impl FnMut(usize) -> SharedPage,
+    ) -> Option<CodeSlice<'_>> {
+        let end = offset.checked_add(len)?;
+        if end > self.len {
+            return None;
+        }
+        if len == 0 {
+            return Some(CodeSlice::borrowed(&[]));
+        }
+        let first_page = offset >> PAGE_SHIFT;
+        let last_page = (end - 1) >> PAGE_SHIFT;
+        if first_page == last_page {
+            let page_off = offset & (PAGE_SIZE - 1);
+            let stored = self.stored_page(first_page);
+            if stored.len() == self.raw_page_len(first_page) {
+                return Some(CodeSlice::borrowed(&stored[page_off..page_off + len]));
+            }
+            let page = load(first_page);
+            return Some(CodeSlice::from_page(page, page_off, page_off + len));
+        }
+        let mut out = Vec::with_capacity(len);
+        let mut pos = offset;
+        for page_idx in first_page..=last_page {
+            let page_start = page_idx << PAGE_SHIFT;
+            let local_start = pos - page_start;
+            let take = (end - pos).min(self.raw_page_len(page_idx) - local_start);
+            let stored = self.stored_page(page_idx);
+            if stored.len() == self.raw_page_len(page_idx) {
+                out.extend_from_slice(&stored[local_start..local_start + take]);
+            } else {
+                let page = load(page_idx);
+                out.extend_from_slice(&page[local_start..local_start + take]);
+            }
+            pos += take;
+        }
+        Some(CodeSlice::owned(out))
     }
 
     #[inline]
     fn raw_page_len(&self, page_idx: usize) -> usize {
         let start = page_idx << PAGE_SHIFT;
-        (self.inner.len - start).min(PAGE_SIZE)
+        (self.len - start).min(PAGE_SIZE)
     }
 
     #[inline]
     fn stored_page(&self, page_idx: usize) -> &[u8] {
-        let start = self.inner.offsets[page_idx] as usize;
-        let end = self.inner.offsets[page_idx + 1] as usize;
-        &self.inner.payload[start..end]
+        let start = self.offsets[page_idx] as usize;
+        let end = self.offsets[page_idx + 1] as usize;
+        &self.payload[start..end]
     }
 
     fn read_page_uncached<'a>(&'a self, page_idx: usize, scratch: &'a mut Vec<u8>) -> &'a [u8] {
@@ -556,20 +768,23 @@ impl PagedCode {
         if let Some(hit) = self.with_cache(|c| c.get(key)) {
             return hit;
         }
+        let page = self.decompress(page_idx);
+        self.with_cache(|c| c.insert(key, page))
+    }
+
+    fn decompress(&self, page_idx: usize) -> SharedPage {
         let raw_len = self.raw_page_len(page_idx);
         let stored = self.stored_page(page_idx);
         let mut buf = Vec::with_capacity(raw_len);
         let ok = lz4_decompress_block(stored, raw_len, &mut buf);
         assert!(ok, "internally compressed bytecode page must decode");
-        let page = SharedPage::new(buf.into_boxed_slice());
-        self.with_cache(|c| c.insert(key, page))
+        SharedPage::new(buf.into_boxed_slice())
     }
 
     #[cfg(not(exact_core_no_std))]
     #[inline]
     fn with_cache<R>(&self, f: impl FnOnce(&mut PageCache) -> R) -> R {
         let mut guard = self
-            .inner
             .cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -579,18 +794,8 @@ impl PagedCode {
     #[cfg(exact_core_no_std)]
     #[inline]
     fn with_cache<R>(&self, f: impl FnOnce(&mut PageCache) -> R) -> R {
-        f(&mut self.inner.cache.borrow_mut())
+        f(&mut self.cache.borrow_mut())
     }
-}
-
-#[cfg(not(exact_core_no_std))]
-fn new_cache_lock() -> CacheLock {
-    std::sync::Mutex::new(PageCache::new())
-}
-
-#[cfg(exact_core_no_std)]
-fn new_cache_lock() -> CacheLock {
-    core::cell::RefCell::new(PageCache::new())
 }
 
 #[inline]
@@ -948,6 +1153,22 @@ mod tests {
         }
         assert!(paged.get(mixed.len(), 1).is_none());
         assert!(paged.get(usize::MAX, 1).is_none());
+    }
+
+    #[test]
+    fn warming_every_page_preserves_the_minimum_saving() {
+        let raw = synthetic_bytecode(PAGED_CODE_THRESHOLD);
+        let paged = PagedCode::try_compress(&raw).unwrap();
+        for offset in (0..raw.len()).step_by(PAGE_SIZE) {
+            assert_eq!(paged.get(offset, 1).unwrap()[0], raw[offset]);
+        }
+        assert!(paged.cached_pages() > 0);
+        assert!(
+            paged.owned_bytes() <= raw.len() * 7 / 8,
+            "retained {} bytes for {} bytes of code",
+            paged.owned_bytes(),
+            raw.len()
+        );
     }
 
     #[test]

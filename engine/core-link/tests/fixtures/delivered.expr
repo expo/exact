@@ -57,6 +57,7 @@ exact_core_plan::Links {
     product: Some(&exact_core_plan::Product { flex: true, grid: false, buttons: false, bound_edges: &[] }),
     clipboard: None,
     property_mask: 2048,
+    decoder: exact_core_plan::Decoder::new(2048, false),
     style_column: None,
     run: Some(exact_core_eval::run),
     layout: Some(exact_core_layout::driver_flex_without_inline),

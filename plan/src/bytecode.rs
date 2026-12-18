@@ -75,16 +75,7 @@ pub fn decode(r: &mut Reader<'_>) -> Result<Instruction, DecodeError> {
 /// Every instruction of `code` in order, without following jumps; stops
 /// after the first malformed one.
 pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, DecodeError>> + '_ {
-    let mut r = Reader::new(code);
-    let mut failed = false;
-    core::iter::from_fn(move || {
-        if failed || r.is_empty() {
-            return None;
-        }
-        let next = decode(&mut r);
-        failed = next.is_err();
-        Some(next)
-    })
+    instructions_of(crate::CodeSlice::borrowed(code))
 }
 
 /// Every instruction of an owned [`crate::CodeSlice`] in order without
@@ -98,12 +89,9 @@ pub fn instructions_of<'a>(
         if failed || pos >= code.len() {
             return None;
         }
-        let mut r = Reader::new(&code[pos..]);
-        let next = decode(&mut r).map(|mut ins| {
-            ins.pc += pos;
-            ins
-        });
-        pos += r.position();
+        let mut r = Reader::at(&code, pos);
+        let next = decode(&mut r);
+        pos = r.position();
         failed = next.is_err();
         Some(next)
     })
@@ -172,16 +160,20 @@ pub fn transitive_instructions<'a>(
     plan: &'a Plan,
     code: &'a [u8],
 ) -> impl Iterator<Item = Result<Instruction, DecodeError>> + 'a {
-    let mut bodies = vec![crate::CodeSlice::borrowed(code)];
+    let mut bodies = Vec::new();
+    let mut current = Some(crate::CodeSlice::borrowed(code));
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    while let Some(body) = bodies.pop() {
+    while let Some(body) = current
+        .take()
+        .or_else(|| bodies.pop().map(|c| plan.code_at(c)))
+    {
         for i in instructions(&body) {
             if let Ok(i) = &i {
                 if i.op == Opcode::LoadDerive {
                     if let Some(row) = plan.unsettled_body(i.args[0] as u32) {
                         if seen.insert(i.args[0]) {
-                            bodies.push(plan.code_at(row.body));
+                            bodies.push(row.body);
                         }
                     }
                 }
@@ -200,12 +192,12 @@ pub fn page_query_key(
     resource: crate::ResourcesId,
     next: crate::Code,
 ) -> Result<crate::asm::Asm, &'static str> {
-    page_query_key_in(plan, None, resource, next)
+    page_query_key_in(plan, &mut plan.code.reader(), resource, next)
 }
 
 pub(crate) fn page_query_key_in(
     plan: &Plan,
-    code_override: Option<&[u8]>,
+    reader: &mut crate::code_pool::CodeReader<'_>,
     resource: crate::ResourcesId,
     next: crate::Code,
 ) -> Result<crate::asm::Asm, &'static str> {
@@ -222,7 +214,7 @@ pub(crate) fn page_query_key_in(
         // Derives have no page parameters. Only their values enter the key.
         let mut bodies = vec![(code, true)];
         while let Option::Some((body, direct)) = bodies.pop() {
-            for step in instructions(&plan.code_in(code_override, body)) {
+            for step in instructions(&reader.get(body).ok_or(field)?) {
                 let step = step.map_err(|_| field)?;
                 let index = step.args[0] as u32;
                 match step.op {

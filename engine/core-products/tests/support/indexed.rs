@@ -2,6 +2,29 @@ use exact_core_plan::Links;
 use exact_plan::Plan;
 use std::collections::BTreeSet;
 
+#[test]
+fn code_paging_follows_the_bundled_pool_or_update_capability() {
+    const SMALL: Links = include!(concat!(env!("OUT_DIR"), "/indexed.links.rs"));
+    const LARGE: Links = include!(concat!(env!("OUT_DIR"), "/capped.links.rs"));
+    const UPDATES: Links = include!(concat!(env!("OUT_DIR"), "/updates.links.rs"));
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/capped.plan"));
+    let flat =
+        Plan::decode_product::<{ SMALL.admitted_tables_mask() }, { SMALL.paged_code() }>(bytes)
+            .unwrap();
+    let paged =
+        Plan::decode_product::<{ LARGE.admitted_tables_mask() }, { LARGE.paged_code() }>(bytes)
+            .unwrap();
+    let update =
+        Plan::decode_product::<{ UPDATES.admitted_tables_mask() }, { UPDATES.paged_code() }>(bytes)
+            .unwrap();
+    assert!(!flat.is_code_paged());
+    assert!(paged.is_code_paged());
+    assert!(update.is_code_paged());
+    assert_eq!(flat, paged);
+    assert_eq!(flat, update);
+    assert_eq!(SMALL.selection(), UPDATES.selection());
+}
+
 /// Every admitted wire resolves to its lowered steps, and a wire outside the plan is refused
 /// even when it lowers: an operand flip, a truncation, an extension or a changed final byte.
 fn check(links: Links, plan: &[u8]) -> usize {

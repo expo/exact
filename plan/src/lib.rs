@@ -465,8 +465,9 @@ impl Plan {
     /// progress. Called by the generated `validate`, so every loaded or built
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
-        self.validate_base_semantics_in(None)?;
-        self.validate_resource_pages_in(None)?;
+        let mut code = self.code.reader();
+        self.validate_base_semantics_in(&mut code)?;
+        self.validate_resource_pages_in(&mut code)?;
         self.validate_components()
     }
 
@@ -478,7 +479,10 @@ impl Plan {
             .map(|i| &self.resource_pages[i])
     }
 
-    fn validate_resource_pages_in(&self, code: Option<&[u8]>) -> Result<(), PlanError> {
+    fn validate_resource_pages_in(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+    ) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.resource_pages.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -507,7 +511,11 @@ impl Plan {
             }
             let key = bytecode::page_query_key_in(self, code, row.resource, row.next_expr)
                 .map_err(bad)?;
-            if self.code_in(code, row.query_key_expr) != key.finish() {
+            if code
+                .get(row.query_key_expr)
+                .ok_or_else(|| bad("query_key_expr"))?
+                != key.finish()
+            {
                 return Err(bad("query_key_expr"));
             }
             if self.list_maximum(resource.ty).map(|n| n.get()) != Some(row.max_pages) {
@@ -517,7 +525,10 @@ impl Plan {
         Ok(())
     }
 
-    fn validate_base_semantics_in(&self, code: Option<&[u8]>) -> Result<(), PlanError> {
+    fn validate_base_semantics_in(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+    ) -> Result<(), PlanError> {
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
         for (i, request) in self.route_inspectors.iter().enumerate() {
@@ -1341,7 +1352,7 @@ impl Plan {
         if structure != next.structure() {
             return None;
         }
-        if self.code_eq(next)
+        if self.code == next.code
             && self
                 .strings
                 .iter()

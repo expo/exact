@@ -16,9 +16,10 @@ impl StyledPlatform for Fixed {
 pub fn main() {
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
-    let plan =
-        Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(std::hint::black_box(bytes))
-            .unwrap();
+    let plan = Plan::decode_product::<{ LINKS.admitted_tables_mask() }, { LINKS.paged_code() }>(
+        std::hint::black_box(bytes),
+    )
+    .unwrap();
     let viewport = Viewport {
         width: 320.,
         height: 640.,
@@ -50,9 +51,10 @@ pub fn main() {
 pub fn open() -> impl Sized {
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan"));
     const LINKS: exact_core_plan::Links = include!(concat!(env!("OUT_DIR"), "/hello.links.rs"));
-    let plan =
-        Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(std::hint::black_box(bytes))
-            .unwrap();
+    let plan = Plan::decode_product::<{ LINKS.admitted_tables_mask() }, { LINKS.paged_code() }>(
+        std::hint::black_box(bytes),
+    )
+    .unwrap();
     let host = HostInputs {
         viewport: Viewport {
             width: 320.,

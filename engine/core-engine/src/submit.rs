@@ -1,7 +1,7 @@
 //! Captured Return and shown inputs address the published field and its live mount.
 use super::*;
 #[cfg(exact_native)]
-use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Operand, Value};
+use exact_plan::{BindingKind, EventKind, NodesId, Value};
 #[cfg(exact_native)]
 use exact_scene::{flag, Text};
 #[cfg(exact_native)]
@@ -86,59 +86,6 @@ impl Receiver {
 }
 
 #[cfg(exact_native)]
-fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    let mut bodies = vec![exact_plan::CodeSlice::borrowed(code)];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some(slice) = bodies.pop() {
-        let mut body: &[u8] = &slice;
-        while !body.is_empty() {
-            let Some((&tag, rest)) = body.split_first() else {
-                return false;
-            };
-            let Some(op) = Opcode::from_wire(tag) else {
-                return false;
-            };
-            body = rest;
-            let mut arg0 = 0u32;
-            for (index, operand) in op.operands().iter().enumerate() {
-                let width = match operand {
-                    Operand::U8 | Operand::Enum(_) => 1,
-                    Operand::U16 => 2,
-                    Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
-                    Operand::F64 => 8,
-                };
-                if body.len() < width {
-                    return false;
-                }
-                if index == 0 && width == 4 {
-                    arg0 = u32::from_le_bytes(body[..4].try_into().unwrap());
-                }
-                body = &body[width..];
-            }
-            match op {
-                Opcode::Number
-                | Opcode::Bool
-                | Opcode::Str
-                | Opcode::None
-                | Opcode::Unit
-                | Opcode::Some
-                | Opcode::Return => {}
-                Opcode::LoadDerive => {
-                    let Some(row) = plan.unsettled_body(arg0) else {
-                        return false;
-                    };
-                    if seen.insert(arg0) {
-                        bodies.push(plan.code_at(row.body));
-                    }
-                }
-                _ => return false,
-            }
-        }
-    }
-    true
-}
-
-#[cfg(exact_native)]
 pub(super) fn text_record<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
@@ -213,7 +160,7 @@ pub(super) fn field_flags(
         .map(|id| plan.binding(id))
         .find(|b| b.kind == BindingKind::Prop && b.id == PropId::Value as u16)
     {
-        flags |= if is_literal(plan, &plan.code_at(b.expr)) {
+        flags |= if exact_plan::is_literal(plan, &plan.code_at(b.expr)) {
             flag::FIELDLITERAL
         } else {
             flag::FIELDCOMPUTED

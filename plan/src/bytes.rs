@@ -30,7 +30,11 @@ pub struct Reader<'a> {
 impl<'a> Reader<'a> {
     /// Start at byte 0.
     pub fn new(bytes: &'a [u8]) -> Self {
-        Reader { bytes, pos: 0 }
+        Self::at(bytes, 0)
+    }
+
+    pub(crate) fn at(bytes: &'a [u8], pos: usize) -> Self {
+        Reader { bytes, pos }
     }
 
     /// Bytes not yet read.

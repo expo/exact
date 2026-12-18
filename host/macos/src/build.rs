@@ -559,7 +559,7 @@ fn build_compiled(
         } else {
             exact_core_link::emit_appkit
         };
-        let links_source = emit(
+        let mut links_source = emit(
             &plan,
             selected.archive_plan.images,
             selected.archive_plan.tier2,
@@ -575,6 +575,9 @@ fn build_compiled(
                 None => format!("exact-core-link did not admit plan whole: {raw}"),
             }
         })?;
+        if delivery_json.is_some() {
+            exact_core_link::enable_plan_updates(&mut links_source);
+        }
         let arc = prebuilt::archive(&work_dir, stage_root, &selected, &links_source, release)?;
         (arc, None, None)
     };

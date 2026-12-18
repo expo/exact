@@ -468,9 +468,10 @@ impl CollectionPlan {
             .into());
         }
         let mut body = plan.encode();
-        let at = Body::read(&body)?.check::<true, true>(first, RegionKind::Each as u8)?;
+        let wire = Body::read(&body)?;
+        let at = wire.check::<true, true>(first, RegionKind::Each as u8)?;
         plan.validate()?;
-        first.check_decoded::<true>(plan, sets)?;
+        first.check_decoded::<true>(plan, wire.code, sets)?;
         body[at] = COLLECTION_EACH;
 
         let mut block = Writer::default();
@@ -558,12 +559,13 @@ impl CollectionPlan {
         if !reader.is_empty() {
             return Err(PlanError::TrailingBytes(reader.remaining()).into());
         }
-        let at = Body::read(body)?.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
+        let wire = Body::read(body)?;
+        let at = wire.check::<EXTENDED, PROJECTED>(&declaration, COLLECTION_EACH)?;
         let mut ordinary = body.to_vec();
         ordinary[at] = RegionKind::Each as u8;
         // A collection body is lowered with components inline: admit BASE_MASK only (`LLP 1248` D4).
         let plan = Plan::decode_admitted::<{ table_id::BASE_MASK }>(&ordinary)?;
-        declaration.check_decoded::<EXTENDED>(&plan, sets)?;
+        declaration.check_decoded::<EXTENDED>(&plan, wire.code, sets)?;
         let projected = if PROJECTED {
             declaration.projected_order()
         } else {
@@ -654,7 +656,7 @@ impl CollectionPlan {
     #[inline]
     fn argument_visits(&self) -> (u32, u32) {
         self.declaration
-            .check_arguments(&self.plan, set_check())
+            .check_arguments(&self.plan, &self.plan.code.contiguous(), set_check())
             .expect("an admitted plan admits its arguments again")
     }
 }
@@ -779,6 +781,7 @@ impl Declaration {
     fn check_decoded<const EXTENDED: bool>(
         &self,
         plan: &Plan,
+        wire_code: &[u8],
         sets: SetCheck,
     ) -> Result<(), Error> {
         let region = || named(&self.name, Refusal::Region);
@@ -884,7 +887,7 @@ impl Declaration {
             }
         }
 
-        self.check_arguments(plan, sets)?;
+        self.check_arguments(plan, wire_code, sets)?;
 
         if !is_bool_slot(plan, self.pending, true)
             || !is_bool_slot(plan, self.current, false)
@@ -950,7 +953,12 @@ impl Declaration {
     // visited and the instructions it read (the pool walk, the framing check
     // of each argument and each distinct set argument's check: three walks),
     // which the counted checks read; a caller that admits drops the counts.
-    fn check_arguments(&self, plan: &Plan, sets: SetCheck) -> Result<(u32, u32), Error> {
+    fn check_arguments(
+        &self,
+        plan: &Plan,
+        wire_code: &[u8],
+        sets: SetCheck,
+    ) -> Result<(u32, u32), Error> {
         let (mut visits, mut instructions) = (0, 0);
         let argument = || named(&self.name, Refusal::Argument);
         let mut args = HashMap::new();
@@ -968,15 +976,9 @@ impl Declaration {
         }
         // The arguments whose value is decided as a scalar.
         let mut scalars = HashMap::new();
-        let code_end = plan.code_len();
-        let whole_pool = plan.code_get_in(
-            None,
-            Code {
-                offset: 0,
-                len: code_end as u32,
-            },
-        );
-        let mut pool = Reader::new(whole_pool.as_deref().unwrap_or(&[]));
+        // The envelope still owns the validated bytes while we check unit boundaries.
+        let mut pool = Reader::new(wire_code);
+        let mut code_reader = crate::code_pool::CodeReader::Flat(wire_code);
         while !args.is_empty() && pool.position() <= last as usize {
             let expected = args.remove(&(pool.position() as u32));
             let before = instructions;
@@ -986,7 +988,8 @@ impl Declaration {
                 if code.len == 1 || len != code.len as usize {
                     return Err(argument());
                 }
-                plan.check_code(code).map_err(|_| argument())?;
+                plan.check_code_in(&mut code_reader, code)
+                    .map_err(|_| argument())?;
                 // The framing check walks the unit's instructions a second time.
                 instructions += instructions - before;
                 if scalar {
@@ -1042,7 +1045,7 @@ impl Declaration {
     ) -> Result<Vec<u32>, Error> {
         let bad = || named(&self.name, Refusal::SetFields);
         // A site from another plan can name code outside this one.
-        let code = plan.code_get_in(None, site.argument).ok_or_else(bad)?;
+        let code = plan.code.range(site.argument).ok_or_else(bad)?;
         let ty = built_record(&code, visits).ok_or_else(bad)?;
         let draft = plan
             .types

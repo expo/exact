@@ -1353,6 +1353,8 @@ fn a_served_declaration_round_trips_under_its_own_digest() {
     }
 }
 
+#[path = "collection/paged.rs"]
+mod paged;
 #[path = "collection/projected_order.rs"]
 mod projected_order;
 

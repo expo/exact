@@ -103,7 +103,10 @@ impl Plan {
         Some(cut)
     }
 
-    pub(crate) fn validate_unsettled_in(&self, code: Option<&[u8]>) -> Result<(), PlanError> {
+    pub(crate) fn validate_unsettled_in(
+        &self,
+        code: &mut crate::code_pool::CodeReader<'_>,
+    ) -> Result<(), PlanError> {
         for (i, row) in self.derives.iter().enumerate() {
             if !row.unsettled {
                 if row.owner.is_some() {
@@ -115,7 +118,7 @@ impl Plan {
                 }
                 continue;
             }
-            let bytes = self.code_in(code, row.body);
+            let bytes = code.get(row.body).expect("validated derive range");
             let mut reader = crate::bytes::Reader::new(&bytes);
             while !reader.is_empty() {
                 let op = Opcode::from_wire(reader.u8()?).expect("validated opcode");
@@ -155,9 +158,13 @@ impl Plan {
 /// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
 /// code is not a literal.
 pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    let mut bodies = alloc::vec![crate::CodeSlice::borrowed(code)];
+    let mut bodies = alloc::vec::Vec::new();
+    let mut current = Some(crate::CodeSlice::borrowed(code));
     let mut seen = alloc::collections::BTreeSet::new();
-    while let Some(body) = bodies.pop() {
+    while let Some(body) = current
+        .take()
+        .or_else(|| bodies.pop().map(|c| plan.code_at(c)))
+    {
         let mut r = crate::bytes::Reader::new(&body);
         while !r.is_empty() {
             let Some(op) = r.u8().ok().and_then(Opcode::from_wire) else {
@@ -183,7 +190,7 @@ pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
                     return false;
                 };
                 if seen.insert(first) {
-                    bodies.push(plan.code_at(row.body));
+                    bodies.push(row.body);
                 }
             } else if !matches!(
                 op,

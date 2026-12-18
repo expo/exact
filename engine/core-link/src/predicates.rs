@@ -58,10 +58,12 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
                 && child.node_type == NodeType::Image as u8
                 && child.bindings.iter().any(|id| {
                     let b = p.binding(id);
-                    let expr = &p.code_at(b.expr);
                     b.kind == BindingKind::Prop
                         && b.id == PropId::ImageSource as u16
-                        && match exact_core_plan::direct(expr, exact_plan::Opcode::Str) {
+                        && match exact_core_plan::direct(
+                            &p.code_at(b.expr),
+                            exact_plan::Opcode::Str,
+                        ) {
                             Some(s) => {
                                 let src = p.str(exact_plan::StrId(s));
                                 src.starts_with("symbol:")

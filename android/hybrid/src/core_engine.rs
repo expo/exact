@@ -50,8 +50,11 @@ pub(crate) fn boot_with_plan(
     viewport: Viewport,
 ) -> Result<(CoreEngine, exact_plan::Plan), String> {
     #[cfg(exact_core_product)]
-    let plan = exact_plan::Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
-        .map_err(|e| e.to_string())?;
+    let plan = exact_plan::Plan::decode_product::<
+        { LINKS.admitted_tables_mask() },
+        { LINKS.paged_code() },
+    >(bytes)
+    .map_err(|e| e.to_string())?;
     #[cfg(not(exact_core_product))]
     let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
     let engine = from_plan(&plan, session_id, platform, viewport)?;

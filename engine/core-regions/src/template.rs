@@ -674,7 +674,7 @@ impl Template {
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
         // Equal bytes can occupy different ranges. Validate each body even when its
         // arm is closed, then retain only the plan range until its first use.
-        let mut bodies = exact_plan::code_pool::CodeInterner::default();
+        let mut bodies = exact_plan::code_pool::CodeInterner::new(p);
         let mut entries = Vec::new();
         let mut string = None;
         let mut checked = Vec::new();
@@ -699,7 +699,7 @@ impl Template {
                 }
                 return Ok(ProgramId(STRING | i));
             }
-            bodies.get_or_try_insert(p, code, |bytes| {
+            bodies.get_or_try_insert(code, |bytes| {
                 lower(bytes)?;
                 let id = ProgramId(
                     i32::try_from(entries.len()).map_err(|_| "regions.arm-bindings")? as u32,

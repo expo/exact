@@ -174,7 +174,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         return Ok(out);
     }
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
-        capped_bodies(&mut out, bodies.iter().map(|b| b.as_slice()).collect())?;
+        capped_bodies(&mut out, bodies)?;
     } else {
         static_bodies(&mut out, bodies)?;
         out.push_str("    fn admits_body(wire: &[u8]) -> bool { linked(wire).is_some() }\n");
@@ -229,7 +229,10 @@ fn static_bodies(
 
 /// Large products keep one reference per handler instead of one per instruction.
 /// Check membership before decoding so even a valid foreign operand is refused.
-fn capped_bodies(out: &mut String, bodies: BTreeSet<&[u8]>) -> Result<(), String> {
+fn capped_bodies(
+    out: &mut String,
+    bodies: BTreeSet<exact_plan::CodeSlice<'_>>,
+) -> Result<(), String> {
     let mut handlers = BTreeSet::new();
     for bytes in &bodies {
         exact_core_eval::resolve_symbols(bytes, |op, call, name| {
@@ -265,7 +268,7 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let start = code.label();
     code.place(start).jump(start);
     let wire = code.finish();
-    let bodies = BTreeSet::from([wire.as_slice()]);
+    let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
     let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
 }
