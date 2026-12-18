@@ -793,6 +793,11 @@ extension SessionView {
     #endif
     #if APPEARANCE
       groupedLines.apply(self, snapshot, touched, ancestors)
+      if rootsChanged
+        || newRoots.first.map({ touched.contains($0) || frameSet.contains($0) }) == true
+      {
+        updateViewportGround()
+      }
       #if SCROLL || NOTES
         applySectionHeaders(self, snapshot, scrolls, touched)
       #endif
