@@ -1197,6 +1197,7 @@ fn build_at(
             tier2_stress_lab: own.has_tier2_stress_lab(),
             delivery: delivery::hooks(&delivery_json, &origin, probe),
             auth: auth.as_deref().map(auth::hooks),
+            background_tasks: swift_hooks::background::prepare(&identifier, &manifest)?,
             ..Default::default()
         };
         hooks.configure_window_hosts(
