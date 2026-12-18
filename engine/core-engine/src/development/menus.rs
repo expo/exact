@@ -1,4 +1,4 @@
-//! The active surface for authored field taps and auto menus (LLP 1021).
+//! The active surface for authored taps, dialog commands and auto menus (LLP 1021).
 //! The menu stays mounted while closed.
 use super::{CoreEngine, DataPath, EventKind, Kind, StringProperty, Verdict, Write};
 use exact_core::scene_delta::{columns::Value, Properties, ReaderProjection, Text, TextNode};
@@ -118,13 +118,14 @@ impl<'a> Surface<'a> {
             })
     }
 
-    fn target(&self, name: &Text) -> Option<TextNode> {
-        let mut matches = (0..self.reader.len())
+    fn named<'b>(&'b self, name: &'b Text) -> impl Iterator<Item = TextNode> + 'b {
+        (0..self.reader.len())
             .filter_map(|i| self.reader.node_at(i))
-            .filter(|row| {
-                row.properties.string(StringProperty::Id).as_ref() == Some(name)
-                    && self.contains(row.id)
-            });
+            .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
+    }
+
+    fn target(&self, name: &Text) -> Option<TextNode> {
+        let mut matches = self.named(name).filter(|row| self.contains(row.id));
         let root = matches.next()?;
         (matches.next().is_none() && auto_menu(&root.properties)).then_some(root)
     }
@@ -270,23 +271,47 @@ where
             dev.open_menu = menu;
             return Some(Verdict::Accepted);
         }
-        let invocation = columns.as_ref().and_then(|set| {
-            if nonempty(set.get(PropId::Commandfor as u16)).is_some() {
-                return None;
-            }
-            nonempty(set.get(PropId::Popovertarget as u16))
-        });
-        let root = invocation.and_then(|name| from.target(name));
-        // Outside a menu, ordinary dispatch runs the handler or refuses
-        // a button with no action. Only a live auto menu needs a presenter.
-        if from.menu.is_none() && root.is_none() {
-            return None;
-        }
-        if !from.active() || self.covers(id, button.number) {
+        let commandfor = columns
+            .as_ref()
+            .and_then(|set| nonempty(set.get(PropId::Commandfor as u16)));
+        let root = columns
+            .as_ref()
+            .filter(|_| commandfor.is_none())
+            .and_then(|set| nonempty(set.get(PropId::Popovertarget as u16)))
+            .and_then(|name| from.target(name));
+        if (from.menu.is_some() || root.is_some())
+            && (!from.active() || self.covers(id, button.number))
+        {
             return Some(Verdict::Dropped);
         }
-        let root = root?;
         let set = columns.as_ref()?;
+        if let Some(name) = commandfor {
+            let command = nonempty(set.get(PropId::Command as u16))?;
+            if !command.with_str(|s| matches!(s, "show-modal" | "close" | "request-close")) {
+                return None;
+            }
+            let dialog = from
+                .dialog
+                .and_then(|slot| reader.get(slot))
+                .filter(|row| row.properties.string(StringProperty::Id).as_ref() == Some(name))
+                .or_else(|| {
+                    from.named(name)
+                        .find(|row| !self.covers(row.id, row.number))
+                })?;
+            let input = exact_engine_api::DialogInput {
+                command: Some(command.try_string().ok()?),
+                name: name.try_string().ok()?,
+                dialog: dialog.number,
+                generation: dialog.mount_generation,
+                top: modal.map(str::to_owned),
+            };
+            // Earlier showModal and close calls have already updated the live stack.
+            self.take_terminal_dialog_change();
+            return Some(self.dispatch_dialog(id, &input, writes, |engine| {
+                engine.covers(id, button.number)
+            }));
+        }
+        let root = root?;
         let has_press = session.handler(id, EventKind::Press).is_some();
         if !matches!(
             self.view.sites.site(session.core(), id),

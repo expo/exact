@@ -251,7 +251,9 @@ where
         if matches!(action, Control(_) | Choose(_) | Files(_) | Dialog(_)) {
             #[cfg(feature = "form-controls")]
             return match action {
-                Dialog(input) => self.dispatch_dialog(id, input, writes),
+                Dialog(input) => {
+                    self.dispatch_dialog(id, input, writes, |e| e.view.status.routed())
+                }
                 _ => self.dispatch_shown_control(node, id, action, writes),
             };
             #[cfg(not(feature = "form-controls"))]
@@ -275,14 +277,18 @@ where
     }
 
     #[cfg(all(
-        feature = "form-controls",
-        not(any(exact_core_no_std, exact_native, exact_core_product))
+        any(
+            feature = "development",
+            all(feature = "form-controls", not(exact_native))
+        ),
+        not(any(exact_core_no_std, exact_core_product))
     ))]
-    fn dispatch_dialog(
+    pub(crate) fn dispatch_dialog(
         &mut self,
         invoker: exact_core::SlotId,
         input: &exact_engine_api::DialogInput,
         writes: &mut Vec<exact_engine_api::Write>,
+        stale: impl Fn(&Self) -> bool,
     ) -> exact_engine_api::Verdict {
         use exact_core::scene_delta::StringProperty::{Id, SemanticTag};
         use exact_engine_api::Verdict::{Accepted, Dropped};
@@ -302,7 +308,7 @@ where
             let dialog = s.shown_target(&engine.view.numbers, input.dialog, input.generation)?;
             let reader = s.reader();
             let props = reader.get(dialog)?.properties;
-            if engine.view.status.routed()
+            if stale(engine)
                 || s.open_modals()?.last() != input.top.as_ref()
                 || s.commands()
                     .iter()
