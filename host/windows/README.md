@@ -221,9 +221,11 @@ above and beside an edit. Type after Hebrew and English text on the
 same line until the text wraps and the field scrolls up. The editor
 can move unchanged rows in either direction. Delete the last word.
 Scroll up two rows and back down. Check the top and bottom edges for
-missing or duplicated text, especially the skin tones of emoji. Try
-resizing and changing scale. On Windows builds without the color
-drawing API, the editor uses the full layout.
+missing or duplicated text, especially the skin tones of emoji.
+Make the field tall enough for ten rows. When a deletion brings
+back a row at the top, the editor can keep the rows between that
+edge and the last word. Try resizing and changing scale. On Windows
+builds without the color drawing API, the editor uses the full layout.
 
 In Notes, repeat `👍👍🏾👍🏻❤️🎶🤝` until the text wraps. Place the caret after
 the first thumb, type Z and resize the field. Check that the other
