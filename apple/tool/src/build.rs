@@ -306,10 +306,8 @@ fn build_at(
                 &fix,
             ));
         }
-        if resident.is_none() && !reference {
-            let with_images = exact_core_link::plan_uses_images(&compiled.0)
-                || crate::selection::native(&compiled.0, "Image");
-            exact_core_link::admit_ios(&compiled.0, with_images).map_err(|e| {
+        if resident.is_none() {
+            origin::admit_engine(&compiled.0, origin.as_ref()).map_err(|e| {
                 Failure::finding(format!("iOS core engine cannot admit plan: {e}"), &fix)
             })?;
         }
@@ -761,10 +759,8 @@ fn build_at(
         };
         reports = reloadable || crate::selection::reports(&plan);
         scroll = reloadable || crate::selection::native(&plan, "Scroll");
-        if origin.is_some() && !(text_styles && (scroll || reports)) {
-            return Err(
-                "origin qualification requires the captured styled scrolling constructor".into(),
-            );
+        if let Some(origin) = &origin {
+            origin.check_view(text_styles, scroll || reports)?;
         }
         clock = reloadable || crate::selection::clock(&plan);
         image_reports = companion && resident.is_none() && reports;
