@@ -78,6 +78,10 @@ fn from_plan(
             "plan uses node.Video, which requires --cfg exact_video on android/hybrid".into(),
         );
     }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_date_input))))]
+    if exact_core_plan::needs_date_picker(plan) {
+        return Err("date inputs require --cfg exact_native --cfg exact_date_input".into());
+    }
     #[cfg(not(exact_core_product))]
     if exact_core_plan::any_command(plan, |name, n| {
         name == "scrollIntoView" && (n != 7 || !cfg!(exact_list_reveals))

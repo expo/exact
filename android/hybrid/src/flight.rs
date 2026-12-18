@@ -23,8 +23,9 @@ pub enum FlightState {
 }
 
 impl FlightState {
-    fn matching(self, key: (u64, u64, u32)) -> Option<(u64, bool)> {
+    fn publication(self) -> Option<(u64, Acknowledgement, bool)> {
         match self {
+            Self::Idle => None,
             Self::InFlight {
                 flight_seq,
                 session,
@@ -32,9 +33,16 @@ impl FlightState {
                 generation,
                 theme_only,
                 ..
-            } if (flight_seq, revision, generation) == key => Some((session, theme_only)),
-            _ => None,
+            } => {
+                let ack = Acknowledgement::new(session, revision, generation);
+                Some((flight_seq, ack, theme_only))
+            }
         }
+    }
+
+    fn matching(self, key: (u64, u64, u32)) -> Option<(Acknowledgement, bool)> {
+        let (seq, ack, theme_only) = self.publication()?;
+        ((seq, ack.revision, ack.generation) == key).then_some((ack, theme_only))
     }
 
     #[inline]
@@ -44,10 +52,7 @@ impl FlightState {
 
     #[inline]
     pub fn seq(self) -> u64 {
-        match self {
-            Self::Idle => 0,
-            Self::InFlight { flight_seq, .. } => flight_seq,
-        }
+        self.publication().map_or(0, |(seq, _, _)| seq)
     }
 }
 
@@ -112,15 +117,13 @@ impl Session {
     }
 
     /// Acknowledge the currently in-flight delta once Kotlin has applied it on the UI thread (`LLP 1247.000` D1).
-    pub fn acknowledge_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
-        let Some((session, theme_only)) = self.flight.matching((flight_seq, revision, generation))
-        else {
+    pub fn acknowledge_delta(&mut self, seq: u64, revision: u64, generation: u32) -> bool {
+        let Some((ack, theme_only)) = self.flight.matching((seq, revision, generation)) else {
             return false;
         };
         #[cfg(all(exact_native, exact_dialogs))]
         let mut dialog_commands = Vec::new();
         if !theme_only {
-            let ack = Acknowledgement::new(session, revision, generation);
             #[cfg(all(exact_native, exact_dialogs))]
             if self.dialogs.dialog_commands_enabled {
                 match exact_engine_api::DialogCommands::acknowledge_dialogs(&mut self.engine, ack) {
@@ -143,8 +146,7 @@ impl Session {
                 let _ = self.apply_dialog_commands(&dialog_commands);
             }
             if !self.dialogs.deferred_invokers.is_empty() {
-                let now_ms = self.dialogs.last_now_ms;
-                self.flush_deferred_invokers(now_ms);
+                self.flush_deferred_invokers(self.dialogs.last_now_ms);
             }
         }
         true
@@ -152,9 +154,8 @@ impl Session {
 
     /// Refuse the currently in-flight delta after a UI decode/apply failure, invalidating
     /// incremental encoder caches and requesting a whole snapshot from `CoreEngine` (`LLP 1247.000` D2).
-    pub fn refuse_delta(&mut self, flight_seq: u64, revision: u64, generation: u32) -> bool {
-        let Some((session, theme_only)) = self.flight.matching((flight_seq, revision, generation))
-        else {
+    pub fn refuse_delta(&mut self, seq: u64, revision: u64, generation: u32) -> bool {
+        let Some((ack, theme_only)) = self.flight.matching((seq, revision, generation)) else {
             return false;
         };
         let skip_reset = self.seed_skip_encoder_reset_on_refuse;
@@ -162,7 +163,6 @@ impl Session {
             self.invalidate_encoder_caches();
         }
         if !theme_only {
-            let ack = Acknowledgement::new(session, revision, generation);
             if self.engine.refuse(ack) != Verdict::Accepted {
                 return false;
             }
@@ -176,15 +176,9 @@ impl Session {
 
     /// Acknowledge whatever publication is currently in flight (test convenience helper).
     pub fn acknowledge_in_flight(&mut self) -> bool {
-        match self.flight {
-            FlightState::Idle => false,
-            FlightState::InFlight {
-                flight_seq,
-                revision,
-                generation,
-                ..
-            } => self.acknowledge_delta(flight_seq, revision, generation),
-        }
+        self.flight
+            .publication()
+            .is_some_and(|(seq, ack, _)| self.acknowledge_delta(seq, ack.revision, ack.generation))
     }
 
     /// Take the next pending scene revision, apply it to Rust's snapshot, and encode the
@@ -314,8 +308,7 @@ impl Session {
                 self.sync_presented_dialogs_to_engine();
             }
             if !self.dialogs.dialog_commands_enabled && !self.dialogs.deferred_invokers.is_empty() {
-                let now_ms = self.dialogs.last_now_ms;
-                self.flush_deferred_invokers(now_ms);
+                self.flush_deferred_invokers(self.dialogs.last_now_ms);
             }
         }
         let force_whole = self.pending_theme_refresh || self.need_whole_delta;
