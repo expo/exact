@@ -35,6 +35,32 @@ pub const CASES: &[(&str, &str, &str, &str)] = &[
         "width=\"100%\" height=6 testId=`row-",
     ),
     (
+        "fractional-percent-conditional",
+        r##"component App:
+  state done = 0
+  action setDone(n: number):
+    done = n
+  view:
+    column width=300 padding=48 gap=12:
+      button "Half" press=setDone(3) testId="half"
+      button "Two thirds" press=setDone(4) testId="thirds"
+      button "Five sixths" press=setDone(5) testId="five"
+      text `Done: ${done} of 6` testId="status"
+      for k in [1, 2] key=k:
+        row width=(k == 1 ? 2 : 1) height=4
+      for id in [1] key=id:
+        Meter(done=done)
+component Meter:
+  props:
+    done: number
+  view:
+    row width=300 background-color="#CCCCCC":
+      row width=`${done / 6 * 100}%` height=12 background-color="#0000FF" testId="bar"
+"##,
+        "width=`${done / 6 * 100}%`",
+        "width=\"100%\"",
+    ),
+    (
         "notice-inset",
         r#"fn phone(gap: number) -> string = `calc(env(safe-area-inset-top) + ${gap}px)`
 fn tablet(gap: number) -> string = `max(${gap}px, env(safe-area-inset-top))`
@@ -432,6 +458,12 @@ component Cards
         "startsWith",
         "endsWith",
     ),
+    (
+        "silent-cue",
+        include_str!("../../../core-plan/tests/fixtures/silent-cue.contract"),
+        "query.isEmpty()",
+        r#"query == """#,
+    ),
     // Select both solvers so the missing guard is the only reason for refusal.
     (
         "display-length",
@@ -473,6 +505,12 @@ component Cards
     ("bound-paint", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "background-color=(a == \"x\" ? \"red\" : \"blue\")", "background-color=\"red\""),
     ("bound-box", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view width=(a == \"x\" ? 20 : 40) background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "width=(a == \"x\" ? 20 : 40)", "width=20"),
     ("bound-value", "component App\n  state a = \"x\"\n  action go\n    a = (a == \"x\" ? \"y\" : \"x\")\n  view\n    column\n      button \"Edit\" press=go testId=\"apply\"\n      view background-color=(a == \"x\" ? \"red\" : \"blue\")\n", "\"blue\"", "\"green\""),
+    (
+        "display-at",
+        include_str!("../../../core-plan/tests/fixtures/display-at.contract"),
+        "items.at(index)",
+        "first(items)",
+    ),
     (
         "display-first",
         include_str!("../../../core-plan/tests/fixtures/display-first.contract"),
