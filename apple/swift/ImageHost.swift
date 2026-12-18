@@ -28,7 +28,7 @@ extension SessionView {
     }
 
     func startNearbyImages(_ scroll: UIScrollView, _ delta: Double, retainOnly: Bool = false) {
-      guard let slow = imageLoader.slowSite else { return }
+      guard !imageLoader.nearby.exhausted, let slow = imageLoader.slowSite else { return }
       guard let session, let snapshot else { return clearNearbyImages() }
       let list = UInt32(clamping: scroll.tag)
       guard slow.deadline > ProcessInfo.processInfo.systemUptime,

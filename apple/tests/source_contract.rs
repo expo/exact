@@ -772,11 +772,13 @@ let cache = ImageDiskCache(partition: "test", maxBytes: 4 * 1024 * 1024, baseDir
 let url = URL(string: "https://cdn.example/hero.jpg")!
 let interests = NearbyImageInterests()
 var startedPhotos = [UUID]()
+var attempted = [URL]()
 var stopped = [UUID]()
 var finishes = [() -> Void]()
 func startPhoto(_ url: URL, _ done: @escaping () -> Void) -> UUID {
   let id = UUID()
   startedPhotos.append(id)
+  attempted.append(url)
   finishes.append(done)
   return id
 }
@@ -787,13 +789,31 @@ interests.replace([url], start: nil, cancel: stopPhoto)
 precondition(startedPhotos.count == 1 && stopped.isEmpty)
 interests.replace([], start: nil, cancel: stopPhoto)
 precondition(stopped == startedPhotos && interests.isEmpty)
-interests.replace([url], start: startPhoto, cancel: stopPhoto)
+let other = url.appendingPathComponent("other")
+interests.replace([url, other], start: startPhoto, cancel: stopPhoto)
+precondition(attempted == [url, other])
 finishes[0]()
 precondition(!interests.isEmpty)
 finishes[1]()
 precondition(interests.isEmpty && stopped.count == 1)
-interests.replace([url, url], start: { _, done in done(); return UUID() }, cancel: stopPhoto)
-precondition(interests.isEmpty)
+let cached = url.appendingPathComponent("cached")
+interests.replace([cached, cached], start: { image, done in
+  attempted.append(image)
+  done()
+  return UUID()
+}, cancel: stopPhoto)
+precondition(interests.isEmpty && attempted == [url, other, cached])
+let coldPhotos = (0..<12).map { url.appendingPathComponent("\($0)") }
+interests.replace([other, cached] + coldPhotos, start: startPhoto, cancel: stopPhoto)
+let firstTwelve = Array(([url, other, cached] + coldPhotos).prefix(12))
+precondition(attempted == firstTwelve && !interests.exhausted, "wrong speculative limit")
+interests.replace([], start: nil, cancel: stopPhoto)
+precondition(interests.exhausted && stopped.count == 10)
+interests.replace(coldPhotos, start: startPhoto, cancel: stopPhoto)
+precondition(attempted == firstTwelve)
+let fresh = NearbyImageInterests()
+fresh.replace([url], start: startPhoto, cancel: stopPhoto)
+precondition(attempted == firstTwelve + [url] && !fresh.exhausted)
 precondition(ImagePriority.visible > .nearby && ImagePriority.nearby > .lookahead)
 for active in 0...24 {
   for (priority, cap) in [(ImagePriority.visible, 24), (.nearby, 12), (.lookahead, 6), (.behind, 6), (.prefetch, 6)] {

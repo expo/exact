@@ -83,8 +83,11 @@ final class NearbyImageInterests {
   private final class Interest {
     var ticket: UUID?
   }
+  private let limit = 12
+  private var attempted = Set<URL>()
   private var pending: [URL: Interest] = [:]
   var isEmpty: Bool { pending.isEmpty }
+  var exhausted: Bool { attempted.count == limit && isEmpty }
 
   func replace(
     _ urls: [URL], start: ((URL, @escaping () -> Void) -> UUID)?, cancel: (URL, UUID) -> Void
@@ -94,13 +97,11 @@ final class NearbyImageInterests {
       if let ticket = old.ticket { cancel(url, ticket) }
     }
     guard let start else { return }
-    var seen = Set<URL>()
-    for url in urls where pending[url] == nil && seen.insert(url).inserted {
+    for url in urls where attempted.count < limit && attempted.insert(url).inserted {
       let interest = Interest()
       pending[url] = interest
-      interest.ticket = start(url) { [weak self, weak interest] in
-        guard let self, let interest, self.pending[url] === interest else { return }
-        self.pending.removeValue(forKey: url)
+      interest.ticket = start(url) { [weak self] in
+        self?.pending.removeValue(forKey: url)
       }
     }
   }
