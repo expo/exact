@@ -557,10 +557,20 @@ fn authored_native_hints(plan: &exact_plan::Plan) -> bool {
 }
 /// Authored appearance is a separate Swift source, absent from a plan that uses none.
 pub fn appearance(plan: &exact_plan::Plan) -> bool {
-    selects_style(plan, |style, field| {
-        style["layout"] != true
-            || field.starts_with("border_")
-            || ["overflow_x", "overflow_y"].contains(&field)
+    view_region_styles(plan)
+        || native_property(plan, &exact_schema::safe_area::MARGIN_PROPERTIES)
+        || selects_style(plan, |style, field| {
+            style["layout"] != true
+                || field.starts_with("border_")
+                || ["overflow_x", "overflow_y"].contains(&field)
+        })
+}
+
+// These styles need a view even if the box has no other presentation.
+pub(crate) fn view_region_styles(plan: &exact_plan::Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        (text.contains("--exact-layout-margins-") || text.contains("--exact-readable-content-"))
+            && exact_kernel_style::style::env::reads_local_region(text)
     })
 }
 
@@ -664,8 +674,8 @@ pub(crate) fn file_picker(plan: &exact_plan::Plan, canvas: bool, all_controls: b
     !canvas && (all_controls || native(plan, "File"))
 }
 
-/// Whether this UIKit product links the shared date and time picker.
-pub(crate) fn date_picker(plan: &exact_plan::Plan, canvas: bool, all_controls: bool) -> bool {
+/// Whether this Apple product links the date and time picker.
+pub fn date_picker(plan: &exact_plan::Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || native(plan, "Date") || native(plan, "Time"))
 }
 
@@ -1094,6 +1104,13 @@ pub fn typography(plan: &exact_plan::Plan) -> bool {
             .expect("scene schema");
     plan.nodes.iter().any(|n| {
         n.bindings.iter().map(|id| plan.binding(id)).any(|b| {
+            if n.node_type == NodeType::Text as u8
+                && b.kind == exact_plan::BindingKind::Prop
+                && b.id == PropId::Markup as u16
+            {
+                return literal_string(plan, b.expr)
+                    .is_none_or(|s| s.eq_ignore_ascii_case("markdown"));
+            }
             b.kind == exact_plan::BindingKind::Style
                 && exact_scene::uikit_style(b.id.into()).is_some_and(|r| {
                     !(r.2 && !b.written && has_heading(plan, &n))
@@ -1260,8 +1277,52 @@ pub fn spring_links(plan: &exact_plan::Plan) -> bool {
 pub fn hrefs(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::Href])
 }
+pub(crate) fn geometry_observations(plan: &exact_plan::Plan, regions_only: bool) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == "exactGeometry"
+            && plan.type_(row.ty).fields.iter().any(|field| {
+                let field = plan.field(field);
+                plan.str(field.name) == "observations"
+                    && (!regions_only
+                        || plan.type_(field.ty).elem.is_some_and(|ty| {
+                            plan.type_(ty).fields.iter().any(|id| {
+                                matches!(
+                                    plan.str(plan.field(id).name),
+                                    "safeAreaCorners"
+                                        | "layoutMargins"
+                                        | "layoutMarginsCorners"
+                                        | "readableContent"
+                                        | "readableContentCorners"
+                                )
+                            })
+                        }))
+            })
+    })
+}
+
+pub fn geometry_scroll(plan: &exact_plan::Plan) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == "exactGeometry"
+            && plan
+                .type_(row.ty)
+                .fields
+                .iter()
+                .any(|i| plan.str(plan.field(i).name) == "scroll")
+    })
+}
+
 pub fn viewport(plan: &exact_plan::Plan) -> bool {
     native_property(plan, &[PropId::ViewportFit])
+        || geometry_observations(plan, false)
+        || reads_viewport(
+            plan,
+            &[
+                "safeAreaTop",
+                "safeAreaRight",
+                "safeAreaBottom",
+                "safeAreaLeft",
+            ],
+        )
 }
 
 pub(crate) fn reads_local_safe_area(text: &str) -> bool {
@@ -1274,11 +1335,34 @@ pub(crate) fn reads_window_safe_area(text: &str) -> bool {
         .any(|body| body.trim_start().starts_with("safe-area-inset-"))
 }
 
+// A local region adds one leading dash to the document name.
+fn reads_layout_region(text: &str) -> bool {
+    exact_kernel_style::style::env::Region::ALL
+        .iter()
+        .any(|region| text.contains(region.prefix()))
+}
+
+pub fn native_chain(plan: &exact_plan::Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|row| plan.str(row.source) == "exactNativeChain")
+}
+
+/// Select the two optional document measurements independently.
+pub fn appkit_window_insets(plan: &exact_plan::Plan) -> (bool, bool) {
+    use exact_kernel_style::style::env::{SCREEN_PREFIX, WINDOW_PREFIX};
+    let reads = |prefix: &str| style_reads(plan, |_, _, text| text.contains(prefix));
+    if native_chain(plan) {
+        return (true, true);
+    }
+    (reads(WINDOW_PREFIX), reads(SCREEN_PREFIX))
+}
+
 /// A window can receive additional insets even with its normal title bar.
 pub fn appkit_viewport(plan: &exact_plan::Plan) -> bool {
     viewport(plan)
         || style_reads(plan, |_, _, text| {
-            reads_local_safe_area(text) || reads_window_safe_area(text)
+            reads_local_safe_area(text) || reads_window_safe_area(text) || reads_layout_region(text)
         })
 }
 
@@ -1321,10 +1405,6 @@ pub fn fold_env(plan: &exact_plan::Plan) -> bool {
             "horizontalViewportSegments",
             "verticalViewportSegments",
             "segments",
-            "safeAreaTop",
-            "safeAreaRight",
-            "safeAreaBottom",
-            "safeAreaLeft",
             "keyboardHeight",
         ],
     ) {
@@ -1333,11 +1413,7 @@ pub fn fold_env(plan: &exact_plan::Plan) -> bool {
     style_reads(plan, |_, _, text| {
         text.contains("viewport-segment-")
             || text.contains("env(-exact-")
-            || text.contains("-exact-safe-area-corners-inset-")
-            || text.contains("-exact-layout-margins-inset-")
-            || text.contains("-exact-layout-margins-corners-inset-")
-            || text.contains("-exact-readable-content-inset-")
-            || text.contains("-exact-readable-content-corners-inset-")
+            || reads_layout_region(text)
     })
 }
 
