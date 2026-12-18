@@ -25,6 +25,15 @@ type Binding = (BindingsId, ProgramId);
 // A string literal carries its pool index in place of a program table entry.
 const STRING: u32 = 1 << 31;
 
+fn string_index(bytes: &[u8]) -> Option<u32> {
+    match *bytes {
+        [op, a, b, c, d, end] if op == Opcode::Str as u8 && end == Opcode::Return as u8 => {
+            Some(u32::from_le_bytes([a, b, c, d]))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) enum Steps<'a> {
     Shared(&'a [Step]),
     Literal([Step; 2]),
@@ -666,24 +675,34 @@ impl Template {
         let mut bodies = BTreeMap::new();
         let mut entries = Vec::new();
         let mut string = None;
+        let mut checked = Vec::new();
         let mut compile = |code| {
             let bytes = p.code(code);
+            // A string index identifies the entire body. One bit per pool entry
+            // replaces a map entry per label, including labels in closed arms.
+            if let Some(i) =
+                string_index(bytes).filter(|&i| i < STRING && (i as usize) < p.strings.len())
+            {
+                if checked.is_empty() {
+                    checked.resize(p.strings.len().div_ceil(64), 0u64);
+                }
+                let word = &mut checked[i as usize / 64];
+                let bit = 1u64 << (i % 64);
+                if *word & bit == 0 {
+                    let steps = lower(bytes)?;
+                    let [load, ret] = steps.as_slice() else {
+                        return Err("regions.arm-bindings".to_string());
+                    };
+                    string.get_or_insert_with(|| [load.clone(), ret.clone()]);
+                    *word |= bit;
+                }
+                return Ok(ProgramId(STRING | i));
+            }
             let slot = match bodies.entry(bytes) {
                 Entry::Occupied(e) => return Ok::<_, String>(*e.get()),
                 Entry::Vacant(e) => e,
             };
-            let selected = lower(bytes)?;
-            if let ([op, _, _, _, _, end], [load, ret]) = (bytes, selected.as_slice()) {
-                if *op == Opcode::Str as u8
-                    && *end == Opcode::Return as u8
-                    && load.operand < u64::from(STRING)
-                {
-                    string.get_or_insert_with(|| [load.clone(), ret.clone()]);
-                    let id = ProgramId(STRING | load.operand as u32);
-                    slot.insert(id);
-                    return Ok(id);
-                }
-            }
+            lower(bytes)?;
             let id =
                 ProgramId(i32::try_from(entries.len()).map_err(|_| "regions.arm-bindings")? as u32);
             entries.push(Program {
@@ -734,6 +753,7 @@ impl Template {
             }
         }
         drop(bodies);
+        drop(checked);
         let programs = Programs {
             lower,
             entries: entries.into(),

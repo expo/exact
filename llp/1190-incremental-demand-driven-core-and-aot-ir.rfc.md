@@ -655,14 +655,17 @@ A native button can own a conditional caption, including the only region on a pa
 A region forest validates each distinct bytecode body once, including bodies
 in closed arms. Fields, subjects, keys, local initializers and component
 arguments share the steps selected on first use. String literals share an
-instruction pair and supply their own pool index. A field descriptor, binding
-id and program id occupy 12 bytes. Child sites, fields and argument ids use
+instruction pair and supply their own pool index. That index identifies the
+whole literal body, so admission needs only one temporary bit per pool entry
+to remember which literals it checked. A field descriptor, binding id and
+program id occupy 12 bytes. Child sites, fields and argument ids use
 flat tables. Ordinary and panel renders walk the same sites. Both initialize
 an arm in slot order so each initializer can read the slots before it, even
 when other arms own intervening slots. A held panel defers that work until
 selection. The 1,024-arm fixture in `forest_storage` retains at most eight
 allocations before render, excluding the plan. The 2,000 repeated rows in
-`template_bodies` require ten validation calls.
+`template_bodies` require ten validation calls. Giving each additional row
+a distinct label costs at most one extra allocation per row during lowering.
 
 A hostless region mounts a keyed collection at its container and at each repeated node with children. Template lowering finds the lowest common container of the outer regions and retains the contiguous child interval that covers them. A forest in that interval preserves the authored parents and order of static and repeated nodes. Each keyed row identifies its declaration and layout kind. Nested properties, child order and instance frames commit in the same turn. Its operations and its admission shape check are one generated link; a product whose plan has no region names neither. The subject and the selected arm read the candidate slot image. An each row evaluates the declared key, item and index. Equal keys have distinct occurrence identities in input order. Only changes to the subscribed slots reevaluate the region. A reevaluation runs every row's key and text again, so appending one row to n evaluates n + 1 rows; retained rows keep their scene identity and only changed rows are edited. Its edits and updated subscriptions commit with the slot write. A when selects its corresponding arm; an empty arm contributes no child, and an each still evaluates every key. A text or test-id binding whose evaluation the reference refuses is unset and its turn commits. The bytes a region's rows materialize are bounded together before any row is installed. A mounted container may include a keyed text collection between ordinary siblings. Its marker keeps its place when the collection is empty. An arm occurrence owns its local slots from entry to removal. A retained key keeps those slots across a move. An event evaluates its arguments and action in the frame of the addressed occurrence. Local writes and the replacement set of live occurrences commit with the scene. Static text and nested when and each arms contribute their text nodes at the declared position. A rendered identity includes its declaration and the full chain of enclosing branch and occurrence keys. An at-read derive executes its selected body in the lexical frame of its owner. Its reads subscribe the caller, including reads through other derives. The caller shares its iteration and call budget with nested bodies. An owned frame is available to its descendants and to events on its retained occurrence.
 

@@ -109,34 +109,41 @@ fn a_malformed_shared_body_is_refused_at_boot() {
     assert!(start(&p).is_err());
 }
 
-/// Per row, the allocations boot makes and the bytes the session holds after it.
-fn boot_cost(distinct: bool) -> (f64, f64) {
+/// Boot allocations and retained bytes per row, and forest allocations for the extra rows.
+fn boot_cost(distinct: bool) -> (f64, f64, usize) {
     let at = |rows| {
         let p = compile(&source(rows, distinct));
-        COUNT.with(|c| c.set((0, 0)));
+        COUNT.set((0, 0));
         let s = start(&p).unwrap();
-        let cost = COUNT.with(Cell::get);
+        let (calls, held) = COUNT.get();
         drop(s);
-        cost
+        let before = COUNT.get().0;
+        (exact_core_plan::REGIONS.lower)(&p, lower, None, None, None).unwrap();
+        (calls, held, COUNT.get().0 - before)
     };
-    let ((small, small_held), (large, large_held)) = (at(ROWS / 2), at(ROWS));
+    let (small, small_held, small_forest) = at(ROWS / 2);
+    let (large, large_held, large_forest) = at(ROWS);
     let rows = (ROWS / 2) as f64;
     (
         (large - small) as f64 / rows,
         (large_held - small_held) as f64 / rows,
+        large_forest - small_forest,
     )
 }
 
 #[test]
 fn flat_tables_bound_boot_cost_for_repeated_and_distinct_text() {
-    let (equal, equal_held) = boot_cost(false);
-    let (distinct, distinct_held) = boot_cost(true);
+    let (equal, equal_held, repeated_forest) = boot_cost(false);
+    let (distinct, distinct_held, distinct_forest) = boot_cost(true);
     println!(
         "per row: equal {equal:.2} allocations, {equal_held:.0} bytes held; \
          distinct {distinct:.2} allocations, {distinct_held:.0} bytes held"
     );
     assert!(equal < 12.0, "{equal} allocations per repeated row");
     assert!(equal_held < 180.0 && distinct_held < 180.0);
+    // Each new string needs one temporary instruction pair for validation.
+    println!("extra forest allocations: {repeated_forest} repeated, {distinct_forest} distinct");
+    assert!(distinct_forest <= repeated_forest + ROWS / 2);
 }
 
 fn check_lowering(p: &Plan) {
@@ -189,6 +196,8 @@ fn repeated_rows_lower_each_distinct_body_once() {
     p.code.to_mut().extend(bytes);
     p.bindings.to_mut()[i].expr.offset = offset;
     check_lowering(&p);
+    // String indices with the same low six bits each need their own check.
+    check_lowering(&compile(&source(128, true)));
 }
 
 #[test]
