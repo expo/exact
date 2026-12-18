@@ -609,11 +609,7 @@ internal class ExactVideoHost(
     private fun handleControlTogglePlayPause(binding: VideoBinding) {
         if (destroyed || bindings[binding.nodeId] !== binding) return
         val mp = binding.player
-        if (mp == null || !binding.prepared) {
-            binding.userPausedOverride = !effectivePaused(binding)
-            binding.controls?.syncState()
-            return
-        }
+        if (mp == null || !binding.prepared) return
         try {
             if (mp.isPlaying) {
                 binding.userPausedOverride = true
@@ -665,7 +661,7 @@ internal class ExactVideoHost(
                     onTogglePlayPause = { handleControlTogglePlayPause(binding) },
                     onSeekTo = { targetMs -> handleControlSeekTo(binding, targetMs) },
                     onToggleMute = { handleControlToggleMute(binding) },
-                    readPlaying = { withPreparedPlayer(binding, false) { it.isPlaying } },
+                    readPlaying = { withPreparedPlayer<Boolean?>(binding, null) { it.isPlaying } },
                     readMuted = { effectiveMuted(binding) },
                     readCompleted = { binding.completed },
                     readPositionMs = { withPreparedPlayer(binding, 0) { it.currentPosition.coerceAtLeast(0) } },

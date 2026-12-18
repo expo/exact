@@ -106,7 +106,14 @@ object VideoControlsTest {
     private fun testPlayPauseAndReplayAfterCompletion() {
         val transport = FakeVideoTransport(playing = false, muted = true, completed = false, positionMs = 0, durationMs = 20_000)
         val ctrl = VideoControlsController()
+        val preparing = transport.snapshot().copy(playing = null, durationMs = 0)
+        ctrl.syncFromPlayer(preparing, nowMs = 500L)
+        requireTrue(!ctrl.playbackAvailable) { "Play stays disabled during preparation" }
+        ctrl.onTogglePlayPause(600L, transport::togglePlayPause) { preparing }
+        requireEquals(0, transport.playToggleCount, "a tap before preparation cannot cancel autoplay")
+        requireTrue(!ctrl.shouldPoll() && !ctrl.autoHideArmed) { "preparation does not start timers" }
         ctrl.syncFromPlayer(transport.snapshot(), nowMs = 1_000L)
+        requireTrue(ctrl.playbackAvailable) { "Play is available after preparation" }
         requireTrue(ctrl.barVisible) { "controls start visible" }
         requireTrue(!ctrl.playing) { "starts paused" }
         requireTrue(!ctrl.autoHideArmed) { "paused video must not arm auto-hide" }

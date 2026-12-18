@@ -35,7 +35,8 @@ import kotlin.math.roundToInt
  */
 internal class VideoControlsController {
     internal data class TransportSnapshot(
-        val playing: Boolean,
+        // An unavailable player cannot answer isPlaying until preparation finishes.
+        val playing: Boolean?,
         val muted: Boolean,
         val completed: Boolean,
         val positionMs: Int,
@@ -47,6 +48,8 @@ internal class VideoControlsController {
     var scrubbing: Boolean = false
         private set
     var scrubPositionMs: Int = 0
+        private set
+    var playbackAvailable: Boolean = false
         private set
     var playing: Boolean = false
         private set
@@ -100,7 +103,8 @@ internal class VideoControlsController {
     }
 
     private fun applySnapshot(snapshot: TransportSnapshot) {
-        playing = snapshot.playing
+        playbackAvailable = snapshot.playing != null
+        playing = snapshot.playing == true
         muted = snapshot.muted
         completed = snapshot.completed
         durationMs = snapshot.durationMs.coerceAtLeast(0)
@@ -157,7 +161,7 @@ internal class VideoControlsController {
         toggleAction: () -> Unit,
         readState: () -> TransportSnapshot,
     ) {
-        if (detached || !interactive) return
+        if (detached || !interactive || !playbackAvailable) return
         toggleAction()
         applySnapshot(readState())
         barVisible = true
@@ -331,7 +335,7 @@ internal class ExactVideoControls(
     private val onTogglePlayPause: () -> Unit,
     private val onSeekTo: (Int) -> Unit,
     private val onToggleMute: () -> Unit,
-    private val readPlaying: () -> Boolean,
+    private val readPlaying: () -> Boolean?,
     private val readMuted: () -> Boolean,
     private val readCompleted: () -> Boolean,
     private val readPositionMs: () -> Int,
@@ -733,7 +737,8 @@ internal class ExactVideoControls(
         }
         if (overlay.isClickable != interactive) overlay.isClickable = interactive
         if (barView.isClickable != interactive) barView.isClickable = interactive
-        if (playPauseButton.isEnabled != interactive) playPauseButton.isEnabled = interactive
+        val canPlay = interactive && controller.playbackAvailable
+        if (playPauseButton.isEnabled != canPlay) playPauseButton.isEnabled = canPlay
         if (muteButton.isEnabled != interactive) muteButton.isEnabled = interactive
         overlay.contentDescription = if (accessible) {
             if (showBar) "Hide video controls" else "Show video controls"

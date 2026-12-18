@@ -17,7 +17,7 @@ internal class ExactVideoControls(
     @Suppress("UNUSED_PARAMETER") onTogglePlayPause: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSeekTo: (Int) -> Unit,
     @Suppress("UNUSED_PARAMETER") onToggleMute: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") readPlaying: () -> Boolean,
+    @Suppress("UNUSED_PARAMETER") readPlaying: () -> Boolean?,
     @Suppress("UNUSED_PARAMETER") readMuted: () -> Boolean,
     @Suppress("UNUSED_PARAMETER") readCompleted: () -> Boolean,
     @Suppress("UNUSED_PARAMETER") readPositionMs: () -> Int,

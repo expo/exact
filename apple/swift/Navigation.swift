@@ -548,7 +548,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         registered ?? makeSystemBarStack(self, item.outlet)
         ?? self.makeNavigationController(outlet: item.outlet)
       nav.delegate = self
-      if let coordinator = nav.transitionCoordinator, isInteractiveTransition(coordinator) {
+      if let coordinator = nav.transitionCoordinator, self.isInteractiveTransition(coordinator) {
         self.recordInteractiveDeferral(
           nav: nav, desiredStack: stack, key: item.group, modal: true,
           modalTopmost: index == desired.count - 1, coordinator: coordinator)
@@ -1073,7 +1073,6 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       var frame = bounds
       if let (parent, rect) = placed {
         frame = parent.convert(rect, to: self)
-        frame.size.width = min(frame.width, max(0, bounds.maxX - frame.minX))
         #if DEVELOPMENT && OBSERVATION
           if countCoverWork { operationWork["placed-outlets", default: 0] += 1 }
         #endif
@@ -1083,6 +1082,14 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           #else
             let cover = viewportCover
           #endif
+          // The root placement still describes the previous viewport during
+          // rotation. Clamping it against the new bounds would report a
+          // page with the smaller dimension of each orientation.
+          if parent === self, frame.origin == .zero, frame.size == rotatingFrom,
+            frame.size != bounds.size
+          {
+            frame = bounds
+          }
           // The owner viewport already spans the controller. A hidden bar's
           // frame can end above zero during layout.
           let chrome =
@@ -1094,6 +1101,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             frame.height + nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom,
             max(0, bounds.maxY - frame.minY))
         #endif
+        frame.size.width = min(frame.width, max(0, bounds.maxX - frame.minX))
       }
       frame = searchSidebar(self, outlet, frame)
       #if ROUTED_PAINT
@@ -1231,8 +1239,25 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       return snapshot.parent(id)
     }
   #endif
+  private func isInteractiveTransition(_ coordinator: UIViewControllerTransitionCoordinator?)
+    -> Bool
+  {
+    guard let coordinator else { return false }
+    return coordinator.isInteractive || coordinator.initiallyInteractive
+  }
+
+  func isPushing(_ owner: UIViewController?) -> Bool {
+    guard let owner, let nav = owner.navigationController, let change = nav.transitionCoordinator,
+      !isInteractiveTransition(change), nav.topViewController === owner,
+      change.viewController(forKey: .to) === owner,
+      let from = change.viewController(forKey: .from)
+    else { return false }
+    // A pop has already removed its source from the stack.
+    return nav.viewControllers.contains { $0 === from }
+  }
+
   // A detached sidebar can keep its last presentation layer until it returns.
-  func barsMoving() -> Bool {
+  func barsMoving(ignoringPushes: Bool = false) -> Bool {
     func moving(_ l: CALayer) -> Bool {
       if let v = l.delegate as? UIView,
         isRefreshControlHook(self, v) || UInt32(exactly: v.tag).map({ views[$0] === v }) == true
@@ -1258,6 +1283,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     func blocks(_ nav: UINavigationController) -> Bool {
       nav.navigationBar.window != nil && moving(nav.navigationBar.layer)
+        && !(ignoringPushes && isPushing(nav.topViewController))
     }
     return navigation.values.contains(where: blocks) || splitColumnNavs().contains(where: blocks)
   }
@@ -1369,11 +1395,6 @@ private func restoreExitOrderHook<T: UIView>(_: T) {}
 private func scheduleModalBoundsSyncHook<T: UIView>(_: T) {}
 @inline(__always)
 private func applyModalBackGuardsHook<T: UIView, G>(_: T, _: G) {}
-private func isInteractiveTransition(_ coordinator: UIViewControllerTransitionCoordinator?) -> Bool
-{
-  guard let coordinator else { return false }
-  return coordinator.isInteractive || coordinator.initiallyInteractive
-}
 @MainActor @inline(__always)
 func deferPendingNavigationBarHidden(_ view: SessionView, outlet: UInt32, hidden: Bool) -> Bool {
   view.deferBarHidden(hidden, key: outlet, modal: false)
