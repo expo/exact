@@ -19,6 +19,15 @@ pub struct MacosAdmissionRefusal {
     pub guidance: Option<String>,
 }
 
+fn refusal(key: Option<&str>, message: String) -> MacosAdmissionRefusal {
+    MacosAdmissionRefusal {
+        key: key.map(str::to_owned),
+        sites: BTreeSet::new(),
+        message,
+        guidance: None,
+    }
+}
+
 /// The AppKit product starts a collection with an installation-scoped directory.
 pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), String> {
     exact_origin_start::check_installation_directory(&compiled.plan, &compiled.directory)
@@ -125,12 +134,7 @@ fn check_clipboard(
             exact_apple_tool::build::clipboard::clipboard_writer(plan, &manifest.json).map(|_| ())
         })
     };
-    result.map_err(|message| MacosAdmissionRefusal {
-        key: Some("command.copyText".into()),
-        sites: BTreeSet::new(),
-        message,
-        guidance: None,
-    })
+    result.map_err(|message| refusal(Some("command.copyText"), message))
 }
 
 /// Opening a list at its end needs the scene consumer of placement requests, which only a
@@ -144,12 +148,10 @@ pub(crate) fn check_list_placement(
     if (linked && !is_origin) || !exact_core_plan::lists::starts_at_end(plan) {
         return Ok(());
     }
-    Err(MacosAdmissionRefusal {
-        key: Some("list.window-policy".into()),
-        sites: BTreeSet::new(),
-        message: r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#.into(),
-        guidance: None,
-    })
+    Err(refusal(
+        Some("list.window-policy"),
+        r#"Opening a list with scroll-start="end" requires a standalone AppKit product with list placement. Use scroll-start="start" in a shared host."#.into(),
+    ))
 }
 
 pub(super) fn plan_refusals(
@@ -240,14 +242,7 @@ pub fn check_macos_plan(
         crate::reader::documents(plan, app_dir, is_origin)?;
         Ok(config)
     });
-    let general = |message| {
-        vec![MacosAdmissionRefusal {
-            sites: BTreeSet::new(),
-            key: None,
-            message,
-            guidance: None,
-        }]
-    };
+    let general = |message| vec![refusal(None, message)];
     let config = validation.map_err(general)?;
     exact_apple_tool::build::native_views::local::check_macos(plan, app_dir).map_err(|errors| {
         errors

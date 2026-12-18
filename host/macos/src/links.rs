@@ -439,11 +439,7 @@ func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool)
     }
 
     if selected.field && selected.native_hints && selected.captured.is_some_and(|c| c.shown) {
-        let prefix = if selected.worker_engine {
-            "exact_worker_"
-        } else {
-            selected.captured.unwrap().prefix()
-        };
+        let prefix = selected.session_prefix();
         header.push_str(&format!(
             "bool {prefix}submit(void *, const ExactSceneTarget *, const ExactShownIdentity *, bool *);\n"
         ));
@@ -483,7 +479,7 @@ func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool)
         && (selected.field || selected.hover || selected.field_keys)
     {
         let mut calls = Vec::new();
-        let prefix = selected.captured.unwrap().prefix();
+        let prefix = selected.session_prefix();
         if selected.field {
             header.push_str(&format!("bool {prefix}install_field_policy(void *);\n"));
             calls.push(format!("{prefix}install_field_policy(session)"));
@@ -554,12 +550,8 @@ fn emit_transport_and_clock_links(
     swift: &mut String,
 ) {
     if selected.transport {
-        if let Some(captured) = selected.captured {
-            let prefix = if selected.worker_engine {
-                "exact_worker_"
-            } else {
-                captured.prefix()
-            };
+        if selected.captured.is_some() {
+            let prefix = selected.session_prefix();
             let (declarations, aliases) = exact_apple_tool::build::carrier_bindings(prefix);
             header.push_str(&declarations);
             swift.push_str(&aliases);
@@ -1238,10 +1230,8 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         } else {
             let prefix = if selected.origin {
                 "exact_origin_view_"
-            } else if let Some(captured) = selected.captured {
-                captured.prefix()
             } else {
-                "exact_session_"
+                selected.session_prefix()
             };
             (format!("{prefix}image_sizes"), "bool", " ? 1 : 0")
         };

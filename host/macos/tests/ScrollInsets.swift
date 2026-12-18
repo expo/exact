@@ -23,7 +23,7 @@ typealias ExactSceneNode = (
   flags: UInt32, generation: UInt32, frame: CGRect, x: CGFloat, y: CGFloat
 )
 struct ExactScenePaint { var background_light: UInt32 = 0, background_dark: UInt32 = 0 }
-enum SceneTable { case paint, scrollplacement }
+enum SceneTable { case paint, scrollplacement, chrome }
 struct ExactSceneScrollPlacement {
   var node, sequence, input_epoch, kind, run: UInt32
   var total: Float
@@ -43,6 +43,7 @@ struct ExactSceneTarget {
   let revision: UInt64, node: UInt32, generation: UInt32
 }
 final class Snapshot {
+  var entries: [InspectorEntry] = []
   var header = (revision: UInt64(1), session: UInt64(1), generation: UInt32(1))
   var generation: UInt32 = 1
   var frames: [UInt32: CGRect] = [:]
@@ -54,6 +55,7 @@ final class Snapshot {
   /// Each row belongs to the node generation that published it: a new mount has its own planner.
   var placements: [UInt32: (generation: UInt32, row: ExactSceneScrollPlacement)] = [:]
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    if table == .chrome { return ExactSceneChrome(scroll: 8) as? T }
     guard table == .scrollplacement, let held = placements[id], held.generation == generation
     else { return nil }
     return held.row as? T

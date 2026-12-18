@@ -1266,11 +1266,12 @@ where
             return Ok(None);
         };
         session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
-        // An answer can retire a list's placement request without changing the core.
-        #[cfg(exact_native)]
-        let placing = session.placements_moved();
-        #[cfg(not(exact_native))]
-        let placing = false;
+        // An element reveal can cancel a measured end without changing the scene.
+        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+        let offer_end = !self.view.status.in_flight() && self.window.reveals_element();
+        #[cfg(not(all(exact_native, exact_host_appkit, not(exact_core_no_std))))]
+        let offer_end = false;
+        let placing = cfg!(exact_native) && session.placements_moved(offer_end);
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
             #[cfg(test)]
             if self.tests.seed == Seed::BlockedWalk {
@@ -1293,7 +1294,7 @@ where
             self.expire_inspector();
         }
         #[cfg(exact_native)]
-        let moved = self.place_lists();
+        let moved = self.place_lists(offer_end);
         // Include rows prepared by list placement before the walk consumes them.
         #[cfg(any(exact_wakelock, feature = "development"))]
         let wake = self.wake_change();

@@ -84,7 +84,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Run the list's planner over this turn's geometry and the reading row's
     /// displacement since its last turn.
-    pub fn place_list(&mut self, id: SlotId, pixel: f64) {
+    pub fn place_list(&mut self, id: SlotId, pixel: f64, offer_end: bool) {
         if const { !PLACES } {
             return;
         }
@@ -115,16 +115,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             displacement,
             reveal,
         });
+        if offer_end {
+            list.placement.planner.publish_end(true);
+        }
     }
 
-    /// Whether any list's request differs from the one the last projection carried.
-    pub fn placements_moved(&self) -> bool {
+    /// Whether a request changed or AppKit needs one to resolve an element reveal.
+    pub fn placements_moved(&self, offer_end: bool) -> bool {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
             return false;
         }
         self.virtualized_list_slots().into_iter().any(|id| {
-            self.list(id)
-                .is_some_and(|list| list.placement.planner.pending() != list.placement.published)
+            self.list(id).is_some_and(|list| {
+                let p = &list.placement;
+                p.planner.pending() != p.published || (offer_end && p.planner.measured_end_wanted())
+            })
         })
     }
 

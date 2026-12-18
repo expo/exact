@@ -6,13 +6,52 @@ use crate::build::SelectedPlan;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
 
+pub(crate) fn emit_route_owners(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    swift.push_str(if selected.native_chain {
+        include_str!("../swift/SheetChain.swift")
+    } else {
+        include_str!("../swift/PlainSheet.swift")
+    });
+    swift.push_str(include_str!("../swift/RouteOwners.swift"));
+    swift.push_str(include_str!("../swift/RoutePlacement.swift"));
+    if selected.route_inspectors && selected.captured.is_some() {
+        let source = selected.session_prefix();
+        header.push_str(&format!(
+            "ExactColumnRect {source}inspector_column(void *);\n"
+        ));
+        swift.push_str(&format!(
+            "private let macInspectorColumn = {source}inspector_column\n"
+        ));
+    }
+    if selected.worker_engine && selected.route_inspectors {
+        header.push_str("bool exact_worker_owners_released(void *);\n");
+        swift.push_str("private let macOwnersReleased = exact_worker_owners_released\n");
+        header.push_str(
+            "int32_t exact_worker_attach_inspector(void *, uint64_t, ExactContentOwnerId, bool);\n",
+        );
+        swift.push_str("let exact_session_attach_inspector = exact_worker_attach_inspector\n");
+    } else {
+        swift.push_str(
+            "private func macOwnersReleased(_ session: UnsafeMutableRawPointer) -> Bool { true }\n",
+        );
+    }
+    swift.push_str(if selected.route_inspectors {
+        include_str!("../swift/Inspector.swift")
+    } else {
+        include_str!("../swift/NoInspector.swift")
+    });
+}
+
 pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    if selected.archive_plan.clipboard_writer {
-        let prefix = if selected.worker_engine {
-            "exact_worker_"
+    if selected.scroll {
+        swift.push_str(if selected.route_inspectors {
+            include_str!("../swift/InspectorReader.swift")
         } else {
-            selected.captured.map_or("exact_session_", |c| c.prefix())
-        };
+            include_str!("../swift/NoInspectorReader.swift")
+        });
+    }
+    if selected.archive_plan.clipboard_writer {
+        let prefix = selected.session_prefix();
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
         swift.push_str("@inline(__always) func drainClipboardWrites(_: SessionView) {}\n@inline(__always) func closeClipboardWriter(_: SessionView) {}\n");

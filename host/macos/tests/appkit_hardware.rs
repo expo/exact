@@ -1390,6 +1390,7 @@ fn build_window_fixture(
         ),
         (config.store || app.join("app.ts").is_file(), "Calls"),
         (selected.scroll, "Scroll"),
+        (selected.scroll, "ScrollReports"),
         (selected.scroll, "RowRecycle"),
         (menus, "Menus"),
         (selected.field, "DragDrop"),
@@ -1453,8 +1454,7 @@ fn build_window_fixture(
     let target = exact_macos::select::macos_target_triple();
     let library = format!("release/libexact_apple_{}.a", product.piece);
     let status = compile
-        .arg(work.join("Scene.swift"))
-        .arg(work.join("Links.swift"))
+        .args([work.join("Scene.swift"), work.join("Links.swift")])
         .arg(work.join("Clock.o"))
         .arg(work.join(core).join(target).join(library))
         .arg("-o")

@@ -354,9 +354,7 @@ impl Planner {
                 self.pending = None;
             }
         }
-        (self.end_wanted && !self.live)
-            .then(|| self.want_end())
-            .flatten()
+        self.publish_end(false)
     }
 
     /// Record a host's answer. Only the outstanding sequence retires; a late
@@ -371,9 +369,7 @@ impl Planner {
             self.live = ack.epoch > self.epoch;
             self.touched |= self.live;
             self.epoch = ack.epoch;
-            return (self.end_wanted && !self.live)
-                .then(|| self.want_end())
-                .flatten();
+            return self.publish_end(false);
         }
         self.epoch = self.epoch.max(ack.epoch);
         self.answered = ack.sequence;
@@ -417,9 +413,17 @@ impl Planner {
     }
 
     fn want_end(&mut self) -> Option<Request> {
-        let measured = self.geometry.is_some_and(|g| g.end_measured);
-        if self.live || !measured {
-            self.end_wanted = true;
+        self.end_wanted = true;
+        self.publish_end(false)
+    }
+
+    pub fn measured_end_wanted(&self) -> bool {
+        self.end_wanted && self.geometry.is_some_and(|g| g.end_measured)
+    }
+
+    /// A host resolving a reveal can take the measured end early and defer it locally.
+    pub fn publish_end(&mut self, allow_live: bool) -> Option<Request> {
+        if (self.live && !allow_live) || !self.measured_end_wanted() {
             return None;
         }
         self.end_wanted = false;

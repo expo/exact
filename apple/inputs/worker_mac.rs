@@ -2,6 +2,16 @@
 use super::*;
 use exact_apple_session::identifiers;
 
+#[cfg(all(exact_host_appkit, exact_native))]
+#[path = "worker_inspector.rs"]
+mod inspector;
+
+#[cfg(exact_host_appkit)]
+#[path = "worker_list_placement.rs"]
+mod list_placement;
+#[cfg(exact_host_appkit)]
+pub use list_placement::*;
+
 // The caller transfers an unmeasured context with immutable font descriptors.
 // Only the engine thread may create or access the lazy measurement caches.
 struct MacFontSeed(ContextStyledMeasure);
@@ -175,6 +185,11 @@ pub(super) fn apply_window(
             .update_scroll_geometry(revision, id, edges);
     }
     core.new_input();
+    #[cfg(exact_native)]
+    if matches!(event, WindowEvent::Owner(_, None)) {
+        core.requests.clears += 1;
+        core.requests.cleared = true;
+    }
     let result = match event {
         #[cfg(exact_native)]
         WindowEvent::ResizeWithInsets(viewport, insets, window) => {
@@ -190,7 +205,10 @@ pub(super) fn apply_window(
         }
         #[cfg(exact_native)]
         // A pop or reuse can commit while this report waits in the queue.
-        WindowEvent::Owner(id, _) | WindowEvent::Sheet(id, _, _)
+        WindowEvent::Owner(id, _)
+        | WindowEvent::Sheet(id, _, _)
+        | WindowEvent::Column(id, _, _)
+        | WindowEvent::Inspector(_, id, _)
             if core.loaded.engine.node_generation(id.node) != Some(id.generation) =>
         {
             return Verdict::StaleGeneration;
@@ -201,6 +219,15 @@ pub(super) fn apply_window(
         WindowEvent::Sheet(id, sample, geometry) => {
             core.loaded.engine.update_sheet(id, sample, *geometry)
         }
+        #[cfg(exact_native)]
+        WindowEvent::Inspector(visit, id, attached) => {
+            core.loaded.engine.attach_inspector(visit, id, attached)
+        }
+        #[cfg(exact_native)]
+        WindowEvent::Column(id, sample, geometry) => core
+            .loaded
+            .engine
+            .update_column(id, sample, geometry.0, geometry.1),
         #[cfg(exact_native)]
         WindowEvent::PlaceLists(pixel) => {
             core.loaded.engine.set_list_placement(true, pixel);
@@ -303,6 +330,8 @@ impl WindowRequests {
 #[cfg(all(exact_native, exact_host_appkit))]
 #[derive(Default)]
 pub(super) struct WindowRequests {
+    cleared: bool,
+    clears: u64,
     resized: bool,
     last_close: u64,
     aiming: Option<u64>,
@@ -387,6 +416,7 @@ impl WorkerCore {
             if let Some(request) = self.requests.shortcut.take() {
                 self.requests.projected_shortcut = Some(request);
             }
+            self.requests.cleared = false;
             self.requests.in_flight = true;
             return;
         }
@@ -396,6 +426,9 @@ impl WorkerCore {
         // No older frame is holding up publication. A resize without
         // a visual delta must not suppress the next authored transition.
         self.requests.resized = false;
+        if std::mem::take(&mut self.requests.cleared) {
+            inspector::finish_clears(self);
+        }
         self.refresh_scroll_clearance();
         let host = self.loaded.engine.take_host_commands();
         if !host.is_empty() {
@@ -816,6 +849,8 @@ type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
 
 #[derive(Default)]
 pub(super) struct Projection {
+    #[cfg(all(exact_host_appkit, exact_native))]
+    clears_sent: u64,
     #[cfg(all(exact_host_appkit, exact_core_product))]
     windows: Option<Box<WindowIntents>>,
     pub(super) pending: Option<Arc<Frame>>,
@@ -840,6 +875,10 @@ pub(super) struct Projection {
 pub(super) struct Frame {
     #[cfg(all(exact_host_appkit, exact_native))]
     resized: bool,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    clears: u64,
+    #[cfg(all(exact_host_appkit, exact_native))]
+    column: exact_apple_session::ColumnRectC,
     #[cfg(all(exact_host_appkit, exact_native))]
     scroll_targets: Vec<(ContentOwnerId, Option<SafeAreaInsets>)>,
     #[cfg(exact_host_appkit)]
@@ -939,81 +978,6 @@ pub unsafe extern "C" fn exact_worker_font_ref(
     s.frame_value(|frame| frame.fonts.get(face, size_bits))
 }
 
-/// # Safety
-/// Supply the live worker session for the presenting window and a null
-/// or writable end tolerance.
-#[cfg(exact_host_appkit)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_list_rows(
-    raw: *mut c_void,
-    node: u32,
-    end_slack: *mut f64,
-) -> usize {
-    let s = &*raw.cast::<WorkerSession>();
-    let rows = s.frame_value(|frame| frame.list_rows.get(&node).copied().unwrap_or_default());
-    if !end_slack.is_null() {
-        *end_slack = rows.end_slack;
-    }
-    rows.count
-}
-
-/// # Safety
-/// The main thread owns the live session. Pass points per display pixel or zero if unknown.
-#[cfg(all(exact_host_appkit, exact_native))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_place_lists(raw: *mut c_void, pixel: f64) -> bool {
-    let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return false;
-    };
-    if let Err(error) = worker.place_lists(pixel) {
-        session.error = format!("list placement refused ({error:?})");
-        return false;
-    }
-    true
-}
-
-/// # Safety
-/// The main thread owns the live session and supplies a readable target.
-/// Sequence zero reports a gesture epoch (LLP 1172.002.001 D2, D3).
-/// On a full queue the worker wakes the host to retry, even after a quiet turn.
-#[cfg(all(exact_host_appkit, exact_native))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_placed(
-    raw: *mut c_void,
-    session: u64,
-    publication_generation: u32,
-    target: *const Target,
-    sequence: u32,
-    epoch: u32,
-    run: u32,
-    applied: f64,
-    offset: f64,
-    cancelled: bool,
-) -> bool {
-    let s = &mut *raw.cast::<WorkerSession>();
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
-    let (record, value) = exact_engine_api::placement_observation(
-        session,
-        publication_generation,
-        *target,
-        [sequence, epoch, run],
-        applied,
-        offset,
-        cancelled,
-    );
-    match worker.post_scroll_or_wake(Event::Observed { record, value }) {
-        Ok(_) => true,
-        Err(Verdict::QueueFull) => false,
-        Err(error) => {
-            s.error = format!("worker placement {error:?}");
-            false
-        }
-    }
-}
-
 impl Projection {
     pub(super) fn take(&mut self) {
         self.visible = self.pending.take();
@@ -1049,6 +1013,10 @@ impl WorkerCore {
         let mut names = Frame {
             #[cfg(all(exact_host_appkit, exact_native))]
             resized: std::mem::take(&mut self.requests.resized),
+            #[cfg(all(exact_host_appkit, exact_native))]
+            clears: self.requests.clears,
+            #[cfg(all(exact_host_appkit, exact_native))]
+            column: inspector::project(&self.loaded.engine),
             #[cfg(all(exact_host_appkit, exact_native))]
             scroll_targets: {
                 let mut cursor = 0;
@@ -1433,9 +1401,13 @@ pub unsafe extern "C" fn exact_worker_update_owner(
     sample: *const OwnerSample,
 ) -> i32 {
     let session = &mut *raw.cast::<WorkerSession>();
-    session.post_window("owner update", (-1, -2), |worker| {
+    let status = session.post_window("owner update", (-1, -2), |worker| {
         worker.update_owner(owner, sample.as_ref().copied())
-    })
+    });
+    if sample.is_null() && status > 0 {
+        session.meta.0.lock().unwrap().appkit.clears_sent += 1;
+    }
+    status
 }
 
 /// # Safety

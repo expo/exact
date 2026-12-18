@@ -193,7 +193,9 @@ final class SceneScrollView: NSScrollView {
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
-      if !isLiveScrolling {
+      if isLiveScrolling {
+        inspectorReader = MacInspectorReader()
+      } else {
         discardDeferredPlacement()
         flippedDoc.finishOrder()
       }
@@ -430,6 +432,7 @@ final class SceneScrollView: NSScrollView {
     return (listInsets(top), reading)
   }
 
+  private var inspectorReader = MacInspectorReader()
   private var primary = false
   private var creditLimit = NSEdgeInsets()
   private var readsInset = false
@@ -1004,12 +1007,16 @@ final class SceneScrollView: NSScrollView {
 
   private func shiftReadingRow(_ position: CGPoint, by shift: Double) {
     guard position.y > 0 else { return }
+    moveReadingRow(x: position.x, y: position.y + shift)
+  }
+
+  private func moveReadingRow(x: CGFloat, y: CGFloat) {
     let adjusting = adjustingGeometry
     adjustingGeometry = true
     defer { adjustingGeometry = adjusting }
-    let y = max(0, min(contentView.scrollRange.height, position.y + shift))
+    let y = max(0, min(contentView.scrollRange.height, y))
     guard y != contentView.scrollPosition.y else { return }
-    contentView.scrollToPosition(CGPoint(x: position.x, y: y))
+    contentView.scrollToPosition(CGPoint(x: x, y: y))
     reflectScrolledClipView(contentView)
   }
 
@@ -1022,6 +1029,7 @@ final class SceneScrollView: NSScrollView {
     let target = CGSize(
       width: size.width.isFinite ? max(0, size.width) : 0,
       height: size.height.isFinite ? max(0, size.height) : 0)
+    let restore = inspectorReader.beforeResize(self, document: target, pane: paneSize)
     let prev = flippedDoc.frame.size
     // A replacement can have the same estimated height with a different row count.
     var endSlack = 0.0
@@ -1129,8 +1137,14 @@ final class SceneScrollView: NSScrollView {
       }
       place()
     }
-    // Core holds the list at its measured end once the document has its new extent.
-    if placed.end { moveToMeasuredEnd() }
+    // An explicit end takes precedence over a position held during an inspector resize.
+    if placed.end {
+      inspectorReader = MacInspectorReader()
+      moveToMeasuredEnd()
+    } else if let restore {
+      moveReadingRow(x: contentView.scrollPosition.x, y: restore + placed.shift)
+    }
+    inspectorReader.afterResize(contentView, shift: placed.shift)
     if prev != target || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()
     }
@@ -1207,6 +1221,7 @@ final class SceneScrollView: NSScrollView {
     lastReportedOffset = 0
     measuredPort = .zero
     listRowCount = 0
+    inspectorReader = MacInspectorReader()
     listAnchor = nil
     placement = nil
     movementNoticed = false
@@ -1235,18 +1250,6 @@ extension MacScrollReports {
     }
     deferredDocuments.removeAll(keepingCapacity: true)
   }
-}
-
-@discardableResult
-func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool {
-  guard let reports = host.scrollReportsStorage as? MacScrollReports else { return true }
-  guard !reports.flushingAfterDrain else { return false }
-  let needsFlush = beforeDrop ? !reports.pending.isEmpty : reports.needsFlushAfterDrain
-  guard needsFlush || !reports.answers.isEmpty else { return true }
-  reports.flushingAfterDrain = true
-  defer { reports.flushingAfterDrain = false }
-  host.flushMacScrollReports()
-  return reports.pending.isEmpty && reports.answers.isEmpty
 }
 
 extension SessionView {
@@ -1292,34 +1295,27 @@ extension SessionView {
     }
     // Geometry can change twice during one drag. Keep its pending motion
     // live even if the final axis matches the last delivered one.
-    var live = interactive
-    if !live && scroll.isLiveScrolling, let pending = scrollReports.pending[id],
-      pending.interactive, pending.view === scroll, pending.session == header.session,
-      pending.publicationGeneration == header.generation,
-      pending.target.generation == node.generation
-    {
-      live = true
-    }
+    let prior = interactive ? nil : scrollReports.pending[id]
+    let same =
+      prior?.view === scroll && prior?.session == header.session
+      && prior?.publicationGeneration == header.generation
+      && prior?.target.generation == node.generation
+    let live = interactive || (scroll.isLiveScrolling && same && prior?.interactive == true)
     var completed = false
     if !interactive && !scroll.isLiveScrolling {
       let listEnd = scroll.listRowCount > 0 && axis.maximum > 0 && offset == axis.maximum
       if node.flags & SceneFlag.scrollCompletion != 0 || listEnd {
-        completed = scroll.movedGeneration == node.generation
-        if let pending = scrollReports.pending[id], pending.completed,
-          pending.view === scroll, pending.session == header.session,
-          pending.publicationGeneration == header.generation,
-          pending.target.revision == header.revision, pending.target.generation == node.generation
-        {
-          completed = true
-        }
+        completed =
+          scroll.movedGeneration == node.generation
+          || (same && prior?.target.revision == header.revision && prior?.completed == true)
       }
       scroll.movedGeneration = nil
     }
     if allowQuiet && !completed, let session {
       var q = scrollReports.quiet[id]
       if q?.revision != header.revision || q?.bounds != scroll.bounds.size {
-        var lo: Double = 0
-        var hi: Double = 0
+        var lo = 0.0
+        var hi = 0.0
         let ok = queryAppScrollQuiet(session, id, &lo, &hi)
         q = (header.revision, scroll.bounds.size, ok ? lo : 1, ok ? hi : -1)
         scrollReports.quiet[id] = q
@@ -1415,7 +1411,7 @@ extension SessionView {
   }
 
   func flushMacScrollReports(finishedOnly: Bool = false) {
-    let answered = flushMacListPlacements()
+    var sent = flushMacListPlacements()
     var pending: [UInt32: MacScrollReport]
     // Finish jumps against the same scene before take can acknowledge
     // a replacement. Other live positions can still coalesce.
@@ -1429,15 +1425,15 @@ extension SessionView {
     if scrollReports.pending.isEmpty { scrollReports.cancel() }
     // A full worker queue kept these answers. Their lists' reports wait behind them:
     // a report must not reach core before the epoch notice of its gesture.
-    for id in Set(scrollReports.answers.map(\.node)) {
+    for answer in scrollReports.answers {
+      let id = answer.node
       scrollReports.needsFlushAfterDrain = true
       if let report = pending.removeValue(forKey: id) { scrollReports.pending[id] = report }
     }
     guard let session, !pending.isEmpty else {
-      if answered { take() }
+      if sent { take() }
       return
     }
-    var sent = false
     let scene = pending.count < 2 ? nil : snapshot
     let placed = pending.map { (scene?.place($0.key) ?? Int.max, $0.key, $0.value) }
     for (_, id, report) in placed.sorted(by: { $0.0 < $1.0 }) {
@@ -1447,9 +1443,7 @@ extension SessionView {
         snapshot.node(id)?.generation == report.target.generation
       else { continue }
       var target = report.target
-      var offset = report.offset
-      var maximum = report.maximum
-      var across = report.across
+      var (offset, maximum, across) = (report.offset, report.maximum, report.across)
       // The surviving clip still owes its new range if a revision arrived
       // before the flush or while the worker was full. Never replay a jump.
       let revised = snapshot.header.revision != target.revision
@@ -1463,9 +1457,7 @@ extension SessionView {
       if revised || rangeChanged || !report.interactive {
         let axis = scroll.mainAxis()
         guard axis.valid else { continue }
-        offset = axis.offset
-        maximum = axis.maximum
-        across = axis.across
+        (offset, maximum, across) = (axis.offset, axis.maximum, axis.across)
       }
       setAppScrollInteractive(session, report.interactive)
       if postAppScrolled(
@@ -1486,6 +1478,6 @@ extension SessionView {
       }
     }
     setAppScrollInteractive(session, false)
-    if sent || answered { take() }
+    if sent { take() }
   }
 }

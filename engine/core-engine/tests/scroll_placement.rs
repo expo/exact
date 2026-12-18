@@ -361,6 +361,59 @@ fn an_element_reveal_supersedes_a_deferred_end_even_when_already_visible() {
     }
 }
 
+#[cfg(exact_host_appkit)]
+#[test]
+fn an_append_cannot_follow_the_end_over_a_reveal_before_the_range_report() {
+    use exact_core_engine::{HostCommand, RevealPosition};
+    let app = source("scrollFollowEnd=true", 20)
+        .replace("row testId=", "row id=`target${i}` testId=")
+        .replace(
+            r#"scrollIntoView("feed", 0, block="start")"#,
+            "count = count + 1\n    scrollIntoView(\"target16\", block=\"nearest\", behavior=\"instant\")",
+        );
+    for (separate, report_range) in [(true, false), (true, true), (false, false), (false, true)] {
+        let app = if separate {
+            app.replace("count = count + 1\n    scrollIntoView", "scrollIntoView")
+        } else {
+            app.clone()
+        };
+        let mut lab = Lab::from_source(&app, Some(0.5));
+        lab.drag_to(600., 600.);
+        lab.notice(1, 600.);
+        if separate {
+            lab.press("add");
+            assert_eq!(lab.row(), None);
+        }
+        lab.press("jump");
+        let h = lab.snapshot.header;
+        let mut commands = lab
+            .engine
+            .take_acknowledged_host_commands(Acknowledgement::new(
+                h.session,
+                h.revision,
+                h.generation,
+            ));
+        commands.extend(lab.engine.take_host_commands());
+        let target = lab.find("item-16");
+        assert!(commands.iter().any(|command| {
+            matches!(command, HostCommand::Reveal(id, RevealPosition::Align { .. }) if *id == target)
+        }));
+        // The target is visible. AppKit cancels any deferred End without moving the clip.
+        let end = lab.row().expect("the reveal must carry the measured end");
+        assert_eq!((end.kind, end.input_epoch), (0, 1));
+        lab.respond(end, 0., 600., true);
+        if report_range {
+            lab.scroll(600., 640.);
+        }
+        lab.notice(1, 600.);
+        assert_eq!(lab.row(), None, "rest followed the append over the reveal");
+        lab.press("add");
+        assert_eq!(lab.row(), None);
+        lab.press("prepend");
+        assert_eq!(lab.row().map(|row| (row.kind, row.total)), Some((1, 80.)));
+    }
+}
+
 /// A list that opens at its start corrects a prepend before its end is measured.
 #[test]
 fn a_long_list_that_opens_at_its_start_corrects_a_prepend() {

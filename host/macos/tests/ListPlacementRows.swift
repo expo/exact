@@ -203,3 +203,47 @@ MainActor.assumeIsolated {
   host.views[9] = list
   precondition(answers().isEmpty, "a recycled view answered for its old node")
 }
+
+enum ScenePresentation: UInt32 { case inspector = 1 }
+struct ExactSceneChrome { let scroll: UInt32 }
+struct InspectorEntry {
+  var node: UInt32 = 1, presentation = ScenePresentation.inspector.rawValue, modal_group: UInt32 = 0
+  var visit: UInt64 = 1
+}
+
+// A resize into a wide split temporarily takes 220 points of the inspector's travel.
+// An end replaces the held position. A prepend shifts it by the same amount as the rows.
+MainActor.assumeIsolated {
+  for kind: UInt32 in [1, 0] {
+    let host = SessionView()
+    host.snapshot?.entries = [InspectorEntry()]
+    let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+    list.host = host
+    host.views[8] = list
+    host.rowCount = 30
+    func resize(_ width: CGFloat, _ height: CGFloat) {
+      let pane = CGSize(width: width, height: height)
+      let document = CGSize(width: width, height: CGFloat(host.rowCount * 20))
+      list.updateExtent(document, paneSize: pane) { list.setFrameSize(pane) }
+    }
+    resize(320, 200)
+    list.contentView.scrollToPosition(CGPoint(x: 0, y: 320))
+    host.flushMacScrollReports()
+    resize(240, 500)
+    precondition(list.mainAxis().offset == 100, "inspector did not clamp \(list.mainAxis())")
+    if kind == 0 {
+      host.publish(8, kind: 0)
+      resize(240, 500)
+    } else {
+      host.rowCount += 1
+      host.anchorShift = 20
+    }
+    resize(320, 200)
+    host.flushMacScrollReports()
+    let expected = kind == 0 ? 100.0 : 340.0
+    precondition(
+      list.mainAxis().offset == expected,
+      "inspector restored over placement \(kind), expected \(expected), got \(list.mainAxis())")
+    precondition(host.placed.last?.sequence == host.sequence)
+  }
+}

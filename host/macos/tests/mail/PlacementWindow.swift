@@ -113,6 +113,27 @@ extension ExactMacAppDelegate {
     check(
       list("history").mainAxis().offset == 1400,
       "a start at the end followed an append \(list("history").mainAxis())")
+    // A visible target needs no clip movement. Its reveal must still cancel
+    // a pending end, with the append in either the same or the preceding turn.
+    chat.beginScriptedScroll()
+    settle()
+    press("both")
+    expect("counts", "33:41")
+    settle()
+    chat.finishScrollSettle()
+    settle()
+    check(chat.mainAxis().offset == 1080, "the append overrode its reveal \(chat.mainAxis())")
+    move("chat", 1120)
+    settle()
+    chat.beginScriptedScroll()
+    settle()
+    press("add")
+    expect("counts", "36:41")
+    press("reveal")
+    settle()
+    chat.finishScrollSettle()
+    settle()
+    check(chat.mainAxis().offset == 1120, "rest overrode a later reveal \(chat.mainAxis())")
     let path = expectsWorker ? "worker" : "main thread"
     print("List placement on the \(path): first fill \(fill) ms, append \(append) ms")
   }

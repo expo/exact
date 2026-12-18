@@ -87,7 +87,7 @@ where
     /// before publication (LLP 1172.002.001). Returns whether a request moved
     /// since the last projection, which then projects every node again.
     #[cfg(exact_native)]
-    pub(crate) fn place_lists(&mut self) -> bool {
+    pub(crate) fn place_lists(&mut self, offer_end: bool) -> bool {
         if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
             return false;
         }
@@ -100,7 +100,7 @@ where
                 let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
             }
             if let Some(session) = self.session.as_mut() {
-                session.place_list(id, pixel);
+                session.place_list(id, pixel, offer_end);
             }
         }
         self.session
@@ -150,12 +150,7 @@ where
             return Verdict::Dropped;
         }
         let mut fields = text.split(' ');
-        let mut next = || {
-            fields
-                .next()
-                .and_then(|f| f.parse::<f64>().ok())
-                .filter(|f| f.is_finite())
-        };
+        let mut next = || fields.next()?.parse::<f64>().ok().filter(|n| n.is_finite());
         let (Some(sequence), Some(epoch), Some(run), Some(applied), Some(offset), Some(cancelled)) =
             (next(), next(), next(), next(), next(), next())
         else {

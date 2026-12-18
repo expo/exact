@@ -49,6 +49,18 @@ final class MacScrollReports {
   }
 }
 
+@discardableResult
+func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool {
+  guard let reports = host.scrollReportsStorage as? MacScrollReports else { return true }
+  guard !reports.flushingAfterDrain else { return false }
+  let needsFlush = beforeDrop ? !reports.pending.isEmpty : reports.needsFlushAfterDrain
+  guard needsFlush || !reports.answers.isEmpty else { return true }
+  reports.flushingAfterDrain = true
+  defer { reports.flushingAfterDrain = false }
+  host.flushMacScrollReports()
+  return reports.pending.isEmpty && reports.answers.isEmpty
+}
+
 /// What this view applied of its list's placement requests in one node generation
 /// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
 struct MacAppliedPlacement {
