@@ -146,13 +146,38 @@ fn duration_reservations_keep_the_initial_fields_and_grow_at_hour_digits() {
     assert!(hour_width > initial_width);
     let hour = prop(&r, "timer", PropId::TextReservation);
     assert!(hour.lines().all(|s| s.len() == 8), "{hour}");
-    r.advance(36000000.).unwrap();
+    assert_eq!(r.advance(36000000.).unwrap().len(), 1);
     assert!(presented_width(&r, "timer") > hour_width);
     assert_eq!(presented_width(&r, "countdown"), countdown_width);
     let ten = prop(&r, "timer", PropId::TextReservation);
     assert!(ten.lines().all(|s| s.len() == 9), "{ten}");
     assert_eq!(prop(&r, "countdown", PropId::TextReservation), countdown);
     assert_eq!(text(&r, "countdown"), "00:00");
+}
+
+#[test]
+fn a_seek_samples_the_timer_without_skipping_app_deadlines() {
+    let source = r#"component App
+  state observed = 0
+  action tick
+    observed = observed + performanceNow()
+  task ticks mount
+    every(3500, tick)
+  view
+    time datetime=0 format="timer" testId="elapsed"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.advance(9900.).unwrap();
+    assert_eq!(r.slot("observed"), Some(&Value::Number(10500.)));
+    assert_eq!(text(&r, "elapsed"), "00:09");
+    assert_eq!(r.timer_due_ms(), Some(10000.));
 }
 
 #[test]
