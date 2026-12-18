@@ -1425,11 +1425,10 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
         return ptr::null_mut();
     };
     let (issued, urls) = &mut session.open_urls;
-    let result = if *issued == epoch as u64 && !urls.is_empty() {
-        new_string_array(env, urls)
-    } else {
-        ptr::null_mut()
-    };
+    let mut result = ptr::null_mut();
+    if *issued == epoch as u64 && !urls.is_empty() {
+        result = new_string_array(env, urls);
+    }
     urls.clear();
     result
 }
