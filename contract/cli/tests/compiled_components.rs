@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
+#[path = "compiled_components/svg_tint_and_selective.rs"]
+mod svg_tint_and_selective;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
