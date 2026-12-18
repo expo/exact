@@ -20,7 +20,7 @@ The schema covers more than any one host supports. Run `exact check ios` or `exa
 }
 ```
 
-After changing the manifest or grants, rebuild for each target you ship. For example, run `exact build ios` for iOS or `exact --static-web build . --out dist` for a static site.
+Rebuild each target after changing the manifest or grants. Run `exact build ios` for iOS or `exact --static-web build . --out dist` for a static site.
 
 ## Identity and install
 
@@ -91,7 +91,11 @@ Which packages and native modules the app links, and how each is configured.
 
 List the capabilities your operations require in `app.json`. Run `exact check` with a target, such as `exact check ios`, to catch a missing capability (`manifest-grant-missing`). A check without a target can pass with a missing grant.
 
-A package can also require Apple usage text in `apple.permissions` (`manifest-usage-description-missing`), Android permissions in top-level `permissions` (`manifest-android-permission-missing`), or package settings in `config` (`manifest-config-missing`). See [standard packages](../../modules/PACKAGES.md) for target support and per-package requirements.
+See [standard packages](../../modules/PACKAGES.md) for target support and per-package requirements. If a target check reports a missing setting, use the diagnostic to find the key.
+
+- For `manifest-usage-description-missing`, add the Apple usage text in `apple.permissions`.
+- For `manifest-android-permission-missing`, add the Android permission and its purpose in top-level `permissions`.
+- For `manifest-config-missing`, supply the package setting in `config`.
 
 For example, an app that takes photos and copies text includes these entries in its manifest.
 
@@ -144,7 +148,13 @@ For an app that calls a named TypeScript source, `exact check ios`, `exact check
 
 Each line limits an operation that a host already provides. Granting a file path, for example, does not give an `app.ts` function a file API. The default web build has its own [rules for TypeScript sources](../../web/DATA.md).
 
-For example, to let an iOS request read a second secret already in the Keychain, declare `export const grants = "secret.keep device.key";` in `app.ts`. If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
+For example, an iOS request can read an additional secret already in the Keychain. Declare the grant in `app.ts`.
+
+```ts
+export const grants = "secret.keep device.key";
+```
+
+If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
 
 | Line | Target | Operation |
 |---|---|---|
@@ -159,7 +169,7 @@ For example, to let an iOS request read a second secret already in the Keychain,
 | `doc.keep` | None | Keeping chosen `doc:/` documents across launches (`recentDocuments` and `forgetDocument`). |
 | `sqlite.open doc:/notes.db` | A path, as for `fs.write` | Opening the SQLite database. |
 | `env.read HOME` | An environment variable's name, or `login:<NAME>` for a login shell variable | Reading the variable. |
-| `secret.keep session` | A name of 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. Use at least one character other than `.` and avoid the reserved prefix `exact.presence.` | Keeping the secret in the platform's keychain. You can follow the name with a presence policy (`user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`). After the policy you can add `optional`, platform words or both, in that order (`apple.accessible=whenPasscodeSetThisDeviceOnly`, `apple.accessible=whenUnlockedThisDeviceOnly`, `apple.orWatch`, `apple.orCompanion`, `android.strongBox`). |
+| `secret.keep session` | A name of 1 to 64 lowercase letters, digits, `.`, `_` or `-`. Include at least one character other than `.` and avoid the reserved prefix `exact.presence.` | Keeping a secret in the platform's keychain. You can require [user presence](#require-user-presence). |
 | `secret.hold ssh.password` | A secret name, as for `secret.keep` | Holding a volatile secret for the current launch only. Cannot share a name with `secret.keep` (`secret-name-twice`). |
 | `storage.kv drafts` | A scope of 1 to 64 lowercase letters, digits, `.`, `_` or `-`, with at least one character other than `.` | A key-value store under the scope. |
 | `process.spawn /usr/bin/tar` | An absolute path, a `bundle:/`, `home:/` or `app:/` path (never a bare namespace or `doc:/`), or `path:<name>` for a program on `PATH` | Starting the program. |
@@ -172,6 +182,15 @@ For example, to let an iOS request read a second secret already in the Keychain,
 | `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay, no target for Google Pay | Platform payment sheets for a module interface that requests them. |
 
 `exact check` warns when the app reaches a runner-gated device (`device.midi` through `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`) without its line or with a purpose key missing from the strings table (`grant-device-missing`). It also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
+
+### Require user presence
+
+To protect a kept secret, add one policy after its name, as in `secret.keep session user-presence`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
+
+After the policy, you can add `optional` to let the user choose whether to protect the secret. Put any platform options last.
+
+- Apple accepts `apple.accessible=whenPasscodeSetThisDeviceOnly` or `apple.accessible=whenUnlockedThisDeviceOnly` for accessibility. Other options are `apple.orWatch` and `apple.orCompanion`.
+- Android accepts `android.strongBox`.
 
 ## Device grants
 
