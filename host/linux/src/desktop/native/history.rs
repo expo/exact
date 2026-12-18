@@ -103,17 +103,18 @@ pub(super) fn selection(text: &Text, edit: &Rc<FieldEdit>) {
 pub(super) fn watch(native: &Native, edit: &Rc<FieldEdit>) {
     if let Some(entry) = native.widget.downcast_ref::<Entry>() {
         if let Some(text) = entry.delegate().and_downcast::<Text>() {
-            shortcuts(&text, edit, &native.applying);
+            watch_selection(&text, edit);
+            shortcuts(text.upcast_ref(), edit, &native.applying);
         }
     } else if let Some(view) = editor(&native.widget) {
+        shortcuts(view.upcast_ref(), edit, &native.applying);
         for name in ["undo", "redo"] {
             group(&view.buffer(), name, edit, &native.applying);
         }
     }
 }
 
-fn shortcuts(text: &Text, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
-    use gdk::{Key, ModifierType as M};
+fn watch_selection(text: &Text, edit: &Rc<FieldEdit>) {
     let weak = Rc::downgrade(edit);
     let events = gtk4::EventControllerLegacy::new();
     events.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -129,6 +130,11 @@ fn shortcuts(text: &Text, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
         glib::Propagation::Proceed
     });
     text.add_controller(events);
+}
+
+// A virtual keyboard may send lowercase z with the Shift modifier.
+fn shortcuts(widget: &Widget, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
+    use gdk::{Key, ModifierType as M};
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let weak = Rc::downgrade(edit);
@@ -144,8 +150,18 @@ fn shortcuts(text: &Text, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
         let Some(edit) = weak.upgrade() else {
             return glib::Propagation::Proceed;
         };
-        let text = controller.widget().and_downcast::<Text>().unwrap();
-        if !available(&text) || applying.get() || composing(&edit) {
+        if applying.get() || composing(&edit) {
+            return glib::Propagation::Proceed;
+        }
+        let widget = controller.widget().unwrap();
+        if let Some(view) = widget.downcast_ref::<TextView>() {
+            if !view.is_focus() || !view.is_editable() {
+                return glib::Propagation::Proceed;
+            }
+            return view.activate_action(action, None).is_ok().into();
+        }
+        let text = widget.downcast::<Text>().unwrap();
+        if !available(&text) {
             return glib::Propagation::Proceed;
         }
         let before = text.text();
@@ -159,7 +175,7 @@ fn shortcuts(text: &Text, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
         }
         result.is_ok().into()
     });
-    text.add_controller(keys);
+    widget.add_controller(keys);
 }
 
 fn group(buffer: &TextBuffer, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell<bool>>) {
