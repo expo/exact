@@ -118,10 +118,29 @@ still arrive later. A zero scale retains the hidden placement rule.
 The module fixture checks the first window size of fixed panels, including
 a 120 by 60 point child displayed at half scale.
 
+A virtualized row can reuse a native leaf's container (LLP 1251.000).
+Before adoption, tear down the outgoing module and invalidate its
+callbacks. Create a new instance even when both rows have the same tag
+and props. The container can stay attached when its parent, frame and
+bounds still match and the new node has no transform. Otherwise detach
+the empty container so placement establishes the new viewport before
+the child enters the window. The module fixture checks teardown before
+rebinding, stale events and the first size a child observes. The mail
+fixture checks the container and adjacent text pair independently.
+
 The host checks the mounted instance and node generation again when it delivers a
 queued event. A removal invalidates the instance before calling its destructor.
 If `setProps` throws, AppKit refuses the revision. Queued callbacks from that revision
-expire before a whole scene can restore the views.
+expire before a whole scene can restore the views. An instance created during
+a refused update may be destroyed before it enters a window. The restored
+instance must still observe its logical size on attachment.
+
+Before a probe advances or captures its final scene, wait for queued native
+view callbacks as well as the local worker. Count deferred mounts, size
+reports and input deliveries per session until each main queue turn returns.
+An acknowledged event can enqueue another delivery. Keep both turns covered
+by the same five second limit. The module fixture checks the label sent by
+a factory and refuses events from removed views without adding a delay.
 
 Launch parts belong to the application delegate. They start once on the main actor
 before any window, session or store opens. A thrown error unwinds earlier parts in reverse
@@ -498,6 +517,9 @@ position its overlay in the same content view. Wait for its native
 dismissal before closing or replacing the presenter, even if the same
 revision removed both from the scene. On return, restore the
 previous responder only if its window is exposed and still owns it.
+
+When a live inspector changes windows, keep its active editor with the
+page under LLP 1263.001 D1. An ordinary sheet keeps its return target.
 
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the

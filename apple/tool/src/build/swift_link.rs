@@ -11,16 +11,13 @@ impl swift_hooks::SwiftHooks {
                 (true, false) => "SceneAudioView.self",
                 _ => "SceneVideoView.self",
             };
-            let (sync, stop, dispose) = if self.audio {
-                (
-                    "view.syncAudio(id)\n",
-                    "(child as? SceneAudioView)?.stop()\n",
-                    "for case let audio as SceneAudioView in view.views.values { audio.stop() }\n",
-                )
-            } else {
-                ("", "", "")
-            };
+            let on_audio = |body: &'static str| if self.audio { body } else { "" };
             let on_video = |body: &'static str| if self.video { body } else { "" };
+            let sync = on_audio("view.syncAudio(id)\n");
+            let stop = on_audio("(child as? SceneAudioView)?.stop()\n");
+            let dispose = on_audio(
+                "for case let audio as SceneAudioView in view.views.values { audio.stop() }\n",
+            );
             writeln!(out, "@MainActor @inline(__always) func videoViewType(_ view: SessionView, _ id: UInt32) -> UIView.Type? {{ {kind} }}
 @MainActor @inline(__always) func videoFace(_ view: SessionView, _ id: UInt32) {{ {sync}{} }}
 @MainActor @inline(__always) func retireVideo(_ view: SessionView, _ child: UIView, keepingDisplay: Bool) {{ {stop}{} }}

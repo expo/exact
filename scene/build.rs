@@ -563,6 +563,7 @@ fn main() {
         "typography",
         "audio",
         "native",
+        "host_appkit",
         "scene_admission",
         "scene_colours",
         "no_scene_colours",
