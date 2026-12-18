@@ -120,6 +120,29 @@ fn borrowed_comparison_rejects_each_changed_child_scalar() {
 }
 
 #[test]
+fn a_declaration_stays_in_one_chunk_and_a_failed_lowering_leaves_no_fields() {
+    let mut nodes = Declarations::default();
+    let read = |width| {
+        move |fields: &mut Vec<_>| {
+            fields.extend((0..width).map(|i| (Field::HostStyle(i), u32::from(i))));
+            Ok(LayoutKind::Container)
+        }
+    };
+    assert!(nodes.chunks.is_empty());
+    nodes.resolve(1, read(1), Ok).unwrap();
+    assert_eq!(nodes.chunks[0].capacity(), 32);
+    let failed = nodes.resolve(2, read(4097), |i| if i == 2 { Err(i) } else { Ok(i) });
+    assert_eq!(failed.err(), Some(2));
+    assert!(nodes.chunks[1].is_empty());
+    let entry = nodes.resolve(2, read(4097), Ok).unwrap();
+    assert_eq!(nodes.fields(entry).len(), 4097);
+    assert_eq!(nodes.fields(entry)[4096].body, 4096);
+    nodes.resolve(2, read(4097), Ok).unwrap();
+    assert_eq!(nodes.chunks.len(), 2);
+    assert_eq!(nodes.chunks.iter().map(Vec::len).sum::<usize>(), 4098);
+}
+
+#[test]
 fn small_order_and_keyed_rows_promote_and_preserve_ranks_and_isolation() {
     use crate::order_tree::CountedOrderTree;
 

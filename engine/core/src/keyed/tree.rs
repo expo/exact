@@ -42,6 +42,21 @@ impl<T: Copy> Paged<T> {
     }
 }
 
+impl<T: Copy> Paged<Option<T>> {
+    pub fn get_or_try_insert<E>(
+        &mut self,
+        id: u32,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if let Some(value) = self.get(id) {
+            return Ok(value);
+        }
+        let value = read()?;
+        self.insert(id, Some(value));
+        Ok(value)
+    }
+}
+
 /// Sparse `u32`-keyed store backed by [`Paged`] indices and a dense vector.
 pub struct Sparse<T> {
     index: Paged<u32>,
@@ -64,12 +79,142 @@ impl<T> Sparse<T> {
         (idx != u32::MAX).then(|| &self.entries[idx as usize])
     }
 
-    pub fn insert(&mut self, id: u32, val: T) {
+    pub fn get_or_try_insert<E>(
+        &mut self,
+        id: u32,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<&T, E> {
+        let idx = self.index.get(id);
+        if idx != u32::MAX {
+            return Ok(&self.entries[idx as usize]);
+        }
+        self.insert(id, read()?);
+        Ok(self.entries.last().unwrap())
+    }
+
+    fn insert(&mut self, id: u32, val: T) {
         let idx = self.entries.len() as u32;
         self.entries.push(val);
         self.index.insert(id, idx);
     }
 }
+
+#[derive(Clone, Copy)]
+pub struct FieldRun {
+    chunk: u32,
+    start: u32,
+    len: u32,
+    stored: u32,
+    kind: LayoutKind,
+}
+
+#[derive(Clone, Copy)]
+pub struct FieldEntry<B> {
+    pub field: Field,
+    pub binding: B,
+    pub body: u32,
+}
+
+/// The fields of each visited declaration stay together across remounts.
+pub struct Declarations<B> {
+    entries: Sparse<FieldRun>,
+    chunks: Vec<Vec<FieldEntry<B>>>,
+    scratch: Vec<(Field, B)>,
+}
+
+impl<B> Default for Declarations<B> {
+    fn default() -> Self {
+        Self {
+            entries: Sparse::default(),
+            chunks: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+}
+
+impl<B: Copy> Declarations<B> {
+    pub fn resolve<E>(
+        &mut self,
+        id: u32,
+        read: impl FnOnce(&mut Vec<(Field, B)>) -> Result<LayoutKind, E>,
+        mut lower: impl FnMut(B) -> Result<u32, E>,
+    ) -> Result<FieldRun, E> {
+        if let Some(&entry) = self.entries.get(id) {
+            return Ok(entry);
+        }
+        self.scratch.clear();
+        let kind = read(&mut self.scratch)?;
+        let len = self.scratch.len();
+        let mut entry = FieldRun {
+            chunk: 0,
+            start: 0,
+            len: len as u32,
+            stored: 0,
+            kind,
+        };
+        if len != 0 {
+            let last = self.chunks.last();
+            if last.is_none_or(|c| c.capacity() - c.len() < len) {
+                // Small forests start small. An oversized declaration gets a whole chunk.
+                let capacity = last.map_or(32, |c| (2 * c.capacity()).min(4096));
+                self.chunks.push(Vec::with_capacity(capacity.max(len)));
+            }
+            entry.chunk = self.chunks.len() as u32 - 1;
+            let chunk = self.chunks.last_mut().unwrap();
+            entry.start = chunk.len() as u32;
+            for &(field, binding) in &self.scratch {
+                let body = lower(binding).inspect_err(|_| chunk.truncate(entry.start as usize))?;
+                entry.stored += u32::from(!field.unsets_on_refusal());
+                chunk.push(FieldEntry {
+                    field,
+                    binding,
+                    body,
+                });
+            }
+        }
+        self.entries.insert(id, entry);
+        Ok(entry)
+    }
+
+    pub fn fields(&self, entry: FieldRun) -> &[FieldEntry<B>] {
+        if entry.len == 0 {
+            return &[];
+        }
+        let start = entry.start as usize;
+        &self.chunks[entry.chunk as usize][start..start + entry.len as usize]
+    }
+
+    pub fn evaluate<V, E>(
+        &self,
+        entry: FieldRun,
+        id: u32,
+        key: String,
+        mut evaluate: impl FnMut(FieldEntry<B>) -> Result<Option<V>, E>,
+    ) -> Result<Node<V>, E> {
+        let mut row = Row {
+            key,
+            text: None,
+            test_id: None,
+        };
+        let mut fields = Vec::with_capacity(entry.stored as usize);
+        for &binding in self.fields(entry) {
+            let value = evaluate(binding)?;
+            match binding.field {
+                Field::Text => row.text = value,
+                Field::String(crate::scene_delta::StringProperty::TestId) => row.test_id = value,
+                f => fields.push((f, value)),
+            }
+        }
+        Ok(Node {
+            row,
+            declaration: id,
+            kind: entry.kind,
+            fields,
+            children: Vec::new(),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct Node<V> {
     pub row: Row<V>,

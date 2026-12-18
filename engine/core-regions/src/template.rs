@@ -8,7 +8,7 @@ use core::cell::RefCell;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
-    tree::{Node, Paged, Sparse},
+    tree::{Declarations, Node, Paged, Sparse},
 };
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{ReadSite, Scope, Step, Trap};
@@ -43,9 +43,10 @@ pub struct Forest {
     root_rows_region: Option<u32>,
     resolver: NodeResolver,
     bodies: RefCell<store::StepArena>,
-    nodes: RefCell<store::LazyNodes>,
-    regions: RefCell<Sparse<store::RegionEntry>>,
-    calls: RefCell<store::LazyCalls>,
+    nodes: RefCell<Declarations<BindingsId>>,
+    regions: RefCell<Sparse<crate::Region<u32>>>,
+    scopes: Vec<u32>,
+    calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
     stateful: bool,
     fill_callers: Vec<u64>,
@@ -251,7 +252,7 @@ impl SoleSite {
         derive
             .checked_sub(p.component_def(caller.def).props.start)
             .and_then(|i| caller.args.iter().nth(i as usize))
-            .is_some_and(|arg| store::literal_return_pc(p.code(p.arg(arg).expr)).is_some())
+            .is_some_and(|arg| store::literal(p.code(p.arg(arg).expr)).is_some())
     }
 }
 /// Renders a keyed region that is a node's only content, so that its caller can keep it:
@@ -403,8 +404,7 @@ fn push_decimal(out: &mut String, mut n: usize) {
 
 /// One direct binding of a window row, before theme resolution.
 pub struct RowStyle {
-    declaration: u32,
-    binding: BindingsId,
+    body: u32,
     value: Value,
     pub reads: alloc::collections::BTreeSet<usize>,
 }
@@ -412,18 +412,11 @@ pub struct RowStyle {
 impl RowStyle {
     // Keep these reads separate until the rest of the row has run. A later
     // field or branch can read the same cell independently.
-    fn capture(
-        slot: &mut Option<Self>,
-        scope: &mut dyn Scope,
-        declaration: u32,
-        binding: BindingsId,
-        value: &Value,
-    ) {
+    fn capture(slot: &mut Option<Self>, scope: &mut dyn Scope, body: u32, value: &Value) {
         let reads = scope.reads().unwrap();
         if !reads.is_empty() {
             *slot = Some(Self {
-                declaration,
-                binding,
+                body,
                 value: value.clone(),
                 reads: core::mem::take(reads),
             });
@@ -440,17 +433,7 @@ impl RowStyle {
         item: &Value,
         index: usize,
     ) -> bool {
-        let Ok(entry) = forest.ensure_node(p, self.declaration) else {
-            return false;
-        };
-        let Some(fe) = forest
-            .nodes
-            .borrow()
-            .slice(entry)
-            .iter()
-            .copied()
-            .find(|fe| fe.binding == self.binding)
-        else {
+        let Some(steps) = forest.bodies.borrow().steps(self.body).cloned() else {
             return false;
         };
         let Some(reads) = scope.reads() else {
@@ -462,7 +445,7 @@ impl RowStyle {
             track_owned: true,
             ..super::Item::row(scope, Some(site.region), item, index)
         };
-        let value = forest.eval_field_body(p, fe, &mut frame);
+        let value = exact_core_eval::run(&steps, p, &mut frame);
         let reads = scope.reads().unwrap();
         let same = *reads == self.reads;
         *reads = earlier;
@@ -618,23 +601,14 @@ impl Template {
         let resolver: NodeResolver = Box::new(move |p, id, fields| {
             let n = p.node(NodesId(id));
             let k = kind(p, &n).ok_or("regions.arm-shape")?;
-            fields.clear();
             let (fact_count, fact_slot) = p.bindings.fact_slots();
-            let use_cache = fact_count < p.bindings.len();
+            let mut cache = field_cache.borrow_mut();
             for b in n.bindings.iter() {
-                let resolved = if use_cache {
-                    let slot = fact_slot(b) as u32;
-                    let cached = field_cache.borrow().get(slot);
-                    match cached {
-                        Some(v) => v,
-                        None => {
-                            let val = field(p, &p.binding(b))?;
-                            field_cache.borrow_mut().insert(slot, Some(val));
-                            val
-                        }
-                    }
+                let read = || field(p, &p.binding(b));
+                let resolved = if fact_count < p.bindings.len() {
+                    cache.get_or_try_insert(fact_slot(b) as u32, read)?
                 } else {
-                    field(p, &p.binding(b))?
+                    read()?
                 };
                 if let Some(f) = resolved {
                     f.push_binding(fields, (f, b));
@@ -652,13 +626,7 @@ impl Template {
 
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
         store::validate_bodies(&self, p, lower)?;
-        let root_rows_region = match self.tree.children(self.tree.root) {
-            [site] => match site.unpack() {
-                Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
-                _ => None,
-            },
-            _ => None,
-        };
+        let root_rows_region = sole(&self.tree, p, self.tree.root);
         let mut initializers: Vec<(u32, SlotsId)> = p
             .slots
             .iter()
@@ -676,15 +644,15 @@ impl Template {
         } else {
             fill_callers(p, &self.scopes)
         };
-        let calls = store::LazyCalls::new(&self.scopes);
         Ok(Forest {
             tree: self.tree,
             root_rows_region,
             resolver: self.resolver,
             bodies: RefCell::new(store::StepArena::new(lower)),
-            nodes: RefCell::new(store::LazyNodes::default()),
-            regions: RefCell::new(Sparse::default()),
-            calls: RefCell::new(calls),
+            nodes: RefCell::default(),
+            regions: RefCell::default(),
+            scopes: self.scopes.into_iter().map(ComponentScope::pack).collect(),
+            calls: RefCell::default(),
             initializers,
             stateful,
             fill_callers,
@@ -699,20 +667,24 @@ fn fill_callers(p: &Plan, scopes: &[ComponentScope]) -> Vec<u64> {
         let (Some(start), Some(_)) = (caller.arm, scope.slot_arm) else {
             continue;
         };
-        if marked.is_empty() {
-            marked.resize(p.arms.len().div_ceil(64), 0u64);
-        }
         for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
-            let idx = arm.0 as usize;
-            let bit = 1u64 << (idx & 63);
-            let word = &mut marked[idx >> 6];
-            if (*word & bit) != 0 {
+            if !store::mark_bit(&mut marked, p.arms.len(), arm.0 as usize) {
                 break;
             }
-            *word |= bit;
         }
     }
     marked
+}
+
+/// The keyed region that is a group's only child.
+fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
+    let [site] = tree.children(group) else {
+        return None;
+    };
+    match site.unpack() {
+        Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
+        _ => None,
+    }
 }
 
 impl Forest {
@@ -754,17 +726,6 @@ impl Forest {
     pub fn rows_region(&self) -> Option<u32> {
         self.root_rows_region
     }
-    /// The keyed region that is a group's only content.
-    fn sole(&self, p: &Plan, group: Group) -> Option<u32> {
-        match self.tree.children(group) {
-            [site] => match site.unpack() {
-                Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
     /// The occurrences of the root's keyed region `region` in the current state: each
     /// item with its identity and the bytes its key charges, in order. The cells the
     /// subject reads are the scope's reads. `kept` names the identity an earlier render
@@ -850,23 +811,4 @@ pub mod gated;
 pub mod delivered;
 
 #[cfg(test)]
-mod tests {
-    /// Seed: an address or a count written any other way than the formatter writes it
-    /// names another frame.
-    #[test]
-    fn an_address_is_written_as_the_formatter_writes_it() {
-        for (path, key) in [
-            ("", ""),
-            ("/0", "n:1"),
-            ("/0:3:n:7/1", "s:a key of more than nine bytes"),
-        ] {
-            let formatted = format!("{path}:{}:{key}", key.len());
-            assert_eq!(super::address(path, key), formatted);
-        }
-        for n in [0, 9, 10, 99, 100, 12_345, usize::MAX] {
-            let mut written = String::new();
-            super::push_decimal(&mut written, n);
-            assert_eq!(written, n.to_string());
-        }
-    }
-}
+mod tests;

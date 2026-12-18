@@ -149,7 +149,7 @@ pub fn occurrence<G: Gate>(
         if let Some(keep) = hook.as_deref_mut() {
             keep.charge_outer(p, keyed.bytes)?;
         }
-        let subject_pc = forest.ensure_region(p, region)?.subject_pc as usize;
+        let subject_pc = forest.region_exec(p, region)?.subject.return_pc();
         let at = Arm {
             region,
             branch: 0,
@@ -262,48 +262,44 @@ impl<G: Gate> Walk<'_, G> {
             _ => None,
         };
         let mut last_expr: Option<(exact_plan::Code, Value)> = None;
-        forest.evaluate_node(p, declaration, path, |field, bid, steps| {
+        forest.evaluate_node(p, declaration, path, |entry, steps| {
+            let (field, bid) = (entry.field, entry.binding);
             let mut evaluate = || {
                 let expr = p.binding(bid).expr;
-                if !field.unsets_on_refusal()
-                    && reuse
-                    && last_expr.as_ref().is_some_and(|(e, _)| *e == expr)
-                {
-                    return Ok(Some(last_expr.as_ref().unwrap().1.clone()));
+                let text = field.unsets_on_refusal();
+                if !text && reuse {
+                    if let Some((_, value)) = last_expr.as_ref().filter(|(e, _)| *e == expr) {
+                        return Ok(Some(value.clone()));
+                    }
                 }
-                let value = match steps {
-                    Some(steps) if field.unsets_on_refusal() => {
-                        return crate::text_steps(steps, p, scope, budget);
-                    }
-                    Some(steps) => {
-                        let style = watch
-                            .filter(|_| matches!(field, Field::HostStyle(_) | Field::Style(..)))
-                            .and_then(|r| hook.as_deref_mut()?.row_style(r))
-                            .filter(|_| scope.reads().is_some_and(|r| r.is_empty()));
-                        let value = run(steps, p, scope)?;
-                        budget.charge(value.text_len(), steps)?;
-                        let value = exact_core_eval::one_nan(value);
-                        if let Some(slot) = style {
-                            RowStyle::capture(slot, scope, declaration, bid, &value);
-                        }
-                        value
-                    }
-                    None => {
-                        let (v, pc) = super::eval_literal(p, p.code(expr))
-                            .ok_or(Trap::Malformed { pc: 0 })??;
-                        if field.unsets_on_refusal() && !v.is_str() {
-                            return Err(Trap::TypeMismatch {
-                                pc,
-                                op: Opcode::Return,
-                            });
-                        }
-                        budget.charge_pc(v.text_len(), pc)?;
-                        if field.unsets_on_refusal() {
-                            return Ok(Some(v));
-                        }
-                        exact_core_eval::one_nan(v)
-                    }
+                let style = watch
+                    .filter(|_| {
+                        steps.is_some() && matches!(field, Field::HostStyle(_) | Field::Style(..))
+                    })
+                    .and_then(|r| hook.as_deref_mut()?.row_style(r))
+                    .filter(|_| scope.reads().is_some_and(|r| r.is_empty()));
+                let (value, pc) = match steps {
+                    Some(steps) => (run(steps, p, scope), steps.last().map_or(0, |s| s.pc)),
+                    None => (super::eval_literal(p, expr), expr.len as usize - 1),
                 };
+                let value = match value {
+                    Err(e) if text && e.refused() => return Ok(None),
+                    result => result?,
+                };
+                if text && !value.is_str() {
+                    return Err(Trap::TypeMismatch {
+                        pc,
+                        op: Opcode::Return,
+                    });
+                }
+                budget.charge_pc(value.text_len(), pc)?;
+                if text {
+                    return Ok(Some(value));
+                }
+                let value = exact_core_eval::one_nan(value);
+                if let Some(slot) = style {
+                    RowStyle::capture(slot, scope, entry.body, &value);
+                }
                 if reuse {
                     last_expr = Some((expr, value.clone()));
                 }
@@ -365,9 +361,9 @@ impl<G: Gate> Walk<'_, G> {
                     let needs_parent =
                         slots.call.is_some() || stand != Stand::Free || self.inside_panel;
                     let group = Group::Node(id);
-                    let sole = hook
-                        .as_deref_mut()
-                        .and_then(|keep| forest.sole(p, group).map(|region| (region, keep)));
+                    let sole = hook.as_deref_mut().and_then(|keep| {
+                        super::sole(&forest.tree, p, group).map(|region| (region, keep))
+                    });
                     match sole {
                         _ if stand == Stand::Held => {}
                         Some((region, keep)) if keep.keeps(p, region, needs_parent) => {
