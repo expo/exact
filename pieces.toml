@@ -3639,6 +3639,7 @@ grow = [
   [29, "Share indexed paragraph jumps between Windows keyboard selection and UI Automation while counting measured wraps (LLP 1197 D2)."],
   [49, "Keep visible Windows glyphs and strikethroughs in draw order and distinguish styled font requests and brushes during edits (LLP 1197 D2)."],
   [5, "Recognize five more scripts when sampling repeated Windows font requests (LLP 1197 D2)."],
+  [8, "Schedule Windows layout for Nko and Mandaic even in shorter paragraphs (LLP 1197 D2)."],
 ]
 
 [[piece]]
