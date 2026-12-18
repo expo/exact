@@ -1323,6 +1323,8 @@ async fn session(
             }
         }
     });
+    #[cfg(feature = "origin")]
+    let mut dismissed = None;
     let mut result = loop {
         let next = select(closed.next(), frames.next());
         #[cfg(feature = "providers")]
@@ -1332,6 +1334,22 @@ async fn session(
         };
         #[cfg(not(feature = "providers"))]
         let event = next.await;
+        #[cfg(feature = "origin")]
+        if let Either::Right((
+            Some(Ok(Frame {
+                refusal: Some(prompt),
+                ..
+            })),
+            closing,
+        )) = event
+        {
+            if !prompt.retry(&window, closing).await {
+                dismissed = Some(prompt.message);
+                break Ok(());
+            }
+            let _ = state.input.send(Action::Retry(prompt.id));
+            continue;
+        }
         // The worker needs its viewport before it can accept preference changes.
         if matches!(&event, Either::Right((Some(Ok(_)), _))) {
             observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
@@ -1431,6 +1449,10 @@ async fn session(
         return result;
     }
     worker.join().map_err(|_| "desktop worker failed")?;
+    #[cfg(feature = "origin")]
+    if let Some(message) = dismissed {
+        return Err(message);
+    }
     result
 }
 
