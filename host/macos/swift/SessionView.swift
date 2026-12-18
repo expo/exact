@@ -30,20 +30,12 @@ final class SessionView: NSView {
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let pointerInput = MacPointerInput()
-  var scrollReportsStorage: AnyObject?
-  var fieldStorage: AnyObject?
-  var transportStorage: AnyObject?
-  var callsStorage: AnyObject?
+  var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
-  var wakeStorage: AnyObject?
-  var imageLoaderStorage: AnyObject?
-  var vectorStoreStorage: AnyObject?
-  var fontRegistryStorage: AnyObject?
-  var originStartupStorage: AnyObject?
-  var toolbarHostStorage: AnyObject?
-  var controlServerStorage: AnyObject?
-  var menuHostStorage: AnyObject?
-  var dialogHostStorage: AnyObject?
+  var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
+  var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
+  var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
+  var workspaceStorage, boxShadowHostStorage: AnyObject?
   var glassBackdrops = MacGlassBackdrops()
   var fieldMaterials = MacFieldMaterials()
   let routeRoots = AppRouteRoots()
@@ -55,9 +47,6 @@ final class SessionView: NSView {
   var shortcutInput = AppShortcutInput()
   let readerPreparation = AppReaderPreparation()
   var externalLinks = AppExternalLinks()
-  var dragDropHostStorage: AnyObject?
-  var workspaceStorage: AnyObject?
-  var boxShadowHostStorage: AnyObject?
   var installedColourScopes: Set<UInt32> = []
   var lastContextMenuItems:
     [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
@@ -85,14 +74,10 @@ final class SessionView: NSView {
   }
 
   // Runtime work-law counters (`W10`).
-  var keyLoopRebuildCount = 0
-  var createdViewCount = 0
-  var recycledViewCount = 0
-  var lastApplyPlacementCount = 0
-  var lastApplyReorderParentCount = 0
+  var keyLoopRebuildCount = 0, createdViewCount = 0, recycledViewCount = 0
+  var lastApplyPlacementCount = 0, lastApplyReorderParentCount = 0
   var firstFrameTime: Double?
   private var localEventMonitor: Any?
-
   private var rootTrackingArea: NSTrackingArea?
   private var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
@@ -119,13 +104,8 @@ final class SessionView: NSView {
     installInputMonitor()
   }
 
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SessionView programmatically")
-  }
-
-  deinit {
-    teardownForTermination()
-  }
+  required init?(coder: NSCoder) { preconditionFailure("create SessionView programmatically") }
+  deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
     if let area = rootTrackingArea {
@@ -215,17 +195,14 @@ final class SessionView: NSView {
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     draggingUpdated(sender)
   }
-
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
     if let accepted = localLinkDrop(sender, commit: false) { return accepted ? .copy : [] }
     return validateAppDrag(self, sender)
   }
-
   override func draggingExited(_ sender: NSDraggingInfo?) {
     exitLocalDrag(sender)
     super.draggingExited(sender)
   }
-
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     localLinkDrop(sender, commit: true) ?? performAppDrop(self, sender)
   }
@@ -717,31 +694,21 @@ final class SessionView: NSView {
     }
     countTracking(pointerRoot)
     var payload: [String: Any] = [
-      "launch_ms": launchMs,
-      "node_count": snapshot?.all.count ?? 0,
-      "view_count": views.count,
-      "created_views": createdViewCount,
-      "recycled_views": recycledViewCount,
-      "scroll_quiet_hits": appScrollQuietHits(self),
-      "scroll_posted": appScrollPostedCount(self),
+      "launch_ms": launchMs, "node_count": snapshot?.all.count ?? 0, "view_count": views.count,
+      "created_views": createdViewCount, "recycled_views": recycledViewCount,
+      "scroll_quiet_hits": appScrollQuietHits(self), "scroll_posted": appScrollPostedCount(self),
       "dialogs_presented": appDialogsPresentedCount(self),
       "dialogs_open": appOpenDialogsCount(self),
-      "tracking_areas": appOwnedTrackingAreas,
-      "total_tracking_areas": trackingAreas,
-      "key_loop_rebuilds": keyLoopRebuildCount,
-      "last_apply_placements": lastApplyPlacementCount,
+      "tracking_areas": appOwnedTrackingAreas, "total_tracking_areas": trackingAreas,
+      "key_loop_rebuilds": keyLoopRebuildCount, "last_apply_placements": lastApplyPlacementCount,
       "last_apply_reorder_parents": lastApplyReorderParentCount,
-      "window_width": bounds.width,
-      "window_height": bounds.height,
+      "window_width": bounds.width, "window_height": bounds.height,
       "window_count": appLiveWindowCount(NSApp.delegate as? ExactMacAppDelegate),
       "is_dark": isDarkAppearance,
       "focused_test_id": activeFocusedMacNodeId().flatMap { testIds[$0] } ?? "",
       "last_context_menu": lastContextMenuItems.map(\.title),
       "texts": (snapshot?.all ?? []).compactMap { id -> String? in
         guard let node = snapshot?.node(id) else { return nil }
-        // Exclude `display: none` nodes (`frame.width == 0 && frame.height == 0`) from probe
-        // `texts` (`Wave 6e B6`), while preserving zero-sized native button caption children
-        // whose parent button has non-zero bounds.
         if node.width <= 0 && node.height <= 0 {
           let pid = snapshot?.parent(id) ?? -1
           let parentVisible =
@@ -961,14 +928,14 @@ final class SessionView: NSView {
         case "submit":
           withTarget { id in timed { deliverAppFieldSubmit(self, id) } }
         case "focus":
-          withTarget { id in
-            focusMacNodeById(id, notifyEngine: true)
+          withTarget {
+            focusMacNodeById($0, notifyEngine: true)
             stepsRun += 1
           }
         case "blur":
-          withTarget { id in
+          withTarget {
             _ = window?.makeFirstResponder(self)
-            deliverMacNodeFocus(id, focused: false)
+            deliverMacNodeFocus($0, focused: false)
             stepsRun += 1
           }
         case "select":
@@ -987,24 +954,22 @@ final class SessionView: NSView {
           )
         case "contextmenu":
           if let id = targetId(), let v = views[id] {
-            let pt = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: self)
-            _ = triggerContextMenu(for: id, at: pt)
+            _ = triggerContextMenu(
+              for: id, at: v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: self))
             stepsRun += 1
           } else {
             missedSteps.append(rawStep)
           }
-        case "shortcut":
-          record(parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1]))
+        case "shortcut": record(parts.count >= 2 && dispatchAppShortcutSpec(self, parts[1]))
         case "request-close":
-          withTarget { id in
-            requestCloseAppDialog(self, id)
+          withTarget {
+            requestCloseAppDialog(self, $0)
             stepsRun += 1
           }
         case "tab":
           window?.selectNextKeyView(nil)
           stepsRun += 1
-        default:
-          missedSteps.append(rawStep)
+        default: missedSteps.append(rawStep)
         }
       }
 
@@ -1012,10 +977,7 @@ final class SessionView: NSView {
       let median = sorted.isEmpty ? 0.0 : sorted[sorted.count / 2]
       let p95 = sorted.isEmpty ? 0.0 : sorted[min(sorted.count - 1, (sorted.count * 95) / 100)]
       completion([
-        "steps": stepsRun,
-        "missed": missedSteps,
-        "median_ms": median,
-        "p95_ms": p95,
+        "steps": stepsRun, "missed": missedSteps, "median_ms": median, "p95_ms": p95,
         "max_ms": sorted.last ?? 0.0,
         "glyph_views": views.values.filter { isMacGlyphTextView($0) }.count,
         "scroll_views": views.values.filter { isMacScrollView($0) }.count,
