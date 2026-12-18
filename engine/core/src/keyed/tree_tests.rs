@@ -60,30 +60,3 @@ fn borrowed_comparison_rejects_each_changed_child_scalar() {
     empty.row.test_id = Some(String::new());
     assert_eq!(matches_row(&fields, &empty, String::as_str), Some(false));
 }
-
-#[test]
-fn seeded_bound_field_capacity_excludes_text_and_test_id() {
-    use crate::scene_delta::StringProperty;
-    for width in [0, 1, 10] {
-        let mut fields = vec![
-            (Field::Text, 50),
-            (Field::String(StringProperty::TestId), 51),
-        ];
-        fields.extend((0..width).map(|i| (Field::HostStyle(i), i)));
-        let nodes = Declarations::new(vec![2], |_| {
-            Ok::<_, ()>((LayoutKind::Container, fields.clone()))
-        })
-        .unwrap()
-        .compile(Ok::<_, ()>)
-        .unwrap();
-        let node = nodes
-            .evaluate(2, String::from("k"), |_, &n| Ok::<_, ()>(Some(n)))
-            .unwrap();
-        assert_eq!((node.row.text, node.row.test_id), (Some(50), Some(51)));
-        assert_eq!(node.fields.len(), usize::from(width));
-        assert_eq!(node.fields.capacity(), node.fields.len());
-        for (i, pair) in node.fields.into_iter().enumerate() {
-            assert_eq!(pair, (Field::HostStyle(i as u16), Some(i as u16)));
-        }
-    }
-}

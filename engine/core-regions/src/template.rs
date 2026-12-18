@@ -624,8 +624,7 @@ impl Template {
         )
     }
 
-    /// Build a lazy region template whose node declarations and lowered bytecodes are
-    /// resolved on first mount rather than eagerly across cold arms.
+    /// Resolve node declarations and expressions on first mount.
     pub fn declared(
         p: &Plan,
         scopes: Vec<ComponentScope>,
@@ -876,31 +875,46 @@ mod tests {
     }
 
     #[test]
-    fn admission_leaves_all_programs_cold() {
+    fn only_the_first_mount_resolves_a_declaration_and_its_program() {
         use super::*;
         use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow};
         let mut b = PlanBuilder::new(1, 1);
         let root = b.node(0, None, None, 0, &[], &[], None);
         let off = b.constant(&Value::Bool(false));
         let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, off, off, 2);
+        let mut sum = exact_plan::asm::Asm::new();
+        sum.number(1.0).number(2.0).simple(Opcode::Add);
         let field = BindingsRow {
             kind: BindingKind::Prop,
             id: 0,
-            expr: b.constant(&Value::Number(1.0)),
+            expr: b.code(sum),
             written: true,
         };
-        b.node(0, None, Some(arms[0]), 0, &[field], &[], None);
+        let first = b.node(0, None, Some(arms[0]), 0, &[field], &[], None);
+        let second = b.node(0, None, Some(arms[1]), 0, &[field], &[], None);
+        let resolved = Rc::new(core::cell::Cell::new(0));
+        let calls = resolved.clone();
         let p = b.finish().unwrap();
         let forest = Template::declared(
             &p,
             Vec::new(),
             |_, _| Some(LayoutKind::Container),
-            |_, _| Ok(Some(Field::HostStyle(0))),
+            move |_, _| {
+                calls.set(calls.get() + 1);
+                Ok(Some(Field::HostStyle(0)))
+            },
         )
         .unwrap()
         .lower_forest(&p, exact_core_eval::lower)
         .unwrap();
+        assert_eq!(resolved.get(), 0);
         assert!(forest.bodies.borrow().is_empty());
+        forest.ensure_node(&p, first.0).unwrap();
+        assert!(!forest.bodies.borrow().is_empty());
+        forest.ensure_node(&p, first.0).unwrap();
+        assert_eq!(resolved.get(), 1);
+        forest.ensure_node(&p, second.0).unwrap();
+        assert_eq!(resolved.get(), 2);
     }
 
     /// Seed: an address or a count written any other way than the formatter writes it

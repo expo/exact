@@ -389,30 +389,23 @@ impl super::Forest {
             }
             let (chunk, start) = if raw.is_empty() {
                 (0, 0)
-            } else if let Some((idx, last)) = nodes
-                .chunks
-                .iter()
-                .enumerate()
-                .last()
-                .filter(|(_, last)| last.len() + raw.len() <= last.capacity())
-            {
-                (idx as u32, last.len())
             } else {
-                let idx = nodes.chunks.len() as u32;
-                nodes
-                    .chunks
-                    .push(Vec::with_capacity(FIELD_CHUNK_CAP.max(raw.len())));
-                (idx, 0)
+                // Keep each node contiguous. A small forest pays for a small first chunk.
+                let last = nodes.chunks.last();
+                if last.is_none_or(|c| c.capacity() - c.len() < raw.len()) {
+                    let capacity = last.map_or(32, |c| (2 * c.capacity()).min(FIELD_CHUNK_CAP));
+                    nodes
+                        .chunks
+                        .push(Vec::with_capacity(capacity.max(raw.len())));
+                }
+                let i = nodes.chunks.len() - 1;
+                (i as u32, nodes.chunks[i].len())
             };
             let mut stored = 0u32;
             for &(field, binding) in &raw {
                 let (body, _) = bodies
                     .intern_with_pc(p, p.binding(binding).expr)
-                    .inspect_err(|_| {
-                        if !raw.is_empty() {
-                            nodes.chunks[chunk as usize].truncate(start);
-                        }
-                    })?;
+                    .inspect_err(|_| nodes.chunks[chunk as usize].truncate(start))?;
                 stored += u32::from(!field.unsets_on_refusal());
                 nodes.chunks[chunk as usize].push(FieldEntry {
                     field,
@@ -520,4 +513,116 @@ impl super::Forest {
             computed: entry.computed,
         })
     }
+}
+
+#[test]
+fn seeded_bound_field_capacity_excludes_text_and_test_id() {
+    use exact_core::scene_delta::StringProperty;
+    use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow};
+
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let off = b.constant(&Value::Bool(false));
+    let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, off, off, 2);
+    let expr = b.constant(&Value::Number(1.0));
+    let mut sites = Vec::new();
+    for width in [0, 1, 10, 4097] {
+        let fields = (0..width + 2)
+            .map(|id| BindingsRow {
+                kind: BindingKind::Prop,
+                id,
+                expr,
+                written: true,
+            })
+            .collect::<Vec<_>>();
+        let id = b.node(0, None, Some(arms[0]), width.into(), &fields, &[], None);
+        sites.push((id.0, width));
+    }
+    let plan = b.finish().unwrap();
+    let forest = super::Template::declared(
+        &plan,
+        Vec::new(),
+        |_, _| Some(LayoutKind::Container),
+        |_, b| {
+            Ok(Some(match b.id {
+                0 => Field::Text,
+                1 => Field::String(StringProperty::TestId),
+                n => Field::HostStyle(n - 2),
+            }))
+        },
+    )
+    .unwrap()
+    .lower_forest(&plan, exact_core_eval::lower)
+    .unwrap();
+
+    assert!(forest.nodes.borrow().chunks.is_empty());
+    for &(id, width) in sites.iter().chain(sites.iter().rev()) {
+        let node = forest
+            .evaluate_node(&plan, id, String::new(), |_, binding, _| {
+                Ok(Some(Value::Number(plan.binding(binding).id.into())))
+            })
+            .unwrap();
+        assert_eq!(node.row.text, Some(Value::Number(0.0)));
+        assert_eq!(node.row.test_id, Some(Value::Number(1.0)));
+        assert_eq!(node.fields.len(), usize::from(width));
+        assert_eq!(node.fields.capacity(), node.fields.len());
+        for (i, pair) in node.fields.into_iter().enumerate() {
+            assert_eq!(
+                pair,
+                (
+                    Field::HostStyle(i as u16),
+                    Some(Value::Number((i + 2) as f64))
+                )
+            );
+        }
+    }
+    let nodes = forest.nodes.borrow();
+    assert!(nodes.chunks[0].capacity() <= 32);
+    assert_eq!(
+        nodes.chunks.iter().map(Vec::len).sum::<usize>(),
+        plan.bindings.len()
+    );
+}
+
+#[test]
+fn direct_literals_match_the_evaluator_and_its_return_offset() {
+    struct Empty;
+    impl Scope for Empty {
+        fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
+            unreachable!()
+        }
+        fn executable(&self, _: u32) -> Option<Rc<[Step]>> {
+            None
+        }
+        fn cut(&self, _: Option<u32>) -> Option<u16> {
+            None
+        }
+    }
+
+    let mut b = exact_plan::builder::PlanBuilder::new(1, 1);
+    let mut arena = StepArena::new(exact_core_eval::lower);
+    for value in [
+        Value::str("label"),
+        Value::Number(-0.0),
+        Value::Number(f64::from_bits(0x7ff8_0000_0000_0001)),
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::Unit,
+        Value::Option(None),
+    ] {
+        let code = b.constant(&value);
+        let p = b.plan();
+        let steps = exact_core_eval::lower(p.code(code)).unwrap();
+        let (id, pc) = arena.intern_with_pc(p, code).unwrap();
+        assert_eq!(id, LITERAL_BODY);
+        let body = arena.exec(id, code, pc);
+        assert_eq!(body.return_pc(), steps.last().unwrap().pc);
+        let direct = body.run(p, &mut Empty).unwrap();
+        let expected = run(&steps, p, &mut Empty).unwrap();
+        match (direct, expected) {
+            (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+            (a, b) => assert_eq!(a, b),
+        }
+    }
+    assert!(arena.is_empty());
 }
