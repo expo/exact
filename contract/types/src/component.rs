@@ -8,7 +8,7 @@ use super::{
 };
 mod derives;
 
-use crate::calls::CAPTURE;
+use crate::calls::{Handlers, CAPTURE};
 use contract_syntax::inline::calls::shown;
 use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span, Stmt};
 use std::{collections::BTreeMap, sync::Arc};
@@ -362,31 +362,27 @@ pub(crate) fn check_component_expanded(
     // Row initializers have just resolved the lifted child slots. Curried
     // action-prop arguments must see those types too, not the earlier scope.
     let scope = types.component_scope(c, &ct);
-    let mut handlers = HandlerTypes {
-        expanded: expansion.expanded,
-        ..HandlerTypes::default()
-    };
-    let names = crate::actions::Names::new(c);
+    let mut miscounted = Vec::new();
+    let handlers = Handlers::new(c, expansion.expanded);
     sink.keep_unit(refine_params_from_view(
         &c.view,
         &scope,
         c,
-        &names,
+        &handlers,
         &mut ct,
         shapes,
-        &mut handlers,
+        &mut miscounted,
     ));
-    // A mutation runs its completion in the root scope, even if pruning
-    // leaves it with no arguments and no wrapper (LLP 1191).
+    // A mutation runs its completion in the root scope, even when the
+    // action takes no captures and needs no wrapper (LLP 1191).
     for (target, _) in c.mutations.iter().filter_map(|m| m.then.as_ref()) {
-        if let Some(&ai) = names.actions.get(target.as_str()) {
-            sink.keep_unit(handlers.infer_captures(ai, &names, &scope, shapes));
+        if let Some(&ai) = handlers.actions.get(target.as_str()) {
+            handlers.refine_siblings(ai, &c.actions[ai].body, &scope, shapes, &mut ct);
         }
     }
     // Then the calls in action bodies (LLP 1089 D8), before any body is checked.
-    crate::calls::refine(c, &mut ct, types);
-    share_captures(c, &mut ct, handlers.captures);
-    let miscounted = handlers.miscounted;
+    crate::calls::refine(c, &mut ct, types, &handlers);
+    share_captures(c, &mut ct);
     // A handler whose payload does not fit its action, which it left with
     // a parameter untyped: its arity refusal, at the handler, before any
     // body reads that parameter. Analysis gives it when every parameter is
@@ -430,6 +426,7 @@ pub(crate) fn check_component_expanded(
             .collect(),
         component_params: &expansion.component_params,
     };
+    let names = crate::actions::Names::new(c);
     for (ai, a) in c.actions.iter().enumerate() {
         scope.push(
             a.params
@@ -737,62 +734,14 @@ fn probe_writes(c: &Component, ct: &mut ComponentTypes, types: &Types) -> bool {
     changed
 }
 
-#[derive(Default)]
-struct HandlerTypes<'a> {
-    expanded: Option<&'a Expanded>,
-    captures: BTreeMap<&'a str, Ty>,
-    seen: std::collections::BTreeSet<usize>,
-    miscounted: Vec<(usize, TypeError)>,
-}
-
-impl HandlerTypes<'_> {
-    // A handler can supply the type of an unbound sibling's curried
-    // argument even when the handler itself no longer passes that value.
-    fn infer_captures(
-        &mut self,
-        ai: usize,
-        names: &crate::actions::Names<'_>,
-        scope: &Scope,
-        shapes: &Shapes,
-    ) -> Result<(), TypeError> {
-        let Some(expanded) = self.expanded else {
-            return Ok(());
-        };
-        if expanded.sibling_captures.is_empty() || !self.seen.insert(ai) {
-            return Ok(());
-        }
-        let mut supply = |i: usize| -> Result<(), TypeError> {
-            let instance = expanded.action_instances[i];
-            if let Some(values) = expanded.sibling_captures.get(&instance) {
-                for (name, value) in values {
-                    if let std::collections::btree_map::Entry::Vacant(entry) =
-                        self.captures.entry(name)
-                    {
-                        entry.insert(infer(value, scope, shapes)?);
-                    }
-                }
-            }
-            Ok(())
-        };
-        supply(ai)?;
-        // A descendant handler can be the only caller of a parent's action.
-        if let Some(error) = find_binding(&names.c.actions[ai].body, &mut |target, _, _| {
-            supply(*names.actions.get(target)?).err()
-        }) {
-            return Err(error);
-        }
-        Ok(())
-    }
-}
-
 fn refine_params_from_view(
     nodes: &[Node],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     for n in nodes {
         match n {
@@ -803,11 +752,11 @@ fn refine_params_from_view(
                 children,
                 ..
             } => {
-                refine_element_handlers(tag, attrs, scope, c, names, ct, shapes, handlers)?;
-                refine_params_from_view(children, scope, c, names, ct, shapes, handlers)?;
+                refine_element_handlers(tag, attrs, scope, c, names, ct, shapes, miscounted)?;
+                refine_params_from_view(children, scope, c, names, ct, shapes, miscounted)?;
             }
             Node::Use { args, children, .. } => {
-                refine_params_from_view(children, scope, c, names, ct, shapes, handlers)?;
+                refine_params_from_view(children, scope, c, names, ct, shapes, miscounted)?;
                 for a in args {
                     let _ = a;
                 }
@@ -815,8 +764,8 @@ fn refine_params_from_view(
             Node::When {
                 then, otherwise, ..
             } => {
-                refine_params_from_view(then, scope, c, names, ct, shapes, handlers)?;
-                refine_params_from_view(otherwise, scope, c, names, ct, shapes, handlers)?;
+                refine_params_from_view(then, scope, c, names, ct, shapes, miscounted)?;
+                refine_params_from_view(otherwise, scope, c, names, ct, shapes, miscounted)?;
             }
             Node::Each {
                 var,
@@ -834,14 +783,14 @@ fn refine_params_from_view(
                 names,
                 ct,
                 shapes,
-                handlers,
+                miscounted,
             )?,
             Node::Match {
                 subject,
                 some,
                 none,
                 ..
-            } => refine_match(subject, some, none, scope, c, names, ct, shapes, handlers)?,
+            } => refine_match(subject, some, none, scope, c, names, ct, shapes, miscounted)?,
             Node::MatchArms {
                 subject,
                 outcome,
@@ -856,13 +805,13 @@ fn refine_params_from_view(
                 names,
                 ct,
                 shapes,
-                handlers,
+                miscounted,
             )?,
             Node::Let {
                 name, value, body, ..
-            } => refine_let(name, value, body, scope, c, names, ct, shapes, handlers)?,
+            } => refine_let(name, value, body, scope, c, names, ct, shapes, miscounted)?,
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                refine_params_from_view(body, scope, c, names, ct, shapes, handlers)?;
+                refine_params_from_view(body, scope, c, names, ct, shapes, miscounted)?;
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
@@ -877,10 +826,10 @@ fn refine_element_handlers(
     attrs: &[contract_syntax::Attr],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     let control = contract_syntax::input_control(tag, attrs);
     let checkbox = control == Some("checkbox");
@@ -909,7 +858,7 @@ fn refine_element_handlers(
                 _ => continue,
             };
             if let Some(ai) = names.actions.get(name).copied() {
-                handlers.infer_captures(ai, names, scope, shapes)?;
+                names.refine_siblings(ai, &c.actions[ai].body, scope, shapes, ct);
                 for (i, arg) in args.iter().enumerate() {
                     if i < ct.actions[ai].len() {
                         let t = infer(arg, scope, shapes)?;
@@ -1001,7 +950,7 @@ fn refine_element_handlers(
                 let unknown = payload.is_empty()
                     && bound_type
                     && matches!(a.name.as_str(), "change" | "input");
-                if !counted && !unknown && !handlers.miscounted.iter().any(|(i, _)| *i == ai) {
+                if !counted && !unknown && !miscounted.iter().any(|(i, _)| *i == ai) {
                     let params: Vec<(String, Ty)> = (c.actions[ai].params.iter())
                         .map(|p| p.name.clone())
                         .zip(ct.actions[ai].iter().cloned())
@@ -1017,9 +966,7 @@ fn refine_element_handlers(
                         &arg_types,
                     );
                     let (id, span) = ("analyze-handler-arity", a.span);
-                    handlers
-                        .miscounted
-                        .push((ai, TypeError::new(id, message, span)));
+                    miscounted.push((ai, TypeError::new(id, message, span)));
                 }
                 let start = ct.actions[ai].len().saturating_sub(payload.len());
                 for (offset, ty) in payload.into_iter().enumerate() {
@@ -1077,15 +1024,15 @@ fn refine_each(
     body: &[Node],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     if let Ok(Ty::List(item) | Ty::BoundedList(item, _)) = infer(list, scope, shapes) {
         let mut inner = scope.clone();
         inner.push_each(var, index, *item);
-        refine_params_from_view(body, &inner, c, names, ct, shapes, handlers)?;
+        refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)?;
     }
     Ok(())
 }
@@ -1098,19 +1045,19 @@ fn refine_match(
     none: &[Node],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     if let Ok(Ty::Option(item)) = infer(subject, scope, shapes) {
         let mut inner = scope.clone();
         inner.push_region(Some((some.0.clone(), Ref::Bound(0), *item)));
-        refine_params_from_view(&some.1, &inner, c, names, ct, shapes, handlers)?;
+        refine_params_from_view(&some.1, &inner, c, names, ct, shapes, miscounted)?;
     }
     let mut none_scope = scope.clone();
     none_scope.push_region(None);
-    refine_params_from_view(none, &none_scope, c, names, ct, shapes, handlers)
+    refine_params_from_view(none, &none_scope, c, names, ct, shapes, miscounted)
 }
 
 #[inline(never)]
@@ -1121,10 +1068,10 @@ fn refine_match_arms(
     arms: &[contract_syntax::ViewMatchArm],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     let kind = crate::match_arms::classify(subject, outcome, scope, shapes)
         .unwrap_or(crate::match_arms::MatchKind::Unknown);
@@ -1141,7 +1088,7 @@ fn refine_match_arms(
                     .collect(),
             );
         }
-        refine_params_from_view(&arm.body, &inner, c, names, ct, shapes, handlers)?;
+        refine_params_from_view(&arm.body, &inner, c, names, ct, shapes, miscounted)?;
     }
     Ok(())
 }
@@ -1154,20 +1101,20 @@ fn refine_let(
     body: &[Node],
     scope: &Scope,
     c: &Component,
-    names: &crate::actions::Names<'_>,
+    names: &Handlers<'_>,
     ct: &mut ComponentTypes,
     shapes: &Shapes,
-    handlers: &mut HandlerTypes<'_>,
+    miscounted: &mut Vec<(usize, TypeError)>,
 ) -> Result<(), TypeError> {
     let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
     let mut inner = scope.clone();
     inner.push(vec![(name.to_owned(), Ref::Local(0), ty)]);
-    refine_params_from_view(body, &inner, c, names, ct, shapes, handlers)
+    refine_params_from_view(body, &inner, c, names, ct, shapes, miscounted)
 }
 
-/// Captures of the same value keep one name across the actions of a use.
-/// Share their types with siblings that have no call site (LLP 1089 D7).
-fn share_captures<'a>(c: &'a Component, ct: &mut ComponentTypes, mut typed: BTreeMap<&'a str, Ty>) {
+/// Siblings that read the same capture share its type (LLP 1089 D7).
+fn share_captures(c: &Component, ct: &mut ComponentTypes) {
+    let mut typed: BTreeMap<&str, Ty> = BTreeMap::new();
     for (a, params) in c.actions.iter().zip(&ct.actions) {
         for (p, t) in a.params.iter().zip(params) {
             if p.name.starts_with(CAPTURE) && t.is_complete() {
@@ -1188,13 +1135,7 @@ fn share_captures<'a>(c: &'a Component, ct: &mut ComponentTypes, mut typed: BTre
 /// bound or called. It names the prop's binding (`tell=note`) and the
 /// action that calls the prop, never the capture, which no author wrote.
 fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
-    let found = c.actions.iter().find_map(|a| {
-        find_binding(&a.body, &mut |callee, args, span| {
-            args.iter()
-                .any(|x| matches!(x, Expr::Ident(n, _) if n == capture))
-                .then_some((a, (callee, span)))
-        })
-    });
+    let found = (c.actions.iter()).find_map(|a| Some((a, handed_on(&a.body, capture)?)));
     let message = match found {
         Some((a, (callee, _))) => {
             let (caller, callee) = (shown(&a.name), shown(callee));
@@ -1206,11 +1147,9 @@ fn untyped_capture(c: &Component, capture: &str, declared: Span) -> TypeError {
     TypeError::new("type-cannot-infer", message, span)
 }
 
-/// Visit prop and inject calls in expansion order until one yields a result.
-fn find_binding<'a, T>(
-    body: &'a [Stmt],
-    visit: &mut impl FnMut(&'a str, &[Expr], Span) -> Option<T>,
-) -> Option<T> {
+/// The call in `body` that hands `capture` on, as its callee and the
+/// binding of the prop it calls through.
+fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
     body.iter().find_map(|s| match s {
         Stmt::Call {
             action,
@@ -1219,15 +1158,16 @@ fn find_binding<'a, T>(
             body,
             ..
         } => binding
-            .and_then(|at| visit(action, args, at))
-            .or_else(|| find_binding(body, visit)),
+            .filter(|_| (args.iter()).any(|x| matches!(x, Expr::Ident(n, _) if n == capture)))
+            .map(|at| (action.as_str(), at))
+            .or_else(|| handed_on(body, capture)),
         Stmt::If {
             then, otherwise, ..
-        } => find_binding(then, visit).or_else(|| find_binding(otherwise, visit)),
+        } => handed_on(then, capture).or_else(|| handed_on(otherwise, capture)),
         Stmt::Match { some, none, .. } => {
-            find_binding(&some.1, visit).or_else(|| find_binding(none, visit))
+            handed_on(&some.1, capture).or_else(|| handed_on(none, capture))
         }
-        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| find_binding(&arm.body, visit)),
+        Stmt::MatchArms { arms, .. } => arms.iter().find_map(|arm| handed_on(&arm.body, capture)),
         Stmt::Let { .. }
         | Stmt::Assign { .. }
         | Stmt::Command { .. }

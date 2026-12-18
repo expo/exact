@@ -114,9 +114,9 @@ pub struct Expanded {
     /// at the span its calling use wrote (`Leaf(go=run("hello"))`), by the
     /// hidden capture parameter carrying it, with that use's owner.
     pub curried_args: BTreeMap<String, (Expr, Owner)>,
-    /// Untyped captures a sibling handler can type at the same use, even
-    /// when it does not pass them. Only the type checker reads these.
-    pub sibling_captures: BTreeMap<u32, Vec<(String, Expr)>>,
+    /// Curried arguments omitted from at least one sibling's signature.
+    /// A handler for that sibling can still supply their scope for inference.
+    pub sibling_captures: BTreeMap<String, Expr>,
     /// Each region tag's declaring instance, for compile-time cost reports.
     pub region_instances: BTreeMap<u32, u32>,
     /// Each component-owned resource lifted into `root.resources` (LLP
@@ -680,7 +680,7 @@ struct Ctx<'a> {
     /// The children's `action`s lifted into the root, with their instance.
     extra_actions: Vec<(Action, u32)>,
     curried_args: BTreeMap<String, (Expr, Owner)>,
-    sibling_captures: BTreeMap<u32, Vec<(String, Expr)>>,
+    sibling_captures: BTreeMap<String, Expr>,
     /// Visit-keyed route-component `resource`s, and the component-owned
     /// ones (`owned`), lifted into the root.
     extra_resources: Vec<ResourceDecl>,
@@ -1298,24 +1298,24 @@ pub fn commands(body: &[Stmt], name: &str) -> bool {
     })
 }
 
-/// Prepend the callee's captures to both sides of an expanded local call
-/// (LLP 1089 D9). Marked prop calls already carry their arguments.
-fn bind_captures(body: &mut [Stmt], held: &BTreeMap<&str, Vec<&Param>>) {
+/// Pass each lifted callee's captures before its authored arguments and
+/// bind them in the same order in its expanded body (LLP 1089 D9).
+fn bind_captures(body: &mut [Stmt], captures: &BTreeMap<&str, Vec<&Param>>) {
     for stmt in body {
         match stmt {
             Stmt::If {
                 then, otherwise, ..
             } => {
-                bind_captures(then, held);
-                bind_captures(otherwise, held);
+                bind_captures(then, captures);
+                bind_captures(otherwise, captures);
             }
             Stmt::Match { some, none, .. } => {
-                bind_captures(&mut some.1, held);
-                bind_captures(none, held);
+                bind_captures(&mut some.1, captures);
+                bind_captures(none, captures);
             }
             Stmt::MatchArms { arms, .. } => {
                 for arm in arms {
-                    bind_captures(&mut arm.body, held);
+                    bind_captures(&mut arm.body, captures);
                 }
             }
             Stmt::Call {
@@ -1325,20 +1325,19 @@ fn bind_captures(body: &mut [Stmt], held: &BTreeMap<&str, Vec<&Param>>) {
                 span,
                 ..
             } => {
-                let Some(params) = held.get(action.as_str()) else {
-                    continue;
-                };
-                bind_captures(body, held);
-                let ident = |p: &&Param| Expr::Ident(p.name.clone(), p.span);
-                args.splice(..0, params.iter().map(ident));
-                body.splice(
-                    ..0,
-                    params.iter().map(|p| Stmt::Let {
-                        name: p.name.clone(),
-                        expr: ident(p),
-                        span: *span,
-                    }),
-                );
+                bind_captures(body, captures);
+                if let Some(own) = captures.get(action.as_str()) {
+                    let ident = |p: &&Param| Expr::Ident(p.name.clone(), p.span);
+                    args.splice(..0, own.iter().map(ident));
+                    body.splice(
+                        ..0,
+                        own.iter().map(|p| Stmt::Let {
+                            name: p.name.clone(),
+                            expr: ident(p),
+                            span: *span,
+                        }),
+                    );
+                }
             }
             _ => {}
         }

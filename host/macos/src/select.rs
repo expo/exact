@@ -58,6 +58,7 @@ pub struct SelectedPlan {
     pub test_identifiers: bool,
     pub router: bool,
     pub route_sheets: bool,
+    pub route_inspectors: bool,
     pub menus: bool,
     pub dock: bool,
     pub status_items: bool,
@@ -80,6 +81,7 @@ pub struct SelectedPlan {
     pub reveal: bool,
     pub window_commands: bool,
     pub nav_chrome: bool,
+    pub navigation_scroll: bool,
     pub header_search: bool,
     pub hrefs: bool,
     pub drag_links: bool,
@@ -423,14 +425,9 @@ pub(crate) fn select_with_modules(
     }) || plan.bindings.iter().any(|b| {
         b.kind == exact_plan::BindingKind::Style && b.id == exact_schema::StyleId::Cursor as u16
     });
-    let hover = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Hover);
-    let key_capture = plan
-        .handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Keycapture);
+    let handles = |event| plan.handlers.iter().any(|h| h.event == event);
+    let hover = handles(exact_plan::EventKind::Hover);
+    let key_capture = handles(exact_plan::EventKind::Keycapture);
     let field_keys = key_capture
         || plan.handlers.iter().any(|h| {
             matches!(
@@ -440,9 +437,9 @@ pub(crate) fn select_with_modules(
                     | exact_plan::EventKind::Blur
             )
         });
-    let text_input_has = |prop| {
+    let node_has = |kind: NodeType, prop| {
         plan.nodes.iter().any(|n| {
-            n.node_type == NodeType::TextInput as u8
+            n.node_type == kind as u8
                 && n.bindings.iter().any(|id| {
                     let b = plan.binding(id);
                     b.kind == exact_plan::BindingKind::Prop
@@ -455,6 +452,8 @@ pub(crate) fn select_with_modules(
                 })
         })
     };
+    let text_input_has = |prop| node_has(NodeType::TextInput, prop);
+    let markdown_reader = node_has(NodeType::Text, PropId::Markup);
     let markdown_editor = text_input_has(PropId::Markup);
     let focus_ring_override = config.store
         || plan
@@ -469,11 +468,13 @@ pub(crate) fn select_with_modules(
         .any(|&key| plan_uses_prop(plan, key));
     let scroll_geometry = selection::geometry_scroll(plan);
     let native_hints = native_views
+        || !plan.route_inspectors.is_empty()
         || scroll_geometry
         || scroll_policy
         || image_events.any()
         || growing_textarea
         || focus_ring_override
+        || markdown_reader
         || markdown_editor
         || selection::native_hints(plan)
         || text_input_has(PropId::Type)
@@ -542,7 +543,9 @@ pub(crate) fn select_with_modules(
         debug_info: release,
         appkit_host: true,
         mac_reader: false,
+        mac_markdown: markdown_reader,
         host_requires_std: webview
+            || markdown_reader
             || markdown_editor
             || custom_fonts
             || multi_window
@@ -556,6 +559,7 @@ pub(crate) fn select_with_modules(
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         arrangement: false,
+        key_routes: false,
         file_picker: false,
         bound_path: false,
         date_picker: selection::date_picker(plan, false, false),
@@ -623,6 +627,7 @@ pub(crate) fn select_with_modules(
         custom_fonts,
         worker_font_weights: worker_font_weights(plan),
         font_families: custom_fonts
+            || markdown_reader
             || plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Style
                     && b.id == exact_schema::StyleId::FontFamily as u16
@@ -696,6 +701,7 @@ pub(crate) fn select_with_modules(
         heading,
         test_identifiers,
         router,
+        route_inspectors: !plan.route_inspectors.is_empty(),
         route_sheets: router
             && plan.routes.iter().any(|row| {
                 matches!(
@@ -726,6 +732,9 @@ pub(crate) fn select_with_modules(
         reveal,
         window_commands: exact_core_link::plan_uses_window_commands(plan),
         nav_chrome,
+        navigation_scroll: nav_chrome
+            && scroll
+            && (viewport || plan_uses_prop(plan, PropId::NavigationScroll)),
         header_search: nav_chrome && field && selection::header_search(plan),
         hrefs,
         drag_links: selection::drag_links(plan),
@@ -735,7 +744,7 @@ pub(crate) fn select_with_modules(
         box_shadow,
         gradient: exact_core_link::plan_uses_gradient(plan),
         text_selection: exact_core_plan::uses_text_selection(plan),
-        inline_paragraphs: selection::inline_paragraphs(plan),
+        inline_paragraphs: markdown_reader || selection::inline_paragraphs(plan),
         transform,
         fades,
         transitions,
@@ -785,6 +794,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             debug_info: false,
             appkit_host: true,
             mac_reader: false,
+            mac_markdown: true,
             host_requires_std: true,
             ibex_carrier: false,
             app_modules: false,
@@ -794,6 +804,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             clipboard_writer: false,
             bar_menus: false,
             arrangement: false,
+            key_routes: false,
             file_picker: false,
             bound_path: false,
             date_picker: true,
@@ -853,6 +864,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         heading: true,
         test_identifiers: true,
         router: true,
+        route_inspectors: false,
         route_sheets: true,
         menus: true,
         dock: true,
@@ -876,6 +888,7 @@ pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
         reveal: true,
         window_commands: true,
         nav_chrome: true,
+        navigation_scroll: true,
         header_search: true,
         hrefs: true,
         drag_links: true,

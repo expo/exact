@@ -1072,8 +1072,41 @@ component Child:
     contract::compile(record).unwrap_or_else(|e| panic!("{e}"));
 }
 
-/// A sibling handler supplies the scope for typing a curried value (D7).
-/// Without a binding the refusal names the prop, never the capture.
+#[test]
+fn a_curried_argument_reaches_earlier_actions_through_two_forwarders() {
+    let mut r = boot(
+        r#"component App:
+  state last = ""
+  action record(label: string):
+    last = label
+  view:
+    column:
+      text last testId="out"
+      Panel(tell=record("ok"))
+component Panel(tell: action):
+  action report:
+    tell()
+  view:
+    Row(sendIt=report)
+component Row(sendIt: action):
+  action fire:
+    sendIt()
+  view:
+    Leaf(go=fire)
+component Leaf(go: action):
+  action tap:
+    go()
+  view:
+    button "Go" press=tap testId="go"
+"#,
+    );
+    press(&mut r, "go");
+    assert_eq!(text_of(&r, "out"), "ok");
+}
+
+/// A bound action gives its siblings a scope for typing curried arguments,
+/// even when the bound action takes none of them. Without a binding, the
+/// refusal points to the action prop.
 #[test]
 fn a_childs_hidden_capture_is_typed_by_any_bound_sibling_and_never_named() {
     let src = r#"component App
@@ -1109,32 +1142,31 @@ component Leaf
     let mut r = boot(src);
     press(&mut r, "go");
     assert_eq!(text_of(&r, "last"), "Panel a");
-    // Even a sibling that passes no captures supplies the binding scope.
-    let idle = contract::compile(&src.replace("press=go", "press=idle")).unwrap();
-    assert_eq!(idle.handlers[0].args.len, 0);
-    let forwarded = src.replace(
-        "    button \"Go\" press=go testId=\"go\"",
-        r#"    Button(run=idle)
-component Button
-  props
-    run: action
-  action invoke
+    let idle = src.replace("press=go", "press=idle");
+    assert_eq!(contract::compile(&idle).unwrap().handlers[0].args.len, 0);
+    let forwarded = idle.replace(
+        r#"button "Go" press=idle testId="go""#,
+        r#"Trigger(run=idle)
+component Trigger(run: action):
+  action tap:
     run()
-  view
-    button "Go" press=invoke"#,
+  view:
+    button "Go" press=tap"#,
     );
-    let plan = contract::compile(&forwarded).unwrap();
-    assert_eq!(plan.handlers[0].args.len, 0);
-    let then = src
-        .replace(
-            "  state n = 0",
-            "  state n = 0\n  mutation saved as shape string then idle",
-        )
-        .replace(" press=go", "");
-    contract::compile(&then).unwrap();
+    assert_eq!(
+        contract::compile(&forwarded).unwrap().handlers[0].args.len,
+        0
+    );
+    let unbound = src.replace(" press=go", "");
+    let then = unbound.replace(
+        "  state n = 0",
+        "  state n = 0\n  mutation saved as shape string then idle",
+    );
+    let plan = contract::compile(&then).unwrap();
+    let completion = plan.action(plan.mutations[0].then.unwrap());
+    assert_eq!(plan.str(completion.name), "idle#2");
     // Nothing binds or calls any of Leaf's actions: one refusal, at
     // `tell=note`, naming the first action that calls `tell`.
-    let unbound = src.replace(" press=go", "");
     let e = refused(&unbound);
     assert_eq!(e.id, "type-cannot-infer", "{e}");
     assert_eq!(

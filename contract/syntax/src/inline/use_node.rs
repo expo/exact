@@ -723,40 +723,46 @@ fn prepare_use<'a>(
             } else {
                 subst_stmts(&a.body, &mut shared, &names)
             };
-            // Substitution has resolved derives and shadowing. Marking a prop
-            // call exposes its curried arguments as reads. Local calls already
-            // contain their expanded callees (LLP 1089), so walking their
-            // bodies reaches the fixed point in any declaration order.
+            // Derives and sibling calls are expanded. Marking prop calls
+            // exposes their curried arguments to the same scan.
             let body = call_marked(body, &called);
             let mut reads = BTreeSet::new();
-            derives::stmt_reads(&body, &mut reads);
-            let (params, values): (Vec<_>, _) = captures
-                .iter()
-                .filter(|(param, _, _)| reads.contains(param.name.as_str()))
-                .map(|(param, value, _)| (param, value.clone()))
-                .unzip();
+            if !captures.is_empty() {
+                derives::stmt_reads(&body, &mut reads);
+            }
+            let mut params = Vec::new();
+            let mut args = Vec::new();
+            let mut bindings = Vec::new();
+            for (p, value, _) in &captures {
+                if reads.contains(p.name.as_str()) {
+                    params.push(p.clone());
+                    args.push(value.clone());
+                    bindings.push(p);
+                } else if p.ty.is_none() {
+                    // A handler can still type a sibling's curried argument
+                    // in its scope without passing it at dispatch.
+                    ctx.sibling_captures
+                        .entry(p.name.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
             let name = &names[&a.name];
-            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), values, *span));
+            if !bindings.is_empty() {
+                held.insert(name.as_str(), bindings);
+            }
+            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), args, *span));
+            params.extend(a.params.iter().cloned());
             actions.push(Action {
                 name: name.clone(),
-                params: params.iter().copied().chain(&a.params).cloned().collect(),
+                params,
                 requires: Vec::new(),
                 body,
                 span: a.span,
             });
-            held.insert(name.as_str(), params);
         }
-        for action in &mut actions {
-            bind_captures(&mut action.body, &held);
-        }
-    }
-    if actions.len() > 1 {
-        for (param, value, _) in captures {
-            if param.ty.is_none() {
-                ctx.sibling_captures
-                    .entry(instance)
-                    .or_default()
-                    .push((param.name, value));
+        if !held.is_empty() {
+            for action in &mut actions {
+                bind_captures(&mut action.body, &held);
             }
         }
     }
