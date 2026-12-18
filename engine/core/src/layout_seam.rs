@@ -101,7 +101,7 @@ pub struct FontSize {
     pub weight: u16,
     pub direction: Direction,
     pub alignment: u8,
-    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow (0=clip, 1=ellipsis).
+    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown.
     flags: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
@@ -116,6 +116,10 @@ impl FontSize {
     }
     pub fn field(self) -> bool {
         self.flags & 1 != 0
+    }
+    pub fn with_markdown(mut self, enabled: bool) -> Self {
+        self.flags = (self.flags & !64) | (u8::from(enabled) << 6);
+        self
     }
     pub fn white_space(self) -> u8 {
         (self.flags >> 1) & 0x7
@@ -335,6 +339,10 @@ pub struct Extended {
     /// room for a frozen root size without growing the stored extension.
     scroll_flags: u8,
 }
+// The reporting axis can change at identical bounds. Keep it for change
+// detection beside snap state, outside the layout wire format.
+const HORIZONTAL_SCROLL: u8 = 1 << 7;
+
 impl Extended {
     /// Extra fields kept beside the wire row for change detection and native projection.
     pub(crate) fn has_extra(&self) -> bool {
@@ -346,13 +354,13 @@ impl Extended {
         if self.field_insets != [0; 4] {
             return true;
         }
-        self.snap != 0
+        self.snap != 0 || self.horizontal_scroll()
     }
     /// The nonempty sections, in wire order: border, scroll bounds, typography,
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | self.scroll_flags
+            | (self.scroll_flags & !HORIZONTAL_SCROLL)
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6
@@ -434,25 +442,14 @@ pub fn read_border(style: &ComputedStyle) -> crate::style_ir::BorderPaint {
 }
 mod inheritance;
 use inheritance::Subscribers;
-/// A computed style in an allocation of its own, asked for where the turn can be refused
-/// it: a list of the one style. The seam's pool holds the list, so a page of the pool is
-/// 64 lists and a session pays for the styles it has.
-struct Alone(Vec<ComputedStyle>);
-impl Alone {
-    fn new(style: ComputedStyle) -> Result<Self, CoreFault> {
-        let mut alone = Vec::new();
-        alone.try_reserve_exact(1)?;
-        alone.push(style);
-        Ok(Self(alone))
-    }
-}
+use session::StoredStyle;
 /// A computed style as its rows hold it: an entry of the seam's pool, which a refused
 /// allocation leaves as it was.
 #[derive(Clone)]
-pub(crate) struct Shared(Handle<Alone>);
+pub(crate) struct Shared(Handle<StoredStyle>);
 impl Shared {
     fn get(&self) -> Ref<'_, ComputedStyle> {
-        Ref::map(self.0.get(), |alone| &alone.0[0])
+        Ref::map(self.0.get(), StoredStyle::get)
     }
     #[inline]
     fn ptr_key(&self) -> usize {
@@ -625,7 +622,7 @@ pub struct LayoutSeam {
     /// a refused turn leaves the committed list. The place of the style last found is where
     /// the next search starts: the boxes of a list are styled alike in runs, and a row's
     /// boxes in one order.
-    pool: Pool<Alone>,
+    pool: Pool<StoredStyle>,
     styles: Vec<KeptStyle>,
     oldest: u8,
     last: u8,
@@ -760,14 +757,14 @@ impl LayoutSeam {
     /// A computed style as a row holds it: the allocation of the last box styled alike,
     /// among the last few styled, or a new one in the place of the oldest. The rows of a
     /// list hold one between them, and a row's record and its preimage are that much
-    /// smaller. A new one is an entry of the seam's pool and the list has its room before
-    /// its first: either refused is the turn's refusal. The journal keeps what a new one
-    /// replaced.
+    /// smaller. A new entry keeps the driver's exact copy when available. The journal
+    /// holds the displaced entry until the turn commits.
     #[inline]
     fn shared(
         &mut self,
         style: ComputedStyle,
         memo: Option<MountKey>,
+        retained: Option<alloc::rc::Rc<ComputedStyle>>,
         j: &mut TxnJournal,
     ) -> Result<Shared, CoreFault> {
         let mut at = usize::from(self.last);
@@ -789,7 +786,7 @@ impl LayoutSeam {
         if self.styles.capacity() == 0 {
             self.styles.try_reserve_exact(KEPT)?;
         }
-        let shared = Shared(self.pool.put(Alone::new(style)?)?);
+        let shared = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
         let entry = KeptStyle {
             style: shared.clone(),
             memo,
@@ -939,7 +936,7 @@ impl LayoutSeam {
             if let Some(insets) = &mut self.insets {
                 insets.mark(id, None, Some(&style), j)?;
             }
-            let style = self.shared(style, cacheable, j)?;
+            let style = self.shared(style, cacheable, None, j)?;
             (style, named, inherits)
         };
         let root_space = parent.is_none().then_some(space);
@@ -1383,18 +1380,17 @@ impl LayoutSeam {
             if !reads_body {
                 self.depends(id, was.1, new.named, j)?;
             }
+            let retained = match driver.as_mut() {
+                Some(d) if relayout => d.set_and_retain_style(id, new)?,
+                _ => None,
+            };
             drop(borrowed);
             let new = match shared {
                 Some(style) => style,
-                None => self.shared(fresh.unwrap(), None, j)?,
+                None => self.shared(fresh.unwrap(), None, retained, j)?,
             };
             self.edit(id, j)?.style = new;
-            if relayout {
-                if let Some(d) = driver.as_mut() {
-                    d.set_style(id, &self.row(id)?.style.get())?;
-                }
-                self.needs_flush = true;
-            }
+            self.needs_flush |= relayout;
             self.sync_paragraph_runs(id, None, driver)?;
         }
         Ok(())

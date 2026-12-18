@@ -63,6 +63,7 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         styles: None,
         state: MountedState::default(),
         mounted: Sites::default(),
+        pending_views: None,
     };
     let core = &mut session.core;
     if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
@@ -190,6 +191,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         DATA && links.data.is_some_and(|d| d.members)
             && used.get("resources.each").is_some_and(|&n| n > 1),
     )?;
+    // Owned slots live in their instances. A settled derive defines one cell
+    // even when it aliases a slot, while an at-read body defines none.
+    let roots = p.slots.iter().filter(|s| s.owner.is_none()).count();
+    let settled = p.derives.iter().filter(|d| !d.unsettled).count();
+    core.reserve_cells(roots + settled + resource_slots + mutations * 2)
+        .map_err(|e| format!("{e:?}"))?;
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
@@ -206,6 +213,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         graph: Bindings::new(p.slots.len() + p.derives.len() + resource_slots + mutations * 2),
         order_members: !dependent_joins.is_empty(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
+        geometry: geometry::Samples::new(p, links.data.and_then(|d| d.geometry))?,
         data: if !DATA || !crate::uses_data(p, used) {
             None
         } else {
@@ -371,13 +379,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         data::sources::<SELECT>(&mut state, core, pages, mutations)?;
     }
     let mut questions = BTreeMap::new();
-    let eval_root_derive = |index: usize,
-                            p: &Plan,
-                            core: &mut CoreSession,
-                            state: &mut State,
-                            changes: &BTreeMap<usize, Value>,
-                            questions: &BTreeMap<usize, exact_core_data::Question>,
-                            journal: &mut Vec<String>|
+    let mut alias_cells = Vec::new();
+    let mut eval_root_derive = |index: usize,
+                                state: &mut State,
+                                questions: &BTreeMap<usize, exact_core_data::Question>|
      -> Result<(), String> {
         let row = &p.derives[index];
         if row.unsettled {
@@ -400,20 +405,21 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         .ok_or("root derive reads an owned slot")?,
                 ))
                 .map_err(|e| format!("{e:?}"))?;
+            alias_cells.push(cell);
             Derived {
                 slot,
                 alias: Some(
                     if SELECT & crate::PAGINATED != 0 && slot.0 as usize >= p.slots.len() {
-                        Alias::Projection(cell)
+                        Alias::Projection
                     } else {
-                        Alias::Slot(cell)
+                        Alias::Slot
                     },
                 ),
             }
         } else {
             let name = p.str(row.name);
             let mut body = lower(p.code(row.body))?;
-            let mut image = Image::<DATA>::new(state, changes);
+            let mut image = Image::<DATA>::new(state, &changes);
             image.questions = Some(questions);
             if state.order_members {
                 image.deriving = index as u32;
@@ -487,15 +493,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 }
                 continue;
             }
-            eval_root_derive(
-                index,
-                p,
-                core,
-                &mut state,
-                &changes,
-                &questions,
-                &mut journal,
-            )?;
+            eval_root_derive(index, &mut state, &questions)?;
         }
     } else {
         // 3-phase guarded boot (`LLP 1212.001` D1/D2):
@@ -562,15 +560,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 deferred_derives.insert(index);
                 deferred_order.push(index);
             } else {
-                eval_root_derive(
-                    index,
-                    p,
-                    core,
-                    &mut state,
-                    &changes,
-                    &questions,
-                    &mut journal,
-                )?;
+                eval_root_derive(index, &mut state, &questions)?;
             }
         }
         // Phase 2: enforce route guards (Allow / Hold / Redirect) before router-dependent work.
@@ -591,15 +581,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 }
                 continue;
             }
-            eval_root_derive(
-                index,
-                p,
-                core,
-                &mut state,
-                &changes,
-                &questions,
-                &mut journal,
-            )?;
+            eval_root_derive(index, &mut state, &questions)?;
         }
     }
     for (i, row) in p.slots.iter().enumerate() {
@@ -620,9 +602,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
         state.graph.slots[i].value = value;
     }
-    for row in &p.actions {
-        state.actions.push(lower(p.code(row.body))?);
-    }
+    state.actions = Bodies::lower(p.actions.iter().map(|a| p.code(a.body)), lower)?;
     if const { SELECT & crate::TIMERS != 0 } {
         timers::init::<DATA>(p, lower, &mut state, &questions)?;
     }
@@ -725,6 +705,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 let mut hook = borrowed
                     .as_deref_mut()
                     .map(|sites| sites as &mut dyn exact_core_regions::template::Sole);
+                image.siblings = Some(Box::default());
                 let (mut rows, live) = (link.render)(
                     program.as_ref(),
                     p,
@@ -750,7 +731,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             cut,
             rows,
             program,
-            image.reads,
+            Subscriptions::new(image.reads, image.siblings),
             live,
             kept,
             positions,
@@ -835,12 +816,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     }
     let mut boot_trap = None;
     let publish = |turn: &mut Turn<'_>| {
-        for cell in state
-            .derives
-            .iter()
-            .flatten()
-            .filter_map(Derived::alias_cell)
-        {
+        for &cell in &alias_cells {
             turn.retain(cell, RootKind::Settlement)?;
         }
         turn.execute_mounted(&layout, &table, VmBudget::default(), |turn, index, site| {
@@ -934,7 +910,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     let mut sites = windows
                         .sites(row_program, &unchanged, &unwritten, None)
                         .resume(landing);
-                    sites.place(turn, parent, rows, &Instances::default(), &mut live)?;
+                    sites.place(turn, parent, rows, &Instances::default(), &mut live, None)?;
                     let mut image = Image::<DATA>::new(&state, &changes);
                     image.questions = Some(&questions);
                     let patch =
@@ -958,6 +934,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         rows,
                         &Default::default(),
                         &mut live,
+                        None,
                         &publish_row,
                     )?;
                     program
@@ -972,6 +949,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 live,
                 program,
                 position: RegionPosition { parent, cut },
+                row_names: Default::default(),
                 reads,
                 rows: kept,
                 positions,
@@ -980,7 +958,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         if let Some(columns) = links.selected_columns::<SELECT>() {
             (columns.store.lines)(turn, &mut journal);
         }
-        if !p.route_splits.is_empty() {
+        if p.router.is_some() && used.contains_key("prop.navigationPresentation") {
+            state.split_saved_styles.requests = Some(Default::default());
+        }
+        if !p.route_splits.is_empty() || state.split_saved_styles.requests.is_some() {
             splits::apply_column_styles(p, &mut state, router.as_ref(), turn, split_geom)?;
         }
         let live_times = if let Some(lt) = state.live_times.as_deref() {
@@ -1022,6 +1003,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     }
     if DATA && SELECT & delivered::DELIVERED != 0 {
         delivered::named(&mut state, p, links.property_mask);
+    }
+    #[cfg(test)]
+    {
+        state.alias_cells = alias_cells;
     }
     session.state = if const { SELECT & crate::ROOT_FONT != 0 } {
         let forward = links.property_mask & crate::CONTROLS != 0;

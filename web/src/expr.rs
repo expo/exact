@@ -304,7 +304,7 @@ struct Entry {
     fragments: Option<std::rc::Rc<Vec<String>>>,
     credential: alternatives::Evidence,
     id_text: Option<Box<IdText>>,
-    choice: Option<Box<(Condition, Entry, Entry)>>,
+    choice: Option<std::rc::Rc<(Condition, Entry, Entry)>>,
     negates: Option<Condition>,
     binding: Option<(String, usize)>,
     projection: Option<(String, u32)>,
@@ -403,6 +403,27 @@ pub(crate) fn lower(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     lower_checked(plan, code, scope, None, &mut false, None).map(|v| v.js)
 }
 
+pub(crate) fn lower_with_literal_length_arms(
+    plan: &Plan,
+    code: Code,
+    scope: &Scope,
+) -> Checked<(String, bool)> {
+    fn has_non_number(value: &Entry) -> Option<bool> {
+        if let Some((_, yes, no)) = value.choice.as_deref() {
+            return Some(has_non_number(yes)? | has_non_number(no)?);
+        }
+        let text = value.value.as_ref()?.as_str()?;
+        let mut input = cssparser::ParserInput::new(text);
+        let mut parser = cssparser::Parser::new(&mut input);
+        Some(parser.expect_number().is_err() || !parser.is_exhausted())
+    }
+
+    let value = lower_checked(plan, code, scope, None, &mut false, None)?;
+    // Bare numeric text already takes pixels through the numeric style writer.
+    let literal_length_arms = value.choice.is_some() && has_non_number(&value) == Some(true);
+    Ok((value.js, literal_length_arms))
+}
+
 /// Continue past refused values while retaining the compiled result shape.
 #[derive(Debug)]
 pub(crate) struct CollectedError {
@@ -475,7 +496,6 @@ fn lower_checked(
     let mut joins: Vec<Join> = vec![];
     // Open callbacks remember the caller's stack and the start of their statements.
     let mut callbacks: Vec<(usize, Vec<Entry>, String, usize)> = vec![];
-    let joined = scope.uses_route_frames(plan);
     let transactional = scope.turns || transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
     let ops = instructions(plan.code(code))
@@ -1008,8 +1028,7 @@ fn lower_checked(
                     "resources[{id}].failure"
                 ))),
                 Opcode::LoadItem => {
-                    scope.record_outer_item_read(plan, i.args[0]);
-                    let js = scope.item(u64::from(id), joined).ok_or_else(unlowered)?;
+                    let js = scope.row_item(plan, i.args[0]).ok_or_else(unlowered)?;
                     let scalar = crate::derive::scalar_page_item(plan, scope, i.args[0]);
                     let item = entry(js, scalar || scope.fixed_fields && id == 0);
                     Some(if scope.finite_items {
@@ -1019,7 +1038,7 @@ fn lower_checked(
                         item
                     })
                 }
-                Opcode::LoadIndex if joined => {
+                Opcode::LoadIndex if scope.uses_route_frames(plan) => {
                     Some(entry(format!("indices[{}]", id + scope.shift), true))
                 }
                 Opcode::LoadIndex => Some(entry(
@@ -1044,17 +1063,17 @@ fn lower_checked(
                     scope.record_outer_item_read(plan, i.args[0]);
                     let (name, _, failure, _) =
                         frame.filter(|f| f.0.is_some()).ok_or_else(unlowered)?;
+                    let js = if (scope.flat || scope.shift > 0 || id > 0)
+                        && scope.uses_route_frames(plan)
+                    {
+                        format!("items[{}]", id + scope.shift)
+                    } else {
+                        name.clone().unwrap()
+                    };
                     Some(Entry {
                         failure: *failure,
                         needs_resource_projection: *failure,
-                        ..entry(
-                            if joined && (scope.flat || scope.shift > 0 || id > 0) {
-                                format!("items[{}]", id + scope.shift)
-                            } else {
-                                name.clone().unwrap()
-                            },
-                            false,
-                        )
+                        ..entry(js, false)
                     })
                 }
                 Opcode::Eq | Opcode::Ne => {

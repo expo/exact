@@ -13,13 +13,19 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) fn content_scroll_bar(bar: &exact_scene::Chrome) -> Option<bool> {
+    (bar.bar != Bar::Hidden as u32 && bar.scroll != 0).then_some(bar.mode == 2)
+}
+
 #[derive(Clone, Default)]
 struct NavNode {
     facts: u32,
     children: Vec<u32>,
     name: Option<String>,
     scrolls: bool,
+    implicit_background: bool,
     disabled: bool,
+    readout_kind: bool,
     symbol: Option<String>,
 }
 
@@ -38,13 +44,16 @@ pub(super) struct NavUpdate {
     children: Option<Vec<u32>>,
     name: Option<String>,
     scrolls: bool,
+    implicit_background: bool,
     disabled: bool,
+    readout_kind: bool,
     symbol: Option<String>,
     route: Option<NavRoute>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Navigation {
+    column_routes: Box<[u32]>,
     nodes: BTreeMap<u32, NavNode>,
     routes: BTreeMap<u32, NavRoute>,
     names: BTreeMap<String, BTreeSet<u32>>,
@@ -68,10 +77,22 @@ impl Tree for RouteTree<'_> {
 }
 
 impl Navigation {
+    pub fn new(plan: &exact_plan::Plan) -> Self {
+        Self {
+            column_routes: plan
+                .route_splits
+                .iter()
+                .map(|s| s.route.0 + 1)
+                .chain(plan.route_inspectors.iter().map(|i| i.route.0 + 1))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     pub fn extract(
         host: &HostRow,
         site: Site,
-        control: &str,
+        plan: &exact_plan::Plan,
         children: Option<Vec<u32>>,
     ) -> Result<NavUpdate, String> {
         let props_read = &host.row.properties;
@@ -81,7 +102,9 @@ impl Navigation {
         let semantic_tag = props_read
             .owned(StringProperty::SemanticTag)
             .map_err(|e| format!("{e:?}"))?;
-        let has_href = props_read.string(StringProperty::Href).is_some();
+        let has_href = props_read
+            .string(StringProperty::Href)
+            .is_some_and(|s| !s.with_str(str::is_empty));
         let bar = props_read
             .owned(StringProperty::NavigationBar)
             .map_err(|e| format!("{e:?}"))?;
@@ -107,7 +130,7 @@ impl Navigation {
             node_type: Some(node_type),
             role: role.as_deref(),
             heading_level: props_read.heading_level().map(i64::from),
-            control_type: Some(control),
+            control_type: Some(site.control(plan).unwrap_or("text")),
             semantic_tag: semantic_tag.as_deref(),
             has_href,
             has_popover,
@@ -151,19 +174,30 @@ impl Navigation {
         } else {
             None
         };
+        let scrolls = matches!(node_type, NodeType::ScrollView | NodeType::List);
+        let implicit_background =
+            (route.is_some() || (scrolls && name.is_some())) && site.implicit_background(plan);
         Ok(NavUpdate {
             facts,
             children,
             name,
-            scrolls: matches!(node_type, NodeType::ScrollView | NodeType::List),
+            scrolls,
+            implicit_background,
             disabled,
+            readout_kind: matches!(node_type, NodeType::Text | NodeType::Image)
+                || (node_type == NodeType::Control && site.control(plan) == Some("progress")),
             symbol,
             route,
         })
     }
 
-    pub fn node(&mut self, host: &HostRow, site: Site, control: &str) -> Result<(), String> {
-        let update = Self::extract(host, site, control, Some(host.children.clone()))?;
+    pub fn node(
+        &mut self,
+        host: &HostRow,
+        site: Site,
+        plan: &exact_plan::Plan,
+    ) -> Result<(), String> {
+        let update = Self::extract(host, site, plan, Some(host.children.clone()))?;
         self.apply(host.node, update);
         Ok(())
     }
@@ -197,7 +231,9 @@ impl Navigation {
                 children,
                 name: update.name,
                 scrolls: update.scrolls,
+                implicit_background: update.implicit_background,
                 disabled: update.disabled,
+                readout_kind: update.readout_kind,
                 symbol: update.symbol,
             },
         );
@@ -324,7 +360,8 @@ impl Navigation {
                     // identifies the one header whose cover the native editor can cross.
                     if let Some(id) = shape.search {
                         let disabled = self.nodes[&id].disabled;
-                        let results = self.search_results(reader, numbers, id, r.node, header);
+                        let (flags, results) =
+                            self.search_item(reader, numbers, id, r.node, header);
                         insert(
                             sides,
                             exact_scene::ChromeItem::new(
@@ -332,8 +369,8 @@ impl Navigation {
                                 r.node,
                                 header,
                                 0,
-                                (u32::from(disabled) << 1) | (u32::from(results.is_some()) << 2),
-                                results.unwrap_or(0),
+                                (u32::from(disabled) << 1) | flags,
+                                results,
                             ),
                             encode_chrome_spec("", "", ""),
                         );
@@ -343,21 +380,34 @@ impl Navigation {
                             let Some(nav_node) = self.nodes.get(&item_id) else {
                                 continue;
                             };
-                            if nav_node.facts
-                                & (fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK)
-                                == 0
-                            {
+                            // The schema places passive status readouts alongside actions.
+                            // Restrict bar custom-view projection to direct self-sizing leaves.
+                            let action_mask =
+                                fact::PRESS | fact::OPENS | fact::DISABLED | fact::LINK;
+                            let is_action = nav_node.facts & action_mask != 0;
+                            let readout = nav_node.readout_kind
+                                && nav_node.children.is_empty()
+                                && nav_node.facts & fact::STATUS != 0
+                                && !is_action;
+                            if !readout && !is_action {
                                 continue;
                             }
                             let (item_title, item_symbol, item_label) =
                                 self.chrome_item_spec(item_id, sides);
-                            if item_title.is_empty()
+                            if !readout
+                                && item_title.is_empty()
                                 && item_symbol.is_empty()
                                 && item_label.is_empty()
                             {
                                 continue;
                             }
-                            let flags = u32::from(trailing) | (u32::from(nav_node.disabled) << 1);
+                            let disabled = nav_node.disabled
+                                || (!readout
+                                    && nav_node.facts & (fact::PRESS | fact::OPENS) == 0
+                                    && !sides.hrefs.contains_key(&u64::from(item_id)));
+                            let flags = u32::from(trailing)
+                                | (u32::from(disabled) << 1)
+                                | (u32::from(readout) << 5);
                             let spec = encode_chrome_spec(&item_title, &item_symbol, &item_label);
                             insert(
                                 sides,
@@ -378,6 +428,19 @@ impl Navigation {
                 }
             }
             let back = route_back.map_or(0, |name| self.find_back_control(r.node, name));
+            let implicit_backgrounds =
+                if r.key
+                    .and_then(|key| sides.entries.get(&key))
+                    .is_some_and(|(entry, _)| {
+                        entry.node == r.node && self.column_routes.contains(&entry.route)
+                    })
+                {
+                    let implicit =
+                        |id| u32::from(self.nodes.get(&id).is_some_and(|n| n.implicit_background));
+                    implicit(r.node) | (implicit(scroll) << 1)
+                } else {
+                    0
+                };
             insert(
                 sides,
                 exact_scene::Chrome::new(
@@ -390,6 +453,7 @@ impl Navigation {
                     back,
                     title_weight,
                     subtitle,
+                    implicit_backgrounds,
                 ),
                 title,
             );
@@ -399,24 +463,34 @@ impl Navigation {
 
     // An unresolved relation still declares placement. Its controller may
     // already be active when the app first mounts the result list.
-    fn search_results(
+    fn search_item(
         &self,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         field: u32,
         route: u32,
         header: u32,
-    ) -> Option<u32> {
-        let row = reader.get(numbers.resolve(reader, field)?)?;
-        let props = row.properties.carried()?;
+    ) -> (u32, u32) {
+        let Some(props) = numbers
+            .resolve(reader, field)
+            .and_then(|slot| reader.get(slot))
+            .and_then(|row| row.properties.carried())
+        else {
+            return (0, 0);
+        };
+        // The resolved field hints alone cannot distinguish inputmode="search"
+        // from the implicit keyboard of an ordinary search input.
+        let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
+        let flags = (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
         if !matches!(props.get(PropId::SearchResultsPlacement as u16), Some(Value::Str(s)) if *s == "detail")
         {
-            return None;
+            return (flags, 0);
         }
+        let flags = flags | 4;
         let Some(Value::Str(name)) = props.get(PropId::AccessibilityControls as u16) else {
-            return Some(0);
+            return (flags, 0);
         };
-        Some(name.with_str(|name| {
+        let results = name.with_str(|name| {
             let mut matches = self.nodes[&route].children.iter().copied().filter(|&id| {
                 id != header
                     && !name.is_empty()
@@ -427,7 +501,8 @@ impl Navigation {
                 (Some(id), None) if self.nodes[&id].facts & fact::HIDDEN == 0 => id,
                 _ => 0,
             }
-        }))
+        });
+        (flags, results)
     }
 
     fn find_back_control(&self, route: u32, back_name: &str) -> u32 {
@@ -486,18 +561,8 @@ impl Navigation {
     }
 }
 
-fn drop_policy(props: &Properties) -> Option<(String, String)> {
-    let columns = props.carried()?;
-    let Some(Value::Str(kind)) = columns.get(PropId::DropAccept as u16) else {
-        return None;
-    };
-    let rejected = match columns.get(PropId::DropReject as u16) {
-        Some(Value::Str(ids)) => ids.try_string().ok()?,
-        None => String::new(),
-        _ => return None,
-    };
-    Some((kind.try_string().ok()?, rejected))
-}
+pub(super) use crate::transfer::local_drop;
+use crate::transfer::{drop_policy, offer, Offer};
 
 pub(super) fn publish_drop(node: u32, props: &Properties, sides: &mut Sides, preview: [u32; 3]) {
     let (mut kind, rejected) = match drop_policy(props) {
@@ -511,69 +576,6 @@ pub(super) fn publish_drop(node: u32, props: &Properties, sides: &mut Sides, pre
     insert(sides, row, kind);
 }
 
-// The four coordinates are in viewport and destination space respectively.
-// Only the last field can contain arbitrary bytes of UTF-8, including newlines.
-pub(super) fn local_drop(
-    props: &Properties,
-    wire: &str,
-    event: exact_plan::EventKind,
-) -> Option<exact_plan::Value> {
-    use exact_plan::{EventKind, Value};
-    let mut fields = wire.splitn(6, '\n');
-    let kind = fields.next()?;
-    if !kind.starts_with("x-exact/") || kind.len() == 8 {
-        return None;
-    }
-    let mut coordinate = || {
-        fields
-            .next()?
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .map(Value::Number)
-    };
-    let (x, y, dx, dy) = (coordinate()?, coordinate()?, coordinate()?, coordinate()?);
-    let data = fields.next()?;
-    // A leave closes a preview even if the item just became ineligible.
-    if event != EventKind::Dragleave {
-        if let Some((accepted, rejected)) = drop_policy(props) {
-            if kind != accepted {
-                return None;
-            }
-            if !rejected.is_empty() {
-                let encoded = exact_route::encode_uri_component(data);
-                if rejected.split_terminator('\n').any(|id| id == encoded) {
-                    return None;
-                }
-            }
-        } else if event == EventKind::Drop {
-            return None;
-        }
-    }
-    let items = if event == EventKind::Drop {
-        vec![Value::record(vec![
-            Value::Number(0.),
-            Value::str(kind),
-            Value::str(data),
-        ])]
-    } else {
-        Vec::new()
-    };
-    Some(Value::record(vec![
-        dx,
-        dy,
-        Value::list(vec![]),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        Value::Bool(false),
-        x,
-        y,
-        Value::list(vec![Value::str(kind)]),
-        Value::list(items),
-    ]))
-}
-
 // Each native side owns one string. Byte boundaries keep fields independent
 // even when a combining character starts the next representation.
 pub(super) fn publish_drag_offer(
@@ -583,40 +585,17 @@ pub(super) fn publish_drag_offer(
     plan: &exact_core_plan::PlanRef,
     site: Site,
 ) -> Result<(), String> {
-    if props.flag(PropId::Draggable as u16) != Some(true) {
-        return Ok(());
-    }
-    let Some(columns) = props.carried() else {
-        return Ok(());
-    };
-    let mut payload = String::new();
-    let mut append = |prop: PropId| {
-        if let Some(Value::Str(text)) = columns.get(prop as u16) {
-            text.with_str(|s| payload.push_str(s));
-        }
-        u32::try_from(payload.len()).map_err(|_| "link transfer exceeds scene capacity")
-    };
-    let plain_end = append(PropId::TransferText)?;
-    let html_end = append(PropId::TransferHtml)?;
-    let type_end = append(PropId::TransferType)?;
-    let data_end = append(PropId::TransferData)?;
-    let files = columns.get(PropId::TransferFiles as u16).is_some();
-    // An empty picture list still constrains which images HTML may use.
-    let pictures = columns.get(PropId::TransferPictures as u16).is_some();
-    let assets_end = append(if files {
-        PropId::TransferFiles
-    } else {
-        PropId::TransferPictures
-    })?;
-    if files {
-        append(PropId::TransferNames)?;
-        let assets = &payload[data_end as usize..assets_end as usize];
-        let names = &payload[assets_end as usize..];
-        if assets.is_empty() || assets.lines().count() != names.lines().count() {
-            return Ok(());
-        }
-    }
-    if html_end > 0 || files {
+    if let Some(Offer {
+        payload,
+        plain_end,
+        html_end,
+        type_end,
+        data_end,
+        assets_end,
+        pictures,
+        ..
+    }) = offer(props)?
+    {
         let (mut start, mut end) = (0, 0);
         if site.declaration != exact_core_plan::lists::VIEW {
             let declaration = plan.node(exact_plan::NodesId(site.declaration));
@@ -628,26 +607,8 @@ pub(super) fn publish_drag_offer(
                 }
             }
         }
-        let pixels = |key: PropId| match columns.get(key as u16) {
-            Some(Value::Float(bits)) => Some(f64::from_bits(*bits) as f32),
-            Some(Value::Int(value)) => Some(*value as f32),
-            _ => None,
-        };
-        let (shape, inset, radius) = match (pixels(PropId::LiftInset), pixels(PropId::LiftRadius)) {
-            (Some(i), Some(r)) if i.is_finite() && r.is_finite() && r >= 0. => (1, i, r),
-            _ => (0, 0., 0.),
-        };
-        let ground = match columns.get(PropId::LiftBackground as u16) {
-            Some(Value::Str(text)) => text.with_str(|s| match s {
-                "transparent" => 1,
-                "-exact-background" => 2,
-                "-exact-grouped-background" => 3,
-                "-exact-secondary-grouped-background" => 4,
-                "-exact-tertiary-grouped-background" => 5,
-                _ => 0,
-            }),
-            _ => 0,
-        };
+        let lift = crate::transfer::lift(props).unwrap_or_default();
+        let (inset, radius) = lift.shape.unwrap_or_default();
         insert(
             sides,
             exact_scene::DragOffer::new(
@@ -660,10 +621,10 @@ pub(super) fn publish_drag_offer(
                 u32::from(pictures),
                 start,
                 end,
-                shape,
+                u32::from(lift.shape.is_some()),
                 inset,
                 radius,
-                ground,
+                lift.background as u32,
             ),
             payload,
         );
@@ -1073,7 +1034,7 @@ impl Dialogs {
                 let (part, destructive) = authored
                     .zip(links.and_then(|l| l.dialog_part))
                     .map_or(Ok((None, false)), |((props, _), read)| read(props))?;
-                if item.node.kind == Kind::Button as u32 {
+                if item.node.kind == Kind::Button as u32 || menus.openers.contains_key(&child) {
                     let closes = if root.popover {
                         authored.and_then(|(props, _)| popover_close_of(props)) == Some(node)
                     } else {
@@ -1191,7 +1152,13 @@ pub(super) fn field(
             node,
             capitalization: field_capitalization(if special { "none" } else { "sentences" })?,
             keyboard: keyboard_id,
-            returnkey: field_returnkey(if ty == "search" { "search" } else { "done" })?,
+            returnkey: field_returnkey(if is_textarea {
+                "enter"
+            } else if ty == "search" {
+                "search"
+            } else {
+                "done"
+            })?,
             content: field_content(content)?,
             correction_off: special.into(),
             secure: u32::from(ty == "password"),
@@ -1237,6 +1204,20 @@ pub(super) fn present<const SELECT: u32>(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     presentation: exact_core_plan::presentation::Presentation,
 ) -> Result<(), String> {
+    // A symbol-only button has no text run to carry its own foreground.
+    if kind == Kind::Button {
+        if let Some(l) = row.layout.filter(|l| l.text.colour()) {
+            let [light, dark] = l.text.ink(l.color, l.dark);
+            side(sides, exact_scene::TextColour::new(node, light, dark));
+        }
+    }
+    if presentation.slop != [0.; 4] {
+        let [top, right, bottom, left] = presentation.slop;
+        side(
+            sides,
+            exact_scene::Slop::new(node, top, right, bottom, left),
+        );
+    }
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
@@ -1387,39 +1368,34 @@ pub(super) fn record_colour_scope(
 ) {
     use exact_core_plan::paint::ScopeColor;
     use exact_scene::{ColourScope, ScopeAccent, ScopeScheme};
-    let Some(paint) = paint else {
+    let Some(scope) = paint.and_then(exact_core_plan::paint::PaintInputs::colour_scope) else {
         return;
     };
-    let scheme = match paint.color_scheme {
-        Some(1) => ScopeScheme::Light,
-        Some(2) => ScopeScheme::Dark,
-        _ => ScopeScheme::Inherit,
+    let scheme = match scope.dark {
+        Some(false) => ScopeScheme::Light,
+        Some(true) => ScopeScheme::Dark,
+        None => ScopeScheme::Inherit,
     };
     let resolve = |color| match color {
-        Some(ScopeColor::Auto) => (ScopeAccent::Auto, 0, 0),
-        Some(ScopeColor::Pair([l, d])) => (ScopeAccent::Rgba, l, d),
-        Some(ScopeColor::Inherit) | None => (ScopeAccent::Inherit, 0, 0),
+        ScopeColor::Auto => (ScopeAccent::Auto, 0, 0),
+        ScopeColor::Pair([l, d]) => (ScopeAccent::Rgba, l, d),
+        ScopeColor::Inherit => (ScopeAccent::Inherit, 0, 0),
     };
-    let (accent, light, dark) = resolve(paint.accent_color);
-    let (caret, caret_light, caret_dark) = resolve(paint.caret_color);
-    if scheme != ScopeScheme::Inherit
-        || accent != ScopeAccent::Inherit
-        || caret != ScopeAccent::Inherit
-    {
-        side(
-            sides,
-            ColourScope::new(
-                node,
-                scheme as u32,
-                accent as u32,
-                light,
-                dark,
-                caret as u32,
-                caret_light,
-                caret_dark,
-            ),
-        );
-    }
+    let (accent, light, dark) = resolve(scope.accent);
+    let (caret, caret_light, caret_dark) = resolve(scope.caret);
+    side(
+        sides,
+        ColourScope::new(
+            node,
+            scheme as u32,
+            accent as u32,
+            light,
+            dark,
+            caret as u32,
+            caret_light,
+            caret_dark,
+        ),
+    );
 }
 
 #[cfg(all(test, not(exact_host_appkit)))]

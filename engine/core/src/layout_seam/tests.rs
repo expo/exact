@@ -940,3 +940,49 @@ fn retained_offsets_match_full_cascades_and_restore_on_refusal() {
     assert_eq!(final_style.insets[3], StyleValue::Auto);
     assert_eq!(final_style.width, StyleValue::Length(37));
 }
+
+#[test]
+fn retaining_a_driver_copy_requires_the_complete_style() {
+    use alloc::rc::Rc;
+
+    let retained = Rc::new(ComputedStyle::default());
+    let mut painted = retained.as_ref().clone();
+    painted.color ^= 1;
+    assert!(painted.layout_equal(&retained));
+    let actual = StoredStyle::new(painted.clone(), Some(retained.clone())).unwrap();
+    assert_eq!(actual.get(), &painted);
+    let standalone = StoredStyle::new(painted.clone(), None).unwrap();
+    assert_eq!(standalone.get(), &painted);
+    let matching = StoredStyle::new(retained.as_ref().clone(), Some(retained.clone())).unwrap();
+    assert!(core::ptr::eq(matching.get(), retained.as_ref()));
+}
+
+#[test]
+fn a_single_line_editor_is_distinct_from_equal_label_and_text_area_samples() {
+    let platform = points::PlatformText(alloc::rc::Rc::new(|r| {
+        assert_eq!(r.text, FIELD_SAMPLES[0]);
+        let height = match (r.field, r.single_line_field) {
+            (false, false) => 20.,
+            (true, false) => 21.,
+            (true, true) => 22.,
+            (false, true) => panic!("a label became a field"),
+        };
+        [96., height, 15.]
+    }));
+    for (kind, height) in [
+        (LayoutKind::Field, 22),
+        (LayoutKind::Text, 20),
+        (LayoutKind::TextArea, 21),
+        (LayoutKind::Field, 22),
+    ] {
+        let font = MeasureFont {
+            size: font_size(kind, &ComputedStyle::default()),
+            typography: None,
+            runs: None,
+        };
+        let (answer, _) = platform
+            .unwrapped(FIELD_SAMPLES[0], font, i32::MAX)
+            .unwrap();
+        assert_eq!(answer.height, height * 64);
+    }
+}

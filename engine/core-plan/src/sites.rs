@@ -7,6 +7,17 @@ use crate::vocab::{NodeType, PropId};
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
+pub(super) fn literal_clip_rule(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+) -> bool {
+    NodeType::from_wire(n.node_type)
+        .is_some_and(|ty| matches!(ty, NodeType::Svg | NodeType::SvgGroup) || ty.is_svg_shape())
+        && crate::literal_value(p, b)
+            .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")))
+}
+
 /// Whole minutes since midnight for a canonical HH:mm control value.
 pub fn clock_minutes(value: &str) -> Option<u16> {
     let [a @ b'0'..=b'2', b @ b'0'..=b'9', b':', c @ b'0'..=b'5', d @ b'0'..=b'9'] =
@@ -222,6 +233,33 @@ pub struct Site {
     pub content_sizing: bool,
 }
 impl Site {
+    /// The complete handler must be just `nav = back(nav)`. Arguments, forwarded
+    /// action placeholders and even one extra write can change the outcome.
+    pub fn plain_back(&self, p: &Plan) -> bool {
+        let Some(router) = p.router else { return false };
+        let node = p.node(NodesId(self.declaration));
+        let Some(h) = node
+            .handlers
+            .iter()
+            .map(|id| p.handler(id))
+            .find(|h| h.event == EventKind::Press)
+        else {
+            return false;
+        };
+        let action = p.action(h.action);
+        if h.args.len != 0 || action.params.len != 0 {
+            return false;
+        }
+        let mut code = exact_plan::bytecode::instructions(p.read_code(p.code(action.body)).0);
+        let mut next = || code.next()?.ok().map(|i| (i.op, i.args[0]));
+        let slot = u64::from(router.0);
+        next() == Some((Opcode::LoadSlot, slot))
+            && next() == Some((Opcode::Call, exact_plan::Stdlib::Back as u64))
+            && next() == Some((Opcode::StoreSlot, slot))
+            && next() == Some((Opcode::Return, 0))
+            && code.next().is_none()
+    }
+
     /// Follow the enclosing declarations through conditional and keyed regions.
     pub fn section_header(p: &Plan, id: NodesId) -> bool {
         let tag = |n| literal_prop(p, &p.node(n), PropId::SemanticTag).map(|s| p.str(s));
@@ -279,6 +317,28 @@ impl Site {
         }
     }
 
+    /// Only a compiler default can yield to the native column material.
+    #[cfg(exact_native)]
+    pub fn implicit_background(&self, p: &Plan) -> bool {
+        if (p.route_inspectors.is_empty() && p.route_splits.is_empty())
+            || self.declaration == crate::lists::VIEW
+        {
+            return false;
+        }
+        let mut found = false;
+        for id in p.node(NodesId(self.declaration)).bindings.iter() {
+            let b = p.binding(id);
+            if b.kind == BindingKind::Style && b.id == crate::vocab::StyleId::BackgroundColor as u16
+            {
+                if b.written {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
     /// The literal control type, read from the plan the site was made from.
     pub fn control<'p>(&self, p: &'p Plan) -> Option<&'p str> {
         self.control.map(|id| p.str(id))
@@ -314,7 +374,10 @@ fn button_size_word(p: &Plan, raw: &str) -> Option<u32> {
 }
 
 pub fn measured_button_style(word: &str) -> Option<u32> {
-    if !matches!(word, "plain" | "bordered" | "bordered-prominent" | "glass") {
+    if !matches!(
+        word,
+        "plain" | "bordered" | "bordered-prominent" | "glass" | "prominent-glass" | "clear-glass"
+    ) {
         return None;
     }
     exact_schema::BUTTON_STYLES
@@ -444,6 +507,20 @@ pub(super) fn form_control(p: &Plan, n: &exact_plan::NodesRow) -> Option<LayoutK
         Some("radio") => LayoutKind::Checkbox,
         _ if role == Some("switch") => LayoutKind::Switch,
         _ => LayoutKind::Checkbox,
+    })
+}
+
+/// Products with a date control need the native calendar picker.
+pub fn needs_date_picker(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| form_control(p, &n) == Some(LayoutKind::Date))
+}
+
+/// File inputs need a document picker on the target host.
+pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    p.nodes.iter().enumerate().filter_map(|(i, n)| {
+        (form_control(p, &n) == Some(LayoutKind::File)).then_some(NodesId(i as u32))
     })
 }
 
@@ -713,6 +790,23 @@ pub(super) fn horizontal_ports<const LISTS: bool>(p: &Plan, children: &[usize]) 
         }
     }
     heights.into_iter().map(|h| h.is_some()).collect()
+}
+
+// Hosts apply nonnegative offsets from the physical origin. Open values
+// are checked when the driver converts the resolved style.
+pub(super) fn reverses_scroll(p: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    use exact_core::style_ir::FlexDirection;
+    let mut reversed = false;
+    // An omitted declaration in a conditional class clears the property.
+    // Keep visiting the other arms after that non-string value.
+    crate::code::binding_closed_values(p, binding, |v| {
+        reversed |= v
+            .as_str()
+            .and_then(FlexDirection::from_word)
+            .is_some_and(FlexDirection::reversed);
+        Some(())
+    });
+    reversed
 }
 
 // Scroll input takes the horizontal extent of a flex row. A literal hidden Y

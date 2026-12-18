@@ -30,6 +30,7 @@ pub struct RegionTree {
         Vec<Node<Value>>,
         &Instances<Value>,
         &mut Instances<Value>,
+        Option<&exact_core::keyed::tree::Siblings>,
         &crate::Repeated<'_>,
     ) -> Result<(), CoreFault>,
 }
@@ -82,7 +83,15 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
     unit: Option<&crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<Template, &'static str> {
-    Template::declared(
+    describe::<LISTS, ROWS, true>(p, unit, columns)?.ok_or("regions.arm-shape")
+}
+
+fn describe<const LISTS: bool, const ROWS: u32, const MOUNT: bool>(
+    p: &Plan,
+    unit: Option<&crate::StyleUnit>,
+    columns: Option<&'static crate::ColumnLink>,
+) -> Result<Option<Template>, &'static str> {
+    Template::declared::<MOUNT>(
         p,
         if const { ROWS & crate::COMPONENTS != 0 } {
             component_scopes(p)
@@ -91,6 +100,9 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
         },
         |n| selected_layout_kind::<LISTS, ROWS>(p, n),
         |b| {
+            if const { ROWS & crate::HIDDEN_TEXT != 0 } && crate::visibility::declaration(b) {
+                return Ok(None);
+            }
             // A literal no host here reads is nobody's: an arm publishes none, and the
             // row's ordinal is asked before a key or a value is made of it. The constant
             // comes first, so a shape that selects no row is compiled without the check.
@@ -172,7 +184,11 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
                     Ok(None)
                 }
                 None if LISTS && crate::lists::owned_option(b) => Ok(None),
-                None if ROWS & crate::CONTROLS != 0 => Ok(None),
+                None if const { ROWS & crate::CONTROLS != 0 }
+                    && !crate::visibility::declaration(b) =>
+                {
+                    Ok(None)
+                }
                 None => Err("regions.arm-bindings"),
             }
         },
@@ -184,7 +200,7 @@ pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     styles: Option<&crate::StyleUnit>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
-    shape::<LISTS, ROWS>(p, styles, columns).map(drop)
+    describe::<LISTS, ROWS, false>(p, styles, columns).map(drop)
 }
 
 pub(super) fn lower<const ROWS: u32>(

@@ -40,10 +40,10 @@ func workerLabelText(_ owner: WorkerCoreTextMeasurer, _ text: String, _ whitespa
   normalizeMacWhitespace(text, whitespace: whitespace)
 }
 func workerSingleLabel(
-  _: WorkerCoreTextMeasurer, _ text: String, _ font: CTFont, _ spacing: Float,
+  _: WorkerCoreTextMeasurer, _ text: String, _ label: CFAttributedString, _ font: CTFont, _ spacing: Float,
   _ width: CGFloat, _ clamp: Int, _ lineHeight: CGFloat?
 ) -> ExactSceneMetrics? {
-  measureMacLabel(text, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
+  measureMacLabel(text, label as NSAttributedString, font: font, spacing: spacing, width: width, clamp: clamp, lineHeight: lineHeight)
 }
 func workerTextFrame(
   _: WorkerCoreTextMeasurer, _ text: CFAttributedString, _ width: CGFloat, _ clamp: Int
@@ -284,12 +284,12 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
                     "let exact_session_resize_with_insets = exact_worker_resize_with_insets\n",
                 );
                 swift.push_str("let exact_session_viewport_cover = exact_worker_viewport_cover\n");
-                if selected.nav_chrome {
-                    header.push_str("bool exact_worker_navigation_clearance(void *, uint64_t, uint32_t, ExactNavigationClearance *);\n");
-                    swift.push_str(
-                        "let exact_session_navigation_clearance = exact_worker_navigation_clearance\n",
-                    );
-                }
+            }
+            if selected.navigation_scroll {
+                header.push_str("bool exact_worker_navigation_clearance(void *, uint64_t, uint32_t, ExactNavigationClearance *);\n");
+                swift.push_str(
+                    "let exact_session_navigation_clearance = exact_worker_navigation_clearance\n",
+                );
             }
         } else if selected.styled_measure {
             header.push_str(&format!(
@@ -1307,6 +1307,7 @@ func postMacImageSizes(
   imgView.configure(
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
+    symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
     hintSize: node.frame.size, scale: host.window?.backingScaleFactor ?? host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in

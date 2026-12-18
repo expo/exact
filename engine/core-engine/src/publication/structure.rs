@@ -10,8 +10,7 @@ use crate::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::scene_delta::PendingChange;
 use exact_core::scene_names::StagedNumbers;
-use exact_scene::Table;
-use exact_scene::{Entry, Removal, Rows, Sides};
+use exact_scene::{Entry, Removal, Rows, Sides, Table};
 
 /// Where an item of a splice's new run comes from.
 enum Part {
@@ -605,6 +604,22 @@ impl Built {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(exact_native)]
+    pub(super) fn has_press(&self, core: &exact_core::CoreSession, slot: SlotId) -> bool {
+        self.site(core, slot).is_some_and(|(_, site)| site.press)
+    }
+
+    pub(super) fn guards_back(
+        &self,
+        core: &exact_core::CoreSession,
+        slot: SlotId,
+        allow_pop: bool,
+    ) -> bool {
+        self.site(core, slot).is_some_and(|(_, site)| {
+            site.press && (!self.uikit || !allow_pop || !site.plain_back(&self.plan))
+        })
+    }
+
     #[cfg(exact_tier2_text)]
     pub(super) fn with_text_ancestors(
         &self,
@@ -1040,7 +1055,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let update = crate::native::Navigation::extract(
                     &host,
                     site,
-                    site.control(&self.plan).unwrap_or("text"),
+                    &self.plan,
                     Some(host.children.clone()),
                 )?;
                 built.nav_updates.push((node, update));
@@ -1049,7 +1064,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
                 let entry = crate::native::Dialogs::entry(
                     &host,
-                    self.pressed(core, &host),
+                    self.has_press(core, host.row.id),
                     self.native.copied(),
                 )?;
                 built.dialog_updates.push((node, entry));
@@ -1083,19 +1098,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_native)]
         if self.navigation {
             let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
-            let update = crate::native::Navigation::extract(
-                &host,
-                site,
-                site.control(&self.plan).unwrap_or("text"),
-                children.clone(),
-            )?;
+            let update =
+                crate::native::Navigation::extract(&host, site, &self.plan, children.clone())?;
             built.nav_updates.push((node, update));
         }
         #[cfg(exact_native)]
         if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
             let entry = crate::native::Dialogs::entry(
                 &host,
-                self.pressed(core, &host),
+                self.has_press(core, host.row.id),
                 self.native.copied(),
             )?;
             built.dialog_updates.push((node, entry));
@@ -1122,6 +1133,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let compared = crate::carried::diff_node_sides(
             u64::from(node),
+            self.stacking,
             &last.tables.sides,
             &fresh,
             &mut built.rows,
@@ -1210,6 +1222,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             apply_back_guards(
                 &reader,
                 |n| fresh_slots.get(&n).copied().or_else(|| numbers.id(n)),
+                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
                 &mut built.entries,
             );
         }
@@ -1234,10 +1247,11 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-/// Whether `entry`'s mounted subtree contains an element matching its outlet's `navigationBack` id.
-pub(super) fn entry_back_guarded(
+/// A disabled Back or a handler with work to do must intercept before a native pop.
+fn entry_back_guarded(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: &impl Fn(u32) -> Option<SlotId>,
+    guards: &impl Fn(SlotId, bool) -> bool,
     node: u32,
     outlet: u32,
 ) -> bool {
@@ -1268,6 +1282,10 @@ pub(super) fn entry_back_guarded(
             .properties
             .string(StringProperty::Id)
             .is_some_and(|id| id == back_id.as_str())
+            && guards(
+                slot,
+                row.properties.flag(PropId::Disabled as u16) == Some(true),
+            )
         {
             return true;
         }
@@ -1285,13 +1303,18 @@ pub(super) fn entry_back_guarded(
 pub(crate) fn apply_back_guards(
     reader: &exact_core::scene_delta::ReaderProjection,
     slot_of: impl Fn(u32) -> Option<SlotId>,
+    intercepts: impl Fn(SlotId, bool) -> bool,
     entries: &mut exact_scene::Rows<exact_scene::Entry>,
 ) {
     for (&visit, (entry, _)) in entries.iter_mut() {
         if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
             continue;
         }
-        let guarded = entry_back_guarded(reader, &slot_of, entry.node, entry.outlet);
+        // Only a push has a predecessor for the gesture. Sheet and inspector
+        // dismissal can remove several visits in one turn.
+        let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
+        let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
+        let guarded = entry_back_guarded(reader, &slot_of, &guards, entry.node, entry.outlet);
         *entry = entry.with_back_guarded(guarded);
     }
 }

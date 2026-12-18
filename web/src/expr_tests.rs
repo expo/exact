@@ -582,7 +582,7 @@ pub(crate) fn build(source: &str) -> Result<String, String> {
     std::fs::copy(fixture_dir().join("app.json"), temp.join("app.json")).unwrap();
     std::fs::write(temp.join("app.contract"), source).unwrap();
     let out = temp.join("site");
-    let result = crate::build(&crate::Build {
+    let result = crate::build_unmeasured(&crate::Build {
         app: temp.clone(),
         out: out.clone(),
         development: false,
@@ -1225,6 +1225,41 @@ component App:
 }
 
 #[test]
+fn seeded_number_fallback_reads_the_successful_parse_once() {
+    use super::expr::{conditional, Helper};
+
+    let dashboard = include_str!("../tests/workloads/dashboard.contract");
+    let page = build(dashboard).unwrap();
+    assert_eq!(page.matches("$num(s0)").count(), 1);
+    assert!(page.contains("($num(s0)??(-1))"));
+    let expr = conditional("($num(read())!==null)", "$num(read())", "fallback()");
+    let probe = format!(
+        r#"{}
+for (const [input, expected] of [['-0', -0], ['0', 0], ['2e2', 200], ['bad', -1]]) {{
+    let reads = 0, misses = 0;
+    function read() {{ reads++; return input; }}
+    function fallback() {{ misses++; return -1; }}
+    const result = {expr};
+    if (!Object.is(result, expected) || reads !== 1 || misses !== Number(expected === -1))
+        throw Error(input);
+}}"#,
+        Helper::Number.source()
+    );
+    assert!(std::process::Command::new("bun")
+        .args(["-e", &probe])
+        .status()
+        .unwrap()
+        .success());
+    for (test, yes) in [
+        ("($num(a)!==null)", "$num(b)"),
+        ("($num(a)!==null)", "($num(a)+1)"),
+        ("(a!==null)", "a"),
+    ] {
+        assert_eq!(conditional(test, yes, "f()"), format!("({test}?{yes}:f())"));
+    }
+}
+
+#[test]
 fn seeded_mapped_range_builds_only_the_result() {
     let source = include_str!("../tests/workloads/sheet.contract");
     let page = build(source).unwrap();
@@ -1337,4 +1372,23 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
     assert!(filtered.contains(".filter("));
     assert!(!filtered.contains("$range(p0,"));
     assert!(filtered.contains(").map("));
+}
+
+#[test]
+fn seeded_nested_text_uses_the_enclosing_rows_cache() {
+    let source = include_str!("../tests/workloads/sheet.contract");
+    let caches = |source: &str| {
+        let page = build(source).unwrap();
+        assert!(page.contains("kept('n10',"));
+        assert!(page.contains("key:'n11'+k"));
+        page.contains("kept('n11',")
+    };
+    assert!(!caches(source), "each scalar cell has a separate cache");
+    for changed in [
+        source.replace("${cell}` testId", "${cell + amount}` testId"),
+        source.replace("cell-${cell}", "cell-${cell}-${i}"),
+    ] {
+        assert_ne!(changed, source);
+        assert!(caches(&changed), "a read outside the cell lost its cache");
+    }
 }
