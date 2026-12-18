@@ -1072,8 +1072,15 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     view.emit_by_name::<()>("preedit-changed", &[&""]);
     settle_composition();
     assert_eq!(hint(), [true, false]);
+    let prefs = c.meta.preferences.as_mut().unwrap();
+    prefs.placeholder_colour = Some([0xff0000ff, 0x00ff00ff]);
+    prefs.read_only = true;
+    c.palette.dark = true;
+    native.apply(c, 0, &mut Default::default());
+    assert!(!view.is_editable());
+    assert_eq!(hint(), [false, true], "the same hint follows the palette");
+    c.meta.preferences.as_mut().unwrap().read_only = false;
     c.meta.placeholder = Some("Another line\n".repeat(40));
-    c.meta.preferences.as_mut().unwrap().placeholder_colour = Some([0x00ff00ff; 2]);
     native.apply(c, 0, &mut Default::default());
     assert_eq!(hint(), [false, true]);
     assert_eq!(extent(), empty);
