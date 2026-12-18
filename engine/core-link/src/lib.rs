@@ -25,9 +25,10 @@ pub use layout::layout_link;
 mod native;
 use exact_core_plan::AdmissionHost;
 pub use native::{
-    admit_ios, app_clipboard_writer, clipboard_writer, emit_appkit, emit_appkit_development,
-    emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
-    emit_uikit_development, emit_uikit_with_sites, UIKIT_PAINT_REPAIR,
+    admit_ios, android_style_refusals, app_clipboard_writer, clipboard_writer, emit_appkit,
+    emit_appkit_development, emit_module_development, emit_native, emit_native_with_colours,
+    emit_uikit, emit_uikit_development, emit_uikit_with_sites, AndroidStyleRefusal,
+    UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod predicates;
@@ -1056,7 +1057,10 @@ fn style_entries(
             };
             Some(expr)
         };
-        if exact_core_plan::unread_style(id) || exact_core_plan::visibility::declaration(&b) {
+        if exact_core_plan::unread_style(id)
+            || exact_core_plan::implicit_control_size(&b)
+            || exact_core_plan::visibility::declaration(&b)
+        {
             continue;
         }
         styled = true;
