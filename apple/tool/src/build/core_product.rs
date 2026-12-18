@@ -59,6 +59,7 @@ pub(super) struct Selected {
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
+    pub(super) orientationlock: bool,
     pub(super) audio: bool,
     pub(super) bar_menus: bool,
     pub(super) arrangement: bool,
@@ -106,7 +107,7 @@ fn product_for(
     } else {
         BuildAction::LinkOwn(own)
     };
-    app_product_at(options, (app, source), true, false, None, action, None)
+    options.link_standalone(app, source, action)
 }
 
 fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
@@ -147,15 +148,7 @@ pub fn build_app_core_from(options: Options, app: &str, source: &Path) -> Result
 
 /// Link a standalone Simulator app under the identity declared in its manifest.
 pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
-    app_product_at(
-        Options::release(true),
-        (app, source),
-        true,
-        false,
-        None,
-        BuildAction::LinkSimulatorApp,
-        None,
-    )
+    Options::release(true).link_standalone(app, source, BuildAction::LinkSimulatorApp)
 }
 
 /// The paired build of any app on the current engine using the core product's own recipe.
@@ -221,6 +214,7 @@ impl Selected {
             worker_haptics: false,
             clipboard_writer: false,
             wakelock: false,
+            orientationlock: false,
             audio: false,
             bar_menus: false,
             arrangement: false,
@@ -252,15 +246,10 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
-        self.audio = crate::admit::audio(
-            plan,
-            manifest,
-            standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore)),
-        )?;
         self.button_metrics = super::button_metrics::sized(plan);
-        if self.button_metrics
-            && (!standalone || matches!(self.own, Some(Own::Seed | Own::DynamicCore)))
-        {
+        let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
+        self.audio = crate::admit::audio(plan, manifest, per_app)?;
+        if self.button_metrics && !per_app {
             return Err(super::button_metrics::UNSUPPORTED.into());
         }
         let local = super::native_views::local::has_calls(plan)
@@ -275,8 +264,14 @@ impl Selected {
             }
             self.wakelock = true;
         }
-        if !self.audio && !local && !self.clipboard_writer && !self.wakelock && !self.button_metrics
-        {
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
+            if !per_app {
+                return Err(message.into());
+            }
+            self.orientationlock = true;
+        }
+        let screen = self.wakelock || self.orientationlock;
+        if !self.audio && !local && !self.clipboard_writer && !screen && !self.button_metrics {
             return Ok(());
         }
         match self.own {
@@ -398,6 +393,12 @@ impl Selected {
         self.module_host || self.is_dynamic_core()
     }
 
+    pub(super) fn select_plan_updates(&mut self, updates: bool) {
+        if let (true, Some(links)) = (updates, &mut self.links) {
+            exact_core_link::enable_plan_updates(links);
+        }
+    }
+
     pub(super) fn select_haptic_commands(
         &mut self,
         plan: &exact_plan::Plan,
@@ -513,6 +514,22 @@ impl Selected {
         Ok(())
     }
 
+    pub(super) fn emit_wall_clock(
+        &self,
+        archive: Option<SessionArchive>,
+        worker: bool,
+        header: &mut String,
+        registry: &mut String,
+    ) {
+        if self.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock) {
+            let owner = if worker { "worker" } else { "session" };
+            let entry = format!("exact_{owner}_refresh_wall_clock");
+            *header += &format!("bool {entry}(void *);\n");
+            *registry += &format!("let refreshSessionWallClock = {entry}\n");
+            *registry += include_str!("../../../swift/WallClock.swift");
+        }
+    }
+
     /// Wire `exact_images_sizes` for a core product with images to the session or captured
     /// archive's real `image_sizes` entry instead of a no-op stub (`LLP 1224.000` D2).
     pub(super) fn emit_image_sizes(
@@ -569,6 +586,7 @@ impl Selected {
             worker_haptics: self.worker_haptics,
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
+            orientationlock: self.orientationlock,
             audio: self.audio,
             bar_menus: self.bar_menus,
             arrangement: self.arrangement,
@@ -835,10 +853,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if plan.tier2 {
         flags.extend(["--cfg", TIER2_TEXT]);
     }
+    // AppKit module packs can reuse an archive across plans. Its settings
+    // callbacks must still match Links.swift when there is no links file.
+    if plan.root_settings {
+        flags.extend(["--cfg", "exact_root_settings"]);
+    }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
         for (enabled, flag) in [
-            (plan.root_settings, "exact_root_settings"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.wall_clock, "exact_wall_clock"),
             (plan.select_control, "exact_select_control"),
@@ -848,6 +870,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_picker, "exact_file_input"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
@@ -995,6 +1018,7 @@ pub struct CoreArchivePlan {
     pub worker_haptics: bool,
     pub clipboard_writer: bool,
     pub wakelock: bool,
+    pub orientationlock: bool,
     pub audio: bool,
     pub bar_menus: bool,
     pub arrangement: bool,
@@ -1041,6 +1065,9 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
+    if links_path.is_none() && (plan.audio || plan.wakelock || plan.orientationlock) {
+        return Err("Generate per-app links for audio, wakelock or orientationlock.".into());
+    }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
         args.push("--config".into());
@@ -1193,6 +1220,10 @@ mod tests;
 #[cfg(test)]
 #[path = "menu_hooks_tests.rs"]
 mod menu_hooks_tests;
+
+#[cfg(test)]
+#[path = "orientationlock_tests.rs"]
+mod orientationlock_tests;
 
 #[cfg(test)]
 #[path = "audio_tests.rs"]

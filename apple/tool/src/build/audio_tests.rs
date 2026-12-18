@@ -108,6 +108,7 @@ fn only_audio_products_link_the_audio_row_and_player() {
         }
         .emit(&mut swift);
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        assert_eq!(core_archive_recipe("out", &archive, None).is_err(), sound);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("exact_audio")), sound);
         assert_eq!(

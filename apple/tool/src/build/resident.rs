@@ -248,11 +248,19 @@ fn inspect(
             message
         }
     };
+    if let Err(error) = crate::admit::product_menus(plan) {
+        let message = error.to_string();
+        admission.push(error, message);
+    }
     let command = sharing::command_refusal(plan, !canvas.drawers.is_empty(), false);
     let placement = exact_apple_stamp::classify::unlinked_list_placement(plan);
     let wake = exact_apple_stamp::classify::unlinked_wakelock(plan);
     let audio = exact_apple_stamp::classify::unlinked_audio(plan);
-    for (_, message) in [command, placement, wake, audio].into_iter().flatten() {
+    let orientation = exact_apple_stamp::classify::unlinked_orientationlock(plan);
+    for (_, message) in [command, placement, wake, orientation, audio]
+        .into_iter()
+        .flatten()
+    {
         admission.push(message.into(), message.into());
     }
     if button_metrics::sized(plan) {
