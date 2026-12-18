@@ -727,9 +727,12 @@ A primary mouse press captures the nearest enabled listener under the pointer. A
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
 The viewport hit test chooses the same control for cursor updates and presses.
+Expose the union of a link’s fragments as its accessibility frame. Keep
+paragraph children in document order because their frames can be empty.
 The two pointer windows check the pointing hand on a box with `cursor="pointer"`,
-a standalone link and both lines of a wrapped link. They check the adjacent
-text, the destination of a click and the new hit area after a text edit.
+a standalone link and both lines of a wrapped link. They check adjacent
+text, activation by mouse and accessibility, and the link’s frame and
+reading order before and after a text edit.
 
 Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
 
@@ -2200,7 +2203,8 @@ idle scroll reports. Neither run missed a key.
 
 A text view keeps its normalized string and layout inputs. Drawing a new
 image builds the styled text. A paragraph with links also uses it on the
-first hit test at a given size, since the row can reuse a cached image.
+first hit test or accessibility query at a given size, since the row
+can reuse a cached image.
 Keep the link rectangles with the view and discard them when the label
 changes. The accessibility label comes from the string even before the
 first draw. Recycling clears the old string, layer contents and

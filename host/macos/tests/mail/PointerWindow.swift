@@ -116,6 +116,22 @@ extension ExactMacAppDelegate {
     guard opened == ["https://example.test/details"] else {
       fatalError("inline link opened \(opened)")
     }
+    let paragraph = host.views[find("paragraph")!]!
+    func labels() -> [String]? {
+      paragraph.accessibilityChildrenInNavigationOrder()?.compactMap {
+        ($0 as? NSAccessibilityProtocol)?.accessibilityLabel()
+      }.filter { !$0.isEmpty }
+    }
+    guard labels() == ["More details", "available"],
+      link.accessibilityFrame().contains(window.convertPoint(toScreen: overLink)),
+      !link.accessibilityFrame().contains(window.convertPoint(toScreen: besideLink)),
+      link.accessibilityPerformPress(),
+      opened == Array(repeating: "https://example.test/details", count: 2)
+    else {
+      fatalError(
+        "inline link accessibility: \(String(describing: labels())), \(link.accessibilityFrame()), \(opened)"
+      )
+    }
     hit.mouseDown(with: edge(.leftMouseDown))
     hit.mouseUp(with: edge(.leftMouseUp, flags: [.command, .shift, .option]))
     until("modified press at release") {
@@ -240,8 +256,13 @@ extension ExactMacAppDelegate {
     until("only the explicit press and no stale release") {
       text("edges") == "DUDMUDM/2" && text("pan-state") == "46/2/MMRCMMRMKMRM/0/0"
     }
-    checkCursor("paragraph", 8, .arrow)
-    checkCursor("paragraph", 48, .pointingHand)
+    let prefix = checkCursor("paragraph", 8, .arrow)
+    let moved = checkCursor("paragraph", 48, .pointingHand)
+    let frame = link.accessibilityFrame()
+    guard labels() == ["Read", "More details", "available"],
+      !frame.contains(window.convertPoint(toScreen: prefix)),
+      frame.contains(window.convertPoint(toScreen: moved))
+    else { fatalError("stale inline link frame or reading order") }
 
     // The toolbar can take the hit between mouse down and mouse up.
     window.styleMask.insert(.fullSizeContentView)

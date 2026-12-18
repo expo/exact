@@ -26,7 +26,7 @@ extension SceneBoxView {
     guard !isDisabled, !pointerEventsNone else { return false }
     var hit = windowHit(at: point)
     // An inline link owns the paragraph fragments that hit it, even with an empty frame.
-    if hit === self { return true }
+    if hit === self && bounds.isEmpty { return true }
     guard expandedHitBounds.contains(convert(point, from: nil)) else { return false }
     while let child = hit, child !== self {
       if child is SceneControlView || child is NSControl { return false }
