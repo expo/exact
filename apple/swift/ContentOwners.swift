@@ -12,6 +12,7 @@ private final class OwnerReport {
   static func forContent(_ content: SceneContent) -> OwnerReport {
     if let report = objc_getAssociatedObject(content, key) as? OwnerReport { return report }
     let report = OwnerReport()
+    watchOwnerEdge(content)
     objc_setAssociatedObject(content, key, report, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return report
   }
@@ -68,9 +69,9 @@ extension SessionView {
     let sheet =
       nav?.presentingViewController?.presentedViewController === nav
       && nav?.presentationController is UISheetPresentationController
-    let useControllerInsets = self.viewportCover || rect == bounds
+    let cover = self.viewportCover
     let safe =
-      useControllerInsets
+      cover || rect == bounds
       ? content.safeAreaInsets
       : UIEdgeInsets(
         top: max(0, rect.minY - bounds.minY), left: max(0, rect.minX - bounds.minX),
@@ -83,7 +84,7 @@ extension SessionView {
       width: Float(bounds.width), height: Float(bounds.height),
       safe_area: ExactSafeAreaInsets(
         top: Float(safe.top), right: Float(safe.right), bottom: Float(safe.bottom),
-        left: Float(safe.left)), cover: useControllerInsets && !sheet ? 1 : 0)
+        left: Float(safe.left)), cover: cover && !sheet ? 1 : 0)
     // The root view’s layout margins already include safe-area clearance.
     let minimum =
       controller.viewRespectsSystemMinimumLayoutMargins
@@ -107,7 +108,10 @@ extension SessionView {
       result = submit(nil)
     }
     if result < 0 { self.refuse(self.sessionError()) }
-    if result > 0 { self.take() }
+    if result >= 0 {
+      let measured = sampleViewGeometry(self)
+      if result > 0 || measured { self.take() }
+    }
     // Cover can change only the inset terms, with no new scene to take.
     if result == 0 { refreshScrollTerms(self, within: content) }
   }
@@ -127,5 +131,9 @@ private func reportController<T: UIView>(
   return exact_session_update_controller(session, id, sample, left, right, keyboard)
 }
 
+@inline(__always) private func watchOwnerEdge<T: UIView>(_: T) {}
+
 @inline(__always) private func usesOwnerRegions<T: UIView>(_: T) -> Bool { false }
 @inline(__always) private func usesOwnerKeyboard<T: UIView>(_: T) -> Bool { false }
+
+@inline(__always) private func sampleViewGeometry<T: UIView>(_: T) -> Bool { false }
