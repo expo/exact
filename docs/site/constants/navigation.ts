@@ -150,11 +150,23 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
-        route: 'modules',
-        path: '/docs/modules',
-        source: '@main/modules/AUTHORING.md',
-        description: 'Define an interface in Contract and implement it on each host.',
+        route: 'iosHaptics',
+        path: '/docs/learn/ios-haptics',
+        source: 'site/pages/ios-haptics.md',
+        description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
       },
+      {
+        route: 'testing',
+        path: '/docs/learn/testing',
+        source: 'site/pages/testing.md',
+        description: 'Write Contract tests, run them without a device, and let exact verify walk every screen and request.',
+      },
+    ],
+  },
+  {
+    title: 'Games',
+    tab: 'learn',
+    pages: [
       {
         route: 'game',
         path: '/docs/learn/games',
@@ -162,16 +174,22 @@ export const sections: NavSection[] = [
         description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
       },
       {
+        route: 'gamesSpatial',
+        path: '/docs/learn/games-3d',
+        source: '@main/game/guide/SPATIAL.md',
+        description: 'Build 3D compound bodies, sealed meshes, calibrated lighting and per-view culling in Exact games.',
+      },
+      {
+        route: 'aseprite',
+        path: '/docs/learn/aseprite',
+        source: '@main/game/asset-bake/ASEPRITE.md',
+        description: 'Import Aseprite sprite sheets, layered outfits, animation timelines and pivot or hitbox channels into a game.',
+      },
+      {
         route: 'twoFinger',
         path: '/docs/learn/two-finger-input',
         source: '@main/game/guide/TWO-FINGER.md',
         description: 'Let a game world on iOS read two contacts in one view, so one thumb steers while the other jumps.',
-      },
-      {
-        route: 'iosHaptics',
-        path: '/docs/learn/ios-haptics',
-        source: 'site/pages/ios-haptics.md',
-        description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
       },
     ],
   },
@@ -220,6 +238,30 @@ export const sections: NavSection[] = [
         path: '/docs/platforms/terminal',
         source: 'site/pages/platforms/terminal.md',
         description: 'Write a view in character cells, run it in a terminal with live reload and build one executable.',
+      },
+    ],
+  },
+  {
+    title: 'Modules',
+    tab: 'learn',
+    pages: [
+      {
+        route: 'packages',
+        path: '/docs/packages',
+        source: '@main/modules/PACKAGES.md',
+        description: 'Add a standard @exact package to an app and call its operations from Contract.',
+      },
+      {
+        route: 'builtins',
+        path: '/docs/builtins',
+        source: '@main/modules/BUILTINS.md',
+        description: 'Read the time and screen size, open links, copy text and keep the screen on without a package.',
+      },
+      {
+        route: 'modules',
+        path: '/docs/modules',
+        source: '@main/modules/AUTHORING.md',
+        description: 'Define an interface in Contract and implement it on each host.',
       },
     ],
   },
@@ -318,6 +360,12 @@ export const sections: NavSection[] = [
         description: 'Inspect a static build, its output files and the checks the web compiler performs.',
       },
       {
+        route: 'gameInput',
+        path: '/docs/reference/game-input',
+        source: '@main/web/GAME-INPUT.md',
+        description: 'Handle message queue limits, capacity signals and per-send input acceptance outcomes on web game mounts.',
+      },
+      {
         route: 'replay',
         path: '/docs/reference/replay',
         source: '@main/game/replay/REPLAY.md',
@@ -353,7 +401,13 @@ export const sections: NavSection[] = [
         route: 'agents',
         path: '/docs/agents',
         source: 'site/pages/agents.md',
-        description: 'Give your coding agent the Exact guides, examples and command reference.',
+        description: 'Choose where code goes, drive a running app from the terminal, and check Contract from an MCP client.',
+      },
+      {
+        route: 'contractCard',
+        path: '/docs/agents/contract-card',
+        source: '@main/contract/reference/CARD.md',
+        description: 'Every Contract function, tag, part and test step on one page, as contract vocab prints it.',
       },
     ],
   },
@@ -361,7 +415,7 @@ export const sections: NavSection[] = [
 
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
-  { title: 'Learn', routes: ['contractForHumans', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
+  { title: 'Learn', routes: ['contractForHumans', 'platforms', 'data', 'interactions', 'forma', 'motion', 'packages', 'modules'] },
   { title: 'Reference', routes: ['commands', 'diagnostics', 'elements', 'controls'] },
 ];
 

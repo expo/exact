@@ -170,12 +170,23 @@ fn no_app_is_refused_by_name() {
     assert_eq!(envelope["findings"][0]["id"], "session.no-app");
 }
 
-/// Removing the action guard releases a PATCH even though the field still looks empty.
+const SAVE_GUARD: &str = "isOpen && (hasDraft || loaded)";
+
+fn set_save_guard(app: &Path, guard: &str) {
+    let path = app.join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(source.matches(SAVE_GUARD).count(), 1, "expected one Notes save guard");
+    std::fs::write(path, source.replace(SAVE_GUARD, guard)).unwrap();
+}
+
+/// An unconditional save releases a PATCH even though the field still looks empty.
 #[test]
 fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     let copy = Copy::of("../../apps/notes", "save");
     let shallow = run(&copy.0, &["verify", "--depth", "0"]);
-    assert_eq!(shallow["result"]["properties"][0]["verdict"], "held");
+    let authored = shallow["result"]["properties"].as_array().unwrap();
+    assert_eq!(authored.len(), 4);
+    assert!(authored.iter().all(|p| p["verdict"] == "held"), "{shallow}");
 
     let test = copy.0.join("app.test.contract");
     let source = std::fs::read_to_string(&test).unwrap();
@@ -184,11 +195,7 @@ fn seeded_notes_save_reports_the_wire_body_and_replays_the_two_inputs() {
     assert_eq!(missed["result"]["properties"][0]["verdict"], "unknown", "{missed}");
     std::fs::write(&test, source).unwrap();
 
-    let app = copy.0.join("app.contract");
-    let src = std::fs::read_to_string(&app).unwrap();
-    let guard = "if isOpen && (hasDraft || loaded):";
-    assert!(src.contains(guard));
-    std::fs::write(app, src.replacen(guard, "if true:", 1)).unwrap();
+    set_save_guard(&copy.0, "true");
     let envelope = run(&copy.0, &["verify"]);
     let property = &envelope["result"]["properties"][0];
     assert_eq!(envelope["exit_code"], 1, "{envelope}");
@@ -230,11 +237,7 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     );
     assert_eq!(bounded[3]["verdict"], "held");
 
-    let source = app.0.join("app.contract");
-    let good = std::fs::read_to_string(&source).unwrap();
-    let guard = "if isOpen && (hasDraft || loaded)";
-    assert!(good.contains(guard));
-    std::fs::write(source, good.replace(guard, &format!("{guard} && title != \"\""))).unwrap();
+    set_save_guard(&app.0, &format!("{SAVE_GUARD} && title != \"\""));
     let envelope = run(&app.0, &["verify"]);
     let properties = envelope["result"]["properties"].as_array().unwrap();
     let verdicts: Vec<_> = properties.iter().map(|p| p["verdict"].as_str().unwrap()).collect();
