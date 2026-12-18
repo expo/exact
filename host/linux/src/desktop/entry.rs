@@ -78,7 +78,7 @@ impl Package {
         self.prepare(
             |bytes| {
                 const DATA: bool = cfg!(any(feature = "reads", feature = "local"));
-                let (app, plan) = api::decode_desktop::<MOTION, DATA>(bytes)?;
+                let (app, plan) = api::open_window::<MOTION, DATA>(bytes)?;
                 if provider != app.provider(&plan) || (dev && !app.dev) {
                     return Err("wrong Linux host or launch mode".into());
                 }
