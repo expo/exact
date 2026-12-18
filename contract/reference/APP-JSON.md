@@ -2,48 +2,50 @@
 
 # App manifest and grants reference
 
-`app.json` sits beside `app.contract` and describes the app to every host: its identity, the packages it uses, what it may reach and how each platform builds it. `exact check` validates it against `tools/browser/app.schema.json`. `app` is the only required key, and `exact check` refuses a key the schema does not list.
+Put `app.json` beside `app.contract`. It describes the app's identity, packages and platform settings. The only required top-level key is `app`, with `id` and `name`. Run `exact check` to catch unknown keys and other errors against `tools/browser/app.schema.json`.
 
-Grants are default-deny. An app reaches a module's capability, the network, files, secrets and devices only through what it grants:
+The schema covers more than any one host supports. Run `exact check ios` or `exact check web`, for example, to verify the packages, grants and settings for that host.
 
-- `grants` in `app.json` names the [module capabilities](#module-capabilities) the app uses, such as `clipboard.write`.
-- The data module's [grant lines](#grant-lines) name everything else, such as `net.fetch https://api.example.com` and `device.camera cameraPurpose`.
+- List [module capabilities](#module-capabilities) such as `clipboard.write` in the `grants` array in `app.json`.
+- Declare [grant lines](#grant-lines) such as `clock` in the data module when a host requires them.
 
 ```json
 {
-  "app": { "id": "com.yourcompany.sample", "name": "Sample" },
+  "app": { "id": "com.example.sample", "name": "Sample" },
   "name": "Sample",
+  "start_url": "/",
+  "host": { "web": { "head": [] } },
   "icons": [{ "src": "assets/icon-1024.png", "purpose": "any maskable" }],
   "grants": ["clipboard.write"]
 }
 ```
 
-A change to `app.json`, a grant, an asset or a string table needs a new build of the target (`exact build ios`, `exact build android`, `exact build macos` or `exact build web`). Other `.contract` and `app.ts` edits reload under `exact dev`.
+After changing the manifest or grants, rebuild for each target you ship. For example, run `exact build ios` for iOS or `exact --static-web build . --out dist` for a static site.
 
 ## Identity and install
 
-What the app is called, how it looks before its first frame and how an installed web app is framed.
+To publish a web app manifest with a static site, set `start_url`, include at least one icon and supply `host.web.head`. Use an empty array if you have no extra tags. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode` and `icons` when supplied.
 
 | Key | Value | What it does |
 |---|---|---|
-| `$schema` | path | A path to `tools/browser/app.schema.json`, for an editor's completion and checks. An app in the Exact repository writes `../../tools/browser/app.schema.json`. |
-| `app` | object, required | The app's identity on every platform. `id` (required) is the reverse-DNS identity: the Apple bundle identifier, the update stream's app id and `app.ts`'s `appId`. `name` (required) is the name a native host shows. `version` (default `"1.0.0"`) and `buildNumber` (default `"1"`) are the marketing and build versions. `origin` is the https origin a web build is served from when it signs people in, and `command` is an Exact 2 CLI shim name (unused in Exact 3). Use an identifier you own, such as `com.example.myapp`. |
-| `name` | string | The app's full name, as the web manifest and an installed web app show it. |
+| `$schema` | path or URL | An editor uses this for completions and checks. An app under `apps/` can use `../../tools/browser/app.schema.json`. |
+| `app` | object, required | Set `id` to a reverse-DNS identifier you own, such as `com.example.myapp`. Each part must start with a letter. Apple uses it as the bundle identifier. Set `name` to the native display name. The defaults for `version` and `buildNumber` are `"1.0.0"` and `"1"`. `origin` names the web sign-in origin. `command` names an Exact 2 CLI shim. |
+| `name` | string | The full name in the web manifest and the default web page title. |
 | `short_name` | string | The name where space is short, such as a home screen or a dock tile. |
 | `id` | string | The web manifest's `id`; usually the same as `app.id`. |
 | `description` | string | What the app does, in a sentence, for an install prompt or a store listing. |
 | `start_url` | string | The first path of an installed web app or a fresh routed iOS window. A path other than `/` on iOS needs a linked host. |
 | `display` | `fullscreen`, `standalone`, `minimal-ui` or `browser` | How an installed web app is framed. `standalone` gives it its own window without browser chrome. |
-| `display_override` | list of display modes | Display modes in order of preference, each used where the platform supports it. `window-controls-overlay` puts the page under the title bar beside the window controls: in an installed Chrome app, and on macOS for an app without routes. |
+| `display_override` | list of display modes | Preferred display modes in order, such as `window-controls-overlay` for content beside the window controls. |
 | `orientation` | Screen Orientation value, such as `portrait` | The default orientation. iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires. |
 | `lang` | BCP 47 tag | The page's `<html lang>` and the web manifest's language. Default: `en`. |
-| `icons` | list of `{ src, sizes, type, purpose }` | PNG, SVG, ICO or (on static web) WebP files under `assets/`. Each host picks a file by `purpose` (`any`, `maskable` or `monochrome`), then shape and size: iOS and macOS take a square `maskable` or `any` icon of at least 1024 px, and the web's favicon the smallest square raster of at least 32 px. An iOS distribution build needs the iOS icon. |
+| `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
-| `privacy_policy` | https URL | The privacy policy the App Store and Google Play listings name. HealthKit requires one, and Health Connect's permission screen links to it. |
+| `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 
 ## System integration
 
@@ -51,10 +53,10 @@ How the app appears outside its own window: the system's menus, share sheets, li
 
 | Key | Value | What it does |
 |---|---|---|
-| `shortcuts` | list of `{ name, url, short_name, description, icons }` | The app icon's menu, fixed per binary: Home Screen quick actions on iOS, app shortcuts on Android, jump list tasks on Windows, desktop entry actions on Linux and the Dock menu on macOS. Each opens its `url` at the navigation root, which the app must have. |
+| `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
-| `file_handlers` | list of `{ action, accept, name }` | The file types the app opens. Apple builds derive their document types from it, and a browser reads the same key. |
-| `share_target` | `{ action, params, method, enctype }` | The app in other apps' share sheets. A share arrives at `action`, a path one of the app's routes matches, with the shared fields under the names `params` gives them. Apple builds derive a share extension, and Android intent filters. |
+| `file_handlers` | list of `{ action, accept, name }` | The file types the app can open and the action to run for each. |
+| `share_target` | `{ action, params, method, enctype }` | The fields the app accepts from a share sheet. The `action` path names the receiving route and `params` names the shared fields. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | The app's tools offered to the system: Shortcuts and Siri on Apple, Android and WebMCP on the web. A tool with no entry here is offered to none of them. |
@@ -70,14 +72,14 @@ Which packages and native modules the app links, and how each is configured.
 
 | Key | Value | What it does |
 |---|---|---|
-| `packages` | list of names, or an object | The packages the app's Contract imports, such as `@exact/maps`. A list gives each package empty settings; an object gives each package its settings by target (`ios`, `android`, `macos`, `web`, `linux`, `windows`, `tvos`), as its interface declares them. Name a secret by the environment variable that holds it, as `{ "env": "EXACT_GOOGLE_MAPS_API_KEY" }`, never by its value. |
-| `modules` | list of tags | The custom element tags the app's native module serves. A hyphenated tag in the Contract that the list lacks is refused (`bake-unknown-module`). |
-| `grants` | list of capability names | The module capabilities the app uses; see [Module capabilities](#module-capabilities). |
+| `packages` | list of names, or an object | List the packages Contract imports, such as `@exact/clipboard` or `local/camera`. A list gives each package empty settings. An object gives each package its settings by target, as its interface declares them. Refer to a secret by the environment variable that holds it, such as `{ "env": "EXACT_GOOGLE_MAPS_API_KEY" }`. |
+| `modules` | list of tags | Custom element tags served by the app's module. An undeclared custom tag can cause `bake-unknown-module`. On the web, `"app-sources"` without a `modules/web` directory selects [trusted browser sources](../../web/DATA.md#trusted-browser-sources). |
+| `grants` | list of strings | The [module capabilities](#module-capabilities) and any scoped entries the provider requires. |
 | `link` | list of runner capability names or `local/<slug>` | Runner capabilities (such as `markdown`, `motion`, `router`, `sqlite`, `auth_session` or `presence`) or `local/<slug>` packages that a production native build links ahead of use. Otherwise a build links what the app and its grants use. These are distinct from `app.json` `grants`. |
 | `config` | object | Named configuration strings by first-party package id. |
-| `moduleConfig` | object | Settings each module's launch part reads at launch, by module name. |
+| `moduleConfig` | object | Settings keyed by module name. Settings alone do not activate a launch module. |
 | `implementations` | object | The implementation each module interface binds on a target when the build cannot choose alone, as `{ "@exact/geolocation": { "web": "@fast/geolocation-web" } }`. Two candidates with no entry here are refused (`bake-implementation-ambiguous`). |
-| `launch` | list of module names | Modules whose launch parts run at launch, in this order. |
+| `launch` | list of module names | Launch modules in startup order on macOS. iOS refuses these entries with `contract-module-target-unsupported`. |
 | `hatches` | list of words, or an object | The app's hatch words: a node marked `hatch="word"` hands its platform view to the app module. An object names the platforms that handle each word, as `{ "avatar": ["ios", "macos", "web"] }`. A word the Contract uses that this key lacks is refused (`bake-undeclared-hatch`). |
 | `data` | list of words | The app's `data-*` attribute words, without `data-`. A `data-*` attribute in the Contract that this key lacks is refused (`bake-undeclared-data`). |
 | `permissions` | object | Permission names and usage text, shared by platforms. Standard packages with Android permissions require each permission here (for example, `"android.permission.CAMERA": "Take a photo."`). |
@@ -87,7 +89,11 @@ Which packages and native modules the app links, and how each is configured.
 
 ## Module capabilities
 
-A module operation that needs permission runs only when `grants` in `app.json` names its capability. `exact check` refuses an app that calls one without it (`manifest-grant-missing`, which names the capability to add). Some packages also require Apple usage text in `apple.permissions` (`manifest-usage-description-missing`), Android permissions in top-level `permissions` (`manifest-android-permission-missing`), or package settings in `config` (`manifest-config-missing`). See [standard packages](../../modules/PACKAGES.md) for per-package requirements.
+List the capabilities your operations require in `app.json`. Run `exact check` with a target, such as `exact check ios`, to catch a missing capability (`manifest-grant-missing`). A check without a target can pass with a missing grant.
+
+A package can also require Apple usage text in `apple.permissions` (`manifest-usage-description-missing`), Android permissions in top-level `permissions` (`manifest-android-permission-missing`), or package settings in `config` (`manifest-config-missing`). See [standard packages](../../modules/PACKAGES.md) for target support and per-package requirements.
+
+For example, an app that takes photos and copies text includes these entries in its manifest.
 
 ```json
 {
@@ -95,9 +101,11 @@ A module operation that needs permission runs only when `grants` in `app.json` n
 }
 ```
 
+The table includes the streams and views declared by each package. Contract can import the operations and result shapes. It refuses imports of standard package streams (`contract-module-stream-unsupported`) and views (`contract-module-view-unsupported`).
+
 | Capability | Package | Needed by |
 |---|---|---|
-| `auth.callback` | `@exact/auth-session` | `openAuthSession` |
+| `auth.callback` | `@exact/auth-session` | `openAuthSession`. On the web, also add `"auth.callback <callback URL>"` to the same array. |
 | `background.sync` | `@exact/background` | `registerSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText` |
@@ -115,24 +123,30 @@ A module operation that needs permission runs only when `grants` in `app.json` n
 | `webview.partition.admin` | `@exact/webview` | `listPartitions` and `deletePartition` (also requires `webview.partition.attach`) |
 | `webview.partition.attach` | `@exact/webview` | A `WebView` in a storage partition, `listPartitions` and `deletePartition` |
 
-An operation that needs a network origin or a path prefix (such as `@exact/oauth`'s issuer or `@exact/background`'s `enqueueTransfer`) has no `app.json` form yet and is refused (`manifest-grant-scope-owed`).
+For a [web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
+
+The manifest cannot scope a standard package grant to a URL origin or path prefix. Both `@exact/oauth` operations fail with `manifest-grant-scope-owed`. The same applies to `enqueueTransfer` on iOS, macOS and Linux. Android and the web refuse that operation with `contract-module-target-unsupported`.
 
 ## Grant lines
 
-The data module declares the rest of what the app may reach, one grant per line. In TypeScript, `app.ts` exports one constant:
+### Named TypeScript sources
+
+Each named `app.ts` call in the native TypeScript runtime starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. Put the lines in one string literal or a template without interpolation.
 
 ```ts
-export const grants = `
-net.fetch https://api.example.com
-fs.read doc:/
-secret.keep session user-presence
-device.geolocation-approximate locationPurpose
-`;
+export const grants = `clock
+crypto.random`;
 ```
 
-A Rust data crate returns the same text from `fn grants(&self) -> &str`. Blank lines and lines that start with `#` are skipped, and one line that does not parse refuses the whole set. Write the value as one string, or a template without `${...}`: native builds that compile `app.ts` refuse anything else, such as a host name joined in at run time (`contract-ts-grants`).
+For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a computed grant string, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md). A `net.fetch` line cannot add a `fetch` global. Declare HTTP requests as [Contract sources](../../web/DATA.md#data-layers-and-appts).
 
-| Line | Target | Allows |
+### Data module grants
+
+Each line limits an operation that a host already provides. Granting a file path, for example, does not give an `app.ts` function a file API. The default web build has its own [rules for TypeScript sources](../../web/DATA.md).
+
+For example, to let an iOS request read a second secret already in the Keychain, declare `export const grants = "secret.keep device.key";` in `app.ts`. If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
+
+| Line | Target | Operation |
 |---|---|---|
 | `net.fetch https://api.example.com` | An `http` or `https` origin: scheme, host and optional port, no path | `fetch` to that origin. |
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
@@ -145,30 +159,31 @@ A Rust data crate returns the same text from `fn grants(&self) -> &str`. Blank l
 | `doc.keep` | None | Keeping chosen `doc:/` documents across launches (`recentDocuments` and `forgetDocument`). |
 | `sqlite.open doc:/notes.db` | A path, as for `fs.write` | Opening the SQLite database. |
 | `env.read HOME` | An environment variable's name, or `login:<NAME>` for a login shell variable | Reading the variable. |
-| `secret.keep session` | A name of up to 64 characters from `a-z`, `0-9`, `.`, `_` and `-` | Keeping the secret in the platform's keychain. Optional words after the name, in order: one presence policy (`user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`), `optional`, and platform words (`apple.accessible=whenPasscodeSetThisDeviceOnly`, `apple.accessible=whenUnlockedThisDeviceOnly`, `apple.orWatch`, `apple.orCompanion`, `android.strongBox`). |
+| `secret.keep session` | A name of 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`. Use at least one character other than `.` and avoid the reserved prefix `exact.presence.` | Keeping the secret in the platform's keychain. You can follow the name with a presence policy (`user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`). After the policy you can add `optional`, platform words or both, in that order (`apple.accessible=whenPasscodeSetThisDeviceOnly`, `apple.accessible=whenUnlockedThisDeviceOnly`, `apple.orWatch`, `apple.orCompanion`, `android.strongBox`). |
 | `secret.hold ssh.password` | A secret name, as for `secret.keep` | Holding a volatile secret for the current launch only. Cannot share a name with `secret.keep` (`secret-name-twice`). |
-| `storage.kv drafts` | A scope name, as for `secret.keep` | A key-value store under the scope. |
+| `storage.kv drafts` | A scope of 1 to 64 lowercase letters, digits, `.`, `_` or `-`, with at least one character other than `.` | A key-value store under the scope. |
 | `process.spawn /usr/bin/tar` | An absolute path, a `bundle:/`, `home:/` or `app:/` path (never a bare namespace or `doc:/`), or `path:<name>` for a program on `PATH` | Starting the program. |
 | `surface.read world`, `surface.write world` | A canvas surface name | Capturing or restoring the named surface. |
-| `device.camera cameraPurpose` | A device name and the strings key of its purpose | The device; see [Device grants](#device-grants). |
+| `device.camera cameraPurpose` | A device name and the strings key of its purpose | Camera access. See [Device grants](#device-grants). |
 | `auth.session https://accounts.example.com` | An origin, or `https://*.domain` | Signing in through the system browser at the origin. |
 | `auth.callback com.example.app:/oauth` | The exact callback URI | Receiving the sign-in callback. |
 | `auth.passkey example.com` | A relying-party ID | Passkey operations for a module interface that requests `auth.passkey`. |
 | `browser.automation` | None | Driving a partitioned web view for a module interface that requests it. |
-| `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay; none for Google Pay | Platform payment sheets for a module interface that requests them. |
-| `clock`, `timers`, `crypto.random` | None, in `app.ts` only | `Date` (`clock`), `setTimeout` (`timers`), and `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest` (`crypto.random`) in TypeScript. |
+| `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay, no target for Google Pay | Platform payment sheets for a module interface that requests them. |
 
-`exact check` warns when the app reaches a runner-gated device (`device.midi` through `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`) without its line or with a purpose key missing from the strings table (`grant-device-missing`). It also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. `exact check` does not check the form of each line, so a mistake in one shows when the app builds or runs.
+`exact check` warns when the app reaches a runner-gated device (`device.midi` through `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`) without its line or with a purpose key missing from the strings table (`grant-device-missing`). It also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
 
 ## Device grants
 
-One `device.<name>` line admits a device, and the build writes every platform's form of it: the iOS `Info.plist` usage key, given the purpose text, and the Android `<uses-permission>` entries. The purpose is a key in the strings table, never prose, so the line stays one line and the text is translated:
+The list maps each device grant to its iOS usage keys and Android permissions. Host support depends on the operation. For a package such as `@exact/media`, follow its [module capability requirements](#module-capabilities) even when a device line names the same hardware.
+
+For a line marked `<key>`, supply a key from the base strings table so the purpose can be translated.
 
 ```ts
 export const grants = 'device.geolocation-approximate locationPurpose';
 ```
 
-`strings/en.json` holds `{ "locationPurpose": "Shows the weather where you are." }`. A device that no platform asks the person about is written without a key, as `device.push`.
+`strings/en.json` holds `{ "locationPurpose": "Shows the weather where you are." }`. Omit the key for a line that takes none, such as `device.push`.
 
 - `device.microphone <key>`: iOS `NSMicrophoneUsageDescription`; Android `RECORD_AUDIO`.
 - `device.microphone-background <key>`: Android `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`; needs `device.microphone`.
@@ -182,10 +197,10 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.speech-recognition <key>`: iOS `NSSpeechRecognitionUsageDescription`.
 - `device.photos-add <key>`: iOS `NSPhotoLibraryAddUsageDescription`.
 - `device.photos <key>`: iOS `NSPhotoLibraryUsageDescription`; Android `READ_EXTERNAL_STORAGE maxSdkVersion=32`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VISUAL_USER_SELECTED`, `ACCESS_MEDIA_LOCATION`.
-- `device.health-read <key>`: iOS `NSHealthShareUsageDescription`.
-- `device.health-write <key>`: iOS `NSHealthUpdateUsageDescription`.
+- `device.health-read <key>`: iOS `NSHealthShareUsageDescription`; companion key `NSHealthUpdateUsageDescription`.
+- `device.health-write <key>`: iOS `NSHealthUpdateUsageDescription`; companion key `NSHealthShareUsageDescription`.
 - `device.contacts <key>`: iOS `NSContactsUsageDescription`; Android `READ_CONTACTS`.
-- `device.calendar <key>`: iOS `NSCalendarsFullAccessUsageDescription`; Android `READ_CALENDAR`.
+- `device.calendar <key>`: iOS `NSCalendarsFullAccessUsageDescription`; Android `READ_CALENDAR`; Android `WRITE_CALENDAR` for writes.
 - `device.calendar-write-only <key>`: iOS `NSCalendarsWriteOnlyAccessUsageDescription`; Android `READ_CALENDAR`, `WRITE_CALENDAR`.
 - `device.local-network <key>`: iOS `NSLocalNetworkUsageDescription`.
 - `device.local-auth <key>`: iOS `NSFaceIDUsageDescription`; Android `USE_BIOMETRIC`.
@@ -206,9 +221,9 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.hid`: no iOS key or Android permission.
 - `device.usb`: no iOS key or Android permission.
 
-`<key>` is the strings key of the purpose. Each item names the iOS `Info.plist` usage key and the Android permissions the line writes. A module may add its own permissions beside these: `@exact/media` adds Android's `CAMERA` for the camera. A row with no iOS key or Android permission still changes the build elsewhere, such as an iOS background mode, a macOS entitlement or an Android foreground service.
+A companion key uses the same purpose text when the other HealthKit grant is absent. An Android calendar operation that writes events also needs `WRITE_CALENDAR`. A package can require additional permissions. For example, `@exact/media` requires `android.permission.CAMERA` for `takePhoto`.
 
-A line that needs another grants both, as `device.microphone-background` beside `device.microphone`. A line that narrows another replaces it: grant `device.geolocation-approximate` or `device.geolocation`, never both.
+When a line needs another, include both lines. For example, declare `device.microphone` alongside `device.microphone-background`, each with a purpose key. Choose only one of `device.geolocation-approximate` and `device.geolocation`.
 
 ## Data, build and run
 
@@ -216,22 +231,22 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 
 | Key | Value | What it does |
 |---|---|---|
-| `env` | list of names or `{ name, launch }` entries | The settings `app.ts` reads as `import.meta.env.NAME`. Each value comes from the environment, then `.env.local`, then `.env` beside `app.json`, and is written into the module at build, so it is public on every host and never a secret. A name `app.ts` reads that this list lacks, or one it lists that `app.ts` never reads, is refused. `launch: true` marks one a launch may set. |
+| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME`. The trusted web source build checks for undeclared and unused names and takes each value from the environment, then `.env.local`, then `.env` beside `app.json`. The values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
-| `rust` | `true`, `false`, a mode or an object | Rust live replacement, on by default in development and production. `false` removes replacement support from the build. `module.package` names the logic crate. |
-| `server` | `{ database }` | The app's own server, started for tests, verification and agent drives. `database: false` declares a server that keeps no database. |
+| `rust` | `true`, `false`, a mode or an object | On the web, `module.package` names the Rust logic crate. Rebuild and relaunch after editing app Rust code. The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |
+| `server` | `{ database }` | Server configuration for tests and verification. `database: false` declares a server that keeps no database. |
 | `commands` | object | The app's own verbs for the `exact.mjs` app script that Exact 2 created, each a command as an argument list. Exact 3 does not ship `exact.mjs`, so nothing runs them. |
 | `before_build` | argument list | A command that Exact 2's `exact.mjs` ran before each build to prepare files the repository does not hold, such as `["bun", "scripts/fetch.mjs"]`. Exact 3 does not ship `exact.mjs`, so nothing runs it. |
 | `preload` | object | Named requests sent at process start, by hosts that support them: `url`, `method`, `headers`, `body`, `timeoutMs` and `when` (`start` or `foreground`). Strings may use `{secret:NAME}` for a `secret.keep` grant and `{env:NAME}` for a declared setting. |
 | `event_streams` | object | Declared event streams, each with an `on_event` handler and optional `on_open`, `on_end` and `idle_ms`. A publication target must support them. |
 | `auth` | object | System browser sign-in. `{ "scope": ... }` names the scope; `kind: "oauth2-pkce"` sets `issuer`, `authorizationEndpoint`, `tokenEndpoint`, `clientId`, `scopes`, `callback` and the kept `secret`, with `web` for a same-origin cookie session. |
 | `forma` | path | The app's design: a `.forma` file relative to `app.json`. Default: `app.forma` beside `app.contract`, when there is one. |
-| `frame_health` | `{ mode }` | Frame timing counters: `core` collects them from launch, `off` never does. Without a mode, a development build collects from launch and a production build only while the frame health card shows. |
+| `frame_health` | `{ mode }` | Frame timing preference. `core` requests counters from launch and `off` disables them. |
 | `regions` | object | Linked region requests and their transport and artifact limits. |
 | `brand` | `{ logo, wordmark }` | The app's logo and wordmark (`image`, `text`, `font` and `weight`). |
 | `verify` | `{ accept }` | Findings of `verify`'s check that are the app's design, such as a brand palette's contrast, so the check accepts them. |
-| `dev` | `{ rebuild }` | What triggers a rebuild while `exact dev` watches: `rust` and `typescript`, each `"save"` (default) or `"manual"`. |
+| `dev` | `{ rebuild }` | Rebuild preferences for `rust` and `typescript`, each `"save"` (default) or `"manual"`. |
 
 ## Hosts and release
 
@@ -239,7 +254,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. `host.web` takes `head` (extra head tags), `csp` and `cspReportOnly`. `host.ios` takes, among others, `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.ios` takes, among others, `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage`, `appClip`, `associatedDomains`, `backgroundModes` and `urlSchemes`; raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `workspace`, `prewarmReader` and `workerEngine`. `host.windows` takes `window`, and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
