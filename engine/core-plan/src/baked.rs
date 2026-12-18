@@ -107,9 +107,10 @@ pub(crate) fn mount_operands(
                 let Some(prop) = crate::rule_of(&b, None).and_then(|r| r.style()) else {
                     continue;
                 };
+                // The last binding wins. A literal removes the earlier dynamic entry.
                 let slot = (index as u32, prop, b.written);
-                if crate::literal_value(p, &b).is_none()
-                    && crate::computed::open_style_supported(prop)
+                if crate::computed::open_style_supported(prop)
+                    && crate::literal_value(p, &b).is_none()
                     && (links.product.is_none() || unit.prepare(p, &b, false).is_some())
                 {
                     map.insert(slot, b);

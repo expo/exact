@@ -538,6 +538,12 @@ to restore italics. All the punctuation stays visible and editable.
 Links are text and never open a browser. Markdown uses software drawing
 even with `gpu-fields`.
 
+Paste a long paragraph ending in `**Monday**`. Type two letters
+immediately. Windows can accept the letters while DirectWrite wraps
+the paragraph. The caret returns when the new rows are ready. Undo
+removes the letters together. In a very long paragraph with mixed
+writing directions, expect a visible delay.
+
 Inside a code block, edit a word or split a line. Only the changed
 lines need a style check. Three consecutive backticks or tildes can
 close the block and change the meaning of everything below it. In
@@ -894,6 +900,15 @@ in one request. Run it on an isolated desktop in an optimized build.
 
 ```powershell
 cargo test --profile host-dev -p exact-windows --features directwrite --test multiline seeded_line_ranges -- --ignored --nocapture
+```
+
+In a long document, a UI Automation client can move a range by many
+paragraphs in one call. A line move counts the wraps in the current
+view even when both endpoints are several screens away. Check a jump
+to the middle of a wrapped paragraph from both ends of a note.
+
+```powershell
+cargo test --profile host-dev -p exact-windows --features directwrite --test multiline seeded_paragraph_ranges -- --ignored --nocapture
 ```
 
 The [resize tests](tests/multiline/reflow.rs) restore a wrapped note
