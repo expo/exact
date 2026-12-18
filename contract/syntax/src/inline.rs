@@ -851,25 +851,15 @@ fn inline_when(
     };
     let skip_then = const_bool(&cond) == Some(false);
     let skip_else = const_bool(&cond) == Some(true);
-    let then = if skip_then {
-        Ok(Vec::new())
-    } else {
-        ctx.push_arm(tag, 0, Some(cond.clone()));
-        let r = inline_nodes(then, subst, ctx);
-        ctx.pop_arm();
-        r
-    };
+    ctx.push_arm(tag, 0, Some(cond.clone()));
+    let then = ctx.materialize_if(!skip_then, |ctx| inline_nodes(then, subst, ctx));
+    ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
-    let otherwise = if skip_else {
-        Ok(Vec::new())
-    } else {
-        ctx.push_arm(tag, 1, Some(negated));
-        let r = inline_nodes(otherwise, subst, ctx);
-        ctx.pop_arm();
-        r
-    };
+    ctx.push_arm(tag, 1, Some(negated));
+    let otherwise = ctx.materialize_if(!skip_else, |ctx| inline_nodes(otherwise, subst, ctx));
+    ctx.pop_arm();
     out.push(Node::When {
         tag,
         cond,
