@@ -437,7 +437,7 @@ struct Decoded {
 
 #[derive(Default)]
 struct Pattern {
-    preview: std::cell::RefCell<Option<cairo::ImageSurface>>,
+    preview: Cell<Option<cairo::ImageSurface>>,
     original: OnceCell<Result<cairo::SurfacePattern, cairo::Error>>,
     small: OnceCell<Result<cairo::ImageSurface, cairo::Error>>,
 }
@@ -471,10 +471,10 @@ impl Decoded {
     }
 
     fn pattern(&self) -> Rc<Pattern> {
-        let mut source = Pattern::default();
+        let source = Pattern::default();
         if let Some((full, small)) = self.ready.lock().unwrap().take() {
             let _ = source.original.set(padded(&full.into_inner()));
-            *source.preview.get_mut() = Some(small.into_inner());
+            source.preview.set(Some(small.into_inner()));
         }
         Rc::new(source)
     }
@@ -515,26 +515,30 @@ impl Decoded {
         // A temporary allocation can precede the authored size. Both
         // reductions together must fit the original thumbnail budget.
         let fits = |s: &cairo::ImageSurface| (s.width(), s.height()) == (w, h);
-        let mut preview = source.preview.borrow_mut();
         let first = source.small.get_or_init(|| {
-            if let Some(image) = preview.take() {
+            if let Some(image) = source.preview.take() {
                 if fits(&image) {
                     return Ok(image);
                 }
                 let pixels = image.width() * image.height() + w * h;
                 if pixels as u32 <= self.width * self.height / 16 {
-                    *preview = Some(image);
+                    source.preview.set(Some(image));
                 }
             }
             self.reduce(source, w, h)
         });
-        let mut sizes = first.iter().chain(preview.iter());
-        let Some(small) = sizes.find(|s| fits(s)) else {
-            return false;
+        let paint = |s: &cairo::ImageSurface| {
+            cr.set_source_surface(s, 0., 0.)
+                .and_then(|_| cr.paint())
+                .is_ok()
         };
-        cr.set_source_surface(small, 0., 0.)
-            .and_then(|_| cr.paint())
-            .is_ok()
+        if let Some(small) = first.iter().find(|s| fits(s)) {
+            return paint(small);
+        }
+        let preview = source.preview.take();
+        let painted = preview.as_ref().is_some_and(|s| fits(s) && paint(s));
+        source.preview.set(preview);
+        painted
     }
 
     fn paint(&self, cr: &cairo::Context, source: &Pattern) -> Result<(), cairo::Error> {

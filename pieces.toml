@@ -3919,6 +3919,7 @@ grow = [
   [-2, "Reuse the native handoff for both checked and on-demand images (LLP 1231.000 D3)."],
   [43, "Build GTK dialog widgets on first use and share their open state with window input (LLP 1231.000 D3)."],
   [15, "Skip theme row measurements for single windows containing only views and scroll views (LLP 1231.000 D3)."],
+  [4, "Keep a prepared reduction through a temporary allocation within the original image budget (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

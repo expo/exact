@@ -477,13 +477,12 @@ fn seeded_opening_paints_only_checked_fixed_images_at_unit_scale() {
         if size == 96 {
             assert_eq!(small.to_raw_none(), first);
         } else if size == 80 {
-            assert_eq!(
-                source.preview.borrow().as_ref().unwrap().to_raw_none(),
-                first
-            );
+            let preview = source.preview.take().unwrap();
+            assert_eq!(preview.to_raw_none(), first);
+            source.preview.set(Some(preview));
         } else {
             // The two reductions together would exceed one sixteenth of 512 x 512.
-            assert!(source.preview.borrow().is_none());
+            assert!(source.preview.take().is_none());
             continue;
         }
         let target = cairo::ImageSurface::create(cairo::Format::ARgb32, 96, 96).unwrap();
