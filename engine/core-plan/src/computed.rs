@@ -1,5 +1,5 @@
-//! Closed style alternatives are parsed before mount. Settlement selects the retained
-//! declaration by its evaluated number or string and never parses CSS.
+//! Settlement selects a prepared declaration for closed alternatives. Only open
+//! bindings parse their evaluated values at runtime.
 use crate::code::guarded_values;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -370,8 +370,17 @@ fn open_colour(s: &str) -> Option<StyleValue> {
     Some(StyleValue::ColorPair([srgb(light)?, srgb(dark)?]))
 }
 
-/// Scalar-only parser for open style/paint bindings in generated products (`#![no_std]` safe).
-pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+/// Read an open style or paint binding with all supported scalar forms.
+pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+    parse_scalar_open_with::<true>(p, b, value)
+}
+
+/// Generated products link the sRGB reader only for an open colour binding.
+pub fn parse_scalar_open_with<const SRGB: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
     use exact_core::style_ir::{literal, StylePropId as P};
     if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
         if let Some(field) = crate::paint::field(id.name()) {
@@ -518,11 +527,13 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                     if field == PaintField::Tint && raw.eq_ignore_ascii_case("currentcolor") {
                         return paint(PaintOp::tint(Tint::Current));
                     }
-                    let resolved = crate::theme::colour(_p, raw).unwrap_or(raw);
+                    let resolved = crate::theme::colour(p, raw).unwrap_or(raw);
                     let colour = if scoped {
                         literal::value_in(P::COLOR, literal::Literal::Str(resolved), None)?
-                    } else {
+                    } else if SRGB {
                         open_colour(resolved)?
+                    } else {
+                        return None;
                     };
                     let pair = match colour {
                         StyleValue::Color(c) => [c, c],
@@ -566,7 +577,7 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
     let percentage = value
         .as_str()
         .and_then(|s| legacy::trim(s).strip_suffix('%'))
-        .filter(|_| crate::binding_closed_values(_p, b, |_| Some(())).is_none());
+        .filter(|_| crate::binding_closed_values(p, b, |_| Some(())).is_none());
     if let Some(number) = percentage {
         let id = crate::vocab::StyleId::from_bit(u32::from(b.id))?;
         if id.codec() != exact_schema::StyleCodec::Dimension || id.refuses_percent() {
@@ -584,6 +595,9 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
             .then_some(Declaration::Set(StyleValue::Percent(points as i32)));
     }
     if property == P::COLOR {
+        if !SRGB {
+            return None;
+        }
         let raw = value.as_str()?.trim();
         if ["", "currentcolor", "inherit", "unset"]
             .iter()
@@ -591,7 +605,7 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
         {
             return Some(Declaration::Clear);
         }
-        return open_colour(crate::theme::colour(_p, raw).unwrap_or(raw)).map(Declaration::Set);
+        return open_colour(crate::theme::colour(p, raw).unwrap_or(raw)).map(Declaration::Set);
     }
     if property == P::FONT_FAMILY {
         let idx = match value {
@@ -599,12 +613,12 @@ pub fn parse_scalar_open(_p: &Plan, b: &BindingsRow, value: &Value) -> Option<De
                 if n.is_finite()
                     && crate::vocab::f64_fract_is_zero(*n)
                     && *n >= 0.0
-                    && (*n as usize) < _p.stacks.len() =>
+                    && (*n as usize) < p.stacks.len() =>
             {
                 Some(*n as u16)
             }
             v => v.as_str().and_then(|s| {
-                crate::theme::font_family_stack(_p, crate::theme::family(_p, s).unwrap_or(s))
+                crate::theme::font_family_stack(p, crate::theme::family(p, s).unwrap_or(s))
             }),
         };
         if let Some(idx) = idx {

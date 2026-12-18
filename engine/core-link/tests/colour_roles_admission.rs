@@ -205,7 +205,7 @@ fn uikit_release_links_open_brand_colours_and_refuses_fields_without_a_reader() 
         let plan = contract::compile(&plain.replace("accent-color", property)).unwrap();
         let generated = emit(&plan).unwrap();
         assert!(generated.contains("dynamic_bound_with"));
-        assert!(generated.contains("parse_scalar_open"));
+        assert!(generated.contains("parse_scalar_open_with::<false>"));
         let binding = plan
             .bindings
             .iter()
@@ -248,6 +248,11 @@ fn pressed_background_accepts_transparent_and_opaque_colors() {
     )
     .unwrap();
     exact_core_link::admit_ios(&plan, false).unwrap();
+    assert!(
+        exact_core_link::emit_uikit(&plan, false, false, true, false)
+            .unwrap()
+            .contains("parse_scalar_open_with::<true>")
+    );
     let binding = plan
         .bindings
         .iter()
@@ -269,7 +274,39 @@ fn pressed_background_accepts_transparent_and_opaque_colors() {
     assert_eq!(parse("not-a-color"), None);
 }
 
-const LIVE_COLOUR: &str = r##"component App:
+#[test]
+fn only_open_colours_link_the_srgb_parser() {
+    for (declaration, srgb) in [
+        ("background-color=\"red\"", false),
+        ("background-color=(w > 20 ? \"red\" : \"blue\")", false),
+        ("background-color=ink", true),
+        ("border-top-color=ink", true),
+        ("color=ink", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r##"component App:
+  state w = 30
+  state ink = "#146428"
+  action change(width: number, next: string):
+    w = width
+    ink = next
+  view:
+    view width=w {declaration}
+"##
+        ))
+        .unwrap();
+        let links = exact_core_link::emit(&plan).unwrap();
+        assert!(
+            links.contains(&format!("parse_scalar_open_with::<{srgb}>")),
+            "{declaration}"
+        );
+    }
+}
+
+const LIVE_COLOUR: &str = r##"theme:
+  brand = "light-dark(#123456, #abcdef)"
+
+component App:
   state ink = "#123456"
   action change(next: string):
     ink = next
@@ -305,7 +342,8 @@ fn live_colours_commit_with_the_label_in_both_native_columns() {
         exact_core_link::emit_native(&plan, false, false, true, true).unwrap(),
     ] {
         assert!(
-            generated.contains("parse_scalar_open") && generated.contains("dynamic_bound_with")
+            generated.contains("parse_scalar_open_with::<true>")
+                && generated.contains("dynamic_bound_with")
         );
     }
     for column in [StyleColumn::Ios, StyleColumn::Material] {
@@ -327,6 +365,7 @@ fn live_colours_commit_with_the_label_in_both_native_columns() {
             (" \tTrAnSpArEnT ", [0; 2]),
             ("RGBA(100%, 0%, 0%, 0.5)", [0xff000080; 2]),
             ("light-dark(rgb(1,2,3), transparent)", [0x010203ff, 0]),
+            ("brand", [0x123456ff, 0xabcdefff]),
         ] {
             session.action(ActionsId(0), &[Value::str(word)]).unwrap();
             assert_eq!(session.slot(SlotsId(0)), Some(&Value::str(word)));
@@ -372,6 +411,11 @@ fn open_srgb_matches_literal_css_and_refuses_malformed_values() {
         StyleId::TextColor,
     ] {
         binding.id = id as u16;
+        assert_eq!(
+            exact_core_plan::parse_scalar_open_with::<false>(&plan, &binding, &Value::str("red")),
+            None,
+            "{id:?}"
+        );
         for word in [
             "Transparent",
             " transparent ",
