@@ -451,6 +451,7 @@ fn seeded_opening_paints_a_single_thumbnail_and_restores_the_exact_original() {
     ] {
         let opening = open(suffix);
         assert_eq!(opening.items.len(), 1, "{suffix}");
+        assert_eq!(opening.inputs.files.len(), 1, "{suffix}");
         assert!(
             opening.items[path].pattern().original.get().is_some(),
             "{suffix}"
