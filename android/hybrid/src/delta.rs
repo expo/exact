@@ -1119,22 +1119,16 @@ impl Session {
                     .map_or("", |(_, s)| s.as_str());
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
                 #[cfg(exact_canvas_images)]
-                let encoded_symbol: Option<String> =
-                    self.snapshot.row::<ImageSource>(id).and_then(|(src, s)| {
-                        if src.kind == 2 {
-                            let encoded = crate::symbols::encode_symbol(s);
-                            Some(encoded.unwrap_or_else(|| format!("symbol:{s}")))
-                        } else {
-                            None
-                        }
-                    });
+                let encoded_symbol;
                 #[cfg(exact_canvas_images)]
-                let image_url = match encoded_symbol.as_deref() {
-                    Some(vec_spec) => vec_spec,
-                    None => self
-                        .snapshot
-                        .row::<ImageSource>(id)
-                        .map_or("", |(_, s)| s.as_str()),
+                let image_url = match self.snapshot.row::<ImageSource>(id) {
+                    Some((src, s)) if src.kind == 2 => {
+                        encoded_symbol = crate::symbols::encode_symbol(s)
+                            .unwrap_or_else(|| format!("symbol:{s}"));
+                        encoded_symbol.as_str()
+                    }
+                    Some((_, s)) => s.as_str(),
+                    None => "",
                 };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
