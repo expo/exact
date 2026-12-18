@@ -2,12 +2,12 @@
 
 An app can sign a person in to its own service and send that person's access token with its requests. Contract reads who is signed in and starts sign-in and sign-out, but it never holds the token: the host keeps the token and adds it to a request as the request leaves.
 
-Sign-in works on two hosts today, each in its own way:
+The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** signs in through a cookie session that a server on the page's own origin keeps. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-
-Android and macOS refuse an app that reads the account. Linux signs in only with an account-partitioned collection, `callback` set to `<app.id>:/oauth`, a local provider at `http://127.0.0.1:<port>` serving `/oauth/authorize` and `/oauth/token`, and requests limited to `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
+- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
+- **Android and macOS** refuse an app that reads the account.
 
 ## Configure sign-in
 
@@ -30,7 +30,7 @@ The `auth` block in `app.json` describes the provider. This one is for an iOS ap
 }
 ```
 
-Every key is required, and an unknown key is refused.
+The `auth` block requires all the keys shown above and refuses unknown keys.
 
 | Key | Value |
 | --- | --- |
@@ -38,7 +38,7 @@ Every key is required, and an unknown key is refused.
 | `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. The token endpoint must name the same issuer (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
 | `authorizationEndpoint`, `tokenEndpoint` | HTTPS URLs with no user name, password or fragment, and no reserved OAuth parameters in their query (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` on the authorization URL; `grant_type`, `code`, `client_id`, `redirect_uri`, `code_verifier`, `refresh_token` on the token URL). HTTP is accepted for `localhost` and `127.0.0.1` (manifest checks also accept `[::1]`, which native OAuth rejects). |
 | `clientId` | The app's client ID at the provider. |
-| `scopes` | A non-empty list of scopes, none with a space. |
+| `scopes` | A non-empty list of non-empty strings without whitespace or control characters. |
 | `callback` | The redirect URI registered with the provider: a private scheme in reverse-DNS form, such as `com.example.books:/oauth` or `com.example.books://oauth`. Its query cannot name `code`, `state`, `iss`, `error`, `error_description` or `error_uri`. |
 | `secret` | The name that requests use for the access token, such as `auth.access_token`: 1 to 64 lowercase letters, digits, `.`, `_` or `-`, without a leading `.`. |
 
@@ -60,8 +60,9 @@ component Books:
   derive signedIn = account.state == "signed-in"
 ```
 
-- `state` is `"signed-out"`, `"signed-in"`, `"locked"` or `"unavailable"` on iOS. On the web, the page's server answers it (see [Sign in on the web](#sign-in-on-the-web)).
+- `state` is `"signed-out"`, `"signed-in"`, `"locked"` or `"unavailable"` on iOS and Linux. On the web, the page's server answers it (see [Sign in on the web](#sign-in-on-the-web)).
 - `subject` is the account's identifier at the provider, or `""` when no one is signed in.
+- `error` gives the error code if the host cannot read the account store.
 - Another field is refused with `type-account-shape`, so a token never reaches a Contract value. The resource takes no arguments and no `keep` (`type-account-keep`).
 
 ## Sign in and out
@@ -124,7 +125,7 @@ The token endpoint answers with JSON of at most 32 KiB, with these fields:
 | `subject` | The account's identifier, which `exactAccount()` reports. |
 | `issuer` | The same issuer as `auth.issuer` in `app.json`. |
 | `refresh_token` | Optional. Without one, an expired token means signing in again. |
-| `expires_in` | Optional. The token's lifetime in seconds. |
+| `expires_in` | Optional. The token's lifetime in whole seconds, zero or greater. |
 
 `subject` and `issuer` are not part of a standard OAuth token response, so point `tokenEndpoint` at a server that adds them. An answer without them fails with `invalid_token_response`.
 
@@ -183,7 +184,9 @@ With the `Account`, `AuthOutcome` and `Profile` types and the `me()` source from
 - Signing out, or signing in as another account, closes the collection. The records stay on the device, in a folder for each account, and open again when that account signs in.
 - `partition account keep-sealed` without an `auth` block is refused at the collection's declaration.
 
-An app like this cannot use, for now, gestures, drag handles or reorder lists, images, vector drawings (`svg`), alerts, dialogs or back guards, a field's `submit` or `key` handler, a separator's `keydown` handler, a field with both `input` and `change`, a field other than `value` with one `input`, a `hover` handler, `copyText`, `orientationlock`, wake lock, list placement, share commands, `-exact-control-size`, or an `app.ts`. `exact check ios` names each one that it finds.
+For an iOS app with an account partition, keep text fields simple. Use `value` and one `input` handler. Omit `submit`, `keycapture`, `keydown` and `hover`, and avoid combining `input` and `change` on one field.
+
+This host also excludes gestures, drag handles, reorder lists, images, vector drawings (`svg`), alerts, dialogs, back guards, `copyText`, `orientationlock`, wake lock, list placement, share commands, `-exact-control-size` and `app.ts`. Run `exact check ios app.contract` to find unsupported features.
 
 ## Sign in on the web
 
@@ -198,10 +201,10 @@ On the web, a server on the page's origin signs the person in and keeps the toke
 }
 ```
 
-Each path starts with `/` and stays on the page's origin. The page uses them as follows:
+Each path starts with a single `/` and stays on the page's origin. Omit fragments and percent escapes.
 
-- `session`: the page asks it for the account, and the server answers JSON with the string fields `state`, `subject` and `error`. Only `"signed-in"` counts as signed in.
-- `signIn` and `signOut`: `exactSignIn()` and `exactSignOut()` post to them with an `X-Exact-Account` header (`"exactSignIn"` or `"exactSignOut"`), and the server answers JSON in the `AuthOutcome` shape. A sign-in answer with `ok` true and a `location` string opens that URL, when it is on the page's origin or the issuer's.
+- The page sends a `GET` to `session`. The server returns JSON with the string fields `state`, `subject` and `error`. Only `"signed-in"` counts as signed in.
+- `exactSignIn()` and `exactSignOut()` post to `signIn` and `signOut` with an `X-Exact-Account` header (`"exactSignIn"` or `"exactSignOut"`). The server returns JSON in the `AuthOutcome` shape. If sign-in returns `ok` true and a `location` string, the page opens that URL only if it belongs to the page's origin or the issuer's.
 
 The page sends its own requests with the session cookie, so keep the API behind the same origin: the server checks the session and adds the bearer token when it calls the API. [Calling an API after web sign-in](../../@main/web/DATA.md#calling-an-api-after-web-sign-in) shows such a source.
 

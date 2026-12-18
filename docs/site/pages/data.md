@@ -41,7 +41,7 @@ component Settings:
 
 A collection holds records of one type, each with a unique string key. Actions add, change and remove records with `write`, and the host keeps them in a store on the device. A collection stays on the device: Exact does not sync it with a server.
 
-In this reading list, a field adds a book, and each row can mark its book as read, rename it or remove it.
+In this reading list, type a title and select **Add book**. To rename a book, type its new title in the same field and select **Rename** on its row.
 
 ```json app.json
 {
@@ -68,19 +68,21 @@ collection books: Book key id origin:
 component Books:
   state draft = ""
   state lastAdded = ""
+  derive hasTitle = draft.trim() != ""
   resource wall = exactTime() as shape Clock
   derive addWhy = match failure(added) { case some(f) => f.message, case none => "" }
   action typeTitle(v: string):
     draft = v
   action add:
-    if draft.trim() != "" && !pending(added):
+    if hasTitle && !pending(added):
       write added = books.add(Book(title=draft, read=false, addedAt=(wall.epochAtZero + performanceNow())))
       lastAdded = added.id
       draft = ""
   action markRead(b: Book):
     write books.set(b.id, read=true)
   action rename(b: Book):
-    write books.put(Book(id=b.id, title=draft, read=b.read, addedAt=b.addedAt))
+    if hasTitle:
+      write books.put(Book(id=b.id, title=draft, read=b.read, addedAt=b.addedAt))
   action remove(id: string):
     write books.remove(id)
   view:
@@ -97,7 +99,7 @@ component Books:
             text b.title
             if !b.read:
               button "Mark read" press=markRead(b) aria-label=`Mark ${b.title} read`
-            button "Rename" press=rename(b) aria-label=`Rename ${b.title}`
+            button "Rename" press=rename(b) disabled=(!hasTitle) aria-label=`Rename ${b.title}`
             button "Remove" press=remove(b.id) aria-label=`Remove ${b.title}`
 ```
 
@@ -137,7 +139,7 @@ That loop is the only way to read a collection. Reading it anywhere else, such a
 `contract build` refuses any app with a collection (`lower-collection-port`). Check one with `exact check <host> app.contract` instead.
 
 - **macOS** runs the app above when `app.json` has an `app.id`, and the app has no `app.ts`, no `store.rs`, no app-owned Swift calls and no `copyText` command.
-- **Linux** runs it when `app.json` has an `app.id` and the app uses no source other than `exactTime()`, makes no other request, declares no routes, has no `app.ts`, uses no `command` or `href` bindings, and handles only the `press`, `input`, `change` and `scroll` events.
+- **Linux** requires an `app.id` in `app.json`. A device-local collection can use local routes and `exactTime()`. It cannot use other sources, network requests, `app.ts`, `command` or `href`. It accepts `press`, `input`, `change` and `scroll`, plus `focus` and `blur` on text fields and `submit` on single-line fields. [Sign-in and secrets](sign-in.md) covers the Linux account provider.
 - **iOS** opens a collection only when it keeps separate records for each signed-in account, with `partition account keep-sealed`. See [Keep records per account](sign-in.md#keep-records-per-account). For any other collection, it reports "Ordinary Apple builds do not yet carry origin collections".
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
 - **Android** refuses a collection with `lower-collection-port`.
@@ -154,6 +156,6 @@ The store files the records under the app id and the collection's name. With a n
 
 ## Change the record type
 
-Records written under one declaration of the record type open only under the same declaration. Adding, removing, renaming or reordering a field, changing a field's type or changing the key stops the collection from opening, with the message "the collection `books` was written by another declaration of its shape, and this build has no migration yet".
+Changing the key or sort order stops the collection from opening. The same applies if you add, remove, rename or reorder a field or change its type. For the reading list, the message is "the collection `books` was written by another declaration of its shape, and this build has no migration yet".
 
 The records stay on the device, and the collection opens again when a build restores the earlier declaration. Exact has no migrations yet, so settle the record type before people keep data in the app.

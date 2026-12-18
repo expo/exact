@@ -2,6 +2,7 @@ export type NavPage = {
   route: string;
   path: string;
   source: string;
+  movedSectionsFrom?: string;
   description?: string;
   split?: boolean;
   sectionDescriptions?: Record<string, string>;
@@ -88,6 +89,7 @@ export const sections: NavSection[] = [
       {
         route: 'webData',
         path: '/docs/learn/data-on-the-web',
+        movedSectionsFrom: '/docs/learn/data',
         source: '@main/web/DATA.md',
         description: 'Connect a page to files, TypeScript, collections and network requests.',
       },
@@ -106,6 +108,7 @@ export const sections: NavSection[] = [
       {
         route: 'webInteractions',
         path: '/docs/learn/browser-interactions',
+        movedSectionsFrom: '/docs/learn/interactions',
         source: '@main/web/INTERACTIONS.md',
         description: 'Build interactive controls with events, state and browser navigation.',
       },

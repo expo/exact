@@ -1,6 +1,6 @@
 # Interactions across hosts
 
-You describe a control and its events once in Contract, and each host draws the control with its own widgets. Text fields, buttons, dialogs and long lists work on every host. Some events and actions work only on some hosts, and this page names them: `exact check <host>` refuses what a host does not run.
+Text fields, buttons, dialogs and long lists work on the web, iOS, Android, macOS and Linux. Run `exact check <host> app.contract` to check your controls and events. Some hosts accept an event without sending it yet. This guide points out those cases.
 
 [Browser interactions](../../@main/web/INTERACTIONS.md) covers what only the web does, such as input made before the page's script runs, keyboard shortcuts on buttons and tooltips.
 
@@ -42,7 +42,7 @@ component Signup:
 - `textarea` takes the same `value`, `input` and `change` as a text field.
 - iOS refuses a plain checkbox. Use a switch, `input type="checkbox" switch`, which every host draws.
 - The web, iOS and Linux refuse `input type="radio"`. Use a `select` for one choice among several.
-- Linux refuses `input type="date"`.
+- Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
 
 ## Focus and selection
 
@@ -73,7 +73,7 @@ component Search:
 
 ## Keyboard
 
-`keydown` and `keyup` call an action with the key's name, and an optional `KeyboardEvent` with the modifier keys. `preventDefault()` in the action stops the host's own handling of the key.
+`keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` in the action stops the browser's default handling of the key.
 
 ```contract
 component Keys:
@@ -87,7 +87,7 @@ component Keys:
 ```
 
 - The web, macOS and Linux send `keydown` and `keyup`.
-- iOS sends `keydown` only for a hardware keyboard's keys on a focused text field, and never `keyup`.
+- iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts both events, but does not send them yet.
 
 A button's `aria-keyshortcuts`, such as `"Control+K Meta+K"`, names the keys that press it. On the web, the manifest's `web_shortcuts` turns it on (see [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts)). macOS and Linux press a button whose `aria-keyshortcuts` names the keys.
@@ -209,7 +209,9 @@ component Groceries:
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source, and an element with `dropAccept` and a `drop` action is a drop target. iOS and macOS carry drags between them. The web and Linux refuse them, and Android accepts them but does not start a drag yet.
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses them, and Android accepts them but does not start a drag yet.
+
+On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
 To let the person reorder the rows of a virtualized list, give each row a grip with `reorderFor` naming the list and `touch-action="none"`, and give the list a `reorderdrop` action. The web, iOS, Android and Linux reorder rows. macOS accepts it but does not reorder yet.
 
@@ -218,13 +220,15 @@ To let the person reorder the rows of a virtualized list, give each row a grip w
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- | --- |
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
-| `swipeleft`, `swiperight` | After a sideways drag of 64 points | Yes | Yes | Not yet | Yes | Yes |
+| `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
 | `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
 
-"Not yet" means that `exact check` accepts the event, but the host does not send it yet. A finger reaches `swipeleft` and `swiperight` only on an element with `touch-action="pan-y"`, which Linux refuses.
+"Not yet" means that `exact check` accepts the event, but the host does not send it yet.
+
+Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 
 ## Haptics
 

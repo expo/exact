@@ -2,11 +2,15 @@
 
 An app's `app.ts` holds functions that Contract calls by name, for work that is easier to write in TypeScript than in Contract, such as parsing, formatting, checking input and calculating. The web runs `app.ts` as JavaScript modules in the browser. Native hosts compile it to bytecode and run it in ibex, Exact's JavaScript engine, and `exact test` runs it the same way.
 
-A function in `app.ts` computes its answer from its arguments, or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). It cannot send requests directly, read files, keep state between calls or use the browser. For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
+By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
+
+This guide covers that default. For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
 
 ## Export a function
 
-In this example, a resource summarizes a title as the person types it, and the **Save** button checks the title before saving it. Create the four files in a new folder.
+In this example, a resource summarizes a title as you type. The **Save** button validates the title and reports an error if it's empty. To keep the title between launches, see [Keep data on the device](data.md).
+
+Create `app.json`, `app.contract`, `app.ts` and `text.ts` in a new folder called `words`.
 
 ```json app.json
 {
@@ -15,7 +19,7 @@ In this example, a resource summarizes a title as the person types it, and the *
 }
 ```
 
-```contract
+```contract app.contract
 type Summary = {
   words: number,
   longest: string,
@@ -70,25 +74,30 @@ export function words(text: string): string[] {
 }
 ```
 
-- A call to a name that Contract does not declare, as a `source`, a built-in or a module operation, calls the `app.ts` export with that name. `summarize(draft)` calls `export function summarize`.
+### Read the result in a view
+
+The view reads `summary.words` and `summary.longest` from the record that `summarize` returns.
+
+- If a name doesn't refer to a declared `source`, a built-in or a module operation, Contract calls the `app.ts` export with that name. Here, `summarize(draft)` calls `export function summarize`.
 - A resource calls its function again whenever an argument changes, so the summary follows each keystroke.
 - An action calls a function with `send`, as a mutation: `send saved = checkTitle(draft)`.
 - A keyed resource calls a function once for each key, as in `resource answers = read(id) for id in ids as shape string`, and keeps the answers in the order of `ids`.
 
-### Run it
+### Run the example
 
-After [building the CLI](start.md), build the folder for the web and serve it. Replace `words` with the folder's path.
+After [building the CLI](start.md), run these commands from the checkout. Replace `words` with the folder's path. The build needs a new output directory.
 
 ```sh
+mkdir -p target/site
 target/debug/exact --static-web build words --out target/site/words --json > target/site/words.json
 bun web/serve/serve.mjs --publication target/site/words
 ```
 
 The page shows **3 words, longest: TypeScript**. Clear the field and select **Save** to see **Not saved: E_EMPTY**.
 
-To run the same functions in ibex, add `app.test.contract` to the folder and run `target/debug/exact test words`.
+To run the same functions in ibex, [install the TypeScript tools](#check-your-code) for the import from `./text`. Add `app.test.contract` to the folder and run `target/debug/exact test words`.
 
-```contract
+```contract app.test.contract
 test "summary":
   clock settle
   expect text "summary" == "3 words, longest: TypeScript"
@@ -172,7 +181,23 @@ ibex stops a call that runs longer than 2 seconds, gives each runtime 64 MiB of 
 
 `exact check web`, `exact check macos` and `exact check linux` compile `app.ts` and refuse what this page lists. `exact check ios` and `exact check android` do not check `app.ts` yet, so check an app for iOS or Android with `exact check macos` or `exact test` too.
 
-Exact compiles and type-checks `app.ts` with esbuild 0.28.2 and TypeScript 7.0.2, from the folder that `EXACT_TS_TOOLS_DIR` names, or else from `$XDG_CACHE_HOME/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` (`$HOME/.cache` when `XDG_CACHE_HOME` is not set). Without the tools, the web still builds the app and reports `web.ts-check-skipped`, `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`, and `exact test` runs a single-file `app.ts` inline but fails with `contract-ts-tools-missing` when `app.ts` imports other files.
+If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Otherwise it looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`.
+
+If you don't have the tools, install them once from the checkout after building the CLI. On macOS or Linux, use a new directory under `target`. Run the `export` line again in each new shell from the checkout.
+
+```sh
+export EXACT_TS_TOOLS_DIR="$PWD/target/ts-tools"
+(
+  set -e
+  mkdir "$EXACT_TS_TOOLS_DIR"
+  cd "$EXACT_TS_TOOLS_DIR"
+  echo '{}' > package.json
+  bun add --exact esbuild@0.28.2 typescript@7.0.2
+  ln -s node_modules/.bin bin
+)
+```
+
+Without the tools, the web still builds the app and reports `web.ts-check-skipped`. Both `exact check macos` and `exact check linux` fail with `contract-ts-tools-missing` for any `app.ts`. The `exact test` command runs a single-file `app.ts` inline but reports the same error when it imports other files.
 
 ## Choose where logic goes
 
