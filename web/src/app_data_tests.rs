@@ -459,3 +459,49 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
         assert_eq!(assets.len(), 1);
     }
 }
+
+// An import of a directory named `./lib` was read as `./lib.ts`, so its `index.ts` was missing.
+#[test]
+fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("lib")).unwrap();
+    std::fs::write(app.join("lib/index.ts"), "export const name = 'lib'").unwrap();
+    std::fs::write(app.join("one.v2.ts"), "export const v = 2").unwrap();
+    std::fs::write(root.join("outside.ts"), "export const x = 1").unwrap();
+    std::fs::write(app.join("data.json"), "{}").unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let prepare = |import: &str| {
+        let source = format!("{import};\nexport function greet() {{ return 1 }}");
+        esm::prepare(
+            &app,
+            &app.join("app.ts"),
+            source.into_bytes(),
+            &["greet".into()],
+            &plan,
+            &mut |p| p.canonicalize(),
+        )
+        .map(|(inputs, _)| inputs.into_keys().collect::<Vec<_>>())
+    };
+    assert_eq!(
+        prepare("import {name} from './lib'").unwrap(),
+        ["app.ts", "lib/index.ts"]
+    );
+    assert_eq!(
+        prepare("import {v} from './one.v2'").unwrap(),
+        ["app.ts", "one.v2.ts"]
+    );
+    let outside = prepare("import {x} from '../outside'").unwrap_err();
+    assert!(
+        format!("{outside:?}").contains("inside the app directory"),
+        "{outside:?}"
+    );
+    for import in ["./data.json", "./absent.js"] {
+        let error = prepare(&format!("import {{data}} from '{import}'")).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("expected a .ts module"),
+            "{error:?}"
+        );
+    }
+}

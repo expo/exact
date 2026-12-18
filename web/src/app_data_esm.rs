@@ -127,20 +127,33 @@ fn relative_module(
             "app.ts needs a relative named TypeScript import for {name:?}"
         ));
     }
-    let mut path = parent.join(name);
-    if path.extension().is_none() {
-        path.set_extension("ts");
+    let joined = parent.join(name);
+    // An import without `.ts` names `<name>.ts` or `<name>/index.ts`, as TypeScript resolves it.
+    let candidates = if joined.extension().and_then(|v| v.to_str()) == Some("ts") {
+        vec![joined.clone()]
+    } else {
+        let mut file = joined.clone().into_os_string();
+        file.push(".ts");
+        vec![PathBuf::from(file), joined.join("index.ts")]
+    };
+    let mut outside = false;
+    for candidate in &candidates {
+        let Ok(path) = resolve(candidate) else {
+            continue;
+        };
+        if !path.starts_with(root) {
+            outside = true;
+        } else if path.is_file() {
+            return Ok(path);
+        }
     }
-    if path.extension().and_then(|v| v.to_str()) != Some("ts") {
-        return Err(format!("expected a .ts module for {name:?}"));
-    }
-    let path = resolve(&path).map_err(|_| format!("missing TypeScript module {name:?}"))?;
-    if !path.starts_with(root) || !path.is_file() {
-        return Err(format!(
-            "TypeScript module {name:?} must be a file inside the app directory"
-        ));
-    }
-    Ok(path)
+    Err(if outside {
+        format!("TypeScript module {name:?} must be a file inside the app directory")
+    } else if joined.extension().is_some() {
+        format!("expected a .ts module for {name:?}")
+    } else {
+        format!("missing TypeScript module {name:?}")
+    })
 }
 
 /// Link native ESM imports by module index. Hashing the linked group allows
