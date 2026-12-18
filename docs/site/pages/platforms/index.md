@@ -18,7 +18,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 
 Run `exact check` for each platform you plan to ship. It catches unsupported features without a platform SDK or device. Apps with `app.ts` still need the [TypeScript tools](../start.md#typescript-tools) for the macOS and Linux checks.
 
-Try the app on the target platform too. The checks can miss differences in how [controls and events](../interactions.md) work. For example, [Android](android.md#what-android-shows) accepts some controls that it does not draw.
+Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform accepts and which ones it draws. For example, [Android](android.md#what-android-shows) accepts a switch but does not draw it.
 
 ```sh
 exact check web
