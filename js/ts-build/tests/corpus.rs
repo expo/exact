@@ -859,3 +859,57 @@ export async function countLetters(text:string) { return forwarded(text) }
         },
     );
 }
+
+/// A `typescript.sources` mount whose target is missing still names where the target will
+/// appear, and `app.json` is watched, so creating or retargeting the mount rebuilds.
+#[test]
+fn watch_follows_a_missing_and_retargeted_source_mount() {
+    use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
+    use std::fs;
+    let Some(_) = resolve_tools_or_skip("source_mount_watch") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let shared = workspace.join("shared");
+    let other = workspace.join("other");
+    fs::create_dir_all(&app).unwrap();
+    let mount = |target: &str| {
+        let json = format!(
+            r#"{{"app":{{"id":"example.count","name":"Count"}},"typescript":{{"sources":{{"core":"{target}"}}}}}}"#
+        );
+        fs::write(app.join("app.json"), json).unwrap();
+    };
+    let value = |dir: &Path, word: &str| {
+        fs::create_dir_all(dir).unwrap();
+        let text = format!("export const word = \"{word}\";\n");
+        fs::write(dir.join("value.ts"), text).unwrap();
+    };
+    mount("../shared");
+    with_source(
+        &app,
+        r#"
+import { word } from "./core/value";
+export function countLetters(text: string) { return text.length + word.length }
+"#,
+        |req| {
+            assert!(build_with_hoisted_packages(&req).is_err());
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&app.join("app.json")));
+            assert!(inputs.contains(&shared.join("value.ts")));
+
+            value(&shared, "shared-word");
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle.bundle_mjs.contains("shared-word"));
+
+            value(&other, "other-word");
+            mount("../other");
+            let inputs = watch_hoisted_inputs(&app, "app.ts");
+            assert!(inputs.contains(&other.join("value.ts")));
+            assert!(!inputs.contains(&shared.join("value.ts")));
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            assert!(bundle.bundle_mjs.contains("other-word"));
+        },
+    );
+}

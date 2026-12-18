@@ -143,7 +143,7 @@ fn stage(
     entry: &str,
     deps: Option<&Path>,
     roots: Option<&mut PackageRoots>,
-    probes: Option<&mut BTreeSet<PathBuf>>,
+    mut probes: Option<&mut BTreeSet<PathBuf>>,
 ) -> Result<Snapshot, BuildError> {
     let stage = tempfile::tempdir()?;
     let app = app.canonicalize()?;
@@ -152,6 +152,9 @@ fn stage(
         .transpose()?;
 
     let mounts = load_ts_source_mounts(&app);
+    if let Some(paths) = &mut probes {
+        paths.insert(app.join("app.json"));
+    }
     let mut stager = Stager {
         app,
         mounts,
@@ -178,7 +181,6 @@ fn stage(
     stager.drain()?;
     for (id, runtime) in &stager.locals {
         if let Some(paths) = &mut stager.probes {
-            paths.insert(stager.app.join("app.json"));
             paths
                 .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
         }
@@ -605,6 +607,7 @@ fn normalize_within_dir(dir: &Path, sub: &str) -> Option<PathBuf> {
 }
 
 /// Read `typescript.sources` directory mounts from `app.json` (`name -> relative target`).
+/// A missing target keeps its lexical path, so watch mode probes where it will appear.
 fn load_ts_source_mounts(app: &Path) -> BTreeMap<String, PathBuf> {
     let mut mounts = BTreeMap::new();
     let Ok(text) = fs::read_to_string(app.join("app.json")) else {
@@ -613,17 +616,37 @@ fn load_ts_source_mounts(app: &Path) -> BTreeMap<String, PathBuf> {
     let Ok(json) = serde_json::from_str::<Value>(&text) else {
         return mounts;
     };
-    let Some(obj) = json.get("typescript").and_then(|t| t.get("sources")).and_then(Value::as_object) else {
+    let Some(obj) = json
+        .get("typescript")
+        .and_then(|t| t.get("sources"))
+        .and_then(Value::as_object)
+    else {
         return mounts;
     };
     for (alias, target) in obj {
         if let Some(rel) = target.as_str() {
-            if let Ok(canon) = app.join(rel).canonicalize() {
-                mounts.insert(alias.clone(), canon);
-            }
+            let joined = app.join(rel);
+            let target = joined
+                .canonicalize()
+                .unwrap_or_else(|_| normalize_lexically(&joined));
+            mounts.insert(alias.clone(), target);
         }
     }
     mounts
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 fn normalize_relative(path: &Path) -> Option<PathBuf> {
