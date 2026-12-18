@@ -2527,17 +2527,16 @@ price: answers arrive `Later`, outside the action's transaction (LLP 1027.002 D1
 
 ## Websites
 
-- **Cross-route `sharedElement` pairs fly on mounted web stacks (LLP 1013.004).** A
-  `sharedElement` name held once by the leaving route and once by the arriving route on a
-  mounted stack (`for e in t.stack`) flies across pushes and pops on the web as it does on
-  iOS and Android, with or without `-exact-layout-transition` and alongside any declared
-  `::view-transition-new` or `::view-transition-old` route part. On a mounted stack,
-  explicit route cuts (`animation="none"`), sheets, `navigationSource` zooms, duplicates
-  in one route, reduced motion, and browser-animated traversals (`hasUAVisualTransition`)
-  fly nothing; an explicit curved in-commit handoff in a top-gated stack (`if e.id ==
-  top(nav).id`, such as the Flight demo) still flies across a cut route. Keeping route
-  bodies mounted also preserves scroll position and local state beneath the top route
-  without needing an `if e.id == top(nav).id` gate.
+- **Keep both routes mounted for a shared element on the web.** On the JS target,
+  browsers with View Transitions animate a push or pop when exactly one visible element
+  on each route has the same `sharedElement` name (LLP 1013.004). A stack such as
+  `for e in stack(nav)` keeps scroll positions and local state. The pair uses the
+  arriving element’s `-exact-layout-transition`, then the leaving element’s, or 320 ms
+  if neither supplies a curve. It can run alongside a route entrance or exit.
+  Sheets, `navigationSource` zooms, explicit route cuts (`animation="none"`), reduced
+  motion and traversals the browser animates itself skip the flight. If a commit
+  replaces the element itself, as in the Flight demo, an explicit layout curve can
+  still animate that replacement across a route cut.
 
 - **A parameterized page is absent from a static build unless its route lists its
   pages.** Declare it with `render=build pages=productPages()`. The source returns

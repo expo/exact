@@ -553,6 +553,7 @@ function singlePop(nav, was, ranges, tabAttrs) {
 function collectRoutes(routes, ranges, insertAnchors, tabAttrs, arrives, scrollIds) {
   const routeOld = new Map();
   const exits = new Map();
+  if (!ranges.length && !tabAttrs.size) return { routeOld, exits };
   for (const [nav, was] of routes) {
     const top = was.at(-1);
     if (!top || isNavTabSwitch(nav, tabAttrs)) continue;

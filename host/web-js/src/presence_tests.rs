@@ -473,7 +473,7 @@ fn only_a_plan_with_a_view_transition_links_shared_js() {
         "route-free bare sharedElement must not eagerly load pr(): {no_nav}"
     );
     let with_nav = uncurved(true);
-    assert!(with_nav.contains("useShared();"), "{with_nav}");
+    assert_eq!(with_nav.matches("useShared();").count(), 1, "{with_nav}");
     assert!(
         with_nav.contains("pr();"),
         "routed bare sharedElement must boot-load pr(): {with_nav}"
