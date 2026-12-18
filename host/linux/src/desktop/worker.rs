@@ -413,7 +413,7 @@ fn project<const MOTION: bool>(
         let mut picker = None;
         let title = match kind {
             #[cfg(feature="commands")]
-            Kind::Date | Kind::Time => {
+            Kind::Date | Kind::Time | Kind::File => {
                 let Some(field) = host.engine.picker(node) else {
                     unsupported = Some(kind);
                     return false;
@@ -805,6 +805,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut transfers = drag::Session::default();
         #[cfg(feature = "commands")]
         let mut pickers = input::Pickers::default();
+        #[cfg(feature = "commands")]
+        cache.revoke();
         let mut pending = None;
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
@@ -850,6 +852,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     resume_input = false;
                     live = LiveRegions::default();
                     cache.revoke();
+                    pickers = input::Pickers::default();
                     host.revoke()?;
                 }
                 host.report(port);
@@ -1302,6 +1305,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Kind::of(n.kind)
             };
+            #[cfg(feature = "commands")]
+            if let Action::Files(job) = action {
+                if shown(job.target) == Some(Kind::File)
+                    && pickers.current(job.target, &job.field)
+                    && surface.engine.picker(job.target.node).as_ref() == Some(&job.field)
+                {
+                    changed |= cache.import(*job, port.as_ref(), host)?;
+                }
+                continue;
+            }
             match &action {
                 #[cfg(feature = "world-trial")]
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
@@ -1412,8 +1425,17 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     continue;
                 }
-                Action::Editor(t, _, true) | Action::Submit(t)
+                Action::Editor(t, _, true) | Action::Submit(t, _)
                     if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "origin")]
+                Action::Editor(t, n, false) if shown(*t) == Some(Kind::Field) => {
+                    if let Some(value) = host.take_change(*t, *n) {
+                        // A change can retire the field. Check the blur against its result.
+                        host.input(Action::Change(*t, value))?;
+                        queued.push_front(action);
+                        continue;
+                    }
+                }
                 Action::Editor(t, _, false) if live(*t) => {}
                 Action::Edit(t, n, _) if t.visit == active || t.visit == visits.page => {
                     // A field may have become disabled or covered since GTK sent the edit.

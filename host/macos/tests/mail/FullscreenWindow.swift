@@ -74,7 +74,7 @@ extension ExactMacAppDelegate {
       precondition(window.styleMask.contains(.fullSizeContentView))
       precondition(host.bounds.height > window.contentLayoutRect.height)
       let presentations = dialogs.presentedCount
-      func checkHeight(_ fraction: CGFloat) {
+      func checkHeight(_ fraction: CGFloat, children: Int = 0) {
         let expected = window.contentLayoutRect.height * fraction
         until("sheet height \(expected)") {
           guard let content = dialog.contentView else { return false }
@@ -83,7 +83,7 @@ extension ExactMacAppDelegate {
         }
         precondition(dialog.title == "Finish preview?")
         precondition(review.window === dialog && dialog.sheetParent === window)
-        precondition(dialogs.presentedCount == presentations)
+        precondition(dialogs.presentedCount == presentations + children)
       }
       func grabber() -> UInt32 {
         guard let row: ExactSceneDialog = host.snapshot?.row(find("review")!, .dialog) else {
@@ -112,11 +112,11 @@ extension ExactMacAppDelegate {
         abs(child.contentView!.bounds.height - dialog.contentLayoutRect.height / 2) < 1)
       for share in [0.75, 0.5] {
         press("resize-parent")
+        checkHeight(share, children: 1)
         until("nested sheet resize") {
-          abs(review.frame.height - window.contentLayoutRect.height * share) < 1
-            && abs(child.contentView!.bounds.height - dialog.contentLayoutRect.height / 2) < 1
+          abs(child.contentView!.bounds.height - dialog.contentLayoutRect.height / 2) < 1
         }
-        precondition(child.sheetParent === dialog && dialogs.presentedCount == presentations + 1)
+        precondition(child.sheetParent === dialog && dialogs.inputWindow === child)
       }
       if retiring {
         press("cancel-review")
