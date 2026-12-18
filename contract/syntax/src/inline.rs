@@ -19,7 +19,8 @@ use crate::ast::{
     TypeExpr,
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
-use crate::parser::SyntaxError;
+use crate::parser::{Related, SyntaxError};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -48,6 +49,7 @@ fn err<T>(
         id,
         message: message.into(),
         span,
+        related: Vec::new(),
     })
 }
 
@@ -462,6 +464,7 @@ fn expand_with_sites(
                 id: "analyze-no-component",
                 message: "a file needs a component".into(),
                 span: crate::Span::point(1, 1),
+                related: Vec::new(),
             }],
         );
     };
@@ -523,6 +526,8 @@ fn expand_with_sites(
     });
     let mut ctx = Ctx {
         file,
+        child_derives: BTreeMap::new(),
+        clock_readers: OnceCell::new(),
         records: &records,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
@@ -566,6 +571,7 @@ fn expand_with_sites(
         refused_bindings,
         errors: Vec::new(),
         refused_names: BTreeMap::new(),
+        refused_related: BTreeMap::new(),
         instances: vec![Instance {
             component: file.components[0].name.clone(),
             parent: None,
@@ -576,7 +582,7 @@ fn expand_with_sites(
     };
     let none = BTreeMap::new();
     let mut subst = Subst::new(&none, &records);
-    ctx.provides = substitute_providers(&source.provides, &mut subst);
+    ctx.provides = substitute_providers(&source.name, false, &source.provides, &mut subst);
     // @ref LLP 1116.009 D2 — an app with no `notfound` route is given one, and
     // its screen where the app draws a route per stack entry.
     let screen = implicit_notfound(file)
@@ -680,9 +686,13 @@ fn expand_with_sites(
     (expanded, errors)
 }
 
+type ChildDerives<'a> = Result<Vec<(&'a Binding, Expr)>, SyntaxError>;
+
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
     file: &'a File,
+    child_derives: BTreeMap<&'a str, ChildDerives<'a>>,
+    clock_readers: OnceCell<BTreeSet<use_node::Reader<'a>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// Slot components whose views cannot reach their supplied fill.
@@ -707,7 +717,7 @@ struct Ctx<'a> {
     first: bool,
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
-    provides: Vec<Binding>,
+    provides: Vec<Provided>,
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
@@ -757,6 +767,16 @@ struct Ctx<'a> {
     /// Merged name lists for refusals whose same `(id, span)` can be hit under
     /// different provider sets (`syntax-missing-provide`, `syntax-slot-name-taken`).
     refused_names: BTreeMap<(&'static str, crate::Span), Vec<String>>,
+    /// Merged related locations by declared name for [`Self::refused_names`],
+    /// so related entries stay in declaration order across visit orders.
+    refused_related: BTreeMap<(&'static str, crate::Span), Vec<(String, Related)>>,
+}
+
+#[derive(Clone)]
+struct Provided {
+    binding: Binding,
+    component: String,
+    slot: bool,
 }
 
 /// A `slot` component's fill: the nodes indented under its use, with what
@@ -769,7 +789,10 @@ struct Fill {
     nodes: Vec<Node>,
     subst: BTreeMap<String, Expr>,
     value_only: BTreeSet<String>,
-    provides: Vec<Binding>,
+    /// The caller's providers stay at the base of the stack while the
+    /// slot component adds its own. Only its slot bindings enter the fill.
+    caller_depth: usize,
+    exposes: Vec<Provided>,
     outer: Option<Rc<Fill>>,
     instance: u32,
     group: Option<u32>,
@@ -777,13 +800,22 @@ struct Fill {
     path: Vec<String>,
 }
 
-fn substitute_providers(bindings: &[Binding], subst: &mut Subst<'_, Expr>) -> Vec<Binding> {
+fn substitute_providers(
+    component: &str,
+    slot: bool,
+    bindings: &[Binding],
+    subst: &mut Subst<'_, Expr>,
+) -> Vec<Provided> {
     bindings
         .iter()
-        .map(|b| Binding {
-            name: b.name.clone(),
-            expr: subst_expr(&b.expr, subst),
-            span: b.span,
+        .map(|b| Provided {
+            binding: Binding {
+                name: b.name.clone(),
+                expr: subst_expr(&b.expr, subst),
+                span: b.span,
+            },
+            component: component.to_owned(),
+            slot,
         })
         .collect()
 }
@@ -817,20 +849,23 @@ impl Ctx<'_> {
             id,
             message: message.into(),
             span,
+            related: Vec::new(),
         });
     }
 
-    /// Record a refusal parameterized by a list of names, merging names across
-    /// visits that reach the same `(id, span)` under different providers and
-    /// keeping `order` (the component's own declaration order).
+    /// Record a refusal parameterized by a list of names, merging names and
+    /// related locations across visits that reach the same `(id, span)` under
+    /// different providers and keeping `order` (the component's declaration order).
     fn refuse_names(
         &mut self,
         id: &'static str,
         span: crate::Span,
         order: &[&str],
         names: &[&str],
+        related: Vec<(&str, Related)>,
         format: impl FnOnce(&[&str]) -> String,
     ) {
+        let rank = |name: &str| order.iter().position(|o| *o == name).unwrap_or(usize::MAX);
         let entry = self.refused_names.entry((id, span)).or_default();
         let before = entry.len();
         for &n in names {
@@ -838,13 +873,16 @@ impl Ctx<'_> {
                 entry.push(n.to_owned());
             }
         }
-        entry.sort_by_key(|n| {
-            order
-                .iter()
-                .position(|o| *o == n.as_str())
-                .unwrap_or(usize::MAX)
-        });
+        entry.sort_by_key(|n| rank(n));
         let merged: Vec<&str> = entry.iter().map(String::as_str).collect();
+        let rel_entry = self.refused_related.entry((id, span)).or_default();
+        let rel_before = rel_entry.len();
+        for (name, item) in related {
+            if !rel_entry.iter().any(|(_, seen)| seen == &item) {
+                rel_entry.push((name.to_owned(), item));
+            }
+        }
+        rel_entry.sort_by_key(|(name, _)| rank(name));
         if let Some(existing) = self
             .errors
             .iter_mut()
@@ -853,14 +891,51 @@ impl Ctx<'_> {
             if entry.len() != before {
                 existing.message = format(&merged);
             }
+            if rel_entry.len() != rel_before {
+                existing.related = rel_entry.iter().map(|(_, r)| r.clone()).collect();
+            }
         } else {
             self.errors.push(SyntaxError {
                 id,
                 message: format(&merged),
                 span,
+                related: rel_entry.iter().map(|(_, r)| r.clone()).collect(),
             });
         }
     }
+}
+
+/// Keep the caller's slot bindings off each recursive view frame.
+#[inline(never)]
+fn inline_fill(span: crate::Span, ctx: &mut Ctx<'_>) -> Result<Vec<Node>, SyntaxError> {
+    let Some(fill) = ctx.fill.clone() else {
+        ctx.refuse(
+            "syntax-children-without-slot",
+            "`children` belongs in a component that declares `slot`",
+            span,
+        );
+        return Ok(Vec::new());
+    };
+    // The use site's scope, providers, fill and instance;
+    // the region arms (and depth) are this node's.
+    let outer_slot = ctx.slot.replace(ctx.slots.len() as u32);
+    ctx.slots.push((outer_slot, ctx.instance, span));
+    let provides = ctx.provides.split_off(fill.caller_depth);
+    ctx.provides.extend_from_slice(&fill.exposes);
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_group = std::mem::replace(&mut ctx.group, fill.group);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
+    let nodes = inline_nodes(&fill.nodes, &mut site, ctx, None);
+    ctx.slot = outer_slot;
+    ctx.provides.truncate(fill.caller_depth);
+    ctx.provides.extend(provides);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.group = outer_group;
+    ctx.path = outer_path;
+    nodes
 }
 
 fn inline_nodes(
@@ -903,34 +978,7 @@ fn inline_nodes(
         };
         match n {
             Node::Use { .. } => out.extend(use_node::inline_use(n, subst, ctx)?),
-            Node::Children { span } => match ctx.fill.clone() {
-                Some(fill) => {
-                    // The use site's scope, providers, fill and instance;
-                    // the region arms (and depth) are this node's.
-                    let outer_slot = ctx.slot.replace(ctx.slots.len() as u32);
-                    ctx.slots.push((outer_slot, ctx.instance, *span));
-                    let provides = std::mem::replace(&mut ctx.provides, fill.provides.clone());
-                    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
-                    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
-                    let outer_group = std::mem::replace(&mut ctx.group, fill.group);
-                    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-                    let mut site =
-                        Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
-                    let nodes = inline_nodes(&fill.nodes, &mut site, ctx, None);
-                    ctx.slot = outer_slot;
-                    ctx.provides = provides;
-                    ctx.fill = outer_fill;
-                    ctx.instance = outer_instance;
-                    ctx.group = outer_group;
-                    ctx.path = outer_path;
-                    out.extend(nodes?);
-                }
-                None => ctx.refuse(
-                    "syntax-children-without-slot",
-                    "`children` belongs in a component that declares `slot`",
-                    *span,
-                ),
-            },
+            Node::Children { span } => out.extend(inline_fill(*span, ctx)?),
             Node::Element {
                 tag,
                 positional,
@@ -991,6 +1039,8 @@ fn inline_nodes(
                             span: *span,
                         }]
                     })
+                } else if children.is_empty() {
+                    Ok(Vec::new())
                 } else {
                     inline_nodes(children, subst, ctx, None)
                 };
@@ -1012,25 +1062,14 @@ fn inline_nodes(
                     panel: None,
                 })
             }
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                span,
-                ..
-            } => {
+            Node::When { cond, .. } | Node::Match { subject: cond, .. } => {
                 let tag = ctx.tag();
+                let [then, otherwise] = n.child_lists();
                 let then = ctx.in_arm(tag, 0, |ctx| inline_nodes(then, subst, ctx, Some(siblings)));
                 let otherwise = ctx.in_arm(tag, 1, |ctx| {
                     inline_nodes(otherwise, subst, ctx, Some(siblings))
                 });
-                out.push(Node::When {
-                    tag,
-                    cond: subst_expr(cond, subst),
-                    then: then?,
-                    otherwise: otherwise?,
-                    span: *span,
-                })
+                push_choice(&mut out, n, tag, subst_expr(cond, subst), then?, otherwise?);
             }
             Node::Each {
                 var,
@@ -1069,32 +1108,43 @@ fn inline_nodes(
                     span: *span,
                 })
             }
-            Node::Match {
-                subject,
-                some,
-                none,
-                span,
-                ..
-            } => {
-                let tag = ctx.tag();
-                let body = ctx.in_arm(tag, 0, |ctx| {
-                    inline_nodes(&some.1, subst, ctx, Some(siblings))
-                });
-                let none = ctx.in_arm(tag, 1, |ctx| inline_nodes(none, subst, ctx, Some(siblings)));
-                out.push(Node::Match {
-                    tag,
-                    subject: subst_expr(subject, subst),
-                    some: (some.0.clone(), body?),
-                    none: none?,
-                    span: *span,
-                })
-            }
         }
         ctx.outer_step = outer;
         ctx.place.truncate(parent);
         ctx.site_depth -= usize::from(is_site);
     }
     Ok(out)
+}
+
+/// Construct the branch after both arms return so the two large node
+/// variants do not take space in every recursive frame.
+#[inline(never)]
+fn push_choice(
+    out: &mut Vec<Node>,
+    source: &Node,
+    tag: u32,
+    value: Expr,
+    then: Vec<Node>,
+    otherwise: Vec<Node>,
+) {
+    let span = source.span();
+    out.push(if let Node::Match { some, .. } = source {
+        Node::Match {
+            tag,
+            subject: value,
+            some: (some.0.clone(), then),
+            none: otherwise,
+            span,
+        }
+    } else {
+        Node::When {
+            tag,
+            cond: value,
+            then,
+            otherwise,
+            span,
+        }
+    });
 }
 
 /// Whether a `for` over `list` makes the router's rows: `Some(true)` for its

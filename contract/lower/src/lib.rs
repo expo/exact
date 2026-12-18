@@ -217,7 +217,7 @@ pub(crate) struct Lowerer<'a> {
     sites: Option<Sites>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
-    sharing: sharing::Sharing,
+    sharing: sharing::Sharing<'a>,
     pub root: &'a contract_syntax::Component,
     file: &'a File,
     checked: &'a Checked<'a>,
@@ -390,7 +390,8 @@ pub fn lower_all(
     }
     let mut var_tokens = var_tokens::FileTokens::new(checked.file);
     let (carried, fallbacks, var_refusals) = var_tokens::carry(checked, &mut var_tokens);
-    let checked = carried.as_ref().unwrap_or(checked);
+    let carried_checked = carried.as_ref().map(|c| c.as_checked(checked.file));
+    let checked = carried_checked.as_ref().unwrap_or(checked);
     let pruned = prune::prune_checked(checked);
     let lifted = panels::lift_checked(checked, pruned);
     let checked = lifted.as_ref().unwrap_or(checked);

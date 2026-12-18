@@ -61,6 +61,15 @@ extension Presenter {
         return !logicallyWithin(target, dialog)
     }
 
+    #if EXACT_AGENT
+    package func acceptsNativeText(_ owner: NodeView) -> Bool {
+        owner.presenter === self && views[owner.id] === owner &&
+            !owner.cssVisibilityHidden && owner.props["editable"] != "false" &&
+            !navigation.holdsAgentTargets && !navigation.isInactiveRoute(containing: owner) &&
+            !inertUnderModalDialog(owner) && surface(containing: owner, includingRetiring: false) != nil
+    }
+    #endif
+
     /// Whether `view` is mounted in this session: in its document, or in a
     /// presentation beside it.
     func mounts(_ view: UIView) -> Bool {
@@ -262,6 +271,8 @@ package final class OwnerBlocks {
     /// What the runtime had been told before the last take that found something to tell, put back where the runtime
     /// refuses the call carrying that take's records (`callRefused`).
     private var beforeTake: Told?
+    private var takenNativeTargets: [(name: String, previous: Data)] = []
+    private var clearedPlaceholderRestyled: [UInt32] = []
     var hasBeforeTake: Bool { beforeTake != nil }
     var resetting = false
     /// The reveal of the field being edited waits for the next telling (`revealOnceTold`).
@@ -502,12 +513,15 @@ package final class OwnerBlocks {
     private func reports(_ session: ExactSession) -> Data {
         guard samplesOwners else { return Data() }
         let updates = takeUpdates().sorted { $0.key < $1.key }.map { ($0.key, $0.value.encode()) }
-        let wire = session.view.map { presenter.sessionUpdate(of: $0) }
+        let wire = session.isGuest ? nil : session.view.map { presenter.sessionUpdate(of: $0) } // a guest fills its node
         let changed = wire != nil && wire != toldSession
         if changed { toldSession = wire }
         #if os(iOS)
-        let registrations = ExactNativeTarget.changed(in: session)
+        let changedTargets = ExactNativeTarget.changedWithRollback(in: session)
+        takenNativeTargets = changedTargets.rollback
+        let registrations = changedTargets.records
         #else
+        takenNativeTargets = []
         let registrations: [Data] = []
         #endif
         guard !updates.isEmpty || changed || !registrations.isEmpty else { return Data() }
@@ -707,7 +721,7 @@ package final class OwnerBlocks {
                 guard passes < 8 else {
                     presenter.session?.log("scroll terms: \(termsCame) still asked for after 8 passes; they are written with the next batch")
                     syncCovers()
-                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { sv.frame = v.scrollFrame } }
+                    for id in termsCame { if let v = presenter.views[id], let sv = v.scrollView, sv.frame != v.scrollFrame { v.movePortFirst(sv); sv.frame = v.scrollFrame; v.scrollPortChanged() } }
                     return true
                 }
                 passes += 1
@@ -826,6 +840,9 @@ package final class OwnerBlocks {
         let oldTerms = v.extras?.scrollTerms
         let nextTerms = ScrollTerms(reply: op.payload)
         v.more.scrollTerms = nextTerms
+        // An additive reservation keeps the scroll view at the border box (`NodeView.paddingBoxInset`)
+        let additive = { (terms: ScrollTerms?) in terms?.bandExtra.contains { $0 != nil } == true }
+        if additive(oldTerms) != additive(nextTerms) { v.scrollPortChanged() }
         if v.scrollView != nil { write(op.id) }
         if oldTerms?.pinnedDepth != nextTerms?.pinnedDepth { termsChanged.insert(op.id) }
     }
@@ -1073,7 +1090,16 @@ package final class OwnerBlocks {
         #else
         records = take(shown: withShown)
         #endif
-        beforeTake = records.isEmpty ? nil : before
+        if records.isEmpty {
+            beforeTake = nil
+            takenNativeTargets = []
+            if !clearedPlaceholderRestyled.isEmpty {
+                presenter.navigation.restorePlaceholderRestyled(clearedPlaceholderRestyled)
+                clearedPlaceholderRestyled = []
+            }
+        } else {
+            beforeTake = before
+        }
         return records
     }
 
@@ -1083,6 +1109,16 @@ package final class OwnerBlocks {
     /// refused again.
     package func callRefused() {
         lastTakenResizedOwners = []
+        if !clearedPlaceholderRestyled.isEmpty {
+            presenter.navigation.restorePlaceholderRestyled(clearedPlaceholderRestyled)
+            clearedPlaceholderRestyled = []
+        }
+        #if os(iOS)
+        if !takenNativeTargets.isEmpty {
+            if let session = presenter.session { ExactNativeTarget.restore(takenNativeTargets, in: session) }
+            takenNativeTargets = []
+        }
+        #endif
         guard let before = beforeTake else { return }
         beforeTake = nil
         toldState = before
@@ -1097,6 +1133,8 @@ package final class OwnerBlocks {
     /// Confirm the last `takeChanges()` call succeeded (not refused), dropping saved rollback state.
     package func callCommitted() {
         beforeTake = nil
+        takenNativeTargets = []
+        clearedPlaceholderRestyled = []
         #if os(iOS)
         presenter.modals.commitFittedPublications()
         presenter.modals.commitClearedFitUnsettled()
@@ -1151,7 +1189,7 @@ package final class OwnerBlocks {
         let fitAdopts = collected.fitAdopts
         let placeholderShows = collected.placeholderShows
         toldPlaceholders = collected.shownPlaceholders
-        presenter.navigation.clearPlaceholderRestyled()
+        clearedPlaceholderRestyled = presenter.navigation.clearPlaceholderRestyled()
         #if os(iOS) || os(tvOS)
         var sampled = collected.sampled
         // The results' band is their ordinary band, and a paired search receives there (LLP 1123, "Paired search")
@@ -1292,6 +1330,8 @@ package final class OwnerBlocks {
         toldInPlace = []
         toldPlaceholders = []
         beforeTake = nil
+        takenNativeTargets = []
+        clearedPlaceholderRestyled = []
         blockRects = [:]
         for (id, held) in ownerWriteControllers {
             if let controller = held.value {

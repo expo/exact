@@ -401,6 +401,7 @@ impl Em<'_> {
             StyleId::BackgroundImage if b.written => Some("data-exact-background-image"),
             StyleId::Display if parts.tag != "option" => Some("data-exact-hidden"),
             StyleId::Width if b.written && (button || image) => Some("data-exact-width"),
+            StyleId::MaxWidth if b.written && button => Some("data-exact-max-width"),
             StyleId::Height if b.written && (button || image || select) => {
                 Some("data-exact-height")
             }
@@ -727,10 +728,10 @@ impl Em<'_> {
             }
             StyleId::Transition => {
                 let spring = self.uses.constant("$transitionSpring", style::transition_spring);
-                let entries = self.uses.constant("$transitionEntries", || style::transition_entries(&spring));
+                let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
+                let entries = self.uses.constant("$transitionEntries", || style::transition_entries(&spring, &parser));
                 let mut writes = one("transition", Some(self.uses.share('m', style::transition_map(&entries, press, shift))));
                 if has_press {
-                    let parser = crate::paint::Parser::Transition.emit(plan, &mut self.uses);
                     let map = crate::paint::press_timing_map(&parser, &spring, b.written, None);
                     writes.extend(one("--exact-press-timing", Some(self.uses.share('m', map))));
                 }
@@ -876,9 +877,14 @@ impl Em<'_> {
                     .map(|b| {
                         let size = self.bound(i, e, &b, scope)?;
                         let styles = self.answers.styles();
+                        let row_index = usize::from(id == StyleId::LineHeight);
                         let map = self.uses.share(
                             'm',
-                            text_style::style_map(styles, &style::TEXT_STYLE_ROWS[0]),
+                            text_style::style_map(
+                                styles,
+                                row_index,
+                                &style::TEXT_STYLE_ROWS[row_index],
+                            ),
                         );
                         Ok::<_, String>(format!("({map})(({size})())"))
                     })

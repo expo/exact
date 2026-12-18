@@ -11,9 +11,9 @@ pub(super) static PARTS: std::sync::LazyLock<bool> =
     std::sync::LazyLock::new(|| std::env::var("EXACT_PICTURE_PARTS").map_or(true, |v| v != "0"));
 
 /// A whole decode already held or decoding that covers `pixels` within the
-/// ordinary sharing band (`<= 2.5×` area). Optional decodes are excluded in
-/// `RasterSession::covering`, keeping ordinary subsampled decodes (such as
-/// Android's power-of-two snaps above `MAX_ORDINARY_SIDE`) reusable.
+/// ordinary sharing band (`<= 2.5×` area) without exceeding the view's side cap
+/// (`MAX_ORDINARY_SIDE`, or `pixels`' own long side when an intentional
+/// `pixelated`/snapped decode already asked above it).
 pub(super) fn covering(
     session: &RasterSession,
     source: u64,
@@ -22,7 +22,10 @@ pub(super) fn covering(
     pixels: PixelSize,
 ) -> Option<PixelSize> {
     let wanted = u64::from(pixels.width) * u64::from(pixels.height);
-    session.covering(source, generation, variant, pixels, wanted * 5 / 2)
+    let max_side = pixels.width.max(pixels.height).max(MAX_ORDINARY_SIDE);
+    session
+        .covering(source, generation, variant, pixels, wanted * 5 / 2)
+        .filter(|p| p.width.max(p.height) <= max_side)
 }
 
 /// Adopt an already-held or in-flight whole decode covering `decode.pixels`
@@ -49,14 +52,18 @@ pub(super) fn share_covering(
     if let Some(pixels) = covering(session, source, generation, variant, decode.pixels) {
         let adopted = (pixels != decode.pixels)
             .then(|| DecodePlan::new(header, (pixels.width, pixels.height)).ok())
-            .flatten()
-            .and_then(|p| {
-                #[cfg(windows)]
-                if variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
-                    return p.streamed();
-                }
+            .flatten();
+        #[cfg(windows)]
+        let adopted = adopted.and_then(|p| {
+            if variant == exact_raster::variant::WIC_STREAMED_SRGB8 {
+                p.streamed()
+            } else {
                 Some(p.for_budget(budget))
-            })
+            }
+        });
+        #[cfg(not(windows))]
+        let adopted = adopted.map(|p| p.for_budget(budget));
+        let adopted = adopted
             .filter(|p| p.storage() == variant)
             .filter(|p| p.peak_bytes() <= budget)
             .unwrap_or(decode);
@@ -98,6 +105,7 @@ pub(super) fn plan_view(
     if view.rendering != exact_kernel::ImageRendering::Auto {
         let natural = header.metadata.natural;
         if let Ok(decode) = png_decode::DecodePlan::new(header, (natural.width, natural.height)) {
+            let decode = decode.for_budget(available);
             if decode.peak_bytes() <= available {
                 return Ok(decode);
             }

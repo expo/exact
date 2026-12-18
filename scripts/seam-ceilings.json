@@ -19,7 +19,7 @@
   },
   "counts": {
     "nodeViewCasts": {
-      "ceiling": 552,
+      "ceiling": 551,
       "sites": [
         "host/apple/Sources/ExactAnimations/CssAnimationPlay.swift: (layer.delegate as? NodeView",
         "host/apple/Sources/ExactCollections/Collection.swift: current as? NodeView",
@@ -208,7 +208,6 @@
         "host/apple/Sources/ExactKit/IOS/AgentRevealIOS.swift: sv.superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AgentRevealIOS.swift: u as? NodeView",
         "host/apple/Sources/ExactKit/IOS/AppAccentIOS.swift: $0 as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/BoxLayerIOS.swift: (delegate as? NodeView",
         "host/apple/Sources/ExactKit/IOS/BoxLayerIOS.swift: delegate as? NodeView",
         "host/apple/Sources/ExactKit/IOS/BoxReachIOS.swift: superview as? NodeView",
         "host/apple/Sources/ExactKit/IOS/CaptureIOS.swift: (view as? NodeView",
@@ -219,11 +218,11 @@
         "host/apple/Sources/ExactKit/IOS/ContextGesturesIOS.swift: other.view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextGesturesIOS.swift: view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenuKeysIOS.swift: view as? NodeView",
+        "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: (interaction.view ?? recognizers[ObjectIdentifier(interaction)]?.view) as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: (view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: $0 as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: current as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: hit as? NodeView",
-        "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: interaction.view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: interaction.view as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: layer.delegate as? NodeView",
         "host/apple/Sources/ExactKit/IOS/ContextMenusIOS.swift: layer.delegate as? NodeView",
@@ -1080,8 +1079,8 @@
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: guard let root = presenter.root.subviews.first as? NodeView,",
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: guard let root = presenter.root.subviews.first as? NodeView,",
         "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: let root = container ?? presenter.root.subviews.first as? NodeView",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }]",
-        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView).flatMap { $0.held ? nil : $0.id } }",
+        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren = [root.id: root.container.subviews.compactMap { ($0 as? NodeView)?.id }]",
+        "host/apple/Sources/ExactNavigation/IOS/NavigationIOS.swift: logicalChildren[panel.id] = panel.container.subviews.compactMap { ($0 as? NodeView)?.id }",
         "host/apple/Sources/ExactNavigation/IOS/NavigationPopGestureIOS.swift: current = presenter.authoredParent(of: cur) ?? cur.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
         "host/apple/Sources/ExactNavigation/IOS/NavigationTitleIOS.swift: at = view.superview",
@@ -1107,11 +1106,11 @@
         "host/apple/Sources/ExactNavigation/Mac/SplitMac.swift: view.flatMap { sequence(first: $0, next: \\.superview).dropFirst().first { $0 is NodeView } as? NodeView }",
         "host/apple/Sources/ExactSurfaces/GpuMac.swift: for (i, child) in overlay.subviews.compactMap({ $0 as? NodeView }).enumerated() {",
         "host/apple/Sources/ExactTextSelection/TextSelectionDocumentIOS.swift: for child in view.subviews where !(child is SelectionSurface) { walk(child) }",
-        "host/apple/Sources/ExactTextSelection/TextSelectionDocumentIOS.swift: for view in ancestors(from: node.superview) {"
+        "host/apple/Sources/ExactTextSelection/TextSelectionDocumentIOS.swift: next = view.superview"
       ]
     },
     "synchronousBridgeReturns": {
-      "ceiling": 128,
+      "ceiling": 127,
       "sites": [
         "host/apple/Sources/ExactCore/Bridge.swift: func activities ( _ json : String ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func advance ( now : Double , untilRequest : Bool = false ) -> Batch",
@@ -1133,7 +1132,6 @@
         "host/apple/Sources/ExactCore/Bridge.swift: func command ( _ request : [ String : Any ] ) -> [ String : Any ]",
         "host/apple/Sources/ExactCore/Bridge.swift: func commitPlan ( ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func commitTogether ( _ runtimes : [ Runtime ] , commit : ( ) -> Bool ) -> ( batches : [ Batch ] ? , pending : Bool , requests : Bool )",
-        "host/apple/Sources/ExactCore/Bridge.swift: func contextmenu ( _ view : UInt32 , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func dataReady ( ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func dblclick ( _ view : UInt32 , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func deliverySync ( ) -> Batch",
@@ -1194,7 +1192,7 @@
         "host/apple/Sources/ExactCore/Bridge.swift: func preferPresented ( _ value : Bool ? ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func prepareModule ( _ plan : Data , module : ExactModule , token : UInt64 = 0 , width : CGFloat , height : CGFloat , letGo : Bool = false ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func preparePlan ( _ bytes : Data , width : CGFloat , height : CGFloat , token : UInt64 = 0 ) -> Batch",
-        "host/apple/Sources/ExactCore/Bridge.swift: func press ( _ view : UInt32 , held : String = <string> , at client : CGPoint ? = nil , input : PressInput ? = nil , splitRow : ( row : UInt32 , list : UInt32 ) ? = nil , now : Double ) -> Batch",
+        "host/apple/Sources/ExactCore/Bridge.swift: func press ( _ view : UInt32 , held : String = <string> , at client : CGPoint ? = nil , input : PressInput ? = nil , splitRow : ( row : UInt32 , list : UInt32 , item : SplitItem ? ) ? = nil , now : Double ) -> Batch",
         "host/apple/Sources/ExactCore/Bridge.swift: func previewTimeline ( at now : Double , configuration : Data ? = nil ) -> Data",
         "host/apple/Sources/ExactCore/Bridge.swift: func protocolLocation ( of href : String , protocol name : String , template : String ) -> String ?",
         "host/apple/Sources/ExactCore/Bridge.swift: func pump ( now : Double ) -> Batch",
@@ -1486,8 +1484,8 @@
         "host/apple/src/abi/exports.rs: exact_resize",
         "host/apple/src/abi/exports.rs: exact_role_keys",
         "host/apple/src/abi/exports.rs: exact_route_bar",
-        "host/apple/src/abi/exports.rs: exact_route_matches",
         "host/apple/src/abi/exports.rs: exact_route_facts",
+        "host/apple/src/abi/exports.rs: exact_route_matches",
         "host/apple/src/abi/exports.rs: exact_route_part",
         "host/apple/src/abi/exports.rs: exact_row_reuse",
         "host/apple/src/abi/exports.rs: exact_scheme",

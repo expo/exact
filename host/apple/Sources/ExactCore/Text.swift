@@ -545,6 +545,8 @@ package final class TextEngine {
     /// Where a declared face's relative source resolves: the app's resolver
     /// (LLP 1031 D1 — the committed complete generation, else the root).
     package let assetResolver: AssetResolver?
+    /// A guest app's text, whose icons are only the pictures it carries (LLP 1217 D3), and its measurer's
+    package var sandboxed = false { didSet { if measuring !== self { measuring.sandboxed = sandboxed } } }
     package let resolve: (String) -> URL?
     package let read: (String) -> Data?
     /// A face's file in the signed app bundle, when the generation is the
@@ -553,6 +555,9 @@ package final class TextEngine {
     /// none and binds the verified bytes instead.
     package let bundled: (String) -> URL?
     private var pendingFonts: [URL] = []
+    #if DEBUG
+    package var pendingFontURLs: [URL] { pendingFonts }
+    #endif
     /// Native callback entries, native cache hits, and native cache/layout time
     /// since session start. Rust identified-metric hits bypass this callback;
     /// the timer below excludes C-run decoding and Swift String construction.
@@ -669,10 +674,12 @@ package final class TextEngine {
         dropMeasuredBreaks(keepingAnswers: keepingAnswers)
         catalog.removeAll(keepingCapacity: true)
         familyStacks.removeAll()
+        pendingFonts.removeAll(keepingCapacity: true)
         canvasTextCache = nil
         guard let fonts else { return }
         var staged: [Int: [RegisteredFace]] = [:]
         var failed = Set<Int>()
+        var queued = Set<URL>()
         for row in fonts.faces {
             let stack = row.stack
             if let name = row.family, !name.isEmpty, familyStacks[name] == nil { familyStacks[name] = stack }
@@ -688,7 +695,9 @@ package final class TextEngine {
                 failed.insert(stack)
                 continue
             }
-            if made.fromFile, let url = fontURL(source) { pendingFonts.append(url) }
+            if made.fromFile, let url = fontURL(source), !FontRegistry.isRegistered(url), queued.insert(url).inserted {
+                pendingFonts.append(url)
+            }
             // One declared weight is pinned on the axis now; a range is set
             // per request (`RegisteredFace.drawn`).
             let weights = row.weight...max(row.weight, row.weightMax)

@@ -45,8 +45,8 @@ package protocol BarSearch: AnyObject {
     func resign()
     /// A batch wrote the field's `value`, including the text it already had, which its own `input` action can assign.
     func valueWritten()
-    /// A script's replacement drops the value the bar owed, with or without a native undo step.
-    func dropHeldValue()
+    /// A script's replacement (`setRangeText`) supersedes any value the bar owed or text a close kept.
+    func scriptReplacedValue(_ replacement: String)
     /// Flushes a value held while the bar's search field composed, once marked text has cleared.
     func flushHeldValue()
 }
@@ -441,8 +441,11 @@ package protocol NavigationHosting: AnyObject {
     var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { get }
     /// The authored parent of a mounted split placeholder, so events and presses bubble to its route.
     func splitPlaceholderParent(of view: UIView) -> NodeView?
-    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records.
-    func clearPlaceholderRestyled()
+    /// Clears pending restyle flags on mounted split placeholders after `OwnersIOS` sends their show records,
+    /// returning the placeholder root ids whose flags were cleared so a refused call can restore them.
+    func clearPlaceholderRestyled() -> [UInt32]
+    /// Restores restyle flags cleared by `clearPlaceholderRestyled()` when the carrying call was refused.
+    func restorePlaceholderRestyled(_ ids: [UInt32])
     /// Registers the scroller on a paired search's results' top edge from the kernel's solve on their controller, as
     /// each route's (`Presenter.reachPageEdges`).
     func registerSearchResultsEdge()
@@ -639,6 +642,7 @@ package protocol NavigationHosting: AnyObject {
     func drawnByBar(_ v: NodeView, shown: String) -> String?
     func paintedForBars() -> [NodeView]
     func barItem(ofTab index: Int) -> UITabBarItem?
+    func tabStackController(ofTab index: Int) -> UIViewController?
     func tabBarStands(for node: NodeView) -> Bool
     func observation() -> [String: Any]
     /// The bar's search field submitting, as the keyboard's Search key does; false when `editor` is no bar's search field.
@@ -666,7 +670,8 @@ package protocol NavigationHosting: AnyObject {
     /// sheet's, with the id of the node whose element `tree --ax` joins it to: the heading it shows, or the group its
     /// title view presses. A failure where the title lookup reached its limit.
     func drawnTitles() -> [(id: UInt32, title: Result<UIView, TitleLookupLimit>)]
-    /// Each route header's projected search field (and iOS 26+ placement button) with its authored `input` id.
+    /// Each route header's projected search field, its iOS 26+ placement item, and the control a bar collapses the
+    /// field into (`collapsedSearch`), with its authored `input` id.
     func projectedSearchObjects() -> [(id: UInt32, object: AnyObject)]
     #endif
     /// The tabs a route's search scope control shows, by segment; nil when
@@ -744,6 +749,7 @@ package protocol ModalHosting: AnyObject {
     func drainRetiredForBackground()
     #if os(iOS)
     func statusBarChanged()
+    func popoverBlock(for routeID: UInt32, size: CGSize) -> HostBlock?
     /// Fitted-sheet publication decision for route `routeID` (LLP 1123 D7).
     func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication?
     /// Restore any consumed fitted publication flags when `exact_host_covers` is refused.
@@ -880,7 +886,8 @@ package final class NoNavigation: NavigationHosting {
     package func searchResultsParent(of view: UIView) -> NodeView? { nil }
     package var splitPlaceholders: [(root: NodeView, controller: UIViewController, view: UIView, shown: Bool, restyled: Bool)] { [] }
     package func splitPlaceholderParent(of view: UIView) -> NodeView? { nil }
-    package func clearPlaceholderRestyled() {}
+    package func clearPlaceholderRestyled() -> [UInt32] { [] }
+    package func restorePlaceholderRestyled(_ ids: [UInt32]) {}
     package func registerSearchResultsEdge() {}
     package func measureSearchResults() -> (root: NodeView, view: UIView, block: CGRect, shown: Bool)? { nil }
     package var searchResultsMount: (root: NodeView, mount: UIView)? { nil }
@@ -1001,6 +1008,7 @@ package final class NoNavigation: NavigationHosting {
     package func drawnByBar(_ v: NodeView, shown: String) -> String? { nil }
     package func paintedForBars() -> [NodeView] { [] }
     package func barItem(ofTab index: Int) -> UITabBarItem? { nil }
+    package func tabStackController(ofTab index: Int) -> UIViewController? { nil }
     package func tabBarStands(for node: NodeView) -> Bool { false }
     package func observation() -> [String: Any] { ["linked": false] }
     package func submitSearch(_ editor: UITextField) -> Bool { false }
@@ -1038,6 +1046,7 @@ package final class NoModals: ModalHosting {
     package func drainRetiredForBackground() {}
     #if os(iOS)
     package func statusBarChanged() {}
+    package func popoverBlock(for routeID: UInt32, size: CGSize) -> HostBlock? { nil }
     package func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication? { nil }
     package func rollbackFittedPublications() {}
     package func commitFittedPublications() {}

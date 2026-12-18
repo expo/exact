@@ -55,7 +55,7 @@ extension ExactSession {
             return nil
         }
         // A link a row of a split's list followed is that row's press, which navigates (`Batch.splitPress`)
-        let row = followed ? pressSplitRow.map { SplitPress(row: $0.row, list: $0.list, writesRouter: true) } : nil
+        let row = followed ? pressSplitRow.map { SplitPress(row: $0.row, list: $0.list, writesRouter: true, item: $0.item) } : nil
         if followed { return applyInput { go().map { var batch = $0; batch.splitPress = row; return batch } }.map { $0.error == nil } ?? false }
         guard let batch = go() else { return false }
         apply(batch)
@@ -131,7 +131,7 @@ extension ExactSession {
     /// session already booted is not navigated: a restart (the dev menu's)
     /// boots again at the launch location the bridge keeps.
     func openStartLocation() {
-        if !booted, launchLocation == nil, let start = Self.startLocation {
+        if !isGuest, !booted, launchLocation == nil, let start = Self.startLocation {
             runtime.start(Self.incoming(start))
             openedAt = .start
         }

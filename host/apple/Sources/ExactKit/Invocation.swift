@@ -219,7 +219,7 @@ extension Presenter {
             return listenerParent(of: view)
             #endif
         }
-        while let view = parent(of: child) {
+        while let view = parent(of: child), !(view is ExactView) {
             crossed = crossed || view !== child.superview
             child = view
             guard let node = view as? NodeView else { continue }
@@ -334,7 +334,7 @@ extension ExactSession {
 
     /// The row of a split's list the press being sent is, which its batch carries (`Batch.splitPress`,
     /// SplitMac.swift); iOS's split leaves its selection to UIKit.
-    var pressSplitRow: (row: UInt32, list: UInt32)? {
+    var pressSplitRow: (row: UInt32, list: UInt32, item: SplitItem?)? {
         #if os(macOS)
         presenter.pressSplitRow
         #else

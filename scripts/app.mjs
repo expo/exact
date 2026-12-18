@@ -11,7 +11,7 @@ export { webHostFiles } from '../host/web-js/glue.mjs';
 import { appLock, buildScriptOutput, cargoLockPaths, compilerPaths, unitDepInfo, lockReadingUnits, cargoBakeInputs, cargoLibraryTarget, bakeSourceInputs, pendingSourceInputs, inputProducts, inputHashes, sourcePath, packageDirectories, directoryInputNames, buildInputCollector, binarySourceInputs, swiftTargetInputs, watchOutput, refreshCargoRustBindings, usesWasmGetrandom } from './cargo-dep-info.mjs';
 import { notificationServiceBuildInventory, notificationServiceInputChanges, notificationServiceSourceRoot } from './notification-service.mjs';
 export { compilerPaths, unitDepInfo } from './cargo-dep-info.mjs';
-import { LIBRARY_CACHE, directDependencies, prepareLibrary, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
+import { LIBRARY_CACHE, directDependencies, prepareLibrary, windowsLibraryProducts, addedSwiftPackageInputs, swiftPackageInventories, swiftPackageInputChanged } from './package-libraries.mjs';
 import { webLockInputChanged, webLockInventory } from './web-lock.mjs';
 import { ensureBun } from './bun.mjs';
 import { nativeResourceMappings, nativeResourceInventory, appleAssetCatalogInventory, launchImageInventory } from '../host/apple/assets.mjs';
@@ -46,7 +46,7 @@ import { installProblems } from './install-page.mjs';
 import { gameCargoEnv, gameDefaults, lintGame, prepareGame } from '../game/app/shells.mjs';
 import { generatedInputFiles } from '../game/inputs.mjs';
 import { shareTargetOn, shareTargetProblems, webShareTarget } from './share-target.mjs';
-import { androidGoogleServicesInputs } from './android-channels.mjs';
+import { androidHostInputs } from './android-channels.mjs';
 import { bakedSettings, compatHasTypescript, noteBunLoaded, settingChanges } from '../js/bake/src/__exact_env.mjs';
 noteBunLoaded(); // before this script starts a process: the settings Bun loaded from `.env` files (LLP 1153 D4)
 cargoOnPath(); process.env.HERMES_LEAN_SYS_OFFLINE = '1';
@@ -1008,7 +1008,7 @@ export function bakedBackendOrigin(baked) {
   const moduleReceipt = resolve(baked, 'app.module.json');
   return existsSync(moduleReceipt) ? JSON.parse(readFileSync(moduleReceipt, 'utf8')).backendOrigin : null;
 }
-export function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake) {
+export function completeBuild(app, platform, target, graph, messages, roots, env, prepared = new Map(), generatedInputs = {products:[], watchedDirectories:[]}, privacyManifests = [], since = Infinity, captureBake, record = true) {
   const scripts = messages.filter((m) => m.reason === 'build-script-executed' && graph.roles.has(m.package_id));
   const targetDirs = [app.target, graph.metadata.build_directory].map(dir => resolve(dir, target));
   const roleOf = (path) => targetDirs.some(dir => under(dir, path)) ? target : 'host';
@@ -1023,10 +1023,12 @@ export function completeBuild(app, platform, target, graph, messages, roots, env
   // Recreate packaging outputs from Cargo's actual bake, even on a cache hit.
   // A build script must never watch its own receipt: writing it dirties every next build.
   const stem = `${platform}-${target}`;
-  for (const [file, suffix] of [['compat.json', '.json'], ['app.plan', '.plan'], ['artifacts.json', '.artifacts.json']]) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT, stem + suffix), readFileSync(resolve(baked, file)));
-  // A development bake's source map, for the agent driver only (LLP 1012.001.000 D6); none is carried stale.
-  const map = resolve(baked, 'app.plan.map.json'), mapCopy = resolve(env.EXACT_BAKE_OUTPUT, stem + '.plan.map.json');
-  if (existsSync(map)) writeFileSync(mapCopy, readFileSync(map)); else rmSync(mapCopy, { force: true });
+  if (record !== false) {
+    for (const [file, suffix] of [['compat.json', '.json'], ['app.plan', '.plan'], ['artifacts.json', '.artifacts.json']]) writeFileSync(resolve(env.EXACT_BAKE_OUTPUT, stem + suffix), readFileSync(resolve(baked, file)));
+    // A development bake's source map, for the agent driver only (LLP 1012.001.000 D6); none is carried stale.
+    const map = resolve(baked, 'app.plan.map.json'), mapCopy = resolve(env.EXACT_BAKE_OUTPUT, stem + '.plan.map.json');
+    if (existsSync(map)) writeFileSync(mapCopy, readFileSync(map)); else rmSync(mapCopy, { force: true });
+  }
   const replaced = new Set(['app.plan','compat.json','artifacts.json'].map((n) => resolve(rootOutput,n)));
   const packages = [...graph.roles.keys()].map((id) => graph.packages.get(id));
   const locations = packages.map((p) => ({ path: dirname(p.manifest_path), name:`crate:${p.name}@${p.version}` })).sort((a,b) => b.path.length-a.path.length);
@@ -1117,14 +1119,14 @@ export function completeBuild(app, platform, target, graph, messages, roots, env
     }
     builders.push({package:pkg.name,role,cfgs:m.cfgs,environment:orderedBuild(environment),libraries:m.linked_libs,env:m.env.filter(([key])=>!key.startsWith('EXACT_')).map(normalizeEnv)});
   }
-  // A linked-plan bake (`take_linked`, bake/src/link.rs) keeps its directives in `<baked>/rust-output.txt` and strips
-  // non-warning lines from Cargo's stdout on Apple (and `bakeOutside` updates only that file on manifest edits).
+  // A linked Rust bake forwards only warnings to Cargo on Apple. `bakeOutside` refreshes its own stdout on edits.
   const bakedOutput = resolve(baked) !== rootOutput && resolve(baked, 'rust-output.txt');
   if (bakedOutput && existsSync(bakedOutput)) {
     let base = dirname(graph.root.manifest_path);
-    const registry = resolve(baked, 'rust-baker.json');
+    const registry = resolve(baked, 'rust-baker.json'), output = readFileSync(bakedOutput, 'utf8');
+    if (dataCrate) captureBake?.(baked, output, compat.embedded?.plan?.sha256);
     if (existsSync(registry)) try { base = JSON.parse(readFileSync(registry, 'utf8')).cwd || base; } catch { /* fall back to root manifest dir */ }
-    for (const line of readFileSync(bakedOutput, 'utf8').split(/\r?\n/)) {
+    for (const line of output.split(/\r?\n/)) {
       const match = /^cargo::?metadata=exact-compat-input=(.*)$/.exec(line);
       if (!match) continue;
       const path = resolve(base, match[1]);
@@ -1194,7 +1196,7 @@ export function completeBuild(app, platform, target, graph, messages, roots, env
   const launchImage = platform === 'ios' ? launchImageInventory(app) : null;
   const picture = platform === 'android' ? app.manifest.host?.android?.launchImage : launchImage;
   for (const src of [picture?.src, picture?.color_scheme_dark?.src, ...(platform === 'windows' ? (app.manifest.icons ?? []).map(i => i.src) : [])]) if (src) add(resolve(app.dir, src), platform === 'windows'); if (platform === 'windows') for (const f of ['scripts/app-icons.mjs', 'host/windows/build.mjs']) add(resolve(ROOT, f));
-  if (platform === 'android') for (const file of androidGoogleServicesInputs(app, { compat, extensions: bundleGraph.extensions, env })) add(file, true);
+  if (platform === 'android') { const h = androidHostInputs(ROOT, app, { compat, extensions: bundleGraph.extensions, env }); for (const f of h.required) add(f); for (const f of h.optional) add(f, true); }
   const metadata={...(appleAssetCatalogs.length ? {appleAssetCatalogs} : {}),...(launchImage ? {launchImage} : {}),...(nativeResources.length ? {nativeResources} : {}),...(env.EXACT_APPLE_EXTENSIONS!==undefined?{appleExtensions:env.EXACT_APPLE_EXTENSIONS.split(',').filter(Boolean)}:{}),...(platform === 'windows' && env.EXACT_WINDOWS_ICON_RES && existsSync(env.EXACT_WINDOWS_ICON_RES) ? {windowsIcon:buildHash(readFileSync(env.EXACT_WINDOWS_ICON_RES))} : {}),...nativeManifestMetadata(app.manifest, platform, target, env, compat.embedded?.trust !== 'production'),delivery:compat.delivery,store:compat.inputs.store,keys:compat.inputs.keys};
   const configuration={target,units:orderedBuild([...new Map(units.map(u=>[canonicalBuild(u),u])).values()]),builders:orderedBuild([...new Map(builders.map(u=>[canonicalBuild(u),u])).values()]),rustc:buildCommand('rustc',['-vV'],app,env).stdout,flags:{...Object.fromEntries(['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','MACOSX_DEPLOYMENT_TARGET','IPHONEOS_DEPLOYMENT_TARGET','TVOS_DEPLOYMENT_TARGET','WATCHOS_DEPLOYMENT_TARGET'].map((k)=>[k,env[k]??null])),...(env.EXACT_WEB_LINK?{EXACT_WEB_LINK:env.EXACT_WEB_LINK}:{}),...(env.EXACT_WEB_SIZE?{EXACT_WEB_SIZE:env.EXACT_WEB_SIZE}:{}),...windowsFlagFingerprint(platform,target,env,[...graph.cargoGraphs.keys()])}};
   for (const captured of privacyManifests) {
@@ -1290,7 +1292,7 @@ export function buildBake(app, platform, target, options = {}) {
   if(app.manifest.game)env=gameCargoEnv(env);if(options.analysis && env.EXACT_UPDATE_TRUST==='production')env.EXACT_BAKE_ANALYSIS='1';else delete env.EXACT_BAKE_ANALYSIS;
   if(platform==='web'&&options.check)env.EXACT_BAKE_SNAPSHOT='1';else delete env.EXACT_BAKE_SNAPSHOT;
   mkdirSync(env.EXACT_BAKE_OUTPUT,{recursive:true});
-  if(platform!=='web')prepareLibrary(app.dir,target); // a package's library, fetched and checked before Cargo links it (LLP 1154 D3)
+  const library = platform === 'web' ? null : prepareLibrary(app.dir, target); // a package's library, fetched and checked before Cargo links it (LLP 1154 D3)
   const rustBundle=prepareRustBundle(app,platform,target,env);if(rustBundle)env.EXACT_RUST_BUNDLE=rustBundle;
   const native=platform==='web'?null:nativeSource(app,env); // what the binary compiles its Rust from (Swappable::with_native)
   if(native)env.EXACT_NATIVE_SOURCE=native;else delete env.EXACT_NATIVE_SOURCE;
@@ -1301,7 +1303,7 @@ export function buildBake(app, platform, target, options = {}) {
   // logic to determinism lints; the gpu-dev loop runs them in its preceding check.
   if(app.manifest.game&&(options.profile??'')!=='gpu-dev')lintGame(app.dir,app.manifest.game,{env});
   const gpuPackage=(pkg)=>pkg.id===graph.surface?.id||graph.modules.some((m)=>m.id===pkg.id), moduleProducts={}, preparedProducts=new Map();
-  let generatedInputs = {products:[], watchedDirectories:[]}, archiveStderr = '';
+  let generatedInputs = {products:windowsLibraryProducts(library), watchedDirectories:[]}, archiveStderr = '';
   delete env.EXACT_GPU_PRODUCT; delete env.EXACT_GPU_MODULES; delete env.EXACT_GPU_WEB_PRODUCTS; delete env.EXACT_BAKE_INPUTS; delete env.EXACT_BAKE_WHOLE_LOCK; delete env.EXACT_UPDATE_TRUST_GATE;
   if (options.part && !bindGpuProduct(options.profile, env.EXACT_UPDATE_TRUST) && graph.surface) {
     const extension = target.includes('apple') ? 'dylib' : target.includes('windows') ? 'dll' : 'so';
@@ -1335,7 +1337,7 @@ export function buildBake(app, platform, target, options = {}) {
     // bundling its whole dependency graph into a 700 MB archive nobody reads. The archive the
     // app links is asked for here, where it is built to be launched.
     const archive=apple&&pkg.id===graph.root.id, at=graph.workspaces.get(pkg.id)??(gpuPackage(pkg)?gpuView(app):app);
-    const whole=wholeProgram(kind,options.profile??'release');
+    const whole=wholeProgram(kind,options.profile??'release',env);
     const args=[archive?'rustc':options.check?'check':'build',...(archive?['--crate-type','staticlib']:[]),...cargoReproducibilityFlags(at),...injectedProfiles(at),...whole,...(sized||watch?WEB_STD:[]),...(target==='wasm32-unknown-unknown'?wasmRemapFlags(at,sized?WEB_TOOLCHAIN:null,!at.manifest?.game&&usesWasmGetrandom(graph.metadata,pkg.id)?['--cfg','getrandom_backend="custom"']:[]):[]),'-p',pkg.name,'--target',target,'--profile',profile,...(['linux','windows'].includes(kind)&&pkg.id===graph.root.id?['--bin',unit.name]:['--lib']),...(gpuPackage(pkg)?['--config',`profile.${profile}.strip=false`]:[]),'--message-format=json-render-diagnostics'];
     const outputs = buildOutputs(app,graph,env);
     if (archive && app.generated) generatedInputs = inputProducts([pkg.manifest_path, ...pkg.targets.map(t => t.src_path), ...generatedPin(app.dir)], app.workspace, outputs); // a generated workspace's host crate and the generated pin beside app.json, which this build may have written after its start, are bound by their bytes before Cargo reads them
@@ -1399,7 +1401,7 @@ export function buildBake(app, platform, target, options = {}) {
     // host bake output to classify when only the surface graph was selected.
     return {products:messages.filter(m=>m.reason==='compiler-artifact' && bakeSelection(graph,'gpu').some(pkg=>pkg.id===m.package_id)).flatMap(m=>m.filenames).map(f=>preparedProducts.get(f)??f)};
   }
-  const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake);
+  const receipt=completeBuild(app,platform,target,graph,messages,roots,env,preparedProducts,generatedInputs,privacyManifests,started,options.captureBake,options.record !== false);
   const staticlib = apple && receipt.products.find(p => p.path.endsWith('.a'));
   if (staticlib) receipt.nativeLibs = resolveArchiveNativeLibs({ archive: staticlib.path, sha256: staticlib.sha256, messages, stderr: archiveStderr, builders: receipt.binary.configuration.builders });
   kept.finish();
@@ -1431,6 +1433,8 @@ export function classifyArtifacts(candidate, cohort, signingKey = null, delivery
       for(const [name,arities] of Object.entries(need)) for(const arity of arities) if(!cohort.surfaceCalls?.[name]?.includes(arity)) fail(`.${name}/${arity} (not demanded by the installed plan)`);
     } else if(key==='gpuSurfaces') {
       for(const surface of need) if(!have.gpuSurfaces?.some(s=>canonicalBuild(s)===canonicalBuild(surface))) fail(`.${surface.name} (interface ${surface.interface})`);
+    } else if(key==='openUrlSchemes') {
+      for(const scheme of need) if(!have.capabilities?.openUrlSchemes?.includes(scheme)) fail(`.${scheme} (not declared by the installed binary)`);
     } else if(key==='appleRasterIcons') {
       for(const [svg, rendition] of Object.entries(need)) if(canonicalBuild(have[key]?.[svg]??null)!==canonicalBuild(rendition)) fail(`.${svg} (requires the installed SVG rendition)`);
     } else if(key==='executors'||key==='hatches') { for(const item of need) if(!have[key]?.includes(item)) fail(key==='hatches'?`.${item} (handled by this platform's module, not by the installed one)`:`.${item}`); // hatches: LLP 1075.003.000.001 §4.3, a cohort from before the capability handles none

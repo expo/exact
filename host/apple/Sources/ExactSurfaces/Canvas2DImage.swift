@@ -160,6 +160,9 @@ final class Canvas2DHost: Canvas2DEnv {
     var textEngine: (() -> TextEngine?)?
     /// An app asset's bytes.
     var assetBytes: ((String) -> Data?)?
+    /// A guest app's canvas, which reads no remote image and no `app:/` file: a guest reaches nothing
+    /// outside itself but through its page's capabilities (LLP 1217 D3)
+    var sandboxed = false
     /// A handle decoded (its image) or not (nil): the session tells the runtime.
     var onImage: ((String, CGImage?) -> Void)?
     /// A decoded handle let go: the session tells the runtime, whose next
@@ -203,15 +206,21 @@ final class Canvas2DHost: Canvas2DEnv {
     func load(_ srcs: [String]) {
         for src in srcs {
             let appFile = src.hasPrefix("app:/")
+            // A guest's canvas reads no remote image and no `app:/` file, nor asks whether one exists
+            if sandboxed, appFile || URL(string: src).map({ $0.scheme == "http" || $0.scheme == "https" }) == true {
+                guard loading[src] == nil, failed.insert(src).inserted else { continue }
+                DispatchQueue.main.async { [weak self] in self?.onImage?(src, nil) }
+                continue
+            }
             let currentStamp = appFile ? AppFiles.stamp(src) : nil
             if appFile, images[src] != nil || failed.contains(src),
-               currentStamp == nil || appStamps[src] != currentStamp {
+               appStamps[src] != currentStamp {
                 if let old = images.removeValue(forKey: src) { imageBytes -= old.bytesPerRow * old.height }
                 appStamps.removeValue(forKey: src)
                 failed.remove(src)
                 drawnAt.removeValue(forKey: src)
             }
-            guard images[src] == nil && loading[src] == nil else { continue }
+            guard images[src] == nil && loading[src] == nil && (!appFile || !failed.contains(src)) else { continue }
             let ticket = UUID()
             loading[src] = ticket
             let remote = URL(string: src).flatMap { $0.scheme == "http" || $0.scheme == "https" ? $0 : nil }
@@ -254,7 +263,7 @@ final class Canvas2DHost: Canvas2DEnv {
                         self.drawnAt[src] = CACurrentMediaTime()
                         self.failed.remove(src)
                     } else {
-                        self.appStamps.removeValue(forKey: src)
+                        if let stampAtRead { self.appStamps[src] = stampAtRead } else { self.appStamps.removeValue(forKey: src) }
                         self.failed.insert(src)
                     }
                     self.onImage?(src, image)
@@ -282,6 +291,7 @@ final class Canvas2DHost: Canvas2DEnv {
         let pending = loading.removeValue(forKey: src) != nil
         guard old != nil || pending || failed.remove(src) != nil else { return }
         if let old { imageBytes -= old.bytesPerRow * old.height }
+        appStamps.removeValue(forKey: src)
         drawnAt.removeValue(forKey: src)
         onRelease?(src)
         load([src])

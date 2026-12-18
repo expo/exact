@@ -1,7 +1,7 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
 import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, dismissalLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects, pageScroller, adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr, openPopover, withOpenPopovers } from "../navigation.js";
-import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
+import { adoptedStyleMatches, applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
 import { attach, declare, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
@@ -97,8 +97,7 @@ function apply(batch) {
   if (batch.hatchWords) host.hatchWords = batch.hatchWords;
   // Hidden movers this batch makes: to the holder once it has made them.
   const hiddenLater = [];
-  let declarations;
-  let virtualRows;
+  let declarations, virtualRows, recover;
   const rowChanged = (el) => {
     if (!el || (!lists.size && !el.$listPosition)) return;
     const wrapper = virtualRowFor(el);
@@ -112,6 +111,7 @@ function apply(batch) {
       holdMovers(op, hiddenLater, rowChanged);
     }
     if (op.op === "destroy") {
+      if (recover === undefined) recover = host.inputHandlers?.watchRemoval?.() ?? null;
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
@@ -216,7 +216,7 @@ function apply(batch) {
           applyProps(el, op.props, clear, !!adopted);
           const css = op.css + (el.hasAttribute("data-action") ? ";touch-action:none" : "");
           // An adopted element may hold the glue's owned declarations already, which the write carries (inputs.js)
-          if ((el.getAttribute("style") ?? "") !== css) {
+          if (!(adopted ? adoptedStyleMatches(el, op.css, css) : (el.getAttribute("style") ?? "") === css)) {
             el.style.cssText = adopted ? carry(el, css) : css;
           }
           noteFit(css);
@@ -803,11 +803,8 @@ function apply(batch) {
     }
   }
   pendingScrolls.clear();
-  if (collectionOp) {
-    collections.commit(collectionOp.items);
-  } else {
-    collections.restyled();
-  }
+  if (collectionOp) collections.commit(collectionOp.items);
+  else collections.restyled();
   function applyJumps() {
     for (const [view, offset, name] of jumps) collections.jump(view, offset, name);
     jumps.length = 0;
@@ -843,6 +840,7 @@ function apply(batch) {
   if (!host.drainingCommands) {
     focusAutofocus();
     host.inputHandlers?.arrive();
+    recover?.();
   }
   // then the focus follows the route, unless either set it (input-glue.js; LLP 1115.000 D4.2)
   positionContexts();
@@ -947,6 +945,7 @@ function runCommand(op, openingOffsets) {
   } else if (["showPopover", "hidePopover", "togglePopover"].includes(op.name)) {
     popoverCommand(op.name, op.args?.[0], op.args?.[1], log);
   } else if (focusCommands.has(op.name)) {
+    host.inputHandlers?.focusIntent?.(op.name, op.args);
     runFocusCommands([op], { root, ready: host.inputReady, inertAncestor, log, aim: host.page?.aim });
   } else if (op.name === "preventDefault") {
     host.keyEvent?.preventDefault?.();

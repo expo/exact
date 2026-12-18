@@ -308,7 +308,9 @@ pub(crate) fn project_with_media(
                     || crate::emit::admitted_on_the_page(row.id))
             {
                 if let Some(prop) = PropId::from_wire(row.id).filter(|p| {
-                    decides_tag(plan, &node, *p) || crate::emit::admitted_on_the_page(row.id)
+                    *p != PropId::PanelHref
+                        && (decides_tag(plan, &node, *p)
+                            || crate::emit::admitted_on_the_page(row.id))
                 }) {
                     if let Ok(name) = prop_name(NodeType::from_wire(node.node_type).unwrap(), prop)
                     {
@@ -434,6 +436,13 @@ fn each_rows(plan: &Plan, sites: &crate::emit::Sites) -> Vec<usize> {
 /// The DOM prop name the live host gives `prop` on a node of `node_type`,
 /// found by projecting a lone node with and without a sample value.
 pub fn prop_name(node_type: NodeType, prop: PropId) -> Result<String, String> {
+    if prop == PropId::PanelHref {
+        return Err(format!(
+            "prop {} has no DOM name on {}",
+            prop.name(),
+            node_type.name()
+        ));
+    }
     let keys = |with: bool| -> Result<Vec<String>, String> {
         let mut k = template::kernel();
         let id: ViewId = 1;
@@ -585,9 +594,16 @@ fn spring_entries(sampler: &str) -> String {
 }
 
 /// Map computed CSS transitions, filtering private rows and lowering springs (LLP 1081 D5).
-pub(super) fn transition_entries(sampler: &str) -> String {
+pub(super) fn transition_entries(sampler: &str, parser: &str) -> String {
     let spring = spring_entries(sampler);
-    format!("v=>{{const spring={spring};return v.replace(/\\/\\*[\\s\\S]*?\\*\\//g,\" \").split(/,(?![^(]*\\))/).map(t=>t.trim().replace(/[A-Z]+/g,c=>c.toLowerCase())).filter(t=>t&&!/(^|\\s)(--exact-\\S*|tint-color|exit-animation|layout-transition|press-scale|drag-timeline|symbol-rendering|symbol-palette|symbol-value|symbol-effect|press-haptic|content-transition|scroll-edge-effect|hover-effect|smart-invert|animation-trigger)(?=\\s|$)/i.test(t)).flatMap(t=>/spring\\(/i.test(t)?spring(t):[t]).map(t=>t.replace(/(^|\\s)-exact-tint-color(?=\\s|$)/i,\"$1--exact-tint\"))}}")
+    // A top-level none decides the entire declaration before a private row or
+    // a spring can disappear. Use the same grammar as press and layout timing.
+    let invalid = invalid_unset("transition");
+    format!(
+        r#"v=>{{const spring={spring},text=v.replace(/\/\*[\s\S]*?\*\//g," "),items=text.split(/,(?![^(]*\))/).map(t=>t.trim().replace(/[A-Z]+/g,c=>c.toLowerCase()));
+if(items.some(t=>/(^|\s)none(?=\s|$)/.test(t)))return [({parser})(text,false)?"none":{invalid}];
+return items.filter(t=>t&&!/(^|\s)(--exact-\S*|tint-color|exit-animation|layout-transition|press-scale|drag-timeline|symbol-rendering|symbol-palette|symbol-value|symbol-effect|press-haptic|content-transition|scroll-edge-effect|hover-effect|smart-invert|animation-trigger)(?=\s|$)/i.test(t)).flatMap(t=>/spring\(/i.test(t)?spring(t):[t]).map(t=>t.replace(/(^|\s)-exact-tint-color(?=\s|$)/i,"$1--exact-tint"))}}"#
+    )
 }
 
 mod lengths;

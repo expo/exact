@@ -34,7 +34,7 @@ fn id_by_test_id(p: &mut Presenter<()>, name: &str) -> u32 {
         .unwrap() as u32
 }
 
-fn item_for<'a>(obs: &'a Value, id: u32) -> &'a Value {
+fn item_for(obs: &Value, id: u32) -> &Value {
     obs["items"]
         .as_array()
         .unwrap()
@@ -45,21 +45,8 @@ fn item_for<'a>(obs: &'a Value, id: u32) -> &'a Value {
 
 fn phone_device() -> Device {
     Device {
-        night: false,
-        font_scale: 1.0,
         screen_reader: exact_runner::ScreenReader::Off,
-        orientation: None,
-        locale: "en-US".into(),
-        rtl: false,
-        hour24: false,
-        reduced_motion: false,
-        bold_text: false,
-        high_contrast: false,
-        touch: true,
-        tv: false,
-        touch_slop: 8.0,
-        dates: String::new(),
-        format_locale: String::new(),
+        ..Device::phone()
     }
 }
 

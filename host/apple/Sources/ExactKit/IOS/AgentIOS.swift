@@ -827,8 +827,9 @@ extension Agent {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(text.id), "at": at, "selection": "cleared"], hit)
         }
-        if plain, let surface = hit as? any SharedSelectionSurface, let owner = surface.owner,
-           presenter.textSelection.owns(surface) {
+        if plain, let surface = hit as? any SharedSelectionSurface,
+           let owner = MainActor.assumeIsolated({ surface.owner }),
+           presenter.textSelection.owns(hit) {
             presenter.textSelection.clear()
             return delivered(["tapped": Int(owner.id), "at": at, "selection": "cleared"], hit)
         }
@@ -1000,7 +1001,7 @@ extension Agent {
         if barItem { return Self.barItemReceives(hit, in: v) ? nil : Agent.covers(hit, at: location) }
         // A child lifted over the tab container is still the target's (LLP 1083.000 D4)
         let inside = sequence(first: hit, next: { self.presenter.layoutParent(of: $0) }).contains { $0 === v }
-        if hit === v || inside || (hit is NodeView && v.isDescendant(of: hit)) { return nil }
+        if hit === v || inside || (!(v is UISegmentedControl) && hit is NodeView && v.isDescendant(of: hit)) { return nil }
         if presenter.flightHost.hasFlyingAncestor(v) {
             return "it is in an active sharedElement flight (flight views take no touches until they land; run `clock settle` first)"
         }
@@ -1129,7 +1130,6 @@ extension Agent {
         if presenter.navigation.holdsAgentTargets { return ["error": "Typing is held by a UIKit transition. Run clock settle first."] }
         guard let v = view(req), v.window != nil else { return miss(req) }
         guard !v.disabled else { return ["error": "view \(v.id) is disabled"] }
-        // An inert view takes no input, as a person cannot reach it (HTML inert; a modal presentation's background)
         guard !v.inert else { return ["error": "view \(v.id) is inert"] }
         #if os(iOS)
         if v.headerSearch != nil, presenter.navigation.drawnSearch(v) == nil {
@@ -1178,6 +1178,7 @@ extension Agent {
             return session.navigate(location, external: true) ? ["typed": Int(v.id), "value": location, "delivery": "recognized"] : ["error": "navigate refused"]
         }
         if v.kind == "iframe" { return session.webviews.type(v, request: req) }
+        if v.kind == "native", req["key"] == nil, req["phase"] == nil, let text = req["text"] as? String { return session.natives.typeText(v, text) }
         if let key = req["key"] as? String, let device = KeyCodes.device(key), let canvas = v.inputCanvas,
            v.forwardsCanvasKey(device.code) {
             guard v.becomeFirstResponder() else { return ["error": "view takes no focus"] }

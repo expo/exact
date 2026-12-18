@@ -118,7 +118,12 @@ extension NavigationHost {
         }
         split.columnsWillChange = { [weak self, weak presenter = livePresenter] in
             guard let self, let presenter else { return }
-            focusAcrossColumns = presenter.focusedNode
+            var focused = presenter.focusedNode
+            #if os(iOS)
+            // Leave the search field's editing to its controller because restoring focus here can reopen a dismissed search
+            if focused?.headerSearch != nil { focused = nil }
+            #endif
+            focusAcrossColumns = focused
         }
         split.columnsDidChange = { [weak self, weak presenter = livePresenter] in
             guard let self, let presenter, let node = focusAcrossColumns else { return }
@@ -294,6 +299,9 @@ extension NavigationHost {
             endPress(split, poll: false)
         }
         if !split.laysOutItself { ApplyProfile.time("nav.layout") { split.controller.view.layoutIfNeeded() } }
+        #if os(iOS)
+        reconcileBackHistory(afterSplitShow: split, animated: animated)
+        #endif
         if controlsChanged { presenter.owners.publish() }
         return false
     }
@@ -339,6 +347,9 @@ extension NavigationHost {
         columns.paintSidebar()
         syncSplitPlaceholder(columns)
         syncSplitBack(columns)
+        #if os(iOS)
+        reconcileBackHistory(afterSplitShow: columns, animated: false)
+        #endif
         columns.pressedRows = columns.pressedRows.filter { id, _ in finalRoutes.contains { $0.node.id == id } }
         columns.sidebarRow = detailRow(columns, in: columns.rule, base: finalRoutes.dropFirst().first)
         if let list = columns.listNode { presenter.groupedLists?.sync(changed: [list]) }
@@ -391,10 +402,17 @@ extension NavigationHost {
             return
         }
         #endif
-        // Nested, a pushed column's bar is UIKit's; N0's shows the top of the column on top (`showBar`)
+        // Nested, the top pushed column's `showBar` sets both its own `isToolbarHidden`
+        // (which UIKit reads for the collapsed toolbar) and the list column's bars.
         if !split.detailNested { showBar(split.detail, animated: false) }
         if let supplementary = split.supplementary, !split.supplementaryNested { showBar(supplementary, animated: false) }
-        showBar(split.list, animated: false)
+        if split.detailNested && split.list.topViewController === split.detail {
+            showBar(split.detail, animated: false)
+        } else if let supplementary = split.supplementary, split.supplementaryNested && split.list.topViewController === supplementary {
+            showBar(supplementary, animated: false)
+        } else {
+            showBar(split.list, animated: false)
+        }
         coversChanged()
         presenter.owners.publish()
         // Beside the detail the list is UIKit's sidebar list, collapsed its authored style (LLP 1127 D7),

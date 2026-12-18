@@ -102,7 +102,6 @@ enum ResetGate {
         "timerWaits(kinds:cutoff:mode:)": "a timer admission check answered `held` leaves nothing pending (TimerAdmissions); the next frame or update checks again, against the new runtime's waits",
         "timerWaitsAsync(kinds:cutoff:done:)": "an admission check sent to the owner, as `timerWaits`'s: nothing left pending, the next check admits",
         // Events on the old tree's views: as the gestures and inputs above.
-        "contextmenu(_:now:)": "a context menu asked of the old tree",
         "dblclick(_:now:)": "a double click on the old tree",
         "swipe(_:_:now:)": "a swipe on the old tree",
         "historySwipe(_:phase:direction:amount:client:now:)": "a history swipe's progress told to the old tree's root",
@@ -158,7 +157,7 @@ enum ResetGate {
         "moduleEvent(_:)": "never held: `deliverModuleEvents` holds first, keeps the events and is replayed (.modules); the session's end journals its own",
         // The session's own steps, which run outside the hold: never set off by a teardown.
         "boot(width:height:)": "the session's boot, outside any hold",
-        "bootPlan(_:width:height:)": "the session's boot, outside any hold",
+        "bootPlan(_:width:height:guest:)": "the session's boot, or a guest app's, outside any hold",
         "bootEntry(_:kind:props:configuration:width:height:)": "a widget entry's boot, outside any hold",
         "preparePlan(_:width:height:token:)": "a restart's own preparation, before its reset",
         "prepareModule(_:module:token:width:height:letGo:)": "a restart's own preparation, before its reset",

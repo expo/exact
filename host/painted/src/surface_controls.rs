@@ -467,14 +467,16 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         if down && matches!(code, "Space" | "Enter" | "NumpadEnter") {
+            // A canvas under an open surface or a modal box is inert: the key is the surface's.
+            let live = |s: &u32| !self.top_inert(*s);
             let owner = self
                 .control_bindings
                 .iter()
-                .find(|((_, c), _)| *c == contact)
+                .find(|((s, c), _)| *c == contact && live(s))
                 .or_else(|| {
                     self.control_bindings
                         .iter()
-                        .find(|((_, c), _)| *c < u32::MAX - 2)
+                        .find(|((s, c), _)| *c < u32::MAX - 2 && live(s))
                 })
                 .map(|(_, b)| b.clone());
             if let Some(owner) = owner {
@@ -517,15 +519,24 @@ impl<D: DataSource> Presenter<D> {
         }
         let surface_was_open = self.surface_takes_keys();
         if let Some(id) = self.focus.or_else(|| {
-            self.surfaces.canvases.keys().copied().find(|view| {
-                self.surfaces.wants_input(*view)
-                    && self.host.route_visibility(*view) == (false, false)
-                    && self
-                        .host
-                        .kernel()
-                        .node(*view)
-                        .is_some_and(|n| n.props.bool(PropId::Disabled) != Some(true))
-            })
+            // Tab with nothing focused takes the first stop (including a
+            // `tabindex=0` canvas), rather than focusing the canvas in
+            // `type_key` and immediately tabbing past it. A canvas an open
+            // surface makes inert is passed over, so the key reaches the surface.
+            (code != "Tab")
+                .then(|| {
+                    self.surfaces.canvases.keys().copied().find(|view| {
+                        self.surfaces.wants_input(*view)
+                            && !self.top_inert(*view)
+                            && self.host.route_visibility(*view) == (false, false)
+                            && self
+                                .host
+                                .kernel()
+                                .node(*view)
+                                .is_some_and(|n| n.props.bool(PropId::Disabled) != Some(true))
+                    })
+                })
+                .flatten()
         }) {
             let _ = self.type_key(id, code, key, down, repeat);
         } else if down {

@@ -4,6 +4,9 @@
 //! at. Android's reader aims its fling with them ([`Presenter::reader_snaps`],
 //! `Scrolling.kt`'s `snapRest`); a desktop wheel snaps here (`wheel.rs`).
 //! Apple's is `host/apple/Sources/ExactKit/ScrollSnap.swift`.
+mod carry;
+
+use self::carry::AreaLayout;
 use super::reveal::Geometry;
 use super::*;
 use exact_kernel::id::IdSet;
@@ -34,6 +37,44 @@ struct AxisLayout {
     release: Option<(f32, f32)>,
     absent: Option<Stamp>,
     preferred: Option<ViewId>,
+    // What the areas were read from, when they were read from the last paint.
+    layout: Option<AreaLayout>,
+}
+
+/// The nodes that declare a snap area of `node` along an axis: each with its
+/// alignment, whether a snap stops at it, and its `scroll-margin` there. A
+/// nested scroll container captures its own.
+fn area_nodes(
+    kernel: &exact_kernel::Kernel,
+    node: &exact_kernel::NodeRef<'_>,
+    vertical: bool,
+) -> Vec<(ViewId, SnapAlign, bool, [f32; 2])> {
+    let mut found = Vec::new();
+    let mut walk: Vec<ViewId> = node.children();
+    while let Some(c) = walk.pop() {
+        let Some(n) = kernel.node(c) else { continue };
+        if n.style.display == Display::None {
+            continue;
+        }
+        if let Some(align) = n.style.scroll_snap_align.along(vertical) {
+            let m = &n.style.rare;
+            let grow = if vertical {
+                [&m.scroll_margin_top, &m.scroll_margin_bottom]
+            } else {
+                [&m.scroll_margin_left, &m.scroll_margin_right]
+            }
+            .map(|d| d.at_basis(&kernel.env_of(c), 0.0));
+            let stop = n.style.scroll_snap_stop == exact_kernel::ScrollSnapStop::Always;
+            found.push((c, align, stop, grow));
+        }
+        let (ox, oy) = effective_overflow(&n);
+        // `hidden` is a scroll container; `clip` is not (CSS Overflow 3 §3.1).
+        let owns = |o| matches!(o, Overflow::Scroll | Overflow::Auto | Overflow::Hidden);
+        if !owns(ox) && !owns(oy) {
+            walk.extend(n.children());
+        }
+    }
+    found
 }
 
 impl AxisLayout {
@@ -45,6 +86,7 @@ impl AxisLayout {
             clamped: None,
             release: None,
             absent: None,
+            layout: None,
         }
     }
 
@@ -470,14 +512,7 @@ impl<D: DataSource> Presenter<D> {
                 if !owns(x) && !owns(y) {
                     return None;
                 }
-                let mut at = Some(node);
-                while let Some(n) = at {
-                    if n.style.display == Display::None {
-                        return None;
-                    }
-                    at = n.parent.and_then(|id| kernel.node(id));
-                }
-                Some(node.id)
+                self.displayed(node.id).then_some(node.id)
             })
             .collect()
     }
@@ -498,7 +533,20 @@ impl<D: DataSource> Presenter<D> {
                         .node(id)
                         .is_some_and(|n| n.style.scroll_snap_type.mandatory())
                         || axis.rested(if vertical { at.1 } else { at.0 }).is_some())
+                    && self.drawn(id)
             })
+    }
+
+    /// Whether neither `id` nor anything around it is `display: none`.
+    fn displayed(&self, id: ViewId) -> bool {
+        let kernel = self.host.kernel();
+        std::iter::successors(kernel.node(id), |n| kernel.node(n.parent?))
+            .all(|n| n.style.display != Display::None)
+    }
+
+    /// Whether a paint draws `id`. A scroller it does not draw has no boxes to read.
+    fn drawn(&self, id: ViewId) -> bool {
+        !self.host.route_hidden_but(id, &self.stage_shows()) && self.displayed(id)
     }
 
     /// Read the new picture's boxes before drawing it. Input still addresses the
@@ -587,10 +635,9 @@ impl<D: DataSource> Presenter<D> {
                     next.0 = to;
                 }
             }
-            self.snap_layout.axes.insert(
-                (id, vertical),
-                AxisLayout::new(stamp, snap, rested.map(|r| r.0)),
-            );
+            let mut axis = AxisLayout::new(stamp, snap, rested.map(|r| r.0));
+            axis.layout = self.painted_area_layout(id, vertical);
+            self.snap_layout.axes.insert((id, vertical), axis);
         }
         for (id, to) in moves {
             let from = self.scroll_of(id);
@@ -673,9 +720,9 @@ impl<D: DataSource> Presenter<D> {
                         .axes
                         .get(&(id, vertical))
                         .and_then(|a| a.preferred);
-                    self.snap_layout
-                        .axes
-                        .insert((id, vertical), AxisLayout::new(stamp, snap, preferred));
+                    let mut axis = AxisLayout::new(stamp, snap, preferred);
+                    axis.layout = self.painted_area_layout(id, vertical);
+                    self.snap_layout.axes.insert((id, vertical), axis);
                 }
             }
         }
@@ -721,29 +768,7 @@ impl<D: DataSource> Presenter<D> {
             r.scroll_padding_bottom.clone(),
             r.scroll_padding_left.clone(),
         ];
-        // The area walk: a nested scroll container captures its own areas.
-        let mut found = Vec::new();
-        let mut walk: Vec<ViewId> = node.children();
-        while let Some(c) = walk.pop() {
-            let Some(n) = kernel.node(c) else { continue };
-            if let Some(align) = n.style.scroll_snap_align.along(vertical) {
-                let m = &n.style.rare;
-                let grow = if vertical {
-                    [&m.scroll_margin_top, &m.scroll_margin_bottom]
-                } else {
-                    [&m.scroll_margin_left, &m.scroll_margin_right]
-                }
-                .map(|d| d.at_basis(&kernel.env_of(c), 0.0));
-                let stop = n.style.scroll_snap_stop == exact_kernel::ScrollSnapStop::Always;
-                found.push((c, align, stop, grow));
-            }
-            let (ox, oy) = effective_overflow(&n);
-            // `hidden` is a scroll container; `clip` is not (CSS Overflow 3 §3.1).
-            let owns = |o| matches!(o, Overflow::Scroll | Overflow::Auto | Overflow::Hidden);
-            if !owns(ox) && !owns(oy) {
-                walk.extend(n.children());
-            }
-        }
+        let found = area_nodes(kernel, &node, vertical);
         let mandatory = kind.mandatory();
         let limits = self.collection_scroll_limits();
         let bounds = if geometry == Geometry::Current {

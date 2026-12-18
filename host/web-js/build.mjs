@@ -6,7 +6,7 @@ import { launchModules, moduleRoster } from '../../scripts/launch-modules.mjs';
 import { WEB_AUTH_CALLBACK, authCallbackPath } from '../../scripts/links.mjs';
 import { cargoEnvironment, checkModuleRoster, hatchWords, injectedProfiles, moduleDirectory, readManifest, resolveApp, webAppManifest, webToolchainEnv } from '../../scripts/app.mjs';
 import { webRendererHost, rustDataOf } from '../../scripts/app-shells.mjs';
-import { namesApp } from '../../scripts/variants.mjs';
+import { claimVariant, namesApp } from '../../scripts/variants.mjs';
 import { runnerOwnedSource } from '../../scripts/source-compat.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
 import { webAudioSession, webCspFile, webHead } from '../../scripts/web-head.mjs';
@@ -29,8 +29,9 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesFetchOptions } from './stream-names.mjs';
-import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
+import { applySiteBase, bindRuntimeConstants, bundleHostModule, copyBytes, developmentSecretPrefix, developmentStatePrefix, localImports, mainBootWaits, NOOP_THEME_COLOR, releaseAuthReturnKey, releaseSecretPrefix, releaseStatePrefix, stageHostGlue, themeColorInert, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
+import { unusedModuleForms } from './glue.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, emitBakedMarkdown, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, runtimeManualChunks, splitLanguages } from './content-names.mjs';
 import { targetsWeb } from '../../scripts/app-cli.mjs';
 import { bakeRustPlan, buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, stageBakePlans, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, mountResolver, prepareWebSources, resolveTypeScriptMounts, stageTypeScript, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
@@ -73,7 +74,7 @@ const rawOutput = pathOption('--out') ?? webBuildPath(callerCwd, defaultOut), ou
 requireWebOutput(output, inputFlags);
 // Before anything reads a package: the dev loop runs this build directly, not through resolveApp (#115).
 try { installedFileDependencies(appDir); } catch (error) { await fail(`error: ${error.message}`, 1); }
-const manifest = readManifest(appDir, app);
+const manifest = claimVariant(appDir, () => readManifest(appDir, app));
 const servedFrame = frame && args.includes('--serve-frame');
 const siteBase = servedFrame ? frameURL(basename(frame, '.contract')) + '/' : manifest.host?.web?.base ?? "/";
 if (siteBase !== "/" && planPath) throw new Error("host.web.base: native update bakes require /; build the standalone JS site without --plan");
@@ -116,8 +117,8 @@ mkdirSync(gen);
 const planFile = resolve(gen, 'app.plan'), input = planPath ? planFile : contractPath ?? resolve(appDir, 'app.contract');
 const manifestNotes = [];
 // The selected variant's name and icons (LLP 1030.008 D9); its development store is its own.
-const selected = manifest.variants ? readManifest(appDir, app) : manifest, resolvedAppId = opt('--resolved-app-id') ?? selected.app.id, runtimeAppId = production ? selected.app.id : resolvedAppId;
-const webManifest = webAppManifest(selected, selected.app?.name ?? selected.name, manifestNotes, appDir);
+const resolvedAppId = opt('--resolved-app-id') ?? manifest.app.id, runtimeAppId = production ? manifest.app.id : resolvedAppId;
+const webManifest = webAppManifest(manifest, manifest.app?.name ?? manifest.name, manifestNotes, appDir);
 if (manifestNotes.length) await flushOut(process.stdout, `${manifestNotes.join('\n')}\n`);
 // Rust data: the app's own module (`rust.module`), or a module generated
 // from the source app.json's `rust.data` names (host/web-js/module.mjs).
@@ -220,7 +221,7 @@ const rustMissing = async (error) => { if (!error.rustMissing) throw error; cons
 let compiler;
 try { compiler = runtimeCtx.compiler ?? webCompiler(checkOnly ? { sayKept() {} } : undefined); } catch (error) { await rustMissing(error); }
 let planCosts = ''; // the compiler's line of plan code by component, for the size warning at the end
-const webTarget = !args.includes('--native') && targetsWeb(selected, appDir);
+const webTarget = !args.includes('--native') && targetsWeb(manifest, appDir);
 const entryArgs = planPath ? ['--entries', resolve(gen, 'entry-plans')] : [];
 async function compilePlan(undrawn, source = input, answers = null, writeTypes = appTypes) {
   rmSync(resolve(gen, 'canvas2d.flag'), { force: true });
@@ -318,7 +319,7 @@ if (ts && unregistered.length && !captured.facts.exported.includes('draw')) {
 let serverApp = './app.js';
 if (rust && !planPath) {
   const baked = await bakeRustPlan({
-    app, planFile, gen, out, builtModule, selected, runtimeAppId,
+    app, planFile, gen, out, builtModule, selected: manifest, runtimeAppId,
     production, devReload, mixed, rustSources, tsStage, version,
   }).catch(rustMissing);
   if (baked) {
@@ -396,6 +397,7 @@ const hasProvenance = hasToolProvenance || ts || rustLinked || plan.includes('./
 flagFalse('rt.js', [['LISTS', hasLists], ['SCROLL_COMMANDS', hasScrollCommands], ['FULLSCREEN_COMMAND', hasFullscreen], ['STORE_WRITES', hasStoreWrites]]);
 flagFalse('resources.js', [['STORE_WRITES', hasStoreWrites]]);
 flagFalse('clock.js', [['PROVENANCE', hasProvenance], ['TOOL_PROVENANCE', hasToolProvenance]]);
+if (themeColorInert({ otherWriter, plan, planCss: readFileSync(resolve(gen, 'app.css'), 'utf8'), planPath, production, stagedBake, manifest, webThemeColors, webHead })) { vgen.write('theme-color.js', NOOP_THEME_COLOR); flagFalse('said.js', [['THEME_COLOR', false]]); flagFalse('document.js', [['THEME_COLOR', false]]); if (!languages && plan.includes('syncThemeColor();')) writeFileSync(resolve(gen, 'app.js'), plan.replace('syncThemeColor();', '')); }
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
 { const lower = hostSrc(resolve(here, 'lower.js')); vgen.write('lower.js', withRuntimeStamp(lower, runtime.map(f => ({ path: f, text: f === 'lower.js' ? lower : vgen.read(f) })))); }
@@ -448,10 +450,9 @@ async function typecheck(checking) {
   // The bake's optional data exports (js/bake/src/lib.rs `OPTIONAL_ENTRY`).
   // The web host supplies its own Canvas 2D seam.
   const optional = "import type { Overlay } from './app.contract.d.ts';\ntype Optional<K extends string> = K extends keyof typeof app ? (typeof app)[K] : undefined;\nexport const overlay: Overlay | undefined = (app as { overlay?: unknown }).overlay as Optional<'overlay'>;\nexport const tools = (app as { tools?: unknown }).tools as Optional<'tools'>;\n";
-  const id = runtimeAppId; // The page's id is the resolved app id; app.ts's own is checked against it below.
   if (fixture) writeFileSync(pageAppTs, frameAnswer(fixture, answerType));
   const provider = fixture ? './__exact_frame' : './app';
-  writeFileSync(resolve(stage, '__exact_entry.ts'), `import * as app from '${provider}';\n${answerType}\nexport const appId: string = ${JSON.stringify(id)};\nexport const grants: string = app.grants;\nexport const answer: TypeScriptAnswer = app.answer;\n` + optional
+  writeFileSync(resolve(stage, '__exact_entry.ts'), `import * as app from '${provider}';\n${answerType}\nexport const appId: string = ${JSON.stringify(runtimeAppId)};\nexport const grants: string = app.grants;\nexport const answer: TypeScriptAnswer = app.answer;\n` + optional
     + "export const draw: ((...call: never) => unknown) | undefined = (app as { draw?: unknown }).draw as Optional<'draw'>;\nexport const surfaces = (app as { surfaces?: unknown }).surfaces as Optional<'surfaces'>;\n");
   if (real !== tsStage) throw new Error(`the TypeScript stage moved: ${real}`);
   const { rolldown } = await import('rolldown');
@@ -540,7 +541,7 @@ const grants = ts ? tsModule.grants : '';
 // bake/src/receipt.rs), refused here as well, so the web loop fails where a
 // native build would (files diary F13).
 if (ts) {
-  const resolved = runtimeAppId === selected.app.id ? selected : { ...selected, app: { ...selected.app, id: runtimeAppId } };
+  const resolved = runtimeAppId === manifest.app.id ? manifest : { ...manifest, app: { ...manifest.app, id: runtimeAppId } };
   const problems = [
     ...['__exact_backend_source.json', '__exact_backend.json', '__exact_code_warnings.json', '__exact_packages.json', '__exact_entry.ts', '__exact_tsconfig.json', '__exact_config.mjs', '__exact_binding.mjs', '__exact_env.mjs', '__exact_launch_setting.mjs', '__exact_portable.mjs', '__exact_facts.mjs', '__exact_grants.json', '__exact_env.json', '__exact_env_values.json', '__exact_paths.json', '__exact_declarations.json', '__exact_canvas.js', '__exact_canvas.d.ts', 'app.js']
       .filter(name => existsSync(resolve(appDir, name))).map(name => `${name} is reserved for the producer`),
@@ -592,7 +593,11 @@ const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'),
 // once the page has loaded is a new face to Chromium, which asks for its file again and decides `font-display:
 // optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
 // uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
-const faces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(faces.length);
+const declaredFaces = /^(?:@font-face\{(?:[^}"]|"(?:[^"\\]|\\.)*")*\})*/.exec(compiled)[0], css = compiled.slice(declaredFaces.length);
+// app.json host.web.fontDisplay: the faces' `font-display` in place of `optional`, whose block period ends before a
+// font on a slow first visit arrives, so that page view never shows it (CSS Fonts 4 §2.4).
+const fontDisplay = manifest.host?.web?.fontDisplay;
+const faces = fontDisplay ? declaredFaces.replaceAll('font-display:optional}', `font-display:${fontDisplay}}`) : declaredFaces;
 if (css.includes('@font-face{') && analyze(css).some(([, rule]) => rule.startsWith('@font-face{'))) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
@@ -637,87 +642,70 @@ vgen.write('main.js', [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  `import { data, journal, clock, inflight, Views, viewId, After${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', commit, Resources, DEVELOPMENT_STORE, statePrefix, secretPrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
   ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), secretPrefix(), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(runtimeAppId)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
   ...(production ? [] : ["import { develop } from './perf.js';"]),
   // A data module's answers, watched from before the app asks (seam.js).
   ...(production || !asks ? [] : ["import { seam } from './perf.js';", 'seam();']),
-  ...(time ? [
-    "import { timeFields } from './facts.js';",
-    "import { reportTime, reportPlace } from './navigation.js';",
-    "data.reserved = { exactTime: (_, a, name) => {",
-    "  const [epochAtZero, utcOffset] = reportTime(clock.now), [locale, timeZone, seed, formatLocale] = reportPlace().split('\\0');",
-    "  return timeFields(name, { epochAtZero, utcOffset, locale, timeZone, seed: Number(seed), formatLocale: formatLocale || locale, resolvedLocale: resolvedLocale() });",
-    "} };",
-    // The zone's offset follows the clock (habits F6): a timer, a `then` or the agent's `clock` that finds the offset
-    // at its instant changed (a DST change, a new zone) answers `exactTime` again first (LLP 1027.000.000 D2).
-    "let told = reportTime(clock.now)[1];",
-    "Clocked.push(() => { const o = reportTime(clock.now)[1]; if (o === told) return; told = o; commit(() => { for (const r of Resources) if (r.source === 'exactTime' || r.clock) R(r); }, 'time'); });",
-  ] : []),
+  ...(time ? ["import { installExactTime } from './facts.js'; import { reportPlace } from './navigation.js'; installExactTime();"] : []),
   ...(ts ? ["import './ts-link.js';", ...(!production ? ["import './ts-seed.js';"] : []), ...(seamLazy ? [
     "import { seam } from './ts-load.js';",
     'const loadSeam = seam(data, inflight, journal, clock);',
   ] : [`import { install as ts${production ? '' : ', watchState'} } from './ts-data.js';`, `ts(data, ${JSON.stringify(rustSources)}${pageModules ? ", () => import('./native.js')" : ''});`, "import { answering } from './ts-fetch.js';"])] : []),
   // File commands can run before the lazy Rust module has loaded.
   ...rustAdmissionImports, ...rustAdmission,
-  ...(ts && !production ? ['Object.assign(globalThis.exact ??= {}, { watchState });'] : []),
-  // The schemes `openURL` may hand to the browser beyond its own (app.json `open_url`, navigation.js `declaredScheme`).
-  ...(manifest.open_url?.schemes?.length ? [`Object.assign(globalThis.exact ??= {}, { openSchemes: ${JSON.stringify(manifest.open_url.schemes)} });`] : []),
   // Before the first render, whose hatched nodes read them (hatches.js `ht`, `page`): the hatch words the web handles,
   // when app.json gives words their platforms (LLP 1075.003.000.001 §4.3, §5: a word it leaves out is shown and never
   // called), and whether the app has a page module at all (none: no module artifact is asked for).
-  ...(hasGpuArtifacts ? [`Object.assign(globalThis.exact ??= {}, { compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production} });`] : []),
-  `Object.assign(globalThis.exact ??= {}, { pageModule: ${pageModules}${manifest.hatches && !Array.isArray(manifest.hatches) ? `, hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}` : ''} });`,
+  `const exact = Object.assign(globalThis.exact ??= {}, { ${[ts && !production && 'watchState', manifest.open_url?.schemes?.length && `openSchemes: ${JSON.stringify(manifest.open_url.schemes)}`, hasGpuArtifacts && `compat: { inputs: { gpuModules: ${JSON.stringify(Object.fromEntries(declaredGpu.map(m => [m.name, m.surfaces])))} } }, production: ${production}`, `pageModule: ${pageModules}`, manifest.hatches && !Array.isArray(manifest.hatches) && `hatchWords: ${JSON.stringify(hatchWords(manifest, 'web'))}`].filter(Boolean).join(', ')} });`,
   // Launch marks install before the app boots; marks.js loads the services after startup.
   ...(launchWeb.length ? ["import { install as launchMarks } from './marks.js';", `const marks = launchMarks(${JSON.stringify(launchWeb.map(m => ({ name: m.name, url: `./${contentFiles[`launch/${m.name}/service.js`]}`, config: { ...(manifest.moduleConfig?.[m.name] ?? {}), 'app.CFBundleIdentifier': manifest.app?.id, 'app.CFBundleName': manifest.app?.name, 'app.CFBundleShortVersionString': manifest.version, 'fact.development': !production } })))});`] : []),
   ...(languages ? [`import {languageTables} from './app.js'; import {prepareLanguages, renderedAnswers} from './language-assets.js'; const inLanguage = prepareLanguages(languageTables, ${args.includes('--inline') ? 'document.baseURI' : 'import.meta.url'});`] : []),
   "const finish = state => {",
   ...(launchWeb.length ? ["  marks.mounted();"] : []), ...(pageModules && !ts ? ["  if (typeof requestAnimationFrame === 'function') painted().then(() => import('./native.js')).then(m => m.pageModule({ changed() {}, agent: clock.agent, now: () => clock.now })).catch(e => journal.push(`t=${clock.now} native: ${e.message}`)); // with no app.ts to connect the page module (ts-data.js)"] : []),
   ...(devReload ? ["  finishDev(); globalThis.__exactDevFirstCommit?.();"] : []),
-  `  Object.assign(globalThis.exact ??= {}, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
+  `  Object.assign(exact, { ready: true, journal, clock, views: Views, viewId, After${production ? '' : ', advance, commit, data, state, inflight, heldAsks, heldReplies, resources: Resources, mutations: Mutations, writes: writeRecords'} });`,
   // A development page counts its work and samples its frames (LLP 1079); the agent adapter, only when the agent drives it,
   // else its passive reads, which the dev loop's attach bridge loads once a person allows an agent (LLP 1012.000 D2).
   // The served plan's digest, which a development page's `perf` names (LLP 1079 D2).
-  ...(production ? [] : [`  globalThis.exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(planFile)).digest('hex'))};`, "  globalThis.exact.goTo = goTo;", "  develop(globalThis.exact).catch(console.error);", "  if (clock.agent) globalThis.exact.ready = import('./agent.js').then(m => m.install(globalThis.exact));", "  else globalThis.exact.attachReads = () => import('./agent.js').then(m => m.install(globalThis.exact, { passive: true }));"]),
+  ...(production ? [] : [`  exact.plan = ${JSON.stringify(createHash('sha256').update(readFileSync(planFile)).digest('hex'))};`, "  exact.goTo = goTo;", "  develop(exact).catch(console.error);", "  if (clock.agent) exact.ready = import('./agent.js').then(m => m.install(exact));", "  else exact.attachReads = () => import('./agent.js').then(m => m.install(exact, { passive: true }));"]),
   ...(containerHatches ? ["  requestAnimationFrame(() => requestAnimationFrame(() => import('./hatches.js').then(m => m.containers())));"] : []),
-  symbolsFirst ? "  const owed = first(); if (owed) { const was = globalThis.exact.ready; globalThis.exact.ready = owed.then(() => was === true ? (globalThis.exact.ready = true) : was); } booted?.(globalThis.exact.ready);" : "  booted?.(globalThis.exact.ready);",
+  symbolsFirst ? "  const owed = first(); if (owed) { const was = exact.ready; exact.ready = owed.then(() => was === true ? (exact.ready = true) : was); } booted?.(exact.ready);" : "  booted?.(exact.ready);",
   "};",
   "const start = defer => { const state = app(defer); if (state !== null) finish(state); };",
   // Plan faces (`ExactPlanStack<n>`, src/faces.rs, boot-fonts.js) wait up to 100 ms before the first render,
   // matching the wasm host's barrier (glue.js prepareFonts); while boot waits, `exact.ready` is a promise.
-  ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : ['const fonts = null;']),
-  ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { loadBakedMarkdown } from './markdown.js';", 'const mdData = loadBakedMarkdown();'] : ['const mdData = null;']),
-  "let booted, bootFailed; if (fonts) (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });",
+  ...(faces ? [`import { waitForFaces${documents ? ', beforeSheetSwap' : ''} } from './boot-fonts.js';`, 'const fonts = waitForFaces();'] : []),
+  ...(existsSync(resolve(gen, 'markdown.flag')) ? ["import { loadBakedMarkdown } from './markdown.js';", 'const mdData = loadBakedMarkdown();'] : []),
+  `let booted, bootFailed;${faces ? ' exact.ready = new Promise((r, j) => { booted = r; bootFailed = j; });' : ''}`,
   // What armed itself at module load (sounds' output, a native page module's connection) reads `clock.agent` in a
   // callback that a font wait lets run before the first render, where `mount` sets it: set it now. A production page
   // never enters agent mode (LLP 1069.007 D2): its entry leaves `clock.agent` false here and below, and holds no early
   // animation.
-  ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
+  ...(production || !faces ? [] : ["clock.agent = agentMode();"]),
   // A rendered page's sheet holds only its matched rules (LLP 1048.007 D4): fetch `style.css` at boot (high
   // priority, `media: 'not all'`, setting the sheet's media so WebKit never re-fetches `no-store`); on WebKit,
   // disable errored plan faces and defer the swap until face cleanup finishes (expo/exact#3657).
-  ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
-  `const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = ${faces ? "() => (l.sheet ? beforeSheetSwap(fonts, () => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }) : r())" : "() => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }"}; l.onerror = r; ${faces ? 'beforeSheetSwap(fonts); ' : ''}page.before(l); });`,
+  ...(documents ? ["const doc = typeof document === 'object' && document, page = doc && doc.querySelector('style[data-exact-page]');",
+  `const sheet = page && new Promise(r => { const l = Object.assign(doc.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = ${faces ? "() => (l.sheet ? beforeSheetSwap(fonts, () => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }) : r())" : "() => { if (l.sheet) { l.sheet.media.mediaText = 'all'; page.remove(); } r(); }"}; l.onerror = r; ${faces ? 'beforeSheetSwap(fonts); ' : ''}page.before(l); });`,
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it
   // imported this; the first render waits for them. Where they do not come (no longer kept, a failed fetch, a body
   // that cannot be read) the element stays empty, and the page is built afresh (page-checkpoint.js `read`).
-  `const named = typeof document === 'object' && document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
-  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (globalThis.exact?.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : ['const sheet = null, answers = null;']),
+  `const named = doc && doc.querySelector('script[type=\"application/vnd.exact.checkpoint\"]${languages ? '' : '[data-src]'}');`,
+  languages ? "const answers = named && renderedAnswers(named);" : "const answers = named && (exact.answers ?? fetch(named.dataset.src).then(r => r.ok ? r.text() : null).catch(() => null)).then(t => { if (t) named.textContent = t; });"] : []),
   // Agent random streams initialize synchronously in ts-seed.js before app.ts evaluates (LLP 1195.000 D2.5). The source
   // types decode a launch or checkpoint `answer source` (faults.js `takeSourceAnswer`), so the first render waits for
   // them past the language deadline; outside the agent `seeded` is null and adds no wait.
-  `const seeded = ${production ? 'null' : `agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || typeof document === 'object' && !!document.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null`};`,
+  ...(production ? [] : [`const seeded = agentMode() && (new URL(location.href).searchParams.has('failFetch')${documents ? " || doc && !!doc.querySelector('script[type=\"application/vnd.exact.checkpoint\"]')" : ''}) ? import('./agent-names.js').then(m => { globalThis.__exactSourceTypes = m.sourceTypes; }) : null;`]),
   // The language deadline bounds the waits, not the one-time work, which then has its own task with the sheets there are.
-  `const aheadOf = ${once.length || pictures ? `waits => ahead([${once}], waits)` : '() => null'}, prepared = ${languages ? 'null' : 'aheadOf([fonts, sheet, answers, seeded, mdData])'};`,
-  `if ((sheet || answers || seeded || mdData || prepared${languages ? " || inLanguage" : ""}) && !fonts) { (globalThis.exact ??= {}).ready = new Promise((r, j) => { booted = r; bootFailed = j; });${production ? '' : ' clock.agent = agentMode();'} }`,
-  languages ? `const go = (f, module) => { const waits = Promise.all([answers, seeded, mdData, Promise.race([Promise.all([fonts, sheet, module]), globalThis.exact.languageLaunch.deadline])]); return (aheadOf([waits]) ?? waits).then(() => inLanguage(f)).catch(e => { bootFailed?.(e); const l = globalThis.exact.languageLaunch; l?.finish(); l?.report('adoption failed: ' + e, document.documentElement.lang); throw e; }); };` : `const waits = [fonts, sheet, answers, seeded, mdData, prepared].filter(Boolean), go = f => waits.length ? Promise.all(waits).then(f).catch(e => { bootFailed?.(e); }) : f();`,
+  ...mainBootWaits({ faces, documents, production, hasMd: existsSync(resolve(gen, 'markdown.flag')), languages, once, pictures }),
   // Under the agent, an animation the first renders start (an indeterminate progress's turn) is held at the clock it
   // began at after each commit, before a frame shows it, until agent.js, which loads after the first render, takes it
   // (its `register`): never left on the browser's clock, nor turned on the compositor first (LLP 1069.001: a spinner
   // follows the agent's clock), as the wasm host holds each commit's at once.
-  ...(production ? [] : ["if (agentMode()) { const early = (globalThis.exact ??= {}).early = new WeakMap(); After.push(globalThis.exact.holdEarly = () => { let held = false; for (const a of document.getAnimations()) if (!early.has(a) && !globalThis.__exactClipPrecedence?.isShadow(a) && a.id !== '__exact_clip_shadow' && a.playState === 'running' && a.timeline instanceof DocumentTimeline) { early.set(a, clock.now); a.pause(); a.currentTime = 0; held = true; } if (held) globalThis.__exactClipPrecedence?.sync(); }); }"]),
+  ...(production ? [] : ["if (agentMode()) { const early = exact.early = new WeakMap(); After.push(exact.holdEarly = () => { let held = false; for (const a of document.getAnimations()) if (!early.has(a) && !globalThis.__exactClipPrecedence?.isShadow(a) && a.id !== '__exact_clip_shadow' && a.playState === 'running' && a.timeline instanceof DocumentTimeline) { early.set(a, clock.now); a.pause(); a.currentTime = 0; held = true; } if (held) globalThis.__exactClipPrecedence?.sync(); }); }"]),
   ...(rustLinked ? [
     // Rust data: loaded after first pixel, asked synchronously once ready; a plan with a resource that has no compiled
     // value waits for it. Counted in flight, so `clock settle` waits for the source to be ready.
@@ -727,11 +715,15 @@ vgen.write('main.js', [
     // resource keeps what it shows and `failed` is true. A mixed app starts anyway, app.ts answering the rest.
     "let unloaded = null;",
     `const load = () => import('./${rustHost.loader}')` + ".then(m => m.install(data, sources)).catch(e => { unloaded = `the Rust module did not load: ${e?.message ?? e}`; journal.push(`t=${clock.now} ${unloaded}`); }).finally(() => inflight.n--);",
-    "const fail = () => { if (!unloaded) return; const ts = data.ts, owns = data.rustSources; data.answer = (source, ...a) => { if (!ts || owns.has(source)) throw new Error(unloaded); return ts(source, ...a); }; for (const f of data.q.splice(0)) f(); };",
+    ts
+      ? "const fail = () => { if (!unloaded) return; const ts = data.ts, owns = data.rustSources; data.answer = (source, ...a) => { if (!ts || owns.has(source)) throw new Error(unloaded); return ts(source, ...a); }; for (const f of data.q.splice(0)) f(); };"
+      : "const fail = () => { if (!unloaded) return; data.answer = () => { throw new Error(unloaded); }; for (const f of data.q.splice(0)) f(); };",
     "inflight.n++;",
     // Required Wasm (`wait` or mixed) stays outside `languageLaunch.deadline`: starting before it installs would fail unresolved `else` rows.
     // On an unawaited launch, a required fallback cache miss defers mounting until Wasm installs (`data.deferBoot`).
-    `if ((typeof wait === 'function' ? wait() : wait) || ${mixed}) load().then(() => go(() => { start(); fail(); })); else go(() => { let deferred = null; data.deferBoot = true; try { start(resume => { deferred = load().then(() => { fail(); finish(resume()); return globalThis.exact.ready; }); if (!booted) { (globalThis.exact ??= {}).ready = deferred;${production ? '' : ' clock.agent = agentMode();'} } }); } finally { data.deferBoot = false; } if (deferred) return deferred; requestAnimationFrame(() => setTimeout(() => load().then(fail))); });`,
+    mixed
+      ? "load().then(() => go(() => { start(); fail(); }));"
+      : `if (typeof wait === 'function' ? wait() : wait) load().then(() => go(() => { start(); fail(); })); else go(() => { let deferred = null; data.deferBoot = true; try { start(resume => { deferred = load().then(() => { fail(); finish(resume()); return exact.ready; }); if (!booted) { exact.ready = deferred;${production ? '' : ' clock.agent = agentMode();'} } }); } finally { data.deferBoot = false; } if (deferred) return deferred; requestAnimationFrame(() => setTimeout(() => load().then(fail))); });`,
   ] : [seamLazy ? `if (typeof document === 'object' && !document.querySelector('script[type="application/vnd.exact.checkpoint"]')) ${languages ? "go(start, loadSeam());" : "loadSeam().then(() => go(start));"} else go(start);` : 'go(start);']),
   // Build-split chunks no head preloads run when a piece is first used, which may be offline. The entry prepares them
   // as it starts: a `modulepreload` each, not run, at low priority behind the sheet and the fonts its first render
@@ -742,6 +734,7 @@ vgen.write('main.js', [
 ].join('\n'));
 for (const f of ['agent.js', 'boot-fonts.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-reveal.js', 'list-slack.js', 'list-visible.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 vgen.bindConstants([['modules.js', 'APP_ASSETS', appAssets]]);
+flagFalse('modules.js', unusedModuleForms(parsedPlan().program).map(name => [name, false]));
 const checkpointSource = hostSrc(resolve(here, 'page-checkpoint.js')), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';";
 if (!checkpointSource.includes(checkpointFaultImport)) throw new Error('page-checkpoint.js no longer imports checkpointFaults');
 const checkpointFlags = [...!pageModules ? ['PAGE_MODULE'] : [], ...!bootAutofocus ? ['BOOT_AUTOFOCUS'] : [], ...!earlyFocus ? ['EARLY_FOCUS'] : []];
@@ -1008,10 +1001,21 @@ const ownGeneratedModule = id => typeof id === 'string' && isAbsolute(id) && gen
 // Both bundles lower `async` so an answer's context survives its awaits (`asyncContext`, LLP 1133.002 D14). Rolldown supplies
 // every helper the lowering emits. A native module's web implementation is the page's, as an app's own page module is.
 const implementationRoots = [...webImplementations(appDir, moduleFlag.extensions).values()].map(at => dirname(realpathSync.native(at)));
+const scopedId = id => ts && isAbsolute(id) && /\.[cm]?[jt]sx?$/.test(id) && !ownGeneratedModule(id)
+  && !implementationRoots.some(root => inside(id, root) || inside(realpathSync.native(id), root));
+// Two hooks, so that Rolldown chains their maps for a size report (`--sizes`): the lowering, then the scoping below,
+// whose injected imports move every line after them.
+const loweredModule = (code, id) => {
+  if (!scopedId(id)) return null;
+  // The stage's normalized configuration, never one found beside the file: a
+  // mount's own `tsconfig.json` may extend a file outside the mount.
+  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'), sourcemap: sizes,
+    ...lowered, helpers: { mode: 'Runtime' } });
+  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
+  return sizes ? { code: transformed.code, map: transformed.map } : transformed.code;
+};
 const scopedModule = (code, id) => {
-  if (!ts || !isAbsolute(id) || !/\.[cm]?[jt]sx?$/.test(id)) return null;
-  if (ownGeneratedModule(id)) return null;
-  if (implementationRoots.some(root => inside(id, root) || inside(realpathSync.native(id), root))) return null;
+  if (!scopedId(id)) return null;
   // And ts-fetch.js's bindings: the clock and Math.random refused by name (LLP 1027.000 D3), an answer's own timers
   // (D1) with every other timer refused, the scheduler's yield (LLP 1141.001 D10), the browser's own I/O refused,
   // as the wasm target's realm refuses it, and code from a string, which throws as on Hermes (`eval`, which no
@@ -1022,25 +1026,20 @@ const scopedModule = (code, id) => {
   // The DOM, unshimmed Node globals, and absent I/O constructors match Hermes (LLP 1195.000 D1.3, D1.4).
   const absent = ['window', 'self', 'frames', 'parent', 'top', 'opener', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
     'indexedDB', 'HTMLElement', 'Element', 'getComputedStyle', 'customElements', 'alert', 'Buffer', 'global', 'XMLHttpRequest', 'WebSocket', 'EventSource'];
-  // The stage's normalized configuration, never one found beside the file: a
-  // mount's own `tsconfig.json` may extend a file outside the mount.
-  const transformed = transformSync(id, code, { tsconfig: resolve(tsStage, '__exact_tsconfig.json'),
-    ...lowered, helpers: { mode: 'Runtime' } });
-  if (transformed.errors.length) throw new Error(transformed.errors.map(e => e.message).join('\n'));
   // Choose the alias after JSX lowering, which turns tags and pragma references into identifiers.
   const names = new Set();
-  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, transformed.code).program);
+  new Visitor({ Identifier: node => names.add(node.name) }).visit(parseSync(id, code).program);
   let evalName = '__exact_eval';
   for (let suffix = 1; names.has(evalName); suffix++) evalName = `__exact_eval${suffix}`;
   // `define` makes a free `eval` (`eval(…)`, `(0, eval)(…)`) this fresh name, which inject imports as ts-fetch.js's
   // stand-in: an import, so a parameter or local named `globalThis` cannot stand between. Rolldown's type comment says
   // define runs after inject; in one transform as here (rolldown 1.2.9), inject still imports the name define wrote.
   // Pinned by host/web-js/build.test.mjs "a page rendered at build runs no code from a string…".
-  const result = transformSync(id, transformed.code, { tsconfig: false, define: { eval: evalName, 'import.meta.exactPageAdmits': 'undefined' }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
+  const result = transformSync(id, code, { tsconfig: false, sourcemap: sizes, define: { eval: evalName, 'import.meta.exactPageAdmits': 'undefined' }, inject: { ...Object.fromEntries(bound.map(name => [name, [resolve(gen, name === 'fetch' && fetchRefused ? 'ts-fetch-refused.js' : 'ts-fetch.js'), name]])),
     ...Object.fromEntries(absent.map(name => [name, [resolve(gen, 'ts-fetch.js'), 'absent']])),
     [evalName]: [resolve(gen, 'ts-fetch.js'), 'eval'], globalThis: [resolve(gen, 'ts-fetch.js'), 'appGlobal'] } });
   if (result.errors.length) throw new Error(result.errors.map(e => e.message).join('\n'));
-  return result.code;
+  return sizes ? { code: result.code, map: result.map } : result.code;
 };
 // Both bundles take app.ts and its packages from the checked capture alone.
 const replay = ts ? (await import(resolve(root, 'js/bake/src/typescript.mjs'))).replayCaptured(tsStage,
@@ -1063,14 +1062,15 @@ const scopedPlugins = () => [vgen.plugin(), ...(replay ? [replay.rolldown] : [])
   // would drop each one a bundle imports only to run (ts-link.js). A hook's `true` has Rolldown read the module's own
   // statements whatever a package says; `treeshake.moduleSideEffects` would also hold one imported and unused (faults.js).
   { name: 'exact-own-effects', transform: { filter: { id: ownGenIdRe }, handler: (_code, id) => ownGeneratedModule(id) ? { moduleSideEffects: true } : null } },
-  ...(ts ? [{ name: 'source-grants', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: scopedModule } }, asyncContext()] : [])];
+  ...(ts ? [{ name: 'source-lowering', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: loweredModule } },
+    { name: 'source-grants', transform: { filter: { id: /\.[cm]?[jt]sx?$/ }, handler: scopedModule } }, asyncContext()] : [])];
 const onLog = (level, log) => {
   if (level === 'warn' && log.code === 'IMPORT_IS_UNDEFINED' && optionalHookWarning(log.id, log.message)) return;
   console.error(log.message);
 };
 // The renderer uses vm.Script, which cannot parse import.meta. Inline dynamic imports into its single script.
 const markdownReaders = existsSync(resolve(gen, 'markdown.flag'));
-const { choosesScheme, persisted = [[], []], commitTraps = false } = await import(pathToFileURL(resolve(gen, 'names.js')).href + `?n=${++importNonce}`);
+const { choosesScheme, persisted = [[], []], commitTraps = false, offersTools = false } = await import(pathToFileURL(resolve(gen, 'names.js')).href + `?n=${++importNonce}`);
 const versionDefines = { 'globalThis.__exactFetchSelf': String(fetchSelfGranted), 'globalThis.__exactVersion': JSON.stringify(version.version), 'globalThis.__exactBuildNumber': JSON.stringify(version.buildNumber), 'globalThis.__exactProduction': JSON.stringify(version.production), 'globalThis.__exactCommitTraps': String(commitTraps) };
 const literalModuleURLs = code => [...code.matchAll(/new\s+URL\(\s*['"]([^'":/#][^'"]*)['"]\s*,\s*import\.meta\.url\s*\)/g)].map(match => match[1]);
 const moduleImports = code => new Bun.Transpiler({ loader: 'js' }).scanImports(code).map(entry => entry.path).filter(path => path.startsWith('.'));
@@ -1168,7 +1168,7 @@ for (const [name, bytes] of [
 for (const [name, { bytes }] of storageLazy ?? []) if (bytes != null) named(name, bytes);
 // Exact's own modules, where the bundles rewrite a quoted old name: not the app's TypeScript or the compiled contract,
 // whose strings are the author's.
-const exactModule = id => generatedRoots.some(root => inside(id, root) && id !== resolve(root, 'app.js') && id !== resolve(root, 'app.server.js')) && !inside(id, tsStage);
+const exactModule = id => generatedRoots.some(root => inside(id, root) && id !== resolve(root, 'app.js') && id !== resolve(root, 'app.server.js') && id !== resolve(root, 'webmcp.js')) && !inside(id, tsStage);
 // The sheet (LLP 1047.003 D1): the whole sheet's rules but those that need, inside `#exact-root`, a tag or an
 // attribute that neither the compiled plan nor Exact's code the page runs writes (page-style.mjs `absent`,
 // writers.mjs). That code is Exact's modules that Rolldown puts in either bundle, read as staged (the app's
@@ -1233,17 +1233,18 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
   const b = await rolldown({ ...bundleOptions, input: resolve(gen, 'main.js'), tsconfig: ts ? resolve(tsStage, '__exact_tsconfig.json') : false, transform: { ...bundleOptions.transform, define: { ...bundleOptions.transform.define, ...versionDefines, 'import.meta.exactPageAdmits': 'undefined', 'globalThis.__exactRender': 'false' } },
     plugins: [...scopedPlugins(), ...filteredContentNames(), prepareChunks, ...(args.includes('--inline') ? [inlineScript()] : [])], logLevel: 'warn', onLog });
   let sizeReport = null;
-  const built = await b.write({ dir: out, format: 'esm', minify: true,
+  const built = await b.write({ dir: out, format: 'esm', minify: !devReload,
     ...(sizes ? { sourcemap: 'hidden', sourcemapExcludeSources: true, plugins: [{ name: 'exact-launch-sizes', generateBundle(_, bundle) {
       for (const chunk of Object.values(bundle)) if (chunk.type === 'chunk') {
         if (chunk.isEntry) sizeReport = entrySizeReport(chunk, out);
-        delete bundle[chunk.sourcemapFileName];
+        // EXACT_KEEP_SIZES_MAP keeps it beside the page, for a coverage join (positions to source lines).
+        if (!process.env.EXACT_KEEP_SIZES_MAP) delete bundle[chunk.sourcemapFileName];
       }
     } }] } : {}), comments: false, entryFileNames: 'app-[hash].js', chunkFileNames: '[name]-[hash].js',
     // The seam's chunk and split runtime chunk too (LLP 1047.003 D6, LLP 1213 D1): a page loads them at once.
     postBanner: (chunk) => chunk.isEntry || chunk.name === 'runtime' || chunk.moduleIds.includes(resolve(gen, 'ts-data.js')) ? '//# allFunctionsCalledOnLoad' : undefined,
     // An `--inline` build is one bundle; non-inline builds split the stable runtime into its own chunk (LLP 1213 D1).
-    ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen }) });
+    ...runtimeManualChunks({ inline: args.includes('--inline'), devReload, ts, pageAppTs, planLength: plan.length, ownGeneratedModule, gen, hasWebmcp: existsSync(resolve(gen, 'webmcp.js')) }) });
   if (sheetNote) await outLine(sheetNote);
   if (sizeReport) await outLine(sizeReport);
   if (devReload && ts) for (const chunk of built.output.filter(file => file.type === 'chunk' && Object.keys(file.modules).includes(pageAppTs))) {
@@ -1290,6 +1291,7 @@ const [persistedApp, persistedWindow] = persisted, hasSecrets = secretNames.leng
 const stateMeta = persistedApp.length || persistedWindow.length || hasSecrets
   ? `<meta name="exact-state" content="${attr(headStatePrefix)}"${persistedApp.length ? ` data-app="${attr(persistedApp.join(' '))}"` : ''}${persistedWindow.length ? ` data-window="${attr(persistedWindow.join(' '))}"` : ''}${hasSecrets ? ` data-secret="${attr(headSecretPrefix)}"` : ''}>\n`
   : '';
+const webmcpMeta = offersTools ? '<meta name="exact-webmcp">\n' : '';
 // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).
 const icon = rewriteHtmlHrefAssets(webIconLinks(manifest, appDir, shell.match(/<link rel="icon"[^>]*>/)[0]), assets);
 const viewport = existsSync(resolve(gen, 'viewport.txt')) ? readFileSync(resolve(gen, 'viewport.txt'), 'utf8') : 'width=device-width, initial-scale=1';
@@ -1317,7 +1319,7 @@ writeFileSync(resolve(out, 'index.html'), `<!doctype html>
 <html lang="${attr(planLang || webManifest.lang)}">
 <meta charset="utf-8">
 <base href="${siteBase}">
-${agentMeta}${pageModules ? '<meta name="exact-native" content="./modules/index.js">\n' : ''}${schemeMeta}${stateMeta}<title>${attr(manifest.name)}</title>
+${agentMeta}${pageModules ? '<meta name="exact-native" content="./modules/index.js">\n' : ''}${schemeMeta}${stateMeta}${webmcpMeta}<title>${attr(manifest.name)}</title>
 <meta name="viewport" content="${viewport}">
 ${headLinks}${!planPath ? webThemeColors(manifest).map(l => l + '\n').join('') : ''}${colorSchemeMeta(interfaceStyle(manifest))}${icon}
 ${preloads}${faces && `<style data-exact-faces>${faces}</style>\n`}<style>${sheet}${launchBackground(manifest)}${splash.css}</style>

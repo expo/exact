@@ -420,8 +420,9 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 // A chord's modifiers (`Shift+Enter`, `Meta+s`) go down before
                 // its key and up after it, each its own key event, as a
                 // keyboard's are (Charlie, 2026-10-07; the web's `modifierEdges`).
-                let (_, key) = exact_runner::KeyModifiers::split(&chord);
-                let modifiers = chord_modifiers(&chord);
+                let Some((key, modifiers)) = driver_chord(&chord) else {
+                    return malformed(&format!("key: invalid Mod chord {chord}"));
+                };
                 let Some((code, logical)) = driver_key(key) else {
                     return malformed(&format!("key: unsupported key {key}"));
                 };
@@ -784,7 +785,11 @@ fn clock_within<D: DataSource>(
     }
     let (mut rounds, mut hatch_drains) = (0, 0);
     loop {
-        let (landed, e) = sensors::clock_framed(p, to, deadline);
+        let (landed, e) = if settle_to_end {
+            clock_settle_framed(p, &mut to, deadline)
+        } else {
+            sensors::clock_framed(p, to, deadline)
+        };
         if let Some(e) = e {
             let mut s = String::from("{\"error\":");
             exact_runner::json::quote(&format!("clock: {e}"), &mut s);
@@ -887,6 +892,54 @@ fn clock_within<D: DataSource>(
         }
         to = next;
     }
+}
+
+/// [`sensors::clock_framed`] during `clock settle`, stopping at each timed commit
+/// before `to` so motion removed or shortened by a timer ends at that commit's
+/// instant instead of seeking past it (#3242), while preserving request and frame order.
+fn clock_settle_framed<D: DataSource>(
+    p: &mut Presenter<D>,
+    to: &mut f64,
+    deadline: std::time::Instant,
+) -> (f64, Option<String>) {
+    for _ in 0..4096 {
+        let now = p.host().now();
+        let Some(due) = p
+            .host()
+            .runner()
+            .timer_due_ms()
+            .into_iter()
+            .chain(p.hatch_instant(*to))
+            .filter(|due| *due < *to)
+            .reduce(f64::min)
+        else {
+            return sensors::clock_framed(p, *to, deadline);
+        };
+        let step = due.max(now);
+        let (landed, e) = sensors::clock_framed(p, step, deadline);
+        if e.is_some() || landed < step {
+            return (landed, e);
+        }
+        if p.pending() && !wait_for_replies(p, deadline) {
+            return (p.host().now(), None);
+        }
+        if p.dirty() {
+            let _ = p.frame();
+        }
+        p.sync_surfaces();
+        let world = p.worlds(serde_json::json!({"op":"clock","settle":true}));
+        p.sync_surfaces();
+        let now = p.host().now();
+        *to = world
+            .iter()
+            .filter(|w| w["quiescent"] == false)
+            .filter_map(|w| w["settleAt"].as_f64())
+            .fold(now.max(settle(p).unwrap_or(now)), f64::max);
+        if now >= *to && !p.host().timer_due_by(*to) {
+            return (now, None);
+        }
+    }
+    sensors::clock_framed(p, *to, deadline)
 }
 
 /// [`clock_stepped`], stopping at each hatch instant on the way (LLP
@@ -1020,15 +1073,26 @@ const FKEYS: [&str; 24] = [
     "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
 ];
 
-/// A chord's modifiers in the order it names them (`Shift+Control+x` is
-/// Shift, then Control), as `(code, key)`; a modifier alone is the key.
-fn chord_modifiers(chord: &str) -> Vec<(&'static str, &'static str)> {
-    const PREFIXES: [(&str, (&str, &str)); 4] = [
+type DriverModifier = (&'static str, &'static str);
+
+/// Return the key and ordered (code, key) modifier edges. Painted hosts use
+/// Control for Mod, just as their aria-keyshortcuts bindings do (#4075).
+fn driver_chord(chord: &str) -> Option<(&str, Vec<DriverModifier>)> {
+    const PREFIXES: [(&str, DriverModifier); 5] = [
+        ("Mod+", ("ControlLeft", "Control")),
         ("Shift+", ("ShiftLeft", "Shift")),
         ("Control+", ("ControlLeft", "Control")),
         ("Alt+", ("AltLeft", "Alt")),
         ("Meta+", ("MetaLeft", "Meta")),
     ];
+    if chord.contains("Mod") {
+        let mut parts = chord.split('+');
+        if parts.clone().filter(|p| *p == "Mod").count() != 1
+            || parts.any(|p| matches!(p, "Control" | "Meta"))
+        {
+            return None;
+        }
+    }
     let (mut held, mut rest) = (Vec::new(), chord);
     while let Some((prefix, modifier)) = PREFIXES
         .iter()
@@ -1037,7 +1101,7 @@ fn chord_modifiers(chord: &str) -> Vec<(&'static str, &'static str)> {
         held.push(*modifier);
         rest = &rest[prefix.len()..];
     }
-    held
+    Some((rest, held))
 }
 
 /// A driver's key as `(KeyboardEvent.code, KeyboardEvent.key)`, the web

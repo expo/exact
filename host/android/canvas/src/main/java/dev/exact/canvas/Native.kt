@@ -43,9 +43,9 @@ object Native {
      * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
      * changes. Returns whether the report committed without refusal (or was queued before boot). */
     @JvmStatic external fun configure(
-        night: Boolean, fontScale: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
+        night: Boolean, fontScale: Float, rootFontSize: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int, materialSp: FloatArray?,
     ): Boolean
     /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
      * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
@@ -409,7 +409,7 @@ object Native {
     @JvmStatic external fun activities(report: String)
     /** A package's picture for request [id] (LLP 1133.019 D11 item 1): [bitmap], software `ARGB_8888`, or why there is
      * none ([error]) when it is null. On the host's thread. */
-    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?)
+    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, naturalWidth: Int, naturalHeight: Int, error: String?)
     /** Picture [source] changed, so it is asked for again, or was [revoked]: every box showing it is emptied. On the
      * host's thread. */
     @JvmStatic external fun pictureChanged(source: String, revoked: Boolean)

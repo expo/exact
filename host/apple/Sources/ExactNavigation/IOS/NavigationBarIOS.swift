@@ -245,7 +245,8 @@ extension NavigationHost {
     func layoutNavigation(_ stack: UIViewController) {
         #if os(iOS)
         if #unavailable(iOS 27.0), let nav = stack as? UINavigationController,
-           let top = nav.topViewController as? RouteController, top.waitsForInitialTitleLayout(in: nav) { return }
+           (nav.topViewController as? RouteController)?.waitsForInitialTitleLayout(in: nav) == true
+               || (nav.topViewController as? HeaderSearchResults)?.waitsForInitialTitleLayout(in: nav) == true { return }
         #endif
         stack.view.layoutIfNeeded()
     }
@@ -613,6 +614,7 @@ extension NavigationHost {
             if routesAuthoritative {
                 pass.routes = (replacesRoutes || depth == 1) ? routes : initialNavRoutes
                 pass.baselineNavRoutes = initialNavRoutes
+                if replacesRoutes { pass.replacesRoutes = true }
             }
             pass.baselineListRoot = initialListRoot
             if let splitListRoot {
@@ -819,7 +821,7 @@ extension NavigationHost {
                 let scroll = contentScrollView(of: c)
                 func makeBarSource(_ key: (HeaderShape.Item) -> String, bar: NavigationRules.Bar,
                                    shape: HeaderShape?, canGoBack: Bool, authoredBack: Bool) -> BarSource {
-                    BarSource(bar: bar, family: shape?.family, authored: shape?.authored.map(\.id) ?? [], placed: shape?.placed.map(\.id) ?? [], header: shape?.header.id, heading: shape?.heading?.id, title: shape?.title ?? "", level: shape?.level ?? 0, leading: shape?.leading.map(key) ?? [],
+                    BarSource(bar: bar, family: shape?.family, authored: shape?.authored.map(\.id) ?? [], placed: shape?.placed.map(\.id) ?? [], header: shape?.header.id, heading: shape?.heading?.id, title: shape?.itemTitle(in: c) ?? "", level: shape?.level ?? 0, leading: shape?.leading.map(key) ?? [],
                               trailing: shape?.trailing.map(key) ?? [], group: shape?.group?.source ?? "", canGoBack: canGoBack, pushed: c.pushed, authoredBack: authoredBack)
                 }
                 let usedPos = positionKey(at: activeIndex)
@@ -827,7 +829,7 @@ extension NavigationHost {
                 #if os(iOS)
                 if let nav {
                     let next = snap.activeRoutes.indices.contains(activeIndex + 1) ? snap.activeRoutes[activeIndex + 1] : activeIndex == 0 ? splitFirstDetail(of: nav, snap.activeSplitDetail) : nil
-                    if projectBack(c, before: next, heading: shows ? shape?.title : nil, in: nav) {
+                    if projectBack(c, before: next, heading: shows ? shape?.title : nil, in: nav, preservesOutgoing: replacesRoutes || preparePasses[stackID]?.replacesRoutes == true) {
                         snap.dirty = true
                         wroteItem = true
                     }
@@ -1049,7 +1051,7 @@ extension NavigationHost {
                         authored: rShape?.authored.map(\.id) ?? [],
                         placed: rShape?.placed.map(\.id) ?? [],
                         header: rShape?.header.id, heading: rShape?.heading?.id,
-                        title: rShape?.title ?? "", level: rShape?.level ?? 0,
+                        title: rShape?.itemTitle(in: r) ?? "", level: rShape?.level ?? 0,
                         leading: rShape?.leading.map(\.source) ?? [],
                         trailing: rShape?.trailing.map(\.source) ?? [],
                         group: rShape?.group?.source ?? "",
@@ -1230,7 +1232,7 @@ extension NavigationHost {
         guard shows else {
             // No stale items: the agent aims at a bar item by its press.
             c.barPresses = []
-            c.barItemsMade = [:]; c.barSpaces = [:]
+            c.barItemsMade = [:]; c.barSpaces = [:]; c.barItemDimmed = [:]
             item.leftBarButtonItems = nil
             guard stillCurrent() else { return false }
             item.rightBarButtonItems = nil
@@ -1244,7 +1246,7 @@ extension NavigationHost {
             #endif
             return stillCurrent()
         }
-        item.title = shape?.title
+        item.title = shape?.itemTitle(in: c)
         guard stillCurrent() else { return false }
         #if EXACT_INSPECT
         c.shownHeader = shape?.header
@@ -1293,7 +1295,7 @@ extension NavigationHost {
         let trailing = shape.map { shown(barItems(Array($0.trailing.reversed()), c, stillCurrent: stillCurrent), in: c) + filters }
         guard stillCurrent() else { return false }
         let ids = Set(((shape?.leading ?? []) + (shape?.trailing ?? [])).map(\.id))
-        c.barItemsMade = c.barItemsMade.filter { ids.contains($0.key) }
+        c.barItemsMade = c.barItemsMade.filter { ids.contains($0.key) }; c.barItemDimmed = c.barItemDimmed.filter { ids.contains($0.key) }
         c.barSpaces = c.barSpaces.filter { ids.contains($0.key) }
         // Items that come or go on a route that shows animate, as UIKit's own
         // do; a route's first items appear with it.

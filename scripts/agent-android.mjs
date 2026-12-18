@@ -22,7 +22,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { adbInstallError, adbOutput, relaySession } from './agent-android-requests.mjs';
+import { adbInstallError, adbOutput, androidScreen, relaySession } from './agent-android-requests.mjs';
 import { within, writeStream } from './paths.mjs';
 import { packageDirectories, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
@@ -43,7 +43,7 @@ import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidge
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes, rawAndroidWebCredentials } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
-import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
+import { CHANNELS_RECEIVER, androidNotificationResources, googleServices, writeAndroidBakeOutputs } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
@@ -236,7 +236,8 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
       const child = lease.ports.length
         ? spawnCarrier(['headless', tool, serial, command, JSON.stringify(lease)], env)
         : spawn(tool, ['-s', serial, 'shell', '-T', command], { stdio: ['pipe', 'pipe', 'pipe'] });
-      return child.on('close', releasePorts).on('error', releasePorts);
+      const end = () => { try { releasePorts(); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return child.on('close', end).on('error', end);
     },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
@@ -342,15 +343,17 @@ function readerDeploy(app, apk, env, reverse) {
   if (built && built !== id) throw new Error(`android --reader: ${apk} installs as ${built}, not ${id}: build it again (bun exact.mjs android${app.manifest?.variant ? ` --variant ${app.manifest.variant.name}` : ''})`);
   const serial = androidDevice(env), tool = adb(env);
   const dir = `/data/local/tmp/exact/${id}`, shot = `${dir}/reader-shot-${process.pid}.png`;
-  const run = (args, what) => {
-    const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
+  const run = (args, what, timeout) => {
+    const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8', timeout });
     if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(adbOutput(r), `adb ${what}`, id));
+    return r.stdout.trim();
   };
   // An APK the device already holds, byte for byte, is not installed again: an install is tens of seconds on an emulator.
   const local = createHash('sha256').update(readFileSync(apk)).digest('hex');
   const held = spawnSync(tool, ['-s', serial, 'shell', `p=$(pm path ${quote(id)} 2>/dev/null | head -n 1); [ -n "$p" ] && sha256sum "\${p#package:}"`], { encoding: 'utf8' }).stdout?.split(/\s/)[0];
   if (held !== local) run(['install', '-r', apk], `install ${apk}`);
-  run(['shell', `mkdir -p ${quote(dir)}`], 'prepare');
+  // The launcher can change the user rotation as the activity takes focus.
+  const rotation = run(['shell', `wm user-rotation; settings get system user_rotation; mkdir -p ${quote(dir)}`], 'prepare');
   // The app reads the plan from the shell's directory, which it may enter but not list.
   if (env.EXACT_PLAN) {
     const plan = `${dir}/plan-${process.pid}.plan`;
@@ -360,17 +363,22 @@ function readerDeploy(app, apk, env, reverse) {
   }
   const vars = readerVariables(env), fixture = pushSubstitutes(vars, dir, run);
   const { lease, release: releasePorts } = reverse(tool, serial, vars);
+  const screen = androidScreen(id, rotation, (...args) => run(['shell', ...args], args.join(' '), 15000));
   const cleanup = code => {
     if (code !== 0 && code !== RELAY_CLEANED_ERROR) spawnSync(tool, ['-s', serial, 'shell', 'am', 'force-stop', id], { timeout: 5000 });
     if (fixture) spawnSync(tool, ['-s', serial, 'shell', 'rm', '-f', fixture], { timeout: 5000 });
-    releasePorts();
+    try { releasePorts(); }
+    finally { screen.restore(); }
   };
   const { EXACT_AGENT_STORED: storedSeed, ...publicVars } = vars;
   return {
-    serial, dir, shot, cleanup,
-    spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
-      storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
-      .on('close', cleanup).on('error', releasePorts),
+    serial, dir, shot, cleanup, screen,
+    spawn: () => {
+      const safe = (fn) => (...args) => { try { fn(...args); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
+        storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
+        .on('close', safe(cleanup)).on('error', safe(releasePorts));
+    },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
       if (r.status !== 0) throw new Error(`adb pull the screenshot: ${(r.stderr || r.stdout).trim()}`);
@@ -1193,11 +1201,8 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   writeAndroidBuildReceipts(app, env, bakes);
   return apk;
 }
-/** Write Android's `.build.json` receipts preserving exact JSON numbers (e.g. `1.0`). */
-export function writeAndroidBuildReceipts(app, env, bakes) {
-  const dir = bakeOutput(app, env); mkdirSync(dir, { recursive: true });
-  for (const r of bakes) { const p = resolve(dir, `android-${r.compat.target}.build.json`); writeFileSync(`${p}.${process.pid}.tmp`, `${stringifyExactJson(r)}\n`); renameSync(`${p}.${process.pid}.tmp`, p); }
-}
+/** Write Android's `.build.json` and packaging receipts after Gradle succeeds, preserving exact JSON numbers (e.g. `1.0`). */
+export const writeAndroidBuildReceipts = (app, env, bakes) => writeAndroidBakeOutputs(bakeOutput(app, env), bakes, stringifyExactJson);
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
 export function androidLockCommand(app) {

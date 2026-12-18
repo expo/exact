@@ -1,6 +1,9 @@
 // The web JS target's store, with its persistence (store.js), as a page with a data module links it. Run alone, `bun test ./host/web-js/store.test.js`: reorder.test.js mocks rt.js for its process.
 import { test, expect, mock } from "bun:test";
+import { need } from '../../scripts/coverage.mjs';
+import { chromium } from '../../scripts/agent-launch.mjs';
 import { runtimeSource } from '../web/tests/stand-ins.mjs';
+const chromeTest = need('chrome', chromium().unavailable);
 
 // The build copies navigation.js and prompt-glue.js in from host/web and writes names.js.
 const nav = await import("../web/navigation.js");
@@ -329,6 +332,89 @@ test("an answer's write after its await stands when the answer then rejects, and
     data.answer = savedAnswer;
     Resources.splice(0, Resources.length, ...savedResources);
     Store.restore(savedStore);
+  }
+});
+
+test("a refused adoption does not keep an answer whose source read and forgot a secret (Sol #6)", async () => {
+  const { commit, data, Refusal } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const seenValues = [];
+  data.answer = (_source, _args, store) => {
+    const facade = createSecretFacade(store, twoSecrets, () => null);
+    const value = facade.get("a") ?? "absent";
+    seenValues.push(value);
+    facade.forget("a");
+    return { promise: Promise.resolve(value), store: facade.read, call: { seen: facade } };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    const item = res("item", "item", () => [], undefined, undefined, "s", "");
+    expect(commit(() => {
+      Store.set("a", "taken-back");
+      item();
+      throw new Refusal("adoption: mismatch");
+    }, "adopt")).toBe(false);
+    expect(Store.get("a")).toBeUndefined();
+    expect(commit(() => { item(); }, "boot")).toBe(true);
+    await new Promise(done => setTimeout(done, 0));
+    expect(seenValues).toEqual(["taken-back", "absent"]);
+    expect(item()).toBe("absent");
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+  }
+});
+
+test("a refused adoption does not keep an answer that only forgot a peer-stored secret (Sol #7)", async () => {
+  const { commit, data, Refusal } = await import("./rt.js");
+  const { res, Resources } = await import("./resources.js");
+  const savedStore = Store.save();
+  const savedAnswer = data.answer;
+  const savedResources = Resources.splice(0);
+  const savedStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const disk = new Map([["exact.secret.a", "from-other-tab"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: k => disk.get(k) ?? null,
+      setItem: (k, v) => disk.set(k, v),
+      removeItem: k => disk.delete(k),
+    },
+  });
+  let asks = 0;
+  data.answer = (_source, _args, store) => {
+    asks++;
+    const facade = createSecretFacade(store, twoSecrets, () => null);
+    facade.forget("a");
+    return { promise: Promise.resolve(`run-${asks}`), store: facade.read, call: { seen: facade } };
+  };
+  Store.map = new Map();
+  Store.writes = [];
+  try {
+    const item = res("item", "item", () => [], undefined, undefined, "s", "");
+    expect(commit(() => {
+      item();
+      throw new Refusal("adoption: mismatch");
+    }, "adopt")).toBe(false);
+    expect(Store.writes).toEqual([]);
+    expect(disk.get("exact.secret.a")).toBe("from-other-tab");
+    expect(commit(() => { item(); }, "boot")).toBe(true);
+    await new Promise(done => setTimeout(done, 0));
+    Store.persist();
+    expect(asks).toBe(2);
+    expect(item()).toBe("run-2");
+    expect(disk.has("exact.secret.a")).toBe(false);
+  } finally {
+    data.answer = savedAnswer;
+    Resources.splice(0, Resources.length, ...savedResources);
+    Store.restore(savedStore);
+    if (savedStorage) Object.defineProperty(globalThis, "localStorage", savedStorage);
+    else delete globalThis.localStorage;
   }
 });
 
@@ -831,7 +917,7 @@ test('the web-session recipe selects cookies or native storage at run time', asy
   }
 });
 
-test('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
+chromeTest('the web-session recipe uses an HttpOnly cookie through sign-in, rotation and logout', async () => {
   const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');
@@ -910,7 +996,7 @@ export const answer: Answer = async (_source, _args, store) => {
   }
 }, 120000);
 
-test.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
+chromeTest.each(['TypeScript', 'Rust'])('a rendered %s page leaves session reads to the browser with its existing cookie', async language => {
   const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { resolve } = await import('node:path');

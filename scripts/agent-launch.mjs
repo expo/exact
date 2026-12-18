@@ -939,10 +939,10 @@ export function newerThan(since, roots, skip = () => false) {
     let entries; try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       if (NOT_INPUT.test(e.name)) continue;
-      const path = resolve(dir, e.name);
-      if (skip(path)) continue;
-      if (e.isDirectory()) { if (deep) walk(path, true); }
-      else if (e.isFile() && statSync(path).mtimeMs > since) out.push(shown(path));
+      const path = resolve(dir, e.name), directory = e.isDirectory();
+      if (skip(path, directory)) continue;
+      if (directory) { if (deep) walk(path, true); }
+      else if (e.isFile() && (since === -Infinity || statSync(path).mtimeMs > since)) out.push(shown(path));
     }
   };
   for (const root of roots) {
@@ -1015,13 +1015,15 @@ export function notBuildInput(dir, keep = [], contracts = null, imports) {
     for (let at = dirname(path); at !== dir && within(dir, at); at = dirname(at)) if (existsSync(resolve(at, 'Cargo.toml'))) return true;
     return false;
   };
-  return path => {
+  return (path, directory) => {
     const rel = slashRelative(dir, path);
     if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS || pkgTest(path)) return true;
     const native = INPUT_TREE.test(rel) || under(path, keep) || inCrate(path) || manifest.includes(rel);
     if (graph && MODULE_FILE.test(rel) && !CONFIG_JSON.test(rel) && !native && !graph.has(path)) return true;
     if (contracts && rel.endsWith('.contract') && rel !== 'app.contract' && !native && !contracts.has(path)) return true;
     if (BUILD_SOURCE.test(rel) || native) return false;
+    // Only the app walk tags files with false. A compiler read or watched subtree still counts.
+    if (/\.css$/i.test(rel)) return directory === false && !graph?.has(path);
     if (HELPER.test(rel) && !SCRIPT_TREE.test(rel)) return true;
     return OUTPUT.test(rel) || ignored(path);
   };
@@ -1105,7 +1107,7 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
   const skip = path => ignored(path) || game(path);
   // The Apple crates are read by digest below; every other host's are no input.
   const hosts = otherHosts(app);
-  const own = newerThan(since, [app.dir], path => hosts(path) || skip(path));
+  const own = newerThan(since, [app.dir], (path, directory) => hosts(path) || ignored(path, directory) || game(path));
   // Platform-local modules live under the host crate directory skipped above,
   // but their separate dylib's sources are absent from the binary receipt.
   const platform = target.includes('-ios') ? 'ios' : 'macos';
@@ -1153,10 +1155,10 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
 export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app, js), sourceInputs) {
   const { active, skipTarget } = partitionWebRoots(roots);
   // Each package is a root of its own; an enclosing package does not consume its other nested crates.
-  const dependencies = () => newerThan(since, active, path => existsSync(resolve(path, 'Cargo.toml')) || skipTarget(path));
+  const dependencies = () => newerThan(since, active, (path, directory) => skipTarget(path) || (directory && existsSync(resolve(path, 'Cargo.toml'))));
   if (app.manifest?.game) {
     const files = proofInputFiles(ROOT, app.dir).map(file => resolve(ROOT, file));
-    const admitted = (since === -Infinity ? files : files.filter(file => statSync(file, {throwIfNoEntry:false})?.mtimeMs > since)).filter(file => !skipTarget(file));
+    const admitted = (since === -Infinity ? files : files.filter(file => Math.max(lstatSync(file, {throwIfNoEntry:false})?.mtimeMs ?? -Infinity, statSync(file, {throwIfNoEntry:false})?.mtimeMs ?? -Infinity) > since)).filter(file => !skipTarget(file));
     const extra = dependencies().map(file => resolve(ROOT, file));
     const all = [...new Set([...admitted, ...extra])];
     return {app:all.filter(file => within(app.dir, file)), shared:all.filter(file => !within(app.dir, file))};
@@ -1165,7 +1167,7 @@ export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app
   const ignored = notBuildInput(app.dir, shaderWatchRoots(app), null, existsSync(resolve(app.dir,'app.ts')) ? new Set(files) : null);
   const backend = resolve(app.dir, '.exact/backend-origin');
   const hosts = otherHosts(app, ['web']);
-  const appFiles = newerThan(since, [app.dir], path => hosts(path) || ignored(path) || skipTarget(path));
+  const appFiles = newerThan(since, [app.dir], (path, directory) => hosts(path) || ignored(path, directory) || skipTarget(path));
   const loaded = files.filter(file => since === -Infinity || statSync(file, {throwIfNoEntry:false})?.mtimeMs > since);
   appFiles.push(...loaded.filter(file => within(app.dir,file)).map(shown));
   const extra = dependencies();
@@ -1177,7 +1179,7 @@ export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app
   if (since === -Infinity || statSync(backend, { throwIfNoEntry: false })?.mtimeMs > since) appFiles.push(backend);
   return { app: [...new Set(appFiles)], shared: [...new Set(shared)] };
 }
-const contentDigest = path => { try { return createHash('sha1').update(readFileSync(resolve(ROOT, path))).digest('hex'); } catch { return null; } };
+const contentDigest = path => { const at = resolve(ROOT, path); try { return lstatSync(at).isSymbolicLink() && statSync(at).isDirectory() ? 'link:' + createHash('sha1').update(readlinkSync(at, { encoding: 'buffer' })).digest('hex') : createHash('sha1').update(readFileSync(at)).digest('hex'); } catch { return null; } };
 /** Input digests, including each declared setting's value and source (LLP 1153 D4). */
 export function webInputDigests(app, js, roots, sourceInputs) {
   const { app: own, shared } = webInputs(app, js, -Infinity, roots, sourceInputs);
@@ -1192,7 +1194,7 @@ export function webInputDigests(app, js, roots, sourceInputs) {
  * volume. */
 export function webInputPresent(app, path) {
   const at = resolve(ROOT, path), parts = relative(app.dir, at).split(sep);
-  if (!['assets', 'deck'].includes(parts[0])) return statSync(at, { throwIfNoEntry: false })?.isFile() ?? false;
+  if (!['assets', 'deck'].includes(parts[0])) { const t = statSync(at, { throwIfNoEntry: false }); return Boolean(t?.isFile() || (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() && t?.isDirectory())); }
   return parts.every((_, index) => lstatSync(resolve(app.dir, ...parts.slice(0, index + 1)), { throwIfNoEntry: false })?.[index < parts.length - 1 ? 'isDirectory' : 'isFile']() ?? false);
 }
 
@@ -1223,7 +1225,7 @@ export function webChanges(dist, app, sourceRoots = webSourceRoots) {
   if (contract) for (const path of changedContractReads(contract)) (within(app.dir, path) ? appChanges : shared).push(shown(path));
   for (const path of changedContractReads(built.reads?.cargo ?? {})) (within(app.dir, path) ? appChanges : shared).push(shown(path));
   // A file the build read that is no longer one it reads (webInputPresent) is a change too: absence is an input.
-  for (const path of Object.keys(built.inputs ?? {})) if (!byContractReceipt(path) && !['EXACT_BACKEND_ORIGIN', 'PORT'].includes(path) && !isSettingInput(path) && built.inputs[path] !== null && !appChanges.includes(path) && !webInputPresent(app, path)) (within(app.dir, resolve(ROOT, path)) ? appChanges : shared).push(path);
+  for (const path of Object.keys(built.inputs ?? {})) if (!byContractReceipt(path) && !['EXACT_BACKEND_ORIGIN', 'PORT'].includes(path) && !isSettingInput(path) && built.inputs[path] !== null && !appChanges.includes(path) && (!webInputPresent(app, path) || (typeof built.inputs[path] === 'string' && built.inputs[path].startsWith('link:') && built.inputs[path] !== contentDigest(path)))) (within(app.dir, resolve(ROOT, path)) ? appChanges : shared).push(path);
   if ((built.inputs?.EXACT_BACKEND_ORIGIN ?? null) !== (process.env.EXACT_BACKEND_ORIGIN ?? null)) appChanges.push('EXACT_BACKEND_ORIGIN');
   if ((built.inputs?.PORT ?? null) !== (process.env.PORT ?? null)) appChanges.push('PORT');
   const settings = settingInputs(app, process.env, appModules(app.dir, built.sourceInputs));

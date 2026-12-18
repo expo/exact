@@ -102,17 +102,7 @@ extension SearchLevelsIOSTests {
         let title = try XCTUnwrap(results.navigationItem.title)
         // The bar's inline title is set in the headline style; its large title is larger
         let inline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: detail.navigationBar.traitCollection).pointSize
-        // The point size of each label in sight in the detail column that says the title: shown, and not clipped away
-        func shown() -> [CGFloat] {
-            var sizes: [CGFloat] = [], pending: [(view: UIView, clip: CGRect)] = [(detail.view, window.bounds)]
-            while let (view, clip) = pending.popLast() {
-                guard !view.isHidden, view.alpha > 0.01 else { continue }
-                let frame = view.convert(view.bounds, to: window)
-                if let label = view as? UILabel, label.text == title, clip.intersects(frame) { sizes.append(label.font.pointSize) }
-                pending += view.subviews.map { ($0, view.clipsToBounds ? clip.intersection(frame) : clip) }
-            }
-            return sizes
-        }
+        func shown() -> [CGFloat] { visibleTitleSizes(title, in: detail.view, window: window) }
         func large() -> Bool { shown().contains { $0 > inline } }
         func facts() -> String {
             "titles in sight at \(shown()) points (inline \(inline)), mode \(results.navigationItem.largeTitleDisplayMode.rawValue), top edge "
@@ -128,6 +118,96 @@ extension SearchLevelsIOSTests {
         waitFor("the large title leaves as the results scroll", facts: facts) { !large() }
         list.setContentOffset(top, animated: true)
         waitFor("the title opens again at the results' top", facts: facts) { large() }
+    }
+
+    func testTheResultsInsetFollowsTheirTitleOnTheDragAfterBack() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit presents search in a window scene") }
+        guard unfolded(scene) else { throw missing("hinge", "the results show in the detail column of the unfolded display") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "the title collapses from a UIKit drag in the hosted app")
+        }
+        let fixture = try boot(regular: true, fullScreen: true, detailSearch: true)
+        try fixture.navigate("/no-back")
+        let keys = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        try fixture.openQuery("a")
+        wait(for: [keys], timeout: 15)
+        let window = try XCTUnwrap(window), results = try XCTUnwrap(fixture.search.results)
+        let detail = fixture.split.detail, view = try XCTUnwrap(results.view)
+        let list = try XCTUnwrap(try fixture.node("results-list").scrollView)
+        let title = try XCTUnwrap(results.navigationItem.title)
+        let inline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: detail.navigationBar.traitCollection).pointSize
+        let touch = try TouchRunner(self)
+        list.keyboardDismissMode = .onDrag
+        touch.waitForWindow(window)
+
+        func largeTitleIsVisible() -> Bool { visibleTitleSizes(title, in: detail.view, window: window).contains { $0 > inline } }
+        func scrollIsAtRest() -> Bool { !list.isTracking && !list.isDragging && !list.isDecelerating && !fixture.agent.nativeInFlight() }
+        func facts() -> String {
+            "title visible \(largeTitleIsVisible()), offset \(list.contentOffset.y), top inset \(list.adjustedContentInset.top), "
+                + "top safe area \(view.safeAreaInsets.top), top controller \(String(describing: detail.topViewController)). \(fixture.searchFacts)"
+        }
+        func drag(up points: CGFloat, above bottom: CGFloat) throws {
+            let frame = list.convert(list.bounds, to: window)
+            // Start above the floating field, which sits above the keyboard's top edge
+            let start = CGPoint(x: frame.midX, y: min(frame.midY, bottom - 85))
+            let end = CGPoint(x: start.x, y: start.y - points)
+            var request = try TouchRunner.aim(start, in: window)
+            request["op"] = "drag"
+            request["to"] = [end.x, end.y]
+            request["screenTo"] = try TouchRunner.aim(end, in: window)["screen"]
+            request["press"] = 0.05
+            request["velocity"] = 350
+            request["hold"] = 0.45
+            XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true, facts())
+        }
+        func tapUIKit(_ element: [String: Any]) throws {
+            let frame = try XCTUnwrap(element["frame"] as? [Double])
+            let center = CGPoint(x: frame[0] + frame[2] / 2, y: frame[1] + frame[3] / 2)
+            var request = try TouchRunner.aim(scene.coordinateSpace.convert(center, from: window.screen.coordinateSpace), in: window)
+            request["op"] = "tap"
+            XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true, facts())
+        }
+
+        waitFor("the large title is visible over the active results", facts: facts) {
+            detail.topViewController === results && results.contentScrollView(for: .top) === list && largeTitleIsVisible()
+        }
+        let expandedTop = view.safeAreaInsets.top
+        try drag(up: 95, above: try XCTUnwrap(fixture.session.presenter.keyboardTop))
+        waitFor("the title collapses and the results and keyboard come to rest", cap: 8, facts: facts) {
+            !largeTitleIsVisible() && view.safeAreaInsets.top < expandedTop - 0.5 && scrollIsAtRest()
+                && fixture.session.presenter.keyboardTop == nil
+        }
+
+        let rows = try fixture.touchTree(touch)
+        let result = try XCTUnwrap(rows.first { $0["identifier"] as? String == "result-b" }, "\(facts()), touch tree \(rows)")
+        try tapUIKit(result)
+        waitFor("the chosen result covers the search", facts: facts) { detail.topViewController is RouteController && !fixture.agent.nativeInFlight() }
+        let chrome = try fixture.touchTree(touch)
+        let back = try XCTUnwrap(chrome.first { $0["identifier"] as? String == "BackButton" || $0["label"] as? String == "Back" },
+                                "\(facts()), touch tree \(chrome)")
+        try tapUIKit(back)
+        waitFor("Back restores the large title over the same results", facts: facts) {
+            detail.topViewController === results && largeTitleIsVisible() && scrollIsAtRest()
+        }
+
+        let returnedOffset = list.contentOffset.y
+        try drag(up: 155, above: window.bounds.maxY)
+        waitFor("the next drag collapses the title and the list comes to rest", facts: facts) {
+            !largeTitleIsVisible() && view.safeAreaInsets.top < expandedTop - 0.5 && list.contentOffset.y > returnedOffset && scrollIsAtRest()
+        }
+        XCTAssertEqual(list.adjustedContentInset.top, view.safeAreaInsets.top, accuracy: 0.5, facts())
+    }
+
+    /// The point sizes of the title's labels that are visible inside their ancestor views' clips.
+    private func visibleTitleSizes(_ title: String, in root: UIView, window: UIWindow) -> [CGFloat] {
+        var sizes: [CGFloat] = [], pending: [(view: UIView, clip: CGRect)] = [(root, window.bounds)]
+        while let (view, clip) = pending.popLast() {
+            guard !view.isHidden, view.alpha > 0.01 else { continue }
+            let frame = view.convert(view.bounds, to: window)
+            if let label = view as? UILabel, label.text == title, clip.intersects(frame) { sizes.append(label.font.pointSize) }
+            pending += view.subviews.map { ($0, view.clipsToBounds ? clip.intersection(frame) : clip) }
+        }
+        return sizes
     }
 
     /// The route that holds a paired search keeps its own list at its foot while the results show, as with none: UIKit's
@@ -231,7 +311,7 @@ extension SearchLevelsIOSTests {
         var riseBeforeDidShow: [CGFloat] = [], keysUp = false
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
-        let riseSampler = EachFrame {
+        let riseSampler = SearchFrameSampler {
             if !keysUp { riseBeforeDidShow.append(presented(footer).maxY) }
         }
         defer { riseSampler.stop() }
@@ -265,7 +345,7 @@ extension SearchLevelsIOSTests {
         var hideBeforeDidHide: [CGFloat] = [], keysDown = false
         let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
         defer { NotificationCenter.default.removeObserver(down) }
-        let hideSampler = EachFrame {
+        let hideSampler = SearchFrameSampler {
             if !keysDown { hideBeforeDidHide.append(presented(footer).maxY) }
         }
         defer { hideSampler.stop() }
@@ -472,7 +552,7 @@ extension SearchLevelsIOSTests {
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
         let start = CACurrentMediaTime()
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             let at = String(format: "%.3f", CACurrentMediaTime() - start)
             var animating = list.layer.animationKeys() != nil, shownRows: [CGRect] = []
             for case let cell as UICollectionViewCell in list.subviews where !cell.isHidden && cell.window != nil {
@@ -540,7 +620,7 @@ extension SearchLevelsIOSTests {
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
         let start = CACurrentMediaTime()
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             let now = tops()
             still = keysUp && !now.isEmpty && !fixture.agent.nativeInFlight() && now == samples.last?.tops ? still + 1 : 0
             samples.append((String(format: "%.3f", CACurrentMediaTime() - start), now))
@@ -764,7 +844,7 @@ extension SearchLevelsIOSTests {
             let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in keysDown = true }
             defer { NotificationCenter.default.removeObserver(down) }
             let start = CACurrentMediaTime()
-            let sampler = EachFrame {
+            let sampler = SearchFrameSampler {
                 let at = String(format: "%.3f", CACurrentMediaTime() - start)
                 var animating = false
                 for cell in collection.visibleCells where !cell.isHidden && cell.window != nil {
@@ -824,7 +904,7 @@ extension SearchLevelsIOSTests {
         var ys: [CGFloat] = [startY], moved = false, still = 0, keysUp = false
         let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { _ in keysUp = true }
         defer { NotificationCenter.default.removeObserver(up) }
-        let sampler = EachFrame {
+        let sampler = SearchFrameSampler {
             if let y = firstRowY() {
                 if abs(y - startY) > 1 { moved = true }
                 let same = ys.last.map { abs($0 - y) <= 0.1 } ?? false
@@ -1306,6 +1386,75 @@ extension SearchLevelsIOSTests {
         XCTAssertFalse(resultsScroll.scrollsToTop, "closed results disable scrollsToTop")
     }
 
+    /// Detail-column split search results open with a large title on iOS 26 and iPad (deferring pre-iOS-27
+    /// top scroll-view selection until the detail stack lays out in a window) and filter top safe-area stretch
+    /// during a pull past the resting top, matching `NavigationHost.filterOwnerUpdate` on routes.
+    func testTheResultsLargeTitleOpensAndFiltersPullStretchBeforeIOS27AndOnIPad() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else {
+            throw missing("scene", "UIKit presents search and its keyboard in a window scene")
+        }
+        let (fixture, window, _, resultsView) = try editingDetailResults()
+        let results = try XCTUnwrap(fixture.search.results)
+        let detail = fixture.split.detail
+        let listNode = try fixture.node("results-list")
+        let list = try XCTUnwrap(listNode.scrollView)
+        let title = try XCTUnwrap(results.navigationItem.title)
+        let inline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: detail.navigationBar.traitCollection).pointSize
+
+        func shownTitleSizes() -> [CGFloat] {
+            var sizes: [CGFloat] = [], pending: [(view: UIView, clip: CGRect)] = [(detail.view, window.bounds)]
+            while let (view, clip) = pending.popLast() {
+                guard !view.isHidden, view.alpha > 0.01 else { continue }
+                let frame = view.convert(view.bounds, to: window)
+                if let label = view as? UILabel, label.text == title, clip.intersects(frame) { sizes.append(label.font.pointSize) }
+                pending += view.subviews.map { ($0, view.clipsToBounds ? clip.intersection(frame) : clip) }
+            }
+            return sizes
+        }
+        func hasLargeTitle() -> Bool { shownTitleSizes().contains { $0 > inline } }
+
+        XCTAssertTrue(detail.topViewController === results, fixture.searchFacts)
+        XCTAssertEqual(results.navigationItem.largeTitleDisplayMode, .always, fixture.searchFacts)
+        XCTAssertTrue(results.contentScrollView(for: .top) === list, fixture.searchFacts)
+        waitFor("large title opens on first show") { hasLargeTitle() }
+
+        // Establish resting top band at top of results list.
+        let topOffset = CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top)
+        list.setContentOffset(topOffset, animated: false)
+        window.layoutIfNeeded()
+        let owner = try XCTUnwrap(fixture.session.presenter.navigation.sampleSearchResults())
+        let restingSample = try XCTUnwrap(fixture.session.presenter.owners.sampleSearchResultsUpdate(session: fixture.session))
+        let restingTop = try XCTUnwrap(restingSample.update.band?.top)
+        XCTAssertGreaterThan(restingTop, 0, "resting detail results sit below the navigation bar")
+        XCTAssertEqual(listNode.scrollOrigin, list.adjustedContentInset.top, accuracy: 0.5,
+                       "scrollOrigin records resting top inset")
+        XCTAssertEqual(results.restingIncomingTop?.top ?? -1, restingTop, accuracy: 0.5,
+                       "restingIncomingTop records resting top band")
+
+        // Pull past top and feed a stretched top safe-area sample (as UIKit stretches large titles on pull before iOS 27).
+        list.setContentOffset(CGPoint(x: topOffset.x, y: topOffset.y - 60), animated: false)
+        var stretched = restingSample.update
+        stretched.band?.top = restingTop + 30
+        if var m = stretched.margins { m.root.top += 30; stretched.margins = m }
+        if !stretched.chain.isEmpty, let top = stretched.chain[0].target.insets?.top {
+            stretched.chain[0].target.insets?.top = top + 30
+        }
+        if var ordinary = resultsView.ordinaryBand { ordinary.top = restingTop + 30; resultsView.ordinaryBand = ordinary }
+        results.filterSearchResultsUpdate(&stretched, view: owner.view)
+        XCTAssertEqual(stretched.band?.top ?? -1, restingTop, accuracy: 0.5,
+                       "pulling past top must hold resting band.top (\(restingTop)), got \(stretched.band?.top ?? -1)")
+        XCTAssertEqual(stretched.margins?.root.top ?? -1, restingSample.update.margins?.root.top ?? -2, accuracy: 0.5,
+                       "pull stretch is subtracted from root layout margins")
+        XCTAssertEqual(stretched.chain.first?.target.insets?.top ?? -1,
+                       restingSample.update.chain.first?.target.insets?.top ?? -2, accuracy: 0.5,
+                       "pull stretch is subtracted from owner chain target insets")
+        XCTAssertEqual(resultsView.ordinaryBand?.top ?? -1, restingTop, accuracy: 0.5,
+                       "ordinaryBand.top stays held across pull stretch")
+        XCTAssertEqual(listNode.scrollOrigin, list.adjustedContentInset.top, accuracy: 0.5,
+                       "pull stretch leaves resting scrollOrigin intact")
+        list.setContentOffset(topOffset, animated: false)
+    }
+
     /// Detail-placed search results open on "Fuji" (after `path`, a fixture mode, when given), the keys up: the
     /// fixture, its window, the search field and the results' view.
     private func editingDetailResults(_ path: String? = nil) throws -> (Fixture, UIWindow, UISearchTextField, UIView) {
@@ -1328,7 +1477,7 @@ private final class ViewTouch: UITouch {
 }
 
 /// Runs `body` on each display frame until `stop`, which ends the display link's hold on it.
-private final class EachFrame: NSObject {
+final class SearchFrameSampler: NSObject {
     private let body: () -> Void
     private var link: CADisplayLink?
     init(_ body: @escaping () -> Void) {

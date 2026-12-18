@@ -17,6 +17,8 @@ import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
 import { registerDocsRouteTests } from './docs-routes.mjs';
+import { registerVersioningTests } from './versioning.mjs';
+import { registerWebMcpTests } from './webmcp.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -54,16 +56,8 @@ async function headingInView(page) {
   });
 }
 
-test('a table-of-contents link scrolls the article to its heading', () => withPage({}, async page => {
-  await visit(page, '/docs/recipes/website');
-  const before = await page.getByTestId('h-a-deep-link').boundingBox();
-  expect(before.y).toBeGreaterThan(900);
-  await page.locator('[data-testid="toc"] a[href="/docs/recipes/website#a-deep-link"]').click();
-  await headingInView(page);
-  expect(new URL(page.url()).hash).toBe('#a-deep-link');
-}));
-
-registerFragmentLinkTests({ visit, withPage });
+registerFragmentLinkTests({ visit, withPage, headingInView });
+registerVersioningTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();
@@ -345,8 +339,11 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
 
 test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
   await visit(page, '/docs/reference/contract-grammar');
-  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
-    [toggle.previousElementSibling.textContent, Math.round(toggle.parentElement.getBoundingClientRect().right - toggle.getBoundingClientRect().right)]));
+  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle => {
+    const chevron = toggle.querySelector('img');
+    const padRight = parseFloat(getComputedStyle(toggle).paddingRight) + parseFloat(getComputedStyle(toggle).borderRightWidth);
+    return [toggle.textContent.trim(), Math.round(toggle.getBoundingClientRect().right - chevron.getBoundingClientRect().right - padRight)];
+  }));
   expect(rows.map(([title]) => title)).toContain('Exact developer reference');
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
@@ -355,20 +352,19 @@ test("a sidebar group's row highlights end to end under the pointer, chevron inc
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
     await visit(page, '/docs/learn/contract-for-humans');
     const pixel = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } });
-    // The guide this page belongs to is the selected row; the other is not.
+    // The guide this page belongs to is the active collapsed row; the other is not.
     for (const route of ['contractForHumans', 'contractForAgents']) {
-      const title = await page.getByTestId(`nav-${route}`).boundingBox();
-      const chevron = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
-      const titleGapChevron = () => Promise.all([
-        pixel(title.x + 4, title.y + 3),
-        pixel((title.x + title.width + chevron.x) / 2, title.y + 3),
-        pixel(chevron.x + 3, chevron.y + 3),
+      const row = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
+      const edges = () => Promise.all([
+        pixel(row.x + 4, row.y + 3),
+        pixel(row.x + row.width / 2, row.y + 3),
+        pixel(row.x + row.width - 5, row.y + 3),
       ]);
       await page.mouse.move(0, 0);
-      const [rest] = await titleGapChevron();
-      for (const box of [title, chevron]) {
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        const [first, ...others] = await titleGapChevron();
+      const [rest] = await edges();
+      for (const x of [row.x + 24, row.x + row.width - 16]) {
+        await page.mouse.move(x, row.y + row.height / 2);
+        const [first, ...others] = await edges();
         expect([colorScheme, route, first.equals(rest)]).toEqual([colorScheme, route, false]);
         expect([colorScheme, route, others.map(other => other.equals(first))]).toEqual([colorScheme, route, [true, true]]);
       }
@@ -376,18 +372,21 @@ test("a sidebar group's row highlights end to end under the pointer, chevron inc
   });
 });
 
-test("a sidebar group's title and chevron each show a focus ring from the keyboard", () => withPage({}, async page => {
+test("a sidebar group row opens its Overview link and both show focus rings from the keyboard", () => withPage({}, async page => {
   await visit(page, '/docs/learn/contract-for-humans');
-  await page.getByTestId('nav-contractForAgents').focus();
-  const rings = [];
-  for (const id of ['nav-contractForAgents', 'nav-toggle-contractForAgents']) {
-    if (rings.length) await page.keyboard.press('Tab');
-    rings.push(await page.evaluate(() => {
-      const focused = document.activeElement, style = getComputedStyle(focused);
-      return [focused.dataset.testid, focused.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0];
-    }));
-  }
-  expect(rings).toEqual([['nav-contractForAgents', true], ['nav-toggle-contractForAgents', true]]);
+  await page.getByTestId('nav-toggle-contractForAgents').focus();
+  const ring = () => page.evaluate(() => {
+    const focused = document.activeElement, style = getComputedStyle(focused);
+    return [focused.dataset.testid, focused.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0];
+  });
+  const first = await ring();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('nav-open-contractForAgents').waitFor();
+  await page.keyboard.press('Tab');
+  const second = await ring();
+  expect([first, second]).toEqual([['nav-toggle-contractForAgents', true], ['nav-contractForAgents', true]]);
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/docs/learn/contract-for-agents');
 }));
 
 test('the sidebar divider sits centered between the section tabs and the navigation list', async () => {
@@ -494,10 +493,10 @@ test('after a link opens another page, also from the 404 page, and after Back, e
   };
   await visit(page, '/docs/recipes/website');
   const website = await headTags(page);
-  const home = await openWebsiteFrom('/');
+  const home = await openWebsiteFrom('/docs');
   expect(await headBecomes(page, website)).toEqual(website);
   await page.goBack();
-  await page.waitForURL(url => new URL(url).pathname === '/');
+  await page.waitForURL(url => new URL(url).pathname === '/docs');
   expect(await headBecomes(page, home)).toEqual(home);
   await openWebsiteFrom('/no-such-page');
   expect(await headBecomes(page, website)).toEqual(website);
@@ -514,7 +513,7 @@ test('a late failed answer for a page the reader left and opened again does not 
     await route.fulfill({ status: 503 });
     firstAnswered();
   }, { times: 1 });
-  await visit(page, '/');
+  await visit(page, '/docs');
   for (const [testId, path] of [['nav-recipeWebsite', '/docs/recipes/website'], ['nav-startHere', '/docs/start'], ['nav-recipeWebsite', '/docs/recipes/website']]) {
     await page.getByTestId(testId).click();
     await page.waitForURL(`**${path}`);
@@ -681,29 +680,31 @@ test('the home page copies the instruction to read the repository guide, and the
       value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
-  await visit(page, '/');
+  await visit(page, '/docs');
   await page.getByTestId('agent-pill').click();
   await page.waitForFunction(() => typeof window.copiedText === 'string');
   const guide = await page.evaluate(() => window.copiedText);
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
 
   const setup = page.getByTestId('setup');
+  const setupPrompt = readSetupPrompt();
   expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt').textContent()).toBe(setupPrompt.split('\n\n').slice(0, 3).join('\n\n'));
   expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
   await setup.getByTestId('copy').click();
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
-  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+  expect(await page.evaluate(() => window.copiedText)).toBe(setupPrompt);
 }));
 
 registerAgentPillTests({ visit, withPage });
 registerArticleLayoutTests({ visit, withPage });
 
 test('without JavaScript the setup prompt links to the home page\'s Markdown, which holds all of it', () => withPage({ javaScriptEnabled: false }, async page => {
-  await visit(page, '/', false);
+  await visit(page, '/docs', false);
   const opened = page.context().waitForEvent('page');
   await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
   const markdown = await opened;
-  await markdown.waitForURL(origin + '/index.md');
+  await markdown.waitForURL(origin + '/docs.md');
   expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
 }));
 
@@ -974,7 +975,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
   }
 }));
 
-registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, getOrigin: () => origin });
+registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, headTags, headBecomes, getOrigin: () => origin });
 
 test('Open in AI uses the public page or its repository source', () => withPage({}, async page => {
   await visit(page, '/docs/recipes/website');
@@ -1124,11 +1125,11 @@ test('WebMCP reads headings after an inline code span that starts with three bac
   const path = '/docs/reference/developer/generate-typescript-data-source-types';
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
-  const section = await call('get_page_markdown', { path, section: 'Notifications' });
-  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'Notifications' });
-  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## Notifications\n') });
-  await page.getByRole('heading', { level: 2, name: 'Notifications', exact: true }).waitFor();
-  expect(await page.getByTestId('toc').getByRole('link', { name: 'Notifications', exact: true }).getAttribute('href')).toBe(`${path}#notifications`);
+  const section = await call('get_page_markdown', { path, section: 'What a data module can use' });
+  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use' });
+  expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## What a data module can use\n') });
+  await page.getByRole('heading', { level: 2, name: 'What a data module can use', exact: true }).waitFor();
+  expect(await page.getByTestId('toc').getByRole('link', { name: 'What a data module can use', exact: true }).getAttribute('href')).toBe(`${path}#what-a-data-module-can-use`);
 }));
 
 test('WebMCP page info uses metadata and headings from one build', () => withPage({}, async page => {
@@ -1374,7 +1375,7 @@ for (const [from, label, path, title] of [
   }));
 }
 
-for (const path of ['/', '/docs/recipes/website', '/learn/website-recipe', '/_components']) {
+for (const path of ['/', '/docs', '/docs/recipes/website', '/learn/website-recipe', '/_components']) {
   test(`no link on ${path} takes the accent colour or an underline on hover`, () => withPage({}, async page => {
     await visit(page, path);
     const devtools = await page.context().newCDPSession(page);
@@ -1443,7 +1444,7 @@ async function until(check) {
 
 test('analytics posts page views, home page clicks and section views, and page votes to exact.expo.dev itself', () => withPage({}, async page => {
   const seen = await withProduction(page);
-  await visitProduction(page, '/');
+  await visitProduction(page, '/docs');
   await until(() => named(seen, 'page_view').length === 1);
   await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
   await until(() => named(seen, 'home_section_view').some(p => p.section === 'for-ai-agents'));
@@ -1454,9 +1455,9 @@ test('analytics posts page views, home page clicks and section views, and page v
   await until(() => named(seen, 'page_vote_up').length === 1);
 
   const [home, start] = named(seen, 'page_view');
-  expect(home).toMatchObject({ page_location: `${PRODUCTION}/`, page_referrer: '' });
+  expect(home).toMatchObject({ page_location: `${PRODUCTION}/docs`, page_referrer: '' });
   expect(start).toEqual({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.stringMatching(/^Start here/) });
-  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/docs/start` });
+  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/docs`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/docs/start` });
   expect(named(seen, 'page_vote_up')).toEqual([{ page_location: `${PRODUCTION}/docs/start`, page_title: start.page_title, event_category: 'Page vote', value: '/docs/start' }]);
   // One session for the page's life, no cookie, and no request to another host.
   expect(new Set(seen.events.map(e => e.session)).size).toBe(1);
@@ -1464,16 +1465,7 @@ test('analytics posts page views, home page clicks and section views, and page v
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
-  const seen = await withProduction(page);
-  const call = await visitWithTools(page, '/docs/start', visitProduction);
-  await call('get_page_markdown', { path: '', section: '' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 1);
-  await call('navigate_page', { path: '/no-such-page' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 2);
-  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/docs/start' });
-  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
-}));
+registerWebMcpTests({ dist, withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [

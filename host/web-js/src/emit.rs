@@ -49,6 +49,9 @@ pub(crate) mod svg_refs;
 #[path = "templates.rs"]
 mod templates;
 #[cfg(test)]
+#[path = "templates_tests.rs"]
+mod templates_tests;
+#[cfg(test)]
 pub(crate) use input::ALL as INPUT;
 #[cfg(test)]
 pub(crate) use navigation::ALL as NAVIGATION;
@@ -95,6 +98,7 @@ pub struct Output {
     pub input: Vec<&'static str>,
     pub paint: String,
     pub names: String,
+    pub webmcp: Option<String>,
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
@@ -148,6 +152,12 @@ struct Em<'a> {
     paint: bool,
     warnings: Vec<String>,
     row_actions: std::collections::BTreeSet<usize>,
+    /// A release build's actions whose body can trap, labelled by `namedActions` (actions.rs).
+    labelled_actions: std::collections::BTreeSet<usize>,
+    /// A release build's action declarations, by row, until `drop_unused_actions` drops the unnamed.
+    action_units: Vec<String>,
+    /// A release build's actions by row, whether `drop_unused_actions` kept it.
+    live_actions: Option<Vec<bool>>,
     action_owned_derives: std::collections::BTreeSet<usize>,
     markdown: bool,
     dialogs: bool,
@@ -275,6 +285,9 @@ pub fn emit_with_answers(
         paint,
         warnings,
         row_actions: Default::default(),
+        labelled_actions: Default::default(),
+        action_units: Vec::new(),
+        live_actions: None,
         action_owned_derives: regions::action_owned_derives(plan),
         markdown: false,
         dialogs: false,
@@ -576,6 +589,9 @@ pub fn emit_with_answers(
     if !root_canvas.is_empty() {
         let _ = write!(after, "{}();", em.uses.rt("syncThemeColor"));
     }
+    if motion::has_clip_keyframes(plan) {
+        let _ = write!(after, "{}();", em.uses.rt("clipPrecedence"));
+    }
     let defer_boot = resources::baked_has_else(plan, em.baked);
     if defer_boot {
         let _ = write!(
@@ -585,9 +601,7 @@ pub fn emit_with_answers(
     } else {
         let _ = write!(body, "{mount}($R=>{{{view}}});{after}return $state");
     }
-    if motion::has_clip_keyframes(plan) {
-        let _ = write!(body, "{}();", em.uses.rt("clipPrecedence"));
-    }
+    em.drop_unused_actions(&mut body);
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     viewport::bound(plan, sites.root)?;
@@ -710,7 +724,7 @@ pub fn emit_with_answers(
             .collect(),
     ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};export const offersTools={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
@@ -718,7 +732,8 @@ pub fn emit_with_answers(
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
         serde_json::to_string(&persisted).unwrap(),
-        em.uses.commit_trap
+        em.uses.commit_trap,
+        exact_runner::activation::offers_tools(plan)
     );
     let action_names = em.action_names();
     let baked_reader = resources::baked_has_reader(plan, em.baked);
@@ -841,6 +856,7 @@ pub fn emit_with_answers(
     Ok(Output {
         js,
         paint: crate::paint::runtime(plan),
+        webmcp: crate::calls::webmcp(plan),
         css,
         nodes: em
             .nodes
@@ -1178,8 +1194,16 @@ impl Em<'_> {
                 let _ = write!(self.out, "$portal({e},{f},{site});");
                 continue;
             }
-            // tvOS's focus guide has no DOM property, whether literal or bound.
-            if b.kind == BindingKind::Prop && b.id == PropId::FocusGuide as u16 {
+            // tvOS's focus guide and a panel link's URL have no DOM property,
+            // whether literal or bound (`PanelHref` only supplies the static
+            // default `tabindex="0"` when unauthored, and its panel command
+            // owns activation).
+            if b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::FocusGuide | PropId::PanelHref)
+                )
+            {
                 continue;
             }
             // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props, a tip (LLP 1035.006.000 D4)

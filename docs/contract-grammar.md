@@ -19,10 +19,16 @@ in their respective contexts; reserved-word handling differs by context.
 - [Views](#views)
 - [Expressions and types](#expressions-and-types)
 - [Authored tests](#authored-tests)
+- [Test sessions, fixtures, and answers](#test-sessions-fixtures-and-answers)
 - [Standard functions and intrinsics](#standard-functions-and-intrinsics)
 - [Built-in tags](#built-in-tags)
 - [Events](#events)
+- [Pointer](#pointer)
+- [Clipboard](#clipboard)
+- [Keys](#keys)
 - [Host commands](#host-commands)
+- [Files, scrolling, popovers, and media commands](#files-scrolling-popovers-and-media-commands)
+- [Popover `position-area`](#popover-position-area)
 - [Semantic restrictions](#semantic-restrictions)
 
 ## Lexical rules
@@ -625,7 +631,8 @@ one action after the first active commit, a changed key or a reopened gate. Pend
 changes coalesce, a closed gate cancels them, and a refused action waits for another
 key change or activation. The host applies each preceding commit before the action
 runs; the virtual clock need not move. Cycles through change actions and their
-trigger inputs are refused (`analyze-change-cycle`).
+trigger inputs are refused (`analyze-change-cycle`). See how to
+[finish a pending request once](recipes/pending-request.md).
 
 A `sequence` (LLP 1125 D2) declares what should play, as a value, and the
 runner plays it: the gate is a task's, and its body is exactly one
@@ -1388,7 +1395,14 @@ host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the
 dialog returns it.
 
 `expect sample "badge" at 4 5 == "#1280e0" within 2` reads a painted pixel
-four points from the left and five from the top of the badge. Colors are
+four points from the left and five from the top of the badge. The point must
+lie inside its border box. To check a shadow outside the box, use
+`expect sample screen at 22 45.5 == "#ddd2fa"`. This measures from the
+top-left of the visible viewport in points, even where no node covers the
+pixel. The point must lie inside the viewport. Quoted `"screen"` still
+names a node with that testId.
+
+Colors are
 sRGB `#rrggbb` (opaque) or `#rrggbbaa`. The optional tolerance is the
 largest allowed difference in each 8-bit channel, from 0 through 255.
 On Apple this includes the last frame of a GPU canvas and hosted `iframe`
@@ -1460,12 +1474,18 @@ portrait, the step fails and names the observed device and scene orientations.
 The driver logs up to two reissues after a fold. On the iOS 27.1 Duo, one of
 100 turns immediately after closing still missed and all 100 after reopening succeeded.
 The Android APK runs at the device's size and skips tests with `size`. Its
-`--headless` mode accepts an initial size.
+`--headless` mode accepts an initial size. The APK also accepts `rotate` and
+`background`. A turn waits for the app's display orientation and fails if
+a lock keeps it in another orientation. The driver restores the previous
+user rotation when it closes. `background 500` presses Home, waits 500 ms
+from the activity's stop and resumes the same app.
 
 To assert that a route stays locked through a turn, use a scripted drive. Catch
 the rejection from `session.rotate("landscapeLeft")`, check that its message
 reports `device turned landscapeRight, scene stayed portrait` on an ordinary
 iPhone, then check `(await session.layout()).screen.orientation === "portrait"`.
+
+## Test sessions, fixtures, and answers
 
 Each test is a session of its own, opened with its
 launch lines: `size 1200x800`, `epoch "2026-09-21T12:00:00Z"`, `time-zone
@@ -1972,7 +1992,10 @@ reads a list's item count; a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,
 `expect state.notifications.0.title == "Ready"`) reads a record of the `state`
 reply itself instead of the app's own state, with the same comparisons against a
-literal (never `state <path>` on the right); `clock until state.badge == 3
+literal (never `state <path>` on the right); keys that are not identifiers (such
+as `failed` entries keyed by call arguments or keys with punctuation or digits
+after a hyphen) use bracketed strings (`expect state.failed["fetch(\"a\")"] ==
+"offline"`), and reserved words are accepted after `.`. `clock until state.badge == 3
 within 100` waits on such a record too (`==` only, against a string, a number,
 `true`, `false`, `null` or a list of them). For `expect state`, the expected
 value uses the expression grammar's literals:
@@ -2535,7 +2558,10 @@ browser fetches lazy rows at the page's first layout, not while it parses the do
 and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
 to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts decode
 displayed pictures as they arrive, whatever the word: a frame shows the pixels already
-decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6).
+decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6). On
+iOS and tvOS, and in a Mac view an embedder places in a window, a session's first frame
+waits at most 100 ms for decodes already running for pictures inside the window (not an
+SVG's), so a picture nearly ready shows with the first screen (LLP 1011 §4).
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box
@@ -3357,7 +3383,7 @@ bindings observe alongside one-finger scrolling and pointer events. On iOS and i
 UIKit delivers both bindings; other hosts accept them and stay silent
 ([reporting a pinch](reference.md#reporting-a-pinch)).
 
-### Pointer
+## Pointer
 
 `pointerdown`, `pointerup`, `pointercancel` and `pointermove` are DOM's, on every host. A
 touch or a button going down (any: `buttons` says which, 2 for a right-click)
@@ -3414,7 +3440,7 @@ An action that takes one more parameter than the binding captures gets a
 | Field | Meaning |
 | --- | --- |
 | `offsetX`, `offsetY` | The point from the node's content box, CSS px (DOM measures from the target's padding edge; a canvas draws in its content box) |
-| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move |
+| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move, on Android's long press, on the menu key's `contextmenu` on iOS and macOS, and on macOS VoiceOver's show menu |
 | `buttons` | DOM's bits: 1 primary, a touch or a pen in contact; 2 secondary; 4 auxiliary; 8 back; 16 forward; 0 on `pointerup` and a hover |
 | `pressure` | 0 to 1: a pen's or a pressed touch's force where the platform measures one, else 0.5 while down and 0 while not |
 | `pointerType` | `mouse`, `pen` or `touch` |
@@ -3443,9 +3469,9 @@ and the contact's `pointerType`. A secondary click in a modal dialog reaches an 
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,
 since the modal makes it inert; a press bubbling to an invoker behind the
 modal follows the same rule ([Events](#events)).
-On Apple hosts, the unmodified `ContextMenu` key and Shift+F10 open it at the
-focused node's centre, after `key` handlers run, with `buttons=0` and
-`pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
+On iOS and macOS, the unmodified `ContextMenu` key and Shift+F10 open it at the
+focused node's centre, after `key` handlers run, with `button=-1`, `buttons=0`
+and `pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
 `contextmenu` handler runs before its `contextPopover` opens; either declaration
 is sufficient. On the web, on macOS for a right-click or Control-click, and on
 Windows over a text field, a `contextPopover` hides the system's menu (the
@@ -3844,7 +3870,7 @@ The painted hosts' accessibility (UI Automation on Windows, TalkBack on Android)
 reads it as the element's description where it is not its name, and as its name
 where nothing else names it (an icon-only button), as HTML-AAM has it.
 
-### Clipboard
+## Clipboard
 
 `copy`, `cut` and `paste` are DOM's, on every host: ⌘C, ⌘X and ⌘V (Control on
 Windows and Linux keyboards, the Edit menu, an iPad's hardware keyboard) with
@@ -4224,7 +4250,7 @@ action jump(line: number)
 textarea id="editor" value=source input=edited select=selected
 ```
 
-### Keys
+## Keys
 
 `focusin` and `focusout` bubble from the element that gains or loses focus to
 each ancestor handler. A wrapper with either handler gains no Tab stop. Both
@@ -4396,14 +4422,14 @@ macOS, iOS, iPadOS and Android with a hardware keyboard, Linux, Windows):
   follows it.
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
-  default does not happen. Ancestors' handlers still hear the key, as they do
-  on the web, unless the action also calls `stopPropagation()`, which ends
-  Exact's dispatch to the remaining handlers of that key ([Events](#events)):
-  no ancestor's `key` handler hears it, the default still happens (an inline
-  rename field's Enter submits without the list around it opening the
-  selection), and on the web the browser goes on delivering the DOM event. Call
-  either only for the keys you
-  handle, so typing still works:
+  default does not happen, while ancestors' handlers still hear the key, as on
+  the web. Calling `stopPropagation()` ends Exact's dispatch to the remaining
+  handlers of that key ([Events](#events)) and, on the web, lets the browser go
+  on delivering the DOM event. Called alone, `stopPropagation()` keeps the
+  default (an inline rename field's Enter submits without the list around it
+  opening the selection); called alongside `preventDefault()`, both take effect:
+  no ancestor hears the key and the default does not happen. Call either only
+  for the keys you handle, so typing still works:
 
 ```text
 action move(k: string)
@@ -4425,7 +4451,10 @@ action compose(k: string, e: KeyboardEvent)
 `textarea value=draft input=write key=compose`. A shortcut reads the modifier
 the platform's users press: `(e.metaKey or e.ctrlKey) and k == "s"` saves on a
 Mac and elsewhere. The driver presses chords in Playwright's spelling (`type
-"composer" key "Shift+Enter"`, `key "Meta+s"`).
+"composer" key "Shift+Enter"`, `key "Meta+s"`). Use `key "Mod+K"` to press
+the same shortcut as `aria-keyshortcuts="Mod+K"` on the host under test.
+`Mod` means Command on Apple platforms and Control elsewhere. It can
+combine with Shift or Alt. Use it once, without an explicit Meta or Control.
 
 Hints while ⌘ is held, and a held ⌘W that closes one panel, not one per
 repeat, by the physical key whatever the layout types. Held modifiers are
@@ -4769,6 +4798,11 @@ argument validation. Use the working implementation when selecting arguments:
 | `setBounds(bounds[, animate])`, `setAspectRatio(ratio)`: the session's window takes the outer frame a `DOMRect` gives, in one step or, with `true`, animated (`type-window-bounds`), and keeps its content to a width-to-height ratio, which 0 unlocks (`type-window-aspect`). Supported on macOS, Windows and desktop Linux (Wayland resizes and journals a positioning refusal); every other host refuses them in the journal | [window bounds recipe](recipes/window-bounds.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
 | `hideWindow()`: the session's window put away with the app still running, as Electron's `BrowserWindow.hide`, for a menu-bar utility whose window goes once its work is done. On the Mac it is what the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed: the window is ordered out, its session kept, `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and the next bare `focus()`, Dock click or status-item press shows it as a restore (`restores`). Where the app would end without its window (neither, or a `navigate-new` app), it is refused in the journal and the window stays; `close()` still closes the window and ends the app. On Windows and Linux desktop windows (Wayland, and X11 checked under Xvfb) it is what the close button does under `host.windows.window.keepRunning` / `host.linux.window.keepRunning`, and refused in the journal without it. iOS, Android, DRM/headless Linux, and the web refuse it in the journal (LLP 1133.025 D4) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `startViewTransition()`: the action's commit cross-fades the whole window from how it looked before, as the web's `document.startViewTransition()` with the root's default animation, over 0.25 s. It takes no argument (`type-view-transition`). For a change that replaces most of the screen with no route of its own, such as a switch of the app's whole data set. The commit's own pushes and pops land without their own animation; a sheet or dialog it opens presents with its own. iOS runs `UIView.transition(with: window, options: .transitionCrossDissolve)`; a sheet the commit closes, or a dialog it closes with `close(id)`, slides out while what is beneath it cross-fades, and one that stays fades with the window. The Mac fades the window's content. iOS and the Mac fade under reduced motion too. The web (exact-web-js) runs the commit's tree update inside `document.startViewTransition`. It cuts under reduced motion or when a cancellable event is waiting for a mutation's `then` to run. The painted hosts (Linux, Android, Windows) draw the window's last frame over the commit and fade it out with CSS `ease`, the old look's share and the new look's adding up as the web's two images do; there the commit's own push or pop lands at once, a sheet keeps its own motion under the fade, and a plan that names `startViewTransition` keeps a drawing of each frame it shows to fade from. They cut under reduced motion, with a journal line, as the web does. The wasm web host cuts, with a journal line (LLP 1013.003) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`ViewTransitionIOSTests`](../host/apple/tests/ExactKitTests/ViewTransitionIOSTests.swift), [`ViewTransitionMacTests`](../host/apple/tests/ExactKitTests/ViewTransitionMacTests.swift), [window transition test](../host/web-js/window-transition.test.mjs) |
+
+## Files, scrolling, popovers, and media commands
+
+| Operation | Starting point |
+| --- | --- |
 | `share(title=, text=, url=, files=)`: the system share sheet by the Web Share API's names, at least one of `text`, `url` and `files`, each its own item of the sheet (pass a picture alone to share only it, as a Share Card button does; `contract vocab share`); `url` absolute `http(s)`. `files=` lists `app:/` files, each behind the app's `fs.read` grant (on Apple a regular file of at most 64 MB, reached through no symbolic link), and `"#id"` entries: a PNG of that element as it is drawn now, at the display's scale, named by the share's `title` (else by the id) (iOS and macOS; the web refuses it, `share: refused: a picture of an element is not available on the web`, and Android refuses it, though it shares `app:/` files; Linux refuses files). A literal `#id` no element carries is refused here (`lower-share-picture`), a missing one at run time in the journal. Offer it where `exactPage()`'s `canShareFiles` and `canSharePictures` hold (LLP 1125 D12). The outcome is a journal line. A file the app opens as a database is not one to share: on Apple and Android the host opens and closes the file, which drops SQLite's locks on it ([How To Corrupt An SQLite Database File, §2.2](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)); share a copy made with `storage.fs` while the database is closed, or an export of its rows | [share corpus](../contract/corpus/share.contract), [Metronome](../apps/metronome/app.contract) |
 | `showPicker(id)`, export `saveFile(id, from, suggestedName)`: the host copies the `app:/` file `from` to where the person chooses; `change` at `id` carries the chosen name, `cancel` a dismissal. As for `share`, a file the app opens as a database is not one to save: on Apple the copy's open and close drop SQLite's locks on it. `saveFile(id, text=…, suggestedName=…)` saves the text itself (UTF-8), no file written first and no grant, so "export what's on screen" is one press | [picker tests](../contract/cli/tests/it/picker.rs), [Fieldnotes](../apps/fieldnotes/app.contract), [Linux's save tests](../host/painted/src/presenter/save_tests.rs) |
 | `showFile(path, title=)`: opens an `app:/` file, behind the app's `fs.read` grant, in the platform's file viewer; `title=` is optional and defaults to the file's name. `contract vocab showFile` says what each host opens it in, which types can open in a tab on the web, where the rest download, and which hosts refuse it (LLP 1069.012) | [compiler tests](../contract/cli/tests/it/show_file.rs) |
@@ -4780,7 +4814,7 @@ argument validation. Use the working implementation when selecting arguments:
 | `requestPermission(id, path, mode)`: a kept document's access asked for again, `mode` `"read"` or `"readwrite"`, from a press (the web asks the browser under its activation; a native host answers `granted` for a document that resolves); `change` at `id` hears `granted` or `denied` ([documents kept across launches](reference.md#documents-the-person-chose-doc)) | No app fixture; [the web's kept documents test](../host/web/documents-kept.test.mjs) |
 | `cancelReorder(id)` cancels an active reorder from the list with that string id. The ghost springs home, the previews close, and the list receives no `reorderdrop`. With no active reorder from that list, or while a sent drop awaits its answer, the command does nothing. | LLP 1094 D8 |
 | `scrollIntoView(id, block=, inline=, behavior=)`: `Element.scrollIntoView()` on any element by its `id` (a string, dynamic as `focus`'s): every scroll container above it, innermost first, then the page, align it by the web's `ScrollIntoViewOptions` (`block` default `start`, `inline` `nearest`). `scrollIntoView(listId, key, …, row=, offset=)` reveals a virtualized list's row by key. The command evaluates the string `listId` once at runtime. A literal `listId` that no `list virtualized=true` in the view can carry is refused at build (`type-scroll-into-view`); the list is looked for outside every virtualized list's rows, or with `row=` in an outer one's row. A computed `listId` that names no list, or a missing key, leaves every scroller in place and records `refused` in the journal and `state.scrollIntoView` (LLP 1070.000). macOS, iOS and tvOS animate the element form with the platform's scroll animation unless `behavior="instant"` (LLP 1115.000 D8.4), landing immediately under reduced motion; `scrollend` comes once the animation ends. Linux and Android glide the element form the same way while the display owns the clock, and land it at once under the agent's (LLP 1070.000 §14). Either form owns its scrollers until it settles: `scrollFollowEnd` moves nothing meanwhile, and follows afterwards only where it rests at the end (LLP 1070.000 §15) | [collection tests](../contract/cli/tests/it/collection_into_view.rs) |
-| `scrollBy(x, y)` scrolls the current window's document viewport (`Window.scrollBy`). `scrollBy(id, x, y)` scrolls the container with that `id` (`Element.scrollBy`). Both take CSS pixels and clamp to the available travel, so zero travel moves zero with no refusal (in a terminal, a row is 16 px and a column is 8 px). Both web targets (JS and wasm) and painted hosts (Linux, Android, Windows) run both forms; macOS, iOS and tvOS run `scrollBy(x, y)`. The terminal and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). The terminal runs `scrollBy(id, x, y)`. | [the LLP terminal reader](../apps/llp/terminal.contract), [`reading.rs`](../host/terminal/tests/it/reading.rs), [document scroll tests](../host/web-js/document-scroll.test.mjs), [wasm document scroll tests](../host/web/tests/wasm-document-scroll.test.mjs), [Apple document scroll tests](../host/apple/tests/ExactKitTests/DocumentScrollByTests.swift) |
+| `scrollBy(x, y)` scrolls the current window's document viewport (`Window.scrollBy`). `scrollBy(id, x, y)` scrolls the container with that `id` (`Element.scrollBy`). Both take CSS pixels and clamp to the available travel, so zero travel moves zero with no refusal (in a terminal, a row is 16 px and a column is 8 px). Both web targets (JS and wasm), painted hosts (Linux, Android, Windows), and Apple graphical hosts (macOS, iOS, tvOS) run both forms. The terminal and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). The terminal runs `scrollBy(id, x, y)`. | [the LLP terminal reader](../apps/llp/terminal.contract), [`reading.rs`](../host/terminal/tests/it/reading.rs), [document scroll tests](../host/web-js/document-scroll.test.mjs), [wasm document scroll tests](../host/web/tests/wasm-document-scroll.test.mjs), [Apple document scroll tests](../host/apple/tests/ExactKitTests/DocumentScrollByTests.swift) |
 | `showPopover(id, source="trigger")`, `hidePopover(id)`, `togglePopover(id, source="trigger")`: HTML's methods by element id. `popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or as an `enum` or `option<enum>` member in a component nothing uses, is not checked at build; at run time on every host, HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). Showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On Apple hosts a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu`, `UIMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. On macOS a menu-shaped `"manual"` popover is still an `NSMenu`, which Escape and a press outside close, and an alert-shaped one's cancel still answers Escape; a runtime word that is none of the four is never an `NSMenu` or `UIMenu`, and on iOS/tvOS never becomes a `UIAlertController`, while on macOS its alert's cancel answers no Escape. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`). On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page. `popover=(expanded ? some("manual") : none)` adds or removes that property on the same node; removing it closes the top layer and restores inline placement. `source=` is optional and explicit; it need not carry `popovertarget`, and the key handler's node is not inferred. Repeated show/hide is a no-op. Visibility changes immediately in command order, including hide then show during native dismissal. Bad targets or sources are refused in the journal. A popover's `toggle=changed` action may take `e: ToggleEvent`, with `oldState` and `newState` (`"open"` or `"closed"`); events follow logical visibility, coalescing changes in one turn. Without a source the popover has no invoker. A following `focus(id)` in the opening action selects a native menu row on macOS and windowed Linux; AppKit refuses changing the highlight once native tracking begins. A navigation-bar item's pull-down on iOS reports `open` as UIKit reads its rows, and `closed` at a pick, at a touch on the app's own views outside it, at `hidePopover` or another auto popover's showing, which dismiss it, and when its button leaves the bar; a close by a hardware keyboard's Escape or VoiceOver's escape gesture is reported only when the next pull-down opens, and the others as UIKit begins to dismiss the menu, not when it is gone (expo/exact#1462). A macOS toolbar or status item's menu reports both edges as AppKit tracks it. Linux, windowed or headless, and Windows present popovers, menus and confirmations over the page in the app's window. | LLP 1021 |
 | `showModal(id)`, `close(id)`: `HTMLDialogElement.showModal()` and `close()` on a dialog by its `id`, from an action (bare `close()` is the window's). The terminal takes them (LLP 1101.001 P5); iOS presents a `dialog` or `role="alertdialog"` popover by its id as its confirmation (an alert or action sheet, with no invoker) and any other `dialog` as a sheet as tall as its content (LLP 1115.000 D11.5), the web shows the dialog (or the alertdialog popover), macOS the dialog in its top layer, or a `role="alertdialog"` one in the alert's shape as `NSAlert`, a sheet on the window (LLP 1115 D6, LLP 1115.000 D7.6). A `dialog`'s `id` names one mounted dialog (LLP 1021): the compiler refuses (`lower-duplicate-id`) a literal `dialog` `id` that can be mounted twice at once — two non-exclusive dialogs after component expansion, or one under a `for` (such as a tab's stack). Give each dialog its own `id` (a prop on a component, or ``id=`edit-${e.id}` `` under a `for`) or move it out of the repetition; computed `id`s are never refused, and where two mounted elements end up with one, every host takes the first in tree order, as `document.getElementById` does, and the action journals the `id` | [the harness](../apps/harness/terminal.contract), [the native fixture](../apps/native-fixture/app.contract) (`askClear`) |
 | `fastSeek(id, seconds)`, `load(id)`: a `video` or `audio`, by HTML's method names (LLP 1042 §3). `fastSeek` seeks each time it runs, where a bound `currentTime` seeks only when its value changes; every host seeks to the exact time, which HTML's approximate-for-speed allows. `load` loads the source again, as a changed `src` does: the bound `currentTime` waits for its metadata and a bound `paused` false plays | [media tests](../contract/cli/tests/it/media.rs), [media conformance plan](../host/web-js/conformance/media.contract) |
@@ -4867,7 +4901,7 @@ through the target's `change` event; cancellation uses `cancel`. Permissions,
 accepted file types, app identity, and platform support remain part of the app
 integration. A recognized command name alone does not prove those prerequisites.
 
-### Popover `position-area`
+## Popover `position-area`
 
 On an element with `popover`, `position-area` places the popover against its
 implicit anchor (the invoker that opened it; `anchor-name` and `position-anchor`

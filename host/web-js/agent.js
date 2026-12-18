@@ -112,6 +112,7 @@ const PROPS = [['aria-live', 'accessibilityLive'], ['role', 'accessibilityRole']
   ['data-datatransfertype', 'dataTransferType'], ['data-datatransferdata', 'dataTransferData'],
   ['data-dropaccept', 'dropAccept'], ['data-dropreject', 'dropReject'], ['data-springload', 'springload'],
   ['navigationKey', 'navigationKey'], ['navigationBack', 'navigationBack'], ['data-navigationbar', 'navigationBar'],
+  ['data-toolbarplacement', 'toolbarPlacement'],
   ['navigationPresentation', 'navigationPresentation'], ['type', 'type'], ['popover', 'popover'],
   ['popovertarget', 'popovertarget'], ['popovertargetaction', 'popovertargetaction'], ['commandfor', 'commandfor'], ['command', 'command'],
 ];
@@ -238,6 +239,10 @@ export function install(exact, { passive = false } = {}) {
     if (el.hasAttribute('autofocus') || el.dataset.autofocus === 'true') props.autofocus = true; else if (el.dataset.autofocus === 'false') props.autofocus = false;
     const n = { id: id(el), type: type(el), depth, props };
     if (el.dataset.exactSaid?.split(' ').includes('appearance')) n.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
+    if (props.toolbarPlacement === 'bottom' && props.accessibilityRole === 'toolbar') {
+      const { display, visibility } = getComputedStyle(el);
+      n.style = { ...n.style, display: { value: display }, visibility: { value: visibility } };
+    }
     if (el.dataset.exactOn) n.handlers = el.dataset.exactOn.split(' ');
     if (document.activeElement === el) n.focused = true;
     const isPopover = el.hasAttribute('popover') && !el.hasAttribute('data-exact-route-popover');
@@ -551,7 +556,10 @@ export function install(exact, { passive = false } = {}) {
         // The browser's own traversal (LLP 1038 D11); popstate reaches the app.
         if (req.history) {
           const routes = pageHistory();
-          if (routes) return routes.travel(document.getElementById('exact-root')?.querySelector('[navigationBack]'), req.history);
+          if (routes) {
+            const target = req.id == null ? document.getElementById('exact-root')?.querySelector('[navigationBack]') : views.get(req.id);
+            return routes.travel(target, req.history);
+          }
           history.go(req.history);
           await new Promise(r => setTimeout(r, 300));
           return { history: req.history, delivery: 'platform' };
@@ -675,13 +683,31 @@ export function install(exact, { passive = false } = {}) {
             const gpuPending = await settleGpu(true);
             if (gpuPending.length) return gpuPendingReply(req, gpuPending);
             world = exact.gpu?.clock?.(true) ?? {};
-            const at = exact.clock.now, epoch = exact.clock.epoch, to = Math.max(anim.settle(), world.settleAt ?? 0, ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due));
+            const settleTo = () => Math.max(
+              exact.clock.now,
+              anim.settle(),
+              world.settleAt ?? 0,
+              ...exact.clock.timers.filter(t => t.data && t.live?.()).map(t => t.due),
+            );
+            const at = exact.clock.now, epoch = exact.clock.epoch;
+            let to = settleTo();
             for (let stops = 0; ; stops++) {
-              const before = exact.inflight.n, held = stops < 4096 && performance.now() < end;
-              const step = worldStep(to), stopped = exact.advance(step, false, held ? () => exact.inflight.n > before : undefined);
+              const before = exact.inflight.n, beforeEpoch = exact.clock.epoch, held = stops < 4096 && performance.now() < end;
+              const step = worldStep(to), stopped = exact.advance(
+                step,
+                false,
+                held ? () => exact.inflight.n > before || exact.clock.epoch !== beforeEpoch : undefined,
+              );
               if (typeof stopped === 'string') { seek(); return { error: `clock: ${stopped}`, clock: exact.clock.now }; }
               if (!stopped && step >= to) break;
               while (exact.inflight.n > unwaited() && performance.now() < end) await new Promise(r => setTimeout(r, 1));
+              // A timed commit can remove or shorten motion (or start new motion): sync animations
+              // at this instant and recompute `to` before advancing farther (#3242).
+              if (exact.clock.epoch !== beforeEpoch) {
+                seek();
+                world = exact.gpu?.clock?.(true) ?? {};
+                to = settleTo();
+              }
             }
             // Quiet, unless this round's work set a scroller moving: two frames tell (its first event comes at the
             // next frame's rendering step); then the next round waits for it and runs what it fired.

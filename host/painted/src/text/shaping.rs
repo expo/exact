@@ -611,7 +611,12 @@ impl ShapedSource {
             .iter()
             .map(|line| {
                 let broken = line.layout.lock().expect("layout lock");
-                broken.layout.calculate_content_widths().min + line.inset.1
+                let empty = if line.text.is_empty() {
+                    line.rooms.iter().map(|r| r.w).sum::<f32>()
+                } else {
+                    0.0
+                };
+                broken.layout.calculate_content_widths().min + empty + line.inset.1
             })
             .fold(0.0, f32::max)
     }
@@ -736,20 +741,32 @@ impl ShapedSource {
             out.glyphs.reserve(clusters);
             for (i, line) in layout.lines().enumerate() {
                 let start = out.glyphs.len() as u32;
-                let content = lines::extract(
-                    &line,
-                    styles,
-                    shift,
-                    lines::Rooms {
+                let indent = if i == 0 { hard.indent } else { 0.0 };
+                let (content, line_x) = if hard.text.is_empty() && !hard.rooms.is_empty() {
+                    let avail = width.map(|w| (w - rest).max(0.0));
+                    lines::extract_empty_rooms(
+                        &hard.rooms,
+                        avail,
+                        shift,
+                        indent,
+                        align,
+                        rtl,
+                        &mut out,
+                    )
+                } else {
+                    let rooms = lines::Rooms {
                         rooms: &hard.rooms,
                         boxes: &hard.box_leads,
                         clone_spans: &hard.clone_spans,
                         text: &hard.text,
                         preserves,
                         rtl,
-                    },
-                    &mut out,
-                );
+                    };
+                    (
+                        lines::extract(&line, styles, shift, rooms, &mut out),
+                        lines::line_left(line.metrics(), shift),
+                    )
+                };
                 let m = line.metrics();
                 // A collapsible space that ends a line hangs; a preserved
                 // one counts where the hard line ends (`pre`, `pre-wrap`).
@@ -759,13 +776,12 @@ impl ShapedSource {
                 } else {
                     m.trailing_whitespace
                 };
-                let indent = if i == 0 { hard.indent } else { 0.0 };
                 out.lines.push(LayoutLine {
                     hard: h as u32,
                     run_base: hard.run_base,
                     glyphs: (start, out.glyphs.len() as u32),
                     w: (content - trailing + indent).max(0.0) + rest,
-                    x: lines::line_left(m, shift),
+                    x: line_x,
                     ..LayoutLine::default()
                 });
                 if ellipsis {
@@ -1367,23 +1383,22 @@ impl<'a> Runs<'a> {
 impl<'a> Iterator for Runs<'a> {
     type Item = LayoutRun<'a>;
     fn next(&mut self) -> Option<Self::Item> {
-        let p = self.paragraph;
-        let record = p.layouts();
-        let line = record.lines.get(self.index)?;
-        let i = self.index;
+        let run = self.paragraph.layout_run(self.index)?;
         self.index += 1;
-        let hard = &p.source.data.lines[line.hard as usize];
-        let (line_top, line_y, line_height) =
-            if let Some(flow) = p.flow.as_ref().filter(|f| !f.incomplete) {
-                (flow.fragments[i].y, p.baselines[i], flow.line_height)
-            } else {
-                let top = if i == 0 { 0.0 } else { p.bottoms[i - 1] };
-                (top, p.baselines[i], p.bottoms[i] - top)
-            };
+        Some(run)
+    }
+}
+
+impl Paragraph {
+    pub(super) fn layout_run(&self, i: usize) -> Option<LayoutRun<'_>> {
+        let record = self.layouts();
+        let line = record.lines.get(i)?;
+        let hard = &self.source.data.lines[line.hard as usize];
+        let (line_top, line_y, line_height) = self.line_band(i);
         Some(LayoutRun {
             run_base: line.run_base,
             line_i: line.hard as usize,
-            text: p
+            text: self
                 .flow
                 .as_ref()
                 .filter(|f| !f.incomplete)
