@@ -381,6 +381,15 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
     b: &BindingsRow,
     value: &Value,
 ) -> Option<Declaration> {
+    parse_scalar(p, b, value, SRGB.then_some(open_colour))
+}
+
+fn parse_scalar(
+    p: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    parse_colour: Option<fn(&str) -> Option<StyleValue>>,
+) -> Option<Declaration> {
     use exact_core::style_ir::{literal, StylePropId as P};
     if let Some(id) = crate::vocab::StyleId::from_bit(u32::from(b.id)) {
         if let Some(field) = crate::paint::field(id.name()) {
@@ -530,10 +539,8 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
                     let resolved = crate::theme::colour(p, raw).unwrap_or(raw);
                     let colour = if scoped {
                         literal::value_in(P::COLOR, literal::Literal::Str(resolved), None)?
-                    } else if SRGB {
-                        open_colour(resolved)?
                     } else {
-                        return None;
+                        parse_colour?(resolved)?
                     };
                     let pair = match colour {
                         StyleValue::Color(c) => [c, c],
@@ -595,9 +602,6 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
             .then_some(Declaration::Set(StyleValue::Percent(points as i32)));
     }
     if property == P::COLOR {
-        if !SRGB {
-            return None;
-        }
         let raw = value.as_str()?.trim();
         if ["", "currentcolor", "inherit", "unset"]
             .iter()
@@ -605,7 +609,7 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
         {
             return Some(Declaration::Clear);
         }
-        return open_colour(crate::theme::colour(p, raw).unwrap_or(raw)).map(Declaration::Set);
+        return parse_colour?(crate::theme::colour(p, raw).unwrap_or(raw)).map(Declaration::Set);
     }
     if property == P::FONT_FAMILY {
         let idx = match value {
