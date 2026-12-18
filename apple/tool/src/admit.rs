@@ -339,9 +339,8 @@ pub fn check_ios_plan(
         .and_then(|v| v.as_object())
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && crate::selection::app_drawers_requested(plan, app_dir, false);
-    if let Err(message) =
-        crate::build::clipboard::select(plan, &manifest.json, !is_origin && !canvas && !has_world)
-    {
+    let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = crate::build::clipboard::select(plan, &manifest.json, standalone) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
             binding: None,
@@ -350,31 +349,26 @@ pub fn check_ios_plan(
             guidance: None,
         });
     }
-    let (wake, orientation) = if is_origin || canvas || has_world {
-        (
-            exact_apple_stamp::classify::unlinked_wakelock(plan),
-            exact_apple_stamp::classify::unlinked_orientationlock(plan),
-        )
-    } else {
-        (None, None)
+    let mut check = |refusal: Option<(&str, &str)>| {
+        if let Some((key, message)) = refusal {
+            refusals.push(IosAdmissionRefusal {
+                nodes: Vec::new(),
+                binding: None,
+                key: Some(key.into()),
+                message: message.into(),
+                guidance: None,
+            });
+        }
     };
-    let placement = if canvas || is_origin {
-        exact_apple_stamp::classify::unlinked_list_placement(plan)
-    } else {
-        None
-    };
-    let command = crate::build::sharing::command_refusal(plan, canvas, is_origin);
-    for (key, message) in [command, placement, wake, orientation]
-        .into_iter()
-        .flatten()
-    {
-        refusals.push(IosAdmissionRefusal {
-            nodes: Vec::new(),
-            binding: None,
-            key: Some(key.into()),
-            message: message.into(),
-            guidance: None,
-        });
+    check(crate::build::sharing::command_refusal(
+        plan, canvas, is_origin,
+    ));
+    if canvas || is_origin {
+        check(exact_apple_stamp::classify::unlinked_list_placement(plan));
+    }
+    if !standalone {
+        check(exact_apple_stamp::classify::unlinked_wakelock(plan));
+        check(exact_apple_stamp::classify::unlinked_orientationlock(plan));
     }
     if let Some((node, message)) = crate::build::button_metrics::target_error(plan, &manifest) {
         let binding = plan.node(node).bindings.iter().find(|&id| {
@@ -389,7 +383,7 @@ pub fn check_ios_plan(
             guidance: Some(message.into()),
         });
     }
-    if (canvas || has_world || is_origin) && crate::build::button_metrics::sized(plan) {
+    if !standalone && crate::build::button_metrics::sized(plan) {
         refusals.push(IosAdmissionRefusal {
             nodes: Vec::new(),
             binding: None,

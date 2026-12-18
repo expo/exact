@@ -640,7 +640,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
-  [119, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
+  [117, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
   [77, "Keep the selected list under the large navigation bar with a full native clip (LLP 1245.000 S3)."],
   [15, "Let UIKit place the large title again when the selected scroll view moves (LLP 1245.000 S3)."],
   [10, "Keep the resting list at UIKit’s adjusted top when a controller selects it (LLP 1245.000 S3)."],
@@ -1448,6 +1448,7 @@ grow = [
   [119, "Compare lists and options in one committed read and report the first differing item in authored tests (LLP 1172.025.000 §1.3)."],
   [36, "Share host requirements between authored replay and verification and report unavailable pointer input separately from a failed assertion."],
   [3, "Retain host-dependent declarations without request assertions in the verification receipt."],
+  [29, "Validate and install stored root settings before an authored test first opens its app (LLP 1172.025.000 §1.1)."],
 ]
 
 [[piece]]
@@ -1457,7 +1458,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
-  [483, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [145, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
   [119, "Sequence displayed dialog commands and preserve accepted writes through cancellation and close (LLP 1231.000 D23)."],
   [29, "Check the shown file declaration and decode its Picked list in the collection turn (LLP 1231.000 D22)."],
   [159, "Record shown form edits and recheck the live choice before change in the same turn (LLP 1231.000 D22)."],
@@ -3722,6 +3723,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
+  [129, "Open the account provider on the worker and withhold paint receipts while GTK shows the opening status (LLP 1231.000 D23 and D24)."],
   [9, "Write inset borders straight to GTK CSS to keep the desktop within its size budget (LLP 1231.000 D3)."],
   [15, "Give GTK the replacement bounds before unmapping a hovered control (LLP 1231.000 D3)."],
   [197, "Retry a refused device collection start after its writer releases the directory (LLP 1231.000 D10)."],
@@ -4009,6 +4011,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [34, "Carry a scroll column through a top inset change in one AppKit view and recheck its mount when siblings change (LLP 1253.000 D1)."],
   [4, "Preserve the scene frame when AppKit lays out a material backdrop (LLP 1253.000 D7)."],
   [-2, "Use the pane size comparison for AppKit placement and inspector scroll recovery (LLP 1263.001 D1)."],
   [14, "Apply a primary AppKit scroll inset with its replacement document padding (LLP 1252 D3)."],
