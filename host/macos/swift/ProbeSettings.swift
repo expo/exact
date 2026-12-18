@@ -1,6 +1,6 @@
 import os
 
-private let settingsFlag = "--exact-settings-dir"
+private let probingSettings = CommandLine.arguments.contains("--exact-settings-dir")
 private let settingsFailure = Notification.Name("ExactProbeSettingsFailure")
 
 // The engine can save on its worker. Keep the first failure until the
@@ -19,7 +19,7 @@ public func macProbeFailure(_ reason: CFString) {
 }
 
 @MainActor func macProbeSettingsError(_ view: SessionView) -> String? {
-  guard CommandLine.arguments.contains(settingsFlag) else { return nil }
+  guard probingSettings else { return nil }
   let key = unsafeBitCast(ProbeFailure.self, to: UnsafeRawPointer.self)
   if let failure = objc_getAssociatedObject(view, key) as? ProbeFailure {
     return failure.message.withLock { $0 }
