@@ -192,8 +192,10 @@ async function check(browser, origin) {
       assert.equal(await moves(), 0, `${tag}: typing does not press an action`);
       assert.equal(await page.locator('#editor').evaluate(e => e.value ?? e.textContent), 'd');
       await page.focus('canvas'); await page.keyboard.down('KeyD'); await call('barrier'); await call('advance', 1);
-      await page.focus('#editor'); await page.keyboard.up('KeyD'); await call('barrier'); await call('advance', 1); await call('draw', 1);
-      assert.equal(await moves(), 1, `${tag}: release still reaches the game`);
+      await page.focus('#editor'); await call('barrier'); await call('advance', 1); await call('draw', 1);
+      assert.equal(await moves(), 1, `${tag}: movement stops before keyup`);
+      await page.focus('canvas'); await page.keyboard.down('KeyD'); await page.keyboard.up('KeyD'); await call('barrier');
+      assert.deepEqual(await page.evaluate(() => window.inputs.map(({kind}) => kind.name)), ['Pressed', 'Released'], `${tag}: repeat and physical up add no edges`);
     }
     await open(1); await call('press', 'button-only'); await call('advance', 1); await call('release', 'button-only'); await call('advance', 1); await call('draw', 1);
     assert.equal(await moves(), 1, 'an action needs no physical binding');
