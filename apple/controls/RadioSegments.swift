@@ -1,5 +1,11 @@
 import UIKit
 
+@MainActor func applyRadioGroups(
+  _ host: SessionView, _ scene: Snapshot, _ whole: Bool, _ removed: [UInt32], _ changed: Set<UInt32>
+) {
+  host.radioGroups.apply(host, scene, whole, removed, changed)
+}
+
 @MainActor func refreshRadioGroups(_ host: SessionView) {
   host.radioGroups.refresh()
 }
@@ -11,11 +17,11 @@ import UIKit
 
   func apply(
     _ host: SessionView, _ scene: Snapshot, _ whole: Bool, _ removed: [UInt32],
-    _ changed: @autoclosure () -> Set<UInt32>
+    _ changed: Set<UInt32>
   ) {
     var dirty = whole ? Set(groups.keys) : Set<UInt32>()
     for id in removed where groups[id] != nil { dirty.insert(id) }
-    for id in changed() {
+    for id in changed {
       if groups[id] != nil || scene.role(id) == .radiogroup { dirty.insert(id) }
       if let parent = UInt32(exactly: scene.parent(id)), scene.role(parent) == .radiogroup {
         dirty.insert(parent)

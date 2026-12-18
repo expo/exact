@@ -778,7 +778,7 @@ extension SessionView {
     #endif
     refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
-    radioGroups.apply(
+    applyRadioGroups(
       self, snapshot, whole, removed,
       whole ? gates : touched.union(gates).union(frameSet).union(orderSet).union(tailSet))
     updateDocumentTitle(
@@ -900,11 +900,7 @@ extension SessionView {
       groupedLines.retire(id, departing)
       if let layer = layers.removeValue(forKey: id) {
         paintCache.removeValue(forKey: ObjectIdentifier(layer))
-        #if NAVIGATION || ALERTS
-          if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
-        #else
-          poolRemovedLayer(layer)
-        #endif
+        if !keepsDepartingAttachment(layer) { poolRemovedLayer(layer) }
       }
       retireBoxShadowHook(self, id)
     #endif
@@ -1384,6 +1380,9 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func mountBoxShadowHook<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func selectedViewType<T>(_: T, _: ExactSceneNode) -> UIView.Type? { nil }
 @inline(__always) private func applyControlFace<T>(_: T, _: UInt32, _: UInt32) {}
+@inline(__always) private func applyRadioGroups<T: UIView>(
+  _: T, _: Snapshot, _: Bool, _: [UInt32], _: @autoclosure () -> Set<UInt32>
+) {}
 @inline(__always) private func makeControlView<T: UIView>(_: T, _: UIView.Type) -> UIView? {
   nil
 }

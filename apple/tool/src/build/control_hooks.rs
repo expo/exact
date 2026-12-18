@@ -5,7 +5,6 @@ impl SwiftHooks {
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         if !self.radio_segments {
             out.push_str(r#"struct RadioGroups {
-  @inline(__always) func apply(_ host: SessionView, _ scene: Snapshot, _ whole: Bool, _ removed: [UInt32], _ changed: @autoclosure () -> Set<UInt32>) {}
   @inline(__always) func dispose() {}
 }
 "#);
