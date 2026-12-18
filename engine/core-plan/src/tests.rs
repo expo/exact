@@ -468,7 +468,7 @@ component App:
       text `${count}/${reading.timestamp}`
 "#;
     let mut poll_plan = contract::compile(poll_src).unwrap();
-    poll_plan.slots[0].persist = true;
+    poll_plan.slots.to_mut()[0].persist = true;
     let source_index = poll_plan
         .sources
         .iter()
@@ -1271,7 +1271,8 @@ fn bundled_actions_borrow_the_validated_pool_through_dispatch() {
         .strings
         .iter()
         .all(|s| bytes.as_ptr_range().contains(&s.as_ptr())));
-    assert!(!decoded.nodes.is_lent() && !decoded.bindings.is_lent());
+    assert!(decoded.nodes.is_lent() && decoded.actions.is_lent() && decoded.slots.is_lent());
+    assert!(!decoded.bindings.is_lent());
     assert_eq!(decoded.encode(), bytes);
     plan.each_code(&mut |range| {
         assert_eq!(decoded.code(range), plan.code(range));
@@ -1285,10 +1286,10 @@ fn bundled_actions_borrow_the_validated_pool_through_dispatch() {
         assert_eq!(session.slot(SlotsId(0)), Some(&Value::Number(expected)));
     }
 
-    let pc = plan.actions[1].body.offset as usize;
+    let pc = plan.actions.at(1).body.offset as usize;
     plan.code.to_mut()[pc] = u8::MAX;
     for offset in [pc as u32, plan.code.len() as u32, u32::MAX] {
-        plan.actions[1].body.offset = offset;
+        plan.actions.to_mut()[1].body.offset = offset;
         let bad: &'static [u8] = plan.encode().leak();
         let expected = PlanInput::decode::<TABLES>(bad).err().unwrap();
         assert_eq!(
@@ -1358,18 +1359,18 @@ fn framed_calls() -> Plan {
 #[test]
 fn component_indexes_keep_fill_regions_and_first_definition_and_call_order() {
     let mut p = framed_calls();
-    let def = p.component_defs[0].clone();
+    let def = p.component_defs.at(0).clone();
     let root = p
         .nodes
         .iter()
         .find(|n| n.arm == Some(def.arm) && n.parent.is_none())
         .unwrap();
     let expected = p
-        .region(p.arm(p.component_uses[0].arm.unwrap()).region)
+        .region(p.arm(p.component_uses.at(0).arm.unwrap()).region)
         .parent;
     assert!(expected.is_some());
-    p.component_uses[1].arm = None;
-    p.component_uses[1].parent = None;
+    p.component_uses.to_mut()[1].arm = None;
+    p.component_uses.to_mut()[1].parent = None;
     p.validate().unwrap();
     assert_eq!(p.layout_parents()(&root), expected);
     let check = |p: &Plan| {
@@ -1387,8 +1388,8 @@ fn component_indexes_keep_fill_regions_and_first_definition_and_call_order() {
         }
     };
     check(&p);
-    p.component_defs.push(def);
-    for site in &mut p.component_uses {
+    p.component_defs.to_mut().push(def);
+    for site in p.component_uses.to_mut() {
         site.def = exact_plan::ComponentDefsId(1);
     }
     p.validate().unwrap();
@@ -1399,14 +1400,14 @@ fn component_indexes_keep_fill_regions_and_first_definition_and_call_order() {
 #[test]
 fn display_sources_follow_a_single_fill_but_refuse_ambiguous_callers() {
     let mut p = framed_calls();
-    let fill = p.component_use_frames[0].slot_arm;
-    let arm = p.component_uses[0].arm.unwrap();
-    let source = |p: &Plan, arm| display_scope::guard_source(p, arm, 0, Opcode::LoadItem).cloned();
+    let fill = p.component_use_frames.at(0).slot_arm;
+    let arm = p.component_uses.at(0).arm.unwrap();
+    let source = |p: &Plan, arm| display_scope::guard_source(p, arm, 0, Opcode::LoadItem);
     let expected = Some(p.region(p.arm(arm).region).clone());
     assert_eq!(source(&p, Some(arm)), expected);
     assert_eq!(source(&p, fill), expected);
     assert!(display_scope::guard_source(&p, fill, 1, Opcode::LoadItem).is_none());
-    p.component_use_frames[1].slot_arm = fill;
+    p.component_use_frames.to_mut()[1].slot_arm = fill;
     p.validate().unwrap();
     assert_eq!(source(&p, fill), None);
     assert_eq!(source(&p, Some(arm)), expected);
@@ -1416,15 +1417,15 @@ fn display_sources_follow_a_single_fill_but_refuse_ambiguous_callers() {
 fn component_frame_arity_uses_the_first_definition_frame() {
     let mut p = framed_calls();
     let empty = exact_plan::ComponentDefFramesRow {
-        def: p.component_uses[0].def,
+        def: p.component_uses.at(0).def,
         slots: Default::default(),
         action_props: Default::default(),
     };
     let mut one = empty.clone();
     one.action_props.len = 1;
-    p.component_def_frames = vec![empty, one];
+    p.component_def_frames = vec![empty, one].into();
     p.validate().unwrap();
-    p.component_def_frames.reverse();
+    p.component_def_frames.to_mut().reverse();
     assert!(matches!(
         p.validate(),
         Err(exact_plan::PlanError::BadReference {

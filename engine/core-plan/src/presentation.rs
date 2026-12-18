@@ -344,8 +344,8 @@ fn rotation_choices<const CHOICES: bool>(
     b: &BindingsRow,
     planar: bool,
 ) -> Option<bool> {
-    let ty =
-        crate::direct(plan.code(b.expr), Opcode::LoadDerive).map(|id| plan.derives[id as usize].ty);
+    let ty = crate::direct(plan.code(b.expr), Opcode::LoadDerive)
+        .map(|id| plan.derives.at(id as usize).ty);
     let mut moves = false;
     let mut check = |value: exact_plan::Value| {
         if ty.is_some_and(|ty| !value.conforms(plan, ty)) {

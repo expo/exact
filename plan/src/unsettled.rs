@@ -3,7 +3,7 @@ use crate::{DerivesRow, Opcode, Operand, Plan, PlanError};
 impl Plan {
     /// The body and owner behind an at-read derive load; settled loads stay values.
     /// Static readers use this accessor before interpreting a load as an opaque value.
-    pub fn unsettled_body(&self, index: u32) -> Option<&DerivesRow> {
+    pub fn unsettled_body(&self, index: u32) -> Option<DerivesRow> {
         self.derives.get(index as usize).filter(|row| row.unsettled)
     }
 
@@ -24,7 +24,7 @@ impl Plan {
         (code, owner)
     }
 
-    fn executable_alias(&self, code: &[u8]) -> Option<&DerivesRow> {
+    fn executable_alias(&self, code: &[u8]) -> Option<DerivesRow> {
         let [op, a, b, c, d, ret] = code else {
             return None;
         };
