@@ -3681,7 +3681,7 @@ seeded = "cargo test -p exact-linux seeded_"
 interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
-  [28, "Bind Back to the displayed collection visit and dismiss its dialog first (LLP 1231.000 D23)."],
+  [31, "Wait for account rows, bind Back to the displayed visit and dismiss its dialog first (LLP 1231.000 D23)."],
   [551, "Import bounded private copies from the GTK file chooser and preview them in the owning session (LLP 1231.000 D22)."],
   [423, "Keep date and time drafts local to GTK and check each confirmation on the session worker (LLP 1231.000 D22)."],
   [184, "Freeze the visible Linux link under the grab point and refresh its lift style between drags (LLP 1231.000 D21)."],

@@ -95,8 +95,8 @@ fn signed_in(
     assert!(matches!(blank.screen, Screen::Waiting));
     assert!(blank.controls.is_empty());
     assert!(held.screen.expired());
-    let next = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
-    let field = target(&next, "New note").unwrap();
+    let next = page(&mut pages);
+    let field = target(&next, "New note").expect("first account screen has its rows");
     assert_ne!(field.visit, sign_in.visit);
     send(Action::Presented(held.receipt.id));
     send(Action::Presented(next.receipt.id));
