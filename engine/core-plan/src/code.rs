@@ -174,6 +174,28 @@ pub(crate) enum ExpressionError {
 }
 
 impl Scan {
+    // A scalar push and Return have fixed wire layouts. Match them directly
+    // instead of stepping through `Reader` and `Opcode::operands`.
+    #[inline]
+    pub fn scalar(bytes: &[u8]) -> Option<Value> {
+        let [op, rest @ .., ret] = bytes else {
+            return None;
+        };
+        if *ret != Opcode::Return as u8 {
+            return None;
+        }
+        match (*op, rest) {
+            (op, &[b]) if op == Opcode::Bool as u8 => Some(Value::Bool(b != 0)),
+            (op, &[a, b, c, d]) if op == Opcode::Str as u8 => {
+                Some(Value::Str(StrId(u32::from_le_bytes([a, b, c, d]))))
+            }
+            (op, &[a, b, c, d, e, f, g, h]) if op == Opcode::Number as u8 => {
+                Some(Value::Number(f64::from_le_bytes([a, b, c, d, e, f, g, h])))
+            }
+            _ => None,
+        }
+    }
+
     pub fn walk(&mut self, bytes: &[u8], mut f: impl FnMut(Instruction)) {
         // Called only on a row range accepted by Plan::validate.
         let mut r = Reader::new(bytes);
@@ -667,9 +689,7 @@ mod domain {
         {
             return None;
         }
-        let initial = Scan::default()
-            .literal(&p.code_at(p.slot(slot).init))
-            .ok()?;
+        let initial = Scan::scalar(&p.code_at(p.slot(slot).init))?;
         add(match initial {
             crate::code::Value::Number(n) => Value::Number(n),
             crate::code::Value::Str(s) => Value::str(p.str(s)),
@@ -1143,12 +1163,7 @@ pub(crate) fn offset_values(
         else {
             return false;
         };
-        if op != other
-            || !matches!(
-                Scan::default().literal(&p.code_at(slot.init)),
-                Ok(Value::Bool(_))
-            )
-        {
+        if op != other || !matches!(Scan::scalar(&p.code_at(slot.init)), Some(Value::Bool(_))) {
             return false;
         }
         ty
@@ -1253,12 +1268,7 @@ pub fn binding_literal_value(
     if p.code_at(b.expr) == [Opcode::None as u8, Opcode::Return as u8] {
         return Some(exact_plan::Value::Option(None));
     }
-    let value = Scan::default().literal(&p.code_at(b.expr)).ok()?;
-    Some(match value {
-        Value::Bool(v) => exact_plan::Value::Bool(v),
-        Value::Number(n) => exact_plan::Value::Number(n),
-        Value::Str(id) => exact_plan::Value::str(p.str(id)),
-    })
+    crate::literal_value(p, b)
 }
 
 /// Visits every closed [`exact_plan::Value`] outcome a binding can produce (following

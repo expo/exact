@@ -481,14 +481,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                         },
                                     )
                                 } else {
-                                    crate::code::Scan::default()
-                                        .literal(&p.code_at(arg.expr))
-                                        .ok()
-                                        .map(|lit| match lit {
+                                    crate::code::Scan::scalar(&p.code_at(arg.expr)).map(|lit| {
+                                        match lit {
                                             crate::code::Value::Bool(b) => Value::Bool(b),
                                             crate::code::Value::Number(n) => Value::Number(n),
                                             crate::code::Value::Str(s) => Value::str(p.str(s)),
-                                        })
+                                        }
+                                    })
                                 };
                                 match evaluated {
                                     Some(val) => values.push(val),

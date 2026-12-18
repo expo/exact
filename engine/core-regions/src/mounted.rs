@@ -2,41 +2,74 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+use core::cell::RefCell;
 use exact_core::{slot::PagedColumn, SlotId};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{ActionsId, Code, EventKind, NodesId, Plan, StrId, Value};
 
-/// Instruction positions are relative to each body. Identical bytecode
-/// can share its lowered steps even when the plan stores it twice.
+const BODY_CACHE_LIMIT: usize = 1024;
+type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
+
 #[derive(Default)]
 pub struct Bodies {
-    steps: Box<[Step]>,
-    ranges: Box<[core::ops::Range<usize>]>,
+    lower: Option<Lower>,
+    cache: RefCell<(
+        BTreeMap<(u32, u32), Rc<[Step]>>,
+        BTreeMap<u64, (u32, u32)>,
+        VecDeque<(u32, u32, u64)>,
+    )>,
 }
+
 impl Bodies {
-    pub fn lower(
-        p: &Plan,
-        codes: impl ExactSizeIterator<Item = Code>,
-        lower: fn(&[u8]) -> Result<Vec<Step>, String>,
-    ) -> Result<Self, String> {
-        let mut ranges = Vec::with_capacity(codes.len());
-        let mut steps = Vec::new();
-        let mut seen = exact_plan::code_pool::CodeInterner::default();
-        for code in codes {
-            let range = seen.get_or_try_insert(p, code, |bytes| {
-                let start = steps.len();
-                steps.extend(lower(bytes)?);
-                Ok::<_, String>(start..steps.len())
-            })?;
-            ranges.push(range);
+    pub fn new(lower: Lower) -> Self {
+        Self {
+            lower: Some(lower),
+            cache: RefCell::default(),
         }
-        Ok(Self {
-            steps: steps.into_boxed_slice(),
-            ranges: ranges.into_boxed_slice(),
-        })
     }
-    pub fn get(&self, id: u32) -> &[Step] {
-        &self.steps[self.ranges[id as usize].clone()]
+
+    pub fn resolve(&self, plan: &Plan, code: Code) -> Result<Rc<[Step]>, String> {
+        let key = (code.offset, code.len);
+        if let Some(steps) = self.cache.borrow().0.get(&key) {
+            return Ok(steps.clone());
+        }
+        let bytes = plan.code_at(code);
+        let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let shared = {
+            let cache = self.cache.borrow();
+            cache
+                .1
+                .get(&hash)
+                .copied()
+                .filter(|&(o, l)| {
+                    l == code.len && plan.code_at(Code { offset: o, len: l }) == bytes
+                })
+                .and_then(|span| cache.0.get(&span).cloned())
+        };
+        let steps = match shared {
+            Some(steps) => steps,
+            None => Rc::from((self.lower.ok_or("missing body lowerer")?)(&bytes)?),
+        };
+        let mut cache = self.cache.borrow_mut();
+        if let Some(existing) = cache.0.get(&key) {
+            return Ok(existing.clone());
+        }
+        if cache.2.len() >= BODY_CACHE_LIMIT {
+            if let Some((o, l, h)) = cache.2.pop_front() {
+                cache.0.remove(&(o, l));
+                if cache.1.get(&h) == Some(&(o, l)) {
+                    cache.1.remove(&h);
+                }
+            }
+        }
+        cache.0.insert(key, steps.clone());
+        cache.1.entry(hash).or_insert(key);
+        cache.2.push_back((code.offset, code.len, hash));
+        Ok(steps)
     }
 }
 
@@ -56,9 +89,9 @@ pub enum EventError {
 }
 
 impl Sites {
-    pub fn new(p: &Plan, lower: fn(&[u8]) -> Result<Vec<Step>, String>) -> Result<Self, String> {
+    pub fn new(_p: &Plan, lower: fn(&[u8]) -> Result<Vec<Step>, String>) -> Result<Self, String> {
         Ok(Self {
-            arguments: Bodies::lower(p, p.args.iter().map(|a| a.expr), lower)?,
+            arguments: Bodies::new(lower),
             ..Self::default()
         })
     }
@@ -137,7 +170,13 @@ impl Sites {
         let mut params = handler
             .args
             .iter()
-            .map(|id| run(self.arguments.get(id.0), p, scope))
+            .map(|id| {
+                let steps = self
+                    .arguments
+                    .resolve(p, p.arg(id).expr)
+                    .map_err(|_| Trap::Malformed { pc: 0 })?;
+                run(&steps, p, scope)
+            })
             .collect::<Result<Vec<_>, _>>()
             .map_err(EventError::Argument)?;
         // Only append optional host records when the action takes another argument.
@@ -193,14 +232,6 @@ fn named_event(p: &Plan, site: NodesId, text: &str) -> Result<(ActionsId, Vec<Va
     Ok((h.action, values))
 }
 
-#[test]
-fn repeated_bodies_share_steps_without_merging_distinct_programs() {
-    use exact_plan::Opcode::{Bool, Return};
-    let (yes, no) = ([Bool as u8, 1, Return as u8], [Bool as u8, 0, Return as u8]);
-    let mut plan = Plan::default();
-    plan.code = [yes, no, yes].concat().into();
-    let codes = [0, 3, 6].map(|offset| Code { offset, len: 3 });
-    let bodies = Bodies::lower(&plan, codes.into_iter(), exact_core_eval::lower).unwrap();
-    assert!(!core::ptr::eq(bodies.get(0), bodies.get(1)));
-    assert!(core::ptr::eq(bodies.get(0), bodies.get(2)));
-}
+#[cfg(test)]
+#[path = "mounted_tests.rs"]
+mod tests;
