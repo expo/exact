@@ -132,6 +132,96 @@ fn press(session: &mut Session, time: u64) {
     assert!(session.press(snapshot.header.revision, id, generation, time));
 }
 
+#[cfg(exact_android_open_url)]
+#[test]
+fn the_action_that_signs_out_cannot_open_a_url_in_the_next_epoch() {
+    let reset = r#"nav = reset(nav, "/login")"#;
+    let launch = r#"openURL("https://example.com")"#;
+    for action in [
+        format!("{launch}\n    {reset}"),
+        format!("{reset}\n    {launch}"),
+    ] {
+        let source = super::tests::ANDROID_MULTI_WINDOW_APP.replace(reset, &action);
+        let plan = contract::compile(&source).unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        press(&mut session, 1);
+        session.take_and_acknowledge_delta().unwrap();
+        assert_eq!(session.engine().seen_auth_epoch(), 1);
+        assert!(session.open_urls.1.is_empty(), "{action}");
+    }
+}
+
+#[cfg(exact_android_open_url)]
+#[test]
+fn a_sign_out_retires_urls_waiting_for_a_frame() {
+    let source = super::tests::ANDROID_MULTI_WINDOW_APP
+        .replace(
+            "component Home",
+            r#"component Home
+  state label = "Open"
+  action launch
+    label = "Sent"
+    openURL("https://example.com")"#,
+        )
+        .replace(
+            "      text \"Home\"",
+            "      button press=launch testId=\"launch\"\n        text label",
+        );
+    let plan = contract::compile(&source).unwrap();
+    for (sibling, in_flight) in [(true, true), (true, false), (false, true), (false, false)] {
+        let app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
+        let open = || {
+            Session::new_in_app(
+                &app,
+                1,
+                true,
+                false,
+                "/",
+                None,
+                Viewport {
+                    width: 412.,
+                    height: 800.,
+                    font: 16.,
+                },
+                Default::default(),
+                crate::FixedMeasure,
+                || {},
+            )
+            .unwrap()
+        };
+        let mut session = open();
+        press(&mut session, 1);
+        if in_flight {
+            session.take_delta().unwrap();
+        }
+        if sibling {
+            app.app.broadcast_fence(2, "/login".into());
+            assert!(session.sync_auth_fence());
+        } else {
+            assert_eq!(
+                session.engine_mut().reset("/login"),
+                exact_engine_api::Verdict::Accepted
+            );
+        }
+        assert_eq!(app.auth_epoch(), 1);
+        if !in_flight {
+            session.take_delta().unwrap();
+        }
+        assert!(session.acknowledge_in_flight());
+        assert!(
+            session.open_urls.1.is_empty(),
+            "old URL escaped, sibling={sibling}, in_flight={in_flight}"
+        );
+
+        drop(session);
+        let mut fresh = open();
+        press(&mut fresh, 2);
+        fresh.take_and_acknowledge_delta().unwrap();
+        assert_eq!(fresh.open_urls.0, 1);
+        assert_eq!(fresh.open_urls.1, ["https://example.com"]);
+    }
+}
+
 #[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {
     let store = Store::default();

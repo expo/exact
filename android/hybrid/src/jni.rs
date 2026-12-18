@@ -1420,12 +1420,17 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     env: JNIEnv,
     _: JClass,
     handle: JLong,
+    epoch: JLong,
 ) -> JObjectArray {
-    let session = (handle as *mut Session).as_mut();
-    let Some(session) = session.filter(|s| !s.open_urls.is_empty()) else {
+    let Some(session) = (handle as *mut Session).as_mut() else {
         return ptr::null_mut();
     };
-    let urls = new_string_array(env, &session.open_urls);
-    session.open_urls.clear();
-    urls
+    let (issued, urls) = &mut session.open_urls;
+    let result = if *issued == epoch as u64 && !urls.is_empty() {
+        new_string_array(env, urls)
+    } else {
+        ptr::null_mut()
+    };
+    urls.clear();
+    result
 }

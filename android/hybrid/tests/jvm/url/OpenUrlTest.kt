@@ -25,7 +25,7 @@ object Native {
     @JvmStatic external fun refuseDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean
     @JvmStatic external fun press(h: Long, rev: Long, node: Int, gen: Int, now: Long): Boolean
     @JvmStatic external fun destroy(h: Long)
-    fun appAuthEpoch(app: Long): Long = error("unexpected shared app $app")
+    fun appAuthEpoch(app: Long): Long = app
 }
 
 object OpenUrlTest {
@@ -54,13 +54,13 @@ object OpenUrlTest {
             check(openUrlScheme(invalid) == null) { invalid }
         }
         System.load(args[0])
-        for (mode in listOf("command", "ack", "refuse")) {
+        for (mode in listOf("command", "ack", "refuse", "signed-out")) {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan")
             val h = Native.create(plan.readBytes(), 390f, 844f, 16f, 0f, 0f, 0f, 0f, this)
             try {
                 check(h != 0L)
                 val activity = ExactActivity()
-                fun drain() = activity.drainOpenUrls(h, 0) { true }
+                fun drain() = activity.drainOpenUrls(h, if (mode == "signed-out") 1 else 0) { true }
                 fun delta() = ByteBuffer.wrap(checkNotNull(Native.takeDelta(h))).order(ByteOrder.LITTLE_ENDIAN)
                 val first = delta()
                 val rev = first.long
@@ -77,7 +77,7 @@ object OpenUrlTest {
                     check(!Native.acknowledgeDelta(h, seq + 1, revision, generation))
                     drain()
                     check(activity.launched.isEmpty())
-                    if (mode == "ack") {
+                    if (mode != "refuse") {
                         check(Native.acknowledgeDelta(h, seq, revision, generation))
                     } else {
                         check(Native.refuseDelta(h, seq, revision, generation))
@@ -90,7 +90,7 @@ object OpenUrlTest {
                     "android.intent.action.VIEW" to "https://example.com",
                     "android.intent.action.VIEW" to "editor://item/🚀",
                 )
-                check(activity.launched == if (mode == "refuse") emptyList() else expected) {
+                check(activity.launched == if (mode == "refuse" || mode == "signed-out") emptyList() else expected) {
                     "$mode delivered ${activity.launched}"
                 }
             } finally {

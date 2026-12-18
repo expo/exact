@@ -11,7 +11,7 @@ import java.net.URISyntaxException
 internal const val EXACT_OPEN_URL = true
 
 internal object OpenUrlNative {
-    @JvmStatic external fun take(handle: Long): Array<String>?
+    @JvmStatic external fun take(handle: Long, epoch: Long): Array<String>?
 }
 
 internal fun openUrlScheme(text: String): String? {
@@ -30,12 +30,12 @@ internal fun openUrlScheme(text: String): String? {
 }
 
 internal fun ExactActivity.drainOpenUrls(handle: Long, app: Long, active: () -> Boolean) {
-    val urls = OpenUrlNative.take(handle) ?: return
     val epoch = if (app == 0L) 0L else Native.appAuthEpoch(app)
+    val urls = OpenUrlNative.take(handle, epoch) ?: return
     postOwnerResult {
         if (!active() || isDestroyed || isFinishing) return@postOwnerResult
-        if (app != 0L && epoch != Native.appAuthEpoch(app)) return@postOwnerResult
         for (text in urls) {
+            if (app != 0L && epoch != Native.appAuthEpoch(app)) return@postOwnerResult
             val scheme = openUrlScheme(text)
             if (scheme == null) {
                 Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
