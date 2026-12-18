@@ -1,5 +1,6 @@
 use super::*;
 use crate::template::Template;
+use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_plan::{builder::PlanBuilder, ArmsId, BindingKind, BindingsRow};
 
 fn conditional() -> (PlanBuilder, [ArmsId; 2]) {
@@ -12,7 +13,7 @@ fn conditional() -> (PlanBuilder, [ArmsId; 2]) {
 
 #[test]
 fn a_compiled_field_holds_three_words() {
-    assert_eq!(core::mem::size_of::<FieldEntry>(), 12);
+    assert_eq!(core::mem::size_of::<FieldEntry<BindingsId>>(), 12);
 }
 
 #[test]
@@ -91,11 +92,10 @@ fn seeded_bound_field_capacity_excludes_text_and_test_id() {
     .lower_forest(&plan, exact_core_eval::lower)
     .unwrap();
 
-    assert!(forest.nodes.borrow().chunks.is_empty());
     for &(id, width) in sites.iter().chain(sites.iter().rev()) {
         let node = forest
-            .evaluate_node(&plan, id, String::new(), |_, binding, _| {
-                Ok(Some(Value::Number(plan.binding(binding).id.into())))
+            .evaluate_node(&plan, id, String::new(), |entry, _| {
+                Ok(Some(Value::Number(plan.binding(entry.binding).id.into())))
             })
             .unwrap();
         assert_eq!(node.row.text, Some(Value::Number(0.0)));
@@ -112,12 +112,6 @@ fn seeded_bound_field_capacity_excludes_text_and_test_id() {
             );
         }
     }
-    let nodes = forest.nodes.borrow();
-    assert!(nodes.chunks[0].capacity() <= 32);
-    assert_eq!(
-        nodes.chunks.iter().map(Vec::len).sum::<usize>(),
-        plan.bindings.len()
-    );
 }
 
 #[test]
@@ -149,9 +143,9 @@ fn direct_literals_match_the_evaluator_and_its_return_offset() {
         let code = b.constant(&value);
         let p = b.plan();
         let steps = exact_core_eval::lower(p.code(code)).unwrap();
-        let (id, pc) = arena.intern_with_pc(p, code).unwrap();
+        let id = arena.intern(p, code).unwrap();
         assert_eq!(id, LITERAL_BODY);
-        let body = arena.exec(id, code, pc);
+        let body = arena.exec(id, code);
         assert_eq!(body.return_pc(), steps.last().unwrap().pc);
         let direct = body.run(p, &mut Empty).unwrap();
         let expected = run(&steps, p, &mut Empty).unwrap();

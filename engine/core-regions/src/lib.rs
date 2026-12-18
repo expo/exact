@@ -20,9 +20,9 @@ use no_std_prelude::*;
 pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
-struct Region {
-    subject: template::ExecBody,
-    key: Option<template::ExecBody>,
+struct Region<B = template::ExecBody> {
+    subject: B,
+    key: Option<B>,
     /// The subject is computed in place, where no slot or derive has refused a number
     /// that is not finite: its NaNs are made the one NaN before its items are retained.
     computed: bool,
@@ -292,11 +292,7 @@ impl Scope for ComponentFrame<'_> {
                 }
                 let prior = self.outer.reads().map(core::mem::take);
                 let value = match &args[index] {
-                    template::ExecBody::Literal { code, .. } => {
-                        template::eval_literal(plan, plan.code(*code))
-                            .ok_or(Trap::Malformed { pc: 0 })?
-                            .map(|(v, _)| v)
-                    }
+                    template::ExecBody::Literal(code) => template::eval_literal(plan, *code),
                     template::ExecBody::Steps(steps) => exact_core_eval::run_at_depth(
                         steps,
                         plan,
@@ -409,26 +405,6 @@ impl Budget {
     fn charge(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
         self.charge_pc(bytes, body.last().map_or(0, |s| s.pc))
     }
-}
-/// A text or test-id binding the reference refuses is unset, not a failure.
-fn text_steps(
-    body: &[Step],
-    plan: &Plan,
-    scope: &mut dyn Scope,
-    budget: &mut Budget,
-) -> Result<Option<Value>, Trap> {
-    let value = match exact_core_eval::run(body, plan, scope) {
-        Err(e) if e.refused() => return Ok(None),
-        value => value?,
-    };
-    if !value.is_str() {
-        return Err(Trap::TypeMismatch {
-            pc: body.last().map_or(0, |s| s.pc),
-            op: Opcode::Return,
-        });
-    }
-    budget.charge(value.text_len(), body)?;
-    Ok(Some(value))
 }
 impl Region {
     /// The subject as its items and payload are retained (LLP 1190 C10).

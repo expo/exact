@@ -4,22 +4,17 @@
 use crate::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
-use exact_core::keyed::tree::Sparse;
-use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
+use exact_core::keyed::tree::{FieldEntry, FieldRun};
 use exact_core_eval::{run, Scope, Step, Trap};
 use exact_plan::{BindingsId, Code, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
-use super::components::{Call, ComponentScope};
+use super::components::ComponentScope;
 use super::Lower;
 
 pub(super) const LITERAL_BODY: u32 = u32::MAX;
-pub(super) const NO_BODY: u32 = u32::MAX - 1;
-const SCOPE_CAPTURED: u32 = 1 << 31;
-const SCOPE_NONE_ARM: u32 = 0x7fff_ffff;
-const FIELD_CHUNK_CAP: usize = 4096;
 
 #[inline]
-fn mark_bit(bits: &mut Vec<u64>, len: usize, idx: usize) -> bool {
+pub(super) fn mark_bit(bits: &mut Vec<u64>, len: usize, idx: usize) -> bool {
     if bits.is_empty() {
         bits.resize(len.div_ceil(64), 0u64);
     }
@@ -78,17 +73,15 @@ pub(super) fn validate_bodies(
     let mut seen_bodies: BTreeSet<&[u8]> = BTreeSet::new();
     let mut validate = |code: Code| -> Result<(), String> {
         let bytes = p.code(code);
-        if let [op, a, b, c, d, end] = *bytes {
-            if op == Opcode::Str as u8 && end == Opcode::Return as u8 {
-                let i = u32::from_le_bytes([a, b, c, d]) as usize;
-                if i < p.strings.len() {
-                    if mark_bit(&mut checked_strings, p.strings.len(), i)
-                        && lower(bytes)?.len() != 2
-                    {
-                        return Err("regions.arm-bindings".to_string());
-                    }
-                    return Ok(());
+        if let Some((Opcode::Str, id)) = literal(bytes) {
+            let index = id as usize;
+            if index < p.strings.len() {
+                if mark_bit(&mut checked_strings, p.strings.len(), index)
+                    && lower(bytes)?.len() != 2
+                {
+                    return Err("regions.arm-bindings".into());
                 }
+                return Ok(());
             }
         }
         if seen_bodies.insert(bytes) {
@@ -128,47 +121,41 @@ pub(super) fn validate_bodies(
     Ok(())
 }
 
-/// Direct literal bytecode recognition and evaluation without lowering to `Vec<Step>`.
+/// Inspect the literal without allocating a value or a step vector.
 #[inline]
-pub(super) fn literal_return_pc(bytes: &[u8]) -> Option<usize> {
+pub(super) fn literal(bytes: &[u8]) -> Option<(Opcode, u64)> {
     const RET: u8 = Opcode::Return as u8;
     match *bytes {
-        [op, _, _, _, _, RET] if op == Opcode::Str as u8 => Some(5),
-        [op, _, _, _, _, _, _, _, _, RET] if op == Opcode::Number as u8 => Some(9),
-        [op, _, RET] if op == Opcode::Bool as u8 => Some(2),
-        [op, RET] if op == Opcode::Unit as u8 || op == Opcode::None as u8 => Some(1),
+        [op, a, b, c, d, RET] if op == Opcode::Str as u8 => {
+            Some((Opcode::Str, u32::from_le_bytes([a, b, c, d]).into()))
+        }
+        [op, a, b, c, d, e, f, g, h, RET] if op == Opcode::Number as u8 => {
+            Some((Opcode::Number, u64::from_le_bytes([a, b, c, d, e, f, g, h])))
+        }
+        [op, v, RET] if op == Opcode::Bool as u8 => Some((Opcode::Bool, v.into())),
+        [op, RET] if op == Opcode::Unit as u8 => Some((Opcode::Unit, 0)),
+        [op, RET] if op == Opcode::None as u8 => Some((Opcode::None, 0)),
         _ => None,
     }
 }
 
 #[inline]
-pub(crate) fn eval_literal(p: &Plan, bytes: &[u8]) -> Option<Result<(Value, usize), Trap>> {
-    const RET: u8 = Opcode::Return as u8;
-    match *bytes {
-        [op, a, b, c, d, RET] if op == Opcode::Str as u8 => {
-            let id = u32::from_le_bytes([a, b, c, d]) as usize;
-            Some(
-                p.strings
-                    .get(id)
-                    .map(|s| (Value::str(s), 5))
-                    .ok_or(Trap::Malformed { pc: 0 }),
-            )
-        }
-        [op, b0, b1, b2, b3, b4, b5, b6, b7, RET] if op == Opcode::Number as u8 => Some(Ok((
-            Value::Number(f64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7])),
-            9,
-        ))),
-        [op, v, RET] if op == Opcode::Bool as u8 => Some(Ok((Value::Bool(v != 0), 2))),
-        [op, RET] if op == Opcode::Unit as u8 => Some(Ok((Value::Unit, 1))),
-        [op, RET] if op == Opcode::None as u8 => Some(Ok((Value::Option(None), 1))),
-        _ => None,
+pub(crate) fn eval_literal(p: &Plan, code: Code) -> Result<Value, Trap> {
+    let bad = Trap::Malformed { pc: 0 };
+    match literal(p.code(code)) {
+        Some((Opcode::Str, id)) => Ok(Value::str(p.strings.get(id as usize).ok_or(bad)?)),
+        Some((Opcode::Number, bits)) => Ok(Value::Number(f64::from_bits(bits))),
+        Some((Opcode::Bool, v)) => Ok(Value::Bool(v != 0)),
+        Some((Opcode::Unit, _)) => Ok(Value::Unit),
+        Some((Opcode::None, _)) => Ok(Value::Option(None)),
+        _ => Err(bad),
     }
 }
 
 /// An executable bytecode unit: either a zero-allocation direct literal or shared lowered steps.
 #[derive(Clone)]
 pub(crate) enum ExecBody {
-    Literal { code: Code, return_pc: usize },
+    Literal(Code),
     Steps(Rc<[Step]>),
 }
 
@@ -176,7 +163,7 @@ impl ExecBody {
     #[inline]
     pub(crate) fn return_pc(&self) -> usize {
         match self {
-            Self::Literal { return_pc, .. } => *return_pc,
+            Self::Literal(code) => code.len as usize - 1,
             Self::Steps(s) => s.last().map_or(0, |st| st.pc),
         }
     }
@@ -184,9 +171,7 @@ impl ExecBody {
     #[inline]
     pub(crate) fn run(&self, p: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
         match self {
-            Self::Literal { code, .. } => eval_literal(p, p.code(*code))
-                .ok_or(Trap::Malformed { pc: 0 })?
-                .map(|(v, _)| v),
+            Self::Literal(code) => eval_literal(p, *code),
             Self::Steps(s) => run(s, p, scope),
         }
     }
@@ -195,8 +180,7 @@ impl ExecBody {
 /// Deduplicated on-demand bytecode lowering table.
 pub(super) struct StepArena {
     lower: Lower,
-    bodies: Vec<Rc<[Step]>>,
-    spans: Vec<Code>,
+    bodies: Vec<(Code, Rc<[Step]>)>,
     by_span: BTreeMap<(u32, u32), u32>,
     by_hash: BTreeMap<u64, u32>,
 }
@@ -206,32 +190,25 @@ impl StepArena {
         Self {
             lower,
             bodies: Vec::new(),
-            spans: Vec::new(),
             by_span: BTreeMap::new(),
             by_hash: BTreeMap::new(),
         }
     }
 
-    pub(super) fn intern_with_pc(&mut self, p: &Plan, code: Code) -> Result<(u32, u32), Trap> {
-        if let Some(pc) = literal_return_pc(p.code(code)) {
-            return Ok((LITERAL_BODY, pc as u32));
+    pub(super) fn intern(&mut self, p: &Plan, code: Code) -> Result<u32, Trap> {
+        let bytes = p.code(code);
+        if literal(bytes).is_some() {
+            return Ok(LITERAL_BODY);
         }
-        let id = self.intern_steps(p, code)?;
-        let pc = self.bodies[id as usize].last().map_or(0, |s| s.pc as u32);
-        Ok((id, pc))
-    }
-
-    pub(super) fn intern_steps(&mut self, p: &Plan, code: Code) -> Result<u32, Trap> {
         let key = (code.offset, code.len);
         if let Some(&id) = self.by_span.get(&key) {
             return Ok(id);
         }
-        let bytes = p.code(code);
         let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         });
         if let Some(&id) = self.by_hash.get(&hash) {
-            if p.code(self.spans[id as usize]) == bytes {
+            if p.code(self.bodies[id as usize].0) == bytes {
                 self.by_span.insert(key, id);
                 return Ok(id);
             }
@@ -239,95 +216,26 @@ impl StepArena {
         let steps: Rc<[Step]> =
             Rc::from((self.lower)(bytes).map_err(|_| Trap::Malformed { pc: 0 })?);
         let id = self.bodies.len() as u32;
-        self.bodies.push(steps);
-        self.spans.push(code);
+        self.bodies.push((code, steps));
         self.by_span.insert(key, id);
         self.by_hash.entry(hash).or_insert(id);
         Ok(id)
     }
 
-    pub(super) fn exec(&self, body_id: u32, code: Code, return_pc: u32) -> ExecBody {
-        if body_id == LITERAL_BODY {
-            ExecBody::Literal {
-                code,
-                return_pc: return_pc as usize,
-            }
-        } else {
-            ExecBody::Steps(self.bodies[body_id as usize].clone())
-        }
+    pub(super) fn steps(&self, id: u32) -> Option<&Rc<[Step]>> {
+        self.bodies.get(id as usize).map(|(_, steps)| steps)
     }
-}
 
-#[derive(Clone, Copy)]
-pub(super) struct NodeEntry {
-    pub(super) chunk: u32,
-    pub(super) start: u32,
-    pub(super) len: u32,
-    pub(super) stored: u32,
-    pub(super) kind: LayoutKind,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct FieldEntry {
-    pub(super) field: Field,
-    pub(super) binding: BindingsId,
-    pub(super) body: u32,
-}
-
-#[derive(Default)]
-pub(super) struct LazyNodes {
-    entries: Sparse<NodeEntry>,
-    chunks: Vec<Vec<FieldEntry>>,
-    scratch: Vec<(Field, BindingsId)>,
-}
-
-impl LazyNodes {
-    #[inline]
-    pub(super) fn slice(&self, entry: NodeEntry) -> &[FieldEntry] {
-        if entry.len == 0 {
-            return &[];
-        }
-        let start = entry.start as usize;
-        &self.chunks[entry.chunk as usize][start..start + entry.len as usize]
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct RegionEntry {
-    pub(super) subject: u32,
-    pub(super) key: u32,
-    pub(super) subject_pc: u32,
-    pub(super) key_pc: u32,
-    pub(super) computed: bool,
-}
-
-pub(super) struct LazyCalls {
-    scopes: Vec<u32>,
-    pub(super) entries: Sparse<Rc<Call>>,
-}
-
-impl LazyCalls {
-    pub(super) fn new(scopes: &[ComponentScope]) -> Self {
-        Self {
-            scopes: scopes
-                .iter()
-                .map(|s| {
-                    s.slot_arm.map_or(SCOPE_NONE_ARM, |a| a.0)
-                        | if s.captured { SCOPE_CAPTURED } else { 0 }
-                })
-                .collect(),
-            entries: Sparse::default(),
+    fn exec(&self, id: u32, code: Code) -> ExecBody {
+        match self.steps(id) {
+            Some(steps) => ExecBody::Steps(steps.clone()),
+            None => ExecBody::Literal(code),
         }
     }
 
-    #[inline]
-    pub(super) fn scope(&self, id: u32) -> ComponentScope {
-        let raw = self.scopes[id as usize];
-        let arm = raw & SCOPE_NONE_ARM;
-        ComponentScope {
-            captured: (raw & SCOPE_CAPTURED) != 0,
-            slot_arm: (arm != SCOPE_NONE_ARM).then_some(exact_plan::ArmsId(arm)),
-        }
+    pub(super) fn program(&mut self, p: &Plan, code: Code) -> Result<ExecBody, Trap> {
+        let id = self.intern(p, code)?;
+        Ok(self.exec(id, code))
     }
 }
 
@@ -340,21 +248,8 @@ impl super::Forest {
 
     pub(super) fn arm_slots(&self, arm: u32) -> &[(u32, SlotsId)] {
         let start = self.initializers.partition_point(|&(a, _)| a < arm);
-        let end = start
-            + self.initializers[start..]
-                .iter()
-                .take_while(|&&(a, _)| a == arm)
-                .count();
+        let end = self.initializers.partition_point(|&(a, _)| a <= arm);
         &self.initializers[start..end]
-    }
-
-    pub(super) fn steps_for_entry(&self, p: &Plan, fe: FieldEntry) -> Result<Rc<[Step]>, Trap> {
-        if fe.body != LITERAL_BODY {
-            return Ok(self.bodies.borrow().bodies[fe.body as usize].clone());
-        }
-        let mut bodies = self.bodies.borrow_mut();
-        let id = bodies.intern_steps(p, p.binding(fe.binding).expr)?;
-        Ok(bodies.bodies[id as usize].clone())
     }
 
     pub(super) fn initial_slot(
@@ -363,17 +258,8 @@ impl super::Forest {
         p: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let code = p.slot(slot).init;
-        let value = if let Some(res) = eval_literal(p, p.code(code)) {
-            res?.0
-        } else {
-            let steps = {
-                let mut bodies = self.bodies.borrow_mut();
-                let id = bodies.intern_steps(p, code)?;
-                bodies.bodies[id as usize].clone()
-            };
-            run(&steps, p, scope)?
-        };
+        let body = self.bodies.borrow_mut().program(p, p.slot(slot).init)?;
+        let value = body.run(p, scope)?;
         let ty = p.slot(slot).ty;
         if !value.conforms(p, ty) {
             return Err(Trap::SlotValue {
@@ -384,72 +270,13 @@ impl super::Forest {
         Ok(value)
     }
 
-    pub(super) fn eval_field_body(
-        &self,
-        p: &Plan,
-        fe: FieldEntry,
-        scope: &mut dyn Scope,
-    ) -> Result<Value, Trap> {
-        if fe.body == LITERAL_BODY {
-            return eval_literal(p, p.code(p.binding(fe.binding).expr))
-                .ok_or(Trap::Malformed { pc: 0 })?
-                .map(|(v, _)| v);
-        }
-        let steps = self.bodies.borrow().bodies[fe.body as usize].clone();
-        run(&steps, p, scope)
-    }
-
-    pub(super) fn ensure_node(&self, p: &Plan, id: u32) -> Result<NodeEntry, Trap> {
-        if let Some(&entry) = self.nodes.borrow().entries.get(id) {
-            return Ok(entry);
-        }
-        let mut raw = core::mem::take(&mut self.nodes.borrow_mut().scratch);
-        let result = (|| {
-            let kind = (self.resolver)(p, id, &mut raw).map_err(|_| Trap::Malformed { pc: 0 })?;
-            let mut bodies = self.bodies.borrow_mut();
-            let mut nodes = self.nodes.borrow_mut();
-            if let Some(&existing) = nodes.entries.get(id) {
-                return Ok(existing);
-            }
-            let (chunk, start) = if raw.is_empty() {
-                (0, 0)
-            } else {
-                // Keep each node contiguous. A small forest pays for a small first chunk.
-                let last = nodes.chunks.last();
-                if last.is_none_or(|c| c.capacity() - c.len() < raw.len()) {
-                    let capacity = last.map_or(32, |c| (2 * c.capacity()).min(FIELD_CHUNK_CAP));
-                    nodes
-                        .chunks
-                        .push(Vec::with_capacity(capacity.max(raw.len())));
-                }
-                let i = nodes.chunks.len() - 1;
-                (i as u32, nodes.chunks[i].len())
-            };
-            let mut stored = 0u32;
-            for &(field, binding) in &raw {
-                let (body, _) = bodies
-                    .intern_with_pc(p, p.binding(binding).expr)
-                    .inspect_err(|_| nodes.chunks[chunk as usize].truncate(start))?;
-                stored += u32::from(!field.unsets_on_refusal());
-                nodes.chunks[chunk as usize].push(FieldEntry {
-                    field,
-                    binding,
-                    body,
-                });
-            }
-            let entry = NodeEntry {
-                chunk,
-                start: start as u32,
-                len: raw.len() as u32,
-                stored,
-                kind,
-            };
-            nodes.entries.insert(id, entry);
-            Ok(entry)
-        })();
-        raw.clear();
-        self.nodes.borrow_mut().scratch = raw;
-        result
+    pub(super) fn ensure_node(&self, p: &Plan, id: u32) -> Result<FieldRun, Trap> {
+        let mut bodies = self.bodies.borrow_mut();
+        self.nodes.borrow_mut().resolve(
+            id,
+            |fields| (self.resolver)(p, id, fields).map_err(|_| Trap::Malformed { pc: 0 }),
+            |b| bodies.intern(p, p.binding(b).expr),
+        )
     }
 
     pub(super) fn evaluate_node(
@@ -457,83 +284,42 @@ impl super::Forest {
         p: &Plan,
         id: u32,
         key: String,
-        mut evaluate: impl FnMut(Field, BindingsId, Option<&[Step]>) -> Result<Option<Value>, Trap>,
+        mut evaluate: impl FnMut(FieldEntry<BindingsId>, Option<&[Step]>) -> Result<Option<Value>, Trap>,
     ) -> Result<exact_core::keyed::tree::Node<Value>, Trap> {
         let entry = self.ensure_node(p, id)?;
-        let mut row = exact_core::keyed::text::Row {
-            key,
-            text: None,
-            test_id: None,
-        };
-        let mut fields = Vec::with_capacity(entry.stored as usize);
-        let nodes = self.nodes.borrow();
         let bodies = self.bodies.borrow();
-        for &fe in nodes.slice(entry) {
-            let steps = (fe.body != LITERAL_BODY).then(|| bodies.bodies[fe.body as usize].as_ref());
-            let value = evaluate(fe.field, fe.binding, steps)?;
-            match fe.field {
-                Field::Text => row.text = value,
-                Field::String(exact_core::scene_delta::StringProperty::TestId) => {
-                    row.test_id = value
-                }
-                f => fields.push((f, value)),
-            }
-        }
-        Ok(exact_core::keyed::tree::Node {
-            row,
-            declaration: id,
-            kind: entry.kind,
-            fields,
-            children: Vec::new(),
+        self.nodes.borrow().evaluate(entry, id, key, |fe| {
+            evaluate(fe, bodies.steps(fe.body).map(AsRef::as_ref))
         })
     }
 
-    pub(super) fn ensure_region(&self, p: &Plan, region: u32) -> Result<RegionEntry, Trap> {
-        if let Some(&entry) = self.regions.borrow().get(region) {
-            return Ok(entry);
-        }
-        let r = &p.regions[region as usize];
-        let held = match *p.code(r.subject) {
-            [load, a, b, c, d, end] if end == Opcode::Return as u8 => {
-                let id = u32::from_le_bytes([a, b, c, d]);
-                load == Opcode::LoadSlot as u8
-                    || (load == Opcode::LoadDerive as u8
-                        && p.derives.get(id as usize).is_some_and(|d| !d.unsettled))
-            }
-            _ => false,
-        };
-        let (subject, subject_pc, key, key_pc) = {
-            let mut bodies = self.bodies.borrow_mut();
-            let (subject, subject_pc) = bodies.intern_with_pc(p, r.subject)?;
-            let (key, key_pc) = if r.kind == RegionKind::Each {
-                bodies.intern_with_pc(p, r.key)?
-            } else {
-                (NO_BODY, 0)
-            };
-            (subject, subject_pc, key, key_pc)
-        };
-        let entry = RegionEntry {
-            subject,
-            key,
-            subject_pc,
-            key_pc,
-            computed: !held,
-        };
-        let mut regions = self.regions.borrow_mut();
-        if let Some(&existing) = regions.get(region) {
-            return Ok(existing);
-        }
-        regions.insert(region, entry);
-        Ok(entry)
-    }
-
     pub(super) fn region_exec(&self, p: &Plan, region: u32) -> Result<crate::Region, Trap> {
-        let entry = self.ensure_region(p, region)?;
         let r = &p.regions[region as usize];
-        let bodies = self.bodies.borrow();
+        let mut regions = self.regions.borrow_mut();
+        let mut bodies = self.bodies.borrow_mut();
+        let entry = regions.get_or_try_insert(region, || {
+            let held = match *p.code(r.subject) {
+                [load, a, b, c, d, end] if end == Opcode::Return as u8 => {
+                    let id = u32::from_le_bytes([a, b, c, d]);
+                    load == Opcode::LoadSlot as u8
+                        || (load == Opcode::LoadDerive as u8
+                            && p.derives.get(id as usize).is_some_and(|d| !d.unsettled))
+                }
+                _ => false,
+            };
+            let subject = bodies.intern(p, r.subject)?;
+            let key = (r.kind == RegionKind::Each)
+                .then(|| bodies.intern(p, r.key))
+                .transpose()?;
+            Ok::<_, Trap>(crate::Region {
+                subject,
+                key,
+                computed: !held,
+            })
+        })?;
         Ok(crate::Region {
-            subject: bodies.exec(entry.subject, r.subject, entry.subject_pc),
-            key: (entry.key != NO_BODY).then(|| bodies.exec(entry.key, r.key, entry.key_pc)),
+            subject: bodies.exec(entry.subject, r.subject),
+            key: entry.key.map(|id| bodies.exec(id, r.key)),
             computed: entry.computed,
         })
     }

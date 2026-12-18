@@ -45,18 +45,19 @@ impl Forest {
             return None;
         }
         let entry = self.ensure_node(p, id).ok()?;
-        let raw_fields: Vec<store::FieldEntry> = self.nodes.borrow().slice(entry).to_vec();
+        let nodes = self.nodes.borrow();
+        let raw_fields = nodes.fields(entry);
         let mut fields = Vec::with_capacity(raw_fields.len());
         let mut dynamic = Vec::new();
         let mut layout = false;
-        for (i, fe) in raw_fields.into_iter().enumerate() {
+        for (i, &fe) in raw_fields.iter().enumerate() {
             if !matches!(fe.field, Field::Style(..) | Field::HostStyle(_)) {
                 return None;
             }
             let steps = if !Self::invariant(p.code(p.binding(fe.binding).expr)) {
                 layout |= matches!(fe.field, Field::Style(..));
                 dynamic.push(i);
-                Some(self.steps_for_entry(p, fe).ok()?)
+                Some(self.bodies.borrow().steps(fe.body)?.clone())
             } else {
                 None
             };
@@ -225,10 +226,11 @@ impl Forest {
             }
         }
         let entry = self.ensure_node(p, declaration).ok()?;
-        let raw_fields: Vec<store::FieldEntry> = self.nodes.borrow().slice(entry).to_vec();
+        let nodes = self.nodes.borrow();
+        let raw_fields = nodes.fields(entry);
         let (mut bindings, mut primary_bodies, mut stored_len, mut primary_count, mut last_expr) =
             (Vec::new(), Vec::new(), 0usize, 0usize, None);
-        for fe in raw_fields {
+        for &fe in raw_fields {
             let expr = p.binding(fe.binding).expr;
             let is_stored = !fe.field.unsets_on_refusal();
             let reuses_previous = is_stored && last_expr == Some(expr);
@@ -237,7 +239,7 @@ impl Forest {
             }
             let field_index = stored_len;
             stored_len += usize::from(is_stored);
-            if store::literal_return_pc(p.code(expr)).is_some() {
+            if fe.body == store::LITERAL_BODY {
                 continue;
             }
             if !matches!(fe.field, Field::HostStyle(_)) {
@@ -245,7 +247,7 @@ impl Forest {
             }
             if !reuses_previous {
                 primary_count += 1;
-                primary_bodies.push((fe.binding, self.steps_for_entry(p, fe).ok()?));
+                primary_bodies.push((fe.binding, self.bodies.borrow().steps(fe.body)?.clone()));
             }
             bindings.push(LeafBinding {
                 field_index,

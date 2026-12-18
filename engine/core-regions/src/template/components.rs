@@ -8,6 +8,20 @@ pub struct ComponentScope {
     pub slot_arm: Option<exact_plan::ArmsId>,
 }
 
+impl ComponentScope {
+    // The low bit marks a captured frame. Zero in the upper bits means no fill.
+    pub(super) fn pack(self) -> u32 {
+        self.slot_arm.map_or(0, |a| (a.0 + 1) << 1) | u32::from(self.captured)
+    }
+
+    fn unpack(bits: u32) -> Self {
+        Self {
+            captured: bits & 1 != 0,
+            slot_arm: (bits >> 1).checked_sub(1).map(exact_plan::ArmsId),
+        }
+    }
+}
+
 /// Classify all calls in plan order without searching both frame tables per call.
 pub fn component_scopes(p: &Plan) -> Vec<ComponentScope> {
     let mut scopes = use_frames(p);
@@ -145,31 +159,23 @@ impl Call {
 
 impl Forest {
     pub(super) fn ensure_call(&self, p: &Plan, id: u32) -> Result<Rc<Call>, Trap> {
-        if let Some(call) = self.calls.borrow().entries.get(id) {
-            return Ok(call.clone());
-        }
-        let u = p.component_use(exact_plan::ComponentUsesId(id));
-        let scope = self.calls.borrow().scope(id);
-        let mut args = Vec::with_capacity(u.args.len as usize);
-        {
-            let mut bodies = self.bodies.borrow_mut();
-            for arg_id in u.args.iter() {
-                let code = p.arg(arg_id).expr;
-                let (bid, pc) = bodies.intern_with_pc(p, code)?;
-                args.push(bodies.exec(bid, code, pc));
-            }
-        }
-        let call = Rc::new(Call {
-            scope,
-            start: p.component_def(u.def).props.start,
-            args: Rc::from(args),
-        });
-        let mut calls = self.calls.borrow_mut();
-        if let Some(existing) = calls.entries.get(id) {
-            return Ok(existing.clone());
-        }
-        calls.entries.insert(id, call.clone());
-        Ok(call)
+        self.calls
+            .borrow_mut()
+            .get_or_try_insert(id, || {
+                let u = p.component_use(exact_plan::ComponentUsesId(id));
+                let mut bodies = self.bodies.borrow_mut();
+                let args = u
+                    .args
+                    .iter()
+                    .map(|arg| bodies.program(p, p.arg(arg).expr))
+                    .collect::<Result<_, _>>()?;
+                Ok(Rc::new(Call {
+                    scope: ComponentScope::unpack(self.scopes[id as usize]),
+                    start: p.component_def(u.def).props.start,
+                    args,
+                }))
+            })
+            .cloned()
     }
 
     pub(super) fn enter_component<'a>(
