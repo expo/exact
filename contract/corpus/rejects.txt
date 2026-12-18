@@ -523,6 +523,34 @@ component Label:
   view:
     text text color=accent
 ---
+== syntax-missing-provide
+# An arm that can never show is still checked.
+component App
+  view
+    column
+      if false:
+        Label()
+      text "present"
+component Label
+  inject
+    theme: string
+  view
+    text theme
+---
+== syntax-missing-provide
+# An arm that can never show is still checked.
+component App
+  view
+    column
+      if "" != "":
+        Label()
+      text "present"
+component Label
+  inject
+    theme: string
+  view
+    text theme
+---
 == syntax-provide-in-view
 # `provide` is a component section (LLP 1035.005.000 D9).
 component App

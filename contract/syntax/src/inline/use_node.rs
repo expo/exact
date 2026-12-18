@@ -3,6 +3,45 @@
 use super::*;
 use std::borrow::Cow;
 
+impl Ctx<'_> {
+    /// Inline an arm, keeping what it lifts only when `live`. An arm that can
+    /// never show is still inlined, so its uses are checked as a shown arm's
+    /// are; then its instances, their lifted declarations and its regions go.
+    pub(super) fn materialize_if(
+        &mut self,
+        live: bool,
+        f: impl FnOnce(&mut Self) -> Result<Vec<Node>, SyntaxError>,
+    ) -> Result<Vec<Node>, SyntaxError> {
+        if live {
+            return f(self);
+        }
+        let instances = self.instances.len();
+        let (thunks, states, actions) = (
+            self.thunks.len(),
+            self.extra_states.len(),
+            self.extra_actions.len(),
+        );
+        let (resources, mutations, owned, tag) = (
+            self.extra_resources.len(),
+            self.extra_mutations.len(),
+            self.owned.len(),
+            self.next_tag,
+        );
+        let dead = f(self);
+        self.instances.truncate(instances);
+        self.thunks.truncate(thunks);
+        self.extra_states.truncate(states);
+        self.extra_actions.truncate(actions);
+        self.extra_resources.truncate(resources);
+        self.extra_mutations.truncate(mutations);
+        self.owned.truncate(owned);
+        self.region_instances.split_off(&tag);
+        let first = instances as u32;
+        self.requests.retain(|_, (_, instance)| *instance < first);
+        dead.map(|_| Vec::new())
+    }
+}
+
 #[cold]
 fn refuse_missing_injects<'a>(
     c: &'a Component,

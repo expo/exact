@@ -870,3 +870,71 @@ component Feed(keyName: string, step: number):
     assert!(matches!(&action.body[0], crate::Stmt::More { target, .. } if *target == r.name));
     assert!(matches!(&action.body[1], crate::Stmt::Retry { target, .. } if *target == r.name));
 }
+
+/// Skipping an arm that can never show must not skip checking it: the
+/// unreachable `Label` still lacks its `theme` provider.
+#[test]
+fn a_constant_false_arm_is_checked_but_not_materialized() {
+    for cond in ["false", r#""" != """#] {
+        let source = format!(
+            "component App\n  view\n    column\n      if {cond}:\n        Label()\n      text \"present\"\ncomponent Label\n  inject\n    theme: string\n  view\n    text theme\n"
+        );
+        let (expanded, errors) = super::expand_all(&crate::parse(&source).unwrap(), true);
+        assert!(
+            errors.iter().any(|e| e.id == "syntax-missing-provide"),
+            "if {cond}: {errors:?}"
+        );
+        assert_eq!(
+            expanded.instances.len(),
+            1,
+            "if {cond}: Label is not expanded"
+        );
+    }
+}
+
+#[test]
+fn only_a_constant_condition_drops_an_arm() {
+    let file = crate::parse(
+        r#"component App
+  state busy = false
+  view
+    column
+      Button(loading=false)
+      Button(loading=true)
+      Button(loading=busy)
+component Button
+  props
+    loading: boolean
+  view
+    if loading:
+      Spinner()
+    else:
+      text "go"
+component Spinner
+  view
+    text "wait"
+"#,
+    )
+    .unwrap();
+    let expanded = super::expand(&file).unwrap();
+    let spinners = expanded
+        .instances
+        .iter()
+        .filter(|i| i.component == "Spinner");
+    assert_eq!(spinners.count(), 2, "loading=true and loading=busy");
+    let live = crate::Node::walk(&expanded.root.view)
+        .find_map(|n| match n {
+            crate::Node::When {
+                cond: Expr::Ident(name, _),
+                then,
+                otherwise,
+                ..
+            } if name == "busy" => Some((then.len(), otherwise.len())),
+            _ => None,
+        })
+        .expect("the live state's `if` is kept");
+    assert!(
+        live.0 > 0 && live.1 > 0,
+        "both arms kept for a live state: {live:?}"
+    );
+}

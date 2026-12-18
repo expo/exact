@@ -835,14 +835,30 @@ fn inline_when(
     });
     let cond = subst_expr(cond, subst);
     let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
+    let const_bool = |e: &Expr| match e {
+        Expr::Bool(b, _) => Some(*b),
+        Expr::Binary(crate::ast::BinOp::Ne, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Str(a, _), Expr::Str(b, _)) => Some(a != b),
+            (Expr::Bool(a, _), Expr::Bool(b, _)) => Some(a != b),
+            _ => None,
+        },
+        Expr::Binary(crate::ast::BinOp::Eq, l, r, _) => match (l.as_ref(), r.as_ref()) {
+            (Expr::Str(a, _), Expr::Str(b, _)) => Some(a == b),
+            (Expr::Bool(a, _), Expr::Bool(b, _)) => Some(a == b),
+            _ => None,
+        },
+        _ => None,
+    };
+    let skip_then = const_bool(&cond) == Some(false);
+    let skip_else = const_bool(&cond) == Some(true);
     ctx.push_arm(tag, 0, Some(cond.clone()));
-    let then = inline_nodes(then, subst, ctx);
+    let then = ctx.materialize_if(!skip_then, |ctx| inline_nodes(then, subst, ctx));
     ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
     ctx.push_arm(tag, 1, Some(negated));
-    let otherwise = inline_nodes(otherwise, subst, ctx);
+    let otherwise = ctx.materialize_if(!skip_else, |ctx| inline_nodes(otherwise, subst, ctx));
     ctx.pop_arm();
     out.push(Node::When {
         tag,
