@@ -63,15 +63,63 @@ pub(super) const COLUMN: Column = if cfg!(all(
     Column::Web
 };
 
+/// A worker receives the UIKit measurements with its initial viewport.
+pub struct LaunchMetrics {
+    viewport: Viewport,
+    #[cfg(exact_switch_control)]
+    switch: Option<Metrics>,
+}
+
+impl From<Viewport> for LaunchMetrics {
+    fn from(viewport: Viewport) -> Self {
+        Self {
+            viewport,
+            #[cfg(exact_switch_control)]
+            switch: None,
+        }
+    }
+}
+
+impl LaunchMetrics {
+    /// Call on the main actor before transferring the session to the engine thread.
+    #[cfg(not(exact_core_no_std))]
+    pub fn for_worker(viewport: Viewport) -> Self {
+        Self {
+            viewport,
+            #[cfg(exact_switch_control)]
+            switch: Some(switch_metrics()),
+        }
+    }
+}
+
+#[cfg(exact_switch_control)]
+fn switch_metrics() -> Metrics {
+    unsafe extern "C" {
+        fn exact_uikit_switch_metrics(out: &mut Metrics);
+    }
+    let mut frame = Metrics::default();
+    unsafe { exact_uikit_switch_metrics(&mut frame) };
+    frame
+}
+
 fn product(
     plan: impl exact_core_plan::IntoPlan,
     id: u64,
-    mut host: HostInputs,
+    platform: Box<dyn StyledPlatform>,
+    launch: impl Into<LaunchMetrics>,
+    column: Column,
 ) -> Result<Interim, String> {
-    let links = LINKS.in_column(host.column);
-    if cfg!(target_os = "ios") {
-        host.column = Column::Ios;
-    }
+    let launch = launch.into();
+    let links = LINKS.in_column(column);
+    let host = HostInputs {
+        viewport: launch.viewport,
+        platform,
+        column: if cfg!(target_os = "ios") {
+            Column::Ios
+        } else {
+            column
+        },
+    };
     let plan = plan.into_input();
     #[cfg(exact_switch_control)]
     let switches = cfg!(all(exact_core_product, not(exact_core_dynamic)))
@@ -87,12 +135,7 @@ fn product(
     prepare_apple(&mut engine);
     #[cfg(exact_switch_control)]
     if switches {
-        unsafe extern "C" {
-            fn exact_uikit_switch_metrics(out: &mut Metrics);
-        }
-        let mut frame = Metrics::default();
-        // Switch products construct sessions on the main actor. Only the size enters layout.
-        unsafe { exact_uikit_switch_metrics(&mut frame) };
+        let frame = launch.switch.unwrap_or_else(switch_metrics);
         engine.set_switch_size(frame.width, frame.height)?;
     }
     #[cfg(all(target_vendor = "apple", any(exact_root_settings, exact_core_dynamic)))]
@@ -158,7 +201,7 @@ pub(super) fn engine(
     bytes: &[u8],
     id: u64,
     measure: Box<dyn Platform>,
-    viewport: Viewport,
+    viewport: impl Into<LaunchMetrics>,
     column: Column,
 ) -> Result<Interim, String> {
     #[cfg(not(exact_core_dynamic))]
@@ -166,12 +209,8 @@ pub(super) fn engine(
     #[cfg(exact_core_dynamic)]
     const TABLES: u128 = LINKS.inspection_tables::<{ LINKS.selection() }>();
     let input = decode::<TABLES>(bytes)?;
-    let host = HostInputs {
-        viewport,
-        platform: Box::new(Plain(measure)),
-        column,
-    };
-    product(input, id, host)
+    let platform = Box::new(Plain(measure));
+    product(input, id, platform, viewport, column)
 }
 
 /// Share `app.plan()` across multiple windows in one process (`LLP 1212.000` D1).
@@ -183,12 +222,8 @@ pub(super) fn engine_in_app(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
-    let host = HostInputs {
-        viewport,
-        platform: Box::new(Plain(measure)),
-        column,
-    };
-    product(app.plan(), id, host)
+    let platform = Box::new(Plain(measure));
+    product(app.plan(), id, platform, viewport, column)
 }
 
 /// Share `app.plan()` across styled multi-window sessions (`LLP 1212.000` D1).
@@ -200,15 +235,9 @@ pub(super) fn engine_styled_in_app(
     viewport: Viewport,
     column: Column,
 ) -> Result<Interim, String> {
-    let host = HostInputs {
-        viewport,
-        #[cfg(exact_host_appkit)]
-        platform: mac_text::for_plan(platform, app.plan()),
-        #[cfg(not(exact_host_appkit))]
-        platform,
-        column,
-    };
-    product(app.plan(), id, host)
+    #[cfg(exact_host_appkit)]
+    let platform = mac_text::for_plan(platform, app.plan());
+    product(app.plan(), id, platform, viewport, column)
 }
 
 /// The core for a styled session: passes the platform's styled measurer directly.
@@ -217,19 +246,13 @@ pub(super) fn engine_styled(
     bytes: &[u8],
     id: u64,
     platform: Box<dyn StyledPlatform>,
-    viewport: Viewport,
+    viewport: impl Into<LaunchMetrics>,
     column: Column,
 ) -> Result<Interim, String> {
     let input = decode::<{ LINKS.inspection_tables::<{ LINKS.selection() }>() }>(bytes)?;
-    let host = HostInputs {
-        viewport,
-        #[cfg(exact_host_appkit)]
-        platform: mac_text::for_plan(platform, input.plan()),
-        #[cfg(not(exact_host_appkit))]
-        platform,
-        column,
-    };
-    product(input, id, host)
+    #[cfg(exact_host_appkit)]
+    let platform = mac_text::for_plan(platform, input.plan());
+    product(input, id, platform, viewport, column)
 }
 
 #[cfg(exact_host_appkit)]
