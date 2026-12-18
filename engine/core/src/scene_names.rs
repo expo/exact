@@ -538,6 +538,7 @@ impl PublishedRows {
         }
     }
     /// Where the row is among the published items.
+    #[inline]
     pub fn index(&self, id: SlotId) -> Option<usize> {
         if id.generation == 0 {
             let (p, i) = Self::address(id.slot);
@@ -548,6 +549,7 @@ impl PublishedRows {
         }
     }
     /// Move a published row to `index`; returns whether it was elsewhere.
+    #[inline]
     pub fn place(&mut self, id: SlotId, index: usize) -> bool {
         let index = u32::try_from(index).expect("published row index fits in u32");
         debug_assert_ne!(index, PUBLISHED_EMPTY);
@@ -590,6 +592,7 @@ impl PublishedRows {
         rows
     }
     /// Forget a row no longer published.
+    #[inline]
     pub fn remove(&mut self, id: SlotId) {
         if id.generation == 0 {
             let (p, i) = Self::address(id.slot);
