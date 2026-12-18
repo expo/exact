@@ -395,7 +395,9 @@ fn reveal_caret(field: &Widget) {
             if f64::from(width) <= axis.page_size() {
                 fit(&port, &axis, left, left + width);
             } else {
-                fit(&port, &axis, x, x + 1.);
+                // Leave room on both sides of the caret at fractional scales.
+                let pad = (axis.page_size() as f32 / 4.).min(8.);
+                fit(&port, &axis, x - pad, x + 1. + pad);
             }
             dx += (before - axis.value()) as f32;
         }

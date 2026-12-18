@@ -451,7 +451,7 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
                 page.value()
             );
             assert!(
-                p.x() >= 0. && p.x() < viewport.width() as f32,
+                p.x() >= 6. && p.x() < viewport.width() as f32 - 6.,
                 "horizontal caret at {p:?}"
             );
         }
