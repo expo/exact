@@ -117,9 +117,9 @@ For a moving camera or irregular terrain, try `Solids::cull()` before `renderer.
 
 For a fixed camera and a regular row, you can select the visible instances yourself. This viaduct has 129 piers over a kilometre. The portrait view below needs nine. Keep the total for the HUD in `present.global` and choose which piers to draw in `Game::view`. The session calls it when a view attaches or changes size, even while paused. Key each pier by its permanent position in the row so it keeps its identity as neighbours enter and leave.
 
-The camera looks down −Z with a 90° vertical field of view. At depth `d` the picture extends `d × width / height` metres to either side. Use the far face of the pier and add its half-width so a corner can enter before the centre. Dividing by the spacing gives the last index on either side without scanning the row.
+The camera looks down −Z with a 90° vertical field of view. At depth `d` the picture extends `d × width / height` metres to either side. Use the far face of the pier and add its half-width so a corner can enter before the centre. Dividing by the spacing gives the number of piers on either side of the centre pier without scanning the row.
 
-The native test in `main` builds frames without a GPU. It checks that a pier crosses each edge of the picture at all three sizes.
+The native test in `main` builds frames without a GPU. It checks that a pier crosses each edge of the picture at all three sizes. Then it checks a second camera aimed at pier 12. Both cameras need nine piers in portrait, but they need different piers.
 
 ```rust
 use exact_game_3d::{Fill, Material, MaterialId, Shape, ShapeId, Solid, Solids, Sun};
@@ -140,8 +140,8 @@ struct Args {
     paused: bool,
 }
 
-struct Viaduct;
-impl Game for Viaduct {
+struct Viaduct<const CENTRE: i32, const ALL: bool>;
+impl<const CENTRE: i32, const ALL: bool> Game for Viaduct<CENTRE, ALL> {
     type Args = Args;
     fn registration() -> Registration {
         Registration::new()
@@ -165,12 +165,22 @@ impl Game for Viaduct {
 
     fn view(_: &Read, view: &mut ViewTick) {
         let lens = Lens::perspective(std::f32::consts::FRAC_PI_2, 0.1);
-        view.camera(Camera::new(Pose::IDENTITY, lens));
+        let eye = Pose {
+            translation: Vec3::X * (CENTRE as f32 * SPACING),
+            ..Pose::IDENTITY
+        };
+        view.camera(Camera::new(eye, lens));
         let [width, height] = view.size_pixels();
         let aspect = width as f32 / height as f32;
         let span = (DEPTH + HALF_DEPTH) * aspect + HALF_WIDTH;
-        let last = ((span / SPACING) as i32).min(PIERS / 2);
-        for i in -last..=last {
+        let radius = (span / SPACING) as i32;
+        let end = PIERS / 2;
+        let piers = if ALL {
+            -end..=end
+        } else {
+            (CENTRE - radius).max(-end)..=(CENTRE + radius).min(end)
+        };
+        for i in piers {
             let pose = Pose {
                 translation: Vec3::new(i as f32 * SPACING, 0.0, -DEPTH),
                 ..Pose::IDENTITY
@@ -197,10 +207,10 @@ fn check(session: &mut Session, id: ViewId, count: usize) {
     session.frame(id, 1.0).unwrap();
 }
 
-fn main() {
-    let (main, side) = (ViewId(0), ViewId(1));
-    let start =
-        Start::<Viaduct>::new(Identity::default(), Args { paused: true }).producers(|renderer| {
+fn session<const CENTRE: i32, const ALL: bool>() -> Session {
+    let start = Start::<Viaduct<CENTRE, ALL>>::new(Identity::default(), Args { paused: true });
+    start
+        .producers(|renderer| {
             let mut solids = Solids::new();
             let pier = Shape::cuboid(Vec3::new(HALF_WIDTH, 5.0, HALF_DEPTH));
             assert_eq!(solids.shape(pier), ShapeId(0));
@@ -210,8 +220,39 @@ fn main() {
             renderer.add(Post::builtins().lit());
             renderer.light(ViewId(0));
             renderer.light(ViewId(1));
-        });
-    let mut session = start.session(None).unwrap();
+        })
+        .session(None)
+        .unwrap()
+}
+
+fn check_second_camera(size: [f32; 2]) {
+    let id = ViewId(0);
+    let mut all = session::<12, true>();
+    let mut selected = session::<12, false>();
+    all.attach(id, size, 1.0).unwrap();
+    selected.attach(id, size, 1.0).unwrap();
+    assert_eq!(all.hash().unwrap(), selected.hash().unwrap());
+    let reference = all.report(id, 1.0).unwrap();
+    let actual = selected.report(id, 1.0).unwrap();
+    assert!(reference.rejected.is_empty() && actual.rejected.is_empty());
+    assert_eq!(reference.seen.len(), PIERS as usize);
+    let owners: std::collections::BTreeSet<_> = actual.seen.iter().map(|p| &p.owner).collect();
+    assert_eq!(owners.len(), 9);
+    let [width, height] = reference.pixels.map(|n| n as f32);
+    let mut overlaps = 0;
+    for pier in reference.seen {
+        let [left, top, right, bottom] = pier.placed.rect;
+        if right > 0.0 && left < width && bottom > 0.0 && top < height {
+            overlaps += 1;
+            assert!(owners.contains(&pier.owner), "missing {:?} at {:?}", pier.owner, pier.placed.rect);
+        }
+    }
+    assert_eq!(overlaps, owners.len(), "piers in the reference picture");
+}
+
+fn main() {
+    let (main, side) = (ViewId(0), ViewId(1));
+    let mut session = session::<0, false>();
     assert!(session.sim().unwrap().is_paused());
     let save = session.save().unwrap();
     let hash = session.hash().unwrap();
@@ -244,6 +285,7 @@ fn main() {
     session
         .take_publications(&mut hud, &mut |_| panic!("HUD changed"))
         .unwrap();
+    check_second_camera(portrait);
 }
 ```
 
@@ -260,6 +302,14 @@ To check a native game, save these lines as `resize.script` in its directory.
 Run `cargo run -- --held --ticks 0 --input resize.script --screenshot resized.png`. The explicit draw renders the portrait view offscreen. The final draw captures the panorama at the same tick. Compare it with a fresh draw from `cargo run -- --held --ticks 0 --size 3200x720 --screenshot wide.png`.
 
 If you select chunks yourself, include geometry needed during interpolation and any offscreen shadow casters or reflections. Each view owns a separate set of these records. Keep shared scenery in `present` when all views need it.
+
+### Find scenery missing from a second camera
+
+If a game drops a pier before submitting it, the renderer has nothing to report for that pier. In a test, compare two reports at the same tick, phase, lens and camera pose. Turn off the game's early selection for the reference. For each pier whose projected bounds overlap the picture, check that its owner appears in the selected view. The bounds identify candidates even if another object covers them.
+
+Check that nine piers overlap this portrait shot. If the camera points past the bridge, the test could otherwise pass without checking a single owner.
+
+Try selecting `-radius..=radius` for both cameras. The count still passes, but the second camera loses piers 8 through 16. Choose the [review camera](../fixtures/storm/README.md) before selecting scenery. The gameplay camera can still control aiming.
 
 ## Lower the world resolution and keep the HUD sharp
 
