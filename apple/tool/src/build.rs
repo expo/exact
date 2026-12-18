@@ -109,7 +109,7 @@ use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
 pub use scene_headers::scene_headers;
-pub use swift_hooks::window_hooks::SCROLL_EDGE_HOOKS;
+pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, TIER2_TEXT_C_HEADER,
     WORKER_ENGINE_C_HEADER,
@@ -527,7 +527,7 @@ fn build_at(
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.date_picker = date_picker;
+        own.date_picker = date_picker.any();
         image_control_hit =
             images && (resident.is_some() || crate::selection::image_control_hit(&plan));
         let reloadable = resident.is_some() || dynamic_core;
@@ -659,7 +659,7 @@ fn build_at(
             sources.push(root().join("apple/swift/Separator.swift"));
         }
         let keys = field_keys || separator_keys;
-        let input_controls = slider || switch_control || file_picker || date_picker;
+        let input_controls = slider || switch_control || file_picker || date_picker.any();
         let native_interactions =
             alerts || hrefs || keys || hover || gesture_commits || search || refresh;
         captured_inputs::add_event_sources(
@@ -1113,6 +1113,7 @@ fn build_at(
             drag_links: resident.is_some() || crate::selection::drag_links(&plan),
             local_drops: resident.is_some() || crate::selection::local_drops(&plan),
             images,
+            image_companion: companion,
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
@@ -1212,8 +1213,8 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.select_header_search(search && origin.is_none(), &mut sources);
-        hooks.select_chrome_badges(nav_chrome, &mut sources);
-        swift_hooks::window_hooks::select_menus(
+        hooks.select_chrome_extras(nav_chrome, &plan, reloadable, &mut sources);
+        hooks.select_menus(
             &mut registry,
             &mut sources,
             nav_chrome,
