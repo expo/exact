@@ -109,7 +109,7 @@ use publication::{directory_bytes, launch_link, worlds};
 #[cfg(test)]
 use publication::{plist, plist_for_world};
 pub use scene_headers::scene_headers;
-pub use swift_hooks::window_hooks::SCROLL_EDGE_HOOKS;
+pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, TIER2_TEXT_C_HEADER,
     WORKER_ENGINE_C_HEADER,
@@ -659,6 +659,7 @@ fn build_at(
             sources.push(root().join("apple/swift/Separator.swift"));
         }
         let keys = field_keys || separator_keys;
+        let media = video || own.audio;
         let input_controls = slider || switch_control || file_picker || date_picker;
         let native_interactions =
             alerts || hrefs || keys || hover || gesture_commits || search || refresh;
@@ -686,8 +687,7 @@ fn build_at(
             || field_policy
             || hover
             || gestures
-            || video
-            || own.audio
+            || media
             || native_views
             || select_control
             || input_controls
@@ -813,8 +813,7 @@ fn build_at(
             && !alerts
             && !hrefs
             && !gestures
-            && !video
-            && !own.audio
+            && !media
             && !own.packages.selected()
             && !own.wakelock
             && !image_events.any()
@@ -1115,6 +1114,7 @@ fn build_at(
             drag_links: resident.is_some() || crate::selection::drag_links(&plan),
             local_drops: resident.is_some() || crate::selection::local_drops(&plan),
             images,
+            image_companion: companion,
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
@@ -1215,7 +1215,7 @@ fn build_at(
         );
         has_acceptance = hooks.has_acceptance();
         hooks.select_header_search(search && origin.is_none(), &mut sources);
-        hooks.select_chrome_badges(nav_chrome, &mut sources);
+        hooks.select_chrome_extras(nav_chrome, &plan, reloadable, &mut sources);
         hooks.select_menus(
             &mut registry,
             &mut sources,
@@ -1293,8 +1293,7 @@ fn build_at(
             app_dir,
             images
                 || canvas
-                || video
-                || own.audio
+                || media
                 || !hosts.app_fonts.is_empty()
                 || crate::selection::drag_assets(&plan),
         )?;
