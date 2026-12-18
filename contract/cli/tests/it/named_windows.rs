@@ -4,8 +4,8 @@
 //! a name, are refused. D2: the page's `name` is the window's from the first
 //! settle, and a window opened at a route launches rooted there.
 use crate::exact_runner::time::{launching_with, Launch};
-use crate::exact_runner::{DataError, DataSource, Runner, Value};
 use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Runner, Value};
 
 struct NoData;
 impl DataSource for NoData {
@@ -160,4 +160,21 @@ fn a_rooted_router_survives_a_reload() {
     assert_eq!(text(&reload(ROUTES, false), "where"), "inbox inbox,message");
     let renamed = ROUTES.replace("message \"/m/:id\"", "letter \"/m/:id\"");
     assert_eq!(text(&reload(&renamed, true), "where"), "inbox letter");
+}
+
+#[test]
+fn retargeting_replaces_the_root_with_a_fresh_visit_in_the_snapshot() {
+    let mut r = boot(ROUTES, named(Some("compose"), true), "/compose");
+    let first = r.engine.committed_router().unwrap();
+    let visit = exact_route::top(&first).unwrap().id;
+    let snapshot = r.engine.style_snapshot().unwrap();
+    assert_eq!(snapshot.visit_location(visit).as_deref(), Some("/compose"));
+
+    r.host_root("/settings/general").unwrap().unwrap();
+    let snapshot = r.engine.style_snapshot().unwrap();
+    assert_eq!(snapshot.visit_location(visit), None);
+    assert_eq!(
+        snapshot.visit_location(first.next).as_deref(),
+        Some("/settings/general")
+    );
 }

@@ -1021,7 +1021,7 @@ where
         let routes = authored
             .router
             .is_some()
-            .then(|| Routes::new(&authored).map(Rc::new))
+            .then(|| Routes::for_window(&authored, self.window.rooted).map(Rc::new))
             .transpose()?;
         let tail = authored
             .resource_pages

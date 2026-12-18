@@ -41,6 +41,8 @@ use std::collections::BTreeMap;
 
 #[path = "test_kernel.rs"]
 mod test_kernel;
+#[path = "window.rs"]
+mod window;
 pub use test_kernel::{Frame, Kernel, NodeRef, Offer, SortedMap, TestKernel, TestNodeRef, ViewId};
 
 pub struct Mono;
@@ -513,21 +515,7 @@ impl<D: DataSource> Runner<D> {
         if viewport.preferences.bits() != 0 {
             Self::apply_preferences(&mut engine, viewport.preferences)?;
         }
-        if engine
-            .plan()
-            .resources
-            .iter()
-            .any(|r| engine.plan().str(r.source) == exact_plan::page::SOURCE)
-        {
-            engine.set_window_name(time::launch_window_name());
-        }
-        engine.open(url).map_err(|e| format!("{e:?}"))?;
-        if let Some(router) = carried_router {
-            let v = engine.set_committed_router(router);
-            if v != Verdict::Accepted {
-                return Err(format!("carried router refused: {v:?}"));
-            }
-        }
+        window::open(&mut engine, url, carried_router)?;
         let store = Store::new(data.grants(), store_entries);
         let snapshot = engine.style_snapshot()?;
         let kernel = TestKernel::from_tree(snapshot.tree().clone());
@@ -774,10 +762,6 @@ impl<D: DataSource> Runner<D> {
 
     pub fn intersect_delivered(&mut self, _entry: &IntersectDue) -> bool {
         true
-    }
-
-    pub fn host_root(&mut self, location: &str) -> Result<Option<()>, String> {
-        self.host_go(location)
     }
 
     pub fn store_changed(&mut self, entries: Vec<(String, Vec<u8>)>) -> Result<(), String> {
