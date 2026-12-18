@@ -94,9 +94,21 @@ impl CoreLeaf {
             runs,
         };
         let u = LayoutUnit::from_raw;
+        // An explicit size changes the box, but intrinsic contributions keep the fitted size.
+        let control = |w, h| {
+            let mut metrics = LeafMetrics::fixed([u(w), u(h)]);
+            metrics.size = [known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))];
+            metrics.baseline = Some(u(h).min(metrics.size[1]));
+            metrics
+        };
         match self.kind {
             LayoutKind::Button => {
                 let [def_w, def_h] = native_button_size();
+                let button = |w, h| {
+                    let mut metrics = control(w, h);
+                    metrics.contributions[0].min_content = u(w.min(def_w));
+                    metrics
+                };
                 // A symbol caption has no independent box. The platform measures
                 // the whole face, including spacing between the symbol and title.
                 let points = |p: f32| {
@@ -136,38 +148,12 @@ impl CoreLeaf {
                                 text_w = text_w.saturating_add(63) / 64 * 64;
                             }
                             let max_w = text_w.saturating_add(chrome_x).max(face_w);
-                            let min_w = max_w.min(def_w);
                             let h = text_h.saturating_add(chrome_y).max(floor).max(face_h);
-                            let mut m = LeafMetrics::fixed([
-                                known[0].unwrap_or(u(max_w)),
-                                known[1].unwrap_or(u(h)),
-                            ]);
-                            m.baseline = Some(u(h).min(m.size[1]));
-                            m.contributions[0] = MinMaxSizes {
-                                min_content: u(min_w),
-                                max_content: u(max_w),
-                            };
-                            m.contributions[1] = MinMaxSizes {
-                                min_content: u(h),
-                                max_content: u(h),
-                            };
-                            return Ok(m);
+                            return Ok(button(max_w, h));
                         }
                     }
                 }
-                let [w, h] = [def_w.max(face_w), def_h.max(face_h)];
-                let mut m =
-                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
-                m.baseline = Some(u(h).min(m.size[1]));
-                m.contributions[0] = MinMaxSizes {
-                    min_content: u(w.min(def_w)),
-                    max_content: u(w),
-                };
-                m.contributions[1] = MinMaxSizes {
-                    min_content: u(h),
-                    max_content: u(h),
-                };
-                return Ok(m);
+                return Ok(button(def_w.max(face_w), def_h.max(face_h)));
             }
             k if k.is_form_control() => {
                 let [w, h] = form_control_size(k).unwrap_or([0, 0]);
@@ -179,43 +165,13 @@ impl CoreLeaf {
                 };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
-                let mut m = LeafMetrics::fixed([u(w), u(h)]);
-                m.size = [known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))];
-                m.baseline = Some(u(h).min(m.size[1]));
-                return Ok(m);
+                return Ok(control(w, h));
             }
-            LayoutKind::Progress => {
-                // Indeterminate progress indicator: 20 × 20 points in every column.
-                let [w, h] = [20 * 64, 20 * 64];
-                let mut m =
-                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
-                m.baseline = Some(u(h).min(m.size[1]));
-                m.contributions[0] = MinMaxSizes {
-                    min_content: u(w),
-                    max_content: u(w),
-                };
-                m.contributions[1] = MinMaxSizes {
-                    min_content: u(h),
-                    max_content: u(h),
-                };
-                return Ok(m);
-            }
+            // The indicator is 20 points square. The bar is 10em wide and 1em tall.
+            LayoutKind::Progress => return Ok(control(20 * 64, 20 * 64)),
             LayoutKind::ProgressBar => {
-                // Determinate progress bar: 10em × 1em of the node's own font size.
                 let h = self.font.units.max(0);
-                let w = h.saturating_mul(10);
-                let mut m =
-                    LeafMetrics::fixed([known[0].unwrap_or(u(w)), known[1].unwrap_or(u(h))]);
-                m.baseline = Some(u(h).min(m.size[1]));
-                m.contributions[0] = MinMaxSizes {
-                    min_content: u(w),
-                    max_content: u(w),
-                };
-                m.contributions[1] = MinMaxSizes {
-                    min_content: u(h),
-                    max_content: u(h),
-                };
-                return Ok(m);
+                return Ok(control(h.saturating_mul(10), h));
             }
             LayoutKind::Svg | LayoutKind::Video => {
                 let iw = u(300 * 64);
