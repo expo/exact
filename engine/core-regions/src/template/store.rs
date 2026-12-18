@@ -30,6 +30,43 @@ fn mark_bit(bits: &mut Vec<u64>, len: usize, idx: usize) -> bool {
     fresh
 }
 
+/// Admission and lowering must reach the same nodes, including unmounted fills.
+pub(super) fn check_bindings<E: From<&'static str>>(
+    p: &Plan,
+    tree: &super::Topology,
+    scopes: &[ComponentScope],
+    check_node: impl Fn(&exact_plan::NodesRow) -> Result<(), E>,
+    mut check_field: impl FnMut(&exact_plan::BindingsRow) -> Result<(), E>,
+) -> Result<(), E> {
+    let (fact_count, fact_slot) = p.bindings.fact_slots();
+    let use_facts = fact_count < p.bindings.len();
+    let mut checked_facts: Vec<u64> = Vec::new();
+    tree.visit_nodes_with_uses(
+        |i| {
+            let a = p.regions[i as usize].arms;
+            a.start..a.start + a.len
+        },
+        |use_idx| {
+            let u = &p.component_uses[use_idx as usize];
+            (
+                Some(p.component_def(u.def).arm.0),
+                scopes[use_idx as usize].slot_arm.map(|a| a.0),
+            )
+        },
+        || E::from("regions.depth"),
+        |id| {
+            let node = p.node(NodesId(id));
+            check_node(&node)?;
+            for b in node.bindings.iter() {
+                if !use_facts || mark_bit(&mut checked_facts, fact_count, fact_slot(b)) {
+                    check_field(&p.binding(b))?;
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
 /// Validate every distinct bytecode body reachable in the forest, including closed arms,
 /// without retaining any lowered step vectors or maps after lowering completes.
 pub(super) fn validate_bodies(
@@ -59,34 +96,17 @@ pub(super) fn validate_bodies(
         }
         Ok(())
     };
-    let (fact_count, fact_slot) = p.bindings.fact_slots();
-    let use_facts = fact_count < p.bindings.len();
-    let mut checked_facts: Vec<u64> = Vec::new();
-    template.tree.visit_nodes_with_uses(
-        |i| {
-            let a = p.regions[i as usize].arms;
-            a.start..a.start + a.len
-        },
-        |use_idx| {
-            let u = &p.component_uses[use_idx as usize];
-            (
-                Some(p.component_def(u.def).arm.0),
-                template.scopes[use_idx as usize].slot_arm.map(|a| a.0),
-            )
-        },
-        || "regions.depth".to_string(),
-        |id| {
-            for b in p.node(NodesId(id)).bindings.iter() {
-                if use_facts && !mark_bit(&mut checked_facts, fact_count, fact_slot(b)) {
-                    continue;
-                }
-                let binding = p.binding(b);
-                // Admission checks the literal shape of rows with no runtime reader.
-                if !template.unread.is_some_and(|unread| unread(&binding)) {
-                    validate(binding.expr)?;
-                }
+    check_bindings(
+        p,
+        &template.tree,
+        &template.scopes,
+        |_| Ok(()),
+        |binding| {
+            // Admission checks the literal shape of rows with no runtime reader.
+            if !template.unread.is_some_and(|unread| unread(binding)) {
+                validate(binding.expr)?;
             }
-            Ok(())
+            Ok::<_, String>(())
         },
     )?;
     for r in &p.regions {
@@ -235,11 +255,6 @@ impl StepArena {
         } else {
             ExecBody::Steps(self.bodies[body_id as usize].clone())
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.bodies.is_empty()
     }
 }
 
@@ -518,115 +533,5 @@ impl super::Forest {
     }
 }
 
-#[test]
-fn seeded_bound_field_capacity_excludes_text_and_test_id() {
-    use exact_core::scene_delta::StringProperty;
-    use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow};
-
-    let mut b = PlanBuilder::new(1, 1);
-    let root = b.node(0, None, None, 0, &[], &[], None);
-    let off = b.constant(&Value::Bool(false));
-    let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, off, off, 2);
-    let expr = b.constant(&Value::Number(1.0));
-    let mut sites = Vec::new();
-    for width in [0, 1, 10, 4097] {
-        let fields = (0..width + 2)
-            .map(|id| BindingsRow {
-                kind: BindingKind::Prop,
-                id,
-                expr,
-                written: true,
-            })
-            .collect::<Vec<_>>();
-        let id = b.node(0, None, Some(arms[0]), width.into(), &fields, &[], None);
-        sites.push((id.0, width));
-    }
-    let plan = b.finish().unwrap();
-    let forest = super::Template::declared(
-        &plan,
-        Vec::new(),
-        None,
-        |_, _| Some(LayoutKind::Container),
-        |_, b| {
-            Ok(Some(match b.id {
-                0 => Field::Text,
-                1 => Field::String(StringProperty::TestId),
-                n => Field::HostStyle(n - 2),
-            }))
-        },
-    )
-    .unwrap()
-    .lower_forest(&plan, exact_core_eval::lower)
-    .unwrap();
-
-    assert!(forest.nodes.borrow().chunks.is_empty());
-    for &(id, width) in sites.iter().chain(sites.iter().rev()) {
-        let node = forest
-            .evaluate_node(&plan, id, String::new(), |_, binding, _| {
-                Ok(Some(Value::Number(plan.binding(binding).id.into())))
-            })
-            .unwrap();
-        assert_eq!(node.row.text, Some(Value::Number(0.0)));
-        assert_eq!(node.row.test_id, Some(Value::Number(1.0)));
-        assert_eq!(node.fields.len(), usize::from(width));
-        assert_eq!(node.fields.capacity(), node.fields.len());
-        for (i, pair) in node.fields.into_iter().enumerate() {
-            assert_eq!(
-                pair,
-                (
-                    Field::HostStyle(i as u16),
-                    Some(Value::Number((i + 2) as f64))
-                )
-            );
-        }
-    }
-    let nodes = forest.nodes.borrow();
-    assert!(nodes.chunks[0].capacity() <= 32);
-    assert_eq!(
-        nodes.chunks.iter().map(Vec::len).sum::<usize>(),
-        plan.bindings.len()
-    );
-}
-
-#[test]
-fn direct_literals_match_the_evaluator_and_its_return_offset() {
-    struct Empty;
-    impl Scope for Empty {
-        fn slot(&mut self, _: SlotsId, _: usize) -> Result<Value, Trap> {
-            unreachable!()
-        }
-        fn executable(&self, _: u32) -> Option<Rc<[Step]>> {
-            None
-        }
-        fn cut(&self, _: Option<u32>) -> Option<u16> {
-            None
-        }
-    }
-
-    let mut b = exact_plan::builder::PlanBuilder::new(1, 1);
-    let mut arena = StepArena::new(exact_core_eval::lower);
-    for value in [
-        Value::str("label"),
-        Value::Number(-0.0),
-        Value::Number(f64::from_bits(0x7ff8_0000_0000_0001)),
-        Value::Bool(true),
-        Value::Bool(false),
-        Value::Unit,
-        Value::Option(None),
-    ] {
-        let code = b.constant(&value);
-        let p = b.plan();
-        let steps = exact_core_eval::lower(p.code(code)).unwrap();
-        let (id, pc) = arena.intern_with_pc(p, code).unwrap();
-        assert_eq!(id, LITERAL_BODY);
-        let body = arena.exec(id, code, pc);
-        assert_eq!(body.return_pc(), steps.last().unwrap().pc);
-        let direct = body.run(p, &mut Empty).unwrap();
-        let expected = run(&steps, p, &mut Empty).unwrap();
-        match (direct, expected) {
-            (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
-            (a, b) => assert_eq!(a, b),
-        }
-    }
-    assert!(arena.is_empty());
-}
+#[cfg(test)]
+mod tests;

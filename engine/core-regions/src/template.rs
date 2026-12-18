@@ -596,32 +596,12 @@ impl Template {
         field: impl Fn(&exact_plan::BindingsRow) -> Result<Option<Field>, &'static str>,
     ) -> Result<(), &'static str> {
         let tree = build_topology(p, &scopes, &kind)?;
-        let (fact_count, fact_slot) = p.bindings.fact_slots();
-        let mut field_cache = vec![None; fact_count];
-        tree.visit_nodes_with_uses(
-            |i| {
-                let a = p.regions[i as usize].arms;
-                a.start..a.start + a.len
-            },
-            |use_idx| {
-                let u = &p.component_uses[use_idx as usize];
-                (
-                    Some(p.component_def(u.def).arm.0),
-                    scopes[use_idx as usize].slot_arm.map(|a| a.0),
-                )
-            },
-            || "regions.depth",
-            |id| {
-                let n = p.node(NodesId(id));
-                kind(&n).ok_or("regions.arm-shape")?;
-                for b in n.bindings.iter() {
-                    let slot = &mut field_cache[fact_slot(b)];
-                    if slot.is_none() {
-                        *slot = Some(field(&p.binding(b))?);
-                    }
-                }
-                Ok(())
-            },
+        store::check_bindings(
+            p,
+            &tree,
+            &scopes,
+            |node| kind(node).map(drop).ok_or("regions.arm-shape"),
+            |binding| field(binding).map(drop),
         )
     }
 
@@ -871,56 +851,6 @@ pub mod delivered;
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_compiled_field_holds_three_words() {
-        use super::*;
-        assert_eq!(core::mem::size_of::<store::FieldEntry>(), 12);
-    }
-
-    #[test]
-    fn only_the_first_mount_resolves_a_declaration_and_its_program() {
-        use super::*;
-        use exact_plan::{builder::PlanBuilder, BindingKind, BindingsRow};
-        let mut b = PlanBuilder::new(1, 1);
-        let root = b.node(0, None, None, 0, &[], &[], None);
-        let off = b.constant(&Value::Bool(false));
-        let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, off, off, 2);
-        let mut sum = exact_plan::asm::Asm::new();
-        sum.number(1.0).number(2.0).simple(Opcode::Add);
-        let field = BindingsRow {
-            kind: BindingKind::Prop,
-            id: 0,
-            expr: b.code(sum),
-            written: true,
-        };
-        let first = b.node(0, None, Some(arms[0]), 0, &[field], &[], None);
-        let second = b.node(0, None, Some(arms[1]), 0, &[field], &[], None);
-        let resolved = Rc::new(core::cell::Cell::new(0));
-        let calls = resolved.clone();
-        let p = b.finish().unwrap();
-        let forest = Template::declared(
-            &p,
-            Vec::new(),
-            None,
-            |_, _| Some(LayoutKind::Container),
-            move |_, _| {
-                calls.set(calls.get() + 1);
-                Ok(Some(Field::HostStyle(0)))
-            },
-        )
-        .unwrap()
-        .lower_forest(&p, exact_core_eval::lower)
-        .unwrap();
-        assert_eq!(resolved.get(), 0);
-        assert!(forest.bodies.borrow().is_empty());
-        forest.ensure_node(&p, first.0).unwrap();
-        assert!(!forest.bodies.borrow().is_empty());
-        forest.ensure_node(&p, first.0).unwrap();
-        assert_eq!(resolved.get(), 1);
-        forest.ensure_node(&p, second.0).unwrap();
-        assert_eq!(resolved.get(), 2);
-    }
-
     /// Seed: an address or a count written any other way than the formatter writes it
     /// names another frame.
     #[test]
