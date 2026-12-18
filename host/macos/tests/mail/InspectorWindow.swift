@@ -94,7 +94,7 @@ extension ExactMacAppDelegate {
         return abs(port.maxY - owner.bounds.maxY) < 1 && list.safeAreaInsets.bottom == depth
           && list.automaticallyAdjustsContentInsets == !padded
           && clip.contentInsets.bottom == depth - credit && list.scrollerInsets.bottom == credit
-          && abs(clip.scrollRange.height - initial - depth) < 1
+          && abs(clip.scrollRange.height - max(0, initial + depth)) < 1
       }
     }
     func checkClearance(_ owner: NSView, at offset: CGFloat) {
@@ -138,6 +138,33 @@ extension ExactMacAppDelegate {
     until("whole list did not fit") { attached() && list.contentView.scrollRange.height == 0 }
     compact()
     until("lost position through a zero range") { abs(distance() - 69) < 1 }
+    // A short list can touch both edges. Only the clamped reader has
+    // a position to recover as the local bottom inset changes.
+    for (offset, moveToEnd) in [(CGFloat(0), false), (7, false), (7, true), (69, false)] {
+      move(offset)
+      resize(1024, 636)
+      until("the column did not fit the list") {
+        attached() && list.contentView.scrollRange.height == 0 && list.bounds.width < 300
+      }
+      let owner = panel.superview!
+      let spare = list.contentView.bounds.height - list.flippedDoc.frame.height
+      precondition(spare > 0 && spare < 34)
+      for depth: CGFloat in [34, 15, 0, 34] {
+        changeBottom(owner, depth: depth, initial: -spare)
+        let expected = min(offset, max(0, depth - spare))
+        until("expected \(expected) points of inspector travel at inset \(depth)") {
+          abs(distance() - expected) < 1
+        }
+      }
+      let restored = moveToEnd ? list.contentView.scrollRange.height : offset
+      if moveToEnd {
+        precondition(scriptAppScroll(host, find("reader")!, restored))
+        precondition(scriptAppScrollSettle(host, find("reader")!))
+        precondition(abs(distance() - restored) < 1)
+      }
+      compact()
+      until("expected \(restored) after the inspector fit") { abs(distance() - restored) < 1 }
+    }
     press("append")
     until("expected overflow in both presentations") { list.contentView.scrollRange.height > 350 }
     precondition(scriptAppScroll(host, find("reader")!, 320))

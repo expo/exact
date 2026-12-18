@@ -257,6 +257,16 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      other views without their own reset use the shared path. Boxes, text
      and images remember identifier assignments, including direct writes.
      Compare the assigned bytes without querying AppKit on every update.
+   - **Detached leaves.** After matching rows, keep up to 128 plain boxes,
+     128 static labels and 128 glyph views per session. Reuse only detached
+     leaves whose drawing, input and accessibility state the host can reset.
+     Keep editors, controls, pinned headers and externally hosted dialogs
+     out of the pool. Disable both reuse paths while VoiceOver or Switch
+     Control is active. Session teardown releases all three stacks.
+     The AppKit window test `retired_scene_leaves_reuse_only_clean_views`
+     compares fresh and reused pixels, hit tests and accessibility, counts
+     allocations across 32-row openings and 40-row scrolls, and tracks
+     1,000 retired boxes through teardown with weak references.
    - **Accessibility updates.** A new box reports an enabled group with
      no label, subrole or identifier. Answer the role and enabled queries
      from the box and use AppKit’s empty defaults for the other attributes.
@@ -1021,6 +1031,8 @@ Use the route’s published `navigationScroll` target as the primary scroll view
 In `mail::inspector_on_main` and `mail::inspector_on_worker`, extend the pane through the bottom safe area while the list keeps its normal edges. Change the bottom inset from 34 to 15 to zero in the sheet and in the column. The native clip gains exactly the inset in travel, the scroller needs no extra offset and the last row stops at the pane’s safe edge. Keep the reader fixed during each change.
 
 Repeat with bottom padding capped at 20 points of the local safe area. At 34 points the clip supplies 14 and the scroller clears the other 20. Start 320 points down the sheet and open a column with less travel. Change the column’s bottom inset to 34, 15, zero and 34. Keep the last row at the safe edge while clamped. Returning to the sheet restores 320 even as the column’s clearance disappears. Appending a row in the column cancels that restoration (LLP 1263.001 D1).
+
+Start with 480 points of rows in a 494-point column. Set the bottom inset to 34, 15, zero and 34. The clip permits 20, 1, zero and 20 points of travel. A fresh list stays at the top. From 69 points down the sheet, follow each limit and return to 69. From 7 points, expect 7, 1, zero and 7. Scroll to 20 in the column before returning and require 20 in the sheet. Check automatic adjustment and a document that supplies up to 20 points of padding.
 
 Keep the same inset policy while an edge reads zero. AppKit can otherwise adjust the clip before the engine reports how much of the new safe area the document supplies. With 96 points of minimum top padding, changing the local top from 0 to 18, 46, 12 and back to 0 must leave a reader at y = 160 throughout. Check the row during native layout, on a repeated prior measurement and after the new credit arrives. At rest the scroller clears the entire top band.
 
