@@ -65,18 +65,18 @@ pub enum SoundKey {
     OneShot(CueKey),
 }
 
-/// One sound on one bus in a render, in samples from the mixer's first.
+/// One sound on one bus, in stereo frames from the start of the mix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub key: SoundKey,
     pub sound: SoundId,
     pub bus: BusId,
-    /// The sample the sound began at, on whichever bus.
+    /// The frame when the sound began, regardless of bus.
     pub onset: u64,
-    /// The sample it began on this bus at: its onset, or when it moved here.
+    /// The first frame on this bus, at onset or when the sound moved here.
     pub from: u64,
-    /// The sample it ended or left this bus at. `None` while it plays here at the
-    /// render's end.
+    /// The first frame when the sound no longer plays on this bus.
+    /// `None` if it was still playing here at the end of the render.
     pub end: Option<u64>,
 }
 
@@ -85,7 +85,7 @@ pub struct Span {
 pub struct Level {
     pub peak: f32,
     pub rms: f32,
-    /// Samples beyond one. The master's are clamped to one in the output.
+    /// Number of samples whose magnitude exceeded one before clamping.
     pub clipped: u32,
     /// The peak is below 2^-20, about −120 dB.
     pub silent: bool,
@@ -106,7 +106,7 @@ pub struct Late {
 pub struct Rendered {
     pub rate: u32,
     pub ticks: Range<Tick>,
-    /// The first frame's sample, counted from the mixer's first.
+    /// Index of the first stereo frame from the start of the mix.
     pub first: u64,
     /// Left then right, frame by frame. [`Mixer::render`] clamps each sample
     /// to ±1. [`Mixer::render_unclamped`] preserves values beyond that range.
@@ -429,13 +429,13 @@ impl Mixer {
     /// Callers combining this with an external master gain keep `BusId::MASTER`
     /// at unity (`1.0`) so master gain is applied once before the final clamp.
     ///
-    /// To check for clipping, [`Self::render`] already measures peaks before
-    /// clamping. To locate the peak, keep the unclamped samples. Each pair is
-    /// one stereo frame. [`Span`] counts frames from the start of the mix.
+    /// [`Self::render`] measures peaks before clamping. To locate a clipped
+    /// peak, keep the unclamped samples. Each pair is one stereo frame.
+    /// [`Span`] counts frames from the start of the mix.
     ///
-    /// Here the mixer has already played one tick. In the next tick a tap
-    /// ends before a drum and a bell overlap. Find the first frame that
-    /// reaches the peak and list the sounds playing then.
+    /// In the second 800-frame tick the right channel reaches the same
+    /// negative peak at offsets 500 and 550. List the sounds playing at
+    /// the first peak. One tap ends at that frame and another starts later.
     ///
     /// ```
     /// use exact_game_audio::{AudioFacts, Rendered};
@@ -443,7 +443,9 @@ impl Mixer {
     /// # use exact_game_audio::{Audio, AudioCommand, AudioKind, BusId, Gain, Mixer, Pitch, Play,
     /// #     Samples, SoundId, Source, Stream, PLAY};
     /// # use exact_game_core::CueKey;
-    /// # let hit = Source::Samples(Samples::mono(48_000, vec![24_576; 200]));
+    /// # let mut samples = [0, -18_432].repeat(200);
+    /// # samples[2 * 100 + 1] = -24_576;
+    /// # let hit = Source::Samples(Samples::stereo(48_000, samples));
     /// # let bank = Audio::new()
     /// #     .sound("tap", hit.clone())
     /// #     .sound("drum", hit.clone())
@@ -457,7 +459,10 @@ impl Mixer {
     /// #             pitch: Pitch::UNITY, place: None },
     /// #     },
     /// # };
-    /// # let hits = [play("tap", 0, 0), play("drum", 1, 400), play("bell", 2, 450)];
+    /// # let hits = [
+    /// #     play("tap", 0, 300), play("drum", 1, 400),
+    /// #     play("bell", 2, 450), play("tap", 3, 700),
+    /// # ];
     /// # mixer.push(&stream.batch(hits)).unwrap();
     /// # mixer.render(Tick(0)..Tick(1), 60, &mut Rendered::default()).unwrap();
     ///
@@ -470,6 +475,8 @@ impl Mixer {
     ///     .position(|x| x.abs() == facts.peak_linear)
     ///     .unwrap();
     /// let frame = mix.first + (peak / 2) as u64;
+    /// assert_eq!(frame, 800 + 500);
+    ///
     /// let active: Vec<_> = mix.sounds.iter()
     ///     .filter(|s| s.from <= frame && s.end.is_none_or(|end| frame < end))
     ///     .map(|s| bank.sound_name(s.sound).unwrap())
