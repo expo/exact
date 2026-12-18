@@ -825,6 +825,33 @@ final class SessionView: UIView {
     let base = bodyTextFont(self, body, size)
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
+  func childPositions<T: AnyObject>(_ children: [T]) -> [ObjectIdentifier: Int] {
+    var index = [ObjectIdentifier: Int]()
+    for (i, child) in children.enumerated() { index[ObjectIdentifier(child)] = i }
+    return index
+  }
+  func behind(
+    _ item: AnyObject, _ previous: AnyObject?, in container: AnyObject,
+    _ children: @autoclosure () -> [AnyObject]
+  ) -> Bool {
+    let key = ObjectIdentifier(container)
+    if orderIndex != nil && orderIndex?[key] == nil {
+      orderIndex?[key] = childPositions(children())
+    }
+    let positions = orderIndex?[key]
+    func position(_ child: AnyObject) -> Int? {
+      if let positions { return positions[ObjectIdentifier(child)] }
+      return children().firstIndex { $0 === child }
+    }
+    guard let i = position(item) else { return true }
+    guard let previous else { return i != 0 }
+    guard let p = position(previous) else { return true }
+    return i <= p
+  }
+  func reordered(_ view: UIView) {
+    orderIndex?[ObjectIdentifier(view)] = nil
+    orderIndex?[ObjectIdentifier(view.layer)] = nil
+  }
   func placeLayer(_ layer: CALayer, below upper: CALayer, in parent: CALayer) {
     guard
       layer.superlayer !== parent
@@ -834,6 +861,53 @@ final class SessionView: UIView {
     else { return }
     parent.insertSublayer(layer, below: upper)
   }
+  #if SCROLL || NOTES
+    func preGrowScrollExtents<S: Sequence>(
+      _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
+      resize: (UIScrollView, UInt32, CGSize) -> Void
+    ) where S.Element == ExactSceneScrollExtent {
+      for extent in extents {
+        let id = extent.node
+        scrolls.insert(id)
+        // Grow before UIKit clamps to the new frame and shrink after the frame fits.
+        guard frameSet.contains(id), let scroll = views[id] as? UIScrollView,
+          !(scroll is UITextView), scroll.contentSize != .zero
+        else { continue }
+        let old = scroll.contentSize
+        let size = CGSize(
+          width: max(old.width, CGFloat(extent.width)),
+          height: max(old.height, CGFloat(extent.height)))
+        resize(scroll, id, size)
+      }
+    }
+    func syncScrollExtents<S: Sequence>(
+      _ scrolls: inout Set<UInt32>, removals: S, snapshot: Snapshot,
+      resize: (UIScrollView, UInt32, CGSize) -> Void
+    ) where S.Element == ExactSceneRemoval {
+      for removal in removals where removal.table == SceneTable.scrollextent.rawValue {
+        scrolls.insert(UInt32(truncatingIfNeeded: removal.key))
+      }
+      for id in scrolls {
+        if let scroll = views[id] as? UIScrollView, !(scroll is UITextView) {
+          let scrollRow: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
+          #if REPORTS
+            (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
+          #endif
+          let dismissal =
+            UIScrollView.KeyboardDismissMode(
+              rawValue: Int(scrollRow?.keyboard_dismissal ?? 0)) ?? .none
+          if scroll.keyboardDismissMode != dismissal { scroll.keyboardDismissMode = dismissal }
+          let size = snapshot.scrollExtent(id)
+          resize(scroll, id, size)
+          #if APPEARANCE
+            if let sceneScroll = scroll as? SceneScroll {
+              sceneScroll.hasFocusableChildren = scrollContainsFocusable(id, snapshot)
+            }
+          #endif
+        }
+      }
+    }
+  #endif
 }
 @inline(__always)
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
