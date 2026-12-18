@@ -7,11 +7,11 @@ const HEAD = new Set(['html', 'head', 'base', 'basefont', 'bgsound', 'link', 'me
 const SPACE = /[\t\n\f\r ]/, ENDS_NAME = /[\t\n\f\r />]/;
 
 /** The head's own start tags, each `{ name, attributes, end }` with `end` the index after its `>`, and the index where the
- * head ends; or `{ unsure }`, the reason the head cannot be read with confidence. */
+ * head ends. On uncertainty, keep the tags read so far and give the reason in `unsure`. */
 export function readHead(html) {
   const tags = [];
   let i = html.charCodeAt(0) === 0xfeff ? 1 : 0, depth = 0;
-  const unsure = reason => ({ unsure: reason });
+  const unsure = reason => ({ tags, unsure: reason });
   const name = () => { const from = i; while (i < html.length && !ENDS_NAME.test(html[i])) i++; return html.slice(from, i).toLowerCase(); };
   // A tag's attributes as the tokenizer reads them, up to and past its `>`; the first of a name holds. Null if the text ends first.
   const attributes = () => {
@@ -85,15 +85,15 @@ export function readHead(html) {
 }
 
 /** Where the build's start goes: after the head's charset, its last base and its last policy, so that it resolves, and is
- * governed, as the page's own scripts are; or `{ unsure }`, the reason no place is certain. */
+ * governed, as the page's own scripts are. A missing charset stops the build. An uncertain placement skips the start. */
 export function placeStart(html) {
-  const head = readHead(html);
-  if (head.unsure) return head;
+  const { tags, unsure } = readHead(html);
   const value = (tag, key) => tag.name === 'meta' && tag.attributes[key]?.trim().toLowerCase();
-  const read = head.tags.map(tag => [tag, value(tag, 'charset'), value(tag, 'http-equiv')]);
-  if (read.some(([, charset, equiv]) => `${charset || ''}${equiv || ''}`.includes('&'))) return { unsure: 'a meta whose value holds a character reference' };
+  const read = tags.map(tag => [tag, value(tag, 'charset'), value(tag, 'http-equiv')]);
   const charset = read.find(([, value]) => value === 'utf-8');
-  if (!charset) return { unsure: 'no <meta charset="utf-8"> of the head\'s own' };
+  if (!charset) return { missingCharset: true };
+  if (unsure) return { unsure };
+  if (read.some(([, charset, equiv]) => `${charset || ''}${equiv || ''}`.includes('&'))) return { unsure: 'a meta whose value holds a character reference' };
   const governs = read.filter(([tag, , equiv]) => tag.name === 'base' || equiv === 'content-security-policy');
   return { at: Math.max(charset[0].end, ...governs.map(([tag]) => tag.end)) };
 }
