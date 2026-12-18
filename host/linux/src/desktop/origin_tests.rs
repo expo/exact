@@ -57,6 +57,9 @@ component Notebook:
     draft = v
   action next:
     nav = go(nav, path("note", "2"))
+  action restart:
+    draft = "clean"
+    nav = reset(nav, path("home"))
   action home:
     nav = go(nav, path("home"))
   view:
@@ -68,6 +71,9 @@ component Notebook:
         text `Draft: ${draft}`
       else:
         text "All notes"
+        input value=draft input=edit aria-label="Search"
+        button "Reset" press=restart
+        text `Search: ${draft}`
       list virtualized=true height=200 estimated-item-height=48:
         for n in notes:
           row height=48:
@@ -143,6 +149,17 @@ component Notebook:
     let list = wait_for(&input, &mut pages, |f| target(f, "All notes").is_some());
     assert_eq!(list.url, "/");
     assert!(list.back.is_none());
+    let search = target(&list, "Search").unwrap();
+    send(Action::Presented(list.receipt.id));
+    send(Action::Press(target(&list, "Reset").unwrap()));
+    let fresh = wait_for(&input, &mut pages, |f| target(f, "Search: clean").is_some());
+    assert!(fresh.back.is_none());
+    send(Action::Edit(search, 3, "stale".into()));
+    send(Action::Size(530, 480));
+    send(Action::Presented(fresh.receipt.id));
+    let settled = wait_for(&input, &mut pages, |f| f.size == (530, 480));
+    assert!(target(&settled, "Search: clean").is_some());
+    assert_ne!(search.visit, target(&settled, "Search").unwrap().visit);
     send(Action::End);
     handle.join().unwrap().unwrap();
 }
