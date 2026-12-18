@@ -281,7 +281,7 @@ pub fn linked_declaration(
     let rule @ Lower::Style(_) = crate::rule_of(b, None)? else {
         return None;
     };
-    let v = code::Scan::default().literal(p.code(b.expr)).ok()?;
+    let v = code::Scan::scalar(p.code(b.expr))?;
     match binding::<{ crate::STYLED }>(p, b, rule, v, links)? {
         Binding::Linked(_, v) => Some(crate::Declaration::Set(v)),
         Binding::Clear(_) => Some(crate::Declaration::Clear),
@@ -449,8 +449,8 @@ pub(super) fn scene<const SELECT: u32>(
             progress
         } else if let Some(control) = crate::sites::form_control(p, &n) {
             control
-        } else if let Some(part) = crate::sites::table_part(p, &n) {
-            part
+        } else if let Some(view) = crate::sites::view_kind(p, &n) {
+            view
         } else {
             match kind {
                 LayoutKind::Text
@@ -462,8 +462,6 @@ pub(super) fn scene<const SELECT: u32>(
                 LayoutKind::Text if text.is_none() => LayoutKind::AbsentText,
                 _ if crate::sites::button(p, &n) => LayoutKind::Button,
                 _ if crate::sites::button_box(p, &n) => LayoutKind::ButtonBox,
-                _ if crate::sites::dialog_block(p, &n) => LayoutKind::Dialog,
-                _ if crate::sites::popover_block(p, &n) => LayoutKind::Popover,
                 _ => kind,
             }
         };

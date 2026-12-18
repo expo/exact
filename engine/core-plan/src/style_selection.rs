@@ -778,8 +778,7 @@ fn viewport_roots(p: &Plan, boxes: &[BoxSummary]) -> Vec<bool> {
         }
     }
     for (i, candidate) in fixed.iter_mut().enumerate() {
-        *candidate = *candidate
-            && boxes[i].viewport_with_zero_minima()
+        *candidate &= boxes[i].viewport_with_zero_minima()
             && plain_viewport_root(p, exact_plan::NodesId(i as u32));
     }
     fixed
