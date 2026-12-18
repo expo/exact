@@ -893,6 +893,11 @@ component Pair:
     keep()
   action clear:
     last = 0
+  action set(second: number):
+    last = second
+  action both:
+    keep()
+    set(second)
   view:
     column:
       text `${second}`
@@ -904,18 +909,25 @@ component Pair:
     )
     .unwrap();
     let expanded = super::expand(&file).unwrap();
-    let params = |name: &str| {
-        let a = expanded
+    let action = |name: &str| {
+        expanded
             .root
             .actions
             .iter()
             .find(|a| a.name == name)
-            .unwrap();
-        a.params.len()
+            .unwrap()
     };
+    let params = |name: &str| action(name).params.len();
     assert_eq!(params("keep#1"), 1, "`keep` reads `first` through `next`");
     assert_eq!(params("save#1"), 1, "`save` calls `keep`");
     assert_eq!(params("clear#1"), 0, "`clear` reads no prop");
+    assert_eq!(params("set#1"), 1, "the parameter hides the prop");
+    let both = action("both#1");
+    assert_eq!(both.params.len(), 2);
+    assert!(matches!(&both.body[..], [
+        crate::Stmt::Call { args: keep, .. }, crate::Stmt::Call { args: set, .. }
+    ] if matches!(keep.as_slice(), [Expr::Ident(n, _)] if *n == both.params[0].name)
+        && matches!(set.as_slice(), [Expr::Ident(n, _)] if *n == both.params[1].name)));
     let presses: Vec<&Expr> = crate::Node::walk(&expanded.root.view)
         .filter_map(|node| match node {
             crate::Node::Element { tag, attrs, .. } if tag == "button" => {
