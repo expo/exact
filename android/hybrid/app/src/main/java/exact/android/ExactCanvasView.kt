@@ -149,7 +149,7 @@ class ExactCanvasView(
     private var deferredScrollNodeId: Int = 0
     private var deferredGeneration = 0
     private var deferredAcross = false
-    private val pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, Pair<Int, Boolean>>() else null
+    private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, Pair<Int, Boolean>>() else null
     private var lastReportedScrollNodeId: Int = 0
     private var lastReportedOffset = -1f
     private var lastReportedGeneration = 0
@@ -191,6 +191,7 @@ class ExactCanvasView(
         }
         invalidate()
         ax.onSceneUpdated()
+        sendPendingScroll()
     }
 
     private fun scrolledLocally(node: SceneNode) {
@@ -484,12 +485,12 @@ class ExactCanvasView(
 
     // An app-written axis supersedes feedback and motion that came before it.
     internal fun applyAuthoredScroll() {
-        if (scene.wroteScroll(deferredScrollNodeId, deferredAcross)) deferredScrollNodeId = 0
+        if (scene.replaceDeferredScroll(deferredScrollNodeId, deferredGeneration, deferredAcross)) deferredScrollNodeId = 0
         if (scene.wroteScroll(lastReportedScrollNodeId, lastReportedAcross)) lastReportedScrollNodeId = 0
-        pendingScrolls?.entries?.removeAll { (id, report) -> scene.wroteScroll(id, report.second) }
         if (flinging) scene.interruptScroll(
             activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopFling,
         )
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, renderRootOverride)
     }
 
     internal fun revealRows(buf: java.nio.ByteBuffer) {
@@ -500,13 +501,12 @@ class ExactCanvasView(
             scene.revealRows(
                 buf, velocityTracker != null || busy, drag, { maybeReportScroll(it, true) }, glide, { stopFling() },
             ) { node, x, y, landing ->
-                // A replacement for the same owner supersedes its pending offset.
-                if (node.id == deferredScrollNodeId) deferredScrollNodeId = 0
-                pendingScrolls!!.remove(node.id)
                 stopFling(activeScrollId != node.id)
                 if (landing == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
                     performAccessibilityScroll(node, ScrollStepResult(x, y))
                 } else {
+                    if (node.id == deferredScrollNodeId) deferredScrollNodeId = 0
+                    pendingScrolls!!.remove(node.id)
                     activeScrollId = node.id
                     downHit = CanvasHitResult().apply { trackScroll(node, landing) }
                     startListScroll(scroller, node, x, y, density)
@@ -526,12 +526,13 @@ class ExactCanvasView(
         invalidate()
     }
 
-    fun destroyGestures() {
-        gestures.destroy()
-    }
+    fun destroyGestures() = gestures.destroy()
 
-    fun rejectReorderHold() {
-        gestures.rejectReorderHold()
+    fun rejectReorderHold() = gestures.rejectReorderHold()
+
+    private fun sendPendingScroll() {
+        val pending = pendingScrolls ?: return
+        if (!scrollReportInFlight) scene.takePendingScroll(pending, renderRootOverride)?.let(::sendScrollReport)
     }
 
     fun onScrollReportComplete(nodeId: Int, hasDelta: Boolean, quietLo: Float, quietHi: Float) {
@@ -545,10 +546,7 @@ class ExactCanvasView(
                 node.quietHi = quietHi
             }
         }
-        if (LIST_REVEALS) scene.takePendingScroll(pendingScrolls!!, renderRootOverride)?.let {
-            sendScrollReport(it)
-            return
-        }
+        sendPendingScroll()
         flushDeferredScroll(settled = !dragging && !flinging && !gestures.isReorderAutoScrolling())
     }
 
@@ -568,8 +566,9 @@ class ExactCanvasView(
             return
         }
         val defer = scrollReportInFlight || !shouldWakeForScroll(offset, node.quietLo, node.quietHi, force)
-        if (LIST_REVEALS) {
-            deferredScrollNodeId = pendingScrolls!!.nextDeferred(
+        val pending = pendingScrolls
+        if (pending != null) {
+            deferredScrollNodeId = pending.nextDeferred(
                 deferredScrollNodeId, deferredGeneration, deferredAcross, node.id, defer,
             )
         } else if (defer || deferredScrollNodeId == node.id) {
@@ -600,7 +599,7 @@ class ExactCanvasView(
         val node = scene.nodes[deferredScrollNodeId]
         deferredScrollNodeId = 0
         if (node == null || node.generation != deferredGeneration || node.reportsScrollX != deferredAcross) return
-        if (LIST_REVEALS && !scene.canReplayScroll(node, renderRootOverride)) return
+        if (pendingScrolls != null && !scene.canReplayScroll(node, renderRootOverride)) return
         maybeReportScroll(node, force = settled)
     }
 

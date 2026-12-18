@@ -1125,6 +1125,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     fun dispatchNativeViewHandoffTouch(event: android.view.MotionEvent): Boolean = false
     internal fun handleNativeGenericMotion(event: android.view.MotionEvent): Boolean = false
     companion object {
+        fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
+            quietLo == Float.NEGATIVE_INFINITY && quietHi == Float.POSITIVE_INFINITY
         const val PUNCH_SKIP_HIDDEN = -2
         const val SCROLL_AXIS_NONE = 0
         const val SCROLL_AXIS_Y = 1

@@ -1056,6 +1056,10 @@ object AndroidHybridRegressionTest {
             scene.applyDelta(buf.bytes())
             return checkNotNull(scene.nodes[1])
         }
+        fun takeWrite(root: Int = 0): Float? {
+            val pending = scene.queueScrollWrites(null, root) ?: return null
+            return scene.takePendingScroll(pending, root)?.reportOffset
+        }
         val rail = publish(1, 2)
         check(!rail.inert && rail.canScrollX && rail.canScrollY)
         check(!rail.moveScroll(0f, 20f))
@@ -1070,6 +1074,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(64f, column.reportOffset, "vertical scroll ignores horizontal travel")
         val viewport = publish(3, 8, top = 160f)
         check(viewport.scrollY == 160f && viewport.scrollX == 50f)
+        requireHybridEquals(160f, takeWrite(), "initial top write")
         viewport.moveScroll(30f, 0f)
         val restored = publish(4, 8, top = 160f, whole = true)
         check(restored.scrollX == 30f && restored.scrollY == 0f)
@@ -1077,6 +1082,7 @@ object AndroidHybridRegressionTest {
         val both = publish(5, 12, left = 999f, top = 160f)
         check(both.scrollX == 480f && both.scrollY == 80f)
         check(scene.wroteScroll(1, true) && !scene.wroteScroll(1, false))
+        check(takeWrite() == null) { "a left write reported the untouched top" }
         val interrupted = mutableListOf<Boolean>()
         scene.interruptScroll(1, across = false, glide = false) { error("vertical swipe interrupted") }
         scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
@@ -1094,17 +1100,44 @@ object AndroidHybridRegressionTest {
         scene.interruptScroll(1, across = false, glide = true) { interrupted.add(it) }
         check(interrupted == listOf(true, false)) { "the glide reported over the new top" }
         check(publish(8, 8, top = 0f).scrollY == 0f)
+        requireHybridEquals(0f, takeWrite(), "reset must move the realized window back to the start")
         check(publish(9, 8, top = 999f).scrollY == 480f)
+        requireHybridEquals(480f, takeWrite(), "report the clamped offset")
+        check(takeWrite() == null) { "a second sync repeated the write" }
+        check(publish(9, 8, top = 1000f).scrollY == 480f)
+        check(takeWrite() == null) { "a clamped write did not move the idle viewport" }
+        scene.interruptScroll(1, across = false, glide = true) { check(!it) }
+        requireHybridEquals(480f, takeWrite(), "a glide can stop exactly at the new top")
+        check(scene.replaceDeferredScroll(1, 1, false))
+        requireHybridEquals(480f, takeWrite(), "the deferred owner still owes the clamped offset")
+        check(scene.replaceDeferredScroll(1, 0, false))
+        check(takeWrite() == null) { "a retired generation queued a report" }
         scene.nodes[1]!!.moveScroll(40f, 30f)
         check(publish(10, 8, top = 999f, generation = 2).scrollY == 480f)
         val horizontal = publish(11, 6, left = 12.5f, generation = 2)
         check(horizontal.scrollY == 480f && horizontal.reportOffset == 12.5f)
+        requireHybridEquals(12.5f, takeWrite(), "horizontal write")
         horizontal.moveScroll(100f, 50f)
         check(publish(12, 6, left = 12.5f, generation = 2).scrollX == 100f)
         check(!scene.wroteScroll(1, true))
+        check(takeWrite() == null) { "a repeated write reported a swipe" }
         scene.resetOnDecodeFailure()
         check(publish(13, 6, left = 12.5f, generation = 2, whole = true).scrollX == 12.5f)
-        val inert = publish(14, 3)
+        val sheet = publish(14, 8, top = 96f)
+        sheet.flags = sheet.flags or FLAG_DIALOG_ROOT
+        check(takeWrite() == null) { "the page consumed the sheet's report" }
+        requireHybridEquals(96f, takeWrite(sheet.id), "the opening sheet reports its top")
+        for (top in listOf(999f, 1000f)) {
+            val closed = publish(15, 8, top = top)
+            closed.flags = closed.flags or FLAG_DIALOG_ROOT
+            check(takeWrite() == null)
+        }
+        requireHybridEquals(480f, takeWrite(sheet.id), "the opening sheet owes its clamped offset")
+        check(takeWrite(sheet.id) == null)
+        publish(16, 8, top = 120f)
+        publish(17, 10, top = 120f)
+        check(takeWrite() == null) { "a pending top must not report the untouched left" }
+        val inert = publish(18, 3)
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)

@@ -48,20 +48,6 @@ private fun aligned(
     }
 }
 
-// Only the canvas that presents the entire chain can settle a scroll.
-private inline fun SceneState.walkScrollChain(start: SceneNode, root: Int, visit: (SceneNode) -> Unit): Boolean {
-    var node = start
-    var depth = 0
-    while (true) {
-        if (node.isCovered || node.inert || node.opacity <= 0f || ++depth > nodes.size) return false
-        if (node.isDialogRoot && node.id != root) return false
-        visit(node)
-        if (root != 0 && node.id == root) return true
-        if (node.parentId == 0) return root == 0 && node.id in roots
-        node = nodes[node.parentId] ?: return false
-    }
-}
-
 private data class ListStep(val owner: SceneNode, val left: Float, val top: Float)
 
 private class RowReveal(
@@ -176,34 +162,6 @@ internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, 
     scroller.startScroll(sx, sy, (x * density).roundToInt() - sx, (y * density).roundToInt() - sy)
 }
 
-// An immediate send for another owner leaves the quiet drag deferred until it settles.
-internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
-    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
-): Int {
-    remove(incoming)
-    if (!defer) return if (current == incoming) 0 else current
-    if (current != incoming && current != 0) put(current, generation to across)
-    return incoming
-}
-
-internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean =
-    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root) {}
-
 // A new window can remove the destination row while its owner stays visible.
 internal fun SceneState.glideOwner(hit: CanvasHitResult?, id: Int, root: Int): SceneNode? =
     nodes[id]?.takeIf { hit?.live(this, id) == true && canReplayScroll(it, root) }
-
-internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? {
-    val entries = pending.entries.iterator()
-    while (entries.hasNext()) {
-        val (id, report) = entries.next()
-        entries.remove()
-        val node = nodes[id] ?: continue
-        val (generation, across) = report
-        if (node.generation == generation && node.reportsScrollX == across &&
-            !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
-            canReplayScroll(node, root)
-        ) return node
-    }
-    return null
-}

@@ -161,6 +161,61 @@ fn each_reveal_names_a_row_in_its_own_frame_even_without_a_scene_change() {
 
 #[cfg(exact_list_reveals)]
 #[test]
+fn the_first_scroll_report_keeps_the_revealed_chapter_at_the_start() {
+    for (estimate, chapter) in [
+        (144, "five"),
+        (120, "three"),
+        (120, "five"),
+        (120, "nine"),
+        (20, "five"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state seen = "ready"
+  action report(x: number, y: number):
+    seen = y.toString()
+  action jump:
+    scrollIntoView("chapters", "{chapter}", block="start", behavior="smooth")
+  view:
+    column width=320 height=640:
+      button "Jump" press=jump testId="jump"
+      text seen testId="seen"
+      list id="chapters" virtualized=true initial-item-count=5 estimated-item-height={estimate} scroll=report listStyle="none" height=240 testId="chapters":
+        for chapter in ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"] key=chapter:
+          column height=120 padding=12:
+            text chapter testId=chapter
+"#
+        );
+        let mut session = boot_app(&source).unwrap();
+        let mut scene = wire::Mirror::default();
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(scene.by_test_id(chapter).is_some(), chapter != "nine");
+        let list = scene.by_test_id("chapters").unwrap();
+        press(&mut session, &scene, "jump");
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let [[row, 1, 0, 3, 1, 0]] = scene.reveals.as_slice() else {
+            panic!("expected a smooth reveal at the start");
+        };
+        assert!(scene.texts_under(*row).iter().any(|text| text == chapter));
+        let top = scene.absolute(*row)[1] - scene.absolute(list)[1];
+        let label = |scene: &wire::Mirror| {
+            scene.absolute(scene.by_test_id(chapter).unwrap())[1] - scene.absolute(list)[1]
+        };
+        assert_eq!(label(&scene), top + 12.);
+        assert!(session.scroll(list, f64::from(top), 2));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        assert_eq!(label(&scene), top + 12., "estimate {estimate}");
+        assert_eq!(
+            scene.nodes[&scene.by_test_id("seen").unwrap()].text,
+            top.to_string()
+        );
+    }
+}
+
+#[cfg(exact_list_reveals)]
+#[test]
 fn a_refused_mounted_row_command_is_not_replayed_on_recovery() {
     let mut session = boot().unwrap();
     let mut scene = wire::Mirror::default();

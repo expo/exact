@@ -19,12 +19,4 @@ internal fun SceneState.revealRows(
 
 internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, y: Float, density: Float) {}
 
-internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
-    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
-): Int = 0
-
-internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean = false
-
 internal fun SceneState.glideOwner(hit: CanvasHitResult?, id: Int, root: Int): SceneNode? = null
-
-internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? = null

@@ -128,10 +128,12 @@ internal class ScrollRequest(
     val left: Float?,
     val top: Float?,
     var stamp: Int,
+    val across: Boolean,
     previous: ScrollRequest?,
 ) {
     val writeX = left != null && left != previous?.left
     val writeY = top != null && top != previous?.top
+    var reportDue: Boolean = previous != null && previous.across == across && previous.reportDue
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
@@ -139,10 +141,20 @@ internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
     return request.stamp == applyStamp && (if (across) request.writeX else request.writeY)
 }
 
+// A pending owner still needs a report if the new value clamps to the
+// same offset. Resample at delivery, just as for owners already queued.
+internal fun SceneState.replaceDeferredScroll(id: Int, generation: Int, across: Boolean): Boolean {
+    if (!wroteScroll(id, across)) return false
+    scrollRequests?.get(id)?.takeIf { it.generation == generation && it.across == across }?.reportDue = true
+    return true
+}
+
 // A glide owns both axes. Preserve the final report if the app wrote only the other one.
 internal inline fun SceneState.interruptScroll(id: Int, across: Boolean, glide: Boolean, stop: (Boolean) -> Unit) {
     if (wroteScroll(id, across) || (glide && wroteScroll(id, !across))) {
-        stop(glide && !wroteScroll(id, nodes[id]?.reportsScrollX == true))
+        val written = wroteScroll(id, nodes[id]?.reportsScrollX == true)
+        if (written) scrollRequests?.get(id)?.reportDue = true
+        stop(glide && !written)
     }
 }
 
@@ -156,7 +168,7 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
     check(node.isScrollable && left?.isFinite() != false && top?.isFinite() != false)
     val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
     val previous = requests[node.id]?.takeIf { it.generation == node.generation }
-    return ScrollRequest(node.generation, left, top, applyStamp, previous).also { requests[node.id] = it }
+    return ScrollRequest(node.generation, left, top, applyStamp, node.reportsScrollX, previous).also { requests[node.id] = it }
 }
 
 internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollRequest?): Boolean {
@@ -170,5 +182,68 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     if (request?.writeY == true) scrollY = checkNotNull(request.top)
     scrollX = scrollX.coerceIn(0f, maxScrollX)
     scrollY = scrollY.coerceIn(0f, maxScrollY)
+    if (request != null) {
+        if (reportsScrollX && request.writeX && scrollX != beforeX) request.reportDue = true
+        if (!reportsScrollX && request.writeY && scrollY != beforeY) request.reportDue = true
+    }
     return scrollX != beforeX || scrollY != beforeY
+}
+
+// A distant write can leave all mounted rows outside the viewport. Queue
+// the owner so a reveal in this publication can still change its offset.
+internal fun SceneState.queueScrollWrites(
+    pending: LinkedHashMap<Int, Pair<Int, Boolean>>?, root: Int,
+): LinkedHashMap<Int, Pair<Int, Boolean>>? {
+    var reports = pending
+    for ((id, request) in scrollRequests ?: return reports) {
+        if (!request.reportDue) continue
+        val node = nodes[id] ?: continue
+        if (!canReplayScroll(node, root)) continue
+        request.reportDue = false
+        if (reports == null) reports = LinkedHashMap()
+        reports[id] = request.generation to node.reportsScrollX
+    }
+    return reports
+}
+
+// Only the canvas that presents the entire chain can settle a scroll.
+internal inline fun SceneState.walkScrollChain(start: SceneNode, root: Int, visit: (SceneNode) -> Unit): Boolean {
+    var node = start
+    var depth = 0
+    while (true) {
+        if (node.isCovered || node.inert || node.opacity <= 0f || ++depth > nodes.size) return false
+        if (node.isDialogRoot && node.id != root) return false
+        visit(node)
+        if (root != 0 && node.id == root) return true
+        if (node.parentId == 0) return root == 0 && node.id in roots
+        node = nodes[node.parentId] ?: return false
+    }
+}
+
+// An immediate send for another owner leaves the quiet drag deferred until it settles.
+internal fun MutableMap<Int, Pair<Int, Boolean>>.nextDeferred(
+    current: Int, generation: Int, across: Boolean, incoming: Int, defer: Boolean,
+): Int {
+    remove(incoming)
+    if (!defer) return if (current == incoming) 0 else current
+    if (current != incoming && current != 0) put(current, generation to across)
+    return incoming
+}
+
+internal fun SceneState.canReplayScroll(node: SceneNode, root: Int): Boolean =
+    node.isScrollable && node.width > 0f && node.height > 0f && walkScrollChain(node, root) {}
+
+internal fun SceneState.takePendingScroll(pending: MutableMap<Int, Pair<Int, Boolean>>, root: Int): SceneNode? {
+    val entries = pending.entries.iterator()
+    while (entries.hasNext()) {
+        val (id, report) = entries.next()
+        entries.remove()
+        val node = nodes[id] ?: continue
+        val (generation, across) = report
+        if (node.generation == generation && node.reportsScrollX == across &&
+            !ExactCanvasView.isUnboundedQuiet(node.quietLo, node.quietHi) &&
+            canReplayScroll(node, root)
+        ) return node
+    }
+    return null
 }
