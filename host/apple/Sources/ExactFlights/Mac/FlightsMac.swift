@@ -15,7 +15,7 @@ struct FlightSource {
     var rect: NSRect // the window's content view coordinates
     var boxRadii: FlightCornerRadii
     var cornerShape: CornerShape? = nil
-    var radius: CGFloat { boxRadii.maxRadius }
+    var radius: CGFloat { boxRadii.clipRadius }
     /// The picture and its content clip, as fractions of the leaver's box.
     var placement: FlightImagePlacement?
     var natural: CGSize?
@@ -130,7 +130,7 @@ extension Presenter {
         source.cornerShape = leaver.flightCornerShape
         if let flying = flights.values.first(where: { $0.view === leaver }), let look = leaver.flightLook {
             let placement = FlightImagePlacement(image: look.image, clip: look.contentClip ?? leaver.bounds, coversBox: look.coversBox)
-                .fraction(in: leaver.bounds, coversBox: look.coversBox)
+                .fraction(in: leaver.bounds)
             source.placement = placement
             source.natural = flying.source.natural ?? leaver.raster?.image.naturalSize
             source.boxRadii = look.boxRadii
@@ -386,7 +386,7 @@ extension Presenter {
     }
 
     private func showFlight(_ f: Flight) {
-        guard let view = f.view, let slot = f.slot, let layer = f.container, let content = layer.superview else { return }
+        guard let view = f.view, let look = view.flightLook, let slot = f.slot, let layer = f.container, let content = layer.superview else { return }
         let p = f.progress
         // Through the layers, as the source was: ancestors' transforms count.
         let from = layer.layer.flatMap { l in content.layer.map { l.convert(f.source.rect, from: $0) } } ?? layer.convert(f.source.rect, from: content)
@@ -404,38 +404,22 @@ extension Presenter {
             let s = FlightScale.of(shown: shown.size, layout: layout) ?? 1
             let ratio = to.width / max(layout.width, 1)
             clip.frame = shown
-            clip.layer?.cornerRadius = max(0, mix(f.source.boxRadii.maxRadius, (view.cornerRadii(in: NSRect(origin: .zero, size: layout)).max() ?? 0) * ratio))
+            clip.layer?.cornerRadius = max(0, mix(f.source.radius, (view.cornerRadii(in: NSRect(origin: .zero, size: layout)).max() ?? 0) * ratio))
             view.frame = NSRect(origin: .zero, size: layout)
-            view.flightLook = FlightLook(image: CGRect(origin: .zero, size: layout), scale: s)
+            look.image = CGRect(origin: .zero, size: layout)
+            look.scale = s
             view.applyTransform() // the flight's scale, and a backdrop's box with it
             CATransaction.commit()
             return
         }
         view.frame = shown
-        if view.kind == "image" {
-            let natural = view.raster?.image.naturalSize ?? f.source.raster?.image.naturalSize ?? f.source.natural ?? .zero
-            let stand = view.raster == nil ? f.source.raster : nil
-            let look = view.flightImageLook(
-                start: f.source.placement, natural: natural, stand: stand,
-                fromSize: from.size, toSize: to.size, shownSize: shown.size, slotBounds: slot.bounds,
-                fromBoxRadii: f.source.boxRadii, fromCornerShape: f.source.cornerShape,
-                fromEdge: f.source.photoEdge, fromHidingBoxFill: f.source.wasHidingBoxFill, progress: p
-            )
-            let prevHide = view.flightLook?.hideBoxFill ?? false
-            view.flightLook = look
-            view.applyFlightBoxCorners(look)
-            if prevHide != look.hideBoxFill {
-                view.syncBoxFillVisibility()
-                view.applyBoxLayer()
-                view.applyGradientLayer()
-                view.needsDisplay = true
-            }
-            view.applyImageLayer()
-        } else {
-            let boxRadii = FlightCornerRadii.mix(f.source.boxRadii, view.flightCornerRadii(in: CGRect(origin: .zero, size: to.size)), progress: p)
-            view.layer?.cornerRadius = boxRadii.maxRadius
-            view.flightLook = FlightLook(image: CGRect(origin: .zero, size: shown.size), boxRadii: boxRadii)
-        }
+        // Every non-image flight has a clip and returned above.
+        view.presentFlightImage(look, start: f.source.placement,
+                                natural: view.raster?.image.naturalSize ?? f.source.raster?.image.naturalSize ?? f.source.natural ?? .zero,
+                                stand: view.raster == nil ? f.source.raster : nil,
+                                fromSize: from.size, toSize: to.size, shownSize: shown.size, slotBounds: slot.bounds,
+                                fromBoxRadii: f.source.boxRadii, fromCornerShape: f.source.cornerShape,
+                                fromEdge: f.source.photoEdge, fromHidingBoxFill: f.source.wasHidingBoxFill, progress: p)
         CATransaction.commit()
     }
 

@@ -46,8 +46,11 @@ package struct FlightCornerRadii: Equatable {
 
     package var sizes: [CGSize] { [topLeft, topRight, bottomRight, bottomLeft] }
 
-    package var maxRadius: CGFloat {
-        sizes.reduce(0) { max($0, max($1.width, $1.height)) }
+    /// A scaled card's clip takes the horizontal radius at both ends, as `cornerRadii(in:)` does.
+    package var clipRadius: CGFloat { max(topLeft.width, topRight.width, bottomRight.width, bottomLeft.width) }
+
+    private var maxRadius: CGFloat {
+        max(clipRadius, topLeft.height, topRight.height, bottomRight.height, bottomLeft.height)
     }
 
     package var isZero: Bool { maxRadius <= 0.001 }
@@ -96,9 +99,9 @@ package struct FlightPhotoEdge {
     }
 }
 
-/// The look an arriver shows while it flies: where its image is drawn,
-/// in its own bounds (`applyImageLayer` defers to it).
-package struct FlightLook {
+/// A view keeps one reference to its flight. Lift allocates the geometry,
+/// each frame updates it in place, and landing releases it.
+package final class FlightLook {
     package var image: CGRect
     package var contentClip: CGRect?
     /// The leaver's decoded image, drawn while the arriver's own is still
@@ -121,13 +124,17 @@ package struct FlightLook {
     /// Suppresses the box's background fill, gradient, and `backgroundColor` animations while flying so a
     /// loading placeholder on a `cover` end does not paint letterbox bars around a `contain` photo.
     package var hideBoxFill: Bool = false
-    package init(image: CGRect, contentClip: CGRect? = nil, stand: (any ImageLease)? = nil,
-                 scale: CGFloat? = nil, boxRadii: FlightCornerRadii = .zero,
-                 cornerShape: CornerShape? = nil, imageEdge: FlightPhotoEdge = .none,
-                 coversBox: Bool = false, hideBoxFill: Bool = false) {
-        self.image = image; self.contentClip = contentClip; self.stand = stand; self.scale = scale
-        self.boxRadii = boxRadii; self.cornerShape = cornerShape; self.imageEdge = imageEdge
-        self.coversBox = coversBox; self.hideBoxFill = hideBoxFill
+
+    package init(image: CGRect, contentClip: CGRect? = nil, scale: CGFloat? = nil,
+                 boxRadii: FlightCornerRadii = .zero, cornerShape: CornerShape? = nil,
+                 imageEdge: FlightPhotoEdge = .none, coversBox: Bool = false) {
+        self.image = image
+        self.contentClip = contentClip
+        self.scale = scale
+        self.boxRadii = boxRadii
+        self.cornerShape = cornerShape
+        self.imageEdge = imageEdge
+        self.coversBox = coversBox
     }
 }
 

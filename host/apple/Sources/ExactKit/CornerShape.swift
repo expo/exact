@@ -47,15 +47,11 @@ package struct CornerShape: Equatable {
         out.reserveCapacity(4)
         for i in 0..<4 {
             let x = ka[i], y = kb[i]
-            if x.isNaN && y.isNaN {
-                out.append(.nan)
-            } else if x.isInfinite || y.isInfinite {
-                out.append(t < 0.5 ? x : y)
+            // Apple's curve has no CSS exponent. Switch discrete shapes halfway through the flight (LLP 1077 D1).
+            if x.isFinite && y.isFinite {
+                out.append(x + (y - x) * t)
             } else {
-                // Apple continuous approximates a squircle (k ≈ 1.6) when blending with finite superellipses.
-                let fx: Float = x.isNaN ? 1.6 : x
-                let fy: Float = y.isNaN ? 1.6 : y
-                out.append(fx + (fy - fx) * t)
+                out.append(t < 0.5 ? x : y)
             }
         }
         if out.allSatisfy({ !$0.isNaN && abs($0 - 1) < 1e-4 }) { return nil }

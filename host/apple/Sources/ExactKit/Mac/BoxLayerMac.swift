@@ -417,7 +417,7 @@ extension NodeView {
 
     /// Refresh gradient/pattern sublayers for the current box plan (used by
     /// flights toggling `hideBoxFill` and restoring on landing).
-    package func applyGradientLayer() {
+    func applyGradientLayer() {
         guard layerBoxEligible else { return }
         applyGradientLayer(boxPlan)
     }

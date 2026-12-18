@@ -440,6 +440,7 @@ final class FlightsIOSTests: XCTestCase {
             ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
         ]))
         let card = try XCTUnwrap(p.views[4])
+        weak let lifted = try XCTUnwrap(card.flightLook)
         card.layer.displayIfNeeded()
         XCTAssertNil(card.layer.backgroundColor, "placeholder fill stays clear on frame 0 before arriver raster lands")
         XCTAssertNil(card.boxFill, "placeholder sublayer stays clear on frame 0")
@@ -449,10 +450,12 @@ final class FlightsIOSTests: XCTestCase {
         XCTAssertNil(card.layer.backgroundColor, "placeholder fill must stay clear outside the flying photo")
         XCTAssertNil(card.boxFill)
         XCTAssertEqual(card.layer.cornerRadius, 4.0, accuracy: 0.05)
+        XCTAssertTrue(try XCTUnwrap(card.flightLook) === lifted)
         let cardImg = try XCTUnwrap(card.imageLayer)
         XCTAssertEqual(cardImg.cornerRadius, 4.0, accuracy: 0.05)
         XCTAssertTrue(cardImg.masksToBounds)
         p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertNil(lifted)
         XCTAssertNotNil(card.layer.backgroundColor, "landing restores the card's background color")
         XCTAssertEqual(card.layer.cornerRadius, 16.0, accuracy: 0.05)
     }

@@ -121,6 +121,19 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertNil(clip.superview, "the clip goes")
         XCTAssertEqual(card.frame, NSRect(x: 0, y: 62, width: 402, height: 714))
         XCTAssertEqual(cardLayer.affineTransform(), .identity, "unscaled again")
+
+        // Equal tall cards keep one clip radius. A percentage resolves to different lengths on the two axes.
+        let rounded: NodeStyle = ["border_radius": ["pct": 25]]
+        thumb.frame = CGRect(x: 100, y: 100, width: 100, height: 200)
+        card.frame = CGRect(x: 200, y: 200, width: 100, height: 200)
+        thumb.applyStyle(rounded)
+        card.applyStyle(rounded)
+        p.beginFlight(op)
+        p.presentFlight(2, 0.5)
+        p.flightsBatchApplied()
+        let portraitClip = try XCTUnwrap(card.superview as? FlightClip)
+        XCTAssertEqual(portraitClip.layer?.cornerRadius ?? 0, 25, accuracy: 0.01)
+        p.landFlight(try XCTUnwrap(p.flights[2]))
     }
 
     /// A card that plays a transform animation flies by the flight's scale
@@ -482,6 +495,7 @@ final class FlightScaleMacTests: XCTestCase {
             ["op": "present", "id": 4, "property": "flight", "x": 0.25, "y": 0.0],
         ]))
         let card = try XCTUnwrap(p.views[4])
+        weak let lifted = try XCTUnwrap(card.flightLook)
         card.displayIfNeeded()
         XCTAssertNil(card.layer?.backgroundColor, "placeholder fill stays clear on frame 0 before arriver raster lands")
         XCTAssertNil(card.boxFill, "placeholder fill sublayer stays clear on frame 0")
@@ -491,10 +505,12 @@ final class FlightScaleMacTests: XCTestCase {
         XCTAssertNil(card.layer?.backgroundColor)
         XCTAssertNil(card.boxFill)
         XCTAssertEqual(card.layer?.cornerRadius ?? -1, 4.0, accuracy: 0.05)
+        XCTAssertTrue(try XCTUnwrap(card.flightLook) === lifted)
         let cardImg = try XCTUnwrap(card.imageLayer)
         XCTAssertEqual(cardImg.cornerRadius, 4.0, accuracy: 0.05)
         XCTAssertTrue(cardImg.masksToBounds)
         p.landFlight(try XCTUnwrap(p.flights[4]))
+        XCTAssertNil(lifted)
         XCTAssertNotNil(card.layer?.backgroundColor ?? card.boxFill?.backgroundColor, "landing restores the card's background color")
     }
 

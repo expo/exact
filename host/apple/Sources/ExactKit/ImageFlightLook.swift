@@ -26,7 +26,7 @@ package struct FlightImagePlacement {
             && clip.maxX >= box.maxX - tol && clip.maxY >= box.maxY - tol
     }
 
-    package func fraction(in box: CGRect, coversBox: Bool) -> Self {
+    package func fraction(in box: CGRect) -> Self {
         guard box.width > 0, box.height > 0 else { return Self(image: .zero, clip: .zero, coversBox: coversBox) }
         return Self(image: RasterGeometry.unitRect(image, in: box), clip: RasterGeometry.unitRect(clip, in: box), coversBox: coversBox)
     }
@@ -79,7 +79,7 @@ extension NodeView {
                 || number("padding_right") > 0 || number("padding_bottom") > 0
             covers = (fit == "cover" || fit == "fill") && !hasPadding && (kernelContentBox == nil || number("border_width") > 0)
         }
-        return FlightImagePlacement(image: image, clip: content, coversBox: covers).fraction(in: box, coversBox: covers)
+        return FlightImagePlacement(image: image, clip: content, coversBox: covers).fraction(in: box)
     }
 
     /// Resolved per-corner elliptical radii `[tl, tr, br, bl]` in `box`.
@@ -157,7 +157,7 @@ extension NodeView {
 
     /// Apply interpolated outer box corners for an active image flight, composing with `applyBoxMask()`
     /// whenever an authored `clip-path`, `mask-image`, or box filter shares ownership of `layer.mask`.
-    package func applyFlightBoxCorners(_ look: FlightLook) {
+    private func applyFlightBoxCorners(_ look: FlightLook) {
         let target: CALayer? = layer
         guard let target else { return }
         let owns = flightOwnsBoxMask
@@ -217,7 +217,7 @@ extension NodeView {
 
     /// Whether this image visibly paints a box matte (background fill, animated background, or gradient)
     /// outside its fitted pixels — e.g. an intentional frame around a `contain` or padded image.
-    package func hasImageBoxMatte(placement: FlightImagePlacement) -> Bool {
+    private func hasImageBoxMatte(placement: FlightImagePlacement) -> Bool {
         guard !placement.coversBox else { return false }
         let hasFill = visibleBackgroundFill != nil
         let hasAnimatedFill = presenter?.boxAnimations.hasBackgroundColorAnimation(id) == true
@@ -238,11 +238,10 @@ extension NodeView {
             && (raster?.image ?? stand?.image) != nil
     }
 
-    /// Compute the complete `FlightLook` for one frame of an image flight on iOS or macOS.
-    package func flightImageLook(start: FlightImagePlacement?, natural: CGSize, stand: (any ImageLease)?,
-                                 fromSize: CGSize, toSize: CGSize, shownSize: CGSize, slotBounds: CGRect,
-                                 fromBoxRadii: FlightCornerRadii, fromCornerShape: CornerShape?,
-                                 fromEdge: FlightPhotoEdge, fromHidingBoxFill: Bool, progress p: CGFloat) -> FlightLook {
+    package func presentFlightImage(_ look: FlightLook, start: FlightImagePlacement?, natural: CGSize, stand: (any ImageLease)?,
+                                    fromSize: CGSize, toSize: CGSize, shownSize: CGSize, slotBounds: CGRect,
+                                    fromBoxRadii: FlightCornerRadii, fromCornerShape: CornerShape?,
+                                    fromEdge: FlightPhotoEdge, fromHidingBoxFill: Bool, progress p: CGFloat) {
         let toBox = CGRect(origin: .zero, size: toSize)
         let end = flightImagePlacement(natural: natural, in: slotBounds)
         let startP = start ?? end
@@ -260,8 +259,26 @@ extension NodeView {
         let hideFill = canFly && !matte && (!startP.coversBox || !end.coversBox || fromHidingBoxFill)
         let photoRadii = canFly ? FlightCornerRadii.mix(fromEdge.radii, toEdge.radii, progress: p) : .zero
         let photoFill = hideFill ? Self.blendFill(from: fromEdge.fill, to: toEdge.fill, progress: p) : nil
-        return FlightLook(image: imgRect, contentClip: clipRect, stand: stand, boxRadii: boxRadii,
-                          cornerShape: cornerShape, imageEdge: FlightPhotoEdge(radii: photoRadii, fill: photoFill),
-                          coversBox: coversNow, hideBoxFill: hideFill)
+        let fillChanged = look.hideBoxFill != hideFill
+        look.image = imgRect
+        look.contentClip = clipRect
+        look.stand = stand
+        look.boxRadii = boxRadii
+        look.cornerShape = cornerShape
+        look.imageEdge = FlightPhotoEdge(radii: photoRadii, fill: photoFill)
+        look.coversBox = coversNow
+        look.hideBoxFill = hideFill
+        applyFlightBoxCorners(look)
+        if fillChanged {
+            syncBoxFillVisibility()
+            applyBoxLayer()
+            applyGradientLayer()
+            #if os(macOS)
+            needsDisplay = true
+            #else
+            setNeedsDisplay()
+            #endif
+        }
+        applyImageLayer()
     }
 }

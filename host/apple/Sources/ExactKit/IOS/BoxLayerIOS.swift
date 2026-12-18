@@ -388,7 +388,7 @@ extension NodeView {
     /// border and children — clipped to its corners. A view that paints through
     /// `draw(_:)` paints the gradient there instead, in the same place —
     /// unless it is `background-attachment: fixed` (`gradientLayered`).
-    package func applyGradientLayer() {
+    func applyGradientLayer() {
         if style["background_image"] == nil, boxGradient == nil, boxPattern == nil { return }
         applyGradientPattern()
         let fixed = gradientLayered
