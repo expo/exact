@@ -37,6 +37,16 @@ fn run(dir: &Path, words: &[&str]) -> Value {
 }
 
 fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
+    let (envelope, _) = checked(dir, words, seed);
+    if words[0] == "verify" && !words.contains(&"--handle") {
+        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
+            return run(dir, &["wait", handle, "--within", "60000"]);
+        }
+    }
+    envelope
+}
+
+fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
     let mut command = Command::new(exact());
     if let Some(seed) = seed {
         command.env(exact_session_verify::SEED, seed);
@@ -44,29 +54,11 @@ fn run_seeded(dir: &Path, words: &[&str], seed: Option<&str>) -> Value {
     let out = command.args(words).arg("--json").current_dir(dir).output().unwrap();
     let envelope: Value = serde_json::from_slice(&out.stdout).expect("an envelope");
     assert_eq!(out.status.code(), envelope["exit_code"].as_i64().map(|c| c as i32));
-    let ops = Command::new(exact()).args(["ops", "verify", "--json"]).output().unwrap();
-    let ops: Value = serde_json::from_slice(&ops.stdout).unwrap();
-    let schema = &ops["result"]["operations"][0]["output_schema"];
-    let mut broken = vec![];
-    if words[0] == "wait" {
-        // Wait has its own envelope. Its handle returns verify's result.
-        schema::check(
-            schema,
-            &schema["properties"]["result"],
-            &envelope["result"],
-            "$.result",
-            &mut broken,
-        );
-    } else {
-        broken = schema::validate(schema, &envelope);
-    }
+    let mut ops = run_any(dir, &["ops", words[0]]);
+    let schema = ops["result"]["operations"][0]["output_schema"].take();
+    let broken = schema::validate(&schema, &envelope);
     assert!(broken.is_empty(), "{broken:?}\n{envelope:#}");
-    if words[0] == "verify" && !words.contains(&"--handle") {
-        if let Some(handle) = envelope["result"]["handle"]["handle"].as_str() {
-            return run(dir, &["wait", handle, "--within", "60000"]);
-        }
-    }
-    envelope
+    (envelope, schema)
 }
 
 fn listed(dir: &Path) -> Vec<PathBuf> {
@@ -131,9 +123,15 @@ fn the_routed_fixture_has_its_receipt_and_its_session_does_not_move() {
 fn a_handle_answers_at_once_and_wait_takes_the_receipt() {
     let app = Copy::of("../../apps/hello", "handle");
     let envelope = run(&app.0, &["verify", "--handle"]);
-    let handle = envelope["result"]["handle"]["handle"].as_str().unwrap().to_string();
-    let waited = run(&app.0, &["wait", &handle, "--within", "60000"]);
+    let handle = envelope["result"]["handle"]["handle"].as_str().unwrap();
+    let (mut waited, schema) = checked(&app.0, &["wait", handle, "--within", "60000"], None);
+    assert_eq!(waited["exit_code"], 0);
     assert_eq!(waited["result"]["verdict"], "verified (hostless): 7 held, 0 false, 0 unknown");
+
+    waited["result"]["claims"][0]["verdict"] = "pending".into();
+    assert!(!schema::validate(&schema, &waited).is_empty(), "accepted an invalid claim");
+    waited["result"] = envelope["result"].clone();
+    assert!(!schema::validate(&schema, &waited).is_empty(), "accepted an unfinished handle");
 }
 
 fn run_any(dir: &Path, words: &[&str]) -> Value {
@@ -177,6 +175,60 @@ fn set_save_guard(app: &Path, guard: &str) {
     let source = std::fs::read_to_string(&path).unwrap();
     assert_eq!(source.matches(SAVE_GUARD).count(), 1, "expected one Notes save guard");
     std::fs::write(path, source.replace(SAVE_GUARD, guard)).unwrap();
+}
+
+#[test]
+fn seeded_fetch_counts_survive_batch_checks_edits_and_reload() {
+    let app = Copy::of("../../apps/notes", "fetch-counts");
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        r#"test "the batch and the count are independent":
+  at "/notes/1"
+  before data
+  expect fetch "https://notes.example/notes" times == 2
+  expect fetch "https://notes.example/notes/1" method PATCH times == 0
+  type "title" "Revised"
+  tap "save"
+  expect fetch "https://notes.example/notes/1" method PATCH times == 1
+  expect request PATCH "https://notes.example/notes/1" {"id":"1","title":"Revised"}
+  expect fetch "https://notes.example/notes/1" times == 2
+  expect no requests
+test "count releases across fixture changes":
+  at "/notes/1"
+  answer fetch "https://notes.example/notes" with 200 []
+  fail fetch "https://notes.example/notes/1" times 1
+  expect fetch "https://notes.example/notes" method GET times == 2
+  pass fetch "https://notes.example/notes"
+  reload
+  back
+  expect fetch "https://notes.example/notes" method GET times == 4
+  expect fetch "https://notes.example/notes/1" times == 2
+test "a later edit cannot hide a save":
+  at "/notes/1"
+  before data
+  type "title" "Revised"
+  tap "save"
+  type "title" "Another edit"
+  expect no requests
+  expect fetch "https://notes.example/notes/1" method PATCH times == 0
+"#,
+    )
+    .unwrap();
+    let tested = run_any(&app.0, &["test"]);
+    let rows = tested["result"]["tests"].as_array().unwrap_or_else(|| panic!("{tested}"));
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["failures"], serde_json::json!([]));
+    assert_eq!(rows[1]["failures"], serde_json::json!([]));
+    assert_eq!(rows[1]["injected"].as_array().unwrap().len(), 2);
+    let mismatch = r#"fetch "https://notes.example/notes/1" method PATCH expected 0, got 1"#;
+    assert_eq!(rows[2]["failures"], serde_json::json!([mismatch]));
+    let verified = run(&app.0, &["verify"]);
+    let props = &verified["result"]["properties"];
+    assert_eq!(props[0]["verdict"], "held", "{props}");
+    assert_eq!(props[1]["verdict"], "held", "{props}");
+    assert_eq!(props[2]["verdict"], "false", "{props}");
+    assert_eq!(props[2]["detail"], mismatch);
+    assert_eq!(props[2]["counterexample"]["inputs"], rows[2]["inputs"]);
 }
 
 /// An unconditional save releases a PATCH even though the field still looks empty.
@@ -275,6 +327,39 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
             ["exact", "type", "title", "--text="],
             ["exact", "press", "save"]
         ])
+    );
+}
+
+#[test]
+fn seeded_enter_checks_the_request_from_submit_and_replays_a_mismatch() {
+    let app = Copy::of("../../apps/notes", "enter");
+    let source = app.0.join("app.contract");
+    let notes = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(source, notes.replace("input=edit", "input=edit submit=save")).unwrap();
+    std::fs::write(
+        app.0.join("app.test.contract"),
+        r#"test "send title":
+  at "/notes/1"
+  before data
+  type "title" "Tea"
+  type "title" key "Enter"
+  expect request PATCH "https://notes.example/notes/1" {"id":"1","title":"Tea"}
+test "unexpected send":
+  at "/notes/1"
+  before data
+  type "title" "Tea"
+  type "title" key "Enter"
+  expect no requests
+"#,
+    )
+    .unwrap();
+    let receipt = run(&app.0, &["verify"]);
+    let claims = &receipt["result"]["properties"];
+    assert_eq!(claims[0]["verdict"], "held", "{claims}");
+    assert_eq!(claims[1]["verdict"], "false", "{claims}");
+    assert_eq!(
+        claims[1]["counterexample"]["inputs"],
+        serde_json::json!(["open /notes/1", "type title \"Tea\"", "enter title"])
     );
 }
 

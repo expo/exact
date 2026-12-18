@@ -1,7 +1,7 @@
 //! The session's carrier (LLP 1172.005 E20) starts on the first call and restarts on the
 //! first call after the session hears its end. Replies go back through the delivery door.
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
-use exact_engine_carrier::{Asked, Carrier, Heard};
+use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -607,18 +607,33 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
     carrier.arm(false);
 }
 
-fn app_bytecode(
+#[derive(Clone)]
+pub(super) enum Module {
+    Process,
+    TypeScript(Vec<u8>),
+    Fixed(Arc<crate::cli::RustAnswers>),
+}
+
+fn compile_module(
     app: &Path,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     build: Option<crate::cli::AppBuilder>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Module, String> {
     use exact_js_ibex_compile::{compile_app_entry, AppEntry};
 
+    if let Some(build) = build {
+        if let Some(answers) = (build.rust)(app, plan)? {
+            return Ok(Module::Fixed(Arc::new(answers)));
+        }
+    }
+    if !app.join("app.ts").is_file() || app.join("data/Cargo.toml").is_file() {
+        return Ok(Module::Process);
+    }
     let source =
         std::fs::read_to_string(app.join("app.ts")).map_err(|e| format!("read app.ts: {e}"))?;
-    match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
-        AppEntry::Standalone(bytes) => Ok(bytes),
+    let bytes = match compile_app_entry(&source).map_err(|e| format!("compile app.ts: {e}"))? {
+        AppEntry::Standalone(bytes) => bytes,
         AppEntry::NeedsBundle(import) => {
             let build = build.ok_or_else(|| format!("compile app.ts importing {import:?}: run exact test with the TypeScript build tools"))?;
             let declarations = map
@@ -627,16 +642,10 @@ fn app_bytecode(
             let expected =
                 exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
             (build.typescript)(app, &declarations.text, &expected)
-                .map_err(|e| format!("compile app.ts importing {import:?}: {e}"))
+                .map_err(|e| format!("compile app.ts importing {import:?}: {e}"))?
         }
-    }
-}
-
-#[derive(Clone)]
-pub(super) enum Module {
-    Process,
-    TypeScript(Vec<u8>),
-    Fixed(Arc<crate::cli::RustAnswers>),
+    };
+    Ok(Module::TypeScript(bytes))
 }
 
 pub type ModuleWorker = Box<dyn Fn(String, Vec<u8>) -> Reply + Send>;
@@ -649,30 +658,20 @@ impl crate::startup::SuiteBuild {
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
     ) -> Result<Option<ModuleWorker>, String> {
-        let compile = || {
-            if let Some(build) = self.bundle {
-                if let Some(answers) = (build.rust)(app, plan)? {
-                    return Ok(Module::Fixed(Arc::new(answers)));
-                }
-            }
-            if app.join("app.ts").is_file() && !app.join("data/Cargo.toml").is_file() {
-                return app_bytecode(app, plan, map, self.bundle).map(Module::TypeScript);
-            }
-            Ok(Module::Process)
-        };
+        let compile = || compile_module(app, plan, map, self.bundle);
         let module = match &self.cache {
             Some(cell) => cell.get_or_init(compile).clone()?,
             None => compile()?,
         };
-        let worker: ModuleWorker = match module {
-            Module::Process => return Ok(None),
-            Module::Fixed(answers) => Box::new(move |source, args| {
+        Ok(match module {
+            Module::Process => None,
+            Module::Fixed(answers) => Some(Box::new(move |source, args| {
                 let key = (source, args);
                 match answers.get(&key) {
                     Some(bytes) => Reply::Called(Ok(bytes.clone())),
                     None => failed(&key.0, "Missing Rust answer for these arguments"),
                 }
-            }),
+            })),
             Module::TypeScript(bytes) => {
                 let worker = exact_js_ibex::IbexCarrierWorker::start(
                     plan.encode(),
@@ -680,10 +679,9 @@ impl crate::startup::SuiteBuild {
                     exact_js_api::EngineConfig::default(),
                     "exact-test-ibex",
                 )?;
-                Box::new(move |source, args| worker.call(source, args))
+                Some(Box::new(move |source, args| worker.call(source, args)))
             }
-        };
-        Ok(Some(worker))
+        })
     }
 }
 
@@ -692,13 +690,11 @@ pub(super) fn inline_carrier(
     tell: std::sync::mpsc::Sender<crate::Msg>,
 ) -> Hostless {
     let (mut carried, hear) = module_inbox();
-    carried.running = Some(Running::Module(Box::new(move |asked| {
-        let reply = worker(asked.source, asked.args);
-        hear(Heard::Answered(exact_engine_carrier::Answered {
-            key: asked.key,
-            reply,
-        }));
-    })));
+    let ask = move |Asked { key, source, args }| {
+        let reply = worker(source, args);
+        hear(Heard::Answered(Answered { key, reply }));
+    };
+    carried.running = Some(Running::Module(Box::new(ask)));
     arm_session(&carried, tell);
     carried
 }
