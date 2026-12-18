@@ -1316,33 +1316,19 @@ private func prepareRowRasterApply<T: UIView>(
 @inline(__always) private func installEditor<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
-@inline(__always)
 private func videoViewType<T: UIView>(_: T, _: UInt32) -> UIView.Type? { nil }
-@inline(__always)
 private func videoFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func retireVideo<T: UIView>(_: T, _: UIView, keepingDisplay: Bool) {}
-@inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always)
 private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
-@inline(__always)
 private func retireNativeView<T: UIView>(_: T, _: UIView) {}
-@inline(__always)
 private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func affectsNativeRootScroll<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
-@inline(__always)
 private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDisplay: Bool) {}
 @inline(__always) private func syncTabBarHostHook<T: UIView>(_: T) {}
 @inline(__always) private func mountTabBarAccessoryHook<T: UIView>(
