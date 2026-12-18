@@ -23,6 +23,7 @@ pub(super) struct Snapshot {
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
     pub(super) allow_ts_extensions: bool,
+    pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
 }
@@ -151,19 +152,18 @@ fn stage(
         .map(|root| dependency_directory(root).canonicalize())
         .transpose()?;
 
-    let mounts = load_ts_source_mounts(&app);
-    if let Some(paths) = &mut probes {
-        paths.insert(app.join("app.json"));
-    }
+    let mounts = SourceMounts::load(&app, probes.as_deref_mut())?;
     let mut stager = Stager {
         app,
-        mounts,
         dep_root,
         roots,
         stage: stage.path().to_path_buf(),
         staged: BTreeSet::new(),
         locals: BTreeMap::new(),
-        work: CheckerWork::default(),
+        work: CheckerWork {
+            mounts,
+            ..Default::default()
+        },
         queue: VecDeque::new(),
         probes,
     };
@@ -194,7 +194,6 @@ fn stage(
 
 struct Stager<'a> {
     app: PathBuf,
-    mounts: BTreeMap<String, PathBuf>,
     dep_root: Option<PathBuf>,
     roots: Option<&'a mut PackageRoots>,
     stage: PathBuf,
@@ -218,13 +217,11 @@ impl Stager<'_> {
                 return Some((dep_root.join(comps.as_path()), dep_root.as_path()));
             }
         }
-        if let Some(name) = first.as_os_str().to_str() {
-            if let Some(mounted) = self.mounts.get(name) {
-                return Some((mounted.join(comps.as_path()), mounted.as_path()));
-            }
-        }
         if is_reserved_top_level(rel) {
             return None;
+        }
+        if let Some(mounted) = self.work.mounts.resolve(rel) {
+            return Some(mounted);
         }
         Some((self.app.join(rel), self.app.as_path()))
     }
@@ -606,33 +603,71 @@ fn normalize_within_dir(dir: &Path, sub: &str) -> Option<PathBuf> {
     joined.starts_with(&dir_norm).then_some(joined)
 }
 
-/// Read `typescript.sources` directory mounts from `app.json` (`name -> relative target`).
-/// A missing target keeps its lexical path, so watch mode probes where it will appear.
-fn load_ts_source_mounts(app: &Path) -> BTreeMap<String, PathBuf> {
-    let mut mounts = BTreeMap::new();
-    let Ok(text) = fs::read_to_string(app.join("app.json")) else {
-        return mounts;
-    };
-    let Ok(json) = serde_json::from_str::<Value>(&text) else {
-        return mounts;
-    };
-    let Some(obj) = json
-        .get("typescript")
-        .and_then(|t| t.get("sources"))
-        .and_then(Value::as_object)
-    else {
-        return mounts;
-    };
-    for (alias, target) in obj {
-        if let Some(rel) = target.as_str() {
-            let joined = app.join(rel);
-            let target = joined
-                .canonicalize()
-                .unwrap_or_else(|_| normalize_lexically(&joined));
-            mounts.insert(alias.clone(), target);
+/// Keep the same mapping for staging and diagnostics even if app.json changes mid-build.
+#[derive(Debug, Default)]
+pub(super) struct SourceMounts(BTreeMap<String, PathBuf>);
+
+impl SourceMounts {
+    fn load(app: &Path, mut probes: Option<&mut BTreeSet<PathBuf>>) -> Result<Self, BuildError> {
+        let manifest = app.join("app.json");
+        if let Some(paths) = &mut probes {
+            paths.insert(manifest.clone());
         }
+        let bytes = match fs::read(manifest) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(bundle_error(format!("cannot read app.json: {e}"))),
+        };
+        let json: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| bundle_error(format!("repair app.json: {e}")))?;
+        let Some(sources) = json.pointer("/typescript/sources") else {
+            return Ok(Self::default());
+        };
+        let entries = sources.as_object().ok_or_else(|| {
+            bundle_error("app.json typescript.sources must map names to directories")
+        })?;
+        let mut mounts = BTreeMap::new();
+        for (alias, target) in entries {
+            let name = Path::new(alias);
+            if name.file_name() != Some(name.as_os_str())
+                || is_reserved_top_level(name)
+                || alias == "node_modules"
+            {
+                return Err(bundle_error(format!(
+                    "replace {alias:?} in app.json typescript.sources with a single unreserved directory name"
+                )));
+            }
+            let invalid = || {
+                bundle_error(format!(
+                    "app.json typescript.sources.{alias} must name a directory"
+                ))
+            };
+            let rel = target
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
+            let joined = app.join(rel);
+            let root = match joined.canonicalize() {
+                Ok(path) if path.is_dir() => path,
+                // Watch the declared target even before the directory exists.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => normalize_lexically(&joined),
+                _ => {
+                    if let Some(paths) = probes {
+                        paths.insert(normalize_lexically(&joined));
+                    }
+                    return Err(invalid());
+                }
+            };
+            mounts.insert(alias.clone(), root);
+        }
+        Ok(Self(mounts))
     }
-    mounts
+
+    pub(super) fn resolve(&self, rel: &Path) -> Option<(PathBuf, &Path)> {
+        let mut parts = rel.components();
+        let root = self.0.get(parts.next()?.as_os_str().to_str()?)?;
+        Some((root.join(parts.as_path()), root))
+    }
 }
 
 fn normalize_lexically(path: &Path) -> PathBuf {

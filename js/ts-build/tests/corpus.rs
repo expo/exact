@@ -971,3 +971,41 @@ export function countLetters(text: string) { return text.length + word.length }
         },
     );
 }
+
+#[test]
+fn mounted_source_errors_name_the_authored_file() {
+    let Some(tools) = resolve_tools_or_skip("mounted_source_errors") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let shared = workspace.join("shared");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"typescript":{"sources":{"core":"../shared"}}}"#,
+    )
+    .unwrap();
+    let file = shared.join("value.ts");
+    with_source(
+        &app,
+        concat!(
+            "import { value } from './core/value';\n",
+            "export function countLetters(text: string) { return text.length + value; }\n",
+        ),
+        |req| {
+            for (value, code) in [
+                ("'bad'", "contract-ts-typecheck"),
+                ("window.innerWidth", "contract-ts-admission"),
+            ] {
+                std::fs::write(&file, format!("export const value: number = {value};")).unwrap();
+                let err = build(&tools, &req).unwrap_err();
+                assert_eq!(err.code(), code);
+                assert_eq!(err.location.unwrap().file, file);
+                assert!(err.message.contains(file.to_str().unwrap()));
+            }
+        },
+    );
+}
