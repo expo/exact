@@ -737,14 +737,21 @@ struct RowRasterHostSimTests {
     }
     view.reports.retire(4)
     view.views[4] = prefetch
+    prefetch.bounds.size.height = 200
+    prefetch.contentSize.height = 1280
+    prefetch.contentOffset.y = 400
+    prefetch.simulatedDrag = true
     view.scrollViewWillBeginDragging(prefetch)
     changes.simulatedDrag = true
     let start = test_changes()
     changes.contentOffset.y = 100
     view.scrollViewDidScroll(changes)
     let firstPending = test_changes() == start
-    prefetch.contentOffset.y = 180
+    prefetch.contentOffset.y = 550
     view.scrollViewDidScroll(prefetch)
+    check(view.reports.pending[4]?.offset == 550,
+      "a 150-point drag must not expire a deferred anchor in a 200-point viewport")
+    prefetch.simulatedDrag = false
     let stillPending = test_changes() == start
     scroll.contentOffset.y = 340
     view.scrollViewDidScroll(scroll)
@@ -761,7 +768,8 @@ struct RowRasterHostSimTests {
     scroll.contentInset.top = 0
     move(64.0 / 3)
     check(test_scroll_ends() == fractional, "removing an inset at a fractional origin cannot finish a scroll")
-    move(64.0 / 3 + 0.25)
+    // Step one physical pixel from the offset UIKit actually reached.
+    move(scroll.contentOffset.y + 1 / window.traitCollection.displayScale)
     check(test_scroll_ends() == fractional + 1, "a fractional jump must still finish")
     scroll.simulatedTrack = true
     move(130)

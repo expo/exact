@@ -297,9 +297,11 @@ extension SessionView: UIScrollViewDelegate {
         return
       }
     }
-    let rawLead = abs(delta) > 120 && abs(delta) < port * 2.8 ? delta * 1.15 : 0
+    // A projected position can wake the engine early, but a live vertical
+    // report decides whether a deferred list anchor still belongs to the reader.
+    let rawLead =
+      (!active || axis.across) && abs(delta) > 120 && abs(delta) < port * 2.8 ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
-    // Prefetch may lead the finger. Authored scroll actions read the view itself.
     let predict =
       allowQuiet && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
