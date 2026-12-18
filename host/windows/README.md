@@ -440,7 +440,10 @@ Use **Ctrl+C**, **Ctrl+X** and **Ctrl+V** for plain text. Windows line
 endings become line breaks in Notes. The other fields strip line breaks
 on paste. The private code allows paste and suppresses copy, cut and
 history. Text you copy from the ordinary fields goes to the system
-clipboard and can outlive the app.
+clipboard and can outlive the app. Copy and Cut allow up to 16 MiB
+of Windows text, including both units of each line break and the final
+zero. If the selection is too large, Cut leaves the draft and previous
+clipboard contents intact.
 
 The private trial uses Windows text services for the name and notes and
 DirectWrite for all three fields and the form labels. Enter an emoji
@@ -460,6 +463,12 @@ to show the email range. The page should reveal the email field
 while focus stays on **Review**. Check that `IsOffscreen` changes
 to false when the field appears. It should stay false while any part
 of the field is visible, including just the border.
+
+In a long draft, put **🦊Oak** near the start and **🦊OAK** near the
+end. Ask UI Automation for **🦊oak** with case ignored. Check that
+forward search returns the first spelling and backward search returns
+the second. Replace the first match and search again. Both directions
+should now find the second match. Undo should restore both spellings.
 
 On a wrapped line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
@@ -718,8 +727,9 @@ cargo test --release -p exact-windows-form --bin exact-windows-form seeded_servi
 The clipboard test needs a runner that can create a new noninteractive
 [window station](https://learn.microsoft.com/en-us/windows/win32/winstation/window-stations).
 It fails before touching a clipboard if it cannot isolate the test.
-Run it separately from the interactive checks. The history tests need
-only the native Windows build.
+Run it separately from the interactive checks. It covers the 16 MiB
+limit, padded allocations, invalid UTF-16 and the memory used to
+convert a selection. The history tests need only the native Windows build.
 
 ```powershell
 cargo test -p exact-windows-form --test clipboard -- --ignored --test-threads=1
