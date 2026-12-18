@@ -937,6 +937,32 @@ fn a_start_list_corrects_prepends_before_its_end_is_measured() {
 }
 
 #[test]
+fn an_earlier_placement_does_not_count_as_reader_travel() {
+    for (change, offset) in [(550., 1650.), (-2000., 0.)] {
+        let mut trace = Trace::reading(Mutant::None).unwrap();
+        let first = trace.edit(101, 4000. + change, true, change);
+        trace.host.content = trace.geometry.extent;
+        let answer = trace.host.layout(trace.list, first).unwrap();
+        assert_eq!(answer.offset, offset);
+        let newer = trace.edit(102, 4015. + change, true, 15.);
+        trace.core.acknowledge(answer);
+
+        trace.host.begin_drag();
+        for distance in [60., -60.] {
+            let report = trace.host.drag(distance);
+            trace.user(report);
+            assert_eq!(trace.core.pending(), newer, "first change {change}");
+            assert_eq!(trace.frame().unwrap(), 0);
+        }
+        let rest = trace.host.rest();
+        trace.user(rest);
+        assert_eq!(trace.frame().unwrap(), 1);
+        assert_eq!(trace.host.report(Origin::Placement).offset, offset + 15.);
+        trace.quiet().unwrap();
+    }
+}
+
+#[test]
 fn a_deferred_anchor_lapses_when_the_reader_leaves_its_window() {
     departed_anchor(Mutant::None).unwrap();
 }

@@ -158,7 +158,8 @@ pub struct Planner {
     geom: [f64; 4],
     /// `[offset, maximum]`.
     pos: [f64; 2],
-    /// `[total, applied, from]` (`from` is `NaN` when no offset was observed).
+    /// `[total, applied, from]`. Travel starts at the last placement or the
+    /// offset at the first edit. With no observation, `from` is `NaN`.
     run: [f64; 3],
     /// `(sequence, answered, run_id)`.
     seq: (u32, u32, u32),
@@ -383,6 +384,10 @@ impl Planner {
             self.flags |= F_HAS_POS;
         }
         if self.has(F_HAS_RUN) && self.seq.2 == ack.run {
+            if !ack.cancelled {
+                // The host can clamp an earlier total while its successor is pending.
+                self.run[2] = ack.offset;
+            }
             self.run[1] = ack.applied;
         }
         let row = pending.filter(|row| row.sequence == ack.sequence)?;
