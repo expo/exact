@@ -8,6 +8,8 @@ import UIKit
 
     init(_ field: UITextField) {
       observation = field.observe(\.text) { [weak self] _, _ in self?.writes += 1 }
+      // Live replacements send editingChanged without calling the text setter.
+      field.addAction(UIAction { [weak self] _ in self?.writes += 1 }, for: .editingChanged)
       objc_setAssociatedObject(field, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
