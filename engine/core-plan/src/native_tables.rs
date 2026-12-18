@@ -229,7 +229,7 @@ pub struct NativeTables {
     #[cfg(exact_native)]
     pub snap: Option<rows::Snap>,
     #[cfg(exact_native)]
-    pub presentation: Option<fn(&Plan) -> crate::presentation::Policies>,
+    pub presentation: Option<fn(&Plan, Option<crate::StyleLink>) -> crate::presentation::Policies>,
 }
 
 impl NativeTables {
@@ -263,7 +263,7 @@ impl NativeTables {
             host: crate::AdmissionHost::CURRENT,
             #[cfg(exact_native)]
             presentation: if MASK & PRESENTATION != 0 {
-                Some(crate::presentation::resolve)
+                Some(crate::presentation::resolve_with)
             } else {
                 None
             },
