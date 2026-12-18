@@ -26,21 +26,14 @@ struct ScrollPositionWrites {
       guard var row: ExactSceneScrollPosition = snapshot.row(id, .scrollposition) else {
         return nil
       }
-      row.axes = row.changedAxes(since: old)
+      if let old, old.axes & 1 != 0 && old.left == row.left { row.axes &= ~1 }
+      if let old, old.axes & 2 != 0 && old.top == row.top { row.axes &= ~2 }
       return row.axes == 0 ? nil : row
     }
   }
 }
 
 extension ExactSceneScrollPosition {
-  func changedAxes(since old: Self?) -> UInt32 {
-    guard let old else { return axes }
-    var changed = axes
-    if old.axes & 1 != 0 && old.left == left { changed &= ~1 }
-    if old.axes & 2 != 0 && old.top == top { changed &= ~2 }
-    return changed
-  }
-
   func target(from current: CGPoint, in range: CGRect) -> CGPoint {
     var point = current
     if axes & 1 != 0 { point.x = range.minX + min(range.width, max(0, CGFloat(left))) }
