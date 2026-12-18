@@ -449,7 +449,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         #[cfg(exact_native)]
-        if let Some(tree) = &navigation {
+        if let Some(tree) = &mut navigation {
             tree.publish(&reader, numbers, &mut tables.sides, &entries.pushed)?;
             self.publish_tab_bars(&reader, numbers, &mut tables);
         }
@@ -588,7 +588,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
     }
 
-    fn stacking_inputs(
+    pub(super) fn stacking_inputs(
         core: &exact_core_plan::paint::Reader<'_>,
         row: &TextNode,
         kind: Kind,
@@ -649,7 +649,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             core.table_work().count(|c| c.sites_projected += 1);
         }
         #[cfg(exact_native)]
-        if let Some(nav) = &next.nav {
+        if let Some(nav) = &mut next.nav {
             nav.publish(&reader, numbers, &mut next.tables.sides, &entries.pushed)?;
             self.publish_tab_bars(&reader, numbers, &mut next.tables);
         }
@@ -752,11 +752,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 u64::from(node),
                 self.stacking,
                 &last.tables.sides,
-                &fresh,
+                &mut fresh,
+                true,
                 &mut staged.rows,
                 &mut staged.removals,
             );
-            crate::carried::remove_rows(&mut fresh, node);
             core.table_work().count(|c| c.entries_compared += compared);
             #[cfg(test)]
             if self.refuse_after_row {
@@ -1042,11 +1042,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             | indicators
             | helpers::header_flags::<SELECT>(&self.plan, site, row)
             | if rtl { exact_scene::flag::LAYOUTRTL } else { 0 }
-            | if kind == Kind::Field {
-                helpers::editor_flags(row)
-            } else {
-                0
-            };
+            | helpers::editor_flags(kind, row);
         #[cfg(exact_native)]
         let flags =
             if presentation.target && row.layout.is_some_and(|layout| layout.pinned_bottom()) {
