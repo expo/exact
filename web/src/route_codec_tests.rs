@@ -909,7 +909,11 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
 
 #[test]
 fn tabs_without_query_keys_encode_just_the_checked_context() {
-    let compiled = contract::compile(include_str!("../tests/workloads/routes.contract")).unwrap();
+    let source = include_str!("../tests/workloads/routes.contract");
+    let single = contract::compile(source).unwrap();
+    let sole = CodecSpec::from_plan(&Plan::new(&single));
+    let source = source.replace("  notfound", "    saved \"/saved\"\n  notfound");
+    let compiled = contract::compile(&source).unwrap();
     let plan = Plan::new(&compiled);
     let spec = CodecSpec::from_plan(&plan);
     let cases = [
@@ -921,6 +925,9 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         ("/items/7?id=8", false),
         ("/items/7?_context=%2F&_context=%2Fother", false),
         ("/items/7?_context=%2Fitems%2F1", false),
+        ("/saved?_context=%2Fother", false),
+        ("/saved?_context=%2F", false),
+        ("/other?_context=%2F", false),
     ];
     for opening in [false, true] {
         let js = emit(&spec, opening);
@@ -936,6 +943,20 @@ fn tabs_without_query_keys_encode_just_the_checked_context() {
         assert_eq!(decoded[5]["reason"], "Duplicate");
         assert_eq!(decoded[6]["reason"], "Duplicate");
         assert_eq!(decoded[7]["reason"], "Placement");
+        assert_eq!(decoded[8]["url"], "/saved");
+        assert_eq!(decoded[9]["url"], "/saved?_context=%2F");
+        assert_eq!(decoded[10]["reason"], "Placement");
+        assert_eq!(js.matches(r#"["home","other"]"#).count(), 1);
+        assert!(emit(&sole, opening).contains(r#""contexts":["home","other"]"#));
+        let mut detached = spec.clone();
+        detached
+            .routes
+            .iter_mut()
+            .find(|r| r.name == "saved")
+            .unwrap()
+            .parent = None;
+        let entry = eval_js_codec(&emit(&detached, opening), &[cases[8]]);
+        assert_eq!(entry[0]["url"], "/saved?_context=%2Fother");
         assert!(!js.contains("const qPairs="));
     }
 }
@@ -1302,7 +1323,7 @@ if(refused?.reason!=='UnknownRoute'||refused.detail!=='item')throw Error('shadow
 }
 
 #[test]
-fn reserved_literal_precedence_holds_in_every_table_and_both_codecs_agree_on_back() {
+fn reserved_literal_precedence_is_opt_in_and_both_codecs_agree_on_back() {
     let compiled = contract::compile(
         r#"routes nav:
   home "/"
@@ -1316,12 +1337,13 @@ component App:
     )
     .unwrap();
 
-    // Every table lets a literal declared before a capture reserve its path.
+    // Without web_routes.reserved_literals, literal-over-capture overlap is refused.
     let plain_plan = Plan::new(&compiled);
     let plain_params = super::super::location_params(&plain_plan);
     let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
-    assert!(exact_location::Routes::new(&plain_rows).is_ok());
-    assert!(CodecSpec::from_plan(&plain_plan).reserve_literals);
+    assert!(exact_location::Routes::new(&plain_rows).is_err());
+    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
+    assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
 
     // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
     // cannot generate that URL, and both Rust and browser codecs agree on Back (omitting the
@@ -1425,30 +1447,32 @@ console.log(JSON.stringify({
     assert_eq!(to_pairs("normal"), rust_normal_back);
 }
 
-// A mixed route reserves its literal against a later capture in the browser codec too, not only a full literal path.
 #[test]
-fn a_mixed_route_reserves_its_literal_in_the_browser_codec() {
+fn a_tabbed_reserved_literal_opens_directly_and_a_free_capture_round_trips() {
     let compiled = contract::compile(
         r#"routes nav:
-  home "/"
-    editPost "/edit/:kind/:created"
-    userArt "/:username/art/:created"
+  tab home "/"
+  tab shop "/shop":
+    bookmarks "/shop/bookmarks"
+    category "/shop/:category"
 component App:
   view:
     text top(nav).name
 "#,
     )
     .unwrap();
-    let plan = Plan::new(&compiled);
+    let mut plan = Plan::new(&compiled);
+    read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"
-const art = routeRows.find(r => r.name === 'userArt');
+const category=routeRows.find(row=>row.name==='category');
+if(routeURL('/shop/bookmarks').row.name!=='bookmarks')throw Error('lost literal');
+const figures=routePathname(category,{category:'figures'});
+if(figures!=='/shop/figures'||routeURL(figures).row!==category)throw Error('lost capture');
 let refused;
-try { routePathname(art, { username: 'edit', created: '1', kind: '' }); } catch (e) { refused = e; }
-if (refused?.reason !== 'UnknownRoute') throw Error('shadowed capture allowed');
-if (routePathname(art, { username: 'ada', created: '1', kind: '' }) !== '/ada/art/1') throw Error('free capture refused');
-if (routeURL('/edit/art/1').row.name !== 'editPost') throw Error('earlier route did not win');
+try{routePathname(category,{category:'bookmarks'});}catch(error){refused=error;}
+if(refused?.reason!=='UnknownRoute'||refused.detail!=='category')throw Error('shadowed destination');
 "#,
     );
     let output = crate::tests::bun::run(&js);

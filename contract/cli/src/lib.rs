@@ -126,7 +126,7 @@ pub use contract_types::strings::Strings;
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
 pub use manifest::{
-    web_auth, Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest,
+    reserved_literals_refusal, web_auth, Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest,
     Parameter, WebAuth, Widget, WEB_FIX, WEB_PATHS,
 };
 pub use map::{
@@ -1474,6 +1474,9 @@ pub fn check_plan_target(
         if let Some(refusal) = refusal {
             return Err(vec![refusal]);
         }
+    }
+    if let Some(map) = map {
+        map.check_mouse_detail(target)?;
     }
     module_targets::check_plan_target(plan, target, map, input)
 }

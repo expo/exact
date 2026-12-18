@@ -9,6 +9,8 @@ pub(crate) mod auth;
 pub use auth::{web_auth, AuthManifest, WebAuth, WEB_FIX, WEB_PATHS};
 mod schema;
 mod widgets;
+mod web_routes;
+pub use web_routes::reserved_literals_refusal;
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
 pub use activities::Activity;

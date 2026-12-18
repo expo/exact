@@ -1,3 +1,5 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Write a game
 
 Every Rust block below is the exact text between a named marker in `game/guide/src/lib.rs`. Read the blocks in order as one small game. The guide crate compiles them together, runs their scenario and direct checks, and rejects any block that differs from its source marker while naming its section.
@@ -10,7 +12,7 @@ Every Rust block below is the exact text between a named marker in `game/guide/s
 ## A new game
 
 - **Create a game.** From the engine checkout, run `bun game/dev/game.mjs new <dir>` with a destination outside the checkout. The default starter is 2D. Add `--starter 3d` for a sunlit courtyard. Use lowercase letters, digits and single hyphens for the directory name. The copy gets its own crate and page names, logic number, workspace and lock. Its manifest pins the engine commit and names dependencies through the `engine` link. Use `--member` for a fixture under `game/` that shares the engine workspace.
-- **Check your work.** From the game's directory, `./game test [filter]` runs hostless tests and lists names if the filter matches none. `./game prove` compares the native and Wasm runs of the drive from `tests/game.rs`. `./game inspect` captures start and settled frames or `--shot NAME:TICKS[:INPUT]` and `inspect/*.script` shots in `target/inspect/` and reports lighting, clipping and pixel changes. Add [`--grouped`](guide/SPATIAL.md#compare-several-shots-from-one-replay) to reuse the host for shots with the same input. `./game ship` tests, proves, builds stable and nightly pages against `page-records.json` and prints the directory to publish. Add [`--webgpu hardware` or `--webgpu software`](web/README.md#check-a-release-in-chromium) to draw each release in Chromium. `./game guide` prints the linked engine's guide.
+- **Check your work.** From the game's directory, `./game test [filter]` runs hostless tests and lists names if the filter matches none. `./game prove` compares the native and Wasm runs of the drive from `tests/game.rs`. `./game inspect` captures start and settled frames or `--shot NAME:TICKS[:INPUT]` and `inspect/*.script` shots in `target/inspect/` and reports lighting, clipping and pixel changes. Add [`--grouped`](guide/SPATIAL.md#compare-several-shots-from-one-replay) to reuse the host for shots with the same input. `./game ship` tests, proves, builds stable and nightly pages against `page-records.json` and prints the directory to publish. For a custom page, [list its scripts and styles in `page.mjs`](web/README.md#include-files-in-a-custom-page). Add [`--webgpu hardware` or `--webgpu software`](web/README.md#check-a-release-in-chromium) to draw each release in Chromium. `./game guide` prints the linked engine's guide.
 - **Switch engines.** `./game engine --at <path>` links a checkout of the recorded commit. To change the pin, check out the target first with `git -C engine checkout <commit>`, then run `./game engine "$(git -C engine rev-parse HEAD)"`. The tool checks the checkout, profiles, package fields, lock and toolchain. It runs `test` and `prove` under `target/<commit>/`. If they fail it restores the manifest, lock and toolchain file. Relink the previous checkout or restore its commit. Older checkouts run their own tools. Bare Cargo can reuse older code or shaders behind the link. For a direct build on a verified checkout, use `pin=$(git -C engine rev-parse HEAD) && cargo build --release --locked --target-dir "target/manual-$pin"`.
 
 ## 1. The shape of a game
@@ -256,7 +258,7 @@ Build one `Bindings` table per control scheme, and state it once, as `pub fn bin
 
 Use W3C `KeyboardEvent.code` names for keys and `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack` or `MouseForward` for pointer buttons. Standard gamepads use `Gamepad*` names. On a device page, pair `gamepad: true` with `exact_game_web::export_gamepad!();` beside `export_devices!`. Export `gamepadShape` from `exact_game_web::devices::Physical::shape()` in the page schema as Grey box does. `Control::ALL` lists every accepted name. A refusal suggests the nearest spelling, such as `Space` for `KeySpace`.
 
-Read raw contacts beside actions and axes with `input.player(player).pointers()`. It yields this tick's events in order. Each has `Down`, `Move`, `Up`, or `Cancel`; a `view` id; position and view size in integer sixty-fourths of a point; and an optional quantized world ray. Divide the two integer coordinates by 64 for points, as `pointer_in_points` does below. The coordinates use the named view and do not change with pixel scale. A UIKit game can also read two independent contacts on one surface. See [two-finger game input](../apple/README.md#two-finger-game-input).
+Read raw contacts beside actions and axes with `input.player(player).pointers()`. It yields this tick's events in order. Each has `Down`, `Move`, `Up`, or `Cancel`; a `view` id; position and view size in integer sixty-fourths of a point; and an optional quantized world ray. Divide the two integer coordinates by 64 for points, as `pointer_in_points` does below. The coordinates use the named view and do not change with pixel scale. A UIKit game can also read two independent contacts on one surface. See [two-finger input on iOS](guide/TWO-FINGER.md).
 
 A value sent into the world (the seed to buy, the item to sell) is a message, not an action: the host sends a typed value with `Sim::send(topic, value)` (a scenario with `Step::message`), and the tick reads `input.messages()` in the order sent; two in one tick both apply. `.pause("paused")` names a boolean field of `Args`. While true, ticks do not run; held releases still land, output waits, and no tick backlog accumulates.
 
@@ -446,7 +448,7 @@ For a local stream use `Effect::rate(72.0).life(90).sphere(1.0)` and `Emit::stre
 
 For lit 3D worlds, pair `exact_game_3d::Solids` with `exact_game_post::post!(lit; builtins, AmbientOcclusion, ContactShadows, Bloom)` and call `renderer.light(ViewId(0))`. Enable only what the scene uses: `solids.shadows(Shadows::new().quality(ShadowQuality::High))` for 3-cascade sun shadows with 12-tap IGN Vogel-disk PCF, receiver-plane depth bias, and 10% cascade cross-fading, `solids.effects()` for procedural triplanar PBR `SurfacePattern`s (`Stone`, `Brick`, `Planks`, `Shingles`, `Stucco`, `Cobble`, `Grass`, animated `Water`), sunlit sky `Atmosphere::clouds`, wind sway, horizon dusk glow, Fresnel rim, procedural grids, clearcoat, linear fog, and surface FX (`effects_list()`), `solids.translucency()` for backlit foliage (`Material::translucency`), `solids.lamps()` for clustered `Lamp`/`Spot` lights (`lamp_list()`), `solids.glows()` for GPU-evaluated `Glow` tracks (`glow_list()`), `solids.ibl(EnvironmentMap)` for HDRI sky and reflection lighting, and `Particles3D` / `Emitter3D` (`particles_list()`) for 3D particles.
 
-Use curated presets and architectural shapes instead of flat boxes and hand-guessed lux/EV numbers: `Shape::{beveled_cuboid, wedge, gable_roof, arch, extrude_polygon, lathe, heightfield, grass_tuft}` build beveled and organic geometry with unit normals; `Lighting::{golden_hour, day, overcast, twilight, night}()` emits calibrated `Sun`, `Fill`, `Environment`, and `Atmosphere` (including clouds) in one call (`lighting.present_with_atmosphere(out)`); and `LookPreset::{golden_hour, daylight, twilight, night}(lighting.exposure).contact_shadows(ContactShadows::sun(...)).apply(view)` applies horizon-based GTAO `AmbientOcclusion`, screen-space `ContactShadows`, `Grade`, `Bloom`, `ToneMap::filmic()`, and `Vignette` in linear-HDR order. See `game/guide/SPATIAL.md` for executable lit-3D recipes and `game/starter/3d` (`--starter 3d`) for a complete runnable courtyard starter. After changing geometry, materials, camera framing, or lighting, run `./game inspect` (optionally with `--shot name:ticks[:script]` or scripts under `inspect/*.script`), check its luminance/clipping/delta report, and inspect the saved PNGs in `target/inspect/` before finishing.
+Use curated presets and architectural shapes instead of flat boxes and hand-guessed lux/EV numbers: `Shape::{beveled_cuboid, wedge, gable_roof, arch, extrude_polygon, lathe, heightfield, grass_tuft}` build beveled and organic geometry with unit normals; `Lighting::{golden_hour, day, overcast, twilight, night}()` emits calibrated `Sun`, `Fill`, `Environment`, and `Atmosphere` (including clouds) in one call (`lighting.present_with_atmosphere(out)`); and `LookPreset::{golden_hour, daylight, twilight, night}(lighting.exposure).contact_shadows(ContactShadows::sun(...)).apply(view)` applies horizon-based GTAO `AmbientOcclusion`, screen-space `ContactShadows`, `Grade`, `Bloom`, `ToneMap::filmic()`, and `Vignette` in linear-HDR order. See [Spatial physics and pictures](guide/SPATIAL.md#make-a-3d-scene-look-great) for executable lit-3D recipes and `game/starter/3d` (`--starter 3d`) for a complete runnable courtyard starter. After changing geometry, materials, camera framing, or lighting, run `./game inspect` (optionally with `--shot name:ticks[:script]` or scripts under `inspect/*.script`), check its luminance/clipping/delta report, and inspect the saved PNGs in `target/inspect/` before finishing.
 
 ## 6. Cameras
 
@@ -702,7 +704,7 @@ fn send_outputs(world: &mut World, input: &Input, entity: Entity) {
 }
 ```
 
-What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”.
+What goes wrong: a recorder refuses speculative observation as “observe requires confirmation; use the rollback recorder”. A mix can also clip on every replay and still match its digest. After `Mixer::render`, check `peak_dbfs` and `clipped_samples` on `AudioFacts::from_rendered(&mix)`. To [find the sounds playing at the peak](audio/src/mixer.rs), replay the same commands with `Mixer::render_unclamped`.
 
 ## 12. Saves, checkpoints, and replays
 
@@ -866,7 +868,7 @@ exact_game_web::export!(GuideGame);
 exact_game_web_sound::export!(sounds());
 ```
 
-What goes wrong: explicit advance under the live clock says “clock live; fix: hold it before explicit advance”.
+What goes wrong: explicit advance under the live clock says “clock live; fix: hold it before explicit advance”. If an animation stops when you release a key, [request frames while the camera is still](web/README.md#animate-with-a-still-camera).
 
 ## 15. A window
 
@@ -895,7 +897,7 @@ pub fn window() -> Options<GuideGame> {
 }
 ```
 
-What goes wrong: a script given without `--held` is refused as “a script needs a held clock; fix: add --held”.
+To time the same route, run `--seconds 20 --input FILE` in a window or add `--offscreen`. Use a start without a persistent store and a script of device events only. The script replaces physical input. Each event reaches its tick even when one frame spans several ticks. Allow time to run past the last event. To check the final simulation hash, repeat with `--held --input FILE --ticks N --hash`, using the reported tick for `N` and the printed `--size` and `--scale`. Keep the window size fixed because pointer positions are in pixels.
 
 ## 16. When it is slow or large
 
