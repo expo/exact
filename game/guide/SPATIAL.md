@@ -621,6 +621,59 @@ assert_eq!(unique([3, 5].into_iter()), None);
 
 Check the sole’s height above ground midway through a swing. Seeking each tick with `Playing::set_rate(0)` holds the previous animation pose until phase one even as the owner moves. Keep gameplay contact checks in the simulation.
 
+## Draw a cable between two animated characters
+
+`AtJoint` follows one host. For a cable held by two characters, sample both
+grips in `Producer::frame`. A hand can swing in an arc between ticks. Moving
+the cable end along a straight line between tick positions misses that arc.
+
+Give your cable producer the `AnimationState` from `Solids::animated_models`.
+In `Producer::register`, reserve two `vec4f` values with
+`r.frame_buffer(5, 32, exact_gpu_device::Stages::Vertex)`.
+
+On each world instance, add a look that identifies the cable end (0 or 1)
+and the model. In `Producer::sync`, store a grip for each end. [Look up the
+node on its model](#check-a-boot-between-ticks) whenever the model changes.
+Subscribe to each pose with `out.set(owner, 0, Draw::new(end).told_pose())`.
+When the look disappears, clear its grip and call `out.remove(owner, 0)`.
+
+```rust
+use exact_game_3d::AnimationState;
+use exact_game_core::{math::{Lerp, Vec3}, Owner};
+use exact_game_render_core::{FrameAt, FrameData};
+
+struct Grip {
+    owner: Owner,
+    node: u32,
+    offset: Vec3,
+}
+
+fn write_cable(
+    animation: &AnimationState, at: &FrameAt, data: &mut FrameData<'_>,
+    grips: &[Option<Grip>; 2],
+) {
+    let point = |grip: &Option<Grip>| {
+        let grip = grip.as_ref()?;
+        let (before, now) = data.pair(None, &grip.owner, 0)?;
+        let joint = animation.node(None, &grip.owner, (at.tick, at.phase), grip.node)?;
+        Some(before.lerp(now, at.phase).transform(joint.point(grip.offset)))
+    };
+    let ends = match grips.each_ref().map(point) {
+        [Some(a), Some(b)] => [a.x, a.y, a.z, 1., b.x, b.y, b.z, 1.],
+        _ => [0.; 8],
+    };
+    data.write(5, 0, ends.map(f32::to_le_bytes).as_flattened());
+}
+```
+
+In `Producer::draw`, use `batch.keys(0..1)` to draw one strip for the two
+records. The renderer plans the draw before calling `frame`, so call
+`write_cable` even when a grip is missing. In the vertex shader, read group 1,
+binding 5. Collapse the strip to a point if the first value's `w` is zero.
+Otherwise, interpolate between the two world positions along the strip.
+For a sag of `s` metres at the middle, subtract `4 * s * t * (1 - t)` from
+world Y as `t` goes from 0 to 1. Both ends stay on the grips.
+
 ## Check the delivered pixels
 
 A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in chapter 13. To check actual pixels as well, pass a normal held command to the native runner.
