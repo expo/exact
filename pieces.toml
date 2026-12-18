@@ -640,6 +640,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [119, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
   [77, "Keep the selected list under the large navigation bar with a full native clip (LLP 1245.000 S3)."],
   [15, "Let UIKit place the large title again when the selected scroll view moves (LLP 1245.000 S3)."],
   [10, "Keep the resting list at UIKit’s adjusted top when a controller selects it (LLP 1245.000 S3)."],
@@ -1379,7 +1380,6 @@ grow = [
   [38, "Restore the reading position clipped by an attached UIKit inspector (LLP 1245.000 S3)."],
   [9, "Select nearby photo reads only for the image session with list reports (LLP 1240.005 D2.3)."],
   [-66, "Share native string lookups and transfer the saved lines to the AppKit Markdown reader (LLP 1186.005 D1)."],
-  [119, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
 ]
 
 [[piece]]
@@ -1457,6 +1457,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [483, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
   [119, "Sequence displayed dialog commands and preserve accepted writes through cancellation and close (LLP 1231.000 D23)."],
   [29, "Check the shown file declaration and decode its Picked list in the collection turn (LLP 1231.000 D22)."],
   [159, "Record shown form edits and recheck the live choice before change in the same turn (LLP 1231.000 D22)."],
@@ -2159,7 +2160,7 @@ grow = [
   [10, "Keep explicit keyboard and autocorrection requests distinct from implicit search field hints (LLP 1263.002 D1)."],
   [13, "Project passive leaf header status readouts into ChromeItem rows with bit 5."],
   [15, "Move changed scratch rows during the comparison and keep structural rows for installation (LLP 1250.003 D1)."],
-  [472, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [85, "Preserve the cutoff and fire count across replies in an authored clock advance (LLP 1172.025.000 §1.1)."],
 ]
 
 [[piece]]
