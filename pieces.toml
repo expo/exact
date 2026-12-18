@@ -3863,7 +3863,7 @@ seeded = "cargo test -p exact-linux --test desktop seeded_"
 interface = "host/linux/api/src/lib.rs"
 ceiling = 3084
 grow = [
-  [28, "Select a Linux file picker and admit direct image previews from picked records (LLP 1231.000 D22)."],
+  [21, "Select a Linux file picker and admit direct image previews from picked records (LLP 1231.000 D22)."],
   [9, "Select a compatible Linux command presenter for date and time inputs (LLP 1231.000 D22)."],
   [17, "Check lift shape pairs and background roles on draggable Linux links (LLP 1231.000 D21)."],
   [40, "Match Linux transfer packages to their window service and runner before launch (LLP 1231.000 D21)."],

@@ -51,6 +51,7 @@ fn row_images(
         return None;
     }
     // Picked.path can name an import without authorizing any network or package source.
+    #[cfg(feature = "commands")]
     if let Some(slot) =
         exact_core_plan::direct(p.code(region.subject), exact_plan::Opcode::LoadSlot)
     {
