@@ -21,16 +21,13 @@ pub fn input(op: &OpSpec) -> Value {
         (true, false, _) => json!({ "type": "null", "description": "It takes no host." }),
         (true, true, _) => json!({ "type": "null", "description": engine }),
         (false, false, None) => json!({ "enum": op.hosts }),
-        (false, true, _) => {
+        (false, _, action) => {
             let hosts = op.hosts.iter().map(|h| json!(h)).chain([Value::Null]);
-            json!({ "enum": hosts.collect::<Vec<_>>(), "description": engine })
-        }
-        (false, false, Some(none)) => {
-            let hosts = op.hosts.iter().map(|h| json!(h)).chain([Value::Null]);
-            json!({
-                "enum": hosts.collect::<Vec<_>>(),
-                "description": format!("Optional host; with none, it {none}.")
-            })
+            let description = match action {
+                Some(action) => format!("When the host is null, the command {action}."),
+                None => engine.to_owned(),
+            };
+            json!({ "enum": hosts.collect::<Vec<_>>(), "description": description })
         }
     };
     let target = match &op.target {

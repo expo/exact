@@ -119,7 +119,7 @@ pub struct OpSpec {
     pub hosts: &'static [&'static str],
     /// The host is optional: with none, the verb acts on the session's own engine.
     pub engine: bool,
-    /// The host is optional for a non-engine verb, and this says what it does with none.
+    /// For a non-engine verb with an optional host, what the verb does when the host is omitted.
     pub without_host: Option<&'static str>,
     pub target: Option<TargetSpec>,
     pub flags: &'static [FlagSpec],
