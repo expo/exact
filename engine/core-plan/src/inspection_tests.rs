@@ -123,9 +123,23 @@ fn repeated_caption_styles_keep_the_same_verdict_across_binding_pages() {
     let last = plan.nodes.len() - 1;
     let span = plan.nodes.to_mut()[last].bindings;
     let rows: Vec<_> = span.iter().map(|id| plan.binding(id)).collect();
+    assert!(rows.len() >= 2);
+    let (_, before) = state::work_tests::allocation_work(|| {
+        verdict(&plan);
+    });
+    let initial = plan.bindings.len();
     plan.bindings.to_mut().resize(4095, rows[0]);
     plan.bindings.to_mut().extend(rows);
     let within = verdict(&plan);
     plan.nodes.to_mut()[last].bindings.start = 4095;
-    assert_eq!(within, verdict(&plan));
+    let (_, after) = state::work_tests::allocation_work(|| {
+        assert_eq!(within, verdict(&plan));
+    });
+    let additional = plan.bindings.len() - initial;
+    println!("admission allocated {before} then {after} bytes with {additional} extra bindings");
+    // Allow two bytes per index and two more on average for page headers and results.
+    assert!(
+        after <= before + 4 * additional,
+        "{before} -> {after} bytes"
+    );
 }

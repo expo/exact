@@ -405,15 +405,25 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         refused_layout: bool,
         refused_axis: Option<&'static str>,
     }
-    // A page holds at most PAGE results, even when every value differs.
-    // Each property remembers a few candidates. Even across a page boundary,
-    // only a full match can reuse a result.
+    // Candidate indices can outlive a page. Only a full match in the current
+    // page permits reuse, including the property and any deferred refusal.
     const PAGE: usize = 4096;
+    struct BindingPage {
+        indices: Vec<u16>,
+        rows: Vec<CheckedBinding>,
+    }
+    impl BindingPage {
+        fn get(&self, slot: usize) -> &CheckedBinding {
+            &self.rows[self.indices[slot % PAGE] as usize]
+        }
+    }
     let (count, slot) = p.bindings.fact_slots();
-    let mut slot_counts = vec![0usize; count];
-    (0..p.bindings.len()).for_each(|i| slot_counts[slot(exact_plan::BindingsId(i as u32))] += 1);
-    let mut pages: Vec<(Vec<u16>, Vec<CheckedBinding>)> = Vec::with_capacity(count.div_ceil(PAGE));
-    let (mut next, mut implied_count, mut refused_layout, mut duplicate_layout) = (0, 0, 0, false);
+    let shared_slots = count < p.bindings.len();
+    let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
+    let mut next = 0;
+    let mut implied_count = 0;
+    let mut refused_layout = 0;
+    let mut duplicate_layout = false;
     let mut slot_events = alloc::collections::BTreeMap::<usize, Vec<String>>::new();
     let mut refused_axes = alloc::collections::BTreeMap::new();
     let placed_grid = core::cell::LazyCell::new(|| {
@@ -425,8 +435,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
     });
     let bound_styles = styles.filter(|_| SELECT & BOUND_STYLE != 0);
     let block_guard = bound_styles.and_then(|u| u.block);
-    let (mut has_block, mut has_computed, mut missing_typography, mut missing_stacking) =
-        (false, false, false, false);
+    let (mut has_block, mut has_computed) = (false, false);
+    let (mut missing_typography, mut missing_stacking) = (false, false);
     let display_scope = styles.and_then(|unit| unit.display_scope);
     let mut scope = DisplayScope {
         plan: p,
@@ -461,7 +471,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         let s = slot(id);
         if s < next {
-            let c = &pages[s / PAGE].1[pages[s / PAGE].0[s % PAGE] as usize];
+            let c = pages[s / PAGE].get(s);
+            rules.by_index_mut(c.rule_idx).2 += 1;
             for key in slot_events.get(&s).into_iter().flatten() {
                 site(AdmissionSite::Binding(id), key);
                 a.count_str(key, 1, true);
@@ -475,11 +486,12 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             continue;
         }
-        let mut events = Vec::new();
         let mut emit = |key: &str| {
             site(AdmissionSite::Binding(id), key);
             a.count_str(key, 1, true);
-            events.push(key.into());
+            if shared_slots {
+                slot_events.entry(s).or_default().push(key.into());
+            }
         };
         missing_typography |= !missing_typography
             && styles.and_then(|u| u.typography).is_none()
@@ -497,7 +509,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 lookup(&key).or_else(|| columns::column(&b, links.selected_columns::<SELECT>()));
             (key, rule, 0, [0u16; 4])
         });
-        rules.by_index_mut(rule_idx).2 += slot_counts[s];
+        rules.by_index_mut(rule_idx).2 += 1;
         let (key, rule, _, _) = rules.by_index(rule_idx);
         let rule = *rule;
         if b.kind == BindingKind::Style
@@ -779,28 +791,28 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         c.node_check = c.check_press_target
             || c.refused_axis.is_some()
             || needs_node_check::<SELECT>(p, &b, rule, c.computed);
-        if !events.is_empty() {
-            slot_events.insert(s, events);
-        }
         next += 1;
         if s % PAGE == 0 {
-            pages.push((Vec::with_capacity(PAGE.min(count - s)), Vec::new()));
+            pages.push(BindingPage {
+                indices: Vec::with_capacity(PAGE.min(count - s)),
+                rows: Vec::new(),
+            });
         }
-        let (ids, rows) = pages.last_mut().unwrap();
+        let BindingPage { indices, rows } = pages.last_mut().unwrap();
         let recent = &mut rules.by_index_mut(rule_idx).3;
         if let Some(&slot_idx) = recent.iter().find(|&&i| rows.get(i as usize) == Some(&c)) {
-            ids.push(slot_idx);
+            indices.push(slot_idx);
         } else {
             recent.rotate_right(1);
             recent[0] = rows.len() as u16;
-            ids.push(recent[0]);
+            indices.push(recent[0]);
             rows.push(c);
         }
     }
-    drop((slot_events, slot_counts));
+    drop(slot_events);
     let binding = |id| {
         let i = slot(id);
-        &pages[i / PAGE].1[pages[i / PAGE].0[i % PAGE] as usize]
+        pages[i / PAGE].get(i)
     };
     a.count_str("style-binding.implied", implied_count, true);
     for (key, _, n, _) in rules.values() {
@@ -817,7 +829,9 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
         (native_required & !native_tables).count_ones() as usize,
         true,
     );
-    use exact_core::layout_seam::eligibility::*;
+    use exact_core::layout_seam::eligibility::{
+        caption_gaps, tree_gaps, BindingUse, BoxKind, BoxStyle,
+    };
     use exact_core::layout_seam::LayoutRefusalKey::*;
     if links.layout.is_none() && needs_layout(p) {
         a.count_str("layout.container-unlinked", 1, true);
@@ -1292,7 +1306,7 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 );
             }
         }
-        boxes.push(box_style.summary());
+        boxes.push(box_style.summary(SELECT & VIEWPORT_MINIMA != 0));
     }
     for (ty, count) in node_counts.into_iter().enumerate() {
         if count != 0 {
@@ -1323,8 +1337,8 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             a.count_str("layout.button-text-direction", 1, true)
         });
     }
-    style_selection::solver_gaps(p, styles, &boxes, layout_parent, |k| {
-        a.count_str(k, 1, true)
+    style_selection::solver_gaps(p, styles, &boxes, layout_parent, |key| {
+        a.count_str(key, 1, true)
     });
     tree_gaps(
         &boxes,

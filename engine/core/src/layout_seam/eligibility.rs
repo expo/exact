@@ -226,7 +226,8 @@ const ZERO_MINIMA: u16 = 1 << 14;
 const CURRENT_BORDER: u16 = 1 << 15;
 
 impl BoxStyle {
-    pub fn summary(&self) -> BoxSummary {
+    #[inline]
+    pub fn summary(&self, zero_minima: bool) -> BoxSummary {
         let s = &self.style;
         let current = s
             .painted_border()
@@ -261,7 +262,7 @@ impl BoxStyle {
         set(SELF_ALIGNED, !matches!(s.align_self, 0 | 1 | 7));
         set(CONSTRAINED, constrained);
         set(FILLS_VIEWPORT, self.fills_viewport());
-        set(ZERO_MINIMA, self.viewport_with_zero_minima());
+        set(ZERO_MINIMA, zero_minima && self.viewport_with_zero_minima());
         set(CURRENT_BORDER, current);
         BoxSummary {
             display: s.display,
@@ -542,7 +543,16 @@ mod tests {
     fn boxed(declared: &[(P, V)]) -> BoxSummary {
         let mut b = BoxStyle::default();
         declared.iter().for_each(|&(p, v)| b.apply(p, v));
-        b.summary()
+        b.summary(true)
+    }
+
+    #[test]
+    fn only_selected_products_check_zero_minima() {
+        let mut root = BoxStyle::default();
+        root.apply(P::WIDTH, V::Percent(10_000));
+        root.apply(P::HEIGHT, V::Percent(10_000));
+        assert!(root.summary(true).viewport_with_zero_minima());
+        assert!(!root.summary(false).viewport_with_zero_minima());
     }
 
     #[test]
