@@ -283,6 +283,25 @@ impl $($generic)* Solids<$mode> {
         self.face_cull(self.lazy(pipeline), kind)
     }
 
+    fn view_depth(&mut self, kind: usize, mut register: impl FnMut(Pipeline) -> PipelineId) -> PipelineId {
+        let p = self.depth(kind);
+        let Some((_, fx)) = self.effects.as_ref().filter(|(fx, _)| !fx.no_dither_discard) else {
+            return register(p);
+        };
+        let entry = fx.depth_entries[usize::from(p.fragment.is_some())];
+        match &mut self.local_shadows {
+            Some((state, hooks)) if self.shadows.is_none() => (hooks.split_depth)(state, p, entry, &mut register),
+            _ => register(p.fragment(entry)),
+        }
+    }
+
+    fn pass_depth(&self, pass: &Pass<'_>, view: PipelineId) -> PipelineId {
+        match &self.local_shadows {
+            Some((state, hooks)) if self.shadows.is_none() && pass.name() == crate::local_shadows::ATLAS_NAME => (hooks.atlas_depth)(state, view),
+            _ => view,
+        }
+    }
+
     /// A pipeline of a kind that culls its back faces unless the kind is
     /// double-sided.
     fn face_cull(&self, pipeline: Pipeline, kind: usize) -> Pipeline {
@@ -305,6 +324,10 @@ impl $($generic)* Solids<$mode> {
         }
         if let Some(panes) = self.panes {
             (panes.text)(&mut text, self.shadows.is_some());
+        }
+        if let Some((_, hooks)) = self.effects.as_ref().filter(|(fx, _)| !fx.no_dither_discard) {
+            // Animated models also wrap these fragments for mirrored winding.
+            text.push_str(hooks.depth);
         }
         if let Some((models, hooks)) = &self.models {
             (hooks.text)(models, &mut text);
@@ -501,7 +524,7 @@ impl $($generic)* Solids<$mode> {
             let pipeline = match (colour, kind >= 4) {
                 (true, false) => drawn.pipelines[drawn.at[lit][0] + kind],
                 (true, true) => drawn.pipelines[drawn.at[lit][2] + kind - 4],
-                (false, _) => drawn.pipelines[drawn.at[sun][1] + (kind & 3)],
+                (false, _) => self.pass_depth(pass, drawn.pipelines[drawn.at[sun][1] + (kind & 3)]),
             };
             let held = &self.shapes[shape].1;
             let first = key | class << 56 | (shape as u64) << 32;

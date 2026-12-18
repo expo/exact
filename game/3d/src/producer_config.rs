@@ -115,7 +115,7 @@ impl $($generic)* Solids<$mode> {
     }
 
     /// Controls whether [`Self::effects`] emits per-fragment Bayer dither `discard`
-    /// inside opaque lit fragment shaders (default `true`).
+    /// in lit colour and camera depth (default `true`). Shadow casting is independent.
     ///
     /// Disabling dither discard (`false`) omits `discard` from `lit_shade`, allowing
     /// tile-based GPUs (such as Apple Silicon TBDR) to retain hardware Hidden Surface
@@ -126,7 +126,7 @@ impl $($generic)* Solids<$mode> {
         self.effects
             .get_or_insert_with(|| (crate::effects::Effects::default(), &crate::effects::HOOKS))
             .0
-            .set_dither_discard(enabled);
+            .no_dither_discard = !enabled;
     }
 
     /// Enables image-based lighting from an HDRI [`crate::EnvironmentMap`].

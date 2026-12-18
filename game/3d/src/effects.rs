@@ -129,11 +129,14 @@ pub(crate) struct Effects {
     animated_records: Vec<(Option<ViewId>, Owner, u32)>,
     translucency: bool,
     pub(crate) timber: bool,
-    no_dither_discard: bool,
+    pub(crate) no_dither_discard: bool,
 }
 
 pub(crate) struct Hooks {
     pub register: fn(&mut Effects, &mut Registrar<'_>, &mut Option<PayloadId>, &[u8; 128]),
+    #[cfg(not(exact_baked_shaders))]
+    pub depth: &'static str,
+    pub depth_entries: [&'static str; 2],
     #[cfg(not(exact_baked_shaders))]
     pub text: fn(&Effects, bool, &mut String),
     pub sync: fn(&mut Effects, &Changes<'_>, &mut Records<'_>),
@@ -144,6 +147,9 @@ pub(crate) struct Hooks {
 
 pub(crate) static HOOKS: Hooks = Hooks {
     register: Effects::register,
+    #[cfg(not(exact_baked_shaders))]
+    depth: crate::text::shader!("dither_depth.wgsl"),
+    depth_entries: ["fx_opaque_depth", "fx_cutout_depth"],
     #[cfg(not(exact_baked_shaders))]
     text: Effects::text,
     sync: Effects::sync,
@@ -197,10 +203,6 @@ fn fx_translucency(
 impl Effects {
     pub(crate) fn enable_translucency(&mut self) {
         self.translucency = true;
-    }
-
-    pub(crate) fn set_dither_discard(&mut self, enabled: bool) {
-        self.no_dither_discard = !enabled;
     }
 
     pub(crate) fn register(
@@ -289,6 +291,7 @@ impl Effects {
         let dither_line = if self.no_dither_discard {
             String::new()
         } else {
+            *text = text.replaced("FX_OVER", over_expr);
             format!(
                 "if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\n    "
             )

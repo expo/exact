@@ -5,6 +5,36 @@ use super::*;
 use exact_game_core::data::{self, Replaced};
 use exact_game_render_core::Blend;
 
+fn geometry(r: &mut Registrar<'_>, s: &mut State, placeholder: &[u8; PAYLOAD]) -> GeometryId {
+    for model in &mut s.models {
+        model.geometry =
+            Some(r.geometry_capacity(&LAYOUT, model.entry.size[0], model.entry.size[1] * 2));
+        model.payloads = model
+            .kinds
+            .iter()
+            .map(|_| r.payload_record(placeholder))
+            .collect();
+    }
+    let cube = Shape::cuboid(Vec3::splat(0.5));
+    let mut vertices = Vec::new();
+    cube.bytes(&mut vertices);
+    let (packed, _) = vertices.as_chunks::<28>();
+    let vertices = packed
+        .iter()
+        .flat_map(|v| v.iter().copied().chain([0; 8]))
+        .collect();
+    let mut indices = cube.indices.clone();
+    let (triangles, _) = cube.indices.as_chunks();
+    indices.extend(triangles.iter().flat_map(|&[a, b, c]| [a, c, b]));
+    r.geometry(&LAYOUT, vertices, Some(indices))
+}
+
+fn model(mut p: Pipeline) -> Pipeline {
+    p.vertex = "model_vertex".into();
+    p.layout = LAYOUT.to_vec();
+    p
+}
+
 pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Registrar<'_>) {
     r.look::<ModelLook>();
     // A move can turn an owner's handedness, and with it the winding it is drawn in.
@@ -20,42 +50,16 @@ pub(super) fn register(a: &mut Attached<()>, solids: &mut Solids, r: &mut Regist
     let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
     assert_eq!(r.payload_record(&placeholder).index(), 1);
     solids.shape_order.models(&mut s, r);
-    for model in &mut s.models {
-        model.geometry =
-            Some(r.geometry_capacity(&LAYOUT, model.entry.size[0], model.entry.size[1] * 2));
-        model.payloads = model
-            .kinds
-            .iter()
-            .map(|_| r.payload_record(&placeholder))
-            .collect();
-    }
-    let cube = Shape::cuboid(Vec3::splat(0.5));
-    let mut vertices = Vec::new();
-    cube.bytes(&mut vertices);
-    let vertices = vertices
-        .chunks_exact(28)
-        .flat_map(|v| v.iter().copied().chain([0; 8]))
-        .collect();
-    let mut indices = cube.indices.clone();
-    indices.extend(
-        cube.indices
-            .chunks_exact(3)
-            .flat_map(|t| [t[0], t[2], t[1]]),
-    );
-    a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
+    a.placeholder = Some(geometry(r, &mut s, &placeholder));
     register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
-    let model = |mut p: Pipeline| {
-        p.vertex = "model_vertex".into();
-        p.layout = LAYOUT.to_vec();
-        p
-    };
     for kind in 0..4 {
         a.pipelines.push(r.pipeline(model(
             solids.colour(kind, ["lit_opaque", "lit_cutout"][kind / 2]),
         )));
     }
     for kind in 0..4 {
-        a.pipelines.push(r.pipeline(model(solids.depth(kind))));
+        a.pipelines
+            .push(solids.view_depth(kind, |p| r.pipeline(model(p))));
     }
     a.at = [[0, 4, 0]; 2];
     if let Some((shadows, parts)) = solids.shadows {
@@ -140,7 +144,7 @@ pub(super) fn draw(
                 match (colour, kind >= 4) {
                     (true, false) => a.pipelines[a.at[lit][0] + kind],
                     (true, true) => a.pipelines[a.at[lit][2] + kind - 4],
-                    (false, _) => a.pipelines[a.at[sun][1] + kind],
+                    (false, _) => solids.pass_depth(pass, a.pipelines[a.at[sun][1] + kind]),
                 }
             };
             // A class and winding no owner draws the model in is not submitted.
@@ -350,35 +354,8 @@ pub(super) mod animated {
         }
         let placeholder = encode(&Material::new([1.0, 0.0, 1.0]));
         assert_eq!(r.payload_record(&placeholder).index(), 1);
-        for model in &mut s.models {
-            model.geometry =
-                Some(r.geometry_capacity(&LAYOUT, model.entry.size[0], model.entry.size[1] * 2));
-            model.payloads = model
-                .kinds
-                .iter()
-                .map(|_| r.payload_record(&placeholder))
-                .collect();
-        }
-        let cube = Shape::cuboid(Vec3::splat(0.5));
-        let mut vertices = Vec::new();
-        cube.bytes(&mut vertices);
-        let vertices = vertices
-            .chunks_exact(28)
-            .flat_map(|v| v.iter().copied().chain([0; 8]))
-            .collect();
-        let mut indices = cube.indices.clone();
-        indices.extend(
-            cube.indices
-                .chunks_exact(3)
-                .flat_map(|t| [t[0], t[2], t[1]]),
-        );
-        a.placeholder = Some(r.geometry(&LAYOUT, vertices, Some(indices)));
+        a.placeholder = Some(geometry(r, &mut s, &placeholder));
         register_pools(&s.layers, &s.encodings, &mut a.pixels, solids.anisotropy, r);
-        let model = |mut p: Pipeline| {
-            p.vertex = "model_vertex".into();
-            p.layout = LAYOUT.to_vec();
-            p
-        };
         let motion = a.motion.motion();
         if let Some(motion) = &motion {
             motion.borrow_mut().register(r);
@@ -396,7 +373,8 @@ pub(super) mod animated {
             )));
         }
         for kind in 0..4 {
-            a.pipelines.push(pipeline(model(solids.depth(kind))));
+            a.pipelines
+                .push(solids.view_depth(kind, |p| pipeline(model(p))));
         }
         a.at = [[0, 4, 0]; 2];
         if let Some((shadows, parts)) = solids.shadows {
@@ -450,6 +428,11 @@ pub(super) mod animated {
         for sun in 0..=usize::from(solids.shadows.is_some()) {
             for depth in [false, true] {
                 for kind in 0..6 {
+                    if depth && sun == 0 {
+                        a.missing
+                            .push(solids.view_depth(kind.min(3), &mut pipeline));
+                        continue;
+                    }
                     let mut p = if depth {
                         solids.depth(kind.min(3))
                     } else {
@@ -519,6 +502,7 @@ pub(super) mod animated {
                             + (if colour { lit } else { sun }) * 12
                             + usize::from(!colour) * 6
                             + kind];
+                        let p = solids.pass_depth(pass, p);
                         let p = a.motion.animation().borrow().pick(p, u64::MAX);
                         let held = &solids.shapes[shape].1;
                         let first = key | class << 56 | (shape as u64) << 32;
@@ -556,7 +540,7 @@ pub(super) mod animated {
                     match (colour, kind >= 4) {
                         (true, false) => a.pipelines[a.at[lit][0] + kind],
                         (true, true) => a.pipelines[a.at[lit][2] + kind - 4],
-                        (false, _) => a.pipelines[a.at[sun][1] + kind],
+                        (false, _) => solids.pass_depth(pass, a.pipelines[a.at[sun][1] + kind]),
                     }
                 };
                 let pipeline = a.motion.motion().map_or(pipeline, |motion| {
