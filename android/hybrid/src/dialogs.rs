@@ -386,8 +386,7 @@ fn build_dialog_tail(
         let Some(item) = snapshot.item(id) else {
             continue;
         };
-        let has_detents = dlg.kind == 1 && dlg.has_detents != 0;
-        let (title, detents) = if has_detents {
+        let (title, detents) = if dlg.kind == 1 && dlg.has_detents != 0 {
             (String::new(), text.clone())
         } else {
             (text.clone(), String::new())
