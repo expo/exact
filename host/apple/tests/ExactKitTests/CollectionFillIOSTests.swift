@@ -710,8 +710,10 @@ final class CollectionFillIOSTests: XCTestCase {
         let changed = try XCTUnwrap(update.ops.flatMap { $0.collections ?? [] }.first { $0.view == node.id })
         XCTAssertEqual(changed.count, 119, "the data update deletes the former anchor")
         XCTAssertEqual(try XCTUnwrap(changed.correction?.from), Double(before), accuracy: 0.01)
+        let expected = before - CGFloat(size)
+        XCTAssertEqual(try XCTUnwrap(changed.correction?.offset), Double(expected), accuracy: 0.01)
         session.apply(update)
-        XCTAssertEqual(scroll.contentOffset.y, before - CGFloat(size), accuracy: 0.01)
+        XCTAssertEqual(scroll.contentOffset.y, PixelGrid.round(expected, scale: scroll.traitCollection.displayScale), accuracy: 0.01)
         XCTAssertTrue(p.listHost.covers(node.id))
     }
 
