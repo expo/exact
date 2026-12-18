@@ -1,7 +1,7 @@
 //! Standalone sessions that need code outside the prebuilt catalogues.
 use super::{catalogue_flags, core_product, push_rustflags, rust_archive_in, swift_hooks};
 use crate::{run, Failure, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct SessionArchive {
@@ -10,6 +10,7 @@ pub(super) struct SessionArchive {
     pub select_control: bool,
     pub key_routes: bool,
     pub wall_clock: bool,
+    pub development: bool,
 }
 
 /// Opt-in pre-warm of the `ibex-carrier` staticlibs for full-stack apps (`LLP 1208`, `P9`).
@@ -27,8 +28,17 @@ pub fn prebuild_ibex_carrier(simulator: bool) -> Result<()> {
 }
 
 impl SessionArchive {
-    pub(super) fn for_plan(plan: &exact_plan::Plan, ibex_carrier: bool) -> Option<Self> {
+    pub(super) fn for_plan(
+        plan: &exact_plan::Plan,
+        ibex_carrier: bool,
+        development_app: Option<&Path>,
+    ) -> Option<Self> {
         let archive = Self {
+            // An update can introduce the first read of the installed build flavor.
+            development: development_app.is_some_and(|app| {
+                exact_core_plan::host_facts::reads_production(plan)
+                    || app.join("delivery.json").is_file()
+            }),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             select_control: crate::selection::select_control(plan, false, false),
@@ -58,6 +68,7 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         for (needed, suffix, flag) in [
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
+            (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.select_control, "-select", "exact_select_control"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),

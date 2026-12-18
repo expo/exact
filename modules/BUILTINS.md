@@ -63,6 +63,11 @@ lists the fields of each resource.
 
 ## Read the app's release
 
+On iOS, include `production: bool` in the shape you read from
+`exactDelivery()`. The flag is `true` in a release build and `false` in a
+development build, including a preview installed on a phone. It works
+without `delivery.json` and stays the same across over-the-air updates.
+
 `exactDelivery()` gives the installed release of a native app, such as
 `version`, `buildNumber` and `staged`. `staged` is `true` when an update is
 ready to use. Call `deliveryActivate()` to switch to it. On Linux,

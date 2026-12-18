@@ -323,10 +323,11 @@ fn build_at(
     let ibex_carrier = app_bytecode.is_some();
     let dedicated =
         own.is_some() || origin.is_some() || resident.is_some() || !standalone_drawers.is_empty();
+    let dev_app = development.then_some(app_dir);
     let session_archive = compiled
         .as_ref()
         .filter(|_| !dedicated)
-        .and_then(|((plan, _), _, _)| SessionArchive::for_plan(plan, ibex_carrier));
+        .and_then(|((plan, _), _, _)| SessionArchive::for_plan(plan, ibex_carrier, dev_app));
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
     } else if let BuildAction::PrepareAndLink(prebuild) = action {

@@ -853,6 +853,7 @@ fn link_and_finalize(
                 &catalogue,
                 piece,
                 (ctx.probe.is_some(), origin, ctx.clock),
+                development,
             )?;
             origin_product::link(&mut args, (ctx.bundle, ctx.identifier, simulator), origin)?;
             archive

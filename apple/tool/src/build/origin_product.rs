@@ -166,9 +166,10 @@ pub(super) fn product_archive(
     catalogue: &str,
     piece: &str,
     (probe, origin, timer): (bool, &origin::Origin, bool),
+    development: bool,
 ) -> Result<PathBuf> {
     match origin.account {
-        Some(_) => super::account_origin::archive(target),
+        Some(_) => super::account_origin::archive(target, development),
         None => archive(
             out,
             target,

@@ -109,8 +109,12 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if sampled_surface && !terminal::surface_fields_ok(p, r, terminal_surface) {
                 missing_resource("resources.terminal-surface-fields");
             }
-            if sampled_host && host_facts.is_none_or(|f| f(p, r, &Default::default()).is_none()) {
-                missing_resource("resources.host-fact-fields");
+            if sampled_host {
+                let mut facts = exact_core_data::host_facts::HostFacts::default();
+                facts.delivery.production = (host == AdmissionHost::UIKit).then_some(true);
+                if host_facts.is_none_or(|f| f(p, r, &facts).is_none()) {
+                    missing_resource("resources.host-fact-fields");
+                }
             }
             if signature.is_some_and(|s| {
                 (!sampled && !answer.is_some_and(|a| exact_core_data::same_type(p, s.ty, a)))

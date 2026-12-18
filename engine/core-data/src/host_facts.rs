@@ -54,6 +54,8 @@ pub struct DeliveryFacts {
     pub seq: u64,
     pub embedded_seq: u64,
     pub staged: bool,
+    /// Only a host with a known binary flavor can answer this field (LLP 1172.014 E8).
+    pub production: Option<bool>,
     pub sunset: String,
     pub interpreted: Vec<String>,
     pub compatibility_id: String,
@@ -68,6 +70,7 @@ impl Default for DeliveryFacts {
             seq: 0,
             embedded_seq: 0,
             staged: false,
+            production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
             sunset: String::new(),
             interpreted: Vec::new(),
             compatibility_id: String::new(),
@@ -279,6 +282,19 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
     Some(Value::record(fields))
 }
 
+const PRODUCTION: &str = "production";
+
+pub fn reads_production(plan: &Plan) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == "exactDelivery"
+            && plan
+                .type_(row.ty)
+                .fields
+                .iter()
+                .any(|i| plan.str(plan.field(i).name) == PRODUCTION)
+    })
+}
+
 fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value> {
     let record = plan.type_(ty);
     if record.kind != TypeKind::Record {
@@ -294,6 +310,7 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
                 "seq" => Value::Number(d.seq as f64),
                 "embeddedSeq" => Value::Number(d.embedded_seq as f64),
                 "staged" => Value::Bool(d.staged),
+                PRODUCTION => Value::Bool(d.production?),
                 "sunset" => Value::str(&d.sunset),
                 "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
                 "compatibilityId" => Value::str(&d.compatibility_id),

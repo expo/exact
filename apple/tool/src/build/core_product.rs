@@ -897,7 +897,8 @@ fn dynamic_recipe(
         flags.extend(["--cfg", cfg]);
     }
     if !extra_cfgs.contains(&"exact_host_appkit") {
-        flags.extend(["--cfg", "exact_key_routes"]);
+        // The device template and the local module kit both ship in development packs.
+        flags.extend(["--cfg", IOS_DEVELOPMENT, "--cfg", "exact_key_routes"]);
         if catalogue.starts_with("rust-vectors") {
             flags.extend(["--cfg", "exact_bound_path"]);
         }
@@ -1055,6 +1056,9 @@ pub fn core_archive_recipe(
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
     let mut extra_cfgs = Vec::new();
+    if plan.development && !plan.appkit_host {
+        extra_cfgs.push(IOS_DEVELOPMENT);
+    }
     if plan.mac_store.is_some() {
         extra_cfgs.push("exact_mac_store");
     }

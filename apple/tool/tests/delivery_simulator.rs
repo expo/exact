@@ -351,6 +351,39 @@ fn collect_texts(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+#[test]
+#[ignore = "builds and launches both iOS flavors on a Simulator"]
+fn delivery_production_matches_the_installed_binary_without_an_updater() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"type Delivery = { production: bool }
+component App:
+  resource d = exactDelivery() as shape Delivery
+  view:
+    text (d.production ? "Release" : "Development")
+"#,
+    )
+    .unwrap();
+    let mut device = Simulator::fresh_named("delivery-flavor").unwrap();
+    for (development, label) in [(true, "Development"), (false, "Release")] {
+        let options = Options {
+            development,
+            ..OPTIONS
+        };
+        let app = build::build_app_from(options, "delivery-flavor", &source).unwrap();
+        device.install(&app).unwrap();
+        let (tree, pid) = device
+            .launch(&app, &format!("delivery-{label}.json"), &[])
+            .unwrap();
+        device.stop(pid).unwrap();
+        let mut texts = Vec::new();
+        collect_texts(&tree["sessions"], &mut texts);
+        assert_eq!(texts, [label], "{tree}");
+    }
+}
+
 struct Journey {
     device: Simulator,
     app: Product,
