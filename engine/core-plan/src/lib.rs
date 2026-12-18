@@ -34,9 +34,9 @@ mod code;
 #[cfg(any(exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 pub use code::{
-    active_press_cue, binding_closed_values, binding_literal_value, closed_string_words,
-    closed_values, closed_words, display_toggles, fixed_template, has_press_action,
-    literal_numbers, optional_displays,
+    active_press_cue, binding_closed_values, binding_closed_values_with, binding_literal_value,
+    closed_string_words, closed_values, closed_words, display_toggles, fixed_template,
+    has_press_action, literal_numbers, optional_displays,
 };
 mod computed;
 pub mod paint;
@@ -112,6 +112,12 @@ pub use state::{
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
+
+/// The iOS column needs literal colours even when the build host can carry roles.
+pub const fn supports_colour_roles(column: Option<StyleColumn>) -> bool {
+    cfg!(not(any(target_os = "ios", exact_no_scene_colours)))
+        && !matches!(column, Some(StyleColumn::Ios))
+}
 
 /// Contract `InputEvent` in field order with a collapsed UTF-16 selection.
 pub fn input_record(
