@@ -769,15 +769,13 @@ final class SceneScrollView: NSScrollView {
     if releasing && pendingPosition != nil { return }
     if !adjustingGeometry {
       pendingPosition = nil
-      if isLiveScrolling, let end = placement?.end, end != .none {
-        let left = leavesMeasuredEnd(at: contentView.scrollPosition.y)
-        placement?.end = left ? .left : .held
+      if !isLiveScrolling {
+        // A wheel or key moves the clip without a live scroll. Its report is the reader's.
+        inspectorReader = MacInspectorReader()
+        if !revealing && !movementNoticed { movementNoticed = beginPlacementGesture(live: false) }
+      } else if let end = placement?.end, end != .none {
+        placement?.end = leavesMeasuredEnd(at: contentView.scrollPosition.y) ? .left : .held
       }
-    }
-    // A wheel or key moves the clip without a live scroll. Its report is the reader's.
-    if !adjustingGeometry && !isLiveScrolling {
-      inspectorReader = MacInspectorReader()
-      if !revealing && !movementNoticed { movementNoticed = beginPlacementGesture(live: false) }
     }
     if releasing {
       let m = mainAxis()

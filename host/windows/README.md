@@ -245,6 +245,11 @@ undo. Repeat with halfwidth katakana, or with a mix of English and
 Ethiopic labels. A zero-width space can affect wrapping. Check that
 the caret stays beside the letters you enter.
 
+Try 55 copies of `불🔥떡🍡호랑이🐯콩🌱` in Notes. Press **Ctrl+End** and
+type W, then X. Check that both letters appear after the last sprout.
+From 512 UTF-16 units, the editor can shorten [font searches](editor/src/tsf/fallback.rs)
+in paragraphs with many emoji while keeping layout on the window thread.
+
 Ordinary fields lay out a paragraph in the background from 4,096
 UTF-16 units. This can start at 1,024 units when Han characters
 or emoji fill most of the paragraph or ASCII letters or digits often
@@ -323,6 +328,18 @@ and Delete. The first character on the previous visual line disappears.
 Try Backspace, Ctrl+Delete, Ctrl+Backspace or Enter in place of Delete.
 These keys keep their order while Windows wraps the paragraph. Tab
 finishes the edits before moving focus.
+
+In a note with several screens of emoji, press **Ctrl+End**. Type W,
+press Backspace and repeat with X. Both times the last line and caret
+should return to their original positions. The editor can restore a
+saved drawing of the paragraph when the text matches.
+
+Place the caret at the end of a long note. Make the window taller,
+type until a word wraps and press Backspace to remove what you typed.
+Shorten the window again. The caret and the last word should stay
+visible. Scroll up until the caret leaves the field, then shorten the
+window again. The top line should stay in place even if part of it
+is out of view.
 
 Moving the window keeps a scrolled note in place. Try scrolling far
 enough to hide the caret, then resize the window or change the text

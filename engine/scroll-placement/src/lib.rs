@@ -202,6 +202,14 @@ impl Planner {
         }
     }
 
+    /// A changed policy samples the old window before an edit. Keep issued
+    /// sequences and the host's applied totals until their answers arrive.
+    pub fn set_follow_end(&mut self, enabled: bool, gap: Option<f64>) {
+        self.policy.follow_end = enabled;
+        self.pinned = enabled && gap.is_some_and(|d| d <= self.pixel + 1e-6);
+        self.end_wanted &= self.pinned;
+    }
+
     /// The host's points per physical pixel.
     pub fn set_pixel(&mut self, pixel: f64) {
         self.pixel = pixel;
@@ -235,8 +243,7 @@ impl Planner {
         !self.retired
             && (self.pinned
                 || self.end_wanted
-                || self.pending_end()
-                || (!self.opened && self.policy.start == Start::End))
+                || self.policy.start == Start::End && (!self.opened || self.pending_end()))
     }
 
     /// The displacement published to the host and not yet applied there.
@@ -274,14 +281,13 @@ impl Planner {
             self.opened = true;
             // A reader who already reported the end keeps the pin it took.
             self.pinned = self.policy.follow_end && (end || fits || self.pinned);
-            return (end || self.pinned).then(|| self.want_end()).flatten();
+            self.end_wanted = end || self.pinned;
+            return self.publish_end(false);
         }
         self.pinned |= self.policy.follow_end && fits;
-        if self.pinned || self.end_wanted || self.pending_end() {
-            let moved = previous.is_none_or(|previous| previous.moved(&geometry));
-            return (moved || self.end_wanted)
-                .then(|| self.want_end())
-                .flatten();
+        if self.from_end() {
+            self.end_wanted |= previous.is_none_or(|prior| prior.moved(&geometry));
+            return self.publish_end(false);
         }
         if turn.displacement == 0. {
             return None;
@@ -391,7 +397,8 @@ impl Planner {
             self.pinned = false;
             self.end_wanted = false;
         } else if ack.cancelled && self.pinned {
-            return self.want_end();
+            self.end_wanted = true;
+            return self.publish_end(false);
         }
         None
     }
@@ -410,11 +417,6 @@ impl Planner {
         self.pending = None;
         self.run = None;
         self.end_wanted = false;
-    }
-
-    fn want_end(&mut self) -> Option<Request> {
-        self.end_wanted = true;
-        self.publish_end(false)
     }
 
     pub fn measured_end_wanted(&self) -> bool {
