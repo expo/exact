@@ -20,7 +20,7 @@ nothing.
 | `openURL`, `share` | Yes | Yes | No | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | No | Yes | Accepted | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | No | No |
+| `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
 | `audio` element | Yes | No | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
@@ -153,7 +153,12 @@ component App:
 ## Keep the screen on
 
 Set `wakelock="screen"` on an element to keep the display on while the
-element shows on the screen. Set `wakelock="none"` to release it.
+element shows on the screen. Set `wakelock="none"` to release it. On iOS
+and macOS, `wakelock` is refused in apps with `worlds` in `app.json` or
+an origin collection (and on iOS, in apps with a `canvas` backed by
+`data/Cargo.toml`). On macOS, a visible window keeps the display on even
+when another app has focus; hiding, fully covering or miniaturizing the
+window withdraws its request.
 
 ```contract
 component App:
