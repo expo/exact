@@ -3664,6 +3664,7 @@ grow = [
   [129, "Draw adjacent Windows color glyphs together when every pen position stays exact (LLP 1197 D2)."],
   [11, "Reuse overlapping rows when a Windows color paragraph scrolls in either direction (LLP 1197 D2)."],
   [16, "Keep rows between an exposed edge and a distant Windows text edit when the last word wraps (LLP 1197 D2)."],
+  [2, "Keep the insertion point in a shorter Windows field while preserving a scrolled reading position (LLP 1197 D2)."],
 ]
 
 [[piece]]

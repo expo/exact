@@ -473,6 +473,8 @@ impl Layout {
                     && l.revision == revision
                     && l.selection == selection
                     && l.trailing == trailing
+                    && (matches!(requested, Reveal::Reading { .. })
+                        || bounds.bottom - bounds.top >= l.bounds.bottom - l.bounds.top)
             })
             .and_then(|l| l.paragraphs.iter().find(|p| p.y + p.height > 0.));
         let number = match pinned {
