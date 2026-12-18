@@ -1044,7 +1044,14 @@ impl List {
         let (ranges, overscan) = match port {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
-                let window = self.row_window(&index, port).map_err(corrupt)?;
+                let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if const { PLACES } {
+                    if let Some(at) = self.deferred_offset() {
+                        index
+                            .cover_port(&mut window, at - index.leading(), port)
+                            .map_err(corrupt)?;
+                    }
+                }
                 (window.segments, window.overscan)
             }
         };

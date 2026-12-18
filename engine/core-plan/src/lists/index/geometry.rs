@@ -462,17 +462,49 @@ impl SizeIndex {
                 segments.push(i..i + 1);
             }
         }
-        if segments.len() > 1 {
-            segments.sort_unstable_by_key(|r| r.start);
-            segments.dedup_by(|next, last| {
-                let merge = next.start <= last.end;
-                if merge {
-                    last.end = last.end.max(next.end);
-                }
-                merge
-            });
-        }
+        Self::merge_segments(&mut segments);
         Ok(Window { overscan, segments })
+    }
+
+    /// A deferred anchor can put the reader outside the destination's overscan.
+    /// Keep the two bands separate so a large edit never realizes the gap.
+    pub(crate) fn cover_port(
+        &self,
+        window: &mut Window,
+        offset: f64,
+        viewport: f64,
+    ) -> Result<(), IndexError> {
+        let offset = self.clamp_offset(offset, viewport)?;
+        let end = (offset + viewport).min(self.total_height());
+        let live = self.band(offset, end);
+        if !live.is_empty()
+            && (live.start < window.overscan.start || live.end > window.overscan.end)
+        {
+            // The host can move again before the next report reaches the engine.
+            let buffered = self.band(
+                (offset - viewport).max(0.),
+                (end + viewport).min(self.total_height()),
+            );
+            window
+                .segments
+                .extend(self.tree.positive_ranges(&buffered, 0));
+            Self::merge_segments(&mut window.segments);
+        }
+        Ok(())
+    }
+
+    fn merge_segments(segments: &mut Vec<Range<usize>>) {
+        if segments.len() < 2 {
+            return;
+        }
+        segments.sort_unstable_by_key(|range| range.start);
+        segments.dedup_by(|next, last| {
+            if next.start > last.end {
+                return false;
+            }
+            last.end = last.end.max(next.end);
+            true
+        });
     }
 
     /// O(log N), no key copy. `follow_end` opts into following only if the clamped

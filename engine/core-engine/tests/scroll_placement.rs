@@ -25,6 +25,8 @@ fn source(options: &str, count: usize) -> String {
     count = count + 1
   action prepend
     before = before + 2
+  action page
+    before = 76 - before
   view
     column width="100%" height="100%"
       button testId="jump" press=jump
@@ -33,6 +35,8 @@ fn source(options: &str, count: usize) -> String {
         text "Add"
       button testId="prepend" press=prepend
         text "Prepend"
+      button testId="page" press=page
+        text "Toggle page"
       list id="feed" virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200 {options}
         for i in range(before + count) key=i - before
           row testId=`item-${{i}}` width="100%" height=(i == 180 && count > 200 ? 60 : 40)
@@ -546,6 +550,49 @@ fn a_measured_row_above_the_reader_publishes_its_growth() {
     lab.press("add");
     lab.scroll(7300., 7840.);
     assert_eq!(lab.row().map(|r| (r.kind, r.total)), Some((1, 20.)));
+}
+
+#[test]
+fn a_large_prepend_keeps_the_live_and_deferred_windows_without_filling_the_gap() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(400., 7800.);
+    lab.press("page");
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 3040.);
+    assert!(lab.mounted("item-10"), "the edit left a blank viewport");
+    assert!(lab.mounted("item-16"), "no buffer for the next drag step");
+    lab.scroll(480., 10840.);
+    assert!(lab.mounted("item-12"), "a short drag exposed a spacer");
+    assert!(lab.mounted("item-88"), "the pending destination vanished");
+    assert!(!lab.mounted("item-50"), "mounted the intervening page");
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(480., 10840.);
+    assert_eq!(lab.row(), Some(row));
+    lab.answer(row, 3040., 3520.);
+    lab.scroll(3520., 10840.);
+    assert_eq!(lab.row(), None);
+    assert!(lab.mounted("item-88"));
+    assert!(!lab.mounted("item-12"));
+
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(3520., 10840.);
+    lab.press("page");
+    let removal = lab.row().unwrap();
+    assert_eq!(removal.total, -3040.);
+    assert!(lab.mounted("item-88"));
+    assert!(lab.mounted("item-86"), "no buffer for a reverse step");
+    lab.scroll(3440., 7800.);
+    assert!(lab.mounted("item-86"));
+    assert!(lab.mounted("item-10"));
+    assert!(!lab.mounted("item-50"));
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(3440., 7800.);
+    lab.answer(removal, -3040., 400.);
+    lab.scroll(400., 7800.);
+    assert_eq!(lab.row(), None);
+    assert!(lab.mounted("item-10"));
+    assert!(!lab.mounted("item-86"));
 }
 
 #[test]

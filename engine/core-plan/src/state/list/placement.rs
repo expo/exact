@@ -72,6 +72,13 @@ impl Placement {
 }
 
 impl List {
+    pub(super) fn deferred_offset(&self) -> Option<f64> {
+        if self.placement.revealed {
+            return None;
+        }
+        self.placement.planner.deferred_offset(self.displacement)
+    }
+
     /// Subscribe separately from the keys. A policy-only change must not walk
     /// the membership, and an append must capture its anchor under the new policy.
     pub(super) fn read_follow(&mut self, p: &Plan, scope: &mut dyn Scope) -> Result<(), Trap> {
