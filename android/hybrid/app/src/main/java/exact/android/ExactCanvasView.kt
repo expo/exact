@@ -482,6 +482,16 @@ class ExactCanvasView(
         flushDeferredScroll()
     }
 
+    // An app-written axis supersedes feedback and motion that came before it.
+    internal fun applyAuthoredScroll() {
+        if (scene.wroteScroll(deferredScrollNodeId, deferredAcross)) deferredScrollNodeId = 0
+        if (scene.wroteScroll(lastReportedScrollNodeId, lastReportedAcross)) lastReportedScrollNodeId = 0
+        pendingScrolls?.entries?.removeAll { (id, report) -> scene.wroteScroll(id, report.second) }
+        if (flinging) scene.interruptScroll(
+            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopFling,
+        )
+    }
+
     internal fun revealRows(buf: java.nio.ByteBuffer) {
         if (LIST_REVEALS) {
             val busy = dragging || gestures.isReorderAutoScrolling()

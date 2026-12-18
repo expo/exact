@@ -291,12 +291,6 @@ class SceneNode(var id: Int) {
     }
 }
 
-private class SavedScroll(
-    val gen: Int,
-    val x: Float,
-    val y: Float,
-)
-
 class SceneState : ExactPickerHost() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
@@ -324,6 +318,7 @@ class SceneState : ExactPickerHost() {
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
     val scrollableIds = HashSet<Int>(8)
+    internal var scrollRequests: HashMap<Int, ScrollRequest>? = null
     val scrollAncestors = HashSet<Int>(32)
     internal val motionIds = HashSet<Int>()
     val gestureNodeIds = HashSet<Int>(8)
@@ -367,7 +362,8 @@ class SceneState : ExactPickerHost() {
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
-    private var applyStamp: Int = 0
+    internal var applyStamp: Int = 0
+        private set
     private val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -399,6 +395,7 @@ class SceneState : ExactPickerHost() {
         axTopologyChanged = true
         if (trackAccessibilityChanges) axDeltaSeq++
         clearNodes(hardReset = true)
+        scrollRequests = null
         editableChanged = true
         gesturesChanged = true
         gesturesVersion++
@@ -442,7 +439,10 @@ class SceneState : ExactPickerHost() {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         revision = buf.long
         val incomingGeneration = buf.int
-        if (generation != incomingGeneration) layoutMotion.clear()
+        if (generation != incomingGeneration) {
+            layoutMotion.clear()
+            scrollRequests = null
+        }
         generation = incomingGeneration
         val whole = buf.get().toInt() != 0
 
@@ -501,6 +501,7 @@ class SceneState : ExactPickerHost() {
             clearNodes(hardReset = false)
         } else {
             for (id in removedIds) {
+                scrollRequests?.remove(id)
                 val old = nodes.remove(id)
                 if (DATE_PICKERS) removePicker(id)
                 vectorRemoveHook?.invoke(id)
@@ -534,6 +535,7 @@ class SceneState : ExactPickerHost() {
         dirtyPos.clear()
 
         for (id in renewedIds) {
+            scrollRequests?.remove(id)
             val node = nodes[id]
             if (node != null) {
                 if (node.isScrollable) {
@@ -558,28 +560,26 @@ class SceneState : ExactPickerHost() {
         var ovChildTouched: ArrayList<Int>? = null
         var ovParentTouched: ArrayList<Int>? = null
         if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowBeginDelta(this)
-        var stamp = 0
-        if (nodeCount > 1) {
-            if (applyStamp == Int.MAX_VALUE) {
-                for (existingNode in nodes.values) existingNode.lastApplyStamp = 0
-                applyStamp = 0
-            }
-            stamp = ++applyStamp
+        // A command-only delta may reuse the preceding revision.
+        if (applyStamp == Int.MAX_VALUE) {
+            for (node in nodes.values) node.lastApplyStamp = 0
+            scrollRequests?.values?.forEach { it.stamp = 0 }
+            applyStamp = 0
         }
+        val stamp = ++applyStamp
         for (i in 0 until nodeCount) {
             val id = buf.int
             val mask = buf.get().toInt() and 0xFF
             val existing = nodes[id]
             val isNew = existing == null
-            if (stamp != 0 && existing != null) {
-                check(existing.lastApplyStamp != stamp) { "duplicate node record $id in delta" }
-            }
+            check(existing?.lastApplyStamp != stamp) { "duplicate node record $id in delta" }
             check(!isNew || (mask and MASK_GEOM) != 0) {
                 "unknown partial node $id arrived without MASK_GEOM (mask=$mask)"
             }
             val node = existing ?: obtainNode(id).also { nodes[id] = it }
-            if (stamp != 0) node.lastApplyStamp = stamp
+            node.lastApplyStamp = stamp
 
+            var request: ScrollRequest? = null
             val oldGen = node.generation
             val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.isExposableNode(node) else false
             val oldExpandedState = if (stateChanged != null && !isNew) CanvasAccessibility.expandedStateOf(node) else 0
@@ -644,6 +644,7 @@ class SceneState : ExactPickerHost() {
                 val geometry = buf.get().toInt()
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
+                request = readScrollRequest(node, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
                     if (trackAx && !isNew && oldGen == node.generation) {
@@ -881,19 +882,10 @@ class SceneState : ExactPickerHost() {
             }
             if (mask and MASK_GEOM != 0 && !isNew) layoutMotion.geometry(node, oldGen, oldParent, oldX, oldY, oldW, oldH)
             if (oldParent != node.parentId) parentsChanged = true
+            val scrolled = node.isScrollable && node.applyScrollBounds(savedScrolls?.get(id), request)
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
-                savedScrolls?.get(id)?.let { saved ->
-                    if (saved.gen == node.generation) {
-                        node.scrollX = saved.x
-                        node.scrollY = saved.y
-                    }
-                }
-                val prevScrollX = node.scrollX
-                val prevScrollY = node.scrollY
-                node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
-                node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
-                if (node.scrollX != prevScrollX || node.scrollY != prevScrollY) {
+                if (scrolled) {
                     if (trackAx) axTopologyChanged = true
                     if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                 }
@@ -940,7 +932,7 @@ class SceneState : ExactPickerHost() {
                 }
             }
 
-            val visualChanged = isNew ||
+            val visualChanged = isNew || scrolled ||
                 oldKind != node.kind ||
                 ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
@@ -980,6 +972,7 @@ class SceneState : ExactPickerHost() {
             }
         }
 
+        if (whole) scrollRequests?.keys?.retainAll(scrollableIds)
         // Maintain the tiny set of ancestors above any scrollable node only when scroll topology changes.
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()

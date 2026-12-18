@@ -1134,6 +1134,7 @@ class ExactActivity : WakeActivity() {
                 }
                 if (applied) {
                     consecutiveDecodeFailures = 0
+                    canvasView.applyAuthoredScroll()
                     if (LIST_REVEALS) reveals?.let(canvasView::revealRows)
                     syncSceneImages()
                     if (::videoHost.isInitialized) {
