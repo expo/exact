@@ -778,6 +778,9 @@ extension SessionView {
     #endif
     refreshFitDetents(self, geometry)
     applyNativeAppearances(touched, gates)
+    radioGroups.apply(
+      self, snapshot, whole, removed,
+      whole ? gates : touched.union(gates).union(frameSet).union(orderSet).union(tailSet))
     updateDocumentTitle(
       contextChanged: whole || rootsChanged || !reordered.isEmpty || !inertNodes.isEmpty
         || titleCoverageChanged,
