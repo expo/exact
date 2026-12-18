@@ -150,22 +150,40 @@ export const sections: NavSection[] = [
         description: 'Build interactive controls with events, state and browser navigation.',
       },
       {
+        route: 'iosHaptics',
+        path: '/docs/learn/ios-haptics',
+        source: 'site/pages/ios-haptics.md',
+        description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
+      },
+    ],
+  },
+  {
+    title: 'Games',
+    tab: 'learn',
+    pages: [
+      {
         route: 'game',
         path: '/docs/learn/games',
         source: '@main/game/GUIDE.md',
         description: 'Create a Rust game, simulate it one tick at a time and verify its behavior.',
       },
       {
+        route: 'gamesSpatial',
+        path: '/docs/learn/games-3d',
+        source: '@main/game/guide/SPATIAL.md',
+        description: 'Build 3D compound bodies, sealed meshes, calibrated lighting and per-view culling in Exact games.',
+      },
+      {
+        route: 'aseprite',
+        path: '/docs/learn/aseprite',
+        source: '@main/game/asset-bake/ASEPRITE.md',
+        description: 'Import Aseprite sprite sheets, layered outfits, animation timelines and pivot or hitbox channels into a game.',
+      },
+      {
         route: 'twoFinger',
         path: '/docs/learn/two-finger-input',
         source: '@main/game/guide/TWO-FINGER.md',
         description: 'Let a game world on iOS read two contacts in one view, so one thumb steers while the other jumps.',
-      },
-      {
-        route: 'iosHaptics',
-        path: '/docs/learn/ios-haptics',
-        source: 'site/pages/ios-haptics.md',
-        description: 'Bind iOS haptic cues to custom AHAP files in app.json, validate patterns with exact check ios, and fall back cleanly to UIKit.',
       },
     ],
   },
@@ -334,6 +352,12 @@ export const sections: NavSection[] = [
         path: '/docs/reference/web',
         source: '@main/web/README.md',
         description: 'Inspect a static build, its output files and the checks the web compiler performs.',
+      },
+      {
+        route: 'gameInput',
+        path: '/docs/reference/game-input',
+        source: '@main/web/GAME-INPUT.md',
+        description: 'Handle message queue limits, capacity signals and per-send input acceptance outcomes on web game mounts.',
       },
       {
         route: 'replay',
