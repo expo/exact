@@ -501,6 +501,9 @@ fn the_window_payload_keeps_the_region_and_prepared_sizes() {
     } else {
         (328, 312)
     };
+    // The hostless list flag adds one aligned word to RegionLinks outside products.
+    #[cfg(not(exact_core_product))]
+    let region = region + size_of::<usize>();
     assert_eq!(size_of::<MountedRegion>(), region);
     assert_eq!(size_of::<Prepared>(), prepared);
 }
