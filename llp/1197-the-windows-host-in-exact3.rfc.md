@@ -834,7 +834,13 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
   on system fallback. Check for cancellation at each
   lookup, including a cache hit. The sample determines only when to
   install the callback. DirectWrite still receives the whole paragraph.
-- For dense text avoid repeated scans to the end. Try ending a contiguous
+- From 512 to 1,023 UTF-16 units, shorten searches when pictures
+  and accompanying text cover at least two thirds of the paragraph.
+  Count picture units as for background layout below. Add up to one
+  Han character, kana letter, Hangul syllable or listed punctuation
+  mark per picture unit. From 1,024 units use the same density rule
+  as background layout. Scheduling stays independent of font lookup.
+- For these paragraphs avoid repeated scans to the end. Try ending a contiguous
   [MapCharacters](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_2/nf-dwrite_2-idwritefontfallback-mapcharacters) request between Han characters or before a new [pictograph](https://www.unicode.org/reports/tr29/#Grapheme_Cluster_Boundary_Rules).
   Try 32–64, 128–160 and 512–544 units in order while the run approaches
   the cut. If a window has no such boundary, look immediately after a
@@ -846,6 +852,22 @@ Apply these [font lookup rules](../host/windows/editor/src/tsf/fallback.rs) unti
 
 [Compare](../host/windows/editor/tests/shaping/reference.rs) face, length, scale and carets
 with full requests. Check pixels at four scales and after font changes.
+
+In a 406 × 110 or 406 × 220 field at 96 and 144 DPI, type W then X
+after 55 copies of `불🔥떡🍡호랑이🐯콩🌱` or 80 of `さ🍣な🍡か🦊`.
+Start each turn with a fresh field. Measure each key through the local
+graphics flush. After one warm-up, run eight turns with each painter
+in four pairs of optimized builds, reversing order in the middle two.
+Compare the pixels, caret, selection bounds and visible ranges.
+
+On Windows 11 x64 all 512 keys per sample finished sooner with
+shorter searches. The 95th percentile fell from 17.58 to 11.34 ms
+for Korean and from 22.94 to 11.00 ms for Japanese. With the mixed
+600-unit [scroll sample](../host/windows/form/tests/desktop/device.rs)
+the median rose from 4.14 to 4.33 ms. With 40 copies of
+`英🇬🇧日🇯🇵韓🇰🇷米🇺🇸` the 95th percentile fell from 78.01 to
+69.49 ms. The taller field at 96 DPI still exceeded 16 ms.
+These times exclude key delivery and display refresh.
 
 For interactive paragraphs taller than the field or scrolled sideways
 by more than its width, [draw runs](../host/windows/editor/src/tsf/line/visible.rs)
