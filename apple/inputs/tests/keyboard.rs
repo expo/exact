@@ -24,19 +24,23 @@ fn secure_key_captured_by_parent_is_absent_from_the_recorder() {
 fn a_shown_key_has_one_capture_and_bubble_path() {
     let source = r#"component App:
   state path = ""
+  state locked = false
   action caption(prefix: string, k: string, e: KeyboardEvent):
     path = path + prefix
   action panel(k: string, e: KeyboardEvent):
     path = path + "P"
     if e.metaKey && k == "k":
       stopPropagation()
+    elif k == "Escape":
+      locked = true
   view:
     column keycapture=caption("R") keydown=caption("B"):
       column keycapture=panel keydown=caption("A"):
-        input keydown=caption("I") aria-label="Search" testId="field"
+        input disabled=locked keydown=caption("I") aria-label="Search" testId="field"
 "#;
     for (key, expected) in [
         ("ArrowDown\nArrowDown\nfalse\nfalse", "\"RPIAB\""),
+        ("Escape\nEscape\nfalse\nfalse", "\"RP\""),
         ("Meta+k\nKeyK\nfalse\nfalse", "\"RP\""),
     ] {
         let (mut session, shown, target, _) = field_reader_plan(source, Some(true));

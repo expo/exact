@@ -35,7 +35,13 @@ final class KeyWindow: UIWindow {
           node.flags & SceneFlag.disabled == 0
         else { return }
         if field.isFirstResponder {
-          guard node.flags & SceneFlag.fieldKey != 0 || scene.capturesKey(above: id) else { return }
+          let captures = SceneFlag.keyCapture | SceneFlag.disabled
+          guard
+            node.flags & SceneFlag.fieldKey != 0
+              || scene.keyPath(from: id).dropFirst().contains(where: {
+                (scene.node($0)?.flags ?? 0) & captures == SceneFlag.keyCapture
+              })
+          else { return }
           // Keep the field as the event target so the recorder masks secure edits.
           return host.receiveKey(key, id, scene, composing: field.markedTextRange != nil)
         }
@@ -59,15 +65,8 @@ final class KeyWindow: UIWindow {
 }
 
 extension Snapshot {
-  fileprivate func capturesKey(above id: UInt32) -> Bool {
-    var current = UInt32(exactly: parent(id))
-    while let at = current, let item = node(at) {
-      if item.flags & (SceneFlag.keyCapture | SceneFlag.disabled) == SceneFlag.keyCapture {
-        return true
-      }
-      current = UInt32(exactly: parent(at))
-    }
-    return false
+  fileprivate func keyPath(from id: UInt32) -> some Sequence<UInt32> {
+    sequence(first: id) { UInt32(exactly: self.parent($0)) }
   }
 }
 
@@ -82,8 +81,7 @@ extension SessionView {
     var view = responder
     while let current = view, current !== self {
       if let id = UInt32(exactly: current.tag), views[id] === current {
-        let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
-        if let target = path.first(where: eligible) { return target }
+        if let target = scene.keyPath(from: id).first(where: eligible) { return target }
         break
       }
       view = current.superview

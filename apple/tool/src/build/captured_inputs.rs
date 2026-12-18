@@ -1142,14 +1142,12 @@ mod field_observation_selection {
     #[test]
     fn uikit_field_listeners_use_the_shared_native_input_entry() {
         use exact_plan::EventKind::{Blur, Focus};
-        let canvas_call = NATIVE_SWIFT
-            .lines()
-            .find(|line| line.contains(NATIVE))
-            .unwrap();
+        let canvas = include_str!("../../../canvas/swift/ResidentCanvas.swift");
         assert!(CANVAS_HEADER.contains(&format!(
             "bool {NATIVE}(void *, const ExactSceneTarget *, const ExactShownIdentity *"
         )));
-        assert!(canvas_call.contains(&format!("{NATIVE}(")));
+        assert!(canvas.contains(&format!("let exact_session_native = {NATIVE}")));
+        assert!(NATIVE_SWIFT.contains("exact_session_native("));
         assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: true)"));
         assert!(FIELD_SWIFT.contains("endTextInputFocus(UInt32(clamping: field.tag), field)"));
         assert!(FIELD_SWIFT.contains("endTextInputFocus(id, input)"));
@@ -1309,7 +1307,7 @@ mod field_observation_selection {
         }
         let refused = Err("an ordinary field selects the Canvas focus entry");
         assert_eq!(check_ordinary(CANVAS_HEADER, ""), refused);
-        assert_eq!(check_ordinary("", canvas_call), refused);
+        assert_eq!(check_ordinary("", canvas), refused);
     }
 }
 
