@@ -191,7 +191,7 @@ describe('delivery byte table', () => {
     assert.doesNotThrow(() => assertKindCeilings({ 'ordered map': { bytes: 12_000 } }));
     assert.throws(
       () => assertKindCeilings({ 'ordered map': { bytes: 12_001 } }),
-      /ordered map function bodies are 12001 bytes; the ceiling is 12000/,
+      /ordered map function bodies are 12001 bytes; the ceiling is 12000.*exact_game_core::data::OrderedMap\b/,
     );
   });
 
@@ -199,7 +199,7 @@ describe('delivery byte table', () => {
     assert.doesNotThrow(() => assertKindCeilings({ 'slice sort': { bytes: 9_000 } }));
     assert.throws(
       () => assertKindCeilings({ 'slice sort': { bytes: 9_001 } }),
-      /slice sort function bodies are 9001 bytes; the ceiling is 9000/,
+      /slice sort function bodies are 9001 bytes; the ceiling is 9000.*exact_game_core::data::shared_sort_by\b.*shared_sort_by_key\b/,
     );
   });
 
