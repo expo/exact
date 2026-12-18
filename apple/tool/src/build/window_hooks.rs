@@ -837,12 +837,14 @@ fn no_chrome_badges(out: &mut String) {
 /// Give isolated fold tests the same hooks as a linked app.
 pub fn emit_fold_hooks(appearance: bool) -> String {
     let mut out = String::from("import UIKit\n");
-    super::SwiftHooks {
+    let hooks = super::SwiftHooks {
         fold_env: true,
+        typography: true,
         appearance,
         ..Default::default()
-    }
-    .emit_fold_hooks_body(&mut out);
+    };
+    hooks.emit_fold_hooks_body(&mut out);
+    hooks.emit_scroll_links(&mut out);
     out
 }
 

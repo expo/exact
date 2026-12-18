@@ -578,6 +578,52 @@ fn refused_worker_signal_leaves_no_payload_for_the_next_turn() {
     assert_eq!(pending, [1, 3]);
 }
 
+#[cfg(exact_wall_clock)]
+#[test]
+fn worker_refreshes_the_zone_on_its_own_queue() {
+    let bytes = contract::compile(
+        "component App:\n  resource wall = exactTime()\n  view:\n    text wall.timeZone\n",
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 700.,
+        font: 17.,
+    };
+    let mut worker = WorkerSession::start(
+        move |_| {
+            let mut engine = core_engine(
+                &bytes,
+                1,
+                Box::new(PlatformMeasure(measure_fixed)),
+                viewport,
+            )?;
+            engine.set_wall_clock(|facts| {
+                facts.time_zone = if facts.time_zone == "UTC" {
+                    "Asia/Tokyo".into()
+                } else {
+                    "Asia/Kathmandu".into()
+                };
+                Ok((1_700_000_000_000., 0.))
+            });
+            Ok(engine)
+        },
+        true,
+        700.,
+    );
+    let raw = (&mut worker as *mut WorkerSession).cast();
+    unsafe {
+        let wake = attach_wake(raw);
+        assert_eq!(revision_texts(&wait_revision(raw, &wake)), ["Asia/Tokyo"]);
+        assert!(exact_worker_refresh_wall_clock(raw));
+        assert_eq!(
+            revision_texts(&wait_revision(raw, &wake)),
+            ["Asia/Kathmandu"]
+        );
+    }
+}
+
 #[test]
 fn worker_timer_wake_survives_epoch_alignment_and_concurrent_events() {
     let plan = contract::compile(
@@ -941,7 +987,10 @@ fn published_identifiers_come_from_the_taken_worker_revision() {
             let mut meta = session.meta.0.lock().unwrap();
             let frame = meta.appkit.visible.as_ref().unwrap();
             assert!(frame.shown.is_some());
-            assert!(frame.quiet.is_empty(), "static text has no scroll interval");
+            assert!(
+                frame.quiet().is_empty(),
+                "static text has no scroll interval"
+            );
             // A newer, empty frame must not leak into the current projection.
             meta.appkit.pending = Some(Arc::new(mac::Frame::default()));
         }
@@ -958,6 +1007,9 @@ fn published_identifiers_come_from_the_taken_worker_revision() {
         assert!(names.is_empty(), "repeated an unchanged projection");
     }
 }
+
+#[path = "worker_projection_tests.rs"]
+mod projection_tests;
 
 #[test]
 fn published_identifiers_follow_names_across_display_updates() {
@@ -1061,7 +1113,7 @@ fn worker_scroll_nodes_follow_replacements_and_flag_changes() {
         };
         let rev = producer.walked(tables).unwrap().unwrap();
         assert_eq!(rev.header.whole != 0, whole);
-        WorkerCore::record_scroll_nodes_from(&mut live, &rev);
+        assert!(WorkerCore::record_scroll_nodes_from(&mut live, &rev));
         producer.acknowledge(&receipt(&rev)).unwrap();
         assert_eq!(live.iter().copied().collect::<Vec<_>>(), expected);
     };
@@ -1413,3 +1465,7 @@ fn worker_deferred_open_reports_clock_refusals_and_anchors_frame_wakes() {
         assert_eq!(text.split_once(':').unwrap().0, "1");
     }
 }
+
+#[cfg(exact_wakelock)]
+#[path = "worker_wakelock_tests.rs"]
+mod wakelock;

@@ -2,7 +2,7 @@
 
 //! Automated iOS Simulator + W1 verification for standalone `<input type="search">`:
 //! compiles the real production `exact_scene` C/Swift tables, `apple/swift/InsetTextField.swift`,
-//! `apple/swift/Field.swift`, and `SEARCH_FIELD_HOOKS` for `iphonesimulator` and runs them on an
+//! `apple/swift/Field.swift`, and the generated search hooks for `iphonesimulator` and runs them on an
 //! iOS Simulator via `xcrun simctl spawn`, covering:
 //! 1. Standalone `input type="search"` mounts `UISearchTextField` (`InsetSearchTextField` when
 //!    padded, `UISearchTextField` when unpadded) with its leading magnifier and clear button even
@@ -426,7 +426,7 @@ struct Runner {
     snap.setPlaceholder(1, "Search foods")
     snap.texts[1] = ""
 
-    let t1 = singleLineFieldType(host, 1, baseFlags)
+    let t1 = selectedViewType(host, snap.nodes[1]!)
     check(
       t1 == SessionView.PlatformSearchField.self,
       "standalone search input must select PlatformSearchField even with done/numeric overrides")
@@ -435,7 +435,7 @@ struct Runner {
     searchField.tag = 1
     host.views[1] = searchField
     host.addSubview(searchField)
-    host.installField(searchField)
+    installEditor(host, searchField)
     searchField.font = .systemFont(ofSize: 29)
     searchField.adjustsFontForContentSizeCategory = false
     host.fieldFace(1)
@@ -633,7 +633,7 @@ struct Runner {
     // Node 2: input type="text" with enterkeyhint="search" (4) & inputmode="search" (7).
     snap.nodes[2] = makeNode(2, flags: baseFlags)
     snap.hints[2] = makeHints(2, keyboard: 7, returnkey: 4, search: 0)
-    let t2 = singleLineFieldType(host, 2, baseFlags)
+    let t2 = selectedViewType(host, snap.nodes[2]!)
     check(
       t2 == SessionView.PlatformTextField.self,
       "input type=text with search keyboard/return hints must stay PlatformTextField")
@@ -641,7 +641,7 @@ struct Runner {
     textField.tag = 2
     host.views[2] = textField
     host.addSubview(textField)
-    host.installField(textField)
+    installEditor(host, textField)
     host.fieldFace(2)
     check(
       !(textField is UISearchTextField),
@@ -654,7 +654,7 @@ struct Runner {
     let bareFlags = baseFlags | SceneFlag.fieldBare
     snap.nodes[3] = makeNode(3, flags: bareFlags)
     snap.hints[3] = makeHints(3, keyboard: 7, returnkey: 4, search: 1)
-    let t3 = singleLineFieldType(host, 3, bareFlags)
+    let t3 = selectedViewType(host, snap.nodes[3]!)
     check(
       t3 == SessionView.PlatformTextField.self,
       "appearance=none search input must stay PlatformTextField")
@@ -668,7 +668,7 @@ struct Runner {
     check(
       gates.contains(2) && geometry.contains(2) && replaced.contains(2),
       "flipping FieldHints.search 0->1 must schedule field swap in gates/geometry/replaced")
-    let swapped = (singleLineFieldType(host, 2, baseFlags)!.init() as! UITextField)
+    let swapped = (selectedViewType(host, snap.nodes[2]!)!.init() as! UITextField)
     check(swapped is UISearchTextField, "flipped node 2 must mount UISearchTextField")
     host.views[2] = swapped
     snap.hints[2]!.search = 0
@@ -704,7 +704,7 @@ struct Runner {
     snap.hints[5] = makeHints(5, keyboard: 7, returnkey: 4, search: 1)
     host.views[5] = prompt
     check(
-      singleLineFieldType(host, 5, baseFlags) == PromptTextField.self,
+      selectedViewType(host, snap.nodes[5]!) == PromptTextField.self,
       "adopted prompt field subclass must retain its class")
     gates.removeAll(); geometry.removeAll(); replaced.removeAll()
     prepareFieldTypeSwap(host, snap, [5], &gates, &geometry, &replaced)
@@ -728,10 +728,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         fs::read_to_string(root.join("apple/swift/SearchFont.swift")).unwrap()
     );
     let insets_src = fs::read_to_string(root.join("apple/swift/InsetTextField.swift")).unwrap();
-    let hooks_src = format!(
-        "import UIKit\n{}",
-        exact_apple_tool::build::SEARCH_FIELD_HOOKS
-    );
+    let hooks_src = exact_apple_tool::build::standalone_search_hooks();
 
     let tmp = tempfile::tempdir().unwrap();
     let header_path = tmp.path().join("Scene.h");

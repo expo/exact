@@ -3184,6 +3184,14 @@
         [
           "item_count",
           "u32"
+        ],
+        [
+          "minimize",
+          "u32",
+          [
+            0,
+            3
+          ]
         ]
       ],
       "raises": {
@@ -4600,6 +4608,26 @@
       }
     },
     {
+      "name": "MarkdownRuns",
+      "rows": "markdown_runs",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "wire",
+          "str",
+          "Base64-encoded little-endian MarkdownRun records over the displayed text, in UTF-16 units (LLP 1186.005 D1)."
+        ]
+      ]
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5158,6 +5186,40 @@
       ]
     },
     {
+      "name": "MarkdownRun",
+      "feature": "native",
+      "fields": [
+        [
+          "length",
+          "u32"
+        ],
+        [
+          "size",
+          "f32"
+        ],
+        [
+          "weight",
+          "u32"
+        ],
+        [
+          "family",
+          "u32"
+        ],
+        [
+          "slant",
+          "u32"
+        ],
+        [
+          "numeric",
+          "u32"
+        ],
+        [
+          "decoration",
+          "u32"
+        ]
+      ]
+    },
+    {
       "name": "MeasureRun",
       "fields": [
         [
@@ -5320,8 +5382,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 237,
-  "admission_version": 238,
+  "native_version": 245,
+  "admission_version": 246,
   "field_traits": {
     "content": [
       [
@@ -5949,8 +6011,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 239,
-  "admission_vector_version": 240,
+  "native_vector_version": 247,
+  "admission_vector_version": 248,
   "vector_kinds": [
     {
       "name": "Svg",
