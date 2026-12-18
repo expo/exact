@@ -47,9 +47,9 @@ pub fn places(p: &Plan) -> bool {
 /// Whether a windowed list opens at its end.
 pub fn starts_at_end(p: &Plan) -> bool {
     (0..p.nodes.len()).map(|i| NodesId(i as u32)).any(|id| {
+        let follow = Follow::Check(crate::code::boolean_choice::<true>, exact_core_eval::lower);
         enabled(p, id)
-            && Options::read(p, id, AdmissionHost::CURRENT, exact_core_eval::lower)
-                .is_ok_and(|o| o.start_end)
+            && Options::read(p, id, AdmissionHost::CURRENT, follow).is_ok_and(|o| o.start_end)
     })
 }
 
@@ -65,25 +65,24 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
 
 #[inline(always)]
 fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static str> {
-    let (expected, gap) = if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
-        ("block", "list.window-axis")
-    } else if option(b, PropId::ScrollStart) {
-        return match Scan::default().literal(p.code(b.expr)) {
-            Ok(Literal::Str(id)) if p.str(id) == "start" || (end && p.str(id) == "end") => None,
+    let literal = || match Scan::default().literal(p.code(b.expr)) {
+        Ok(Literal::Str(id)) => Some(p.str(id)),
+        _ => None,
+    };
+    if b.kind == BindingKind::Style && b.id == StyleId::Display as u16 {
+        return (literal() != Some("block")).then_some("list.window-axis");
+    }
+    if option(b, PropId::ScrollStart) {
+        return match literal() {
+            Some("start") => None,
+            Some("end") if end => None,
             _ => Some("list.window-policy"),
         };
-    } else if option(b, PropId::ScrollRestoration)
-        || option(b, PropId::KeepMounted)
-        || option(b, PropId::EstimatedItemWidth)
-    {
-        return Some("list.window-policy");
-    } else {
-        return None;
-    };
-    match Scan::default().literal(p.code(b.expr)) {
-        Ok(Literal::Str(id)) if p.str(id) == expected => None,
-        _ => Some(gap),
     }
+    (option(b, PropId::ScrollRestoration)
+        || option(b, PropId::KeepMounted)
+        || option(b, PropId::EstimatedItemWidth))
+    .then_some("list.window-policy")
 }
 
 pub(crate) fn owned_option(b: &BindingsRow) -> bool {
@@ -133,11 +132,11 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
 
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
-pub(crate) fn fallback_eager(p: &Plan, id: NodesId) -> bool {
-    bindings(p, id).any(|b| {
-        window_policy_gap(p, &b, places_end(AdmissionHost::CURRENT)).is_some()
-            || unsupported_window_inset(p, &b)
-    })
+pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> bool {
+    let hostless = links.regions.is_some_and(|r| r.hostless_lists());
+    let end = hostless || places_end(AdmissionHost::CURRENT);
+    bindings(p, id)
+        .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
 }
 
 pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
@@ -151,6 +150,16 @@ pub(crate) fn enabled(p: &Plan, id: NodesId) -> bool {
 pub(crate) struct FollowReader {
     pub body: Rc<[exact_core_eval::Step]>,
     pub reads: BTreeSet<usize>,
+}
+
+/// Admission proves the expression in the list's scope. A mounted window
+/// shares the admitted body with other occurrences in the same session.
+pub(crate) enum Follow<'a> {
+    Check(
+        fn(&Plan, Option<ArmsId>, &BindingsRow) -> bool,
+        crate::BodyLink,
+    ),
+    Mount(&'a exact_core_regions::mounted::Bodies),
 }
 
 #[derive(Clone)]
@@ -181,7 +190,7 @@ impl Options {
         p: &Plan,
         id: NodesId,
         host: AdmissionHost,
-        lower: impl Fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>,
+        follow: Follow<'_>,
     ) -> Result<Self, &'static str> {
         use PropId::{
             EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd, ScrollStart,
@@ -223,15 +232,21 @@ impl Options {
                 (ReachMargin, _) => return Err("list.reach-margin"),
                 (ScrollFollowEnd, Ok(Literal::Bool(flag))) => follow_end = flag,
                 (ScrollFollowEnd, Err(_))
-                    if (host == AdmissionHost::AppKit
-                        || host == AdmissionHost::Portable && !cfg!(target_family = "wasm"))
-                        && crate::code::boolean_choice(p, p.node(id).arm, &b) =>
+                    if host == AdmissionHost::AppKit
+                        || host == AdmissionHost::Portable && !cfg!(target_family = "wasm") =>
                 {
-                    let body = lower(p.code(expr)).map_err(|_| "list.follow-end")?;
-                    follow_reader = Some(Rc::new(FollowReader {
-                        body: body.into(),
-                        reads: BTreeSet::new(),
-                    }));
+                    follow_reader = match follow {
+                        Follow::Check(prove, lower) => {
+                            if !prove(p, p.node(id).arm, &b) || lower(p.code(expr)).is_err() {
+                                return Err("list.follow-end");
+                            }
+                            None
+                        }
+                        Follow::Mount(bodies) => Some(Rc::new(FollowReader {
+                            body: bodies.resolve(p, expr).map_err(|_| "list.follow-end")?,
+                            reads: BTreeSet::new(),
+                        })),
+                    };
                 }
                 (ScrollFollowEnd, _) => return Err("list.follow-end"),
                 (ScrollStart, Ok(Literal::Str(s))) => start_end = p.str(s) == "end",
@@ -780,13 +795,14 @@ fn row_geometry<const COMPONENTS: bool>(
 }
 
 /// The keyed regions for which mount installs a window renderer.
-pub(crate) fn window_regions(
-    p: &Plan,
-    contextual: bool,
-) -> impl Iterator<Item = (u32, NodesId)> + '_ {
+pub(crate) fn window_regions<'a>(
+    p: &'a Plan,
+    links: &'a crate::Links,
+) -> impl Iterator<Item = (u32, NodesId)> + 'a {
+    let contextual = crate::theme::contextual(*links);
     p.regions.iter().enumerate().filter_map(move |(i, row)| {
         let id = row.parent?;
-        (enabled(p, id) && !(contextual && fallback_eager(p, id))).then_some((i as u32, id))
+        (enabled(p, id) && !(contextual && fallback_eager(p, id, links))).then_some((i as u32, id))
     })
 }
 
@@ -794,10 +810,10 @@ pub(crate) fn window_regions(
 // called in a row starts a new call, so its own outlets have a live slot link.
 pub(super) fn window_arms(
     p: &Plan,
-    contextual: bool,
+    links: &crate::Links,
     filled: &mut alloc::collections::BTreeSet<exact_plan::ComponentDefsId>,
 ) -> Vec<Option<NodesId>> {
-    let mut pending: Vec<_> = window_regions(p, contextual)
+    let mut pending: Vec<_> = window_regions(p, links)
         .flat_map(|(i, list)| p.regions[i as usize].arms.iter().map(move |a| (a, list)))
         .collect();
     if pending.is_empty() {
@@ -867,20 +883,23 @@ pub(super) fn inspect<const SELECT: u32>(
     {
         count("list.edge-without-window".into(), AdmissionSite::Node(id));
     }
-    if list {
-        let images = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
-        if const { SELECT & crate::COMPONENTS != 0 } {
-            box_shape::<true>(p, id, virtualized, count);
-            row_geometry::<true>(p, id, virtualized, images, links.styles, count);
-        } else {
-            box_shape::<false>(p, id, virtualized, count);
-            row_geometry::<false>(p, id, virtualized, images, links.styles, count);
-        }
+    if !list {
+        return;
     }
+    let images = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
+    let prove = if const { SELECT & crate::COMPONENTS != 0 } {
+        box_shape::<true>(p, id, virtualized, count);
+        row_geometry::<true>(p, id, virtualized, images, links.styles, count);
+        crate::code::boolean_choice::<true>
+    } else {
+        box_shape::<false>(p, id, virtualized, count);
+        row_geometry::<false>(p, id, virtualized, images, links.styles, count);
+        crate::code::boolean_choice::<false>
+    };
     if !virtualized {
         return;
     }
-    if let Err(reason) = Options::read(p, id, host, links.body.lower) {
+    if let Err(reason) = Options::read(p, id, host, Follow::Check(prove, links.body.lower)) {
         count(reason.into(), AdmissionSite::Node(id));
     }
     if links.regions.is_none_or(|r| r.kept.is_none()) {

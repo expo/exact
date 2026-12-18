@@ -28,7 +28,8 @@ where
     pub(super) fn focus_mount(&self, id: SlotId) -> Option<Mount> {
         let session = self.session.as_ref()?;
         let (kind, _) = self.view.sites.site(session.core(), id)?;
-        let row = self.visible_mount(id)?;
+        self.focusable_mount(id)?;
+        let row = session.reader().get(id)?;
         let props = &row.properties;
         let mut flags = kind.flags();
         if props
