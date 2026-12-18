@@ -2129,6 +2129,31 @@ dismissal against the picker window itself.
     leaves both endpoints intact. Report the field’s read-only setting.
     Report hidden and italic as false. Return the unsupported value for
     other attributes.
+  - For [FindText](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcore/nf-uiautomationcore-itextrangeprovider-findtext),
+    start at the requested end of the range. Use
+    [FindStringOrdinal](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-findstringordinal)
+    with the caller’s case preference. Return a live range at the
+    first match in that direction, or null on a miss.
+
+    For a term of length *n* in UTF-16 units, [check](../host/windows/editor/tests/tsf.rs)
+    at most the larger of 4,096 and *n* possible starts per block.
+    Overlap adjacent blocks by *n* − 1 units. This covers each start
+    once and reads each unit at most twice, even for a long phrase.
+    [Split a surrogate pair](../host/windows/form/tests/desktop/actions.rs)
+    at the first block boundary in each direction. Select and replace
+    the first match, then check both ranges after Undo.
+
+    On Windows 11 x64, time the provider in a hidden form. Put
+    `Needle` and two spaces at the start and two spaces and `Needle`
+    at the end. Between them put 32,767 copies of `Latin עברית كتب `,
+    `One only center ` and another 32,767 copies. Compare four pairs
+    of optimized builds, reversing the order for the middle two.
+    After three warmups take the 19th of 20 sorted times per search.
+    The median p95 for `Needle` forward fell from 2,376 to 7.5 µs.
+    For `needle` backward ignoring case it fell from 2,186 to 7.3 µs.
+    For a missing `Nope` it fell from 2.49 to 2.03 ms forward and
+    from 4.79 to 4.16 ms backward. These times exclude client calls
+    across processes, painting and speech.
   - For a character move, [walk the requested distance](../host/windows/editor/src/lib.rs)
     in graphemes and return the signed count reached. An endpoint or
     collapsed range can reach the document end. A nonempty range needs
@@ -2386,13 +2411,23 @@ dismissal against the picker window itself.
   - Use [Unicode clipboard text](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats)
     with a terminator and CRLF on export, LF in multiline fields and no
     hard breaks in single-line fields on paste. Bound each transfer to
-    16 MiB including the terminator in this trial. Refuse malformed text.
-    Prepare the allocation before clearing the clipboard. Apply a cut
-    only after a successful copy. Delayed clipboard rendering can dispatch
+    16 MiB including the terminator in this trial. Count the extra units
+    for lone line breaks in the selection. Write the shared text chunks
+    directly to the [Windows allocation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setclipboarddata)
+    before clearing the clipboard. Apply a cut only after a successful copy.
+    On paste, look for the terminator within the limit. The [allocation size](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-globalsize)
+    can include padding. Validate UTF-16 while decoding into the result,
+    before discarding line breaks. Delayed clipboard rendering can dispatch
     messages, so recheck focus, mount, revision and selection before
     replacing text. Check secure input associations around a private paste.
   - Run the [Unicode transfer test](../host/windows/form/tests/clipboard.rs)
-    on its own noninteractive window station. On the interactive desktop,
+    on its own noninteractive window station. Check the exact limit and a
+    cut one unit over. A refusal must preserve the selection, document
+    and clipboard sequence. Test a 1 MiB selection of Han characters
+    and a 16 MiB selection of ASCII, each with two newlines and an emoji.
+    For these cases, keep Rust allocation requests below 64 KiB for Copy
+    and below the UTF-8 result length plus 64 KiB for Paste. Exclude
+    the Windows block from these counts. On the interactive desktop,
     verify that copy, cut and undo on a selected code leave the mask and
     clipboard sequence unchanged. Test delayed rendering by moving
     the caret and changing focus before returning synthetic paste data.
