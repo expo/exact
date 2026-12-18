@@ -627,14 +627,16 @@ Check the sole’s height above ground midway through a swing. Seeking each tick
 grips in `Producer::frame`. A hand can swing in an arc between ticks. Moving
 the cable end along a straight line between tick positions misses that arc.
 
-Give your cable producer the `AnimationState` from `Solids::animated_models`.
-In `Producer::register`, reserve two `vec4f` values with
+Add a `CableEnd` look to each character's world instance with its end number
+(0 or 1) and model. Give your cable producer the `AnimationState` from
+`Solids::animated_models`. In `Producer::register`, call `r.look::<CableEnd>()`
+and reserve two `vec4f` values with
 `r.frame_buffer(5, 32, exact_gpu_device::Stages::Vertex)`.
 
-On each world instance, add a look that identifies the cable end (0 or 1)
-and the model. In `Producer::sync`, store a grip for each end. [Look up the
-node on its model](#check-a-boot-between-ticks) whenever the model changes.
-Subscribe to each pose with `out.set(owner, 0, Draw::new(end).told_pose())`.
+In `Producer::sync`, process `changes.of::<CableEnd>()` for the world
+(`out.view().is_none()`). [Look up the node](#check-a-boot-between-ticks)
+on the character's model when it first appears or changes. Store a `Grip` for
+each end and subscribe to its pose with `out.set(owner, 0, Draw::new(end).told_pose())`.
 When the look disappears, clear its grip and call `out.remove(owner, 0)`.
 
 ```rust
