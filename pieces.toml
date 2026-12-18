@@ -1358,6 +1358,7 @@ grow = [
   [205, "Sort declared sheet detents for UIKit, keep bar refresh (via selected hook) and readout animations off frame acknowledgments, and share container autoresizing masks between NativeMount and TabBarHost."],
   [157, "Keep UIKit configured button state, disabled fills, blank large titles across chrome and arranged panes, and selected context or edit menu hit targets sound."],
   [181, "Mount passive header status readouts as custom UIKit bar items via plan-selected ChromeReadout hooks, preserve their accessibility, announcements, and lifecycle across updates, uncover, controller pruning, and removals, and invalidate the bar when a node leaves."],
+  [223, "Keep realized UIKit tab stacks attached, populate bar items before push, nominate a lone native root scroll view, and skip full route placement on fixed-bounds cover inset updates."],
 ]
 
 [[piece]]

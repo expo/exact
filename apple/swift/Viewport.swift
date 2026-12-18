@@ -796,3 +796,8 @@ private func sendViewportSample<T: UIView>(
 @inline(__always) private func searchScrollRoute<T: UIView>(_ view: T) -> UInt32? { nil }
 
 @inline(__always) private func sampleViewGeometry<T: UIView>(_: T) -> Bool { false }
+
+@MainActor
+func isFixedCoverViewport(_ session: SessionView) -> Bool {
+  session.bounds.size == session.viewport && session.viewportCover
+}
