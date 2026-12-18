@@ -24,7 +24,6 @@ pub mod providers;
 pub mod regions;
 #[cfg(feature = "script")]
 pub mod script;
-#[cfg(feature = "transfers")]
 mod transfers;
 pub mod workspace;
 mod world;
@@ -33,7 +32,7 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use images::{origin as http_origin, png, raster, Images, Raster};
+pub use images::{origin as http_origin, png, png_pixels, raster, Images, Raster};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -125,8 +124,8 @@ pub enum Provider {
     Documents,
     Regions,
     Plain,
-    #[cfg(feature = "transfers")]
     Transfer,
+    DataTransfer(DataWindow),
     Commands,
     World(World),
     Origin,
@@ -156,6 +155,13 @@ fn interactions(plan: &Plan) -> (bool, bool) {
     presenter_interactions(plan, false)
 }
 
+fn command_control(name: &str) -> bool {
+    matches!(
+        name,
+        "select" | "checkbox" | "switch" | "range" | "date" | "time"
+    ) || (cfg!(feature = "commands") && name == "file")
+}
+
 fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
     use PropId::*;
     let mut motion = false;
@@ -170,10 +176,7 @@ fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
                 if let Some(id) =
                     exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
                 {
-                    commands |= matches!(
-                        plan.str(exact_plan::StrId(id)),
-                        "select" | "checkbox" | "switch" | "range"
-                    );
+                    commands |= command_control(plan.str(exact_plan::StrId(id)));
                 }
             }
             _ => {}
@@ -189,7 +192,7 @@ fn presenter_interactions(plan: &Plan, drawing: bool) -> (bool, bool) {
     (motion, commands)
 }
 
-pub use presenter::MotionWindow;
+pub use presenter::{DataWindow, MotionWindow};
 mod presenter;
 
 #[derive(Deserialize)]
@@ -592,15 +595,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
     #[cfg(feature = "transfers")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
-    #[cfg(feature = "transfers")]
     if transfers::requested(p) {
-        if presenter != Provider::Transfer {
-            return Err(
-                "Linux transfers need a self-contained desktop window without gesture bindings"
-                    .into(),
-            );
+        #[cfg(not(feature = "transfers"))]
+        return Err("Linux transfers need a transfer presenter".into());
+        #[cfg(feature = "transfers")]
+        {
+            if !presenter.transfers() {
+                return Err("Linux transfers need a compatible window without gestures".into());
+            }
+            transfers::validate(p)?;
         }
-        transfers::validate(p)?;
     }
     #[cfg(feature = "drawing-activities")]
     let drawing = presenter.has_drawing();
@@ -816,11 +820,21 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                 _ => {}
             }
         }
+        #[cfg(feature = "commands")]
+        if control == Some("file") {
+            checked_bindings.extend(n.bindings.iter().filter_map(|id| {
+                let b = p.binding(id);
+                (b.kind == BindingKind::Prop
+                    && matches!(
+                        PropId::from_wire(b.id),
+                        Some(PropId::Accept | PropId::Multiple)
+                    ))
+                .then_some(id.0)
+            }));
+        }
         if kind == NodeType::Control
-            && !matches!(
-                control,
-                Some("button" | "progress" | "select" | "checkbox" | "switch" | "range")
-            )
+            && !control
+                .is_some_and(|name| matches!(name, "button" | "progress") || command_control(name))
         {
             return Err("unsupported Linux control type".into());
         }
@@ -1028,7 +1042,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &App, p: &Plan) -> Result<()
                     continue;
                 }
                 #[cfg(feature = "transfers")]
-                if presenter == Provider::Transfer && transfers::property(prop) {
+                if presenter.transfers() && transfers::property(prop) {
                     continue;
                 }
                 if prop == BackgroundMaterial {

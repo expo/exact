@@ -51,6 +51,7 @@ object AndroidHybridRegressionTest {
             println("Owner delivery passed")
             return
         }
+        testOwnerGateCommands()
         testOwnerResultsBeforeDraw()
         val raw = "demo://open/a?token=+&next=%2F#é"
         val template = "/inbox?received=%s"
@@ -62,6 +63,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, null, false), "unclaimed scheme")
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
+        testPickerButtons { emptyScene().bytes() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
@@ -146,6 +148,27 @@ object AndroidHybridRegressionTest {
         store.setting("value", "null", 4)
         check(applied == 1)
         check(SettingsNative(preferences).setting("value", null, 4) == "null")
+    }
+
+    private fun testOwnerGateCommands() {
+        val owner = OwnerGate("commands")
+        val seen = mutableListOf<Int>()
+        val closed = CountDownLatch(1)
+        val first = Runnable { seen.add(1) }
+        try {
+            check(owner.post(first))
+            owner.execute { seen.add(2) }
+            check(owner.post { seen.add(3) })
+        } finally {
+            owner.close {
+                seen.add(4)
+                closed.countDown()
+            }
+        }
+        check(!owner.post(first))
+        check(owner.submitSync { 5 } == null)
+        check(closed.await(5, TimeUnit.SECONDS))
+        requireHybridEquals(listOf(1, 2, 3, 4), seen, "owner commands before teardown")
     }
 
     private fun testOwnerResultsBeforeDraw() {
@@ -452,7 +475,7 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int) {
+        fun style(flags: Int, lines: Int = 0) {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
@@ -460,8 +483,10 @@ object AndroidHybridRegressionTest {
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
             buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            if (lines > 1) buf.putInt(lines)
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
+            requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf)
@@ -469,6 +494,10 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
+        style(0x8f, 2)
+        style(0x8f, 3)
+        check(!label.singleLine && label.ellipsize)
+        requireHybridEquals(label.text, label.layoutText(label.text), "keep hard breaks")
         style(0x0f)
         check(!label.singleLine && !label.ellipsize)
         requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")

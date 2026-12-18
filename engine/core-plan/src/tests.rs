@@ -6,6 +6,10 @@ use std::{collections::BTreeSet, path::Path};
 mod dynamic_style;
 #[path = "../../core-link/src/grid.rs"]
 mod grid;
+#[path = "inspection_tests.rs"]
+mod inspection_tests;
+#[path = "paint_tests.rs"]
+mod paint_tests;
 
 #[test]
 fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
@@ -85,6 +89,41 @@ pub(crate) fn admit(plan: &Plan) -> Result<Admission, String> {
 
 pub(crate) fn boot(plan: &Plan, session_id: u64, space: Constraints) -> Result<Session, String> {
     boot_selected(plan, session_id, space, "/", 0.0, DYNAMIC)
+}
+
+#[test]
+fn mounted_handlers_keep_distinct_programs_across_slot_pages() {
+    use exact_plan::{EventKind, SlotsId};
+    let mut source = String::from(
+        r#"component App
+  state total = 0
+  action set(n: number)
+    total = n
+  action add(n: number)
+    total = total + n
+  view
+    column
+      button "Set" press=set(5) testId="set"
+"#,
+    );
+    for _ in 0..exact_core::slot::PAGE_SIZE {
+        source.push_str("      text \"gap\"\n");
+    }
+    source.push_str("      button \"Add\" press=add(total + 2) testId=\"add\"\n");
+    let plan = contract::compile(&source).unwrap();
+    let mut session = boot(&plan, 1, Constraints::new(20480, 40960)).unwrap();
+    let set = session.target("set").unwrap();
+    let add = session.target("add").unwrap();
+    assert!(add.slot - set.slot >= exact_core::slot::PAGE_SIZE as u32);
+    let stale = exact_core::SlotId {
+        generation: add.generation + 1,
+        ..add
+    };
+    assert_eq!(session.node_site(stale), None);
+    for (site, want) in [(set, 5.), (add, 12.), (add, 26.), (set, 5.)] {
+        session.dispatch(site, EventKind::Press, None).unwrap();
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Number(want)));
+    }
 }
 
 fn hello() -> Plan {
@@ -1205,6 +1244,56 @@ fn clip_rule_needs_a_literal_on_a_vector_node() {
 }
 
 #[test]
+fn bundled_actions_borrow_the_validated_pool_through_dispatch() {
+    use exact_plan::{ActionsId, SlotsId};
+    const TABLES: u128 = DYNAMIC.inspection_tables::<{ u32::MAX }>();
+    let mut plan = contract::compile(
+        r#"component App
+  state n = 0
+  action add
+    n = n + 1
+  action reset
+    n = 0
+  view
+    text "Ready"
+"#,
+    )
+    .unwrap();
+    plan.data.to_mut().extend(Value::Number(7.).to_bytes());
+    let bytes: &'static [u8] = plan.encode().leak();
+    let input = PlanInput::decode_mapped::<TABLES>(bytes).unwrap();
+    let admitted = Admitted::<true, { u32::MAX }>::new(input, DYNAMIC).unwrap();
+    let decoded = admitted.plan();
+    assert!(bytes.as_ptr_range().contains(&decoded.code.as_ptr()));
+    assert!(bytes.as_ptr_range().contains(&decoded.data.as_ptr()));
+    assert!(!decoded.nodes.is_lent() && !decoded.bindings.is_lent());
+    assert_eq!(decoded.encode(), bytes);
+    plan.each_code(&mut |range| {
+        assert_eq!(decoded.code(range), plan.code(range));
+    });
+    let mut session = admitted
+        .boot(1, Constraints::new(20480, 40960), "/", 0.)
+        .unwrap();
+    drop(admitted);
+    for (id, expected) in [(0, 1.), (0, 2.), (1, 0.), (0, 1.)] {
+        session.action(ActionsId(id), &[]).unwrap();
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Number(expected)));
+    }
+
+    let pc = plan.actions[1].body.offset as usize;
+    plan.code.to_mut()[pc] = u8::MAX;
+    for offset in [pc as u32, plan.code.len() as u32, u32::MAX] {
+        plan.actions[1].body.offset = offset;
+        let bad: &'static [u8] = plan.encode().leak();
+        let expected = PlanInput::decode::<TABLES>(bad).err().unwrap();
+        assert_eq!(
+            PlanInput::decode_mapped::<TABLES>(bad).err(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn decoded_input_rechecks_the_selected_mask_and_any_detached_plan() {
     use exact_plan::table_id::ALL_MASK;
     type Product = Admitted<true, { u32::MAX }>;
@@ -1339,134 +1428,4 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
-}
-
-#[test]
-fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
-    let plan = contract::compile(
-        r#"component App:
-  state on = true
-  state axis = "auto"
-  view:
-    view display="flex" direction="rtl":
-      view display="grid" grid-template-columns="1fr"
-      button -exact-press-haptic="selection":
-        text "Save" text-align="start"
-      view overflow-x=axis overflow-y="hidden"
-      view direction=(on ? "rtl" : "ltr"):
-        button "Next"
-"#,
-    )
-    .unwrap();
-    let links = Links {
-        product: Some(&Product {
-            flex: false,
-            grid: false,
-            buttons: true,
-            bound_edges: &[],
-        }),
-        ..DYNAMIC
-    };
-    let mut sites = Vec::new();
-    let report = links
-        .admit_on(AdmissionHost::AppKit, &plan, |at, key| {
-            sites.push((at, key.to_owned()));
-        })
-        .unwrap();
-    use exact_plan::{BindingsId, NodesId};
-    use AdmissionSite::{Binding, NodeBinding};
-    assert_eq!(
-        report.missing,
-        [
-            ("layout.button-text-direction", 2),
-            ("layout.solver.flex", 1),
-            ("layout.solver.grid", 1),
-            ("style-binding.computed", 1),
-            ("style-binding.control-inheritance", 1),
-            ("value.style.press_haptic", 1),
-        ]
-        .into_iter()
-        .map(|(key, n)| (key.to_owned(), n))
-        .collect()
-    );
-    let mut expected: Vec<_> = [4, 5, 6, 15, 16, 17]
-        .map(|i| (Binding(BindingsId(i)), "style-binding.implied".to_owned()))
-        .into();
-    expected.extend([
-        (
-            NodeBinding(NodesId(2), BindingsId(9)),
-            "value.style.press_haptic".to_owned(),
-        ),
-        (
-            NodeBinding(NodesId(4), BindingsId(12)),
-            "style-binding.computed".to_owned(),
-        ),
-    ]);
-    assert_eq!(sites, expected);
-}
-
-#[test]
-fn deferred_overflow_reports_once_per_used_wire_binding_across_pages() {
-    let mut plan = contract::compile(
-        r#"component App:
-  state axis = "auto"
-  view:
-    view overflow-x=axis
-"#,
-    )
-    .unwrap();
-    let row = plan.binding(exact_plan::BindingsId(0));
-    plan.bindings.to_mut().resize(4100, row);
-    let mut node = plan.node(exact_plan::NodesId(0));
-    for i in [4096, 0, 4095, 4096] {
-        node.bindings.start = i;
-        plan.nodes.to_mut().push(node);
-    }
-    let mut sites = Vec::new();
-    let links = Links {
-        styles: None,
-        ..DYNAMIC
-    };
-    let report = links
-        .admit_with_binding_sites(&plan, |id, key| sites.push((id.0, key.to_owned())))
-        .unwrap();
-    let key = "style-binding.computed";
-    assert_eq!(sites, [0, 4096, 4095].map(|i| (i, key.to_owned())));
-    assert_eq!(report.missing, [(key.to_owned(), 3)].into());
-}
-
-#[test]
-fn repeated_caption_styles_keep_the_same_verdict_across_binding_pages() {
-    let mut plan = contract::compile(
-        r#"component App:
-  view:
-    view direction="rtl" display="flex":
-      button:
-        text "First" text-align="center"
-      view display="grid" grid-template-columns="1fr" text-align="start"
-      button:
-        text "Last" text-align="center"
-"#,
-    )
-    .unwrap();
-    let verdict = |plan: &Plan| {
-        let mut sites = Vec::new();
-        let report = DYNAMIC
-            .admit_on(AdmissionHost::AppKit, plan, |site, key| {
-                sites.push((site, key.to_owned()));
-            })
-            .unwrap();
-        assert!(report.missing.is_empty(), "{:?}", report.missing);
-        assert_eq!(report.used["layout.button-text-direction"], 2);
-        (report.used, sites)
-    };
-    // The same declarations can be referenced on either side of a page boundary.
-    let last = plan.nodes.len() - 1;
-    let span = plan.nodes.to_mut()[last].bindings;
-    let rows: Vec<_> = span.iter().map(|id| plan.binding(id)).collect();
-    plan.bindings.to_mut().resize(4095, rows[0]);
-    plan.bindings.to_mut().extend(rows);
-    let within = verdict(&plan);
-    plan.nodes.to_mut()[last].bindings.start = 4095;
-    assert_eq!(within, verdict(&plan));
 }
