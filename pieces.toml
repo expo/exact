@@ -3632,6 +3632,7 @@ grow = [
   [65, "Reuse Windows wrap offsets with their layout and move text ranges across a paragraph in one lookup (LLP 1197 D2)."],
   [29, "Share indexed paragraph jumps between Windows keyboard selection and UI Automation while counting measured wraps (LLP 1197 D2)."],
   [49, "Keep visible Windows glyphs and strikethroughs in draw order and distinguish styled font requests and brushes during edits (LLP 1197 D2)."],
+  [5, "Recognize five more scripts when sampling repeated Windows font requests (LLP 1197 D2)."],
 ]
 
 [[piece]]
