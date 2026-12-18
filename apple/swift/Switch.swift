@@ -2,7 +2,7 @@ import UIKit
 
 @_cdecl("exact_uikit_switch_metrics")
 @MainActor public func exactUIKitSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
-  let size = SceneSwitch().fittedSize
+  let size = UISwitch().sizeThatFits(.zero)
   out.pointee.width = Float(size.width)
   out.pointee.height = Float(size.height)
 }
@@ -21,14 +21,11 @@ final class SceneSwitch: UISwitch {
     preconditionFailure("create SceneSwitch programmatically")
   }
 
-  // UIKit can make the frame wider than intrinsicContentSize.
-  fileprivate var fittedSize: CGSize { sizeThatFits(.zero) }
-
-  /// Center the fitted control even when the author gives it a larger box.
+  // UIKit can draw the switch wider than intrinsicContentSize.
   override var frame: CGRect {
     get { super.frame }
     set {
-      let size = fittedSize
+      let size = sizeThatFits(.zero)
       super.frame = CGRect(
         x: newValue.midX - size.width / 2, y: newValue.midY - size.height / 2,
         width: size.width, height: size.height)
