@@ -4,10 +4,12 @@ use std::fmt::Write;
 impl SwiftHooks {
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         if !self.radio_segments {
-            out.push_str(r#"struct RadioGroups {
+            out.push_str(
+                r#"struct RadioGroups {
   @inline(__always) func dispose() {}
 }
-"#);
+"#,
+            );
         } else if self.scroll_touch {
             out.push_str("extension RadioSegments: SceneTapTarget {}\n");
         }
