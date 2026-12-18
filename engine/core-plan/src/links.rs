@@ -422,8 +422,10 @@ pub const CLIPBOARD_WRITER: u32 = 4;
 /// test that asserts it (LLP 1172.008.001 D2). Admission-only; the style link selects
 /// STYLED at this position in the engine mask.
 pub const WAKELOCK: u32 = 8;
-/// Admission only. The executable selection derives BOUND_STYLE independently.
-pub const ORIENTATIONLOCK: u32 = 16;
+/// Admission only. BOUND_STYLE takes this position in the executable selection.
+pub const TEXT_ROOT: u32 = 16;
+/// Admission only. The executable selection derives MOUNTED_STYLE independently.
+pub const ORIENTATIONLOCK: u32 = 32;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -501,7 +503,8 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
     }
     assert!(LITERAL_COLOURS & DECODE_COMPONENTS == 0);
     let providers = CLIPBOARD_WRITER | WAKELOCK | ORIENTATIONLOCK;
-    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | providers) == 0);
+    assert!(providers & TEXT_ROOT == 0);
+    assert!(mask & (LITERAL_COLOURS | DECODE_COMPONENTS | TEXT_ROOT | providers) == 0);
     assert!(
         mask & (CARRIED | SCHEDULED | STATEFUL | STYLED | BOUND_STYLE | MOUNTED_STYLE | BORDERS)
             == 0
