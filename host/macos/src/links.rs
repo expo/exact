@@ -58,6 +58,11 @@ func workerTextFrame(
     }
     swift.push_str(&updates::hooks(delivery, ibex));
     crate::launch::emit(&selected.launch, &mut swift);
+    if selected.archive_plan.root_settings && !selected.origin {
+        swift.push_str(include_str!("../swift/ProbeSettings.swift"));
+    } else {
+        swift.push_str("@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
+    }
     if selected.origin {
         header.push_str("#include \"Origin.h\"\n");
     }
