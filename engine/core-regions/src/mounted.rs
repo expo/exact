@@ -2,7 +2,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use alloc::{collections::BTreeMap, rc::Rc};
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc};
 use core::cell::RefCell;
 use exact_core::{slot::PagedColumn, SlotId};
 use exact_core_eval::{Scope, Step, Trap};
@@ -12,24 +12,30 @@ type Lower = fn(&[u8]) -> Result<Vec<Step>, String>;
 
 /// Code rows checked at boot and kept only once run: an untrusted plan is refused at
 /// open as before, but a body costs no retained memory until its first evaluation (P9).
+/// Identical bytecode shares its lowered steps when run.
 #[derive(Default)]
-pub struct Bodies(Option<Lower>, RefCell<BTreeMap<u32, Rc<[Step]>>>);
+pub struct Bodies(Option<Lower>, RefCell<BTreeMap<Box<[u8]>, Rc<[Step]>>>);
 
 impl Bodies {
     pub fn new<'p>(lower: Lower, all: impl Iterator<Item = &'p [u8]>) -> Result<Self, String> {
-        let mut seen = alloc::collections::BTreeSet::new(); // A shared code range is checked once.
-        let mut fresh = all.filter(|bytes| seen.insert((bytes.as_ptr(), bytes.len())));
+        let mut seen = alloc::collections::BTreeSet::new(); // Identical bytecode is checked once.
+        let mut fresh = all.filter(|bytes| seen.insert(*bytes));
         fresh.try_for_each(|bytes| lower(bytes).map(drop))?;
         Ok(Self(Some(lower), RefCell::default()))
     }
     /// The steps of row `i`, whose code is `bytes`, lowered on first use.
-    pub fn get(&self, i: u32, bytes: &[u8]) -> Result<Rc<[Step]>, Trap> {
+    pub fn get(&self, _i: u32, bytes: &[u8]) -> Result<Rc<[Step]>, Trap> {
         let mut kept = self.1.borrow_mut();
-        if !kept.contains_key(&i) {
-            let steps = self.0.and_then(|lower| lower(bytes).ok());
-            kept.insert(i, steps.ok_or(Trap::Malformed { pc: 0 })?.into());
+        if let Some(steps) = kept.get(bytes) {
+            return Ok(steps.clone());
         }
-        Ok(kept[&i].clone())
+        let steps: Rc<[Step]> = self
+            .0
+            .and_then(|lower| lower(bytes).ok())
+            .ok_or(Trap::Malformed { pc: 0 })?
+            .into();
+        kept.insert(Box::from(bytes), steps.clone());
+        Ok(steps)
     }
 }
 
@@ -185,4 +191,21 @@ fn named_event(p: &Plan, site: NodesId, text: &str) -> Result<(ActionsId, Vec<Va
         })
         .collect::<Result<_, _>>()?;
     Ok((h.action, values))
+}
+
+#[test]
+fn repeated_bodies_share_steps_without_merging_distinct_programs() {
+    use exact_plan::Opcode::{Bool, Return};
+    let yes = [Bool as u8, 1, Return as u8];
+    let no = [Bool as u8, 0, Return as u8];
+    let bodies = Bodies::new(
+        exact_core_eval::lower,
+        [&yes[..], &no[..], &yes[..]].into_iter(),
+    )
+    .unwrap();
+    let a = bodies.get(0, &yes).unwrap();
+    let b = bodies.get(1, &no).unwrap();
+    let c = bodies.get(2, &yes).unwrap();
+    assert!(!Rc::ptr_eq(&a, &b));
+    assert!(Rc::ptr_eq(&a, &c));
 }
