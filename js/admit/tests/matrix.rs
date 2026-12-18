@@ -596,6 +596,28 @@ fn digest_requires_a_direct_call_and_crypto_grant() {
 }
 
 #[test]
+fn seeded_array_annotations_leave_runtime_keys_checked() {
+    let src = r#"
+        export function collect(key: number, first: string[], ...args: unknown[]): unknown[] {
+            const result: unknown[] = [first, ...args];
+            return result;
+        }
+    "#;
+    let check = |source| admit_source(source, ModuleOrigin::AppAuthored, Default::default());
+    let report = check(src);
+    assert!(report.passed(), "{report:?}");
+
+    let indexed = src.replace("return result", "return [result[key]]");
+    let report = check(&indexed);
+    let [key] = report.findings.as_slice() else {
+        panic!("{report:?}");
+    };
+    assert_eq!(key.symbol, "[<dynamic>]");
+    assert_eq!(&indexed[key.byte_start..key.byte_end], "[key]");
+    assert!(!check("function f(args) { return args[]; }").passed());
+}
+
+#[test]
 fn seeded_numeric_indices() {
     let numeric = [
         "for (let i = 0; i < 2; i++) a[i] = i;",
