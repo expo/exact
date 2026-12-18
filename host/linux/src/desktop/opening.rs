@@ -76,8 +76,11 @@ impl Opening {
         let message = self.message;
         self.delay.set(Some(glib::spawn_future_local(async move {
             glib::timeout_future(Duration::from_millis(200)).await;
-            status.set_visible(true);
-            status.announce(message, gtk4::AccessibleAnnouncementPriority::Medium);
+            // The status may still be absent from the accessibility tree on first show.
+            if let Some(window) = status.root().and_downcast::<Window>() {
+                status.set_visible(true);
+                window.announce(message, gtk4::AccessibleAnnouncementPriority::Medium);
+            }
         })));
     }
 
