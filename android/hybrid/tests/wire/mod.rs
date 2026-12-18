@@ -39,6 +39,7 @@ pub struct Node {
     pub parent: u32,
     pub frame: [f32; 4],
     pub inert: bool,
+    pub autofocus: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub ax_value: u32,
@@ -79,6 +80,8 @@ pub struct Applied {
     pub encoded: usize,
     pub removed: usize,
     pub masks: HashMap<u32, u8>,
+    #[cfg(all(exact_native, exact_video))]
+    pub video: Option<exact_android::video::VideoTail>,
 }
 
 /// The node table built from every delta applied in order.
@@ -205,6 +208,7 @@ impl Mirror {
                 node.frame = [r.f32(), r.f32(), r.f32(), r.f32()];
                 let geometry = r.u8();
                 node.inert = geometry & 1 != 0;
+                node.autofocus = geometry & 16 != 0;
                 node.reports_scroll_x = geometry & 2 != 0;
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
@@ -375,6 +379,8 @@ impl Mirror {
                 self.glyph_lines.remove(&id);
             }
         }
+        #[cfg(all(exact_native, exact_video))]
+        let video_start = r.at;
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VIDEO_TAIL_MAGIC
         {
@@ -392,6 +398,11 @@ impl Mirror {
                 let _src = r.string();
             }
         }
+        #[cfg(all(exact_native, exact_video))]
+        let video = (r.at != video_start).then(|| {
+            exact_android::video::decode_video_tail(&bytes[video_start..r.at])
+                .expect("valid EXVD video tail")
+        });
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -479,6 +490,8 @@ impl Mirror {
             encoded: count,
             removed: removed.len(),
             masks,
+            #[cfg(all(exact_native, exact_video))]
+            video,
         }
     }
 

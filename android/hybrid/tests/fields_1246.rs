@@ -139,6 +139,9 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
         "hideSoftInputFromWindow(edit.windowToken, 0)",
         "override fun finishComposingText()",
         "BaseInputConnection.getComposingSpanStart",
+        "val value = edit.text ?: \"\"",
+        "!android.text.TextUtils.equals(value, binding.lastDispatchedText)",
+        "dispatchLiveTextEdit(id, binding, target, value.toString())",
         "binding.suppressWatch = true",
         "binding.suppressWatch = false",
         "val secureAtCapture = binding.isSecure",
@@ -155,6 +158,17 @@ fn android_field_host_source_contracts_and_line_caps_hold() {
             "ExactFieldHost.kt missing `{needle}`"
         );
     }
+
+    let retire = host.split_once("private fun retireExcept(").unwrap().1;
+    let clear = retire
+        .find(r#"setEditTextSafely(binding, "", preserveCursor = false)"#)
+        .unwrap();
+    let before_clear = &retire[..clear];
+    assert!(before_clear.contains("edit.autofocusOnWindowFocus = null"));
+    assert!(before_clear.contains("edit.onCompositionChanged = null"));
+    assert!(before_clear.contains("scene.nodes[id]?.generation == binding.generation"));
+    assert!(before_clear.contains("flushChangeDraft(id, binding)"));
+    assert!(before_clear.contains(r#"recordEngineText(binding, "")"#));
 
     // ExactActivity syncs native fields whenever live editable nodes exist so ancestor shifts / overlays update EditText.
     assert!(

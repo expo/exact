@@ -115,6 +115,22 @@ internal fun applyAccessibilityNodeRoleAndRange(info: AccessibilityNodeInfo, nod
     }
 }
 
+internal fun SceneState.beginFieldMounts(whole: Boolean): Map<Int, Int>? {
+    autofocusRequests = null
+    // A theme refresh replaces the scene objects without remounting the editors.
+    if (!whole || editableIds.isEmpty()) return null
+    return editableIds.associateWith { nodes.getValue(it).generation }
+}
+
+internal fun SceneState.takeAutofocus(live: Set<Int>): Int? {
+    val requests = autofocusRequests ?: return null
+    autofocusRequests = null
+    return requests.firstOrNull { id ->
+        val node = nodes.getValue(id)
+        id in live && !node.isDisabled && !node.isReadonlyField && !isEffectivelyAxHidden(id)
+    }
+}
+
 internal class SavedScroll(
     val gen: Int,
     val x: Float,
@@ -132,6 +148,15 @@ internal class ScrollRequest(
 ) {
     val writeX = left != null && left != previous?.left
     var writeY = top != null && top != previous?.top
+}
+
+// A command-only delta may reuse the preceding revision. Before reusing a
+// stamp, clear it from both the node records and the authored scroll requests.
+internal fun SceneState.nextApplyStamp(): Int {
+    if (applyStamp != Int.MAX_VALUE) return applyStamp + 1
+    for (node in nodes.values) node.lastApplyStamp = 0
+    scrollRequests?.values?.forEach { it.stamp = 0 }
+    return 1
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {
