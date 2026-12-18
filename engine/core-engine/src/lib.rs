@@ -1057,12 +1057,6 @@ where
         let arrival = queued.arrival;
         #[cfg(exact_core_no_std)]
         let arrival = None;
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
-        let turn_index = self.recorded();
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
         #[cfg(all(
             feature = "development",
@@ -1074,7 +1068,7 @@ where
             let dev_secure = secure;
             #[cfg(not(exact_native))]
             let dev_secure = false;
-            self.patch_dev_detail(turn_index, target, handler, old, dev_secure);
+            self.describe_last_turn(target, handler, old, dev_secure);
         }
         if due_verdict != Verdict::Accepted {
             due_verdict

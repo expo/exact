@@ -228,8 +228,8 @@ impl DevState {
         }
     }
 
-    fn at_node(&mut self, declaration: u32) -> Option<Source> {
-        let site = self.locations.table.get(0, u64::from(declaration))?;
+    pub(super) fn source(&mut self, kind: u8, key: u64) -> Option<Source> {
+        let site = self.locations.table.get(kind, key)?;
         Some(intern_location(
             Path::new(&site.path),
             site.range,
@@ -440,7 +440,7 @@ where
             .map(|snap| snap.node_tokens(node))
             .unwrap_or_default();
         let dev = self.inspect.dev.as_mut()?;
-        let source = dev.at_node(declaration)?;
+        let source = dev.source(0, u64::from(declaration))?;
         let instance = use_id.and_then(|u| {
             let (path, range) = dev.locations.uses.as_ref()?.get(ComponentUsesId(u))?;
             let path = path.to_path_buf();
@@ -653,58 +653,29 @@ where
         );
     }
 
-    pub(super) fn attach_write_sources(&mut self, writes: &mut [Write], pcs: &[Option<u64>]) {
-        let Some(dev) = self.inspect.dev.as_mut() else {
-            return;
-        };
-        for (write, pc) in writes.iter_mut().zip(pcs.iter()) {
-            let Some(raw) = *pc else {
-                continue;
-            };
-            let action = (raw >> 32) as u32;
-            let offset = raw & 0xffff_ffff;
-            let key = (u64::from(action) << 32) | offset;
-            if let Some(site) = dev.locations.table.get(1, key) {
-                write.source = Some(intern_location(
-                    Path::new(&site.path),
-                    site.range,
-                    &mut dev.files,
-                ));
-            }
-        }
-    }
-
-    pub(super) fn patch_dev_detail(
+    pub(super) fn describe_last_turn(
         &mut self,
-        index: u64,
         target: Option<String>,
         handler: Option<String>,
         old_slots: Vec<(String, String)>,
         secure: bool,
     ) {
-        let writes: Vec<String> = self
-            .log
-            .turns
-            .iter()
-            .rev()
-            .find(|t| t.index == index)
-            .map(|t| t.writes.iter().map(|w| w.slot.clone()).collect())
-            .unwrap_or_default();
-        let Some(dev) = &mut self.inspect.dev else {
+        let (Some(turn), Some(dev)) = (self.log.turns.last(), &mut self.inspect.dev) else {
             return;
         };
-        let Some(detail) = dev.details.get_mut(&index) else {
+        let Some(detail) = dev.details.get_mut(&turn.index) else {
             return;
         };
         detail.target = target;
         detail.handler = handler;
         let mask = cfg!(exact_native) && secure;
-        detail.old = writes
+        detail.old = turn
+            .writes
             .iter()
-            .map(|name| {
+            .map(|write| {
                 let before = old_slots
                     .iter()
-                    .find(|(slot, _)| slot == name)
+                    .find(|(slot, _)| slot == &write.slot)
                     .map(|(_, val)| val.clone());
                 if mask && before.is_some() {
                     Some("\"•••\"".into())
