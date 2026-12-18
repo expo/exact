@@ -206,7 +206,7 @@ composing a screen: One focal point. Emphasis is `buttonStyle="filled"`, not pai
     button("Log today", buttonStyle="filled")
 
 rules
-- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`.
+- Event payload follows captured args: text (field/`select`/date), bool (checkbox/switch), number (range), none (`press`/`submit`). `change=set(i.id)` calls `set(id, payload)`. An `input` or `change` action may take an `InputEvent` after the payload: `action edit(v: string, e: InputEvent)`.
 
 ```contract
 component App:
