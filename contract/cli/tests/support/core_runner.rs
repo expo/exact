@@ -383,6 +383,8 @@ pub struct PendingRequest {
 }
 
 struct SourceCall {
+    owner: Option<exact_core_plan::WorkTarget>,
+    forced: bool,
     target: String,
     source: String,
     args: Items,
@@ -615,16 +617,18 @@ impl<D: DataSource> Runner<D> {
                     forced: work.forced,
                 });
             }
-            let calls = self.engine.take_calls();
+            let calls = self.engine.take_source_calls();
             if calls.is_empty() {
                 break;
             }
-            for call in calls {
+            for (call, forced, owner) in calls {
                 let Ok(Value::List(items)) = Value::from_bytes(&call.args) else {
                     panic!("invalid arguments for {}", call.source);
                 };
                 let answer = self.data.answer(&mut self.store, &call.source, &items);
                 let source = SourceCall {
+                    owner,
+                    forced,
                     target: call.target,
                     source: call.source,
                     args: items,
@@ -649,7 +653,7 @@ impl<D: DataSource> Runner<D> {
                     ticket,
                     target: call.target.clone(),
                     request,
-                    forced: false,
+                    forced: call.forced,
                 });
                 self.in_flight.insert(
                     ticket,

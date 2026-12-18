@@ -1,8 +1,8 @@
 //! Dispatch, navigation, and explicit-landing hooks on [`CoreEngine`] for SSR and test harnesses
 //! (compiled only under the opt-in `ssr` feature; 0 B in native/mobile products).
 use crate::{input::WindowCommit, Capability, CoreEngine, DataPath};
-use exact_core_plan::Session;
-use exact_engine_api::{Cause, Event, Node, Reply, Verdict};
+use exact_core_plan::{Session, WorkTarget};
+use exact_engine_api::{Call, Cause, Event, Node, Reply, Verdict};
 use exact_plan::Value;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -182,5 +182,20 @@ where
     /// Return the canonical asked arguments held for root resource `name`, if any.
     pub fn resource_args_by_name(&self, name: &str) -> Option<&[Value]> {
         self.session.as_ref()?.resource_asked_by_name(name)
+    }
+}
+
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<true, EDITS, ROUTES, SELECT>
+{
+    /// An app source can decide which HTTP request to send only after the call is released.
+    pub fn take_source_calls(&mut self) -> Vec<(Call<Capability>, bool, Option<WorkTarget>)> {
+        self.map_calls(|engine, call, forced| {
+            let target = engine
+                .session
+                .as_ref()
+                .and_then(|s| s.work_target(call.capability.record));
+            (call, forced, target)
+        })
     }
 }
