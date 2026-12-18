@@ -9,9 +9,8 @@ pub unsafe extern "C" fn Java_exact_android_PlacementNative_scale(
     density: JFloat,
 ) {
     if let Some(session) = (handle as *mut Session).as_mut() {
-        session
-            .engine
-            .set_list_placement(true, 1. / f64::from(density));
+        let pixel = 1. / f64::from(density);
+        session.engine.set_list_placement(true, pixel);
     }
 }
 

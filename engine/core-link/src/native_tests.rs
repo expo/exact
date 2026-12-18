@@ -6,7 +6,7 @@ fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let start = code.label();
     code.place(start).jump(start);
     let wire = code.finish();
-    let bodies = BTreeSet::from([wire.as_slice()]);
+    let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
     let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
     assert!(err.contains("backward jump"), "{err}");
 }
@@ -54,10 +54,20 @@ fn android_placement_keeps_the_screen_and_clipboard_providers() {
 "#,
     )
     .unwrap();
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-        assert_eq!(
-            provider_mask(host, &plan),
-            exact_core_plan::WAKELOCK | exact_core_plan::CLIPBOARD_WRITER
-        );
-    }
+    assert_eq!(
+        provider_mask(AdmissionHost::AndroidCanvas, &plan),
+        exact_core_plan::WAKELOCK | exact_core_plan::CLIPBOARD_WRITER
+    );
+    // A build without screen support must refuse the same plan on both targets.
+    let links = |host| {
+        let target = NativeTarget {
+            host,
+            scene_admission: None,
+        };
+        emit_for(&plan, false, false, false, Some(target), false, false)
+    };
+    assert_eq!(
+        links(AdmissionHost::AndroidCanvas),
+        links(AdmissionHost::AndroidHybrid)
+    );
 }

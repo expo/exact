@@ -28,7 +28,7 @@ pub use native::{
     admit_ios, admit_ios_account, android_style_refusals, app_clipboard_writer, clipboard_writer,
     emit_appkit, emit_appkit_development, emit_module_development, emit_native,
     emit_native_with_colours, emit_uikit, emit_uikit_development, emit_uikit_with_sites,
-    AndroidStyleRefusal, UIKIT_PAINT_REPAIR,
+    enable_plan_updates, AndroidStyleRefusal, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod predicates;
@@ -128,6 +128,7 @@ const DYNAMIC_STYLES: StyleUnit = StyleUnit {
 /// no metric column and refuses a value one decides; [`dynamic`] is these links for a
 /// session in a column.
 pub const DYNAMIC: Links = Links {
+    decoder: exact_core_plan::Decoder::new(u32::MAX, exact_plan::code_pool::PAGING_AVAILABLE),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -462,7 +463,8 @@ fn emit_for_with_sites(
     module_development: bool,
     paint_gaps: &mut Vec<exact_plan::BindingsId>,
 ) -> Result<(String, bool), String> {
-    let host = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
+    let target = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
+    let host = target.presenter();
     // Admission and product emission must ask the same metric reader.
     let (style_links, column) = match (terminal_surface, literal_colours, host) {
         (true, _, _) => (terminal(), StyleColumn::Terminal),
@@ -476,7 +478,7 @@ fn emit_for_with_sites(
     }
     let providers = native::provider_mask(host, p);
     base_links.property_mask |= providers;
-    let admission = base_links.admit_on(host, p, |_, _| {})?;
+    let admission = base_links.admit_on(target, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, &admission.used, base_links.opcodes);
@@ -573,7 +575,7 @@ fn emit_for_with_sites(
             let own = (delivered.iter())
                 .map(|(region, _)| {
                     let row = &p.regions[*region as usize];
-                    let (subject, key) = (p.code(row.subject), p.code(row.key));
+                    let (subject, key) = (p.code_at(row.subject), p.code_at(row.key));
                     format!("({region}, &{subject:?}, &{key:?}), ")
                 })
                 .collect::<String>();
@@ -763,7 +765,7 @@ fn emit_for_with_sites(
     }
     writeln!(
         out,
-        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
+        "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::new({property_mask}, PAGED_CODE),\n    style_column: {style_column},\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
     )
     .unwrap();
     Ok((out, uses_data))
