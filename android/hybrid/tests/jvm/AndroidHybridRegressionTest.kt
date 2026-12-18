@@ -51,7 +51,10 @@ object AndroidHybridRegressionTest {
             println("Owner delivery passed")
             return
         }
+        testMeasurementKeepRules(java.io.File(args.single()).readText())
+        testOwnerGateCommands()
         testOwnerResultsBeforeDraw()
+        testVectorIconReuse()
         val raw = "demo://open/a?token=+&next=%2F#é"
         val template = "/inbox?received=%s"
         requireHybridEquals(
@@ -62,6 +65,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, null, false), "unclaimed scheme")
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
+        testPickerButtons { emptyScene().bytes() }
         testRecycledNodeDropsText()
         testTruncatedEntriesTailThrowsFailClosed()
         testTruncatedExglTailThrowsWithoutMutatingTier2Host()
@@ -88,9 +92,85 @@ object AndroidHybridRegressionTest {
         testFieldBackgroundResolutionAndWireTransitions()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
+        testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
+    }
+
+    private fun testRootSettingsEntry() {
+        check(ROOT_SETTINGS)
+        val type = SettingsNative::class.java
+        val entry = type.getDeclaredMethod("createApp", ByteArray::class.java)
+        check(java.lang.reflect.Modifier.isNative(entry.modifiers))
+        check(!java.lang.reflect.Modifier.isStatic(entry.modifiers))
+        check(entry.returnType == Long::class.javaPrimitiveType)
+        val callback = type.getDeclaredMethod(
+            "setting", String::class.java, String::class.java, Int::class.javaPrimitiveType,
+        )
+        check(callback.returnType == String::class.java)
+
+        val entries = mutableMapOf<String, Any>("wrong" to 4, "large" to "12345")
+        var pending: Pair<String, String>? = null
+        var applied = 0
+        val editorType = android.content.SharedPreferences.Editor::class.java
+        val editor = java.lang.reflect.Proxy.newProxyInstance(
+            type.classLoader, arrayOf(editorType),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "putString" -> {
+                    pending = (args[0] as String) to (args[1] as String)
+                    proxy
+                }
+                "apply" -> {
+                    val (key, value) = checkNotNull(pending)
+                    entries[key] = value
+                    pending = null
+                    applied++
+                    null
+                }
+                else -> error("unexpected editor call: $method")
+            }
+        }
+        val preferencesType = android.content.SharedPreferences::class.java
+        val preferences = java.lang.reflect.Proxy.newProxyInstance(
+            type.classLoader, arrayOf(preferencesType),
+        ) { _, method, args ->
+            when (method.name) {
+                "edit" -> editor
+                "getString" -> entries[args[0] as String] as String?
+                else -> error("unexpected preference call: $method")
+            }
+        } as android.content.SharedPreferences
+        val store = SettingsNative(preferences)
+        check(store.setting("missing", null, 4) == null)
+        check(store.setting("wrong", null, 4) == null)
+        check(store.setting("large", null, 4) == null)
+        check(applied == 0)
+        store.setting("value", "null", 4)
+        check(applied == 1)
+        check(SettingsNative(preferences).setting("value", null, 4) == "null")
+    }
+
+    private fun testOwnerGateCommands() {
+        val owner = OwnerGate("commands")
+        val seen = mutableListOf<Int>()
+        val closed = CountDownLatch(1)
+        val first = Runnable { seen.add(1) }
+        try {
+            check(owner.post(first))
+            owner.execute { seen.add(2) }
+            check(owner.post { seen.add(3) })
+        } finally {
+            owner.close {
+                seen.add(4)
+                closed.countDown()
+            }
+        }
+        check(!owner.post(first))
+        check(owner.submitSync { 5 } == null)
+        check(closed.await(5, TimeUnit.SECONDS))
+        requireHybridEquals(listOf(1, 2, 3, 4), seen, "owner commands before teardown")
     }
 
     private fun testOwnerResultsBeforeDraw() {
@@ -218,6 +298,40 @@ object AndroidHybridRegressionTest {
     }
 
     private fun ByteBuffer.bytes() = array().copyOf(position())
+
+    private fun testVectorIconReuse() {
+        val cache = VectorIconCache<Any>()
+        val record = Any()
+        var paints = 0
+        fun icon(
+            source: Any = record,
+            width: Float = 42.25f,
+            height: Float = 40f,
+            dark: Boolean = false,
+            ink: Int = -1,
+            part: Int = 0,
+        ) = cache.raster(source, width, height, dark, ink, part) { paints++ }
+
+        val first = checkNotNull(icon())
+        requireHybridEquals(43, first.width, "include the trailing partial pixel")
+        requireHybridTrue(icon() === first && paints == 1) { "aliases should share one raster" }
+        requireHybridTrue(icon(Any()) !== first && icon(dark = true) !== first && icon(ink = 0) !== first) {
+            "geometry, scheme and currentColor must each invalidate pixels"
+        }
+        requireHybridTrue(icon(part = -1) !== first && icon() === first) {
+            "a changed part paint must leave the original variant intact"
+        }
+        requireHybridTrue(icon(width = 42.5f) !== first && icon(height = 39.75f) !== first) {
+            "the viewport can change without the bitmap dimensions changing"
+        }
+        requireHybridEquals(null, icon(width = 512f), "large vectors stay on the path renderer")
+        requireHybridEquals(null, icon(height = Float.NaN), "invalid height cannot allocate a bitmap")
+        repeat(32) { icon(ink = it) }
+        requireHybridTrue(icon() !== first) { "old variants must be evicted" }
+        val last = icon()
+        cache.clear()
+        requireHybridTrue(icon() !== last) { "scene clear must release rasters" }
+    }
 
     private fun testNativeButtonCaption() {
         val scene = SceneState()
@@ -397,7 +511,7 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int) {
+        fun style(flags: Int, lines: Int = 0) {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
@@ -405,8 +519,10 @@ object AndroidHybridRegressionTest {
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
             buf.put(0.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
+            if (lines > 1) buf.putInt(lines)
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
+            requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf)
@@ -414,9 +530,29 @@ object AndroidHybridRegressionTest {
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
         style(0x4f)
         check(label.singleLine && !label.ellipsize)
+        style(0x8f, 2)
+        style(0x8f, 3)
+        check(!label.singleLine && label.ellipsize)
+        requireHybridEquals(label.text, label.layoutText(label.text), "keep hard breaks")
         style(0x0f)
         check(!label.singleLine && !label.ellipsize)
         requireHybridEquals("A line\nwith several words", label.layoutText(label.text), "normal wrapping")
+    }
+
+    // JNI looks these methods up by name. R8 sees no caller in a plain app.
+    private fun testMeasurementKeepRules(source: String) {
+        val rules = source.lineSequence().joinToString(" ") { it.substringBefore('#') }
+        fun checkMethod(owner: Class<*>, name: String) {
+            val method = owner.declaredMethods.single { it.name == name }
+            val arguments = method.parameterTypes.joinToString { it.typeName }
+            val signature = "public void $name($arguments);"
+            val members = rules.substringAfter("class ${owner.name} {", "").substringBefore('}')
+            requireHybridTrue(signature.filterNot(Char::isWhitespace) in members.filterNot(Char::isWhitespace)) {
+                "R8 must keep $signature in ${owner.name}"
+            }
+        }
+        checkMethod(TextMeasurer::class.java, "measure")
+        checkMethod(PlanTextMeasurer::class.java, "measureRuns")
     }
 
     private fun testParagraphRuns() {
@@ -924,14 +1060,19 @@ object AndroidHybridRegressionTest {
 
     private fun testScrollReportAxis() {
         val scene = SceneState()
-        fun publish(revision: Long, geometry: Int): SceneNode {
+        fun publish(
+            revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
+            whole: Boolean = revision == 1L, generation: Int = 1,
+        ): SceneNode {
             val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putLong(revision).putInt(1).put(if (revision == 1L) 1.toByte() else 0.toByte())
+            buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
             buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
-            buf.putInt(1).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
+            buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
             buf.putInt(FLAG_SCROLLS).putInt(0)
             buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
+            if (left != null) buf.putFloat(left)
+            if (top != null) buf.putFloat(top)
             // Both axes have travel, but the action receives just the authored axis.
             buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
             repeat(4) { buf.putInt(0) }
@@ -950,7 +1091,29 @@ object AndroidHybridRegressionTest {
         check(!column.moveScroll(50f, column.scrollY))
         check(column.moveScroll(50f, 64f))
         requireHybridEquals(64f, column.reportOffset, "vertical scroll ignores horizontal travel")
-        val inert = publish(3, 3)
+        val viewport = publish(3, 8, top = 160f)
+        check(viewport.scrollY == 160f && viewport.scrollX == 50f)
+        viewport.moveScroll(30f, 0f)
+        val restored = publish(4, 8, top = 160f, whole = true)
+        check(restored.scrollX == 30f && restored.scrollY == 0f)
+        restored.moveScroll(40f, 80f)
+        val both = publish(5, 12, left = 999f, top = 160f)
+        check(both.scrollX == 480f && both.scrollY == 80f)
+        check(scene.wroteScroll(1, true) && !scene.wroteScroll(1, false))
+        check(publish(6, 0).scrollY == 80f)
+        check(publish(7, 8, top = 160f).scrollY == 160f)
+        check(publish(8, 8, top = 0f).scrollY == 0f)
+        check(publish(9, 8, top = 999f).scrollY == 480f)
+        scene.nodes[1]!!.moveScroll(40f, 30f)
+        check(publish(10, 8, top = 999f, generation = 2).scrollY == 480f)
+        val horizontal = publish(11, 6, left = 12.5f, generation = 2)
+        check(horizontal.scrollY == 480f && horizontal.reportOffset == 12.5f)
+        horizontal.moveScroll(100f, 50f)
+        check(publish(12, 6, left = 12.5f, generation = 2).scrollX == 100f)
+        check(!scene.wroteScroll(1, true))
+        scene.resetOnDecodeFailure()
+        check(publish(13, 6, left = 12.5f, generation = 2, whole = true).scrollX == 12.5f)
+        val inert = publish(14, 3)
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)
@@ -1089,254 +1252,6 @@ object AndroidHybridRegressionTest {
         scene.applyDelta(singleScrollNodeDelta(4L, nodeGen = 4, renewed = false, textColor = 0, hasTextColor = false))
         val nextGen = scene.nodes[7]!!
         requireHybridEquals(0f, nextGen.scrollY, "generation bump drops saved scrollY")
-    }
-
-    private fun testNativeViewAndVideoGeometryProjectionParity() {
-        fun buildScene(leafKind: Int): SceneState {
-            val s = SceneState()
-            s.roots = intArrayOf(1)
-            s.nodes[1] = SceneNode(1).apply {
-                width = 400f
-                height = 800f
-                children = intArrayOf(2, 5, 6)
-            }
-            s.nodes[2] = SceneNode(2).apply {
-                parentId = 1
-                x = 12f
-                y = 20f
-                width = 240f
-                height = 180f
-                opacity = 0.85f
-                flags = FLAG_SCROLLS
-                scrollX = 15f
-                scrollY = 25f
-                children = intArrayOf(3, 4)
-            }
-            s.nodes[3] = SceneNode(3).apply {
-                parentId = 2
-                kind = leafKind
-                x = 30f
-                y = 40f
-                width = 160f
-                height = 120f
-                opacity = 0.9f
-            }
-            s.nodes[4] = SceneNode(4).apply {
-                parentId = 2
-                kind = leafKind
-                x = 30f
-                y = 500f
-                width = 100f
-                height = 60f
-            }
-            s.nodes[5] = SceneNode(5).apply {
-                parentId = 1
-                kind = leafKind
-                x = 10f
-                y = 260f
-                width = 120f
-                height = 80f
-                flags = FLAG_COVERED
-            }
-            s.nodes[6] = SceneNode(6).apply {
-                parentId = 1
-                kind = leafKind
-                x = 10f
-                y = 360f
-                width = 120f
-                height = 80f
-            }
-            return s
-        }
-
-        val transforms = HashMap<Int, GestureController.TransformState>()
-        transforms[2] = GestureController.TransformState().apply {
-            tx = 8f
-            ty = -4f
-            scale = 1.1f
-            opacity = 0.95f
-        }
-        transforms[3] = GestureController.TransformState().apply {
-            tx = 5f
-            ty = 10f
-            scale = 0.8f
-        }
-        transforms[6] = GestureController.TransformState().apply {
-            heightOverride = 0f
-        }
-        val tf: (Int) -> GestureController.TransformState? = { transforms[it] }
-
-        val videoScene = buildScene(KIND_VIDEO)
-        val nvScene = buildScene(KIND_NATIVE_VIEW)
-        val ids = setOf(3, 4, 5, 6)
-        val ancestors = computeNativeViewAncestorsGeometry(nvScene, ids)
-
-        val videoOrder = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
-        val nvOrder = ArrayList<Int>()
-        collectNativeViewPaintOrderGeometry(nvScene, ids, ancestors, nvOrder)
-        requireHybridEquals(videoOrder, nvOrder, "video and native-view paint order match")
-
-        fun assertClose(expected: Float, actual: Float, label: String) {
-            requireHybridTrue(kotlin.math.abs(expected - actual) <= 1e-4f) {
-                "$label: expected <$expected>, got <$actual>"
-            }
-        }
-        val vp3 = requireNotNull(ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[3]!!, transformFor = tf))
-        val np3 = requireNotNull(projectNativeViewGeometryCore(nvScene, nvScene.nodes[3]!!, transformFor = tf))
-        assertClose(vp3.leftDp, np3.leftDp, "leftDp parity")
-        assertClose(vp3.topDp, np3.topDp, "topDp parity")
-        assertClose(vp3.widthDp, np3.widthDp, "widthDp parity")
-        assertClose(vp3.heightDp, np3.heightDp, "heightDp parity")
-        assertClose(vp3.visLeft, np3.visLeft, "visLeft parity")
-        assertClose(vp3.visTop, np3.visTop, "visTop parity")
-        assertClose(vp3.visRight, np3.visRight, "visRight parity")
-        assertClose(vp3.visBottom, np3.visBottom, "visBottom parity")
-        assertClose(vp3.localClipLeftDp, np3.localClipLeftDp, "localClipLeftDp parity")
-        assertClose(vp3.localClipTopDp, np3.localClipTopDp, "localClipTopDp parity")
-        assertClose(vp3.localClipRightDp, np3.localClipRightDp, "localClipRightDp parity")
-        assertClose(vp3.localClipBottomDp, np3.localClipBottomDp, "localClipBottomDp parity")
-        assertClose(vp3.alpha, np3.alpha, "alpha parity")
-        assertClose(vp3.scale, np3.scale, "scale parity")
-        assertClose(vp3.rotationDeg, np3.rotationDeg, "rotationDeg parity")
-
-        for (culledId in intArrayOf(4, 5, 6)) {
-            requireHybridEquals(
-                null,
-                ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes[culledId]!!, transformFor = tf),
-                "video culled node $culledId",
-            )
-            requireHybridEquals(
-                null,
-                projectNativeViewGeometryCore(nvScene, nvScene.nodes[culledId]!!, transformFor = tf),
-                "native-view culled node $culledId",
-            )
-        }
-
-        for (scene in listOf(videoScene, nvScene)) {
-            scene.nodes.getValue(2).layoutSample = doubleArrayOf(20.0, 30.0, 220.0, 170.0)
-            scene.nodes.getValue(3).layoutSample = doubleArrayOf(45.0, 55.0, 130.0, 100.0)
-        }
-        val shown = requireNotNull(projectNativeViewGeometryCore(nvScene, nvScene.nodes.getValue(3), transformFor = { null }))
-        val video = requireNotNull(ExactVideoHost.projectVideoGeometry(videoScene, videoScene.nodes.getValue(3), transformFor = { null }))
-        assertClose(50f, shown.leftDp, "native view uses the displayed position through a scrolling parent")
-        assertClose(60f, shown.topDp, "displayed top")
-        assertClose(130f, shown.widthDp, "displayed width")
-        assertClose(100f, shown.heightDp, "displayed height")
-        assertClose(shown.leftDp, video.leftDp, "video follows the displayed frame")
-        assertClose(shown.widthDp, video.widthDp, "video follows the displayed width")
-
-        // Incoming route native-view conflict detection matches outgoing conflict fencing.
-        val pbScene = SceneState().apply {
-            roots = intArrayOf(1)
-            nodes[1] = SceneNode(1).apply {
-                width = 400f
-                height = 800f
-                children = intArrayOf(2, 3)
-            }
-            nodes[2] = SceneNode(2).apply {
-                parentId = 1
-                width = 400f
-                height = 800f
-                flags = FLAG_COVERED
-                children = intArrayOf(4)
-            }
-            nodes[3] = SceneNode(3).apply {
-                parentId = 1
-                width = 400f
-                height = 800f
-            }
-            nodes[4] = SceneNode(4).apply {
-                parentId = 2
-                kind = KIND_NATIVE_VIEW
-                width = 200f
-                height = 100f
-            }
-            val e1 = SceneEntry(1L, 2, 1, 0f, 0f, 0, 0, 0, 0, true, false, false, isBackTop = false, isBackIncoming = true)
-            val e2 = SceneEntry(2L, 3, 1, 0f, 0f, 1, 0, 0, 0, true, false, false, isBackTop = true)
-            entries.add(e1)
-            entries.add(e2)
-            entryByNode[2] = e1
-            entryByNode[3] = e2
-        }
-        val pbAncestors = computeNativeViewAncestorsGeometry(pbScene, setOf(4))
-        val pb = PredictiveBackController()
-        requireHybridEquals(true, pb.onStarted(pbScene, ExactPredictiveBack.EDGE_LEFT, 100f, false, false), "pb started")
-        requireHybridEquals(true, pb.anyIncomingMatches { pbAncestors.contains(it) }, "incoming native-view ancestor detected")
-        requireHybridEquals(false, pb.anyIncomingMatches { it == 3 }, "outgoing node is not incoming")
-
-        // Strict native-view occlusion ignores rounded or translucent overlays and honours opaque unrounded ones.
-        val occScene = SceneState().apply {
-            trackNativeViews = true
-            roots = intArrayOf(1)
-            nodes[1] = SceneNode(1).apply {
-                width = 300f
-                height = 300f
-                children = intArrayOf(2, 3)
-            }
-            nodes[2] = SceneNode(2).apply {
-                parentId = 1
-                kind = KIND_NATIVE_VIEW
-                width = 100f
-                height = 100f
-            }
-            nodes[3] = SceneNode(3).apply {
-                parentId = 1
-                width = 100f
-                height = 100f
-                bgColor = 0xFF000000.toInt()
-                radiusTL = 12f
-            }
-        }
-        val cover = occScene.nodes[3]!!
-        requireHybridEquals(
-            false,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true),
-            "rounded overlay must not hide native view behind punched canvas",
-        )
-        cover.radiusTL = 0f
-        cover.bgColor = 0xF5000000.toInt()
-        requireHybridEquals(
-            false,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true),
-            "translucent alpha-245 overlay must not hide native view",
-        )
-        cover.bgColor = 0xFF000000.toInt()
-        cover.width = 99f
-        requireHybridEquals(
-            false,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true),
-            "99dp overlay must not hide 100dp native view under strict containment tolerance",
-        )
-        cover.width = 100f
-        requireHybridEquals(
-            true,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
-            "fully opaque unrounded pointer-auto overlay hides covered native view",
-        )
-        cover.textFlags = 32 // pointer-events: none
-        requireHybridEquals(
-            false,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
-            "fully opaque pointer-events:none overlay must not hide interactive native view",
-        )
-        requireHybridEquals(
-            true,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = false),
-            "visual-only occlusion still recognises opaque pointer-events:none overlay",
-        )
-        occScene.nodes[4] = SceneNode(4).apply {
-            parentId = 3
-            width = 100f
-            height = 100f
-            bgColor = 0xFF000000.toInt()
-        }
-        cover.children = intArrayOf(4)
-        requireHybridEquals(
-            true,
-            occScene.coveredByLaterSibling(2, 0f, 0f, 100f, 100f, strictOpaqueUnrounded = true, requirePointerOpaque = true),
-            "opaque pointer-events:auto child inside pointer-events:none parent still occludes",
-        )
     }
 
     private fun testShortLineHeightBaselineMetrics() {

@@ -100,6 +100,7 @@ void *exact_session_create_styled_in_app(void *, uint64_t, bool, bool, float, fl
 
 #if defined(IMAGES)
 bool exact_images_sizes(void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);
+void exact_images_ahead(void *, uint32_t, const ExactSceneTarget *, bool, void *, void (*)(void *, const uint8_t *, size_t));
 const uint8_t *exact_images_snapshot_source(const void *, uint32_t, size_t *);
 #endif
 
@@ -173,8 +174,12 @@ typedef struct {
     bool present;
     float edges[5][4];
 } ExactLayoutRegions;
+uint8_t exact_session_next_view_geometry(void *, size_t *cursor, ExactContentOwnerId *);
+int32_t exact_session_update_view_geometry(void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *);
 typedef struct {
-    uint32_t relation, kinds, available;
+    uint32_t relation;
+    uint16_t kinds, vertical_bar_edge;
+    uint32_t available;
     ExactSegmentRect frame;
     ExactSafeAreaInsets insets;
 } ExactNativeBand;

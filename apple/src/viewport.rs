@@ -235,6 +235,25 @@ pub unsafe extern "C" fn exact_session_viewport_layout_pass(raw: *mut c_void) ->
 macro_rules! appkit_inset_entry {
     ($prefix:literal, $session:ty) => {
         /// # Safety
+        /// The caller owns the live session.
+        #[cfg(not(exact_apple_canvas))]
+        #[export_name = concat!($prefix, "inspector_column")]
+        pub unsafe extern "C" fn exact_session_inspector_column(
+            raw: *mut c_void,
+        ) -> $crate::ColumnRectC {
+            let s = &mut *raw.cast::<$session>();
+            let Some(r) = s.engine().ok().and_then(|e| e.engine.inspector_column()) else {
+                return Default::default();
+            };
+            $crate::ColumnRectC {
+                column: u32::from(r.column),
+                x_px: r.x_px,
+                width_px: r.width_px,
+                visible: r.visible,
+            }
+        }
+
+        /// # Safety
         /// The session is live and exclusive.
         /// Both reports are readable for this call.
         #[cfg(not(exact_apple_canvas))]
@@ -252,6 +271,30 @@ macro_rules! appkit_inset_entry {
             let result = s
                 .engine()
                 .map(|e| e.engine.update_sheet(owner, report, geometry));
+            s.record_resize_with_insets(result)
+        }
+
+        /// # Safety
+        /// The session is live and exclusive.
+        /// All reports are readable for this call.
+        #[cfg(not(exact_apple_canvas))]
+        #[export_name = concat!($prefix, "update_column")]
+        pub unsafe extern "C" fn exact_session_update_column(
+            raw: *mut c_void,
+            owner: $crate::ContentOwnerId,
+            report: *const $crate::OwnerSample,
+            geometry: *const exact_engine_api::SheetGeometry,
+            frames: *const exact_engine_api::WindowFrames,
+        ) -> i32 {
+            let (Some(&report), Some(&geometry), Some(&frames)) =
+                (report.as_ref(), geometry.as_ref(), frames.as_ref())
+            else {
+                return -1;
+            };
+            let s = &mut *raw.cast::<$session>();
+            let result = s
+                .engine()
+                .map(|e| e.engine.update_column(owner, report, geometry, frames));
             s.record_resize_with_insets(result)
         }
 
@@ -294,6 +337,60 @@ macro_rules! appkit_inset_entry {
 
 #[cfg(all(exact_host_appkit, not(feature = "captured-archive")))]
 appkit_inset_entry!("exact_session_", Session);
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! view_geometry_entries {
+    ($session:ty, $next:meta, $update:meta) => {
+        /// # Safety
+        /// The session is exclusive, the cursor initialized and both outputs writable.
+        #[$next]
+        pub unsafe extern "C" fn exact_session_next_view_geometry(
+            raw: *mut c_void,
+            cursor: *mut usize,
+            out: *mut $crate::ContentOwnerId,
+        ) -> u8 {
+            let s = &mut *raw.cast::<$session>();
+            let Ok(loaded) = s.engine() else {
+                return 0;
+            };
+            let Some((id, fields)) = loaded.engine.next_view_geometry(&mut *cursor) else {
+                return 0;
+            };
+            out.write(id);
+            fields
+        }
+
+        /// # Safety
+        /// The session is exclusive and each non-null observation is readable.
+        #[$update]
+        pub unsafe extern "C" fn exact_session_update_view_geometry(
+            raw: *mut c_void,
+            revision: u64,
+            id: $crate::ContentOwnerId,
+            regions: *const $crate::LayoutRegions,
+            guide: *const SafeAreaInsets,
+        ) -> i32 {
+            let s = &mut *raw.cast::<$session>();
+            let result = s.engine().map(|e| {
+                e.engine.update_view_geometry(
+                    revision,
+                    id,
+                    regions.as_ref().copied().unwrap_or_default(),
+                    guide.as_ref().copied(),
+                )
+            });
+            s.record_resize_with_insets(result)
+        }
+    };
+}
+
+#[cfg(not(exact_apple_canvas))]
+view_geometry_entries!(
+    Session,
+    cfg_attr(not(feature = "captured-archive"), no_mangle),
+    cfg_attr(not(feature = "captured-archive"), no_mangle)
+);
 
 #[doc(hidden)]
 #[macro_export]
@@ -390,6 +487,11 @@ document_chain_entry!(
 #[macro_export]
 macro_rules! viewport_entries {
     ($prefix:literal, $engine:ty) => {
+        $crate::view_geometry_entries!(
+            $crate::captured_session::Session<$engine>,
+            export_name = concat!($prefix, "next_view_geometry"),
+            export_name = concat!($prefix, "update_view_geometry")
+        );
         $crate::scroll_geometry_entries!(
             $crate::captured_session::Session<$engine>,
             export_name = concat!($prefix, "next_scroll_geometry"),
