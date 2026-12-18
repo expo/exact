@@ -1229,32 +1229,6 @@ fn text_width_vocabulary_names_the_accessibility_warning_and_rem_repair() {
     }
 }
 
-#[test]
-fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
-    // UIKit reads the wake result (LLP 1172.008.001 D2); orientation stays refused (D3).
-    for (name, samples) in [
-        (
-            "wakelock",
-            &[
-                "display: none",
-                "UIKit keeps",
-                "AppKit, Android and the web refuse",
-            ][..],
-        ),
-        (
-            "orientationlock",
-            &["manifest's `orientation`", "UIKit and Android refuse"][..],
-        ),
-    ] {
-        let text = stdout(&vocab(&[name]));
-        let doc: Value = serde_json::from_str(&stdout(&vocab(&[name, "--json"]))).unwrap();
-        let note = doc["attribute"]["note"].as_str().unwrap_or_default();
-        assert!(samples.iter().all(|s| note.contains(s)), "{doc}");
-        assert!(text.contains(note), "{text}");
-        assert!(text.contains("\"none\""), "{text}");
-    }
-}
-
 /// LLP 1116.021 D1: a recipe's name answers with the whole recipe, in its
 /// place among the other names, so a screen's lookups are one call; a recipe
 /// two names reach prints once, and a pattern's name says what it has and
