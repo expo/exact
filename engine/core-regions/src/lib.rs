@@ -21,8 +21,8 @@ pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
 struct Region {
-    subject: Vec<Step>,
-    key: Option<Vec<Step>>,
+    subject: template::ExecBody,
+    key: Option<template::ExecBody>,
     /// The subject is computed in place, where no slot or derive has refused a number
     /// that is not finite: its NaNs are made the one NaN before its items are retained.
     computed: bool,
@@ -37,7 +37,6 @@ pub fn reconcile(turn: &mut Turn<'_>, parent: SlotId, rows: Vec<Row>) -> Result<
     exact_core::keyed::text::reconcile(turn, parent, rows, Value::text)
 }
 use alloc::collections::{BTreeMap, BTreeSet};
-use exact_core_eval::run;
 use exact_plan::{Opcode, SlotsId};
 
 // A window subscribes to captured slots even when a component or a fill
@@ -227,10 +226,10 @@ impl Scope for Item<'_> {
         }
     }
 }
-pub(crate) enum Props<'a> {
+pub(crate) enum Props {
     Captured(alloc::rc::Rc<[Value]>),
     Lazy {
-        args: &'a [Vec<Step>],
+        args: alloc::rc::Rc<[template::ExecBody]>,
         cache: Vec<Option<(Value, BTreeSet<usize>)>>,
     },
 }
@@ -242,7 +241,7 @@ pub(crate) enum Props<'a> {
 pub(crate) struct ComponentFrame<'a> {
     pub(crate) carrier_region: u32,
     pub(crate) props_start: u32,
-    pub(crate) props: Props<'a>,
+    pub(crate) props: Props,
     pub(crate) context: exact_core::keyed::instances::Context<Value>,
     pub(crate) initializing: BTreeMap<u32, Value>,
     pub(crate) outer: &'a mut dyn Scope,
@@ -275,12 +274,19 @@ impl Scope for ComponentFrame<'_> {
                     return Err(Trap::CallDepth { pc });
                 }
                 let prior = self.outer.reads().map(core::mem::take);
-                let value = exact_core_eval::run_at_depth(
-                    &args[index],
-                    plan,
-                    &mut Item::inputs(&self.context, self.outer, None),
-                    depth + 1,
-                );
+                let value = match &args[index] {
+                    template::ExecBody::Literal { code, .. } => {
+                        template::eval_literal(plan, plan.code(*code))
+                            .ok_or(Trap::Malformed { pc: 0 })?
+                            .map(|(v, _)| v)
+                    }
+                    template::ExecBody::Steps(steps) => exact_core_eval::run_at_depth(
+                        steps,
+                        plan,
+                        &mut Item::inputs(&self.context, self.outer, None),
+                        depth + 1,
+                    ),
+                };
                 let reads = match (prior, self.outer.reads()) {
                     (Some(prior), Some(cells)) => {
                         let reads = core::mem::replace(cells, prior);
@@ -382,24 +388,26 @@ impl Budget {
         parts.finish(position, reads, self.usage(rows, hook));
     }
 
-    fn charge(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
+    fn charge_pc(&mut self, bytes: usize, pc: usize) -> Result<(), Trap> {
         self.0 = self.0.saturating_add(bytes);
         if self.0 > exact_plan::strings::MAX_STRING {
-            return Err(Trap::ValueTooLarge {
-                pc: body.last().map_or(0, |s| s.pc),
-            });
+            return Err(Trap::ValueTooLarge { pc });
         }
         Ok(())
     }
+
+    fn charge(&mut self, bytes: usize, body: &[Step]) -> Result<(), Trap> {
+        self.charge_pc(bytes, body.last().map_or(0, |s| s.pc))
+    }
 }
 /// A text or test-id binding the reference refuses is unset, not a failure.
-fn text(
+fn text_steps(
     body: &[Step],
     plan: &Plan,
     scope: &mut dyn Scope,
     budget: &mut Budget,
 ) -> Result<Option<Value>, Trap> {
-    let value = match run(body, plan, scope) {
+    let value = match exact_core_eval::run(body, plan, scope) {
         Err(e) if e.refused() => return Ok(None),
         value => value?,
     };
@@ -415,7 +423,7 @@ fn text(
 impl Region {
     /// The subject as its items and payload are retained (LLP 1190 C10).
     fn subject(&self, p: &Plan, scope: &mut dyn Scope) -> Result<Value, Trap> {
-        let subject = run(&self.subject, p, scope)?;
+        let subject = self.subject.run(p, scope)?;
         Ok(if self.computed {
             exact_core_eval::one_nan(subject)
         } else {
@@ -439,7 +447,7 @@ impl Region {
     ) -> Result<(), Trap> {
         let subject = self.subject(p, scope)?;
         let mismatch = Trap::TypeMismatch {
-            pc: self.subject.last().map_or(0, |s| s.pc),
+            pc: self.subject.return_pc(),
             op: Opcode::Return,
         };
         let Some(key) = &self.key else {
@@ -492,26 +500,26 @@ impl Region {
     /// occurrence on, with the bytes the key charges.
     fn identity(
         &self,
-        key: &[Step],
+        key: &template::ExecBody,
         p: &Plan,
         frame: &mut Item<'_>,
         repeats: &mut BTreeMap<String, usize>,
         budget: &mut Budget,
     ) -> Result<(String, usize), Trap> {
         let (raw, bytes) = self.raw(key, p, frame, budget)?;
-        Ok((numbered(typed(key, raw)?, repeats), bytes))
+        Ok((numbered(typed(key.return_pc(), raw)?, repeats), bytes))
     }
     /// An item's key, with the bytes it charges.
     fn raw(
         &self,
-        key: &[Step],
+        key: &template::ExecBody,
         p: &Plan,
         frame: &mut dyn Scope,
         budget: &mut Budget,
     ) -> Result<(Value, usize), Trap> {
-        let raw = run(key, p, frame)?;
+        let raw = key.run(p, frame)?;
         let bytes = raw.text_len().saturating_add(24);
-        budget.charge(bytes, key)?;
+        budget.charge_pc(bytes, key.return_pc())?;
         Ok((raw, bytes))
     }
     /// Evaluate `occurrences` for a keyed region, emitting `runs: Some(...)` for pure
@@ -527,7 +535,7 @@ impl Region {
     ) -> Result<template::Occurrences, Trap> {
         let subject = self.subject(p, scope)?;
         let mismatch = Trap::TypeMismatch {
-            pc: self.subject.last().map_or(0, |s| s.pc),
+            pc: self.subject.return_pc(),
             op: Opcode::Return,
         };
         let (Value::List(items), Some(key)) = (subject, &self.key) else {
@@ -579,7 +587,7 @@ impl Region {
     fn append_keys(
         &self,
         suffix: &[Value],
-        key: &[Step],
+        key: &template::ExecBody,
         p: &Plan,
         scope: &mut dyn Scope,
         region: u32,
@@ -602,7 +610,7 @@ impl Region {
             let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
             charge(bytes)?;
             let own = !frame.beyond.get();
-            let identity = typed(key, raw.clone())?;
+            let identity = typed(key.return_pc(), raw.clone())?;
             let dup = kept.identity_index(&identity).is_some()
                 || match &mut seen {
                     Some(set) => !set.insert(identity.clone()),
@@ -636,7 +644,7 @@ impl Region {
     fn try_end_runs(
         &self,
         items: &[Value],
-        key: &[Step],
+        key: &template::ExecBody,
         p: &Plan,
         scope: &mut dyn Scope,
         region: u32,
@@ -648,19 +656,20 @@ impl Region {
         if new_len == 0 {
             return Ok(None);
         }
+        let key_pc = key.return_pc();
         if new_len > old_len {
             let delta = new_len - old_len;
             // Pure append: `0..old_len` stand unchanged, `old_len..new_len` are fresh.
             if let Some(first) = kept.stands(0, &items[0]) {
                 let mut budget = Budget(0);
-                budget.charge(first, key)?;
+                budget.charge_pc(first, key_pc)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..old_len].iter().enumerate() {
                     let Some(bytes) = kept.stands(i + 1, item) else {
                         all_stand = false;
                         break;
                     };
-                    budget.charge(bytes, key)?;
+                    budget.charge_pc(bytes, key_pc)?;
                 }
                 if all_stand {
                     return self.append_keys(
@@ -701,7 +710,7 @@ impl Region {
                         let (raw, bytes) = self.raw(key, p, &mut frame, &mut budget)?;
                         charge(bytes)?;
                         let own = !frame.beyond.get();
-                        let identity = typed(key, raw.clone())?;
+                        let identity = typed(key_pc, raw.clone())?;
                         let dup = kept.identity_index(&identity).is_some()
                             || match &mut seen {
                                 Some(set) => !set.insert(identity.clone()),
@@ -725,7 +734,7 @@ impl Region {
                         ));
                     }
                     if !collision {
-                        budget.charge(kept_bytes, key)?;
+                        budget.charge_pc(kept_bytes, key_pc)?;
                         return Ok(Some(template::Occurrences {
                             len: new_len,
                             keyed,
@@ -738,14 +747,14 @@ impl Region {
             // Pure pop_back: `0..new_len` stand unchanged.
             if let Some(first) = kept.stands(0, &items[0]) {
                 let mut budget = Budget(0);
-                budget.charge(first, key)?;
+                budget.charge_pc(first, key_pc)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..].iter().enumerate() {
                     let Some(bytes) = kept.stands(i + 1, item) else {
                         all_stand = false;
                         break;
                     };
-                    budget.charge(bytes, key)?;
+                    budget.charge_pc(bytes, key_pc)?;
                 }
                 if all_stand {
                     return Ok(Some(template::Occurrences {
@@ -759,14 +768,14 @@ impl Region {
             let delta = old_len - new_len;
             if let Some(first) = kept.stands(delta, &items[0]) {
                 let mut budget = Budget(0);
-                budget.charge(first, key)?;
+                budget.charge_pc(first, key_pc)?;
                 let mut all_stand = true;
                 for (i, item) in items[1..].iter().enumerate() {
                     let Some(bytes) = kept.stands(delta + i + 1, item) else {
                         all_stand = false;
                         break;
                     };
-                    budget.charge(bytes, key)?;
+                    budget.charge_pc(bytes, key_pc)?;
                 }
                 if all_stand {
                     return Ok(Some(template::Occurrences {
@@ -784,7 +793,7 @@ impl Region {
     fn keys_from_items(
         &self,
         items: &[Value],
-        key: &[Step],
+        key: &template::ExecBody,
         p: &Plan,
         scope: &mut dyn Scope,
         region: Option<u32>,
@@ -796,10 +805,11 @@ impl Region {
         // each the identity kept at its index.
         let mut repeats: Option<BTreeMap<String, usize>> = None;
         let mut budget = Budget(0);
+        let key_pc = key.return_pc();
         for (index, value) in items.iter().enumerate() {
             if repeats.is_none() {
                 if let Some(bytes) = kept.stands(index, value) {
-                    budget.charge(bytes, key)?;
+                    budget.charge_pc(bytes, key_pc)?;
                     continue;
                 }
             }
@@ -818,10 +828,10 @@ impl Region {
                     Some(identity) => identity,
                     None => {
                         let counts = counted((0..index).map(|before| kept.at(before)));
-                        numbered(typed(key, raw.clone())?, repeats.insert(counts))
+                        numbered(typed(key_pc, raw.clone())?, repeats.insert(counts))
                     }
                 },
-                Some(repeats) => numbered(typed(key, raw.clone())?, repeats),
+                Some(repeats) => numbered(typed(key_pc, raw.clone())?, repeats),
             };
             each(index, identity, raw, value, bytes, own)?;
         }
@@ -948,21 +958,17 @@ impl Scope for Own<'_> {
 }
 
 /// A key's typed text: its kind and its value.
-fn typed(key: &[Step], raw: Value) -> Result<String, Trap> {
+fn typed(pc: usize, raw: Value) -> Result<String, Trap> {
     Ok(match raw {
         Value::Number(n) if n.is_finite() => {
             format!("n:{}", exact_num::Shortest(if n == 0. { 0. } else { n }))
         }
         Value::Bool(b) => format!("b:{b}"),
         v if v.is_str() => format!("s:{}", v.text()),
-        Value::Number(_) => {
-            return Err(Trap::NonFiniteKey {
-                pc: key.last().map_or(0, |s| s.pc),
-            })
-        }
+        Value::Number(_) => return Err(Trap::NonFiniteKey { pc }),
         _ => {
             return Err(Trap::TypeMismatch {
-                pc: key.last().map_or(0, |s| s.pc),
+                pc,
                 op: Opcode::Return,
             })
         }

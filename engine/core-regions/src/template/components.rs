@@ -109,39 +109,16 @@ pub fn component_fills(
         .filter_map(|(frame, caller)| Some((caller, frame.slot_arm?)))
 }
 
-/// Lowered once per call site and shared by the frames a window keeps.
+/// Lowered once per visited call site and shared by the frames a window keeps.
 pub struct Call {
     scope: ComponentScope,
     start: u32,
-    args: Vec<Body>,
-}
-
-pub(super) fn lower_calls(
-    p: &Plan,
-    lower: Lower,
-    scopes: &[ComponentScope],
-) -> Result<Vec<Rc<Call>>, String> {
-    p.component_uses
-        .iter()
-        .zip(scopes)
-        .map(|(u, &scope)| {
-            let args = u
-                .args
-                .iter()
-                .map(|id| lower(p.code(p.arg(id).expr)))
-                .collect::<Result<_, _>>()?;
-            Ok(Rc::new(Call {
-                scope,
-                start: p.component_def(u.def).props.start,
-                args,
-            }))
-        })
-        .collect()
+    args: Rc<[ExecBody]>,
 }
 
 impl Call {
     pub(super) fn frame<'a>(
-        &'a self,
+        &self,
         region: u32,
         context: &Context<Value>,
         outer: &'a mut dyn Scope,
@@ -154,7 +131,7 @@ impl Call {
             props: match captured {
                 Some(values) => crate::Props::Captured(values),
                 None => crate::Props::Lazy {
-                    args: &self.args,
+                    args: self.args.clone(),
                     cache: vec![None; self.args.len()],
                 },
             },
@@ -167,8 +144,36 @@ impl Call {
 }
 
 impl Forest {
+    pub(super) fn ensure_call(&self, p: &Plan, id: u32) -> Result<Rc<Call>, Trap> {
+        if let Some(call) = self.calls.borrow().get(id) {
+            return Ok(call);
+        }
+        let u = p.component_use(exact_plan::ComponentUsesId(id));
+        let scope = self.calls.borrow().scope(id);
+        let mut args = Vec::with_capacity(u.args.len as usize);
+        {
+            let mut bodies = self.bodies.borrow_mut();
+            for arg_id in u.args.iter() {
+                let code = p.arg(arg_id).expr;
+                let (bid, pc) = bodies.intern_with_pc(p, code)?;
+                args.push(bodies.exec(bid, code, pc));
+            }
+        }
+        let call = Rc::new(Call {
+            scope,
+            start: p.component_def(u.def).props.start,
+            args: Rc::from(args),
+        });
+        let mut calls = self.calls.borrow_mut();
+        if let Some(existing) = calls.get(id) {
+            return Ok(existing);
+        }
+        calls.insert(id, call.clone());
+        Ok(call)
+    }
+
     pub(super) fn enter_component<'a>(
-        &'a self,
+        &self,
         p: &Plan,
         (id, path, slots): (u32, &str, ScopePath<'a>),
         caller: CallerScope<'a>,
@@ -180,15 +185,15 @@ impl Forest {
         let u = p.component_use(use_id);
         let def = p.component_def(u.def);
         let path = address(path, &format!("u{id}"));
-        let call = &self.calls[id as usize];
-        let scope = &call.scope;
+        let call = self.ensure_call(p, id)?;
+        let scope = call.scope;
         // Handlers and fills retain the props captured before slot initialization.
         let captured = scope
             .captured
             .then(|| {
                 call.args
                     .iter()
-                    .map(|body| run(body, p, caller.base))
+                    .map(|body| body.run(p, caller.base))
                     .collect::<Result<Rc<[Value]>, _>>()
             })
             .transpose()?;
@@ -210,9 +215,9 @@ impl Forest {
                 def.props.start,
                 props,
                 || {
-                    for (slot, body) in &self.initializers[def.arm.0 as usize] {
-                        let value = run(body, p, &mut frame)?;
-                        let ty = p.slot(*slot).ty;
+                    for &(_, slot) in self.arm_slots(def.arm.0) {
+                        let value = self.eval_code(p, p.slot(slot).init, &mut frame)?;
+                        let ty = p.slot(slot).ty;
                         if !value.conforms(p, ty) {
                             return Err(Trap::SlotValue {
                                 slot: slot.0 as usize,
