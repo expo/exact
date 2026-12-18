@@ -139,12 +139,7 @@ fn vectors_match_native_views_and_refuse_mutations() -> Result<()> {
 #[test]
 #[ignore = "opens the real CLI session, observes a named native image and presses its icon-only button"]
 fn resident_show_and_icon_button_press() -> Result<()> {
-    use std::{
-        fs,
-        path::Path,
-        process::Command,
-        time::{Duration, Instant},
-    };
+    use std::{fs, path::Path, process::Command};
     let cli = tools::tool(&root(), "exact", &["-p", "exact-cli", "--bins"]);
     let exact = |app: &Path, words: &[&str]| {
         let result = Command::new(&cli)
@@ -157,20 +152,9 @@ fn resident_show_and_icon_button_press() -> Result<()> {
         assert!(result.status.success(), "{words:?}: {value}");
         value
     };
-    let open = |app: &Path, first: &str| {
+    let open = |app: &Path| {
         exact(app, &["open", "/"]);
         exact(app, &["open", "ios", "/"]);
-        // The session can open before UIKit uncovers the first frame.
-        let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let screen = exact(app, &["show", "ios"]);
-            let texts = screen["result"]["texts"].as_array().unwrap();
-            if texts.iter().any(|text| text == first) {
-                break;
-            }
-            assert!(Instant::now() < until, "waiting for {first}: {screen}");
-            std::thread::sleep(Duration::from_millis(80));
-        }
     };
     struct Closing<'a>(&'a Path, &'a Path);
     impl Drop for Closing<'_> {
@@ -192,11 +176,11 @@ fn resident_show_and_icon_button_press() -> Result<()> {
     .unwrap();
     fs::write(app.join("app.contract"), labelled_icons()).unwrap();
     let _close = Closing(&cli, &app);
-    open(&app, "Search");
-    let shown = exact(&app, &["show", "ios", "search"]);
-    assert_eq!(shown["result"]["texts"], serde_json::json!(["Search"]));
+    open(&app);
     let label = || exact(&app, &["show", "ios", "filled"])["result"]["texts"].clone();
     assert_eq!(label(), serde_json::json!(["Next"]));
+    let shown = exact(&app, &["show", "ios", "search"]);
+    assert_eq!(shown["result"]["texts"], serde_json::json!(["Search"]));
     let pressed = exact(&app, &["press", "ios", "icon-button"]);
     let status = exact(&app, &["show", "ios", "status"]);
     assert_eq!(status["result"]["texts"], serde_json::json!(["Pressed"]));
@@ -223,12 +207,12 @@ fn resident_show_and_icon_button_press() -> Result<()> {
         .unwrap();
     }
     let _close = Closing(&cli, &app);
-    open(&app, "cart");
+    open(&app);
     for name in ["cart", "search"] {
         let shown = exact(&app, &["show", "ios", name]);
         assert_eq!(shown["result"]["texts"], serde_json::json!([name]));
     }
-    eprintln!("native literal session: cart and search present their named images");
+    eprintln!("The cart and search images showed their literal names.");
     exact(&app, &["close", "ios"]);
     exact(&app, &["close"]);
     Ok(())
