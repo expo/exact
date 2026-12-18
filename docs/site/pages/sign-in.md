@@ -228,7 +228,11 @@ The page sends its own requests with the session cookie, so keep the API behind 
 
 Declare an account operation such as `exactAccount()` in Contract to enable the cookie session. Configuring `auth.web` alone leaves API requests anonymous.
 
-All visits in one live document share the account. A direct visit to any route checks the session before starting API reads. Signing out or switching accounts clears private answers across tabs and cancels pending requests. The web publisher refuses snapshots, split regions, embedded apps, fragments and `keep` with account sign-in.
+All visits in one live document share the account. A direct visit to any route checks the session before starting API reads. Routed pages require Web Locks and BroadcastChannel to coordinate sign-in and sign-out. They cancel requests and clear private answers and drafts when the login changes. The web publisher refuses snapshots, split regions, embedded apps, fragments and `keep` with account sign-in. Routed pages also refuse `persist`, which could restore a draft under a different login.
+
+A routed page waits for a session reply with an empty `error` and either `"signed-in"` with a nonempty subject or `"signed-out"` with an empty subject. If the reply contradicts a confirmed switch in another tab or a successful sign-out, the page keeps API requests on hold.
+
+A redirect callback can replace the cookie while another tab checks the session. That tab can then send a request with the new cookie while it still shows the previous account. The session reply alone cannot rule out this race.
 
 ## Standard sign-in packages
 

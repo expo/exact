@@ -7,12 +7,26 @@ type Profile = { subject: string }
 type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
 
 source greeting() -> Profile:
-  url "http://127.0.0.1:8787/api/greeting"
+  origin serving
+  url "/api/greeting"
 
 source whoAmI() -> Profile:
-  url "http://127.0.0.1:8787/api/me"
+  origin serving
+  url "/api/me"
+
+source save(value: string) -> Profile:
+  origin serving
+  url "/api/save"
+  method "POST"
+  body json
 
 component Notebook:
+  state draft = ""
+  mutation saved as shape Profile queue
+  action copy:
+    draft = hello.subject
+  action submit:
+    send saved = save(draft)
   resource account = exactAccount() as shape Account
   resource hello = greeting() as shape Profile
   resource profile = whoAmI() when top(nav).name == "profile" as shape Profile else empty(subject="")
@@ -26,6 +40,14 @@ component Notebook:
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
+      text draft testId="draft"
+      text (match saved { case some(x) => x.subject, case none => "" }) testId="saved"
+      button "Copy" press=copy testId="copy"
+      button "Save" press=submit testId="save"
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=entry.id.toString():
+          Draft(value=hello.subject)
+      text (failed(account) ? "failed" : "ready") testId="check"
       text account.state testId="state"
       text account.subject testId="subject"
       text hello.subject testId="greeting"
@@ -35,3 +57,14 @@ component Notebook:
         text "Open profile"
       button "Sign in" press=signIn testId="sign-in"
       button "Sign out" press=signOut testId="sign-out"
+
+component Draft:
+  props:
+    value: string
+  state note = ""
+  action remember:
+    note = value
+  view:
+    column:
+      text note testId="note"
+      button "Remember" press=remember testId="remember"

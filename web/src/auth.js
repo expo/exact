@@ -18,15 +18,72 @@ function accountCancelRetry(){if(accountRetryTimer!=null){clearTimeout(accountRe
 // One channel per app and configured issuer: configurations on one origin never fence each
 // other.
 const accountChannel=(()=>{try{const c=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);c.onmessage=e=>accountHeard(e.data);return c;}catch{return null;}})();
+let accountPaused=false;
+const accountRoutes=/*account.routes*/null;
+/*routed{*/
+// A tab opened after the broadcast cannot know a cookie change is pending.
+// Readers hold a shared lock from the session check until they clear their
+// answers. The writer queues its exclusive lock before asking them to yield.
+function routedAccount(){
+  const locks=globalThis.navigator?.locks,initial=read();
+  let lease=null;
+  function release(){
+    lease?.end?.();
+    lease=null;
+  }
+  return {
+    release,
+    ready:()=>!!lease?.end,
+    acquire(){
+      if(lease||!locks||!accountChannel)return;
+      const reader=lease={};
+      locks.request(accountChannel.name,{mode:'shared'},()=>{
+        if(reader!==lease)return;
+        return new Promise(end=>{reader.end=end;accountAsk();});
+      }).catch(()=>{if(reader===lease)release();});
+    },
+    check(){
+      if(!locks||!accountChannel)throw Error('routed sign-in needs Web Locks and BroadcastChannel');
+      if(accountPendingLeaves.size||accountLeaving())throw Error('another login is pending');
+    },
+    fetch(request,options){
+      const send=()=>fetch(request.url,options);
+      if(!request.change)return send();
+      release();
+      const result=locks.request(accountChannel.name,{signal:options.signal},send);
+      accountNotify();
+      return result;
+    },
+    validate(raw){
+      const valid=raw.subject?raw.state==='signed-in':raw.state==='signed-out';
+      if(!valid||raw.error)throw Error('session unavailable');
+      if(accountWait!==null&&accountKeyOf(raw.subject)!==accountWait)throw Error('session changed');
+    },
+    clear(){
+      restore(initial);
+      if(typeof routeLocals!=='undefined')routeLocals.clear();
+      // A cached subtree can otherwise reuse a cleared local's rendered value.
+      if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
+    },
+    navigate(url){
+      // The provider's URL belongs to the server. Skip link interception.
+      publishing++;
+      try{location.assign(url);}finally{publishing--;}
+    },
+  };
+}
+/*}else{*//*}routed*/
 // A frozen document can miss a login change. Cache only the signed-out
 // view and confirm the cookie again on restoration.
 if(typeof addEventListener==='function'){
   addEventListener('pagehide',e=>{
     accountCancelRetry();
+    accountPaused=true;
+    accountRoutes?.release();
     if(!e.persisted){accountClearLeaves();accountChannel?.close();}
     else if(!accountLeaving())turn(()=>{accountFence();accountKey=null;});
   });
-  addEventListener('pageshow',e=>{if(e.persisted)accountAsk();});
+  addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk();}});
 }
 // Route changes can reopen a reader while a peer's sign-out is in flight.
 // Preserve the receiver and item of a component's mount gate.
@@ -37,14 +94,15 @@ function accountGate(indices,blocked){
   }
 }
 accountGate(accountScoped,()=>accountHold);
-accountGate(accountRows,()=>accountPendingLeaves.size||accountLeaving());
-function accountLeaving(){return mutations.some(m=>m.active.some(e=>e.source===accountSignOut));}
+accountGate(accountRows,()=>accountPendingLeaves.size||accountLeaving()||accountRoutes&&!accountRoutes.ready());
+function accountLeaving(){return mutations.some(m=>m.active.some(e=>e.source===accountSignOut||accountRoutes&&e.source===accountSignIn));}
 // An account-scoped send, refused while the login is fenced.
 function accountSend(){if(accountHold)throw Error('signed out');}
 // The public account record a session answers (LLP 1172.009 E5), checked before any login
 // changes.
 function accountValid(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw)||!['state','subject','error'].every(k=>typeof raw[k]==='string'))throw Error('expected the account record {state, subject, error}');
+  accountRoutes?.validate(raw);
   return raw;
 }
 // The partition key of `subject` under the configured issuer: '' when signed out.
@@ -55,6 +113,7 @@ function accountOut(i){try{return resources[i].decode({state:'signed-out',subjec
 // login asked lands nowhere (LLP 1172.009 E15). Account-scoped sources stay unasked until
 // the session confirms the login.
 function accountFence(){
+  if(accountKey)accountRoutes?.clear();
   accountGen++;accountApplied=accountAsked;accountPart=null;accountOpening=Promise.resolve(null);accountHold=true;
   for(const i of accountRows)Object.assign(resources[i],{value:accountOut(i),pending:false,failed:false,failure:null,active:null});
   for(const i of accountScoped)Object.assign(resources[i],{value:accountBlank[i],pending:false,failed:false,failure:null,active:null});
@@ -63,9 +122,9 @@ function accountFence(){
 // Asks the session who is signed in: through the page's account readers, or itself when the
 // page has none, never while a sign-out is in flight.
 function accountAsk(){
-  if(accountPendingLeaves.size)return;
+  if(accountPaused||accountPendingLeaves.size||accountLeaving())return;
+  if(accountRoutes&&!accountRoutes.ready())return accountRoutes.acquire();
   if(accountRows.length){turn(()=>{for(const i of accountRows)forced.add(i);});return;}
-  if(accountLeaving())return;
   const ask=++accountAsked;
   fetch(accountSession,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error'})
     .then(response=>response.ok?response.json():null)
@@ -117,10 +176,17 @@ async function accountOpen(gen,key){
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
-// A sign-out fences before its POST leaves. A direct sign-in on a routed
-// document can replace the cookie before its session read returns. Both
-// tell the other tabs to wait for confirmation.
-function accountLeave(){accountFence();accountKey='';accountClearLeaves();accountWait=null;accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});}
+function accountNotify(){
+  accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});
+}
+function accountLeave(){
+  accountRoutes?.check();
+  accountFence();
+  accountKey='';
+  accountWait=null;
+  accountClearLeaves();
+  if(!accountRoutes)accountNotify();
+}
 // Another tab's login, the subject its session named: a different one fences at once, then
 // the session is asked to confirm it. Every pending sign-out is tracked by its originating tab
 // with a bounded TTL so a tab that closes mid-sign-out cannot permanently fence live peers.
@@ -132,11 +198,19 @@ function accountHeard(data){
     accountDropLeave(data.tab);
     const id=setTimeout(()=>{if(accountPendingLeaves.delete(data.tab)&&!accountPendingLeaves.size&&accountHold)accountAsk();},accountLeaveTtl);
     accountPendingLeaves.set(data.tab,id);
-    turn(()=>{accountFence();accountKey='';accountWait='';});land();return;
+    const result=turn(()=>{accountFence();accountKey='';accountWait=null;});
+    if(result==='Accepted')accountRoutes?.release();
+    land();
+    return;
   }
   if(accountPendingLeaves.size){
-    // This tab already fenced on the first notice. Reopen the readers once.
-    if(data.sure&&accountDropLeave(data.tab)&&!accountPendingLeaves.size)accountAsk();
+    // A redirect returns in a new document with a different tab id. A
+    // routed reader still has to acquire its lock behind every writer.
+    if(!data.sure)return;
+    if(accountRoutes)accountClearLeaves();
+    else if(!accountDropLeave(data.tab)||accountPendingLeaves.size)return;
+    accountWait=key;
+    accountAsk();
     return;
   }
   if(key===accountKey||key===accountWait){if(data.sure&&accountHold)accountAsk();return;}
@@ -150,8 +224,11 @@ function accountAfter(entry,result){
   const answer=accountAnswer;accountAnswer=null;
   if(accountCommit(result)==='CommitRefused')return result;
   if(answer&&entry.mutation!==undefined&&(entry.source===accountSignIn||entry.source===accountSignOut)){
-    if(entry.source===accountSignIn&&!answer.failure)accountContinue(answer.raw);
-    if(entry.source===accountSignIn||!accountRows.length)accountAsk();
+    if(entry.source===accountSignIn&&!answer.failure){
+      if(accountContinue(answer.raw)&&accountRoutes)return result;
+    }
+    if(accountRoutes&&entry.source===accountSignOut&&answer.raw?.ok===true)accountWait='';
+    if(accountRoutes||entry.source===accountSignIn||!accountRows.length)accountAsk();
   }
   return result;
 }
@@ -164,7 +241,11 @@ function accountContinue(raw){
   let next,issuer;
   try{next=new URL(raw.location,location.href);issuer=new URL(accountIssuer);}catch{return;}
   const web=next.protocol==='https:'||next.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(next.hostname);
-  if(web&&(next.origin===location.origin||next.origin===issuer.origin))location.assign(next.href);
+  if(web&&(next.origin===location.origin||next.origin===issuer.origin)){
+    if(accountRoutes)accountRoutes.navigate(next.href);
+    else location.assign(next.href);
+    return true;
+  }
 }
 function accountStill(gen){if(gen!==accountGen)throw Error('signed out');}
 // The open partition of the login that holds, with its generation. A partition that cannot
@@ -235,4 +316,4 @@ r.exactAccount=Object.freeze({
     }
   },
 });
-if(!accountRows.length)accountAsk();
+if(accountRoutes||!accountRows.length)accountAsk();

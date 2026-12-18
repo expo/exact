@@ -103,6 +103,9 @@ pub(crate) fn refusal(
     if plan.resources.iter().any(|r| r.keep) {
         return Some("account sign-in cannot keep answers across launches. Remove `keep`");
     }
+    if plan.router.is_some() && crate::web_persist::has_persisted_slots(plan) {
+        return Some("routed account sign-in cannot share state between logins. Remove `persist`");
+    }
     if !live {
         return Some(
             "account sign-in on the web requires a live document. Publish without snapshots",
@@ -111,10 +114,13 @@ pub(crate) fn refusal(
     None
 }
 
-/// Sign-out fences the login before its POST leaves. While fenced, the
-/// page can issue account operations alone.
+/// A cookie change can take effect as soon as response headers arrive.
+/// A routed page fences both account POSTs before dispatch.
 pub(crate) fn factory(plan: &Plan, f: &FetchesRow, request: String) -> String {
     match plan.str(plan.sources[f.source.0 as usize].name) {
+        "exactSignIn" | "exactSignOut" if plan.router.is_some() => {
+            format!("args=>(accountLeave(),{{...({request})(args),change:true}})")
+        }
         "exactAccount" | "exactSignIn" => request,
         "exactSignOut" => format!("args=>(accountLeave(),({request})(args))"),
         _ if declared(plan) => format!("args=>(accountSend(),({request})(args))"),
@@ -186,8 +192,18 @@ pub(crate) fn runtime(
         found.map_or("-1".into(), |i| i.to_string())
     };
     let rows = indices("exactAccount");
-    let mut script = account_script(!plan.resource_pages.is_empty())?;
+    let template = account_script(!plan.resource_pages.is_empty())?;
+    let mut script = crate::routes::select_template(&template, "routed", plan.router.is_some());
     for (from, to) in [
+        (
+            "/*account.routes*/null",
+            if plan.router.is_some() {
+                "routedAccount()"
+            } else {
+                "null"
+            }
+            .to_owned(),
+        ),
         ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
         ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),
         (
@@ -230,13 +246,13 @@ pub(crate) fn runtime(
             "if(success){row.value=answer.value;if(accountRows.includes(entry.resource))accountSeen(answer.raw);}",
         )?;
     }
-    // A direct sign-in can already have changed the cookie. Retire the
-    // previous login in the accepting turn, before any visit can issue a read.
-    if plan.router.is_some() && plan.fetch_named("exactSignIn").is_some() {
-        let apply = "const mutation=mutations[entry.mutation];";
-        let switch = "if(success&&entry.source===accountSignIn&&answer.raw?.ok===true\
-                      &&typeof answer.raw.location!=='string')accountLeave();";
-        edit(apply, &format!("{switch}{apply}"))?;
+    if plan.router.is_some()
+        && (plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some())
+    {
+        edit(
+            "fetch(request.url,options)",
+            "accountRoutes.fetch(request,options)",
+        )?;
     }
     edit(
         "const result=turn(apply(decodeReply(entry,reply)));",

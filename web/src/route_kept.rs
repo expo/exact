@@ -184,7 +184,9 @@ fn type_key(
 }
 
 fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>>, String> {
-    if plan.router.is_none() {
+    // Visit drafts can contain account answers. A browser entry has no
+    // login generation with which to validate them on a later traversal.
+    if plan.router.is_none() || crate::admission::auth::declared(plan) {
         return Ok(Vec::new());
     }
     let reached = crate::resource::slots(plan);

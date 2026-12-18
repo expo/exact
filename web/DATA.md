@@ -25,7 +25,7 @@ source me() -> Profile:
 
 Read `exactAccount()` in a resource named `account` and gate the `me()` resource on `account.state == "signed-in"`. The manifest alone leaves requests anonymous. Send writes to the same backend using a declared source and mutation. The web publisher refuses a `{secret:…}` source header.
 
-All routes in a live, whole document share the session. See the [account manifest](tests/auth-cookie/app.json), [Contract reads and writes](tests/auth-cookie/app.contract) and [two-route example](tests/auth-cookie/routed.contract).
+All routes in a live, whole document share the session. A routed account page keeps drafts in memory and refuses `persist`. An external login callback can change the cookie between the session check and the API request. See the [account manifest](tests/auth-cookie/app.json), [Contract reads and writes](tests/auth-cookie/app.contract) and [two-route example](tests/auth-cookie/routed.contract).
 
 ### Porting an Exact 2 data module
 

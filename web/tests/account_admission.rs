@@ -294,6 +294,7 @@ const ROUTED: &str = include_str!("auth-cookie/routed.contract");
 
 #[test]
 fn routed_sign_in_uses_the_document_account_runtime() {
+    refuses_account(ROUTED, WEB_MANIFEST, "exactAccount");
     for source in [
         ROUTED,
         &format!("routes nav:\n  home \"/\" render=build\n{ACCOUNT}"),
@@ -325,10 +326,25 @@ fn routed_sign_in_requires_a_whole_document_without_kept_answers() {
     options.fragment = Some("part".into());
     let fragment = build(&options);
     // A large route arm selects the release publisher's split templates.
-    let split = format!(
-        "{ROUTED}      if top(nav).name == \"home\":\n        text \"{}\"\n      if top(nav).name == \"profile\":\n        text \"Details\"\n",
-        "x".repeat(1250)
-    );
+    let split = r#"routes nav:
+  home "/" render=build
+  profile "/profile" render=build
+type Account = { state: string }
+component App:
+  resource account = exactAccount() as shape Account
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      text account.state
+      link href="/profile":
+        text "Open"
+      if top(nav).name == "home":
+        text "Long"
+      if top(nav).name == "profile":
+        text "Details"
+"#
+    .replace("Long", &"x".repeat(1250));
     std::fs::write(app.join("app.contract"), split).unwrap();
     options.fragment = None;
     for (result, reason) in [
@@ -347,12 +363,15 @@ fn routed_sign_in_requires_a_whole_document_without_kept_answers() {
         "greeting() as shape Profile",
         "greeting() as shape Profile keep",
     );
-    for page in publish(&kept, COOKIE_MANIFEST) {
-        let findings = page.unwrap_err();
-        assert!(
-            findings.iter().any(|d| d.message.contains("keep")),
-            "{findings:?}"
-        );
+    let persisted = ROUTED.replace("state draft = \"\"", "state draft = \"\" persist");
+    for (source, reason) in [(kept, "keep"), (persisted, "persist")] {
+        for page in publish(&source, COOKIE_MANIFEST) {
+            let findings = page.err().expect("a private value can outlive this login");
+            assert!(
+                findings.iter().any(|d| d.message.contains(reason)),
+                "{findings:?}"
+            );
+        }
     }
 }
 

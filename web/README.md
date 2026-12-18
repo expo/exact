@@ -402,6 +402,12 @@ refuses account endpoints off the page's origin, `{secret:…}` headers,
 snapshots, split regions, fragments, embedding and `keep`. Pages without
 account operations carry none of this runtime.
 
+Routed documents use Web Locks and BroadcastChannel to coordinate the two
+account POSTs. They clear drafts when the login changes, omit visit values
+from history and refuse root `persist` state. A login callback outside these
+documents can change the cookie independently. The public session record
+alone cannot bind later API requests to that login.
+
 ## Route histories
 
 The routed page keeps the runner's list of visits ahead by the runner's rule:
