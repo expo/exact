@@ -246,8 +246,7 @@ pub fn verify_closed_statics_inventory(repo_root: &Path) -> Result<usize, Vec<St
         };
         for (path, line, name) in scan_rust_statics_in_source(&rel, &src) {
             total += 1;
-            let listed = CLOSED_STATICS.iter().any(|(p, n, _)| *p == path && *n == name);
-            if !listed {
+            if !CLOSED_STATICS.iter().any(|(p, n, _)| *p == path && *n == name) {
                 unlisted.push(format!("{path}:{line}: unlisted static `{name}`"));
             }
         }
