@@ -4,7 +4,7 @@ use super::*;
 use exact_scene::{state, Role};
 use gtk4::{
     accessible::State, AccessibleRole as Ar, AccessibleTristate as Tri, InputHints, InputPurpose,
-    ProgressBar, ScrolledWindow, Spinner, TextView,
+    ProgressBar, ScrolledWindow, Spinner, StateFlags as Flags, TextView,
 };
 use std::cell::LazyCell;
 use std::fmt::Write;
@@ -154,6 +154,11 @@ impl ObjectSubclass for PressableData {
     const NAME: &'static str = "ExactDesktopPressable";
     type Type = Pressable;
     type ParentType = Button;
+
+    // The app draws the face. Keep native hover rules off this class.
+    fn class_init(class: &mut Self::Class) {
+        class.set_css_name("exact-pressable");
+    }
 }
 
 impl ObjectImpl for PressableData {}
@@ -641,13 +646,28 @@ pub(super) fn editor(w: &Widget) -> Option<TextView> {
     w.downcast_ref::<ScrolledWindow>()?.child()?.downcast().ok()
 }
 
+#[derive(Default)]
+pub(super) struct Siblings {
+    first: Option<Widget>,
+    pub tail: Vec<Widget>,
+}
+
+impl Siblings {
+    pub fn push(&mut self, widget: Widget) {
+        if self.first.is_none() {
+            self.first = Some(widget);
+        } else {
+            self.tail.push(widget);
+        }
+    }
+}
+
 pub(super) fn restack<'a>(
-    siblings: HashMap<Fixed, Vec<Widget>>,
+    siblings: HashMap<Fixed, Siblings>,
     retired: impl IntoIterator<Item = &'a Widget, IntoIter: Clone>,
     root: &gtk4::Overlay,
     editors: &Editors,
 ) {
-    use gtk4::StateFlags as Flags;
     // GTK picks the next pointer target at unmap. A button can leave before
     // its row, so find the surviving container while the tree is intact.
     let retired = retired.into_iter();
@@ -692,7 +712,7 @@ pub(super) fn restack<'a>(
     // A departing sibling can make every following child look out of order.
     for (container, children) in siblings {
         let mut previous = None;
-        for child in &children {
+        for child in children.first.iter().chain(&children.tail) {
             if child.prev_sibling().as_ref() != previous {
                 child.insert_after(&container, previous);
             }
@@ -1068,14 +1088,9 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                // The app draws the face. Avoid matching native hover rules on
-                // each pointer crossing, but keep the keyboard focus indicator.
                 let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    let button: Button = glib::Object::builder::<Pressable>()
-                        .property("css-name", "exact-pressable")
-                        .property("has-frame", false)
-                        .build()
-                        .upcast();
+                    let button: Button = glib::Object::new::<Pressable>().upcast();
+                    button.set_has_frame(false);
                     let style = button_focus.get_or_init(|| {
                         let style = gtk4::CssProvider::new();
                         style.load_from_string(
@@ -1278,11 +1293,14 @@ impl Native {
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
-        if c.sticky.is_some() {
-            w.add_css_class("background");
-        } else {
-            w.remove_css_class("background");
-        }
+        let class = |name: &str, on| {
+            if on {
+                w.add_css_class(name)
+            } else {
+                w.remove_css_class(name)
+            }
+        };
+        class("background", c.sticky.is_some());
         w.set_size_request(c.rect.w, c.rect.h);
         #[cfg(feature = "reader-trial")]
         if let Some(reader) = &mut self.reader {
@@ -1346,16 +1364,8 @@ impl Native {
             }
             _ => {}
         }
-        for (class, on) in [
-            ("suggested-action", selected || checked || pressed),
-            ("destructive-action", c.meta.destructive),
-        ] {
-            if on {
-                w.add_css_class(class)
-            } else {
-                w.remove_css_class(class)
-            }
-        }
+        class("suggested-action", selected || checked || pressed);
+        class("destructive-action", c.meta.destructive);
         #[cfg(feature = "commands")]
         if let (Some(picker), Some(field)) = (&self.picker, &c.picker) {
             picker.update(c, field);
@@ -1368,7 +1378,7 @@ impl Native {
             self.applying.set(false);
         }
         if pressable.is_some_and(|button| button.update_caption(c)) {
-            w.update_property(&[Property::Label(name)]);
+            content::set_name(w, name);
             return;
         }
         if c.kind == Kind::Button
@@ -1480,6 +1490,6 @@ impl Native {
             text::apply(text, c);
         }
         // Setting a label's text can replace its accessible name.
-        w.update_property(&[Property::Label(name)]);
+        content::set_name(w, name);
     }
 }
