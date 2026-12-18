@@ -391,18 +391,24 @@ fn a_nested_reveal_moves_the_inner_clip_before_aligning_the_outer_one() {
 }
 
 #[test]
-fn the_opening_turn_resolves_orientation_after_resize_handlers_settle() {
+fn orientation_resolves_after_resize_handlers_settle() {
     let source = r#"component App:
   state mode = "portrait"
   action sized(width: number, height: number):
     mode = (width > height ? "landscape" : "portrait")
   view:
-    column width=200 height=100 resize=sized orientationlock=mode
+    column width="100%" height=100 resize=sized orientationlock=mode
 "#;
-    let (_dir, engine) = open(source, true);
+    let (_dir, mut engine) = open(source, true);
     let lock = engine.orientationlock();
     assert_eq!(lock.mask, 12);
     assert_eq!(lock.revision, 1);
+    let narrow = Viewport {
+        width: 80.,
+        ..DEFAULT_VIEWPORT
+    };
+    assert_eq!(engine.resize(narrow), Verdict::Accepted);
+    assert_eq!(engine.orientationlock().mask, 3);
 }
 
 #[test]

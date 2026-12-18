@@ -1458,7 +1458,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
-  [145, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [139, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
   [119, "Sequence displayed dialog commands and preserve accepted writes through cancellation and close (LLP 1231.000 D23)."],
   [29, "Check the shown file declaration and decode its Picked list in the collection turn (LLP 1231.000 D22)."],
   [159, "Record shown form edits and recheck the live choice before change in the same turn (LLP 1231.000 D22)."],
@@ -4011,6 +4011,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [49, "Move direct AppKit rows together through the document bounds and place later updates in that coordinate system (LLP 1253.000 D1)."],
   [34, "Carry a scroll column through a top inset change in one AppKit view and recheck its mount when siblings change (LLP 1253.000 D1)."],
   [4, "Preserve the scene frame when AppKit lays out a material backdrop (LLP 1253.000 D7)."],
   [-2, "Use the pane size comparison for AppKit placement and inspector scroll recovery (LLP 1263.001 D1)."],

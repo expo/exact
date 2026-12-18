@@ -189,6 +189,28 @@ fn each_eligible_interval_samples_once_even_when_the_host_skips_a_turn() {
 }
 
 #[test]
+fn a_viewport_change_can_withdraw_current_between_publications() {
+    let mut app = App::new(
+        r#"type Window = { width: number }
+component App:
+  resource vp = exactViewport() as shape Window
+  view:
+    column orientationlock=(vp.width < 500 ? "current" : "none")
+      text "video"
+"#,
+    );
+    assert_eq!(app.observe(1).mask, 1);
+    let initial = app.engine.viewport_sample();
+    let mut wide = initial;
+    wide.width = 600.;
+    assert_eq!(app.engine.resize_with_sample(wide), Verdict::Accepted);
+    assert_eq!(app.observe(4).mask, ALL);
+    assert_eq!(app.engine.resize_with_sample(initial), Verdict::Accepted);
+    app.present();
+    assert_eq!(app.mask(), 4);
+}
+
+#[test]
 fn a_recycled_mount_cannot_inherit_a_latch() {
     let mut app = App::new(PLAYER);
     app.observe(1);
