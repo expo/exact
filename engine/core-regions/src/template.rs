@@ -27,6 +27,7 @@ type NodeResolver =
 pub struct Template {
     tree: Topology,
     scopes: Vec<ComponentScope>,
+    unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
     resolver: NodeResolver,
 }
 pub type Render = fn(
@@ -628,6 +629,7 @@ impl Template {
     pub fn declared(
         p: &Plan,
         scopes: Vec<ComponentScope>,
+        unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
         kind: impl Fn(&Plan, &exact_plan::NodesRow) -> Option<LayoutKind> + 'static,
         field: impl Fn(&Plan, &exact_plan::BindingsRow) -> Result<Option<Field>, &'static str> + 'static,
     ) -> Result<Self, &'static str> {
@@ -663,12 +665,13 @@ impl Template {
         Ok(Self {
             tree,
             scopes,
+            unread,
             resolver,
         })
     }
 
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
-        store::validate_bodies(&self.tree, &self.scopes, p, lower)?;
+        store::validate_bodies(&self, p, lower)?;
         let root_rows_region = match self.tree.children(self.tree.root) {
             [site] => match site.unpack() {
                 Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
@@ -898,6 +901,7 @@ mod tests {
         let forest = Template::declared(
             &p,
             Vec::new(),
+            None,
             |_, _| Some(LayoutKind::Container),
             move |_, _| {
                 calls.set(calls.get() + 1);

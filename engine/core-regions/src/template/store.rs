@@ -4,7 +4,6 @@
 use crate::no_std_prelude::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
-use exact_core::keyed::schedule::Topology;
 use exact_core::keyed::tree::Sparse;
 use exact_core::{layout_seam::LayoutKind, scene_delta::Field};
 use exact_core_eval::{run, Scope, Step, Trap};
@@ -34,8 +33,7 @@ fn mark_bit(bits: &mut Vec<u64>, len: usize, idx: usize) -> bool {
 /// Validate every distinct bytecode body reachable in the forest, including closed arms,
 /// without retaining any lowered step vectors or maps after lowering completes.
 pub(super) fn validate_bodies(
-    tree: &Topology,
-    scopes: &[ComponentScope],
+    template: &super::Template,
     p: &Plan,
     lower: Lower,
 ) -> Result<(), String> {
@@ -64,7 +62,7 @@ pub(super) fn validate_bodies(
     let (fact_count, fact_slot) = p.bindings.fact_slots();
     let use_facts = fact_count < p.bindings.len();
     let mut checked_facts: Vec<u64> = Vec::new();
-    tree.visit_nodes_with_uses(
+    template.tree.visit_nodes_with_uses(
         |i| {
             let a = p.regions[i as usize].arms;
             a.start..a.start + a.len
@@ -73,14 +71,19 @@ pub(super) fn validate_bodies(
             let u = &p.component_uses[use_idx as usize];
             (
                 Some(p.component_def(u.def).arm.0),
-                scopes[use_idx as usize].slot_arm.map(|a| a.0),
+                template.scopes[use_idx as usize].slot_arm.map(|a| a.0),
             )
         },
         || "regions.depth".to_string(),
         |id| {
             for b in p.node(NodesId(id)).bindings.iter() {
-                if !use_facts || mark_bit(&mut checked_facts, fact_count, fact_slot(b)) {
-                    validate(p.binding(b).expr)?;
+                if use_facts && !mark_bit(&mut checked_facts, fact_count, fact_slot(b)) {
+                    continue;
+                }
+                let binding = p.binding(b);
+                // Admission checks the literal shape of rows with no runtime reader.
+                if !template.unread.is_some_and(|unread| unread(&binding)) {
+                    validate(binding.expr)?;
                 }
             }
             Ok(())
@@ -542,6 +545,7 @@ fn seeded_bound_field_capacity_excludes_text_and_test_id() {
     let forest = super::Template::declared(
         &plan,
         Vec::new(),
+        None,
         |_, _| Some(LayoutKind::Container),
         |_, b| {
             Ok(Some(match b.id {

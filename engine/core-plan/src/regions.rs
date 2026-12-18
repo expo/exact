@@ -79,6 +79,12 @@ pub(crate) fn in_forest(
 
 type CheckedBindings = alloc::collections::BTreeMap<(u8, u16, bool, u32, u32), Option<Field>>;
 
+fn unread<const ROWS: u32>(b: &exact_plan::BindingsRow) -> bool {
+    ROWS & crate::UNREAD_ROWS != 0
+        && b.kind == exact_plan::BindingKind::Style
+        && super::support::unread_style::<ROWS>(b.id)
+}
+
 #[inline(always)]
 fn classify_binding<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
@@ -91,13 +97,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
         return Ok(None);
     }
     let scalar = crate::code::Scan::scalar(p.code(b.expr)).is_some();
-    // A literal no host here reads is nobody's: an arm publishes none, and the
-    // row's ordinal is asked before a key or a value is made of it. The constant
-    // comes first, so a shape that selects no row is compiled without the check.
-    if const { ROWS & crate::UNREAD_ROWS != 0 }
-        && b.kind == exact_plan::BindingKind::Style
-        && super::support::unread_style::<ROWS>(b.id)
-    {
+    if unread::<ROWS>(b) {
         return scalar
             .then_some(None)
             .ok_or("regions.style-binding.computed");
@@ -186,6 +186,11 @@ pub(crate) fn shape<const LISTS: bool, const ROWS: u32>(
             component_scopes(p)
         } else {
             Vec::new()
+        },
+        if const { ROWS & crate::UNREAD_ROWS != 0 } {
+            Some(unread::<ROWS>)
+        } else {
+            None
         },
         move |p, n| selected_layout_kind::<LISTS, ROWS>(p, n),
         move |p, b| classify_binding::<LISTS, ROWS>(p, b, unit, columns, &checked),
