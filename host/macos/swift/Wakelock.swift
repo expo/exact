@@ -22,11 +22,12 @@ import IOKit.pwr_mgt
   private(set) var assertion: IOPMAssertionID?
 
   static func attached(create: Bool) -> MacWakelock? {
+    let app: NSObject = NSApp
     let key = unsafeBitCast(MacWakelock.self, to: UnsafeRawPointer.self)
-    if let current = objc_getAssociatedObject(NSApp, key) as? MacWakelock { return current }
+    if let current = objc_getAssociatedObject(app, key) as? MacWakelock { return current }
     guard create else { return nil }
     let made = MacWakelock()
-    objc_setAssociatedObject(NSApp, key, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(app, key, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return made
   }
 
