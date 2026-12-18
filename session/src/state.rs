@@ -18,7 +18,7 @@ use crate::abandoned::{Abandoned, AbandonedStore};
 use between::{Between, SourceEdit};
 use exact_engine_api::{
     Answered, Arrival, CallFailure, CapabilityInfo, Cause, Deadlines, Engine, Event, Question,
-    Reply, Ticket, Turn, Verdict, Viewport, Work,
+    Reply, Ticket, Turn, Verdict, Work,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -369,7 +369,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub fn handle(&mut self, op: Op) -> Result<Answer, Refused> {
-        use Op::{Acknowledge, Refuse, Resize, TakeRevision};
+        use Op::{Acknowledge, Refuse, TakeRevision};
         if let Op::Studio { op, bounds } = op {
             return self.studio(op, bounds);
         }
@@ -478,7 +478,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::State(read) => Answer::State(self.read_state(&read)),
             Op::TestValue(path) => return Ok(Answer::TestValue(self.read_test_value(&path))),
             Op::TestDeadline => {
-                let engine = self.require_test().and_then(|()| self.engine.read_engine());
+                let engine = self.require_test().map(|()| self.engine.read_engine());
                 return Ok(Answer::TestDeadline(engine.map(Deadlines::deadline)));
             }
             Op::TestMatches { path, comparison } => {
@@ -506,12 +506,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 Ok(secure) => Answer::Typed(secure),
                 Err(verdict) => Answer::Verdict(verdict),
             },
-            Op::Resize(viewport) => {
-                let (verdict, arrival) = self.engine.resize_recorded(viewport, None);
+            Op::TestViewport(..) if self.test_work.is_none() => {
+                return Ok(Answer::Verdict(Verdict::AppRefused));
+            }
+            Op::Resize(_) | Op::TestViewport(..) => {
+                let (verdict, arrival) = between::resize(&mut self.engine, &op, None);
                 self.absorb(None);
                 if verdict == Verdict::Accepted {
-                    let record = Between::Resize(Resize(viewport), arrival);
-                    self.between.push((self.journal.len(), record));
+                    self.between
+                        .push((self.journal.len(), Between::Resize(op, arrival)));
                 }
                 return Ok(Answer::Verdict(verdict));
             }
@@ -1234,11 +1237,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             ));
                         }
                     }
-                    Op::Resize(v) => {
+                    Op::Resize(_) | Op::TestViewport(..) => {
                         let Between::Resize(_, arrival) = record else {
                             unreachable!("a viewport record")
                         };
-                        let (verdict, _) = engine.resize_recorded(*v, *arrival);
+                        let (verdict, _) = between::resize(&mut engine, op, *arrival);
                         if verdict != Verdict::Accepted {
                             return Err(format!("resize before turn {i} replays as {verdict:?}"));
                         }
@@ -1464,21 +1467,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         if property == "row_gap" {
             // A length is read from the scene laid out at the viewport the engine stands at,
             // which nothing else lays out until a client takes a revision.
-            let valid = |v: &Viewport| {
-                [v.width, v.height, v.font]
-                    .iter()
-                    .all(|n| n.is_finite() && *n > 0.)
-            };
-            let resized = self
-                .between
-                .iter()
-                .rev()
-                .find_map(|(_, record)| match record.call() {
-                    Some(Op::Resize(v)) if valid(v) => Some(*v),
-                    _ => None,
-                });
-            self.engine
-                .resize(resized.unwrap_or(exact_engine_api::DEFAULT_VIEWPORT));
+            let viewport = self.engine.read_engine().viewport_sample().viewport();
+            self.engine.resize(viewport);
         }
         let refused = |e: String| Refused::new(Code::Malformed, format!("the scene: {e}"));
         let scene = self.engine.resolved().map_err(refused)?;

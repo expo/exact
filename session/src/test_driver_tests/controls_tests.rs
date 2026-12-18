@@ -555,3 +555,150 @@ fn a_hostless_pointer_step_cannot_earn_a_refusal_or_a_press() {
         assert_eq!(out.findings[0].id, "verify.incomplete");
     }
 }
+
+#[test]
+fn seeded_rotation_commits_the_viewport_and_safe_edges_together() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Bounds = {
+  width: number, height: number, keyboardHeight: number,
+  safeAreaTop: number, safeAreaRight: number, safeAreaBottom: number, safeAreaLeft: number
+}
+component App:
+  resource v = exactViewport() as shape Bounds
+  view:
+    column testId="page" padding-left="env(safe-area-inset-left)":
+      text `${v.width}x${v.height} ${v.safeAreaTop},${v.safeAreaRight},${v.safeAreaBottom},${v.safeAreaLeft} ${v.keyboardHeight}` testId="bounds"
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    let tests = parse(
+        &dir.0,
+        r#"test "phone":
+  rotate landscapeLeft
+  expect layout "page" width == 844
+  rotate landscapeLeft
+  expect layout "page" width == 844
+  rotate portrait
+  expect layout "page" width == 390
+test "landscape launch":
+  size 800x500
+  prefer safe-area "1 2 3 4"
+  rotate landscapeLeft
+  expect text "bounds" == "800x500 1,2,3,4 0"
+  rotate portrait
+  expect text "bounds" == "500x800 4,1,2,3 0"
+  resize 800x500
+  rotate landscapeLeft
+  expect text "bounds" == "800x500 1,2,3,4 0"
+test "edges":
+  prefer safe-area "47 3 34 5"
+  size 320x600
+  expect text "bounds" == "320x600 47,3,34,5 0"
+  keyboard height 100
+  rotate landscapeLeft
+  expect text "bounds" == "600x320 3,34,5,47 100"
+  expect layout "bounds" left == 47
+  rotate landscapeRight
+  expect layout "page" width == 600
+  expect text "bounds" == "600x320 5,47,3,34 100"
+  expect layout "bounds" left == 34
+  rotate portraitUpsideDown
+  expect text "bounds" == "320x600 34,5,47,3 100"
+  rotate portrait
+  expect text "bounds" == "320x600 47,3,34,5 100"
+  resize 400x720
+  expect text "bounds" == "400x720 47,3,34,5 100"
+  rotate landscapeRight
+  reload
+  expect text "bounds" == "720x400 5,47,3,34 0"
+  prefer safe-area "1 2 3 4"
+  rotate portrait
+  expect text "bounds" == "400x720 2,3,4,1 0"
+test "wrong width":
+  rotate landscapeLeft
+  expect layout "page" width == 390
+"#,
+        mode,
+    )
+    .unwrap();
+    for test in tests {
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &test,
+            mode,
+            |client, result| {
+                assert!(result.failures.is_empty(), "{result:?}");
+                if test.name == "wrong width" {
+                    assert_eq!(result.assertions.len(), 1, "{result:?}");
+                    assert!(result.assertions[0].contains("measured 844"), "{result:?}");
+                } else {
+                    assert!(result.assertions.is_empty(), "{result:?}");
+                }
+                if test.name == "edges" {
+                    let checkpoint = client.checkpoint();
+                    assert!(matches!(
+                        call(client, Op::Reopen(checkpoint.clone()))?,
+                        Answer::Url(_)
+                    ));
+                    assert_eq!(checkpoint, client.checkpoint());
+                    let node = find(client, "bounds")?.unwrap();
+                    assert_eq!(read_text(client, node, "bounds")?, "400x720 2,3,4,1 0");
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn rotation_on_a_collection_updates_insets_even_at_a_fixed_size() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"app":{"id":"dev.exact.edges","name":"Edges"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+type Bounds = { safeAreaTop: number, width: number }
+component App:
+  resource v = exactViewport() as shape Bounds
+  view:
+    column:
+      text `${v.width} ${v.safeAreaTop}` testId="bounds"
+      list virtualized=true height=200 estimated-item-height=40:
+        for note in notes:
+          text note.id
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "half turn":
+  prefer safe-area "47 0 34 0"
+  rotate portraitUpsideDown
+  expect text "bounds" == "390 34"
+  rotate landscapeLeft
+  expect text "bounds" == "844 0"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn rotation_refuses_invalid_insets_before_layout() {
+    for value in ["1 2 3", "1 2 3 4 5", "1 -2 3 4", "1 2 NaN 4", "1 2 3 inf"] {
+        assert!(insets(value).is_err(), "{value}");
+    }
+    assert_eq!(insets("47.5 0 34 0").unwrap(), [47.5, 0., 34., 0.]);
+}

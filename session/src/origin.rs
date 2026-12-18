@@ -907,6 +907,11 @@ impl<D: Door> Engine for Collected<D> {
 /// Journal replay rebuilds an engine, which an origin session refuses ([`NO_REMAKE`]): its
 /// replay entries are reached only past that refusal, and refuse.
 impl<D: Door> Carries for Collected<D> {
+    fn test_viewport(&mut self, size: Viewport, edges: SafeAreaInsets) -> Verdict {
+        let verdict = self.engine.resize_with_insets(size, edges);
+        self.post_released();
+        verdict
+    }
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
         self.engine.take_calls()
     }
@@ -953,23 +958,8 @@ impl<D: Door> Carries for Collected<D> {
 }
 
 impl<D: Door> Resolved for Collected<D> {
-    fn state(&self, paths: &[String]) -> Result<Vec<String>, String> {
-        self.engine.engine().state(paths)
-    }
-    fn state_schema(&self) -> Result<String, String> {
-        self.engine.engine().state_schema()
-    }
-    fn read_engine(&self) -> Result<&CoreEngine, String> {
-        Ok(self.engine.engine())
-    }
-    fn screen(&self) -> Result<Vec<String>, String> {
-        self.engine.engine().screen()
-    }
-    fn resolved(&self) -> Result<Option<Tables>, String> {
-        self.engine.engine().walk()
-    }
-    fn scroll_offsets(&self) -> Vec<(u32, [f64; 2])> {
-        self.engine.engine().scroll_offsets()
+    fn read_engine(&self) -> &CoreEngine {
+        self.engine.engine()
     }
     fn style_trace(
         &mut self,
@@ -983,52 +973,10 @@ impl<D: Door> Resolved for Collected<D> {
 }
 
 impl<D: Door> Provenance for Collected<D> {
-    fn detail(&self, turn: u64) -> Option<exact_core_engine::Detail> {
-        self.engine.engine().detail(turn).cloned()
-    }
-    fn declared(&self, kind: exact_core_engine::Declaration, name: &str) -> Option<String> {
-        self.engine
-            .engine()
-            .declared(kind, name)
-            .map(|p| p.to_string())
-    }
-    fn place(&self, source: exact_engine_api::Source) -> Option<String> {
-        self.engine
-            .engine()
-            .source_place(source)
-            .map(|p| p.to_string())
-    }
-    fn mounted(&self, sites: &[u64]) -> Vec<exact_engine_api::Mounted> {
-        self.engine.engine().mounted(sites)
-    }
-    fn mounted_at(
-        &self,
-        at: &exact_session_host::SourcePosition,
-    ) -> Option<exact_session_host::Located> {
-        crate::provenance::mounted_at(self.engine.engine(), at)
-    }
-    fn enclosing_callers(&self, use_id: u32) -> Option<Vec<exact_session_host::selection::Place>> {
-        crate::provenance::enclosing_callers(self.engine.engine(), use_id)
-    }
-    fn development_locations(&self) -> Option<crate::DevelopmentLocations<'_>> {
-        self.engine.engine().development_locations()
-    }
-    fn plain_mounts(&self) -> Option<Vec<(u64, Vec<String>)>> {
-        self.engine.engine().plain_mounts()
-    }
-    fn scene(&self) -> Vec<exact_engine_api::Mounted> {
-        self.engine.engine().scene()
-    }
-    fn selection_scene(&self) -> Vec<exact_core_engine::SelectionMount> {
-        self.engine.engine().selection_scene()
-    }
     fn located(&mut self, kind: u8, id: u64) -> Option<String> {
         let place = self.engine.located(kind, id);
         self.post_released();
         place.map(|p| p.to_string())
-    }
-    fn excluded(&self, test_id: &str) -> Option<Vec<exact_core_engine::Exclusion>> {
-        self.engine.engine().excluded(test_id)
     }
 }
 

@@ -124,6 +124,8 @@ pub enum Op {
     TakeCancelled,
     TakeRevision,
     Resize(Viewport),
+    /// Authored viewport with top, right, bottom and left insets in points.
+    TestViewport(Viewport, [f32; 4]),
     Acknowledge(Acknowledgement),
     Refuse(Acknowledgement),
     Open(String),

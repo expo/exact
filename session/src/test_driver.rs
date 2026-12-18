@@ -4,7 +4,7 @@ use crate::client::Client;
 use crate::test_faults::Faults;
 use crate::{Carrying, Hosts, Started};
 use contract_syntax::{LayoutOperand, StateComparison, Step, TapForm, TestDecl};
-use exact_engine_api::{Answered, Event, Question, Reply, Verdict};
+use exact_engine_api::{Answered, Event, Question, Reply, Verdict, Viewport, DEFAULT_VIEWPORT};
 use exact_origin_state::time::WallTime;
 use exact_plan::{Plan, SlotsId, Value};
 use std::path::{Path, PathBuf};
@@ -418,12 +418,14 @@ fn run_lines(
             .count(),
     );
     let mut location = "/";
-    let mut viewport = None;
+    let mut viewport = DEFAULT_VIEWPORT;
+    let mut edges = None;
     for step in launch {
         match step {
             Step::At { location: at, .. } => location = at,
             Step::BeforeData { .. } | Step::Epoch { .. } | Step::TimeZone { .. } => {}
-            Step::Size { width, height, .. } => viewport = Some((*width, *height)),
+            Step::Size { width, height, .. } => viewport = size(*width, *height),
+            Step::Prefer { name, value, .. } if name == "safe-area" => edges = Some(insets(value)?),
             _ if faults.lock().arm(step) => {}
             _ => {
                 return Err(format!(
@@ -433,13 +435,14 @@ fn run_lines(
             }
         }
     }
-    let open_at_size = |client: &Client, size| {
-        if let Some((width, height)) = size {
-            resize(client, width, height)?;
+    let open_at_size = |client: &Client, viewport, edges: Option<[f32; 4]>| {
+        if viewport != DEFAULT_VIEWPORT || edges.is_some() {
+            resize(client, viewport, edges)?;
         }
         open(client, location)
     };
-    open_at_size(client, viewport)?;
+    open_at_size(client, viewport, edges)?;
+    let mut rotation = usize::from(viewport.width > viewport.height);
     let has_request_assertions = steps.iter().any(|step| {
         matches!(
             step,
@@ -463,7 +466,37 @@ fn run_lines(
                 *client = restart()?;
                 observed_hits = faults.lock().hits.len();
                 watch.reload(observed_hits);
-                open_at_size(client, viewport)?;
+                open_at_size(client, viewport, edges)?;
+            }
+            Step::Prefer { name, value, .. } if name == "safe-area" => {
+                let next = insets(value)?;
+                if next != edges.unwrap_or_default() {
+                    edges = Some(next);
+                    resize(client, viewport, edges)?;
+                    settle(client)?;
+                }
+            }
+            Step::Rotate { orientation, .. } => {
+                let next = match orientation.as_str() {
+                    "portrait" => 0,
+                    "landscapeLeft" => 1,
+                    "portraitUpsideDown" => 2,
+                    "landscapeRight" => 3,
+                    _ => return Err(format!("unsupported orientation {orientation}")),
+                };
+                let before = (viewport, edges);
+                if let Some(edges) = &mut edges {
+                    edges.rotate_left((next + 4 - rotation) % 4);
+                }
+                rotation = next;
+                // A window resize can change the aspect ratio without turning the edges.
+                if (viewport.width > viewport.height) != (next % 2 == 1) {
+                    std::mem::swap(&mut viewport.width, &mut viewport.height);
+                }
+                if before != (viewport, edges) {
+                    resize(client, viewport, edges)?;
+                    settle(client)?;
+                }
             }
             Step::ExpectTree {
                 target, present, ..
@@ -703,7 +736,7 @@ fn run_lines(
                     return Err(format!("{err}{hint}"));
                 }
                 if let Step::Resize { width, height, .. } = step {
-                    viewport = Some((*width, *height));
+                    viewport = size(*width, *height);
                 }
             }
         }
@@ -759,16 +792,39 @@ fn open(client: &Client, location: &str) -> Result<(), String> {
     }
 }
 
-fn resize(client: &Client, width: f64, height: f64) -> Result<(), String> {
-    let viewport = exact_engine_api::Viewport {
+fn size(width: f64, height: f64) -> Viewport {
+    Viewport {
         width: width as f32,
         height: height as f32,
-        ..exact_engine_api::DEFAULT_VIEWPORT
-    };
-    match call(client, Op::Resize(viewport))? {
+        ..DEFAULT_VIEWPORT
+    }
+}
+
+fn insets(value: &str) -> Result<[f32; 4], String> {
+    let mut parts = value.split_whitespace();
+    let mut edges = [0.; 4];
+    let why =
+        "prefer safe-area needs four finite nonnegative insets in top, right, bottom, left order";
+    for edge in &mut edges {
+        *edge = parts
+            .next()
+            .and_then(|n| n.parse::<f32>().ok())
+            .filter(|n| n.is_finite() && *n >= 0.)
+            .ok_or(why)?;
+    }
+    if parts.next().is_some() {
+        return Err(why.into());
+    }
+    Ok(edges)
+}
+
+fn resize(client: &Client, viewport: Viewport, edges: Option<[f32; 4]>) -> Result<(), String> {
+    let op = edges.map_or(Op::Resize(viewport), |e| Op::TestViewport(viewport, e));
+    match call(client, op)? {
         Answer::Verdict(Verdict::Accepted) => Ok(()),
         _ => Err(format!(
-            "the session refused the {width} by {height} viewport"
+            "the session refused the {} by {} viewport",
+            viewport.width, viewport.height
         )),
     }
 }
@@ -780,7 +836,7 @@ pub fn run_step(client: &Client, step: &Step) -> Result<(), String> {
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
             points: points.map(|n| n as f32),
         },
-        Step::Resize { width, height, .. } => return resize(client, *width, *height),
+        Step::Resize { width, height, .. } => return resize(client, size(*width, *height), None),
         Step::Tap {
             form,
             target,
