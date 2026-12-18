@@ -459,7 +459,7 @@ internal class SheetCardLayout(
     private val availableHeightPx: () -> Int,
     private val onApplyHeightPx: (Int) -> Unit,
     private val onDragDismiss: () -> Unit,
-) : FrameLayout(context) {
+) : FieldScrollLayout(context) {
     private val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
@@ -496,7 +496,9 @@ internal class SheetCardLayout(
     private val settleAnim = SheetSettleAnimationController()
     private var heightAnimator: ValueAnimator? = null
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
+    // Interception sees the down before the field. Reserve the entire drag in the top band.
     private var trackingDrag: Boolean = false
+    override val reservesFieldDrag: Boolean get() = trackingDrag
     private var downX: Float = 0f
     private var downRawY: Float = 0f
     private var prevRawY: Float = 0f

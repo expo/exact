@@ -149,6 +149,10 @@ pub(crate) fn handlers(plan: &Plan) -> u8 {
     0
 }
 
+pub fn uses_scroll_snap(plan: &Plan) -> bool {
+    selection_for_native(plan, false) & SNAP != 0
+}
+
 pub fn selection(plan: &Plan) -> u8 {
     #[cfg(exact_native)]
     return plan
@@ -370,10 +374,8 @@ pub(crate) fn check_sheet(
             }
         })
     {
-        *admission
-            .missing
-            .entry(crate::binding_name(binding))
-            .or_default() += 1;
+        let key = crate::binding_name(binding);
+        *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {
         valid(v.as_str()?).then_some(())
     })
