@@ -146,7 +146,7 @@ final class CollectionFillIOSTests: XCTestCase {
                 for frame in 0..<60 {
                     time += 1.0 / 60
                     let step = direction * 3000 * pow(0.998, Double(frame) * 1000 / 60) / 60
-                    let maximum = scroll.contentSize.height - scroll.bounds.height
+                    let maximum = max(0, (scroll.contentSize.height - scroll.bounds.height).rounded(.down))
                     // Keep sub-point travel across frames while following any offset change the host made.
                     let offset = min(maximum, max(0, scroll.contentOffset.y + remainder + step))
                     let sample = offset.rounded()
