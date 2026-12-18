@@ -962,9 +962,28 @@ impl<D: DataSource> Runner<D> {
         Ok(Some(()))
     }
 
-    pub fn set_fold(&mut self, fold: Fold) -> Result<Option<()>, String> {
-        self.viewport.fold = fold;
-        Ok(Some(()))
+    pub fn set_fold(&mut self, fold: exact_engine_api::ViewportFold) -> Result<(), String> {
+        let mut sample = self.engine.viewport_sample();
+        sample.fold = fold;
+        let verdict = self.engine.resize_with_sample(sample);
+        if verdict != Verdict::Accepted {
+            return Err(format!("fold refused: {verdict:?}"));
+        }
+        self.viewport.fold = Fold {
+            posture: Posture::from_bits(fold.posture.into()),
+            cols: fold.cols.into(),
+            rows: fold.rows.into(),
+        };
+        self.refresh();
+        self.kernel.set_segments(
+            fold.cols,
+            fold.rows,
+            fold.segments[..usize::from(fold.segment_count)]
+                .iter()
+                .map(|r| exact_kernel_style::Rect::new(r.x, r.y, r.width, r.height))
+                .collect(),
+        )?;
+        Ok(())
     }
 
     pub fn take_commands(&mut self) -> Vec<Command> {
