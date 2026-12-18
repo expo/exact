@@ -70,15 +70,10 @@ pub enum Release<'a> {
     Call(&'a str),
 }
 
-enum Injection {
-    Failure(Failure),
-    Response(Reply),
-}
-
 struct Armed {
     word: String,
     line: u32,
-    injection: Injection,
+    reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
     met: bool,
@@ -132,6 +127,7 @@ impl Prefixes {
     fn release(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Armed> {
         let mut node = 0;
         let mut best = None;
+        let header_names = || work.headers.iter().map(|(name, _)| name);
         for byte in work.url.bytes() {
             let Some(&next) = self.edges.get(&(node, byte)) else {
                 break;
@@ -144,10 +140,7 @@ impl Prefixes {
                 }
                 filter.releases += 1;
                 for (name, present) in &mut filter.headers {
-                    *present = work
-                        .headers
-                        .iter()
-                        .any(|(key, _)| key.eq_ignore_ascii_case(name));
+                    *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
                 }
                 if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
@@ -178,17 +171,16 @@ impl Faults {
     pub fn watching(steps: &[Step]) -> Self {
         let mut table = Table::default();
         for step in steps {
-            match step {
-                Step::ExpectNoFailures { .. } | Step::ExpectRefusal { .. } => {
-                    table.watch_failures = true
+            if let Step::ExpectFetch { assertion, .. } = step {
+                let filter = table.fetch.filter(&assertion.prefix, &assertion.method);
+                if let FetchCheck::HasHeader(name) = &assertion.check {
+                    filter.headers.insert(name.clone(), false);
                 }
-                Step::ExpectFetch { assertion, .. } => {
-                    let filter = table.fetch.filter(&assertion.prefix, &assertion.method);
-                    if let FetchCheck::HasHeader(name) = &assertion.check {
-                        filter.headers.insert(name.clone(), false);
-                    }
-                }
-                _ => {}
+            } else if matches!(
+                step,
+                Step::ExpectNoFailures { .. } | Step::ExpectRefusal { .. }
+            ) {
+                table.watch_failures = true;
             }
         }
         Self(Arc::new(Mutex::new(table)))
@@ -224,7 +216,7 @@ impl Table {
         let armed = |kind, left| Armed {
             word: step.failure_line().expect("a failure step"),
             line: step.span().line,
-            injection: Injection::Failure(kind),
+            reply: Err(kind),
             left,
             met: false,
         };
@@ -240,7 +232,7 @@ impl Table {
                 let rule = Armed {
                     word: format!("answer fetch {prefix:?}"),
                     line: step.span().line,
-                    injection: Injection::Response(Reply::Response {
+                    reply: Ok(Reply::Response {
                         status: *status,
                         headers: headers.clone(),
                         body: body.as_bytes().to_vec(),
@@ -312,10 +304,7 @@ impl Table {
         let Some((armed, name)) = self.lookup(release) else {
             return false;
         };
-        let reply = match &armed.injection {
-            Injection::Failure(kind) => kind.reply(name),
-            Injection::Response(reply) => reply.clone(),
-        };
+        let reply = armed.reply.clone().unwrap_or_else(|kind| kind.reply(name));
         match door(reply.clone()) {
             Ok(work) => {
                 armed.left = armed.left.map(|n| n - 1);

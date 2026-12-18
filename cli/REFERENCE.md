@@ -5155,12 +5155,12 @@ exact push: Check, stage or publish local updates.
 
 Usage: exact push [--set <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing, then stage. Use --set with --check or --publish for a local origin.
+Check before signing. Verify plan decoding separately for mobile pairs and release sets.
 
 Hosts: none; it takes no host.
 Target: none.
 Arguments:
-  --set <path>  optional. Release set JSON.
+  --set <path>  optional. Release set JSON for --check or --publish.
   --fleet-sha256 <string>  optional. Require this inventory digest and no exclusions.
   --profile <string>  optional. Policy-only distribution profile.
   --bootstrap <path>  optional. Binary delivery.json.
@@ -5169,9 +5169,9 @@ Arguments:
   --expect <string>  optional. Comparison digest from --check.
   --out <string>  optional. Staging directory or local origin.
 Flags:
-  --check    Compare a pair or signed release set.
-  --publish  Switch a checked local release set.
-  --stage    Verify and stage a signed candidate locally.
+  --check    Compare a pair or signed set.
+  --publish  Switch to a checked set.
+  --stage    Verify and stage a signed candidate.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5191,6 +5191,7 @@ Its result, when it passes:
         "target",
         "bootstrap_sha256",
         "bootstrap_provenance",
+        "plan_decoding",
         "recovery",
         "release",
         "manifest_sha256",
@@ -5213,7 +5214,8 @@ Its result, when it passes:
         "excluded",
         "fleet_sha256",
         "comparison",
-        "bootstrap_provenance"
+        "bootstrap_provenance",
+        "plan_decoding"
       ]
     }
   ],
@@ -5246,6 +5248,12 @@ Its result, when it passes:
     },
     "manifest_sha256": {
       "type": "string"
+    },
+    "plan_decoding": {
+      "enum": [
+        "pending",
+        "passed"
+      ]
     },
     "profile": {
       "type": "string"
