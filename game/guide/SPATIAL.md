@@ -437,7 +437,9 @@ The example uses a fade so the clips can run at different speeds. Each tick star
 
 ### Trace the clips on a joint and its parents
 
-A wrist can keep swinging during a reach because the run still keys the wrist or one of its parents. In a test, [find the owner, model and baked node](#check-a-boot-between-ticks), then call `trace_clips(sim.looks(), owner, rig, node)` after `renderer.advance`.
+A wrist can keep swinging during a reach because the run still keys the wrist or one of its parents. In a test, [find the model and baked node](#check-a-boot-between-ticks), then call `trace_clips(sim.looks(), owner, rig, node)` after `renderer.advance`.
+
+For a keyed instance, use the owner from `looks.instances::<ModelLook>()`. If you set the looks directly on an entity with `out.look`, pass `&Owner::Entity(entity)` as the second argument. Add `-- --show-output` to your `cargo test` command to see the trace when the test passes.
 
 ```rust
 use exact_game_3d::Animate;
