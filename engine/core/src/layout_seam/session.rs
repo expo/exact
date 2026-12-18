@@ -768,6 +768,13 @@ impl Turn<'_> {
             if !matches!(row.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 return Ok(());
             }
+            // A live time owns the run while formatted. Keep its fallback
+            // mounted so a later invalid instant can reveal it again.
+            if row.formatted_time != reservation.is_some() {
+                s.layout.edit(id, &mut s.scratch.journal)?.formatted_time = reservation.is_some();
+                s.layout
+                    .sync_paragraph_runs(id, None, &mut s.layout_links.driver)?;
+            }
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 driver.set_text_reservation(id, reservation)?;
             }

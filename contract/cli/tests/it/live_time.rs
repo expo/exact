@@ -338,10 +338,44 @@ fn a_formatted_live_time_is_as_wide_without_its_fallback() {
             .frame
             .width
     };
+    let reserved = presented_width(&r, "without");
+    assert!(reserved > 0.);
+    assert_eq!(presented_width(&r, "with"), reserved);
     assert!(width("without") > 0.0);
+    assert_eq!(width("without"), reserved);
     assert_eq!(
         width("with"),
         width("without"),
         "the fallback is not laid out beside the formatted text"
     );
+}
+
+#[test]
+fn fallback_runs_return_when_the_bound_instant_cannot_be_formatted() {
+    let source = r#"component App
+  state instant = 0
+  action invalidate
+    instant = 253402300800000
+  action restore
+    instant = 0
+  view
+    column align-items="flex-start"
+      time datetime=instant format="timer" testId="time"
+        text "Waiting for a valid instant"
+"#;
+    let mut r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let initial = presented_width(&r, "time");
+    r.act("invalidate", vec![]).unwrap();
+    assert_eq!(r.timer_due_ms(), None);
+    assert!(presented_width(&r, "time") > initial);
+    r.act("restore", vec![]).unwrap();
+    assert_eq!(presented_width(&r, "time"), initial);
+    assert_eq!(text(&r, "time"), "00:00");
 }
