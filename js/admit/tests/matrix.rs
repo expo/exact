@@ -54,6 +54,31 @@ fn guarded_probes_safe_math_and_granted_e14_globals_admitted_across_origins() {
 }
 
 #[test]
+fn seeded_stateless_entry_refuses_timer_grants() {
+    let path = std::path::Path::new("app.ts");
+    let delay = r#"export const grants = "clock\ntimers\ncrypto.random";
+        export async function delay() {
+            return new Promise(done => setTimeout(() => done("ready"), 10));
+        }"#;
+    let supplied = GrantedCapabilities {
+        timers: true,
+        ..Default::default()
+    };
+    for (source, grants) in [
+        (delay, Default::default()),
+        ("export const grants = `timers`;", Default::default()),
+        ("export function run() {}", supplied),
+    ] {
+        let error = entry_source(path, source, grants).unwrap_err();
+        assert!(
+            error.contains("timers") && error.contains("stateless"),
+            "{error}"
+        );
+        assert!(error.contains("after("), "{error}");
+    }
+}
+
+#[test]
 fn seeded_ungranted_globals_and_lazy_trap_rewrite() {
     let top_level = "export const host = window.location;";
     assert!(!admit_source(top_level, ModuleOrigin::AppAuthored, Default::default()).passed());

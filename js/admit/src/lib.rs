@@ -1011,8 +1011,8 @@ fn record_ungranted(
     }
 }
 
-/// The app's grant record is metadata. Keep its local value available to app
-/// code while removing it from the named source exports.
+/// Check grants for a stateless app entry. Keep the grant record available
+/// to app code while removing it from the named source exports.
 pub fn entry_source(
     path: &std::path::Path,
     text: &str,
@@ -1026,6 +1026,7 @@ pub fn entry_source(
     let arena = Allocator::default();
     let ty = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     let parsed = Parser::new(&arena, text, ty).parse();
+    let mut source = text.to_owned();
     for stmt in &parsed.program.body {
         let Statement::ExportDeclaration(export) = stmt else {
             continue;
@@ -1062,9 +1063,14 @@ pub fn entry_source(
             }
         }
         let start = export.span.start as usize;
-        let mut source = text.to_owned();
         source.replace_range(start..start + "export".len(), "      ");
-        return Ok((source, grants));
+        break;
     }
-    Ok((text.to_owned(), grants))
+    if grants.timers {
+        return Err(
+            "The `timers` grant is unavailable in stateless app calls. \
+             Remove `timers` and replace `setTimeout` with `after(ms, action)` in a Contract task.",
+        );
+    }
+    Ok((source, grants))
 }
