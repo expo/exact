@@ -459,3 +459,42 @@ fn keeping_survives_a_field_verdict_and_a_refused_acknowledgement() {
     assert_eq!(turns.len() as u64, first + 3);
     assert_eq!(turns[0].index, 0);
 }
+
+#[test]
+fn a_refused_arm_reports_the_interval_and_keeps_the_live_deadline() {
+    let (mut session, target) = mounted_press(
+        r#"component App:
+  state delay = 250
+  action invalid:
+    delay = 1.5
+  action stop:
+    delay = 0
+  task retry when delay > 0 key=delay:
+    after(delay, stop)
+  view:
+    button "Fraction" press=invalid testId="press"
+"#,
+    );
+    let clock = fixture_clock(&mut session, 100.);
+    let raw = (&mut session as *mut SelectedSession).cast();
+    let before = deadline(raw, clock.get()).unwrap().0;
+    let shown = session.engine().unwrap().engine.shown_identity();
+    press(raw, &shown, &target);
+    let mut ran = false;
+    assert!(!unsafe { captured::both::run_shown(raw, &mut ran) });
+    assert!(ran);
+    let error = std::str::from_utf8(session.error_output()).unwrap();
+    assert!(
+        error.contains("TaskInterval") && error.contains("whole"),
+        "{error}"
+    );
+    assert!(session.take().is_none());
+    // Recording a refused turn retires the wake token. The deadline stays put.
+    let after = deadline(raw, clock.get()).unwrap().0;
+    assert_eq!(after.time.at_ms, before.time.at_ms);
+    assert_eq!(after.time.at_ms, 250.);
+    clock.set(after.time.at_ms);
+    assert!(unsafe { fire(raw, &before, clock.get(), &mut ran) } && !ran);
+    assert!(unsafe { fire(raw, &after, clock.get(), &mut ran) } && ran);
+    assert!(deadline(raw, clock.get()).is_none());
+}

@@ -409,6 +409,15 @@ macro_rules! shown_entries {
                 Ok((Verdict::Dropped | Verdict::WrongSession | Verdict::StaleGeneration, _)) => true,
                 Ok((verdict, recorded)) => {
                     *ran = recorded;
+                    if recorded && verdict == Verdict::CommitRefused {
+                        let reason = session.engine().ok().and_then(|loaded| {
+                            let turn = loaded.engine.next_turn_index().checked_sub(1)?;
+                            loaded.engine.action_refusal(turn)?.error.task_interval_diagnostic()
+                        });
+                        if let Some(reason) = reason {
+                            return session.record(Err(reason.into()));
+                        }
+                    }
                     session.record(match verdict {
                         Verdict::Accepted | Verdict::Idle => Ok(()),
                         v => Err(format!("turn {v:?}; inspect the engine record")),

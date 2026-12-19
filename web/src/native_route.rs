@@ -320,7 +320,7 @@ fn post_boot_written_slots(
                 }
             }
         }
-        for t in &plan.timers {
+        for t in plan.timers.iter() {
             if t.gate.len == 0
                 || expr_may_change_post_boot(plan, t.gate, persisted, &written)
                 || (t.change && expr_may_change_post_boot(plan, t.key, persisted, &written))
@@ -426,7 +426,7 @@ fn check_expr_reason_inner(
 
 fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<String>> {
     let mut best: Option<(f64, String)> = None;
-    for timer in &plan.timers {
+    for timer in plan.timers.iter() {
         if timer.change {
             continue;
         }
@@ -556,8 +556,8 @@ pub(crate) fn prove(
                 }
             }
         }
-        for t in &plan.timers {
-            for code in [t.gate, t.key] {
+        for i in plan.timers.indices() {
+            for code in plan.timer_inputs(i) {
                 if let Some(slot) = crate::active::access(plan, code, Opcode::LoadSlot)
                     .into_iter()
                     .find(|id| persisted.contains(id))

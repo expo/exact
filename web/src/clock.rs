@@ -94,7 +94,7 @@ pub(crate) fn wire(
     let mut keys = Vec::new();
     let mut reads_clock = false;
     let frames = plan.timers.iter().any(|t| t.frame);
-    for t in &plan.timers {
+    for t in plan.timers.iter() {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
         reads_clock |= timer_clock;
@@ -138,22 +138,42 @@ pub(crate) fn wire(
     };
     let keys = format!("[{}]", keys.join(","));
     let timing = if handoff { "clockKeys()" } else { &keys };
+    // Prepare from candidate state. Do not change a live timer until the turn accepts.
+    let mut prepare = format!("const timing={timing};");
+    let mut release = String::new();
+    for i in plan.timers.indices() {
+        let Some(code) = plan.delay_code(i) else {
+            continue;
+        };
+        let previous = if reads_clock {
+            format!("(prerenderTiming?prerenderTiming[{i}]:T[{i}].k)")
+        } else {
+            format!("T[{i}].k")
+        };
+        let delay = resource::expr(plan, code)?;
+        prepare.push_str(&format!(
+            "const delay{i}=timing[{i}]!==null&&timing[{i}]!=={previous}?clockDelay({delay}):null;"
+        ));
+        release.push_str(&format!("if(delay{i}!==null)T[{i}].d=delay{i};"));
+    }
+    let computed = !release.is_empty();
+    release.push_str(if reads_clock {
+        "armClock(timing);"
+    } else {
+        "tick(timing);"
+    });
     let runtime = runtime
-        .replace(
-            HOOKS[2],
-            if reads_clock {
-                "armClock(timing);"
-            } else {
-                "tick(timing);"
-            },
-        )
+        .replace(HOOKS[2], &release)
         .replace(HOOKS[3], retire(frames))
-        .replace(HOOKS[1], &format!("const timing={timing};"));
+        .replace(HOOKS[1], &prepare);
     let mut helper = if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
         interval(include_str!("clock.js"))?
     } else {
         include_str!("clock.js").into()
     };
+    if computed {
+        helper.push_str(include_str!("clock-delay.js"));
+    }
     if frames {
         let replace = crate::active::events::replace_once;
         helper = replace(&helper, "t.k=k;", "if(t.frame)t.epoch++;t.k=k;")?;

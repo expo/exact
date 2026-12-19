@@ -613,7 +613,7 @@ pub(crate) fn validator_disjoint_on_route(plan: &Plan, id: u32) -> bool {
     }
     let writes = plan.facts.validation_writes.get_or_init(|| {
         let mut queue = crate::regions::codes(plan);
-        for timer in &plan.timers {
+        for timer in plan.timers.iter() {
             queue.push(plan.action(timer.action).body);
         }
         crate::active::stores(plan, queue, true)

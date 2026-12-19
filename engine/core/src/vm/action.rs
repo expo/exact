@@ -38,12 +38,24 @@ pub enum ActionFault<A, E, T> {
     },
     NonFiniteClock,
     ClockOutOfRange,
+    /// A keyed or gated `after` task computed a delay outside 1..=4294967295 ms (LLP 1092 D8).
+    #[cfg(not(exact_literal_timers))]
+    TaskInterval,
     MissingRouter,
     /// The route link refuses the router the turn would commit.
     RouterRefused,
 }
 
 impl<A, E, T> ActionFault<A, E, T> {
+    /// Report a refused arm before the host releases the turn record.
+    pub fn task_interval_diagnostic(&self) -> Option<&'static str> {
+        #[cfg(not(exact_literal_timers))]
+        if matches!(self, Self::TaskInterval) {
+            return Some("TaskInterval: use a whole delay from 1 through 4294967295 ms");
+        }
+        None
+    }
+
     pub fn argument(err: ValueError, action: &str, name: &str) -> Self {
         Self::boundary(err, name, || Self::ArgumentType {
             action: action.into(),

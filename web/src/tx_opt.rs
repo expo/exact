@@ -1110,9 +1110,7 @@ pub(crate) fn prune_constant_record_fields(
     for r in &plan.resources {
         queue.extend(crate::active::resource_inputs(plan, r));
     }
-    for t in &plan.timers {
-        queue.extend([t.gate, t.key, plan.action(t.action).body]);
-    }
+    queue.extend(plan.all_timer_codes());
     for d in &plan.derives {
         if d.owner.is_none() && crate::derive::validation_candidate(plan, d.body) {
             queue.push(d.body);
@@ -1218,7 +1216,7 @@ pub(crate) fn route_mutations(
     use exact_plan::Opcode;
     use std::collections::{BTreeMap, BTreeSet};
     let mut queue = crate::regions::codes(plan);
-    for timer in &plan.timers {
+    for timer in plan.timers.iter() {
         queue.push(plan.action(timer.action).body);
     }
     let mut muts = BTreeSet::new();
