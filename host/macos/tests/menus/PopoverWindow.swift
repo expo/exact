@@ -1,3 +1,6 @@
+let fixtureBoardName = "org.example.panel.\(ProcessInfo.processInfo.processIdentifier)"
+let fixtureAppActive = true
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -72,9 +75,14 @@ extension ExactMacAppDelegate {
     guard host.performAccessiblePress(find("zoom")) else { fatalError("zoom press refused") }
     until("zoomed document") { host.pageZoom.factor == 1.5 }
     checkSize(100)
+    let board = NSPasteboard(name: .init(fixtureBoardName))
+    defer { board.releaseGlobally() }
     for height: CGFloat in [180, 100, 180] {
       guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
       checkSize(height)
+      until("copy from status popover") {
+        board.string(forType: .string) == (height == 180 ? "Expanded" : "Collapsed")
+      }
     }
     guard host.performAccessiblePress(find("close")) else { fatalError("close press refused") }
     guard content.window === window && content.isHidden else {

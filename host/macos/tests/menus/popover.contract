@@ -1,7 +1,9 @@
 component App:
   state expanded = false
   action toggle:
-    expanded = !expanded
+    let next = !expanded
+    expanded = next
+    copyText(next ? "Expanded" : "Collapsed")
   action zoom:
     setPageZoom(1.5)
   view:

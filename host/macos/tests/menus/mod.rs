@@ -361,7 +361,7 @@ fn status_popover_follows_its_button() {
     .unwrap();
     std::fs::write(
         app.path().join("app.json"),
-        r#"{"app":{"name":"Panel","id":"org.example.panel"},"host":{"macos":{"activationPolicy":"accessory"}}}"#,
+        r#"{"app":{"name":"Panel","id":"org.example.panel"},"grants":["clipboard.write"],"host":{"macos":{"activationPolicy":"accessory"}}}"#,
     )
     .unwrap();
     exercise_window(

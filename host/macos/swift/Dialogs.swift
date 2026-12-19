@@ -322,24 +322,21 @@ final class MacDialogHost {
   }
 
   /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
-  func handleInvokerOrPart(
-    buttonId: UInt32,
-    invTarget: UInt32?, invCommand: UInt32?,
-    partOwner: UInt32?, partKind: UInt32?, mouseValue: String,
-    snapshot: Snapshot
-  ) -> Bool {
-    let hasPart = partKind == 4 && partOwner != nil
-    guard hasPart || (invTarget != nil && invCommand != nil),
+  func handleInvokerOrPart(_ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String) -> Bool {
+    let inv: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
+    let part: ExactSceneDialogPart? = snapshot.row(buttonId, .dialogpart)
+    let partOwner = part?.part == 4 ? part?.owner : nil
+    guard partOwner != nil || inv != nil,
       let host, let session = host.session, let target = snapshot.dialogTarget(buttonId)
     else { return false }
 
     let opening = partOwner.flatMap { id in stack.first { $0.node == id } }
-    let targetGeneration = invTarget.flatMap { snapshot.node($0)?.generation }
+    let targetGeneration = inv.flatMap { snapshot.node($0.target)?.generation }
     // Native event wire: activate = 0.
     if postAppNativeEvent(session, target, 0, mouseValue, snapshot) {
       host.take()
     }
-    if hasPart, let owner = partOwner {
+    if let owner = partOwner {
       // Taking the action can close and reopen this dialog.
       guard let opening, stack.contains(where: { $0 === opening }) else { return true }
       // A sheet button can edit the open dialog. Only an explicit command closes it.
@@ -348,7 +345,7 @@ final class MacDialogHost {
         return true
       }
     }
-    guard let tgt = invTarget, var cmd = invCommand, !host.retired, let current = host.snapshot,
+    guard let tgt = inv?.target, var cmd = inv?.command, !host.retired, let current = host.snapshot,
       current.node(buttonId)?.generation == target.generation,
       let targetGeneration, current.node(tgt)?.generation == targetGeneration
     else { return true }
@@ -484,6 +481,9 @@ final class MacDialogHost {
       } else {
         content.setFrameSize(spec.size)
         let page = macPopoverContent(host, content, anchor.view)
+        if !explicit, anchor.view is NSStatusBarButton {
+          NSApp.activate(ignoringOtherApps: true)
+        }
         let shown = nativePopovers.show(dialogId, content: page, anchor: anchor) {
           [weak self] id in
           self?.popoverClosedByPlatform(id)

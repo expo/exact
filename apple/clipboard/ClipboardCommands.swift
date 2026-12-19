@@ -47,7 +47,7 @@ func drainClipboardWrites(_ view: SessionView) {
         #endif
         return window?.windowScene?.activationState == .foregroundActive
       #else
-        guard !view.retired, let window = view.window else { return false }
+        guard !view.retired, let window = macInputWindow(view) else { return false }
         return NSApp.isActive && window.isVisible && !window.isMiniaturized
       #endif
     }
