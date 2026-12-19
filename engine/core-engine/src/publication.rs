@@ -1,8 +1,5 @@
 use super::*;
 use crate::carried::remove_rows;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::{style_ir::Display, SlotId};
@@ -40,6 +37,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub portable_symbols: bool,
     #[cfg(exact_native)]
     pub navigation: bool,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
     #[cfg(exact_native)]
@@ -176,6 +175,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(all(exact_native, exact_host_appkit))]
+            history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && crate::native::needs_dialogs(plan),
@@ -806,21 +807,16 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         {
-            let mut site = site;
-            site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
             let linked = self.native.copied();
-            let dynamic_type = row.properties.carried().and_then(|set| {
-                match set.get(exact_core_plan::vocab::PropId::Type as u16) {
-                    Some(exact_core::scene_delta::columns::Value::Str(text)) => {
-                        text.try_string().ok()
-                    }
-                    _ => None,
-                }
-            });
-            let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
-            crate::native::field(sides, node, kind, site, control, row, linked)?;
-            if let Some(edges) = extended.map(|e| e.field_insets).filter(|e| *e != [0; 4]) {
-                let [top, right, bottom, left] = edges.map(|v| v as f32 / 64.0);
+            if kind == Kind::Field {
+                let mut site = site;
+                site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
+                let dynamic_type = crate::carried::owned_text(&row.properties, PropId::Type);
+                let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
+                let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
+                crate::native::field(sides, node, margins, site, control, row, linked)?;
+            }
+            if let Some([top, right, bottom, left]) = extended.and_then(|e| e.content_insets()) {
                 side(
                     sides,
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
@@ -1169,9 +1165,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if kind == Kind::WebView {
-            use exact_core::scene_delta::columns::Value;
             if let Some(columns) = row.properties.carried() {
-                if let Some(Value::Str(src)) = columns.get(PropId::Src as u16) {
+                if let Some(src) = crate::carried::column_text(columns.as_ref(), PropId::Src) {
                     insert(
                         sides,
                         exact_scene::WebViewSource::new(node),
@@ -1240,21 +1235,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         if let Some(carried) = row.properties.carried() {
-            use exact_core::scene_delta::columns::Value;
+            let carried = carried.as_ref();
             #[cfg(exact_host_appkit)]
-            crate::carried::keyboard_hints(carried.as_ref(), node, sides);
-            if let Some(Value::Str(help)) = carried.get(PropId::Title as u16) {
+            crate::carried::keyboard_hints(carried, node, sides);
+            if let Some(help) = crate::carried::column_text(carried, PropId::Title) {
                 let help = help.try_string().map_err(fault)?;
                 if !help.is_empty() {
                     insert(sides, exact_scene::AdvisoryTitle::new(node), help);
                 }
             }
-            let text = |id: PropId| {
-                match carried.get(id as u16) {
-                    Some(Value::Str(s)) => s.try_string().ok(),
-                    _ => None,
-                }
-                .unwrap_or_default()
+            let text = |id| {
+                crate::carried::column_text(carried, id)
+                    .and_then(|s| s.try_string().ok())
+                    .unwrap_or_default()
             };
             let menu_placement = text(PropId::MenuPlacement);
             let key_shortcuts = text(PropId::AccessibilityKeyShortcuts);
@@ -1287,6 +1280,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let is_markdown = kind == Kind::Text && crate::carried::markdown::<SELECT>(&row.properties);
         if let Some(mut text) = fields.text {
+            let record = Text::new(node);
+            #[cfg(exact_native)]
+            let record = crate::submit::text_record(self, site, record);
             if kind == Kind::Text {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
                 if transform != 0 {
@@ -1295,11 +1291,21 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 #[cfg(not(exact_core_no_std))]
                 if is_markdown {
+                    let pieces = exact_markdown::pieces(&text);
+                    #[cfg(exact_native)]
+                    if record.selectable != 0 && transform == 0 {
+                        crate::carried::publish_markdown_links(
+                            sides,
+                            node,
+                            &row.properties,
+                            &pieces,
+                        );
+                    }
                     #[cfg(exact_mac_markdown)]
                     let displayed =
-                        crate::carried::markdown::publish(&text, core, row.id, node, sides)?;
+                        crate::carried::markdown::publish(pieces, core, row.id, node, sides)?;
                     #[cfg(not(exact_mac_markdown))]
-                    let displayed = crate::carried::markdown_text(&text);
+                    let displayed = pieces.into_iter().map(|piece| piece.text).collect();
                     text = displayed;
                 }
                 #[cfg(exact_typography)]
@@ -1308,9 +1314,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text = hyphens.shown(text.into()).into_owned();
                 }
             }
-            let record = Text::new(node);
-            #[cfg(exact_native)]
-            let record = crate::submit::text_record(self, site, record);
             insert(sides, record, text);
         }
         #[cfg(exact_tier2_text)]
@@ -1406,3 +1409,7 @@ impl AsRef<Tables> for Projection {
 mod helpers;
 use helpers::fault;
 pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed, Staged};
+
+#[cfg(test)]
+#[path = "publication_tests.rs"]
+mod tests;

@@ -6,31 +6,35 @@ use recipes::{recipe, recipe_with_options};
 
 #[test]
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
+    use publication::{identifier, manifest_id};
+    let sim = Options::release(true);
     let action = BuildAction::LinkSimulatorApp;
     assert!(Selected::of(&action).is_core());
+    let core = BuildAction::LinkOwn(Own::Core);
     let manifest = |id: &str| contract::Manifest {
         id: id.into(),
         json: serde_json::json!({"app":{"id":id}}),
         ..Default::default()
     };
     for id in ["notes", "org.example_bad", "org..notes"] {
-        assert!(
-            publication::manifest_id(&action, &manifest(id)).is_err(),
-            "{id}"
-        );
+        assert!(manifest_id(&action, &manifest(id), sim).is_err(), "{id}");
     }
-    let app = manifest("org.example.notes");
+    let mut app = manifest("org.example.notes");
     for directory in ["checkout", "copy"] {
         let recipe = (directory, "-core", "release");
-        let id = publication::manifest_id(&action, &app).unwrap();
-        let name = publication::identifier(id, recipe, None, None);
-        assert_eq!(name, "org.example.notes");
-        let isolated = publication::manifest_id(&BuildAction::LinkOwn(Own::Core), &app).unwrap();
+        let id = manifest_id(&action, &app, sim).unwrap();
+        assert_eq!(identifier(id, recipe, None, None), "org.example.notes");
+        let isolated = manifest_id(&core, &app, sim).unwrap();
         assert_eq!(
-            publication::identifier(isolated, recipe, None, None),
+            identifier(isolated, recipe, None, None),
             format!("org.exact.skeleton.{directory}-core.release")
         );
     }
+    app.json["host"]["ios"]["bundleId"] = "org.example.2048-ios".into();
+    let device = manifest_id(&core, &app, Options::release(false)).unwrap();
+    assert_eq!(device.as_deref(), Some("org.example.2048-ios"));
+    assert_eq!(manifest_id(&action, &app, sim).unwrap(), device);
+    assert_eq!(manifest_id(&core, &app, sim).unwrap(), None);
 }
 
 #[test]
@@ -1463,25 +1467,31 @@ fn inline_control_geometry_is_selected_only_for_interactive_paragraphs() {
 #[test]
 fn only_macos_release_archives_merge_functions_and_tails() {
     let own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    for (target, development, debug_info, merge) in [
-        ("aarch64-apple-darwin", false, true, true),
-        ("aarch64-apple-darwin", false, false, true),
-        ("aarch64-apple-darwin", true, false, false),
-        ("aarch64-apple-ios", false, false, false),
+    for (target, development, debug_info, merge, outline) in [
+        ("aarch64-apple-darwin", false, true, true, true),
+        ("aarch64-apple-darwin", false, false, true, true),
+        ("x86_64-apple-darwin", false, true, true, false),
+        ("aarch64-apple-darwin", true, false, false, false),
+        ("aarch64-apple-ios", false, false, false, false),
+        ("aarch64-apple-ios-sim", false, false, false, false),
     ] {
         let mut plan = own.ios_plan(development, ("rust-native", target, "inputs"), true);
         plan.appkit_host = target.ends_with("-darwin");
         plan.debug_info = debug_info;
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        for flag in [
-            "-Cpasses=mergefunc",
-            "-Cllvm-args=-mergefunc-use-aliases",
-            "-Cllvm-args=-tail-merge-size=2",
+        for (flag, expected) in [
+            ("-Cpasses=mergefunc", merge),
+            ("-Cllvm-args=-mergefunc-use-aliases", merge),
+            ("-Cllvm-args=-tail-merge-size=2", merge),
+            ("-Cllvm-args=-enable-machine-outliner=always", outline),
+            ("-Cllvm-args=-machine-outliner-reruns=2", outline),
         ] {
-            let found = args.iter().any(|arg| {
-                arg.starts_with("build.rustflags=") && arg.contains(&format!("'{flag}'"))
-            });
-            assert_eq!(found, merge, "{flag} in {args:?}");
+            let count = args
+                .iter()
+                .filter(|arg| arg.starts_with("build.rustflags="))
+                .map(|arg| arg.matches(&format!("'{flag}'")).count())
+                .sum::<usize>();
+            assert_eq!(count, usize::from(expected), "{flag} in {args:?}");
         }
     }
 }
