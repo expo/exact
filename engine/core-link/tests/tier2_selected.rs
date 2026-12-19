@@ -1247,3 +1247,34 @@ component App
         );
     }
 }
+
+#[test]
+fn inline_safe_area_and_region_lengths_wait_for_the_computed_direction() {
+    let source = r#"
+component App
+  state gap = 4
+  view
+    column width="var(--exact-safe-area-inset-start)" height=`max(${gap}px, var(--exact-readable-content-corners-inset-end, 5px))`
+      column padding-top="var(--exact-window-content-safe-area-inset-end, 1px)" padding-bottom="var(--exact-screen-safe-area-inset-start, 3px)"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let emitted = exact_core_link::emit(&plan).unwrap();
+    for op in [
+        "Op::LocalInset(4)",
+        "Op::LocalRegion(4, 5)",
+        "Op::WindowInset(false, 5, Some(1.0))",
+        "Op::WindowInset(true, 4, Some(3.0))",
+    ] {
+        assert!(emitted.contains(op), "{op}");
+    }
+    for bad in [
+        "var(--exact-safe-area-inset-middle)",
+        "env(safe-area-inset-start)",
+        "var(--exact-layout-margins-inset-end, red)",
+    ] {
+        assert!(
+            contract::compile(&source.replace("var(--exact-safe-area-inset-start)", bad)).is_err(),
+            "{bad}"
+        );
+    }
+}

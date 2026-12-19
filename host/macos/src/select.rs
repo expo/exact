@@ -119,6 +119,7 @@ selection_flags! {
         app_modules: false,
         app_module_views: false,
         worker_haptics: false,
+        delivery_check: false,
         wakelock: false,
         orientationlock: false,
         audio: false,

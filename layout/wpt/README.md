@@ -153,8 +153,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   [CSS Values 4 §10.12](https://drafts.csswg.org/css-values-4/#calc-range)
   For static width, height and logical size declarations, including their
   minimum and maximum bounds, the converter follows pinned Chrome. It drops
-  `-moz-available` before the cascade and maps `-webkit-fill-available` to
-  `stretch`. Scripted assignments still require the standard value.
+  `-moz-available` and size property names used as values before the cascade.
+  For example, `width: max-width` leaves an earlier valid width in force.
+  It maps `-webkit-fill-available` to `stretch`. Scripted assignments still
+  require the standard value.
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
@@ -169,6 +171,30 @@ refuse lost matches by name, and the ordinary replay names new matches.
   The browser uses the native control and font in both the original page
   and the converter's reading. The solver uses the button's default border
   box and the text controls' content boxes.
+- **Flex and grid buttons.** A `button` directly under the unstyled body
+  can establish a flex or grid formatting context. The production button
+  frame fits an automatic width to the content and supplies the last
+  baseline when the items provide none. An explicit `fit-content` width
+  stays a CSS size keyword.
+  The pinned browser supplies 1 px of block padding, 6 px of inline
+  padding and a 2 px outset border on each unset edge.
+  A gap separates adjacent items, so an empty flex button with these
+  defaults measures 16 by 6 px regardless of the gap.
+  Admit horizontal left-to-right buttons with empty `div` or `span` items.
+  Use automatic or pixel sizes, with `fit-content` also allowed for
+  the button's width.
+  Use pixels for margins, padding, gaps and explicit grid columns.
+  Keep the native font on the button and its items. Apply the same
+  restrictions on the harness log and border-box size checks as for
+  empty controls. Exclude generated content and scripted changes.
+
+  A grid button with explicit pixel columns can also have text-only
+  items. Each item takes one cell in row order. A new row can change
+  the height without changing any column width. In this case check only
+  the border-box widths of grid buttons and their direct items. Both
+  browser documents keep the labels and must fit the viewport.
+  [HTML §15.5.3](https://html.spec.whatwg.org/multipage/rendering.html#button-layout)
+  · [CSS Grid 2 §§6.6, 8.5](https://www.w3.org/TR/css-grid-2/#min-size-auto)
 - **Named grid lines.** Track lists retain line names and `repeat()` in the
   browser reading. For placement, the grid solver numbers lines before
   `auto-fit` collapses empty tracks. Adjacent copies share an edge and each
