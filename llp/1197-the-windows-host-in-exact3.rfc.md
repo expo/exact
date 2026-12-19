@@ -2532,6 +2532,26 @@ dismissal against the picker window itself.
     ranges stays outside them. A collapsed caret follows inserted text.
     Never split a surrogate pair on a capped read. Reject endpoints from
     another field and disconnect held ranges when the field closes.
+
+    Reserve the slice’s UTF-16 length once for a [range read](../host/windows/editor/src/tsf/span.rs)
+    or an immediate DirectWrite layout. Widen ASCII chunks directly.
+    Encode other chunks as UTF-16. Substitute punctuation only for
+    word segmentation. [Check every read limit](../host/windows/editor/tests/tsf.rs)
+    across emoji, decimal separators, thin spaces and a line break.
+
+    On Windows 11 x64, read 65,536 copies of `Do the next job ` and
+    then the same number of `Latin עברית كتب `. Alternate full reads
+    and half reads. After three warmups take the median of 21 full
+    reads per process. Compare four pairs of optimized builds, reversing
+    the order for the middle two. The median editor time fell from
+    2.20 to 0.26 ms for English and from 2.37 to 1.05 ms for mixed text.
+
+    Repeat the timing from a separate UI Automation client. Hold the
+    document range for a 1 MiB train schedule. Use ASCII except for
+    `Café stop 🚆` at byte offset 524,288. Check each result after
+    timing it. For `GetText(-1)` the median fell from 6.08 to 4.32 ms.
+    For `GetText(524299)` it fell from 3.53 to 2.81 ms. The capped
+    read must stop before the train.
   - Follow the [Windows text range rules](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingtextandtextrange).
     Use the editor's character and word boundaries. Use visual lines
     where DirectWrite has laid out a paragraph and hard breaks elsewhere.
@@ -2993,6 +3013,32 @@ dismissal against the picker window itself.
     On Windows 11 x64 the 95th percentile through the GDI flush fell
     from 20.06 ms with 16,385 lines of context to 0.71 ms with one.
     Use the four paired runs below. These times exclude display refresh.
+  - Apply the same grouping rules to prose before and after each
+    table. A table ends inline spans on both sides. Keep the last
+    prose group with the two header lines. If the first header line
+    can also serve as an alignment line, a pipe on the preceding
+    line can move the header up. Reclassify a deletion that crosses
+    the alignment line. A row starting with tildes can become a
+    code fence. [Compare with a full parse](../host/windows/editor/tests/markdown.rs)
+    when adding and removing a pipe on either side and when deleting
+    from a heading through the alignment line.
+  - In a [1 MiB outline](../host/windows/form/tests/desktop/device.rs)
+    with headings every eight lines and unfinished emphasis before
+    each heading, start a three-line table at lines 4,096 and 12,288
+    counting from zero. Start each data row with three tildes.
+    Edit the first emphasized word after the middle heading. Require
+    eight lines of context, one rebuilt layout and the original pixels
+    after restoring the letter.
+    At 96 DPI on Windows 11 x64, run four pairs of optimized builds,
+    reversing the order in the middle two. Discard 20 warmups and
+    time 200 edits per process through GDI flush. Reducing context
+    from 8,191 lines to eight brought the median of the four p95
+    times from 14.92 ms to 0.81 ms. A separate run with the other
+    Markdown checks measured 2.43 ms at p95. These times exclude
+    presentation. In four paired runs on macOS, the median cost of
+    building the initial index rose from 1.67 ms to 2.31 ms. Time
+    25 builds per process after five warmups and compare the medians
+    of the process medians.
   - Group prose up to the opening fence using the usual rules for
     headings and independent groups. Inline spans end at the opener,
     so layout can stop there. Keep the preceding prose and
@@ -3116,6 +3162,14 @@ dismissal against the picker window itself.
   Check selection, deletion in both directions and Undo between words.
   Arrows with Ctrl move between word starts. Use those stops for extending
   selection, deleting words and double-clicking.
+  - At a soft wrap, the end of one row and the start of the next
+    share a UTF-16 offset. Use the side reported by DirectWrite to
+    [choose a word](../host/windows/tests/multiline.rs). Double-click
+    past the last word on the first row, drag into the next row and
+    return. Only the last word and its trailing space should remain
+    selected. Keep the active end on the side of the selected text
+    so Home stays on the same row, including after replacement and
+    Undo. Check both drag directions at 96, 120, 144 and 192 DPI.
   - Treat the [WM_KEYDOWN](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-keydown)
     repeat count for Backspace or Delete as a single request against
     the text at dispatch. Count a selection as the first deletion.
