@@ -667,6 +667,10 @@ internal class ExactVideoHost(
                 if (srcChanged || prev.paused != spec.paused) binding.userPausedOverride = null
                 if (srcChanged || prev.muted != spec.muted) binding.userMutedOverride = null
             }
+            if (srcChanged) {
+                binding.controls?.detach()
+                binding.controls = null
+            }
             syncControlsAttachment(binding, spec)
         }
         if (prev.fit != spec.fit) updateTransform(binding)

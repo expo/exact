@@ -1317,6 +1317,7 @@ class ExactCanvasView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
                 if (gestures.hasGestures()) {
                     val decision = gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
                     if (decision == GestureController.TouchDecision.CLAIMED) {
@@ -1351,9 +1352,9 @@ class ExactCanvasView(
                         upX = event.x,
                         upY = event.y,
                         touchSlopPx = touchSlop.toFloat(),
+                        videoTap = video,
                     )
                 ) {
-                    val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
                     if (video != null) {
                         video.tap()
                     } else {
@@ -1474,26 +1475,6 @@ class ExactCanvasView(
 
         fun isRippleTargetLive(scene: SceneState, nodeId: Int, generation: Int, rootOverride: Int = 0): Boolean =
             isCanvasTargetLive(scene, nodeId, generation, rootOverride)
-
-        fun shouldFirePressOnUp(
-            dragging: Boolean,
-            downTargetId: Int,
-            downTargetGen: Int,
-            scene: SceneState,
-            downX: Float,
-            downY: Float,
-            upX: Float,
-            upY: Float,
-            touchSlopPx: Float,
-        ): Boolean {
-            if (dragging || downTargetId == 0) return false
-            // The down point passed the transformed hit test. Motion within slop stays a tap.
-            if (exceededTouchSlop(abs(upX - downX), abs(upY - downY), touchSlopPx)) return false
-            val live = scene.nodes[downTargetId] ?: return false
-            return !live.inert && !live.isDisabled && !live.isPointerNone &&
-                (live.isPressable || (EXACT_VIDEO_CONTROLS_ENABLED && live.kind == KIND_VIDEO &&
-                    scene.videoControls?.invoke(live.id) != null)) && live.generation == downTargetGen
-        }
 
         fun pickScrollAxisLock(
             scene: SceneState, scrollChain: IntArray, fallbackScrollId: Int, totalDxPx: Float, totalDyPx: Float,

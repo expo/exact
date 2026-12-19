@@ -372,13 +372,17 @@ object VideoControlsTest {
         requireEquals(2, hit(140f, 270f).nativeViewId, "uncovered bar takes the tap")
         val bodyHit = hit(140f, 200f)
         requireEquals(touch, bodyHit.videoTap, "video body toggles the bar")
-        fun canTap() = ExactCanvasView.shouldFirePressOnUp(
-            false, bodyHit.pressableId, bodyHit.pressableGen, scene, 140f, 200f, 140f, 200f, 2f,
+        fun canTap() = shouldFirePressOnUp(
+            false, bodyHit.pressableId, bodyHit.pressableGen, scene, 140f, 200f, 140f, 200f, 2f, bodyHit.videoTap,
         )
         requireTrue(canTap()) { "body tap without an authored press handler" }
         video.generation++
         requireTrue(!canTap()) { "a replacement video must ignore the old contact" }
         video.generation--
+        val replacement = object : VideoTouch by touch {}
+        scene.videoControls = { replacement }
+        requireTrue(!canTap()) { "a new source must ignore the old contact" }
+        scene.videoControls = { id -> touch.takeIf { id == video.id } }
         requireEquals(touch, hit(50f, 120f).videoTap, "pointer-events none preserves taps")
         requireEquals(touch, hit(250f, 120f).videoTap, "inert badge preserves taps")
 
