@@ -18,9 +18,12 @@ internal class ImageRequest(
 ) {
     val completed = AtomicBoolean(false)
     var deferred: Int? = null
+    var demanded = false
 
-    fun blocked(scene: SceneState): Boolean =
-        scene.nodes[id]?.isDisabled == true || scene.isHiddenByCoverOrInert(id)
+    fun blocked(scene: SceneState): Boolean {
+        val node = scene.nodes[id] ?: return true
+        return !demanded || node.isDisabled || node.inert
+    }
 
     fun current(scene: SceneState): Boolean {
         val node = scene.nodes[id] ?: return false
@@ -38,26 +41,29 @@ internal class ImageResults(
     private val ready = ConcurrentLinkedQueue<Pair<ImageRequest, Int>>()
     private var posting = false
 
-    fun sync(): Boolean {
+    fun sync(specs: List<ImageDemandSpec>): Boolean {
+        // Covered routes and closed dialogs keep their mounts but leave the demand list.
+        active.values.removeAll {
+            it.demanded = false
+            !it.current(scene)
+        }
         var resumed = false
-        active.values.removeAll { request ->
-            if (!request.current(scene)) return@removeAll true
+        for (spec in specs) {
+            val node = scene.nodes[spec.nodeId] ?: continue
+            if (node.kind != KIND_IMAGE || node.imageUrl != spec.url) continue
+            val request = active.getOrPut(node.id) {
+                ImageRequest(node.id, node.generation, scene.generation, spec.url)
+            }
+            request.demanded = true
+            spec.request = request.takeUnless { it.completed.get() }
             val kind = request.deferred
             if (kind != null && !request.blocked(scene)) {
                 request.deferred = null
                 ready.add(request to kind)
                 resumed = true
             }
-            false
         }
         return resumed
-    }
-
-    fun request(id: Int, url: String): ImageRequest? {
-        val node = scene.nodes[id] ?: return null
-        if (node.kind != KIND_IMAGE || node.imageUrl != url) return null
-        val request = active.getOrPut(id) { ImageRequest(id, node.generation, scene.generation, url) }
-        return request.takeUnless { it.completed.get() }
     }
 
     fun complete(request: ImageRequest, loaded: Boolean) {
@@ -74,7 +80,7 @@ internal class ImageResults(
                 ready.remove()
                 continue
             }
-            // Core refuses an inert target. Hold this outcome without blocking its siblings.
+            // Hold this outcome without blocking its siblings.
             if (request.blocked(scene)) {
                 request.deferred = kind
                 ready.remove()
@@ -101,12 +107,8 @@ open class ImageTarget {
 open class ImageEventHost {
     internal var results: ImageResults? = null
 
-    internal fun syncTargets() = results?.sync() == true
+    internal fun syncTargets(specs: List<ImageDemandSpec>) = results?.sync(specs) == true
     internal fun flushTargets() = results?.flush()
-
-    internal fun watch(spec: ImageDemandSpec) {
-        spec.request = results?.request(spec.nodeId, spec.url)
-    }
 
     internal fun reportCached(spec: ImageDemandSpec?, loaded: Boolean): Boolean {
         val request = spec?.request ?: return false

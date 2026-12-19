@@ -200,7 +200,7 @@ class ImageStore(
     /** Trigger prefetch/fetches directly from committed scene delta nodes and cancel retired URLs. */
     fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>) {
         if (shutdown.get()) return
-        if (IMAGE_EVENTS && syncTargets()) scheduleBatch()
+        if (IMAGE_EVENTS && syncTargets(liveSpecs)) scheduleBatch()
         val liveUrls = liveSpecs.mapTo(HashSet(liveSpecs.size)) { it.url }
         val it = flights.entries.iterator()
         while (it.hasNext()) {
@@ -214,7 +214,6 @@ class ImageStore(
         appImages.sync(liveUrls)
         for (spec in liveSpecs) {
             if (spec.url.isEmpty()) continue
-            if (IMAGE_EVENTS) watch(spec)
             if (spec.url.startsWith("exact-vec:")) {
                 if (IMAGE_EVENTS && reportCached(spec, true)) scheduleBatch()
                 continue

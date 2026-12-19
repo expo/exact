@@ -241,6 +241,38 @@ internal object ImageEventsTest {
             drain()
             expect("38/1/1/$IMAGE_ERROR")
             reveal()
+
+            // Closing a dialog leaves its nodes mounted. A sibling still needs the same download.
+            fun dialog(open: Boolean) {
+                scene.revision++
+                scene.nodes[3] = SceneNode(3).apply { flags = FLAG_DIALOG_ROOT }
+                scene.nodes.getValue(1).parentId = 3
+                syncSceneImageDemands(scene, store, 1f, 100f, 100f) { it == 3 && open }
+            }
+            val photo = "https://example.invalid/photo.png"
+            show(1 to photo, 2 to photo)
+            val respond = checkNotNull(replies.poll(5, TimeUnit.SECONDS))
+            dialog(true)
+            dialog(false)
+            respond(HttpReply(200, listOf("Cache-Control" to "no-store"), png.readBytes()))
+            drain()
+            expect("42/2/1/$IMAGE_LOAD")
+            check(delivered.isEmpty()) { "closed dialog received $delivered" }
+            dialog(true)
+            drain()
+            expect("43/1/1/$IMAGE_LOAD")
+
+            // Only the second A can report, behind the sibling queued during B.
+            show(good)
+            show(missing, 2 to missing.second)
+            show(good, 2 to missing.second)
+            drain()
+            expect("46/2/1/$IMAGE_ERROR")
+            expect("46/1/1/$IMAGE_LOAD")
+
+            show(missing)
+            store.shutdown()
+            drain()
             check(delivered.isEmpty() && pending.isEmpty())
         } finally {
             store.shutdown()
