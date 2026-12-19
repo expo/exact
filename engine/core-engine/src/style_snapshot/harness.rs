@@ -165,12 +165,7 @@ where
         let mut result = Verdict::Accepted;
         let mut stalled_queue = None;
         while let Some((at, due)) = self.session.as_ref().and_then(Session::due) {
-            if at > now
-                || !matches!(
-                    due,
-                    exact_core_plan::Due::Then(_) | exact_core_plan::Due::Queue(_)
-                )
-            {
+            if at > now || !due.is_mutation() {
                 break;
             }
             let (verdict, writes) = self.run_firing(due, false, now, &mut windows);
@@ -191,6 +186,12 @@ where
     /// continuations (used by explicit-landing `saves` differential tests).
     pub fn deliver_unlanded(&mut self, capability: &Capability, reply: Reply) -> Verdict {
         self.deliver_reply_unlanded(capability, reply)
+    }
+
+    pub fn visit_baked(&mut self, adopt: impl FnMut(&str, &[Value], &Value)) {
+        if let Some(session) = &mut self.session {
+            session.visit_baked(adopt);
+        }
     }
 
     /// Return the canonical asked arguments held for root resource `name`, if any.
