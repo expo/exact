@@ -851,7 +851,9 @@ component Detail:
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
     assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("let candidate_bundle = stage.path().join(&name)"));
-    assert!(build_rs.contains("candidate_bundle.join(\"Contents/Info.plist\")"));
+    assert!(build_rs.contains("let contents = candidate_bundle.join(\"Contents\")"));
+    assert!(build_rs.contains("compiled.stage(&app_dir, &contents,"));
+    assert!(build_rs.contains("fs::write(contents.join(\"Info.plist\"), plist)"));
     assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
 }
 
@@ -1143,7 +1145,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     //    `exact_origin_begin`, and clears non-Origin `SelectedPlan` features when Origin is active.
     assert!(origin.contains("hostView.presentRefusal("));
     assert!(!origin.contains("createDirectory(atPath: dir, withIntermediateDirectories: true)"));
-    assert!(build_rs.contains("if origin_envelope.is_some() {"));
+    assert!(build_rs.contains("if origin.is_some() {\n        selected.origin = true;"));
 
     // 4. Horizontal scroll-snap (`SnapPort`/`SnapArea`), scroll extent clamp/resync, and
     //    stale hover-leave cleanup before scrolling or RowRecycle view reuse.
