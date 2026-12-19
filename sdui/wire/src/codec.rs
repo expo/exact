@@ -15,7 +15,7 @@ use exact_engine_wire::CumulativeBudget;
 
 pub(crate) const SANDBOXED_MAX_STYLE_BYTES: usize = 16_384;
 
-pub use crate::codec_encode::try_encode_frame;
+pub use crate::codec_encode::{try_encode_frame, try_seal_widget_skeleton};
 
 pub const MAGIC_X3RS: [u8; 4] = *b"X3RS";
 pub const MAGIC_X3WD: [u8; 4] = *b"X3WD";
