@@ -407,6 +407,15 @@ async function backOffsets(page, key, destination, recorded) {
   return offsets;
 }
 
+async function boundOffsetReset(page) {
+  return page.evaluate(async () => {
+    let origin = 0;
+    addEventListener('scroll', ({target}) => origin += target === scrollProbe.node('shared-scroll') && !target.scrollTop, true);
+    scrollProbe.click('push');
+    return [(await scrollProbe.settle())[0], scrollProbe.node('shared-scroll').scrollTop, origin];
+  });
+}
+
 async function departBeforeRestore(page) {
   const trace = await page.evaluate(async () => {
     const {click, node, read, set, settle, hold} = scrollProbe;
@@ -966,6 +975,9 @@ const taskPlacement = [
     'Back restores the saved window and shared scroller after an early departure', [0,0],
     html => once(html, 'routeScrollRestore(true,true);', ';')],
   ['back-to-detail', 'link-before-reset', backToDetail, ['/detail','/detail',0], detailBackCheck, ['/detail','/detail',600]],
+  ['bound-offset-reset', 'bound-offset-reset', boundOffsetReset, ['/detail',300,0],
+    'a fresh visit leaves a bound scroller at its bound offset', ['/detail',0,1],
+    html => once(html, '._offsets?.scrollTop??0', '?.none??0')],
   ...[
     ['push-then-link', 'push', 'other', '/', '/detail'],
     ['tab-then-tab', 'other-tab', 'home', '/', '/other'],
@@ -1069,6 +1081,10 @@ export function scrollOwnershipTests({test, afterAll}) {
           const rows = Array.from({length:coldRows}, (_, i) => `      text "Ordinary row" testId="ordinary-${i}"\n`).join('');
           writeFileSync(contract, source + rows +
             '      text "arrival?undefined:routeURL(raw,true) /*continuation{*/" testId="authored-markers"\n');
+        } else if (fixture === 'bound-offset-reset') {
+          const source = readFileSync(join(import.meta.dir, 'scroll-ownership', 'link-before-reset.contract'), 'utf8');
+          writeFileSync(contract, once(once(source, '  view:', '  state offset = 300\n  view:'),
+            'testId="shared-scroll"', 'scrollTop=offset testId="shared-scroll"'));
         } else copyFileSync(join(import.meta.dir, 'scroll-ownership', fixture + '.contract'), contract);
       }
       for (const mode of modes) {
