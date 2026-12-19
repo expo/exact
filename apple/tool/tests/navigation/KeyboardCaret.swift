@@ -14,6 +14,8 @@
       noteController.sessions = [body]
       final class NoteList: UIScrollView {
         var simulatedDrag = false
+        var simulatedDeceleration = false
+        override var isDecelerating: Bool { simulatedDeceleration }
         override var isDragging: Bool { simulatedDrag }
       }
       let list = NoteList(frame: panel.bounds)
@@ -71,6 +73,40 @@
       phone.current = true
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(caretVisible(), "typing below the keyboard left the last line covered")
+      list.contentOffset = before
+      // Both the viewport and the selection can request a reveal while
+      // UIKit is still moving a different scroll view on the editor's path.
+      let page = NoteList(frame: panel.bounds)
+      page.contentInsetAdjustmentBehavior = .never
+      page.contentSize = list.frame.size
+      page.contentInset.bottom = 662
+      body.addSubview(page)
+      page.addSubview(list)
+      page.tag = 10
+      body.views[10] = page
+      body.scrollInsets.applied[10] = .init()
+      let offset = page.contentOffset
+      page.simulatedDrag = true
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(list.contentOffset == before, "the docked editor moved during its parent's drag")
+      KeyboardHost.revealCaret(in: list, owner: body, previous: 336, clearance: 662)
+      check(list.contentOffset == before, "a keyboard resize interrupted the parent's drag")
+      page.simulatedDrag = false
+      list.simulatedDeceleration = true
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(page.contentOffset == offset, "a selection moved the page during inner deceleration")
+      KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
+      check(page.contentOffset == offset, "a keyboard resize interrupted inner deceleration")
+      list.simulatedDeceleration = false
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(caretVisible() && page.contentOffset == offset, "the inner list failed to resume")
+      list.contentOffset = before
+      KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
+      check(page.contentOffset != offset, "the outer list failed to resume")
+      body.addSubview(list)
+      page.removeFromSuperview()
+      body.views[10] = nil
+      body.scrollInsets.applied[10] = nil
       // Tapping a partly visible line changes only the selection. The
       // enclosing list can still expose the full caret above the keyboard.
       note.selectedRange = NSRange(location: 9, length: 0)
