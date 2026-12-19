@@ -1149,6 +1149,9 @@ fn style_entries(
                             b.id, b.written
                         ));
                     }
+                    if id == StyleId::LetterSpacing {
+                        body |= exact_core_plan::may_return_unit(p, &b, "rem");
+                    }
                     if edge {
                         painted_edges.insert(b.id);
                         open_edge = true;
