@@ -42,6 +42,8 @@ pub struct Node {
     pub autofocus: bool,
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
+    pub snap_port: Option<(u8, u8, [f32; 4])>,
+    pub snap_area: Option<(u32, u8, u8, [f32; 4])>,
     pub ax_value: u32,
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
@@ -90,6 +92,7 @@ pub struct Mirror {
     pub roots: Vec<u32>,
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
+    pub reveals: Vec<[u32; 6]>,
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_dialogs))]
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
@@ -208,6 +211,10 @@ impl Mirror {
                 node.autofocus = geometry & 16 != 0;
                 node.reports_scroll_x = geometry & 2 != 0;
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
+                node.snap_port = (geometry & 32 != 0)
+                    .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
+                node.snap_area = (geometry & 64 != 0)
+                    .then(|| (r.u32(), r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
                     expected_valued.insert(id);
                 } else {
@@ -449,6 +456,15 @@ impl Mirror {
                     .expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
             r.at += consumed;
+        }
+        self.reveals.clear();
+        if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
+            r.u32();
+            let count = r.u32();
+            assert!(count > 0);
+            for _ in 0..count {
+                self.reveals.push(std::array::from_fn(|_| r.u32()));
+            }
         }
         #[cfg(all(exact_native, exact_native_views))]
         {

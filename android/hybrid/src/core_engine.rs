@@ -2,9 +2,15 @@
 use exact_core_engine::HostInputs;
 use exact_core_plan::StyleColumn;
 use exact_engine_api::{StyledPlatform, Viewport};
+use exact_plan::Plan;
 
 #[cfg(exact_core_product)]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+
+#[cfg(all(exact_native, exact_core_product))]
+pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap.is_some());
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(crate) const SNAP: bool = true;
 
 #[cfg(exact_core_product)]
 pub(crate) type CoreEngine = exact_core_engine::CoreEngine<
@@ -21,7 +27,7 @@ pub(crate) type CoreEngine = exact_core_engine::CoreEngine;
 /// feature flags required by `plan`.
 #[cfg(not(exact_core_product))]
 pub fn check_colour_boot_admission(
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     has_dynamic_colours: bool,
     has_colour_scopes: bool,
 ) -> Result<(), String> {
@@ -48,23 +54,27 @@ pub(crate) fn boot_with_plan(
     session_id: u64,
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
-) -> Result<(CoreEngine, exact_plan::Plan), String> {
+) -> Result<(CoreEngine, Plan), String> {
     #[cfg(exact_core_product)]
-    let plan = exact_plan::Plan::decode_admitted::<{ LINKS.admitted_tables_mask() }>(bytes)
-        .map_err(|e| e.to_string())?;
+    let decode = Plan::decode_product::<{ LINKS.admitted_tables_mask() }, { LINKS.paged_code() }>;
     #[cfg(not(exact_core_product))]
-    let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
+    let decode = Plan::decode;
+    let plan = decode(bytes).map_err(|e| e.to_string())?;
     let engine = from_plan(&plan, session_id, platform, viewport)?;
     Ok((engine, plan))
 }
 
 fn from_plan(
-    plan: &exact_plan::Plan,
+    plan: &Plan,
     session_id: u64,
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
 ) -> Result<CoreEngine, String> {
     // Product links handle admission. The dynamic reader also needs the projections compiled into this host.
+    #[cfg(all(not(exact_core_product), not(exact_android_open_url)))]
+    if exact_core_plan::open_url_required(plan) {
+        return Err("Android openURL requires --cfg exact_android_open_url".into());
+    }
     #[cfg(all(not(exact_core_product), not(exact_canvas_images)))]
     if exact_core_link::plan_uses_images(plan) {
         return Err(
@@ -81,6 +91,14 @@ fn from_plan(
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_date_input))))]
     if exact_core_plan::needs_date_picker(plan) {
         return Err("date inputs require --cfg exact_native --cfg exact_date_input".into());
+    }
+    #[cfg(not(exact_core_product))]
+    if exact_core_plan::any_command(plan, |name, n| {
+        name == "scrollIntoView" && (n != 7 || !cfg!(exact_list_reveals))
+    }) {
+        return Err(
+            "Android supports only keyed scrollIntoView with --cfg exact_list_reveals".into(),
+        );
     }
     #[cfg(all(not(exact_core_product), not(exact_dialogs)))]
     if exact_core_link::plan_uses_dialogs(plan) {
@@ -104,6 +122,13 @@ fn from_plan(
     #[cfg(all(not(exact_core_product), not(all(exact_native, exact_hrefs))))]
     if exact_core_link::plan_uses_hrefs(plan) {
         return Err("Android external links require --cfg exact_native --cfg exact_hrefs".into());
+    }
+    #[cfg(all(not(exact_core_product), not(all(exact_native, exact_field_sizing))))]
+    if exact_core_link::plan_uses_growing_textarea(plan) {
+        return Err(
+            "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
+                .into(),
+        );
     }
     #[cfg(not(exact_core_product))]
     check_colour_boot_admission(
