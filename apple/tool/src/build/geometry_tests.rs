@@ -559,3 +559,24 @@ component App
         assert!(!policy.regions && !policy.inset_padding);
     }
 }
+
+#[test]
+fn inline_lengths_request_only_their_native_measurements() {
+    for (space, expected) in [
+        ("window-content-safe-area", (true, false)),
+        ("screen-safe-area", (false, true)),
+        ("safe-area", (false, false)),
+    ] {
+        let source = r#"
+component App
+  view
+    column padding-left="var(--exact-safe-area-inset-start, 0px)" padding-top="var(--exact-layout-margins-inset-end, 0px)" height="var(--exact-SPACE-inset-end, 2px)"
+"#;
+        let plan = contract::compile(&source.replace("SPACE", space)).unwrap();
+        let policy = owner_policy(&plan);
+        assert!(policy.enabled && policy.inset_padding);
+        assert!(policy.view_geometry && policy.regions);
+        assert!(!policy.chain && !policy.bar_width && !policy.keyboard_guide);
+        assert_eq!(selection::appkit_window_insets(&plan), expected);
+    }
+}
