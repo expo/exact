@@ -284,6 +284,50 @@ pub(super) fn native_view_payload(
     Some(payload)
 }
 
+/// Read a declared UIKit element hatch and its serialized dataset JSON packed as
+/// `"{hatch}\0{dataset_json}"` (`LLP 1075.003.000`).
+#[cfg(all(exact_native, exact_hatches))]
+pub(super) fn hatch_payload(
+    kind: exact_scene::Kind,
+    properties: &exact_core::scene_delta::Properties,
+    plan: &exact_plan::Plan,
+    uikit: bool,
+) -> Option<String> {
+    use exact_core::scene_delta::columns::Value;
+    use exact_core_plan::vocab::PropId;
+    if !uikit || kind == exact_scene::Kind::NativeView {
+        return None;
+    }
+    let set = properties.carried()?;
+    let Some(Value::Str(hatch)) = set.get(PropId::Hatch as u16) else {
+        return None;
+    };
+    if *hatch == "arranged-panes" {
+        return None;
+    }
+    let ios = exact_plan::Plan::hatch_platform_bit("ios");
+    let declared = hatch.with_str(|word| {
+        !word.is_empty()
+            && plan
+                .hatches
+                .iter()
+                .any(|h| plan.str(h.word) == word && (h.platforms & ios) != 0)
+    });
+    if !declared {
+        return None;
+    }
+    let tag = hatch.try_string().ok()?;
+    let props = match set.get(PropId::Dataset as u16) {
+        Some(Value::Str(s)) => s.try_string().ok().unwrap_or_else(|| "{}".into()),
+        _ => "{}".into(),
+    };
+    let mut payload = String::with_capacity(tag.len() + 1 + props.len());
+    payload.push_str(&tag);
+    payload.push('\0');
+    payload.push_str(&props);
+    Some(payload)
+}
+
 /// Parse the wire keyboard record (`chord[\ncode\nrepeat[\nisComposing]]`).
 #[cfg(exact_native)]
 pub(super) fn parse_keyboard_event(payload: &str) -> Option<(String, exact_plan::Value)> {
@@ -1063,6 +1107,8 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.wheel",
+        "handlers.event.historyswipe",
     ]
     .iter()
     .any(|key| uses.contains_key(*key))
@@ -1111,8 +1157,16 @@ pub(super) fn pointer_target(
     }
     let item = plan.node(NodesId(site.declaration));
     let (mut down, mut motion, mut up) = (0, 0, 0);
+    let (mut wheel, mut history) = (0, 0);
     for id in item.handlers.iter() {
-        match plan.handler(id).event {
+        let handler = plan.handler(id);
+        match handler.event {
+            EventKind::Wheel => {
+                let veto = exact_core_plan::wheel_consumption(plan, handler.action)
+                    .expect("conditional wheel veto refused at admission");
+                wheel = if veto { 2 } else { 1 };
+            }
+            EventKind::Historyswipe => history = 1,
             EventKind::Pointerdown => down = 1,
             EventKind::Pointermove => motion = 1,
             EventKind::Pointerup => up = 1,
@@ -1130,10 +1184,10 @@ pub(super) fn pointer_target(
             exact_core_plan::direct(&plan.code_at(b.expr), Opcode::Str).map(|i| plan.str(StrId(i)))
         })
         .unwrap_or("");
-    if down | motion | up != 0 || !cursor.is_empty() {
+    if down | motion | up | wheel | history != 0 || !cursor.is_empty() {
         crate::publication::insert(
             sides,
-            exact_scene::PointerTarget::new(node, down, motion, up),
+            exact_scene::PointerTarget::new(node, down, motion, up, wheel, 0, 0),
             cursor.into(),
         );
     }

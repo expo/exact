@@ -5,7 +5,6 @@ exclusive = ["simulator"]
 prebuilt = ["cache:apple-simulator"]
 
 gate = false
-daily = true
 platform = "macos"
 
 package = "exact-apple-tool"
@@ -14,4 +13,4 @@ paths = ["apple", "scene", "engine", "apps/apple-navigation", "apps/apple-tabs",
 
 requires = ["xcrun --find simctl"]
 
-reason = "Independent UIKit navigation comparisons and painted outlet checks cover scroll clips, appearance, paint-only turns, focused stacks, sheets, Back and system margins."
+reason = "Compare tab selection and visible bars with the hostless engine. In Duo Lab, check scroll insets and the first row as the navigation bar moves."

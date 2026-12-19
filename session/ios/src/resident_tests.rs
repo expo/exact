@@ -824,7 +824,7 @@ fn check_listener_seed(
         let mut host = Ios::launch(name, &app, &root).unwrap();
         for variant in ["count-style-replay", seed] {
             host.seed = variant.into();
-            host.restart(None).unwrap();
+            host.send(Record::Relaunch).result.unwrap();
             let opened = host.send(Record::Open("/".into()));
             assert!(
                 matches!(opened.result, Ok(Answered::Opened(Ok(_)))),

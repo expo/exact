@@ -139,7 +139,7 @@ impl Ios {
         self.lease.with_file_name("source").join("app.contract")
     }
 
-    pub(super) fn relaunch(&mut self) -> Result<Answered, String> {
+    pub(super) fn captured_source(&self) -> Result<PathBuf, String> {
         let source = self.private_source();
         let app = source.parent().expect("private app directory");
         self.compiler_inputs.check(app)?;
@@ -148,6 +148,11 @@ impl Ios {
                 "captured app.json is missing; restore it or close and reopen the iOS host".into(),
             );
         }
+        Ok(source)
+    }
+
+    pub(super) fn relaunch(&mut self) -> Result<Answered, String> {
+        self.captured_source()?;
         match fs::symlink_metadata(&self.socket) {
             Ok(metadata) if metadata.is_dir() => {
                 return Err(format!(
@@ -349,7 +354,7 @@ impl Ios {
         Ok(())
     }
 
-    fn replay_drafts(&mut self) -> Result<ReplayDrafts, Box<Diagnostic>> {
+    pub(super) fn replay_drafts(&mut self) -> Result<ReplayDrafts, Box<Diagnostic>> {
         let Answered::ReplayDrafts(drafts) = self.exchange(&Record::ReplayDrafts)? else {
             return Err(refused(
                 "the app did not answer its replay draft observation",
@@ -429,12 +434,8 @@ impl Ios {
             let reached = candidate.reached()?;
             replay::compare(&before, &reached)?;
             let replayed = candidate.replay_drafts()?.fields;
-            if let Some(id) = drafts
-                .fields
-                .keys()
-                .chain(replayed.keys())
-                .find(|id| drafts.fields.get(id) != replayed.get(id))
-            {
+            let mut ids = drafts.fields.keys().chain(replayed.keys());
+            if let Some(id) = ids.find(|id| drafts.fields.get(id) != replayed.get(id)) {
                 return Err(Self::unrecorded_field(*id));
             }
             accept(candidate, answer, reached).map(|answer| (answer, pending))

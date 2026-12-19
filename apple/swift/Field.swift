@@ -469,13 +469,8 @@ extension SessionView: UITextFieldDelegate {
       return
     }
     #if DEVELOPMENT
-      if allowed, let field = input as? UITextField {
-        if field.isSecureTextEntry {
-          privateFieldCaptures.insert(id)
-        } else {
-          privateFieldCaptures.remove(id)
-        }
-      }
+      // An edit after Reveal can contain the same draft. Only assignment or retirement clears it.
+      if allowed && input.textInputIsSecure { privateFieldCaptures.insert(id) }
     #endif
     if allowed && textInputIsChangeOnly(n.flags) {
       recordTextInputChangeDraft(id, input, target, n.flags)

@@ -57,14 +57,26 @@ func visibleCentre(_ view: UIView, work: VisibilityWork? = nil) -> CGPoint? {
     }
     return covered(view, centre, window, work) ? nil : centre
 }
+#if FIELD
+typealias ObservedEditor = TextInputView
+#else
+typealias ObservedEditor = UITextField
+extension UITextField {
+    var textInputIsSecure: Bool { isSecureTextEntry }
+    var textInputText: String { text ?? "" }
+}
+#endif
 extension SessionView {
-    func hidesCapturedText(_ field: UITextField) -> Bool {
+    func observedEditorText(_ field: ObservedEditor) -> String {
+        hidesCapturedText(field) ? "•••" : field.textInputText
+    }
+    func hidesCapturedText(_ field: ObservedEditor) -> Bool {
         if argument("--host-seed") == "unmasks-captured-field" { return false }
 #if FIELD
         let id = UInt32(clamping: field.tag)
         if views[id] === field && privateFieldCaptures.contains(id) { return true }
 #endif
-        return field.isSecureTextEntry
+        return field.textInputIsSecure
     }
 }
 func platformTexts(_ root: UIView, _ host: SessionView, work: VisibilityWork? = nil) -> [String] {
@@ -76,12 +88,12 @@ func platformTexts(_ root: UIView, _ host: SessionView, work: VisibilityWork? = 
         var at = root.superview
         while let parent = at, parent !== host {
             work?.steps += 1
-            if parent is UIButton || parent is UITextField { return platformTexts(parent, host, work: work) }
+            if parent is UIButton || parent is ObservedEditor { return platformTexts(parent, host, work: work) }
             at = parent.superview
         }
     }
-    if let field = root as? UITextField {
-        return visibleCentre(field, work: work) == nil ? [] : [host.hidesCapturedText(field) ? "•••" : field.text ?? ""]
+    if let field = root as? ObservedEditor {
+        return visibleCentre(field, work: work) == nil ? [] : [host.observedEditorText(field)]
     }
     if let button = root as? UIButton { return visibleCentre(button, work: work) == nil ? [] : [button.title(for: .normal) ?? ""].filter { !$0.isEmpty } }
     if let label = root as? UILabel { return visibleCentre(label, work: work) == nil ? [] : [label.text ?? ""].filter { !$0.isEmpty } }

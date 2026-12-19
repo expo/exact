@@ -209,9 +209,10 @@ impl Ios {
     }
 
     fn open_event(&mut self, record: &Record) -> Result<Answered, Box<Diagnostic>> {
-        let previous = (!self.journal.is_empty())
-            .then(|| self.reached())
-            .transpose()?;
+        let started = !self.journal.is_empty();
+        let secure = self.journal.contains(&Entry::SecureType);
+        let previous = started.then(|| self.reached()).transpose()?;
+        let draft = secure.then(|| self.replay_drafts()).transpose()?;
         let at = self.at;
         let answer = self.exchange(record);
         if let Err(error) = &answer {
@@ -220,7 +221,7 @@ impl Ios {
                 return answer;
             }
             if error.id == ids::SESSION_REFUSED.name && self.stream.is_some() {
-                if let Err(recovery) = self.restore_open(previous) {
+                if let Err(recovery) = self.restore_open(previous, draft) {
                     self.stream = None;
                     self.at = at;
                     return Err(refused(format!(
@@ -243,15 +244,22 @@ impl Ios {
         }
     }
 
-    fn restore_open(&mut self, previous: Option<Reached>) -> Result<(), Box<Diagnostic>> {
-        let secure = self.journal.contains(&Entry::SecureType);
-        if let Some(state) = previous.as_ref().filter(|_| secure) {
-            // Secure edits have no replay value. Keep their host alive.
+    fn restore_open(
+        &mut self,
+        previous: Option<Reached>,
+        draft: Option<exact_session_host::ReplayDrafts>,
+    ) -> Result<(), Box<Diagnostic>> {
+        if let (Some(state), Some(saved)) = (&previous, draft) {
+            // Replay cannot recreate a secure edit. Opening the accepted URL can run a handler.
             let opened = self.exchange(&Record::Open(state.0.clone()))?;
-            if matches!(opened, Answered::Opened(Ok(_))) && self.reached()? == *state {
-                return Ok(());
+            if !matches!(opened, Answered::Opened(Ok(_))) || self.reached()? != *state {
+                return Err(refused("the accepted URL or its issued work changed"));
             }
-            return Err(refused("the accepted URL or its issued work changed"));
+            let live = self.replay_drafts()?;
+            if saved.fields != live.fields || saved.uncommitted != live.uncommitted {
+                return Err(refused("the accepted field state changed"));
+            }
+            return Ok(());
         }
         self.stop().map_err(refused)?;
         fs::remove_file(&self.socket).map_err(refused)?;
@@ -531,14 +539,7 @@ impl Ios {
         journal: &[Entry],
         edits: &[CheckpointEdit],
     ) -> Result<Reopened, Box<Diagnostic>> {
-        let private_source = self.private_source();
-        let app = private_source.parent().expect("private app directory");
-        self.compiler_inputs.check(app).map_err(refused)?;
-        if self.product.manifest().declared && !app.join("app.json").is_file() {
-            return Err(refused(
-                "captured app.json is missing; restore it or close and reopen the iOS host",
-            ));
-        }
+        let private_source = self.captured_source().map_err(refused)?;
         let (mut source, mut design, mut input) = (None, None, None);
         let mut kept = edits;
         if let Some(index) = edits

@@ -637,7 +637,7 @@ final class HostListener {
         #endif
         if seed == "scene-texts" {
           shown = host.snapshot!.subtree([node.uint32Value]).map { id in
-            if let field = host.views[id] as? UITextField, host.hidesCapturedText(field) {
+            if let field = host.views[id] as? ObservedEditor, host.hidesCapturedText(field) {
               return "•••"
             }
             return host.snapshot!.text(id)
@@ -649,8 +649,8 @@ final class HostListener {
         var drafts: [String: String] = [:]
         var uncommitted: UInt32?
         for (id, view) in host.views {
-          guard let field = view as? UITextField else { continue }
-          let value = field.text ?? ""
+          guard let field = view as? ObservedEditor else { continue }
+          let value = MainActor.assumeIsolated { field.textInputText }
           if host.hidesCapturedText(field) {
             let witness = HMAC<SHA256>.authenticationCode(for: Data(value.utf8), using: draftKey)
             drafts[String(id)] = "\0" + Data(witness).base64EncodedString()

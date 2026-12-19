@@ -15,7 +15,7 @@ extension ExactMacAppDelegate {
           FileHandle.standardError.write(Data((message + "\n").utf8))
           fatalError(message)
         }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        RunLoop.main.run(mode: .default, before: deadline)
       }
     }
     func press(_ name: String) {
@@ -56,6 +56,14 @@ extension ExactMacAppDelegate {
     fit(288, top: 9, bottom: 0)
     pane.additionalSafeAreaInsets = .init()
     fit(288, top: 0, bottom: 0)
+    let original = window.contentView!.frame.size
+    window.setContentSize(CGSize(width: original.width, height: 210))
+    until("presenter limits the form") {
+      window.contentLayoutRect.height < 288 && pane.bounds.height == window.contentLayoutRect.height
+        && !host.routeSheets.probePending
+    }
+    window.setContentSize(original)
+    fit(288, top: 0, bottom: 0)
     let width = pane.bounds.width - 80
     sheet.setContentSize(CGSize(width: width, height: 288))
     until("native width") { form.bounds.width == width && !host.routeSheets.probePending }
@@ -77,6 +85,27 @@ extension ExactMacAppDelegate {
     press("grow")
     until("user height") { form.frame.height == 288 && !host.routeSheets.probePending }
     precondition(pane.bounds.height == 350)
+    press("choose")
+    until("half of resized form") {
+      view("options")?.window?.sheetParent === sheet && view("options")?.bounds.height == 175
+    }
+    let child = view("options")!.window!
+    func resizeParent(_ height: CGFloat, expected: CGFloat) {
+      sheet.setContentSize(CGSize(width: width, height: height))
+      until("child height \(expected) after parent resize to \(height)") {
+        child.sheetParent === sheet && view("options")?.window === child
+          && child.contentView?.bounds.height == expected
+          && view("options")?.bounds.height == expected
+          && pane.bounds.height == height && !host.routeSheets.probePending
+      }
+    }
+    resizeParent(310, expected: 155)
+    resizeParent(360, expected: 180)
+    child.setContentSize(CGSize(width: width, height: 194))
+    until("manual child height") { view("options")?.bounds.height == 194 }
+    resizeParent(330, expected: 194)
+    press("done")
+    until("last return") { host.routeSheets.front === sheet && view("done") == nil }
     press("finish")
     until("close form") { host.routeSheets.front == nil && view("form") == nil }
   }

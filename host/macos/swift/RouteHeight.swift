@@ -1,9 +1,10 @@
 import AppKit
 
-// A declared detent sets the opening height. Only fit-content follows edits.
+// Resolve the declared height against the current presenter.
 // Once AppKit or the user has chosen another height, keep that choice.
 struct MacRouteHeight {
-  private var requested: CGFloat?
+  private var request: (detent: MacSheetHeight, height: CGFloat)?
+  private var observation: NSKeyValueObservation?
 
   @MainActor private func limit(_ parent: NSWindow) -> CGFloat {
     min(
@@ -15,30 +16,36 @@ struct MacRouteHeight {
     guard let detent = routeDetent(route) else { return height }
     let value = detent.resolve(content: height, available: limit(parent))
     let initial = PixelGrid(scale: parent.backingScaleFactor).snap(value)
-    if case .fit = detent { requested = initial }
+    request = (detent, initial)
     return initial
   }
 
-  @MainActor mutating func fit(_ sheet: MacRouteSheet, _ pane: NSView, _ id: ExactContentOwnerId) {
-    guard let last = requested, let parent = sheet.presenter, let host = sheet.host,
+  @MainActor mutating func fit(
+    _ sheet: MacRouteSheet, _ pane: AppRoutePane, _ id: ExactContentOwnerId
+  ) {
+    guard let (detent, last) = request, let parent = sheet.presenter, let host = sheet.host,
       let node = host.snapshot?.node(id.node), node.generation == id.generation
     else { return }
     guard pane.bounds.height == last else {
-      requested = nil
+      self = MacRouteHeight()
       return
     }
+    if observation == nil { observation = pane.observeHeight(of: parent) }
     let safe = pane.safeAreaInsets
     let cover = host.window?.styleMask.contains(.fullSizeContentView) == true
-    let value = MacSheetHeight.fit.resolve(
+    let value = detent.resolve(
       content: CGFloat(node.height), available: limit(parent),
       clearance: cover ? 0 : safe.top + safe.bottom)
     let next = PixelGrid(scale: sheet.backingScaleFactor).snap(value)
     guard next != last else { return }
-    requested = next
+    request = (detent, next)
     sheet.setContentSize(CGSize(width: pane.bounds.width, height: next))
   }
 
-  var followsContent: Bool { requested != nil }
+  var followsContent: Bool {
+    if case .fit = request?.detent { return true }
+    return false
+  }
 }
 
 @MainActor func fitRouteContent(_ host: SessionView, _ parent: NSView, _ node: UInt32) {

@@ -1691,6 +1691,12 @@
         [
           "presented_stack",
           "u32"
+        ],
+        [
+          "back_withheld",
+          "u32",
+          [0, 1],
+          "The navigation root withholds the Mac Back command."
         ]
       ],
       "key": [
@@ -2393,6 +2399,12 @@
             1
           ],
           "LLP 1253.000 D5. Style the source of a Markdown text area."
+        ],
+        [
+          "selection_change",
+          "u32",
+          [0, 1],
+          "Report the multiline editor's UTF-16 selection with its source text."
         ],
         [
           "content_sizing",
@@ -3856,6 +3868,26 @@
           ]
         ],
         [
+          "wheel",
+          "u32",
+          [
+            0,
+            2
+          ]
+        ],
+        [
+          "history",
+          "u32",
+          [
+            0,
+            3
+          ]
+        ],
+        [
+          "history_visit",
+          "u64"
+        ],
+        [
           "text",
           "str"
         ]
@@ -4695,6 +4727,34 @@
       }
     },
     {
+      "name": "Hatch",
+      "rows": "hatches",
+      "feature": "hatches",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "payload",
+          "str"
+        ]
+      ],
+      "rules": {
+        "payload": "hatch name NUL dataset_json (LLP 1075.003.000)"
+      },
+      "raises": {
+        "uikit": "View",
+        "appkit": "View",
+        "painted": "Nothing",
+        "android": "Nothing"
+      }
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5450,8 +5510,9 @@
     ]
   },
   "audio_version_bit": 65536,
-  "native_version": 267,
-  "admission_version": 268,
+  "hatches_version_bit": 131072,
+  "native_version": 275,
+  "admission_version": 276,
   "field_traits": {
     "content": [
       [
@@ -5922,6 +5983,14 @@
     [
       "range-replacement",
       45
+    ],
+    [
+      "wheel",
+      46
+    ],
+    [
+      "history-swipe",
+      47
     ]
   ],
   "geometry_events": [
@@ -6100,8 +6169,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 269,
-  "admission_vector_version": 270,
+  "native_vector_version": 277,
+  "admission_vector_version": 278,
   "vector_kinds": [
     {
       "name": "Svg",
