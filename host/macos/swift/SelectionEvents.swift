@@ -72,8 +72,7 @@ import AppKit
     let name = NSView.boundsDidChangeNotification
     center.removeObserver(self, name: name, object: nil)
     guard let editor else { return }
-    let ancestors = sequence(first: editor as NSView, next: { $0.superview })
-    for case let clip as NSClipView in ancestors {
+    for case let clip as NSClipView in sequence(first: editor as NSView, next: \.superview) {
       clip.postsBoundsChangedNotifications = true
       center.addObserver(self, selector: #selector(refresh), name: name, object: clip)
     }
@@ -183,17 +182,16 @@ import AppKit
     else { return [] }
     let origin = editor.textContainerOrigin
     var rects = [NSRect]()
-    var complete = true
     layout.enumerateTextSegments(in: span, type: .selection, options: [.rangeNotRequired]) {
       _, box, _, _ in
       guard rects.count < 256, let rect = project(box.offsetBy(dx: origin.x, dy: origin.y))
       else {
-        complete = false
+        rects.removeAll()
         return false
       }
       rects.append(rect)
       return true
     }
-    return complete ? rects : []
+    return rects
   }
 }

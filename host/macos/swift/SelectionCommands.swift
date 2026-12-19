@@ -51,11 +51,9 @@ struct MacFieldCommand {
         ? n - 1 : n
     }
     let end = boundary(words[5])
-    var range = NSRange(min(end, boundary(words[4]))..<end)
-    if let area {
-      guard let mapped = area.editorRange(forSourceRange: range) else { return true }
-      range = mapped
-    }
+    let source = NSRange(min(end, boundary(words[4]))..<end)
+    let project = area?.editorRange(forSourceRange:) ?? { @MainActor range in range }
+    guard let range = project(source) else { return true }
     draft.selectionWatch.bind(host, id, view, editor)
     editor?.setSelectedRange(range)
     draft.selectionWatch.selected(
