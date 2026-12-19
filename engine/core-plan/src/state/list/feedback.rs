@@ -323,6 +323,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some((slot, pos)) = resolve() else {
             return Ok(None);
         };
+        let canvas = cfg!(exact_android_canvas) && !force;
         let target = |session: &Self| {
             let list = session.list(slot)?;
             let index = list.index.borrow();
@@ -338,7 +339,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let target = match block {
                 "center" => (top + end) / 2.,
                 "end" => end,
-                "nearest" if session.hostless_lists() => {
+                "nearest" if canvas || session.hostless_lists() => {
                     list.observed_offset.clamp(top.min(end), top.max(end))
                 }
                 "nearest" if top >= list.offset + index.leading() => end,
@@ -363,12 +364,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         // The clip may have moved within a quiet interval. Let the presenter
         // align an existing row using the actual, possibly unreported position.
-        if !force {
+        if !force && (!canvas || self.unmeasured_window_offset(slot).is_none()) {
             if let Some(row) = mounted(self) {
                 return Ok(Some(row));
             }
         }
-        if self.hostless_lists() {
+        if canvas || self.hostless_lists() {
             self.settle_window(slot, target)?;
         } else {
             self.report_window(slot, target_offset)?;
@@ -386,8 +387,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .is_some_and(|r| r.hostless_lists)
     }
 
-    /// With no presenter, apply the measured offset directly. A newly mounted
-    /// row can replace an estimate, changing both its own target and the range.
+    /// A mounted row can replace an estimate and move the target. On Android
+    /// the canvas aligns the measured wrapper and reports the actual offset.
     fn settle_window(
         &mut self,
         id: SlotId,
@@ -398,6 +399,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 return Ok(());
             };
             let frame = self.measure_window(id, at, false)?;
+            if frame.measured && !self.hostless_lists() {
+                return Ok(());
+            }
             if frame.measured && target(self) == Some(frame.offset) {
                 self.observe_native_offset(id, frame.offset);
                 return Ok(());
