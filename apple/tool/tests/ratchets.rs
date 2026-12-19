@@ -148,12 +148,14 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
     })?;
     let map = product_link_map(&product)?;
     check_collection_window("hello", &product, &map)?;
+    let mut unexpected = Vec::new();
     for name in ledger::live_symbols(&map)? {
         let name = String::from_utf8_lossy(name);
         let unused = [
             "splice_batches",
             "coalesce_splices_batches",
             "remove_gone",
+            "freeze_slots",
             "apply_text_transform",
         ]
         .iter()
@@ -161,15 +163,25 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
         let placed = name.contains("producer") && name.contains("Placed");
         let staged = name.contains("publication") && name.contains("Staged");
         let unmount = name.contains("CollectionGroup") && name.contains("get_mut");
+        let insert_child = name.contains("CountedOrderTree") && name.contains("insert_in_turn");
+        let other_tables = [
+            "Entry",
+            "Heading",
+            "ScrollExtent",
+            "BorderPattern",
+            "TextStyle",
+        ];
+        let unrelated_row =
+            name.contains("checked_text") && other_tables.iter().any(|table| name.contains(table));
         let all_tables = name.contains("each_side")
             && ["Feed", "DiffEncode", "publisher"]
                 .iter()
                 .any(|visitor| name.contains(visitor));
-        assert!(
-            !(unused || placed || staged || unmount || all_tables),
-            "fixed text retained {name}"
-        );
+        if unused || placed || staged || unmount || insert_child || unrelated_row || all_tables {
+            unexpected.push(name);
+        }
     }
+    assert!(unexpected.is_empty(), "fixed text retained {unexpected:#?}");
     let text = build::catalogue_archive(false, "rust", "session")?;
     catalogue_engine(&archive_symbols(&text), TEXT_ENGINE)?;
     for group in [

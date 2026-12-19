@@ -243,10 +243,18 @@ struct ValidateSides<'a> {
     result: Refusal,
 }
 
+fn accepts_side(table: Table) -> bool {
+    !cfg!(exact_text_root) || matches!(table, Table::Text | Table::Font)
+}
+
 impl Visit for ValidateSides<'_> {
     fn side<R: Side>(&mut self) {
         let rows = R::rows(self.revision);
         if rows.is_empty() {
+            return;
+        }
+        if !accepts_side(R::TABLE) {
+            self.result = Err("unexpected side table for a fixed text root".into());
             return;
         }
         self.present_mask |= Header::table_bit(R::TABLE as u32);
@@ -325,6 +333,9 @@ pub(crate) fn validate_sides(r: &Revision) -> Refused<(u64, Rows<Entry>, Option<
     let mut check = ValidateSides { revision: r, utf8_str, present_mask: 0, result: Ok(()) };
     each_side(&mut check);
     check.result?;
+    if cfg!(exact_text_root) {
+        return Ok((check.present_mask, Rows::new(), utf8_str));
+    }
     let mut entries = Rows::new();
     #[cfg(any(test, exact_chunked_rows))]
     if !r.entries.is_empty() && r.entries.windows(2).all(|w| w[0].key() < w[1].key()) {
@@ -490,14 +501,9 @@ impl Visit for Pass<'_> {
         if self.commit && self.result.is_err() {
             return;
         }
-        if self.active_mask & Header::table_bit(R::TABLE as u32) == 0 {
-            return;
+        if accepts_side(R::TABLE) && self.active_mask & Header::table_bit(R::TABLE as u32) != 0 {
+            self.table::<R>(self.commit);
         }
-        if cfg!(exact_text_root) && !matches!(R::TABLE, Table::Text | Table::Font) {
-            self.result = Err("unexpected side table for a fixed text root".into());
-            return;
-        }
-        self.table::<R>(self.commit);
     }
 }
 
