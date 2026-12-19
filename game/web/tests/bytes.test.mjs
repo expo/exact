@@ -955,18 +955,12 @@ describe('delivery JavaScript bundling and minification', () => {
       const sound = split.chunks.find(c => c.file === 'sound.mjs');
       assert(!sound.code.includes('.js'), `${label}: emitted reference must not point to .js: ${sound.code}`);
     }
-    // A field in an emitted game shape can have the same name as a keyword.
+  });
+
+  test('delivery checks literal imports and re-exports without reading game fields as paths', () => {
     assertMinifiedJs('entry.mjs', 'export const a=["from",{record:[["x",1]]}];');
     assertMinifiedJs('entry.mjs', 'export const a=()=>import(`./sound.mjs`);', ['entry.mjs', 'sound.mjs']);
-    for (const call of ['require(e)', 'globalThis.require(e)', 'self["require"](e)', 'window.require(e)', '(window?.require)(e)', '(self?.["require"])(e)']) {
-      const request = `export const a=e=>${call};`;
-      const bundled = await bundleJs('./entry.mjs', { './entry.mjs': request });
-      for (const code of [request, bundled.main.code]) {
-        assert.throws(() => assertMinifiedJs('entry.mjs', code), /require/);
-      }
-    }
-    const local = await bundleJs('./entry.mjs', { './entry.mjs': 'export const a=(require,e)=>require(e)+e.require();' });
-    assertMinifiedJs('entry.mjs', local.main.code);
+    assertMinifiedJs('fx/sound.mjs', 'export*from"../entry.mjs";', ['entry.mjs', 'fx/sound.mjs']);
     for (const [code, missing] of [
       ['export const a=e=>import("external-pkg/"+e);', /computed import/],
       ['export const a=e=>import(`./${e}.mjs`);', /computed import/],
@@ -975,13 +969,32 @@ describe('delivery JavaScript bundling and minification', () => {
       ['import{a}from"./missing.mjs";export{a};', /missing\.mjs/],
       ['import{a}from"../outside.mjs";export{a};', /outside\.mjs/],
       ['import{a}from"external-pkg";export{a};', /external-pkg/],
+      ['import".pkg/../entry.mjs";', /\.pkg/],
+      ['import(".//entry.mjs");', /entry\.mjs/],
+      ['import("./entry.mjs/.");', /entry\.mjs/],
       ['import{clicks as e}from"./entry.js";export{e};', /entry\.js/],
       ['import"./side.mjs";', /side\.mjs/],
       ['export*from"./other.mjs";', /other\.mjs/],
       ['import(`./later.mjs`);', /later\.mjs/],
     ]) {
-      assert.throws(() => assertMinifiedJs('sound.mjs', code, ['entry.mjs', 'sound.mjs']), missing);
+      assert.throws(() => assertMinifiedJs('sound.mjs', code, ['entry.mjs', 'sound.mjs']), missing, code);
     }
+  });
+
+  test('delivery refuses browser require calls before and after bundling and keeps game methods', async () => {
+    for (const call of [
+      'require(e)', 'globalThis.require(e)', 'self["require"](e)', 'window.require(e)',
+      '(window?.require)(e)', '(self?.["require"])(e)', 'self.require.apply(null,[e])',
+      'window.require.call(null,e)', '(0,globalThis.require)(e)',
+    ]) {
+      const request = `export const a=e=>${call};`;
+      const bundled = await bundleJs('./entry.mjs', { './entry.mjs': request });
+      for (const code of [request, bundled.main.code]) {
+        assert.throws(() => assertMinifiedJs('entry.mjs', code), /calls require/, code);
+      }
+    }
+    const local = await bundleJs('./entry.mjs', { './entry.mjs': 'export const a=(require,e)=>require(e)+e.require()+e.require.call(e);' });
+    assertMinifiedJs('entry.mjs', local.main.code);
   });
 
   test('folded worker bundles strip dead ring encode_fixture, point only at the page wasm, and refuse an unstripped ring seed', async () => {

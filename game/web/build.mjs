@@ -197,38 +197,31 @@ export function withoutAssets(source) {
   assert(!/(?<!`)\bASSETS\b(?!`)/.test(out), 'an engine ASSETS gate has no deletable form; fix: write it as a guarded statement, value or object');
   return out;
 }
-const disabledFlag = flag => function value(node) {
-  if (node?.type === 'Identifier' && node.name === flag) return false;
-  if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
-  if (node?.type === 'LogicalExpression') {
-    const a = value(node.left), b = value(node.right);
-    if (node.operator === '&&' && (a === false || b === false)) return false;
-    if (node.operator === '||' && (a === true || b === true)) return true;
-  }
-};
 /** Fold engine flags before inserting authored text. A replacement covers its whole subtree. */
 export const withoutEmbed = source => withoutFlag(source, 'EMBED');
 function withoutFlag(source, flag, tag) {
   if (tag) source = source.replace(new RegExp(`/\\* ${tag} \\*/[\\s\\S]*?/\\* ${tag}_END \\*/\\s*`, 'g'), '');
   if (!flag) return source;
-  const value = disabledFlag(flag);
+  function value(node) {
+    if (node?.type === 'Identifier' && node.name === flag) return false;
+    if (node?.type === 'UnaryExpression' && node.operator === '!' && value(node.argument) !== undefined) return !value(node.argument);
+    if (node?.type !== 'LogicalExpression') return;
+    const a = value(node.left), b = value(node.right);
+    if (node.operator === '&&' && (a === false || b === false)) return false;
+    if (node.operator === '||' && (a === true || b === true)) return true;
+  }
   const text = node => node ? source.slice(node.start, node.end) : '';
   const replace = node => {
-    if (flag === 'EMBED') {
-      if (node.type === 'IfStatement' && value(node.test) === false) return text(node.alternate);
-      return value(node)?.toString();
-    }
+    const condition = value(node.test);
+    if (node.type === 'IfStatement' && condition === false) return text(node.alternate);
+    if (flag === 'EMBED') return value(node)?.toString();
     if (node.type === 'ExportNamedDeclaration' && node.declaration?.declarations?.some(d => d.id.name === flag)) return `export const ${flag} = false;`;
-    if (node.type === 'IfStatement' || node.type === 'ConditionalExpression') {
-      const v = value(node.test);
-      if (v !== undefined) return text(v ? node.consequent : node.alternate);
-    }
-    if (node.type === 'LogicalExpression') {
-      const a = value(node.left), b = value(node.right);
-      if (node.operator === '&&' && (a === false || b === false)) return 'false';
-      if ((node.operator === '&&' && a === true) || (node.operator === '||' && a === false)) return text(node.right);
-      if (node.operator === '||' && b === false) return text(node.left);
-    }
+    if (condition !== undefined && (node.type === 'IfStatement' || node.type === 'ConditionalExpression')) return text(condition ? node.consequent : node.alternate);
+    if (node.type !== 'LogicalExpression') return;
+    const a = value(node.left), b = value(node.right);
+    if (node.operator === '&&' && (a === false || b === false)) return 'false';
+    if ((node.operator === '&&' && a === true) || (node.operator === '||' && a === false)) return text(node.right);
+    if (node.operator === '||' && b === false) return text(node.left);
   };
   const edits = [];
   const walk = node => {
@@ -295,8 +288,9 @@ export function functionKind(name) {
   return 'other';
 }
 function normId(from, spec) {
-  const id = spec.startsWith('.') && posix.join(posix.dirname(from ?? './entry'), spec);
-  return id && !id.startsWith('..') ? './' + id : null;
+  const id = (spec.startsWith('./') || spec.startsWith('../')) && posix.join(posix.dirname(from), spec);
+  if (!id || id.startsWith('..')) return null;
+  return new URL(spec, new URL(from, import.meta.url)).href === new URL('./' + id, import.meta.url).href ? './' + id : null;
 }
 export async function bundleJs(entry, sources, { minify = true, marks = false } = {}) {
   const b = await rolldown({
@@ -329,16 +323,22 @@ export function assertWorkerWasmUrl(code, check = false) {
 }
 export function assertMinifiedJs(file, code, emitted = [file]) {
   const literal = node => node.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : node.value;
-  const checkImport = ({ source }) => assert(typeof literal(source) === 'string', `${file} contains a computed import; fix: use a literal path to a bundled module`);
-  for (const { path: spec } of new Bun.Transpiler({ loader: 'js' }).scanImports(code)) {
+  const checkImport = ({ source }) => {
+    if (!source) return;
+    const spec = literal(source);
+    assert(typeof spec === 'string', `${file} contains a computed import; fix: use a literal path to a bundled module`);
     const target = normId('./' + file, spec)?.slice(2);
     assert(target && emitted.includes(target), `${file} contains an unbundled or external import (${spec}) outside [${emitted.join(', ')}]; fix: bundle delivery JavaScript through rolldown`);
-  }
-  const browserGlobal = object => ['globalThis', 'window', 'self'].includes(object?.name);
-  const loader = node => node.type === 'ChainExpression' ? loader(node.expression)
-    : browserGlobal(node.object) ? (node.computed ? literal(node.property) : node.property.name) : node.object?.name ?? node.name;
-  const browserCall = ({ callee }) => assert(loader(callee) !== 'require', `${file} calls require; fix: bundle the dependency as a browser module`);
-  new Visitor({ ImportExpression: checkImport, CallExpression: browserCall }).visit(parseAst(code));
+  };
+  const loader = node => {
+    if (node.type === 'ChainExpression') return loader(node.expression);
+    if (node.type === 'SequenceExpression') return loader(node.expressions.at(-1));
+    if (['window', 'self', 'globalThis'].includes(node.object?.name)) return node.computed ? literal(node.property) : node.property.name;
+    return node.object ? loader(node.object) : node.name;
+  };
+  const browserCall = node => loader(node.callee) === 'require' && assert.fail(`${file} calls require in ${code.slice(node.start, node.end)}; fix: bundle the dependency as a browser module`);
+  const declarations = { ImportDeclaration: checkImport, ExportNamedDeclaration: checkImport, ExportAllDeclaration: checkImport };
+  new Visitor({ ...declarations, ImportExpression: checkImport, CallExpression: browserCall }).visit(parseAst(code));
   const shrunk = minifySync(file, code, { module: true }).code;
   assert(code.length <= shrunk.length + 16, `${file} is not minified (${code.length} bytes vs ${shrunk.length} minified); fix: minify delivery JavaScript through rolldown`);
 }
