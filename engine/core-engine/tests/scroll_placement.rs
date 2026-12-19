@@ -68,10 +68,14 @@ impl Lab {
     /// `pixel` is the host's points per physical pixel, zero when unknown; a
     /// host that does not place lists passes none.
     fn boot_with(options: &str, count: usize, pixel: Option<f64>) -> Self {
-        Self::from_source(&source(options, count), pixel, 400.)
+        Self::from_source(&source(options, count), pixel)
     }
 
-    fn from_source(source: &str, pixel: Option<f64>, screen: f32) -> Self {
+    fn from_source(source: &str, pixel: Option<f64>) -> Self {
+        Self::with_screen(source, pixel, 400.)
+    }
+
+    fn with_screen(source: &str, pixel: Option<f64>, screen: f32) -> Self {
         let plan = contract::compile(source).unwrap();
         assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
         let host = HostInputs {
@@ -310,7 +314,7 @@ fn an_answer_from_the_displayed_list_waits_for_the_frame_in_flight() {
 #[test]
 fn the_first_and_resized_ports_fill_before_any_scroll_report() {
     let list = source("initial-item-count=1", 200).replace("height=200", "height=\"50%\"");
-    let mut lab = Lab::from_source(&list, Some(0.), 400.);
+    let mut lab = Lab::from_source(&list, Some(0.));
     assert!(lab.mounted("item-4"));
     assert!(!lab.mounted("item-14"));
 
@@ -919,7 +923,7 @@ fn a_large_pending_page_remains_covered_until_the_host_answers() {
 
 #[test]
 fn a_pending_correction_cannot_hide_departure_in_a_quiet_interval() {
-    let mut lab = Lab::from_source(&page_source("", 200, 8, 1), Some(0.), 400.);
+    let mut lab = Lab::from_source(&page_source("", 200, 8, 1), Some(0.));
     lab.engine.set_scroll_interactive(true);
     lab.scroll(1000., 7800.);
     lab.press("page");
@@ -948,11 +952,7 @@ fn retiring_a_large_prepend_keeps_the_normal_swipe_reserve() {
 
 #[test]
 fn a_live_reader_at_the_end_stays_covered_while_waiting_for_a_new_page() {
-    let mut lab = Lab::from_source(
-        &page_source("scrollFollowEnd=true", 200, 76, 76),
-        Some(0.),
-        400.,
-    );
+    let mut lab = Lab::from_source(&page_source("scrollFollowEnd=true", 200, 76, 76), Some(0.));
     lab.engine.set_scroll_interactive(true);
     lab.scroll(7800., 7800.);
     lab.press("add");
@@ -997,7 +997,7 @@ fn departure_after_a_quiet_return_keeps_the_reader_in_place() {
 
 #[test]
 fn a_one_port_prepend_preserves_the_next_live_step() {
-    let mut lab = Lab::from_source(&page_source("", 200, 5, 1), Some(0.), 400.);
+    let mut lab = Lab::from_source(&page_source("", 200, 5, 1), Some(0.));
     lab.engine.set_scroll_interactive(true);
     lab.scroll(1000., 7800.);
     lab.press("page");
@@ -1007,7 +1007,7 @@ fn a_one_port_prepend_preserves_the_next_live_step() {
 
 #[test]
 fn a_pending_page_of_short_rows_reaches_the_bottom_of_the_live_port() {
-    let mut lab = Lab::from_source(
+    let mut lab = Lab::with_screen(
         r#"component App
   state before = 0
   action page
