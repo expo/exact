@@ -388,7 +388,9 @@ func postAppText(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
   }
 }
 func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {
-  if let raw = exact_session_shown_identity(session) { snapshot.authority = ShownAuthority(raw) }
+  if let raw = exact_session_shown_identity(session) {
+    snapshot.authority = ShownAuthority(raw)
+  }
 }
 "#,
             );
@@ -538,8 +540,12 @@ func closeAppTransport(_ host: SessionView) {{
   host.transportStorage = nil
   {detach}
 }}
-func pumpAppTransport(_ host: SessionView) {{ (host.transportStorage as? MacTransportHost)?.pump() }}
-func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? {{ (host.transportStorage as? MacTransportHost)?.probeMetrics() }}
+func pumpAppTransport(_ host: SessionView) {{
+  (host.transportStorage as? MacTransportHost)?.pump()
+}}
+func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? {{
+  (host.transportStorage as? MacTransportHost)?.probeMetrics()
+}}
 "#
         ));
     } else {
@@ -572,7 +578,9 @@ func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? {{ (host.tr
   _ = exact_session_live_clock(session, macHostNowMs)
   host.wakeStorage = MacWakeHost(framePaced: {frame_paced})
 }}
-func rearmAppClock(_ host: SessionView) {{ (host.wakeStorage as? MacWakeHost)?.rearm(host) }}
+func rearmAppClock(_ host: SessionView) {{
+  (host.wakeStorage as? MacWakeHost)?.rearm(host)
+}}
 func cancelAppClock(_ host: SessionView) {{
   (host.wakeStorage as? MacWakeHost)?.cancel()
   host.wakeStorage = nil
@@ -598,7 +606,9 @@ func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool {
   token.pointee = nil
   return exact_session_deadline(session, now, at, leeway)
 }
-func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ now: Double) -> Bool { exact_session_wake(session, now) }
+func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ now: Double) -> Bool {
+  exact_session_wake(session, now)
+}
 @inline(__always) func releaseAppDeadlineArm(_ token: OpaquePointer) {}
 @inline(__always) func sameAppDeadlineArm(_ lhs: OpaquePointer?, _ rhs: OpaquePointer?) -> Bool { true }
 "#
@@ -616,9 +626,7 @@ func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
     for (name, enabled) in [
         ("macosHasTypography", selected.typography),
-        ("macosHasNativeHints", selected.native_hints),
         ("macosHasSceneAdmission", selected.scene_admission),
-        ("macosHasAppearance", selected.appearance),
         ("macosHasVisualEffects", selected.visual_effects),
         ("macosHasScrollIndicators", selected.scroll_indicators),
         ("macosHasSnap", selected.snap),
@@ -629,32 +637,33 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
         ("macosHasNavChrome", selected.nav_chrome),
         ("macosHasHrefs", selected.hrefs),
         ("macosHasMaterial", selected.material),
-        ("macosHasContextMenus", selected.context_menus),
         ("macosHasMultiWindow", selected.multi_window),
         ("macosUsesOrigin", selected.origin),
     ] {
         swift.push_str(&format!("let {name}: Bool = {enabled}\n"));
     }
 
-    swift.push_str(
-        if selected.scroll && !selected.transform && !selected.pinned_headers {
-            include_str!("../swift/DocumentMotion.swift")
-        } else {
-            r#"extension PixelGrid {
-  @inline(__always) func snapRect(_ frame: CGRect, origin: CGPoint, in parent: NSView) -> CGRect { snapRect(frame, origin: origin) }
+    swift.push_str(if selected.scroll && !selected.transform && !selected.pinned_headers {
+        include_str!("../swift/DocumentMotion.swift")
+    } else {
+        r#"extension PixelGrid {
+  @inline(__always) func snapRect(_ frame: CGRect, origin: CGPoint, in parent: NSView) -> CGRect {
+    snapRect(frame, origin: origin)
+  }
 }
 struct MacDocumentMotion {
   @inline(__always) mutating func collect(_ host: SessionView, _ snapshot: Snapshot, _ before: ExactSceneNode, _ row: ExactSceneNode, _ grid: PixelGrid) {}
   @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: inout Set<UInt32>) {}
 }
 "#
-        },
-    );
+    });
+
     swift.push_str(if selected.native_hints {
         "@inline(__always) func entryPresentedStack(_ e: ExactSceneEntry) -> UInt32 { e.presented_stack }\n"
     } else {
         "@inline(__always) func entryPresentedStack(_ e: ExactSceneEntry) -> UInt32 { 0 }\n"
     });
+
     swift.push_str(if selected.visual_effects {
         "func snapshotEffectRow(_ snapshot: Snapshot, _ id: UInt32) -> ExactSceneEffect? { snapshot.row(id, .effect) }\n"
     } else {
@@ -662,11 +671,16 @@ struct MacDocumentMotion {
     });
     swift.push_str(
         r#"struct MacTextStyleExtra {
-  let clamp, overflow, decoration, numeric: UInt32
+  let clamp: UInt32
+  let overflow: UInt32
+  let decoration: UInt32
+  let numeric: UInt32
   let spacing: Float
   let lineHeightSet: UInt32
   let lineHeight: Float
-  let slant, whitespace, family: UInt32
+  let slant: UInt32
+  let whitespace: UInt32
+  let family: UInt32
 }
 "#,
     );
@@ -678,10 +692,18 @@ struct MacDocumentMotion {
     slant: row.slant, whitespace: row.whitespace, family: row.family)
 }
 func macTextDecoration(_ raw: UInt32) -> [NSAttributedString.Key: Any] { textDecoration(raw) }
-func macWhitespaceIsPre(_ raw: UInt32) -> Bool { raw == SceneKernelWhiteSpace.prewrap.rawValue || raw == SceneKernelWhiteSpace.pre.rawValue }
-func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool { raw == SceneKernelWhiteSpace.preline.rawValue }
-func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool { raw == SceneKernelWhiteSpace.nowrap.rawValue }
-func macWhitespaceWraps(_ raw: UInt32) -> Bool { !macWhitespaceIsNowrap(raw) && raw != SceneKernelWhiteSpace.pre.rawValue }
+func macWhitespaceIsPre(_ raw: UInt32) -> Bool {
+  raw == SceneKernelWhiteSpace.prewrap.rawValue || raw == SceneKernelWhiteSpace.pre.rawValue
+}
+func macWhitespaceIsPreLine(_ raw: UInt32) -> Bool {
+  raw == SceneKernelWhiteSpace.preline.rawValue
+}
+func macWhitespaceIsNowrap(_ raw: UInt32) -> Bool {
+  raw == SceneKernelWhiteSpace.nowrap.rawValue
+}
+func macWhitespaceWraps(_ raw: UInt32) -> Bool {
+  !macWhitespaceIsNowrap(raw) && raw != SceneKernelWhiteSpace.pre.rawValue
+}
 "#
     } else {
         r#"@inline(__always) func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> MacTextStyleExtra {
@@ -742,7 +764,9 @@ func macWhitespaceWraps(_ raw: UInt32) -> Bool { !macWhitespaceIsNowrap(raw) && 
   slots = box.slots
   out = box.map
 }
-func freeTestIdentifierCursor(_ cursor: OpaquePointer?) { if let cursor { exact_identifier_cursor_free(cursor) } }
+func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {
+  if let cursor { exact_identifier_cursor_free(cursor) }
+}
 "#
     } else {
         "@inline(__always) func collectTestIdentifiers(_ session: UnsafeMutableRawPointer, _ cursor: inout OpaquePointer?, _ slots: inout [UInt32: UInt32], _ out: inout [UInt32: String]) {}\n@inline(__always) func freeTestIdentifierCursor(_ cursor: OpaquePointer?) {}\n"
@@ -796,7 +820,14 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str(
         r#"struct MacFieldHints {
   let placeholder: String
-  let coloured, light, dark, secure, multiple, correctionOff, spellingOff, substitutionsOff: UInt32
+  let coloured: UInt32
+  let light: UInt32
+  let dark: UInt32
+  let secure: UInt32
+  let multiple: UInt32
+  let correctionOff: UInt32
+  let spellingOff: UInt32
+  let substitutionsOff: UInt32
   var contentSizing: UInt32 = 0
 }
 "#,
@@ -880,9 +911,6 @@ func macFieldNodeId(_ view: NSView) -> UInt32? {
 func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {
   host.deliverFieldSubmit(nodeId: id)
 }
-func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {
-  host.deliverFieldFocus(nodeId: id, focused: focused)
-}
 @MainActor func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?, _ fonts: inout MacUpdateFonts
@@ -963,19 +991,15 @@ func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {
     let color = ink.map { packedNSColor(dark ? $0.dark : $0.light) } ?? .labelColor
 "#,
         );
-        if selected.markdown_editor {
-            swift.push_str(
-                r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
+        swift.push_str(if selected.markdown_editor {
+            r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
     MacMarkdownEditor.configure(area, font, color, enabled: (row?.markdown ?? 0) != 0)
-"#,
-            );
+"#
         } else {
-            swift.push_str(
-                r#"    if area.font != font { area.font = font }
+            r#"    if area.font != font { area.font = font }
     if area.textColor != color { area.textColor = color }
-"#,
-            );
-        }
+"#
+        });
         swift.push_str(
             r#"    let hints = snapshotFieldHints(snapshot, id)
     applyMacFieldBox(areaScroll, node, snapshot, dark, growing: hints?.contentSizing == 1)
@@ -1011,7 +1035,6 @@ func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {
 @inline(__always) func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool { false }
 @inline(__always) func macFieldNodeId(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {}
-@inline(__always) func deliverAppFieldFocus(_ host: SessionView, _ id: UInt32, _ focused: Bool) {}
 @inline(__always) func configureMacFieldView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ disabled: Bool, _ inert: Bool, _ testId: String?, _ fonts: inout MacUpdateFonts
@@ -1075,9 +1098,7 @@ func resetRecycledMacGlyphText(_ view: NSView, _ snapshot: Snapshot?, _ id: UInt
     } else {
         swift.push_str(
             r#"@inline(__always) func hasGlyphLinesRow(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
-@inline(__always) func readGlyphLinesWire(_ snapshot: Snapshot, _ id: UInt32) -> String { "" }
 @inline(__always) func addGlyphTextTouched(_ set: inout Set<UInt32>, _ revision: Revision) {}
-@inline(__always) func macTier2FontRef(_ session: UnsafeMutableRawPointer, _ face: UInt32, _ sizeBits: UInt32) -> UnsafeRawPointer? { nil }
 @inline(__always) func makeMacGlyphTextView() -> NSView { SceneTextView(frame: .zero) }
 @inline(__always) func isMacGlyphTextView(_ view: NSView) -> Bool { false }
 @inline(__always) func configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool { false }
@@ -1250,8 +1271,8 @@ func postMacImageSizes(
         );
     }
 
-    swift.push_str(if selected.vectors {
-        r#"@inline(__always) func isSvgSceneKind(_ kind: UInt32) -> Bool { kind == SceneKind.svg.rawValue }
+    if selected.vectors {
+        swift.push_str(r#"@inline(__always) func isSvgSceneKind(_ kind: UInt32) -> Bool { kind == SceneKind.svg.rawValue }
 func makeMacVectorView(_ id: UInt32) -> NSView { SceneVectorView(nodeId: id, frame: .zero) }
 func isMacVectorView(_ view: NSView) -> Bool { view is SceneVectorView }
 func resetRecycledMacVector(_ view: NSView, newId: UInt32) {
@@ -1278,13 +1299,33 @@ func configureMacVectorView(
     site: row.site, store: macVectorStore(host),
     currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
     label: snapshot.name(id)
-  ) { relSite, what in
-    guard let val = subValues[relSite] else { return nil }
-    switch what {
-    case 0: return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
-    case 1: return val.stroke != 0 ? (val.stroke_light, val.stroke_dark) : nil
-    default: return val.current != 0 ? (val.light, val.dark) : nil
+  ) { relSite, what, node in
+    let row = subValues[relSite]
+    let val = row ?? ExactSceneVectorPaint()
+    switch (what, node) {
+    case (0, _): return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
+    case (1, _): return val.stroke != 0 ? (val.stroke_light, val.stroke_dark) : nil
+    case (2, _): return val.current != 0 ? (val.light, val.dark) : nil
+"#);
+        if selected.archive_plan.bound_path {
+            swift.push_str(r#"    case (3, let node?):
+      vecView.setPath(node, row == nil ? "" : stringBytes {
+        exact_snapshot_side_text(snapshot.raw, SceneTable.vectorpaint.rawValue, UInt64(val.node), $0)
+      })
+"#);
+        }
+        if selected.vector_metrics {
+            swift.push_str(
+                r#"    case (4, let node?): vecView.setRadius(node, CGFloat(val.radius))
+    case (5, let node?): vecView.setStrokeWidth(node, CGFloat(val.stroke_width))
+    case (6, let node?): vecView.setStrokeOpacity(node, CGFloat(val.stroke_opacity))
+"#,
+            );
+        }
+        swift.push_str(
+            r#"    default: break
     }
+    return nil
   }
   vecView.syncMacIdentifier(testId ?? "")
   return true
@@ -1301,9 +1342,11 @@ func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot
     }
   }
 }
-"#
+"#,
+        );
     } else {
-        r#"@inline(__always) func isSvgSceneKind(_ kind: UInt32) -> Bool { false }
+        swift.push_str(
+            r#"@inline(__always) func isSvgSceneKind(_ kind: UInt32) -> Bool { false }
 @inline(__always) func makeMacVectorView(_ id: UInt32) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
 @inline(__always) func isMacVectorView(_ view: NSView) -> Bool { false }
 @inline(__always) func resetRecycledMacVector(_ view: NSView, newId: UInt32) {}
@@ -1311,8 +1354,9 @@ func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot
   _ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?
 ) -> Bool { false }
 @inline(__always) func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {}
-"#
-    });
+"#,
+        );
+    }
 }
 
 fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {

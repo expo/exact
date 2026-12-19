@@ -3,7 +3,7 @@
 use crate::MacosAppConfig;
 use exact_apple_tool::selection::appkit::{
     node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_segments,
-    plan_uses_window_links,
+    plan_uses_window_links, uses_shared_editor, worker_font_weights,
 };
 use exact_apple_tool::{
     build::{scene_catalogue, CapturedInputs, CoreArchivePlan},
@@ -116,7 +116,7 @@ selection_flags! {
         arrangement: false,
         key_routes: false,
         file_picker: false,
-        bound_path: false,
+        bound_path: true,
         date_picker: true,
         select_control: false,
         switch_control: false,
@@ -165,6 +165,7 @@ selection_flags! {
         radio_strips: true,
         choice_states: true,
         vectors: true,
+        vector_metrics: true,
         transport: true,
         clock: true,
         frame_timers: true,
@@ -219,6 +220,7 @@ selection_flags! {
         key_capture: true,
         focus_ring_override: true,
         video: true,
+        video_controls: false,
         webview: false,
         prewarm_reader: false,
         native_views: false,
@@ -271,41 +273,6 @@ pub fn swift_target_triple(minimum_os: &str) -> String {
         "arm64"
     };
     format!("{arch}-apple-macos{minimum_os}")
-}
-
-// An empty set requests the full range for computed weights. For literals
-// include body and heading defaults, and bound the amount of work at launch.
-fn worker_font_weights(plan: &Plan) -> Vec<u32> {
-    let mut weights = std::collections::BTreeSet::from([400, 700]);
-    for b in plan.bindings.iter().filter(|b| {
-        b.kind == exact_plan::BindingKind::Style && b.id == exact_schema::StyleId::FontWeight as u16
-    }) {
-        let Some(choices) = exact_core_plan::literal_numbers(plan, &b) else {
-            return Vec::new();
-        };
-        weights.extend(choices.into_iter().map(|n| (n as u32).clamp(100, 900)));
-        if weights.len() > 9 {
-            return Vec::new();
-        }
-    }
-    weights.into_iter().collect()
-}
-
-fn uses_shared_editor(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node.node_type == NodeType::TextInput as u8
-            && !node.bindings.iter().any(|id| {
-                let b = plan.binding(id);
-                let literal = || selection::literal_string(plan, b.expr);
-                b.kind == exact_plan::BindingKind::Prop
-                    && match PropId::from_wire(b.id) {
-                        Some(PropId::SemanticTag) => literal() == Some("textarea"),
-                        Some(PropId::Type) => literal() == Some("password"),
-                        Some(PropId::Multiple) => true,
-                        _ => false,
-                    }
-            })
-    })
 }
 
 /// Select the single staticlib archive, scene catalogue, and Swift feature flags for `plan`.
@@ -375,6 +342,7 @@ pub(crate) fn select_with_modules(
     let webview = crate::reader::selected(plan);
     let reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
     let video = exact_core_link::plan_uses_video(plan);
+    let video_controls = video && exact_core_link::plan_uses_video_controls(plan);
     let (window_content_insets, screen_insets) = selection::appkit_window_insets(plan);
     let system_scheme = selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]);
     let viewport =
@@ -459,6 +427,8 @@ pub(crate) fn select_with_modules(
     let development = !release;
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
+    let bound_path = vectors
+        && (0..plan.nodes.len() as u32).any(|i| exact_vector::lower::has_bound_path(plan, i));
     let mut archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
@@ -486,6 +456,7 @@ pub(crate) fn select_with_modules(
         orientationlock: false,
         audio: false,
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
+        bound_path,
         date_picker: selection::date_picker(plan, false, false),
         wall_clock: selection::reads_wall_clock(plan),
         root_settings: plan.root_settings_required(),
@@ -609,6 +580,15 @@ pub(crate) fn select_with_modules(
             ],
         ),
         vectors,
+        vector_metrics: vectors
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && matches!(
+                        StyleId::from_bit(b.id.into()),
+                        Some(StyleId::R | StyleId::StrokeWidth | StyleId::StrokeOpacity)
+                    )
+                    && exact_core_plan::literal_value(plan, &b).is_none()
+            }),
         transport,
         clock,
         frame_timers: plan.timers.iter().any(|t| t.frame),
@@ -670,6 +650,7 @@ pub(crate) fn select_with_modules(
         editor_keys,
         focus_ring_override,
         video,
+        video_controls,
         webview,
         prewarm_reader: webview && config.prewarm_reader,
         reader_loads,
