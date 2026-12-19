@@ -97,34 +97,22 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     rule: Option<Lower>,
     computed: bool,
 ) -> bool {
-    use vocab::StyleId as S;
+    use vocab::StyleId::*;
     if b.kind == BindingKind::Prop {
         return b.id == vocab::PropId::TransformDragFor as u16;
     }
-    const ALWAYS: &[S] = &[
-        S::ControlSize,
-        S::ClipRule,
-        S::FieldSizing,
-        S::Resize,
-        S::BackgroundImage,
-        S::TransformOrigin,
-        S::SymbolRendering,
-        S::SymbolPalette,
-        S::Rotate,
-        S::RotateAxis,
-        S::LayoutTransition,
-    ];
-    let sid = S::from_bit(u32::from(b.id));
-    sid.is_some_and(|s| ALWAYS.contains(&s))
-        || (sid == Some(S::FlexDirection) && sites::reverses_scroll(p, b))
-        || (SELECT & BOUND_STYLE != 0
-            && computed
-            && matches!(
-                sid,
-                Some(S::OverflowX | S::GridTemplateColumns | S::Display)
-            ))
-        || (const { SELECT & support::PLAIN_TEXT_NONE != 0 }
-            && rule.is_some()
-            && support::unread_style::<{ support::PLAIN_TEXT_NONE }>(b.id))
-        || (SELECT & HIDDEN_TEXT != 0 && visibility::declaration(b))
+    match vocab::StyleId::from_bit(u32::from(b.id)) {
+        Some(
+            ControlSize | ClipRule | FieldSizing | Resize | BackgroundImage | TransformOrigin
+            | SymbolRendering | SymbolPalette | Rotate | RotateAxis | LayoutTransition,
+        ) => true,
+        Some(FlexDirection) => sites::reverses_scroll(p, b),
+        Some(OverflowX | GridTemplateColumns | Display) => SELECT & BOUND_STYLE != 0 && computed,
+        _ => {
+            (const { SELECT & support::PLAIN_TEXT_NONE != 0 }
+                && rule.is_some()
+                && style_selection::opt_out_row(b.id))
+                || (SELECT & HIDDEN_TEXT != 0 && visibility::declaration(b))
+        }
+    }
 }
