@@ -275,9 +275,13 @@ final class KeyboardHost: NSObject {
         duration.isFinite, duration > 0
       {
         let raw = info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 0
-        let curve = UIView.AnimationCurve(rawValue: raw) ?? .easeInOut
-        // The convenience method cannot interrupt an animator nested in UIKit’s notification.
-        let animator = UIViewPropertyAnimator(duration: duration, curve: curve) {
+        // A nested convenience animator cannot stop. Use a separate one and keep the
+        // keyboard’s duration even when its curve has no public UIView name.
+        let animator =
+          raw > UIView.AnimationCurve.linear.rawValue
+          ? UIViewPropertyAnimator(duration: duration, dampingRatio: 1)
+          : UIViewPropertyAnimator(duration: duration, curve: .init(rawValue: raw) ?? .easeInOut)
+        animator.addAnimations {
           let previous = self.fitting
           self.fitting = true
           defer { self.fitting = previous }

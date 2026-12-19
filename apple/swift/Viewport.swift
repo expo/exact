@@ -41,8 +41,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     // The document keeps the safe width. Only the native window on it widens.
     fileprivate(set) var stripInsets = UIEdgeInsets.zero
 
-    // A split can lose its side insets before narrowing. Follow UIKit’s temporary clamp
-    // only while both the document and reader still match it.
+    // Honor a split’s temporary clamp only while the document and reader still match it.
     fileprivate var stripReader: (size: CGSize, x: CGFloat, end: Bool, expected: CGFloat)?
 
     fileprivate func rememberStripReader(_ position: ViewportScrollInsets.Position) {
@@ -95,8 +94,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         let inset = adjustedContentInset
         let limit = max(0, contentSize.width + inset.left + inset.right - bounds.width)
         saved.expected = min(saved.expected, limit)
-        // When all cards fit, the measured span can omit trailing padding.
-        // Require the original extent once the cards scroll again.
+        // Only while all cards fit can the measured span omit trailing padding.
         let fits =
           limit == 0 && saved.size.width <= bounds.width
           && contentSize.width < saved.size.width && contentSize.height == saved.size.height
@@ -191,8 +189,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     }
   }
 
-  // A search field above a list can change the safe area before the keyboard arrives.
-  // UIKit clamps the list at that point.
+  // A search field can change the safe area and clamp the list before the keyboard arrives.
   @MainActor
   struct SearchListOrigin {
     weak var scroll: UIScrollView?
@@ -1041,8 +1038,7 @@ extension SessionView {
   }
 }
 
-// Default zero-cost viewport sample hooks when `FoldHost.swift` is not linked (`P9`).
-// Plans that select fold/env/regions emit concrete `SessionView` overrides in `Links.swift`.
+// Links.swift specializes these hooks for sessions that link FoldHost.swift.
 private func prepareFoldHost(_: some UIView) {}
 private func settleWindowPlacement(_: some UIView, from _: CGSize) {}
 

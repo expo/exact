@@ -303,8 +303,13 @@ struct KeyboardResizeMain {
     check(finished, "keyboard completion queue did not drain")
   }
 
-  static func postKeyboard(_ name: Notification.Name, screenRect: CGRect?, duration: TimeInterval = 0) {
-    var info: [AnyHashable: Any] = [UIResponder.keyboardAnimationDurationUserInfoKey: duration]
+  static func postKeyboard(
+    _ name: Notification.Name, screenRect: CGRect?, duration: TimeInterval = 0, curve: Int = 0
+  ) {
+    var info: [AnyHashable: Any] = [
+      UIResponder.keyboardAnimationDurationUserInfoKey: duration,
+      UIResponder.keyboardAnimationCurveUserInfoKey: curve,
+    ]
     if let screenRect {
       info[UIResponder.keyboardFrameEndUserInfoKey] = NSValue(cgRect: screenRect)
     }
@@ -799,13 +804,14 @@ struct KeyboardResizeMain {
     clock.speed = 0
     // UIKit can send the notification from inside its own animation.
     UIView.animate(withDuration: 1) {
-      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect, duration: 1)
+      postKeyboard(
+        UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect, duration: 1, curve: 7)
     }
     CATransaction.flush()
     clock.timeOffset += 0.5
     CATransaction.flush()
     let halfway = session.layer.presentation()?.bounds.height ?? 0
-    check(halfway > 508 && halfway < 844, "the keyboard must still be opening")
+    check(halfway > 509 && halfway < 843, "the keyboard must still be opening")
     postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
     CATransaction.flush()
     check(session.layer.presentation()?.bounds.height == 844, "interrupted resize overshot the screen")
@@ -1128,6 +1134,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "short_keyboard_spring",
+            "duration: duration, dampingRatio: 1",
+            "duration: 0.1, dampingRatio: 1",
+            "the keyboard must still be opening",
+        ),
         (
             "unfinished_resize",
             "resize.stopAnimation(true)",
