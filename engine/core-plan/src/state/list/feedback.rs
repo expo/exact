@@ -600,12 +600,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if last_w != width || last_body != self.core.body_font() || (last_h - height).abs() > 0.5 {
             return None;
         }
-        let mut rows = list.mounted_row_indices();
-        let mut first = rows.next()?;
-        let mut last = rows.next_back().unwrap_or(first);
-        if !rows.eq(first + 1..last) {
-            return None;
-        }
+        let (mut first, mut last) = list.contiguous_rows()?;
         let index = list.index.borrow();
         if index.leading() != f64::from(port.padding[0])
             || index.trailing() != f64::from(port.padding[2])
@@ -1141,7 +1136,7 @@ impl List {
                 side
             };
             let wider = window(shifted([reach; 2]))?;
-            let slots = self.mounted_row_indices().count();
+            let slots = self.contiguous_rows().map_or(0, |(a, b)| b + 1 - a);
             let needed = wider.segments.iter().map(|r| r.len()).sum::<usize>();
             if matches!(jump, JumpBuffer::ShiftAtEdges { retain: true })
                 && (head == 0. || tail == 0.)
@@ -1220,6 +1215,16 @@ impl List {
         wider
     }
 
+    // A deferred placement can leave two windows mounted. The rows
+    // beside the host cannot supply spare slots or extend the buffer
+    // across the gap to the destination.
+    fn contiguous_rows(&self) -> Option<(usize, usize)> {
+        let mut rows = self.mounted_row_indices();
+        let first = rows.next()?;
+        let last = rows.next_back().unwrap_or(first);
+        rows.eq(first + 1..last).then_some((first, last))
+    }
+
     fn mounted_row_indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.mounted.iter().filter_map(|m| match m.child {
             Child::Row(i) => Some(i),
@@ -1259,9 +1264,9 @@ impl List {
         let start = self.offset.max(0.);
         let end = (start + h).min(total);
         let room = [start, total - end];
-        let mut rows = old.mounted_row_indices();
-        let Some(first) = rows.next() else { return };
-        let last = rows.next_back().unwrap_or(first);
+        let Some((first, last)) = old.contiguous_rows() else {
+            return;
+        };
         let loaded = |side: usize| match side {
             0 => start - index.prefix(first).unwrap(),
             _ => index.prefix(last + 1).unwrap() - end,

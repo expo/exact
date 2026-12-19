@@ -1161,3 +1161,43 @@ fn a_refused_host_band_does_not_publish_an_unmeasured_displacement() {
     lab.scroll(2100., 32900.);
     assert_eq!(lab.row(), None);
 }
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn mac_keeps_only_the_contiguous_reserve_after_a_deferred_prepend() {
+    let mut lab = Lab::from_source(
+        r#"component App
+  state before = 0
+  state offset = 0
+  action page
+    before = 240
+  action moved(x: number, y: number)
+    offset = y
+  view
+    column width="100%" height="100%"
+      button testId="page" press=page
+        text "Load history"
+      list id="feed" virtualized=true listStyle="none" estimated-item-height=5 height=96 width=120 testId="list" scroll=moved
+        for i in range(before + 600) key=i - before
+          view height=5 testId=`item-${i}`
+"#,
+        Some(0.),
+    );
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(400., 2904.);
+    lab.scroll(402., 2904.);
+    lab.press("page");
+    assert_eq!(lab.row().map(|r| r.total), Some(1200.));
+    for at in [402., 404., 406., 410., 455.] {
+        lab.scroll(at, 4104.);
+        let first = (at / 5.) as i32;
+        for offset in [0, 240] {
+            let row = first + offset;
+            assert!(lab.mounted(&format!("item-{row}")));
+            assert!(lab.mounted(&format!("item-{}", row + 19)));
+        }
+        // The gap starts one viewport behind the destination. Its
+        // presence must not make an extra two viewports look loaded.
+        assert!(!lab.mounted(&format!("item-{}", first + 200)));
+    }
+}
