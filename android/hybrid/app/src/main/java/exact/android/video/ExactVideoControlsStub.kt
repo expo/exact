@@ -14,6 +14,8 @@ internal class ExactVideoControls(
     @Suppress("UNUSED_PARAMETER") rootLayout: FrameLayout,
     @Suppress("UNUSED_PARAMETER") scene: SceneState,
     @Suppress("UNUSED_PARAMETER") nodeId: Int,
+    @Suppress("UNUSED_PARAMETER") canvasView: ExactCanvasView,
+    @Suppress("UNUSED_PARAMETER") mountedControls: () -> Map<Int, ExactVideoControls>,
     @Suppress("UNUSED_PARAMETER") onTogglePlayPause: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onSeekTo: (Int) -> Unit,
     @Suppress("UNUSED_PARAMETER") onToggleMute: () -> Unit,

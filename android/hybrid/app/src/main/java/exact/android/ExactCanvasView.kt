@@ -1129,6 +1129,12 @@ class ExactCanvasView(
     }
 
     override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (EXACT_VIDEO_CONTROLS_ENABLED && ax.isTouchExplorationActive() &&
+            event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+        ) {
+            val hit = hitTest(event.x / density, event.y / density)
+            if (hit.videoTap != null || hit.nativeViewId != 0 && scene.videoControls?.invoke(hit.nativeViewId) != null) return false
+        }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
         if (super.dispatchHoverEvent(event)) return true

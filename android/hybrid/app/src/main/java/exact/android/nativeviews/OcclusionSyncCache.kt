@@ -646,7 +646,7 @@ internal class OcclusionSyncCache {
     }
 
     internal class TraversalAnchorCache {
-        private var anchors: Map<Int, NativeViewProjection.TraversalAnchor> = emptyMap()
+        private var anchors: Map<Int, TraversalAnchor> = emptyMap()
         private var rev: Long = Long.MIN_VALUE
         private var layoutSeq: Int = Int.MIN_VALUE
         private var axSeq: Long = Long.MIN_VALUE
@@ -668,7 +668,7 @@ internal class OcclusionSyncCache {
             rootOverride: Int,
             reorderId: Int,
             hasGesture: Boolean,
-        ): NativeViewProjection.TraversalAnchor {
+        ): TraversalAnchor {
             if (hasGesture ||
                 rev != scene.revision ||
                 layoutSeq != scene.nativeViewLayoutSeq ||
@@ -693,7 +693,7 @@ internal class OcclusionSyncCache {
                 visibleOrder = exposedNativeOrder
                 exposed = HashSet(canvasExposed)
             }
-            return anchors[nodeId] ?: NativeViewProjection.TraversalAnchor()
+            return anchors[nodeId] ?: TraversalAnchor()
         }
     }
 

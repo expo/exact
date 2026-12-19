@@ -17,6 +17,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -320,6 +321,8 @@ internal class ExactVideoControls(
     private val rootLayout: FrameLayout,
     private val scene: SceneState,
     private val nodeId: Int,
+    private val canvasView: ExactCanvasView,
+    private val mountedControls: () -> Map<Int, ExactVideoControls>,
     private val onTogglePlayPause: () -> Unit,
     private val onSeekTo: (Int) -> Unit,
     private val onToggleMute: () -> Unit,
@@ -401,6 +404,7 @@ internal class ExactVideoControls(
             setPadding(padH, padV, padH, padV)
             isClickable = true
             isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setOnClickListener {
                 controller.onTapBar(SystemClock.uptimeMillis())
                 applyUi()
@@ -701,6 +705,23 @@ internal class ExactVideoControls(
 
     private inner class ControlsOverlayView(context: Context) : FrameLayout(context) {
         private var downTime = -1L
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            if (!accessible) return
+            val controls = mountedControls().filterValues { it.accessible }
+            val anchor = computeNativeViewTraversalNeighbors(
+                scene, controls.keys, canvasView.exposedAccessibilityIds(),
+                canvasView.renderRootOverride, canvasView.hiddenReorderRowId(),
+            )[nodeId] ?: return
+            val previous = controls[anchor.afterNativeId]
+            if (previous != null) {
+                info.setTraversalAfter(previous.overlay)
+            } else if (anchor.afterVirtualId != 0) {
+                info.setTraversalAfter(canvasView, anchor.afterVirtualId)
+            }
+            if (anchor.beforeVirtualId != 0) info.setTraversalBefore(canvasView, anchor.beforeVirtualId)
+        }
 
         fun cancelTouch() {
             if (downTime < 0L) return

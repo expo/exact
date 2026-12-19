@@ -367,3 +367,90 @@ internal fun OverScroller.releaseScroll(
     startScroll(x, y, if (across) delta else 0, if (across) 0 else delta)
     return true
 }
+
+internal data class TraversalAnchor(
+    val afterVirtualId: Int = 0,
+    val beforeVirtualId: Int = 0,
+    val afterNativeId: Int = 0,
+)
+
+// A native underlay is a sibling of the canvas. Put it between its exposed
+// virtual neighbors so TalkBack reaches it before scrolling to the next row.
+internal fun computeNativeViewTraversalNeighbors(
+    scene: SceneState,
+    visibleNativeIds: Set<Int>,
+    exposedCanvasIds: Set<Int>? = null,
+    rootOverride: Int = 0,
+    hiddenReorderRowId: Int = 0,
+): Map<Int, TraversalAnchor> {
+    if (visibleNativeIds.isEmpty()) return emptyMap()
+    val hasActiveModal = scene.hasActiveModalEntry()
+    val startRoots = if (rootOverride != 0) intArrayOf(rootOverride) else scene.roots
+    var stackBuf = IntArray(64)
+    var depthBuf = IntArray(64)
+    var sp = 0
+    fun push(id: Int, depth: Int) {
+        if (depth >= MAX_SCENE_DEPTH) return
+        if (sp == stackBuf.size) {
+            stackBuf = stackBuf.copyOf(stackBuf.size * 2)
+            depthBuf = depthBuf.copyOf(depthBuf.size * 2)
+        }
+        stackBuf[sp] = id
+        depthBuf[sp] = depth
+        sp++
+    }
+    for (i in startRoots.size - 1 downTo 0) push(startRoots[i], 0)
+    val visited = HashSet<Int>(scene.nodes.size.coerceAtLeast(16))
+    val afterVirtualMap = HashMap<Int, Int>(visibleNativeIds.size * 2)
+    val afterNativeMap = HashMap<Int, Int>(visibleNativeIds.size * 2)
+    val beforeVirtualMap = HashMap<Int, Int>(visibleNativeIds.size * 2)
+    val waitingForNext = ArrayList<Int>(visibleNativeIds.size)
+    var lastCanvasVirtual = 0
+    var lastNative = 0
+    while (sp > 0) {
+        val id = stackBuf[--sp]
+        val d = depthBuf[sp]
+        if (!visited.add(id)) continue
+        val node = scene.nodes[id] ?: continue
+        val allowDialog = rootOverride != 0 && id == rootOverride
+        if (node.isCovered || (node.isDialogRoot && !allowDialog) || node.isAxHidden ||
+            node.id == hiddenReorderRowId || node.opacity <= 0f
+        ) {
+            continue
+        }
+        if (node.inert && !hasActiveModal) continue
+        if (!node.inert && visibleNativeIds.contains(id)) {
+            afterVirtualMap[id] = lastCanvasVirtual
+            if (lastNative != 0) {
+                afterNativeMap[id] = lastNative
+            }
+            waitingForNext.add(id)
+            lastNative = id
+        } else if (!node.inert && CanvasAccessibility.isExposableNode(node) &&
+            (exposedCanvasIds == null || exposedCanvasIds.contains(id))
+        ) {
+            if (waitingForNext.isNotEmpty()) {
+                val first = waitingForNext[0]
+                val last = waitingForNext[waitingForNext.size - 1]
+                if ((afterVirtualMap[first] ?: 0) == 0 && (afterNativeMap[first] ?: 0) == 0) {
+                    beforeVirtualMap[first] = id
+                }
+                beforeVirtualMap[last] = id
+                waitingForNext.clear()
+            }
+            lastCanvasVirtual = id
+            lastNative = 0
+        }
+        val children = node.children
+        for (i in children.size - 1 downTo 0) push(children[i], d + 1)
+    }
+    val out = HashMap<Int, TraversalAnchor>(visibleNativeIds.size * 2)
+    for (id in visibleNativeIds) {
+        out[id] = TraversalAnchor(
+            afterVirtualId = afterVirtualMap[id] ?: 0,
+            beforeVirtualId = beforeVirtualMap[id] ?: 0,
+            afterNativeId = afterNativeMap[id] ?: 0,
+        )
+    }
+    return out
+}

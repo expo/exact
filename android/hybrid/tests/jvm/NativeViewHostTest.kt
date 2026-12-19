@@ -839,7 +839,7 @@ object NativeViewHostTest {
         orderScene.roots = intArrayOf(1)
         val neighbors = computeNativeViewTraversalNeighbors(orderScene, setOf(3))
         requireEquals(
-            NativeViewProjection.TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 4, afterNativeId = 0),
+            TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 4, afterNativeId = 0),
             neighbors[3],
             "native view links between preceding and following virtual nodes",
         )
