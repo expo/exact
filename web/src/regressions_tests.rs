@@ -32,7 +32,7 @@ fn refused(request: &Build, feature: &str) -> Diagnostic {
 
 #[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
-    let picker = include_str!("../../contract/cli/tests/fixtures/standard_modules/photos.contract");
+    let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
     let (_temp, request) = fixture(picker);
     let entry = request.app.join("app.contract");
     let plan = contract::compile_path(&entry).unwrap();
