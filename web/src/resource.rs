@@ -1330,7 +1330,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a [u32] {
 pub(crate) const RUNTIME: &str = include_str!("resource.js");
 pub(crate) use range_rows::each_runtime;
 
-pub(crate) use sources::request_mount;
+pub(crate) use crate::routes::requests::request_mount;
 
 pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Checked<()> {
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {

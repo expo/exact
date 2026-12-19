@@ -401,21 +401,6 @@ fn spent(
 
 pub(crate) const GATES_END: &str = "/*resource.gates.end*/";
 
-pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
-    let requests = !plan.mutations.is_empty()
-        || plan.resources.iter().any(|row| {
-            !platform(plan, row)
-                && !crate::world::resource(plan, row)
-                && !crate::app_data::esm::resource(plan, row)
-        });
-    let admission = if requests {
-        "if(!r.isConnected)return 'OwnerGone';"
-    } else {
-        ""
-    };
-    replace_once(template, "/*resource.mount*/", admission)
-}
-
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
     let once = |hook: &str| {
         let mut found = runtime.match_indices(hook);
