@@ -304,6 +304,17 @@ async function openDetail(page) {
   assertFrame('detail setup accepts its push', await read(page), {url:'/detail', view:'/detail'});
 }
 
+async function removeListAndReturn(page, view) {
+  assert.ok(await page.evaluate("!!matrix.node('optional-list')"), 'the overlay contains its list');
+  await edit(page, 'remove');
+  await toolbar(page, -1);
+  assert.ok(await page.evaluate("!matrix.node('optional-list')"), 'the closed overlay lost its list');
+  assertFrame('Back restores the visible list', await read(page), {url:'/', view, scroll:320});
+  await page.evaluate("void Object.assign(matrix.node('scroll'),{scrollTop:480,title:'Updated'})");
+  await frame(page);
+  assert.equal((await read(page)).scroll,480,'a removed overlay list at the origin leaves no pending restore');
+}
+
 const value = page => page.evaluate("matrix.text('value')");
 const increment = (page, count) => page.evaluate(`for(let i=0;i<${count};i++)matrix.node('increment').click()`);
 
@@ -379,26 +390,33 @@ const checks = {
     await toolbar(page, 1);
     assert.equal(await value(page), '0', 'the newer duplicate shares the initialized root value');
   },
-  async 'toolbar-back-twice'({page}) {
+  async 'cold-popover-back'({page}) {
+    await page.evaluate("matrix.node('scroll').scrollTop=320");
+    await pressLink(page, 'detail');
+    await settle(page, "matrix.text('route')==='Detail'");
+    await removeListAndReturn(page, 'List');
+  },
+
+  async 'toolbar-back-twice'({page, config}) {
     await page.evaluate("void Object.assign(matrix.node('scroll'),{ariaHidden:'true',scrollTop:320})");
     await openDetail(page);
     await frame(page);
     await page.evaluate("matrix.node('disabled-scroll').scrollTop=210");
-    await click(page, 'alternate');
+    const pair = config.strip ? [90,0] : [0,80];
+    await page.evaluate("matrix.node('notice').show()");
+    await page.evaluate(`matrix.node('optional-list').scrollTo(${pair})`);
+    await clickAndFrame(page, 'alternate');
     assertFrame('second toolbar setup accepts its push', await read(page), {url:'/alternate', view:'/alternate'});
     await toolbar(page, -1);
     assertFrame('first Back returns to detail', await read(page), {url:'/detail', view:'/detail'});
     assert.equal(await page.evaluate("matrix.node('disabled-scroll').disabled"), true);
     assert.equal(await page.evaluate("matrix.node('disabled-scroll').scrollTop"), 210, 'first Back restores a disabled button');
-    assert.ok(await page.evaluate("!!matrix.node('optional-list')"), 'the dialog contains its list');
-    await edit(page, 'remove');
-    await toolbar(page, -1);
-    assert.ok(await page.evaluate("!matrix.node('optional-list')"), 'the closed dialog lost its list');
-    assertFrame('second Back restores a visible list outside the accessibility tree', await read(page), {url:'/', view:'/', scroll:320});
+    assert.deepEqual(await page.evaluate("['scrollLeft','scrollTop'].map(k=>matrix.node('optional-list')[k])"), pair, 'Back restores the scrolled dialog list');
+    await page.evaluate("matrix.node('notice').close()");
+    await removeListAndReturn(page, '/');
+    const saved = await page.evaluate('navigation.currentEntry.getState().scroll.nodes.map(row=>row[2])');
+    assert.deepEqual(saved,[0,320],'the ordinary scroller at the origin keeps its record');
     assert.deepEqual(await page.evaluate("matrix.navigates.findLast(([type])=>type==='traverse')"), ['traverse', false, '/'], 'second toolbar traversal is non-cancelable');
-    await page.evaluate("void Object.assign(matrix.node('scroll'),{scrollTop:480,title:'Updated'})");
-    await frame(page);
-    assert.equal((await read(page)).scroll,480,'a removed dialog list at the origin leaves no pending restore');
   },
 
   async 'back-and-input'({page, open}) {
@@ -616,9 +634,8 @@ const checks = {
           const earlier = await page.evaluate(`performance.getEntriesByName(${resource}).length`);
           await toolbar(page,1);
           server.release();
-          assert.equal(await wait(page,`performance.getEntriesByName(${resource}).length>${earlier}`),true,
+          await settle(page, `performance.getEntriesByName(${resource}).length>${earlier}`,
             'the abandoned destination download still finishes');
-          await frame(page);
           assertFrame('a released region cannot restore over the newer entry',await read(page),{url:'/detail',view:'Detail',window:[0,0]});
           return;
         }
@@ -743,9 +760,7 @@ const checks = {
         assert.equal(native, size, 'each real held traversal loses to its newer navigation');
         return page.evaluate(`matrix.historyWork('push','route',{fill:${size}})`);
       });
-      const tab = await open(async page => {
-        return page.evaluate(`matrix.historyWork('other','route',{fill:${size}})`);
-      });
+      const tab = await open(page => page.evaluate(`matrix.historyWork('other','route',{fill:${size}})`));
       console.info('HISTORY_SUPERSESSION_WORK', JSON.stringify({mode, size, push, tab}));
       assert.deepEqual([push.nativeEntries,tab.nativeEntries],[size,size], 'both actions start with the required browser entries');
       for (const [work, path] of [[push, '/detail'], [tab, '/other']]) assertHistoryWork(work, path, mode);
@@ -1092,6 +1107,7 @@ async function repeatRestore(open, {mode, split, panes, target, late, freeze, mo
 }
 
 const specs = [
+  ['cold-popover-back', {fixture:'split-popover'}],
   ['toolbar-back-twice', {fixture:'closed'}],
   ['back-and-input'],
   ['retained-back-write'],
