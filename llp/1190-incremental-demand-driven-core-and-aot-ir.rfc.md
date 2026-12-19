@@ -384,6 +384,18 @@ the version once and apply writes in receipt order, including repeated
 writes to a slot. Placing 16 unchanged labels needs at most one receipt
 allocation (`keyed_placement_reuses_the_edits_for_publication`).
 
+When a keyed append outgrows the row buffer, reserve its replacement
+before commit. Move the kept prefix once and place the new rows by
+their final positions. Surviving runs already in order need no move
+selection. Growing 1,024 rows by one peaks below 576 KiB in
+`bench_core_plan_boot_and_rows`. The position index, slots and label
+subscriptions must still agree after reordering and trimming.
+
+Keep implicit list padding once per region program. A declaration
+selects only the defaults its author left unspecified. With eight empty
+lists of four row declarations each, padding retains at most four
+extra allocations (`padded_rows_share_their_defaults`).
+
 Count the bindings that each occurrence retains when building the declaration.
 Text and test identity have their own slots. Reserve just the remaining count
 for the row, including zero (`seeded_bound_field_capacity_excludes_text_and_test_id`).
@@ -583,8 +595,9 @@ width change. Rolling back either restores the complete driver
 A keyed tree walk keeps the last published slot in each of 32
 buckets indexed by declaration. A changed block may reuse that slot's
 computed style only if both slots are live and their layout kind,
-style program, selector state, inline operands and inherited inputs
-match. The slots must share a parent or their parents must share the
+style program, inline operands and inherited inputs match. If the
+program reads any selector state, both states must match in full.
+The slots must share a parent or their parents must share the
 same computed style. A collision can cost a miss. Each box still
 updates its own subscriptions, descendants, geometry and undo record.
 The walk discards the slot references when it ends.
@@ -600,14 +613,16 @@ published slot with matching fields, values and declaration boundary.
 Keep these operands separate from the computed style so a different
 parent can still supply different inherited values. A single entering
 row needs no shared block for its children. For 24 equal wrappers with
-one child each and one exceptional child height, resolve four operands
+one child each and one exceptional child height, appending or
+prepending the wrappers must resolve four operands
 and compute four styles. A failed edit must leave both children unchanged
 and a later edit must affect only its target
 (`prepared_mounts_compute_only_changed_declarations`).
 
 The repeated row test changes one height and then restores it. At
-both 12 and 120 rows, the first row, each height change and the last
-child need four cascades in total. Distinct widths need one per row.
+both 12 and 120 rows, the first row and the two changes need three
+cascades in total. No rule reads the last-child flag. Distinct widths
+need one cascade per row.
 Separate checks cover stale slots, different programs, inherited
 colors, hover and rollback.
 
@@ -1233,6 +1248,18 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
+A keyed item can also keep the children of a conditional container.
+The item owns no local slots and contains just one two-way conditional.
+Each arm has one fixed container and can own local slots. When the item
+needs work, evaluate the condition and the selected container again.
+A change of item value or arm discards the saved children. So does any
+local write during this replay, since an event handler can capture an
+enclosing local without reading it for display. A partially rendered
+item keeps its place in the loop and places its changed children inside
+the container. The hover case skips at least 13 nodes on a display
+change beside a conditional header and agrees with a full render after
+switching arms (`a_display_change_after_hover_reuses_clean_children`).
+
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
 A conditional with one container and an empty alternative can keep that
@@ -1447,8 +1474,12 @@ the rank computed from the node itself
 
 During a list refill, index a published row by slot and check its
 generation before using the stored position. Keep colliding generations
-under their full identities. Layout pages likewise compare the full key
-when a recycled node shares an index with a live node.
+under their full identities. Moving or retiring one generation leaves
+the others and any earlier snapshot intact. A retired identity cannot
+move the replacement
+(`published_positions_distinguish_overlapping_generations_after_recycling`).
+Layout pages likewise compare the full key when a recycled node
+shares an index with a live node.
 
 When a list sheds rows at one end and creates rows at the other, compare
 the overlapping child numbers directly. If they match, publish the two
