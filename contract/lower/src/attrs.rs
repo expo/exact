@@ -529,10 +529,12 @@ impl Lowerer<'_> {
                     }
                     let stacks = self.family_stacks(&a.value)?;
                     let (code, ty) = self.typed_code(&stacks, scope, locals)?;
-                    // Validated literal choices contain stack ids or string clears.
-                    let literal = Self::literal_family_arms(&a.value);
-                    if ty != Ty::String
-                        && !(literal && matches!(ty, Ty::Number | Ty::Unknown))
+                    // A literal tree contains only validated families and clears.
+                    // Stack ids and missing arms can have different wire types.
+                    let literal =
+                        !matches!(a.value, Expr::None(_)) && Self::literal_family_arms(&a.value);
+                    if !literal
+                        && ty != Ty::String
                         && !matches!(ty, Ty::Option(ref inner) if **inner == Ty::String)
                     {
                         return err("lower-attr-type", "`font-family` needs a string", a.span);

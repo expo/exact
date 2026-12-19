@@ -170,42 +170,17 @@ fn remote_image(src: &Expr) -> bool {
     }
 }
 
-/// The rows a named style gives an element (`class=Name`, or `class=(cond ? A
-///: B)`), checked as its own are: each alternative's, less the attributes the
-/// element writes itself, which win in lowering (`contract/lower/src/class.rs`).
+/// Check every style the class can select, after the node's own overrides.
 fn classes(file: &File, own: &[Attr], errors: &mut Vec<CompileError>) {
     for a in own.iter().filter(|a| a.name == "class") {
-        let leaves = match contract_syntax::class::leaves(&a.value) {
-            Ok(leaves) => leaves,
-            Err(contract_syntax::class::ClassError::TooManyLeaves { count, limit, span }) => {
-                errors.push(refusal(
-                    "watch-class",
-                    format!(
-                        "`class=` chooses among {count} style arms; at most {limit} are allowed"
-                    ),
-                    span,
-                ));
-                continue;
-            }
-            Err(contract_syntax::class::ClassError::Invalid(_)) => {
-                errors.push(refusal(
-                    "watch-class",
-                    "write a style name, `none`, or nested ternaries `class=(condition ? A : B)`, so the bake can check each"
-                        .into(),
-                    a.span,
-                ));
+        let names = match contract_syntax::class::alternatives(&a.value) {
+            Ok(names) => names,
+            Err(error) => {
+                errors.push(refusal("watch-class", error.message(), error.span()));
                 continue;
             }
         };
-        let mut seen: Vec<&str> = Vec::new();
-        for leaf in leaves {
-            if let contract_syntax::class::ClassLeaf::Style(name, _) = leaf {
-                if !seen.contains(&name) {
-                    seen.push(name);
-                }
-            }
-        }
-        for name in seen {
+        for name in names.into_iter().flatten() {
             for style in file.styles.iter().filter(|s| s.name == name) {
                 let rows = style
                     .attrs
@@ -386,7 +361,7 @@ mod tests {
     /// A computed value is the runtime's.
     #[test]
     fn named_styles_and_the_leaves_paint_limits_are_the_watchs() {
-        let classed = "style Card\n  box-shadow=\"0 1px #000\"\nstyle Wide\n  overflow-x=\"scroll\"\ncomponent A\n  state on = false\n  view\n    column class=Card\n      column class=(on ? Wide : Card)\n        text \"hi\"\n";
+        let classed = "style Card\n  box-shadow=\"0 1px #000\"\nstyle Wide\n  overflow-x=\"scroll\"\ncomponent A\n  state on = false\n  view\n    column class=Card\n      column class=(on ? none : !on ? Wide : Card)\n        text \"hi\"\n";
         assert_eq!(ids(classed), ["watch-row", "watch-scroll-x"]);
         let painted = "component A\n  view\n    column border-left=\"4px solid red\"\n      image \"https://example.com/a.png\" width=10 height=10\n      image \"assets/a.png\" width=10 height=10\n";
         assert_eq!(ids(painted), ["snapshot-border", "watch-image"]);

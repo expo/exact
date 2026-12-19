@@ -1283,17 +1283,18 @@ fn attr_value(a: &Attr) -> AttrValue<'_> {
 }
 
 /// Expressions read by an attribute, excluding syntax such as class names.
-pub fn attribute_values(a: &Attr) -> Vec<&Expr> {
-    match attr_value(a) {
+pub fn attribute_values(a: &Attr) -> impl Iterator<Item = &Expr> {
+    let mut conditions = Vec::new();
+    let values: &[Expr] = match attr_value(a) {
         AttrValue::ClassChoice(tree) => {
-            let mut conds = Vec::new();
-            crate::class::for_each_cond(tree, &mut |cond| conds.push(cond));
-            conds
+            crate::class::for_each_cond(tree, &mut |cond| conditions.push(cond));
+            &[]
         }
-        AttrValue::Value(value) => vec![value],
-        AttrValue::AttributeCall(_, args, _) => args.iter().collect(),
-        AttrValue::Syntax => Vec::new(),
-    }
+        AttrValue::Value(value) => std::slice::from_ref(value),
+        AttrValue::AttributeCall(_, args, _) => args,
+        AttrValue::Syntax => &[],
+    };
+    values.iter().chain(conditions)
 }
 
 fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {

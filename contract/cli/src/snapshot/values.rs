@@ -229,40 +229,21 @@ pub(super) fn variants<'a>(file: &'a File, attrs: &'a [Attr]) -> Vec<Vec<&'a Att
     let Some(class) = attrs.iter().find(|a| a.name == "class") else {
         return vec![attrs.iter().collect()];
     };
-    let Ok(leaves) = contract_syntax::class::leaves(&class.value) else {
+    let Ok(names) = contract_syntax::class::alternatives(&class.value) else {
         return vec![attrs.iter().collect()];
     };
-    let mut names: Vec<&str> = Vec::new();
-    let mut has_none = false;
-    for leaf in leaves {
-        match leaf {
-            contract_syntax::class::ClassLeaf::Style(n, _) => {
-                if !names.contains(&n) {
-                    names.push(n);
-                }
-            }
-            contract_syntax::class::ClassLeaf::None(_) => has_none = true,
-        }
-    }
-    if names.is_empty() {
-        return vec![attrs.iter().collect()];
-    }
-    let mut out: Vec<Vec<&'a Attr>> = names
+    names
         .into_iter()
         .map(|name| {
             file.styles
                 .iter()
-                .filter(|s| s.name == name)
+                .filter(|s| Some(s.name.as_str()) == name)
                 .flat_map(|s| &s.attrs)
                 .filter(|a| !attrs.iter().any(|own| own.name == a.name))
                 .chain(attrs)
                 .collect()
         })
-        .collect();
-    if has_none {
-        out.push(attrs.iter().collect());
-    }
-    out
+        .collect()
 }
 
 pub(super) fn tree(

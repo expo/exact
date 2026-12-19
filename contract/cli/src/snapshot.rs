@@ -302,28 +302,11 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
                 return;
             };
             for attr in attrs.iter().filter(|a| a.name == "class") {
-                match contract_syntax::class::leaves(&attr.value) {
-                    Ok(leaves) => {
-                        for leaf in leaves {
-                            if let contract_syntax::class::ClassLeaf::Style(name, _) = leaf {
-                                styles.insert(name.to_string());
-                            }
-                        }
+                match contract_syntax::class::alternatives(&attr.value) {
+                    Ok(names) => styles.extend(names.into_iter().flatten().map(str::to_owned)),
+                    Err(error) => {
+                        errors.push(refusal("snapshot-class", error.message(), error.span()))
                     }
-                    Err(contract_syntax::class::ClassError::TooManyLeaves {
-                        count,
-                        limit,
-                        span,
-                    }) => errors.push(refusal(
-                        "snapshot-class",
-                        &format!("`class=` chooses among {count} style arms; at most {limit} are allowed"),
-                        span,
-                    )),
-                    Err(contract_syntax::class::ClassError::Invalid(_)) => errors.push(refusal(
-                        "snapshot-class",
-                        "write a style name, `none`, or nested ternaries `class=(condition ? A : B)`",
-                        attr.span,
-                    )),
                 }
             }
         });

@@ -876,6 +876,21 @@ component A:
 4:8 [type-condition] `if` needs a bool
 ```
 
+### `type-class-limit`
+
+```contract
+style A:
+  opacity=0.5
+component App:
+  state on = false
+  view:
+    text "x" class=(on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : on ? A : none)
+```
+
+```text
+6:21 [type-class-limit] `class=` has 17 arms. Use at most 16, including `none`
+```
+
 ### `type-class-name`
 
 ```contract
@@ -886,7 +901,7 @@ component A:
 ```
 
 ```text
-3:12 [type-class-name] `class=` names a style declared with `style Name`, `none`, or chooses among them: `class=(cond ? A : other ? B : none)`
+3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`
 ```
 
 ### `type-fn-return`

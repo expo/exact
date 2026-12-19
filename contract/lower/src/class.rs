@@ -5,7 +5,7 @@
 
 use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::class::{ClassError, ClassLeaf};
+use contract_syntax::class::{self, ClassError};
 use contract_syntax::state::state_of;
 use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::StyleId;
@@ -127,15 +127,11 @@ impl Lowerer<'_> {
     }
 }
 
-/// A node's class rows as attributes, with a label for the source map: a
-/// named style's rows as declared; a choice's as one `cond ? A's : B's` per
-/// attribute either style sets. A side that does not set a row is what the
-/// node takes unwritten (`unwritten`: its tag's fixed rows, a link's
-/// colour), else `none`, an explicit unset the runner clears to the
-/// kernel's default. Attributes that write one row under different names (a
-/// shorthand and its longhand) are paired row by row, so neither side's
-/// unset clears what it set under the other name. Rows the node itself sets
-/// are left out. `style` finds a style's rows by name.
+/// Project each class row over the choice and keep its source label.
+/// A missing row uses the tag's fixed value or a link's colour, then
+/// falls back to the kernel default. Pair shorthands with their longhands
+/// so a missing value cannot clear a row written under another name.
+/// The node's own attributes win.
 pub fn rows<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
@@ -193,46 +189,40 @@ pub(crate) fn rows_mapped<'s>(
             span,
         })
     };
-    let leaves = match contract_syntax::class::leaves(&c.value) {
-        Ok(leaves) => leaves,
-        Err(ClassError::Invalid(_)) => return err("lower-class-name", CLASS_FORMS, c.span),
-        Err(ClassError::TooManyLeaves { count, limit, span }) => {
-            return err(
-                "lower-class-limit",
-                format!("`class=` chooses among {count} styles; at most {limit} are allowed"),
-                span,
-            )
-        }
-    };
-    // Every arm names a style, the ones a constant condition never takes too.
-    for leaf in &leaves {
-        if let ClassLeaf::Style(name, span) = leaf {
-            style(name, *span)?;
-        }
-    }
-    // Inlining may reduce a variant prop to a literal. Keep its class rows
-    // literal too, especially appearance and the host-applied state paints.
-    let tree = contract_syntax::class::fold_expr(&c.value);
-    let Expr::Ternary(.., span) = &tree else {
-        let name = arm(&tree);
-        let rows = style(name, c.span)?
+    let named = |name: &str, span| {
+        let rows = style(name, span)?
             .iter()
             .filter(|s| !own(&s.name))
             .cloned()
             .collect();
-        return Ok(Some((name.to_owned(), rows)));
+        Ok(Some((name.to_owned(), rows)))
+    };
+    if let Expr::Ident(name, span) = &c.value {
+        return named(name, *span);
+    }
+    if let Err(error) = class::validate(&c.value) {
+        let id = match error {
+            ClassError::Invalid(_) => "lower-class-name",
+            ClassError::TooManyLeaves(..) => "lower-class-limit",
+        };
+        return err(id, error.message(), error.span());
+    }
+    // Resolve names even in branches the compiler can discard.
+    for (name, span) in class::style_names(&c.value) {
+        style(name, span)?;
+    }
+    // Inlining may reduce a variant prop to a literal. Keep its class rows
+    // literal too, especially appearance and the host-applied state paints.
+    let tree = class::fold_expr(&c.value);
+    let Expr::Ternary(.., span) = &tree else {
+        return named(arm(&tree), tree.span());
     };
     let span = *span;
-    let mut names: Vec<&str> = Vec::new();
-    for leaf in contract_syntax::class::leaves(&tree).expect("a folded class tree is valid") {
-        let name = match leaf {
-            ClassLeaf::Style(name, _) => name,
-            ClassLeaf::None(_) => NONE,
-        };
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
+    let names: Vec<_> = class::alternatives(&tree)
+        .expect("a folded class tree is valid")
+        .into_iter()
+        .map(|name| name.unwrap_or(NONE))
+        .collect();
     let styles: Vec<&[Attr]> = names
         .iter()
         .map(|n| style(n, c.span))
@@ -299,7 +289,7 @@ pub(crate) fn rows_mapped<'s>(
         if styleable && names.iter().any(|n| matches!(value_in(n), Expr::None(_))) {
             return err(
                 "lower-style-prop",
-                format!("`class=` chooses among {}: `{}` is set by some of them and not others; set it in all of them or none", names.join(", "), s.name),
+                format!("Only some arms of `class=` set `{}`. Set it on the node, in every style, or in none of them", s.name),
                 s.span,
             );
         }
@@ -327,15 +317,13 @@ pub(crate) fn rows_mapped<'s>(
     Ok(Some((names.join("/"), rows)))
 }
 
-/// The name an arm of a `class=` choice applies: a style's, or [`NONE`].
 const NONE: &str = "none";
-
-const CLASS_FORMS: &str = "`class=` names a style declared with `style Name`, `none`, or chooses among them: `class=(cond ? A : other ? B : none)`";
 
 fn arm(leaf: &Expr) -> &str {
     match leaf {
         Expr::Ident(name, _) => name,
-        _ => NONE,
+        Expr::None(_) => NONE,
+        _ => unreachable!("validated class arm"),
     }
 }
 
@@ -369,7 +357,7 @@ fn choice(
         choice(yes, leaf, class)?,
         choice(no, leaf, class)?,
         None,
-        Some(class),
+        Some((class, tree.span())),
     )
 }
 
@@ -391,17 +379,15 @@ fn absent(a: &Attr, unwritten: &[(StyleId, Expr)], span: Span) -> Option<Expr> {
         .then(|| first.cloned().unwrap_or(Expr::None(span)))
 }
 
-/// `style`'s attributes in a class choice, `both` the two styles'
-/// attributes together: each that writes a row another name among `both`
-/// writes in the same state layer, or whose rows differ unwritten
-/// ([`absent`]), as one attribute a row ([`longhands`]).
-fn by_row(style: &[Attr], both: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<Attr> {
+/// Split a shorthand when another attribute in any arm
+/// writes the same row in that state layer or its rows differ when omitted.
+fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<Attr> {
     let layer = |a: &Attr| state_of(&a.name).map(|(s, _)| s.to_string());
     style
         .iter()
         .flat_map(|a| {
             let ids = crate::anatomy::rows_of(a);
-            let shared = both.iter().any(|o| {
+            let shared = all.iter().any(|o| {
                 o.name != a.name
                     && layer(o) == layer(a)
                     && crate::anatomy::rows_of(o).iter().any(|id| ids.contains(id))

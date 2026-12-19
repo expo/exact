@@ -257,7 +257,7 @@ impl Lowerer<'_> {
 
     pub(super) fn literal_arms(e: &Expr) -> bool {
         match e {
-            Expr::Str(..) => true,
+            Expr::Str(..) | Expr::None(_) => true,
             Expr::Ternary(_, yes, no, _) => Self::literal_arms(yes) && Self::literal_arms(no),
             Expr::Match { some, none, .. } => Self::literal_arms(some) && Self::literal_arms(none),
             Expr::Let { body, .. } => Self::literal_arms(body),
@@ -280,6 +280,8 @@ impl Lowerer<'_> {
 
     fn replace_arms(&mut self, e: &mut Expr) -> Result<(), LowerError> {
         match e {
+            // A missing class row leaves the inherited family in effect.
+            Expr::None(_) => {}
             // A clear stays a string so the runner retains its written bit.
             Expr::Str(name, _) if name.trim().is_empty() || family_clear(name) => {}
             Expr::Str(name, span) => {

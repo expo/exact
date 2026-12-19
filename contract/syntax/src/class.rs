@@ -1,87 +1,93 @@
-//! Helpers for `class=` style-choice trees and pure constant-boolean folding.
-//!
-//! `class=` accepts a single style name (`class=Card`), `none`, or an arbitrary
-//! nested ternary tree whose leaves are style names or `none` (up to
-//! [`MAX_CLASS_LEAVES`] leaves). Style names are syntax, not value bindings, so
-//! condition walking and substitution only touch ternary conditions.
+//! A class chooses a style or no style. Only conditions read values, so
+//! substituting a prop must leave a style with the same name alone.
 
 use crate::{BinOp, Expr, Span, TemplatePart, UnOp};
 
-/// Maximum number of style/`none` leaves allowed in one `class=` choice tree.
+/// Each style row can need one value per arm, including repeated styles.
 pub const MAX_CLASS_LEAVES: usize = 16;
 
-/// One leaf of a `class=` choice tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClassLeaf<'a> {
-    /// A declared `style Name`.
-    Style(&'a str, Span),
-    /// An explicit `none` arm applying no class rows.
-    None(Span),
-}
-
-/// Structural rejection for a `class=` expression.
+/// A malformed or oversized class choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClassError {
-    /// A leaf is neither a style identifier nor `none`.
+    /// An arm must name a style or use `none`.
     Invalid(Span),
-    /// The choice tree has more than [`MAX_CLASS_LEAVES`] leaves.
-    TooManyLeaves {
-        /// Total leaf count found.
-        count: usize,
-        /// Configured cap ([`MAX_CLASS_LEAVES`]).
-        limit: usize,
-        /// Span of the `class=` expression.
-        span: Span,
-    },
+    /// The count includes every arm before folding.
+    TooManyLeaves(usize, Span),
 }
 
-/// Validate `expr` as a `class=` choice tree and return its leaves left to right.
-pub fn leaves(expr: &Expr) -> Result<Vec<ClassLeaf<'_>>, ClassError> {
-    fn walk<'a>(expr: &'a Expr, out: &mut Vec<ClassLeaf<'a>>) -> Result<(), ClassError> {
-        match expr {
-            Expr::Ident(name, span) => {
-                out.push(ClassLeaf::Style(name, *span));
-                Ok(())
-            }
-            Expr::None(span) => {
-                out.push(ClassLeaf::None(*span));
-                Ok(())
-            }
-            Expr::Ternary(_, yes, no, _) => {
-                walk(yes, out)?;
-                walk(no, out)
-            }
-            other => Err(ClassError::Invalid(other.span())),
+impl ClassError {
+    /// Point to the invalid arm or to the whole choice if it exceeds the limit.
+    pub fn span(self) -> Span {
+        match self {
+            Self::Invalid(span) | Self::TooManyLeaves(_, span) => span,
         }
     }
-    let mut out = Vec::new();
-    walk(expr, &mut out)?;
-    if out.len() > MAX_CLASS_LEAVES {
-        return Err(ClassError::TooManyLeaves {
-            count: out.len(),
-            limit: MAX_CLASS_LEAVES,
-            span: expr.span(),
-        });
+
+    /// The same repair applies during type checking, lowering and host admission.
+    pub fn message(self) -> String {
+        match self {
+            Self::Invalid(_) => "Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`".into(),
+            Self::TooManyLeaves(count, _) => format!(
+                "`class=` has {count} arms. Use at most {MAX_CLASS_LEAVES}, including `none`"
+            ),
+        }
     }
-    Ok(out)
 }
 
-/// Collect every style identifier leaf in `expr` left to right (lenient; ignores
-/// `none` and malformed leaves).
+fn for_each_leaf<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
+    if let Expr::Ternary(_, yes, no, _) = expr {
+        for_each_leaf(yes, f);
+        for_each_leaf(no, f);
+    } else {
+        f(expr);
+    }
+}
+
+/// Validate the shape before resolving styles or folding conditions.
+pub fn validate(expr: &Expr) -> Result<(), ClassError> {
+    let mut count = 0;
+    let mut invalid = None;
+    for_each_leaf(expr, &mut |leaf| {
+        count += 1;
+        if !matches!(leaf, Expr::Ident(..) | Expr::None(_)) {
+            invalid.get_or_insert(ClassError::Invalid(leaf.span()));
+        }
+    });
+    if let Some(error) = invalid {
+        return Err(error);
+    }
+    if count > MAX_CLASS_LEAVES {
+        return Err(ClassError::TooManyLeaves(count, expr.span()));
+    }
+    Ok(())
+}
+
+/// Each distinct alternative in source order. Keep an empty alternative
+/// so a check of the complete set of rows also sees the unstyled node.
+pub fn alternatives(expr: &Expr) -> Result<Vec<Option<&str>>, ClassError> {
+    validate(expr)?;
+    let mut names = Vec::new();
+    for_each_leaf(expr, &mut |leaf| {
+        let name = match leaf {
+            Expr::Ident(name, _) => Some(name.as_str()),
+            _ => None,
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    });
+    Ok(names)
+}
+
+/// Include repeated references and skip malformed arms during editing.
 pub fn style_names(expr: &Expr) -> Vec<(&str, Span)> {
-    fn walk<'a>(expr: &'a Expr, out: &mut Vec<(&'a str, Span)>) {
-        match expr {
-            Expr::Ident(name, span) => out.push((name, *span)),
-            Expr::Ternary(_, yes, no, _) => {
-                walk(yes, out);
-                walk(no, out);
-            }
-            _ => {}
+    let mut names = Vec::new();
+    for_each_leaf(expr, &mut |leaf| {
+        if let Expr::Ident(name, span) = leaf {
+            names.push((name.as_str(), *span));
         }
-    }
-    let mut out = Vec::new();
-    walk(expr, &mut out);
-    out
+    });
+    names
 }
 
 /// Visit every condition expression in a `class=` ternary tree in source order.
@@ -179,40 +185,25 @@ fn eval_const_scalar_in(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<Cons
             next.push((name.as_str(), bound));
             eval_const_scalar_in(body, &next)
         }
-        Expr::Binary(..) => eval_const_bool_in(expr, env).map(ConstScalar::Bool),
+        Expr::Binary(..) => binary_bool(expr, env).map(ConstScalar::Bool),
         _ => None,
     }
 }
 
-/// Evaluate `expr` to a constant boolean when it depends only on pure literal
-/// scalars, boolean operators, comparisons, constant `let` bindings, and
-/// constant ternaries. Returns `None` for any runtime value (free identifiers,
-/// member accesses, calls).
+/// Fold comparisons of literal props, leaving conditions that read state intact.
 pub fn eval_const_bool(expr: &Expr) -> Option<bool> {
     eval_const_bool_in(expr, &[])
 }
 
 fn eval_const_bool_in(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
+    match eval_const_scalar_in(expr, env)? {
+        ConstScalar::Bool(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn binary_bool(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> {
     match expr {
-        Expr::Typed(inner, _, _) => eval_const_bool_in(inner, env),
-        Expr::Ident(name, _) => match env.iter().rev().find(|(k, _)| k == name) {
-            Some((_, ConstScalar::Bool(b))) => Some(*b),
-            _ => None,
-        },
-        Expr::Bool(b, _) => Some(*b),
-        Expr::Unary(UnOp::Not, inner, _) => eval_const_bool_in(inner, env).map(|b| !b),
-        Expr::Ternary(cond, yes, no, _) => {
-            let b = eval_const_bool_in(cond, env)?;
-            eval_const_bool_in(if b { yes } else { no }, env)
-        }
-        Expr::Let {
-            name, value, body, ..
-        } => {
-            let bound = eval_const_scalar_in(value, env)?;
-            let mut next = env.to_vec();
-            next.push((name.as_str(), bound));
-            eval_const_bool_in(body, &next)
-        }
         Expr::Binary(BinOp::And, lhs, rhs, _) => match eval_const_bool_in(lhs, env) {
             Some(false) => Some(false),
             Some(true) => eval_const_bool_in(rhs, env),
@@ -228,17 +219,7 @@ fn eval_const_bool_in(expr: &Expr, env: &[(&str, ConstScalar)]) -> Option<bool> 
                 eval_const_scalar_in(lhs, env)?,
                 eval_const_scalar_in(rhs, env)?,
             );
-            let same = match (a, b) {
-                (ConstScalar::Bool(x), ConstScalar::Bool(y)) => x == y,
-                (ConstScalar::Number(x), ConstScalar::Number(y)) => x == y,
-                (ConstScalar::Str(x), ConstScalar::Str(y)) => x == y,
-                (ConstScalar::None, ConstScalar::None) => true,
-                (ConstScalar::Some(x), ConstScalar::Some(y)) => x == y,
-                (ConstScalar::None, ConstScalar::Some(_))
-                | (ConstScalar::Some(_), ConstScalar::None) => false,
-                _ => return None,
-            };
-            Some(if *op == BinOp::Eq { same } else { !same })
+            Some((a == b) == (*op == BinOp::Eq))
         }
         Expr::Binary(op @ (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge), lhs, rhs, _) => {
             let (ConstScalar::Number(x), ConstScalar::Number(y)) = (

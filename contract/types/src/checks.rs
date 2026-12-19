@@ -1353,27 +1353,20 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         }
     }
     if a.name == "class" {
-        // A tree over styles and `none`, resolved at lowering; only its conditions are typed here.
-        if let Err(error) = class::leaves(&a.value) {
-            return match error {
-                class::ClassError::Invalid(_) => err(
-                    "type-class-name",
-                    "`class=` names a style declared with `style Name`, `none`, or chooses among them: `class=(cond ? A : other ? B : none)`",
-                    a.span,
-                ),
-                class::ClassError::TooManyLeaves { count, limit, span } => err(
-                    "type-class-limit",
-                    format!("`class=` chooses among {count} styles; at most {limit} are allowed"),
-                    span,
-                ),
+        if let Err(error) = class::validate(&a.value) {
+            let id = match error {
+                class::ClassError::Invalid(_) => "type-class-name",
+                class::ClassError::TooManyLeaves(..) => "type-class-limit",
             };
+            return err(id, error.message(), error.span());
         }
         let mut conds = Vec::new();
         class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
         for cond in conds {
             let tc = infer(cond, scope, shapes)?;
             if tc != Ty::Bool {
-                return crate::err_for_type(&tc,
+                return crate::err_for_type(
+                    &tc,
                     "type-condition",
                     format!("a condition must be a bool, given `{tc}`"),
                     cond.span(),
@@ -1455,7 +1448,8 @@ fn handler_action(
 
 #[path = "checks/values.rs"]
 mod values;
-use values::{glass_group_value, style_value};
+use values::glass_group_value;
+pub use values::style_value;
 
 #[cfg(test)]
 #[path = "checks/list_maximum_tests.rs"]
