@@ -327,12 +327,13 @@ const hold = (tab, prototype, method, flag, skip = 0) => tab.evaluate(([prototyp
 }, [prototype, method, flag, skip]);
 const release = (tab, flag) => tab.evaluate(flag => window['release' + flag](), flag);
 const waiting = (tab, flag) => tab.waitForFunction(flag => window[flag] === true, flag, {timeout: patience});
-// Resolves once `tab` has received `count` more session answers: one for each account reader
-// when another tab's first confirmation makes it read the session again.
-function sessionAnswers(tab, count) {
-  return tab.waitForEvent('response', {
-    predicate: response => new URL(response.url()).pathname === '/auth/session' && --count === 0, timeout: patience,
-  });
+// Resolves once `count` more session reads of `tab` have ended. Another document's first
+// confirmation makes a tab read once for each account reader, and the answer that confirms
+// retires a read still in flight, so a read ends answered or failed.
+function sessionReads(tab, count) {
+  const last = request => new URL(request.url()).pathname === '/auth/session' && --count === 0;
+  const ends = ['requestfinished', 'requestfailed'].map(kind => tab.waitForEvent(kind, {predicate: last, timeout: patience}));
+  return Promise.race(ends.map(end => end.catch(error => { if (count > 0) throw error; })));
 }
 
 async function signInAs(tab, subject) {
@@ -475,7 +476,7 @@ const switching = async (context, violations) => {
   await tab.unroute('**/auth/session');
   await tab.reload();
   await opened(tab, partitionOf('alice'));
-  const verified = sessionAnswers(tab, 2);
+  const verified = sessionReads(tab, 2);
   const other = await openTab(context, violations);
   await until(other, 'alice', 'subject');
   await verified;
@@ -522,7 +523,7 @@ const leaving = async (context, violations) => {
   await signInAs(tab, 'alice');
   await until(tab, 'alice', 'greeting');
   await until(tab, 'alice', 'profile');
-  const verified = sessionAnswers(tab, 2);
+  const verified = sessionReads(tab, 2);
   const peer = await openTab(context, violations);
   await verified;
   await until(peer, 'alice', 'greeting');
@@ -794,7 +795,7 @@ const routed = async (context, violations) => {
   // A direct entry waits for the session, then sends both reads with its cookie.
   const mark = backend.asked.length;
   let session = held();
-  const verified = sessionAnswers(tab, 1);
+  const verified = sessionReads(tab, 1);
   const peer = await openTab(context, violations, '/profile', async page => {
     await page.addInitScript(() => {
       const send = window.fetch;
@@ -1187,7 +1188,7 @@ async function arriving(context, violations) {
   const write = backend.write = {...held(), started: held()};
   await pressed(tab, 'save');
   await write.started.promise;
-  const verified = sessionAnswers(tab, 1);
+  const verified = sessionReads(tab, 1);
   const same = await openTab(context, violations);
   await until(same, 'first', 'greeting');
   await verified;
