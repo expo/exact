@@ -4,6 +4,7 @@ use super::*;
 pub fn node_ids(table: &Value, swift: &mut String) {
     let (mut presented, mut raising) = (0, 0);
     let (mut cases, mut overflow) = (String::new(), String::new());
+    let mut capacity = 0;
     let mut removals = Vec::new();
     for (index, row) in list(&table["tables"]).iter().enumerate() {
         let is_presented = row["presented"] == true;
@@ -11,6 +12,7 @@ pub fn node_ids(table: &Value, swift: &mut String) {
         if s(row) == "Node" || !(is_presented || raises) {
             continue;
         }
+        capacity += 1;
         let name = s(row);
         let field = &list(&row["fields"])[0];
         assert!(
@@ -28,78 +30,73 @@ pub fn node_ids(table: &Value, swift: &mut String) {
         let read = format!("collect(.{array}, MemoryLayout<ExactScene{name}>.stride)");
         // Bit 63 covers several tables, each with its own presentation and tier rules.
         match (index, is_presented, raises) {
-            (0..63, _, _) => w!(cases, "            case {index}: {read}\n"),
-            (_, true, true) => w!(overflow, "                {read}\n"),
-            (_, _, _) => w!(overflow, "                if raising == {raises} {{ {read} }}\n"),
+            (0..63, _, _) => w!(cases, "                case {index}: {read}\n"),
+            (_, true, true) => w!(overflow, "                    {read}\n"),
+            (_, _, _) => w!(overflow, "                    if raising == {raises} {{ {read} }}\n"),
         }
     }
     if !overflow.is_empty() {
-        w!(cases, "            case 63:\n{overflow}");
+        w!(cases, "                case 63:\n{overflow}");
     }
     let removals = removals.join(", ");
     w!(
         swift,
-        r#"private struct SceneNodeRows {{
-    let base: UnsafeRawPointer
-    let count: Int
-    let stride: Int
-
-    func copy(into dst: inout UnsafeMutablePointer<UInt32>) {{
-        var src = base
-        for _ in 0..<count {{
-            dst.initialize(to: src.load(as: UInt32.self))
-            dst += 1
-            src += stride
-        }}
-    }}
-}}
-extension SceneRevision {{
+        r#"extension SceneRevision {{
     var presented: [UInt32] {{ nodeIDs(tableMask & 0x{presented:x}, raising: false) }}
     /// A removal can lower the tier even when the revision has no upserts.
     var raising: [UInt32] {{ nodeIDs(tableMask & 0x{raising:x}, raising: true) }}
 
     private func nodeIDs(_ active: UInt64, raising: Bool) -> [UInt32] {{
         guard active != 0 else {{ return [] }}
-        // The revision owns every slice until release. Keep the common single slice on the stack.
-        var first: SceneNodeRows?
-        var rest: [SceneNodeRows] = []
-        var total = 0
-        func collect(_ array: SceneArray, _ stride: Int) {{
-            var count = 0
-            guard let base = rows(array, &count), count > 0 else {{ return }}
-            let slice = SceneNodeRows(base: base, count: count, stride: stride)
-            if first == nil {{ first = slice }} else {{ rest.append(slice) }}
-            total += count
-        }}
-        var bits = active
-        while bits != 0 {{
-            let bit = bits.trailingZeroBitCount
-            bits &= bits - 1
-            switch bit {{
-{cases}            default: break
+        // Each table supplies at most one slice. The revision owns its rows through the copy.
+        typealias Slice = (UnsafeRawPointer, Int, Int)
+        return withUnsafeTemporaryAllocation(of: Slice.self, capacity: {capacity}) {{ slices in
+            var used = 0
+            var total = 0
+            func collect(_ array: SceneArray, _ stride: Int) {{
+                var count = 0
+                guard let base = rows(array, &count), count > 0 else {{ return }}
+                slices.baseAddress!.advanced(by: used).initialize(to: (base, count, stride))
+                used += 1
+                total += count
             }}
-        }}
-        func raisesTier(_ table: UInt32) -> Bool {{
-            switch table {{
-            case {removals}: return true
-            default: return false
-            }}
-        }}
-        let removed = raising ? removals : UnsafeBufferPointer(start: nil, count: 0)
-        let upserts = total
-        for row in removed where raisesTier(row.table) {{ total += 1 }}
-        guard total > 0 else {{ return [] }}
-        return Array(unsafeUninitializedCapacity: total) {{ buffer, initialized in
-            var dst = buffer.baseAddress!
-            first?.copy(into: &dst)
-            for slice in rest {{ slice.copy(into: &dst) }}
-            if total > upserts {{
-                for row in removed where raisesTier(row.table) {{
-                    dst.initialize(to: UInt32(truncatingIfNeeded: row.key))
-                    dst += 1
+            var bits = active
+            while bits != 0 {{
+                let bit = bits.trailingZeroBitCount
+                bits &= bits - 1
+                switch bit {{
+{cases}                default: break
                 }}
             }}
-            initialized = total
+            func raisesTier(_ table: UInt32) -> Bool {{
+                switch table {{
+                case {removals}: return true
+                default: return false
+                }}
+            }}
+            let removed = raising ? removals : UnsafeBufferPointer(start: nil, count: 0)
+            let upserts = total
+            for row in removed where raisesTier(row.table) {{ total += 1 }}
+            guard total > 0 else {{ return [] }}
+            return Array(unsafeUninitializedCapacity: total) {{ buffer, initialized in
+                var dst = buffer.baseAddress!
+                for i in 0..<used {{
+                    let (base, count, stride) = slices[i]
+                    var src = base
+                    for _ in 0..<count {{
+                        dst.initialize(to: src.load(as: UInt32.self))
+                        dst += 1
+                        src += stride
+                    }}
+                }}
+                if total > upserts {{
+                    for row in removed where raisesTier(row.table) {{
+                        dst.initialize(to: UInt32(truncatingIfNeeded: row.key))
+                        dst += 1
+                    }}
+                }}
+                initialized = total
+            }}
         }}
     }}
 }}
