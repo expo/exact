@@ -375,15 +375,15 @@ pub fn check_ios_plan(
     {
         match local::check(plan, app_dir, exact_module_schema::Target::Ios) {
             Ok(packages) => omitted.retain(|key| !packages.purposes.contains_key(key)),
-            Err(errors) => refusals.extend(errors.into_iter().map(|error| IosAdmissionRefusal {
-                nodes: error.node.into_iter().collect(),
-                binding: None,
-                key: Some("host.ios.native-views.missing-module".into()),
-                message: error.message,
-                guidance: Some(
-                    "add the Swift provider under `modules/<slug>/ios/` or a legacy view under `modules/apple/`"
-                        .into(),
-                ),
+            Err(errors) => refusals.extend(errors.into_iter().map(|error| match error.node {
+                Some(node) => IosAdmissionRefusal {
+                    nodes: vec![node],
+                    binding: None,
+                    key: Some("host.ios.native-views.missing-module".into()),
+                    message: error.message,
+                    guidance: Some("add the legacy view under `modules/apple/`".into()),
+                },
+                None => app_error(Some("host.ios.local-provider".into()), error.message, None),
             })),
         }
     }

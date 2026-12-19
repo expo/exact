@@ -96,8 +96,13 @@ component App:
         manifest["grants"] = serde_json::json!([grant]);
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         let plan = contract::compile_path(&entry).unwrap();
-        let refused = ios(&plan, root).err().unwrap();
-        assert!(refused.contains(key), "{refused}");
+        let errors = crate::admit::admit_ios_plan(&plan, root, false).unwrap_err();
+        let [refused] = errors.as_slice() else {
+            panic!("expected a missing purpose for {grant}, got {errors:?}");
+        };
+        assert_eq!(refused.key.as_deref(), Some("host.ios.local-provider"));
+        assert!(refused.message.contains(key), "{refused:?}");
+        assert!(refused.guidance.is_none());
         manifest["apple"]["permissions"][key] = "Find an item.".into();
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         let package = ios(&plan, root).unwrap();
