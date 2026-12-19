@@ -387,18 +387,19 @@ impl NodeNumbers {
         }
         Ok(())
     }
-    /// Release tracking for a node whose removal has been installed in the published projection.
-    pub fn retire(&mut self, id: SlotId, number: u32) {
+    /// Retire both number mappings and the scroll offset when a removal is installed.
+    pub fn retire(&mut self, number: u32) -> Result<SlotId, crate::CoreFault> {
+        let id = self.id(number).ok_or(crate::CoreFault::StaleSlot)?;
         self.remember_offset(id, 0.);
-        if id.generation == 0 || self.rebound(id.slot) != Some((id, number)) {
-            return;
+        if id.generation != 0 {
+            let reused = Arc::make_mut(self.reused.as_mut().expect("recorded host number"));
+            reused.rebound.remove(id.slot);
+            reused.by_number.remove(number);
+            if reused.rebound.0.is_empty() {
+                self.reused = None;
+            }
         }
-        let reused = Arc::make_mut(self.reused.as_mut().unwrap());
-        reused.rebound.remove(id.slot);
-        reused.by_number.remove(number);
-        if reused.rebound.0.is_empty() && reused.by_number.0.is_empty() {
-            self.reused = None;
-        }
+        Ok(id)
     }
     pub fn resolve(
         &self,

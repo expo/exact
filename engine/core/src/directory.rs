@@ -189,18 +189,18 @@ fn fork<T>(shift: u8, a_key: u64, a: Rc<Node<T>>, b_key: u64, b: Rc<Node<T>>) ->
     })
 }
 
-fn get_in<T>(mut node: &Node<T>, key: u64) -> Option<&T> {
+fn get_in<T>(mut node: &Node<T>, key: u64) -> Option<(&Node<T>, &T)> {
     loop {
         match node {
-            Node::Entry(k, v) => return (*k == key).then_some(v),
+            Node::Entry(k, v) => return (*k == key).then_some((node, v)),
             Node::Bits(prefix, mask, unit) => {
                 return (bits_prefix(key) == *prefix && (*mask & (1u64 << (key & 63))) != 0)
-                    .then_some(unit);
+                    .then_some((node, unit));
             }
             Node::Leaf(prefix, mask, values) => {
                 let bit = 1u16 << (key & 15);
                 return (leaf_prefix(key) == *prefix && *mask & bit != 0)
-                    .then(|| &values[child_index(*mask, bit)]);
+                    .then(|| (node, &values[child_index(*mask, bit)]));
             }
             Node::Branch {
                 shift,
@@ -278,7 +278,16 @@ impl<T> Directory<T> {
     }
 
     pub fn get(&self, key: u64) -> Option<&T> {
-        get_in(self.0.as_deref()?, key)
+        get_in(self.0.as_deref()?, key).map(|(_, value)| value)
+    }
+
+    /// Whether both snapshots keep this key in the same allocation.
+    /// Zero-sized values have no distinct address of their own.
+    pub fn shares_leaf(&self, other: &Self, key: u64) -> bool {
+        fn leaf<T>(dir: &Directory<T>, key: u64) -> Option<&Node<T>> {
+            get_in(dir.0.as_deref()?, key).map(|(node, _)| node)
+        }
+        matches!((leaf(self, key), leaf(other, key)), (Some(a), Some(b)) if core::ptr::eq(a, b))
     }
 }
 
