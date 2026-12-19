@@ -768,7 +768,7 @@ export function createOAuthSession(context = {}) {
       activeSignIn?.abort(superseded);
       transport.cancel?.(superseded);
       const currentIssuer = issuer;
-      const currentToken = refreshToken;
+      const currentToken = refreshToken || accessToken;
       const currentIdToken = idToken;
       accessToken = null;
       refreshToken = null;

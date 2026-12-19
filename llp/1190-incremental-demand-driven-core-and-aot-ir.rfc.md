@@ -384,6 +384,18 @@ the version once and apply writes in receipt order, including repeated
 writes to a slot. Placing 16 unchanged labels needs at most one receipt
 allocation (`keyed_placement_reuses_the_edits_for_publication`).
 
+When a keyed append outgrows the row buffer, reserve its replacement
+before commit. Move the kept prefix once and place the new rows by
+their final positions. Surviving runs already in order need no move
+selection. Growing 1,024 rows by one peaks below 576 KiB in
+`bench_core_plan_boot_and_rows`. The position index, slots and label
+subscriptions must still agree after reordering and trimming.
+
+Keep implicit list padding once per region program. A declaration
+selects only the defaults its author left unspecified. With eight empty
+lists of four row declarations each, padding retains at most four
+extra allocations (`padded_rows_share_their_defaults`).
+
 Count the bindings that each occurrence retains when building the declaration.
 Text and test identity have their own slots. Reserve just the remaining count
 for the row, including zero (`seeded_bound_field_capacity_excludes_text_and_test_id`).

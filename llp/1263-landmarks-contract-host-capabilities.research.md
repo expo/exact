@@ -778,6 +778,24 @@ On macOS 27.0.1, open two sheets in succession. Leave both open while changing p
 
 Change the child’s top inset to 43, the presenter’s to 42 and add 53 to the document. At 50% the document now reports 170 page points. The child’s local variable still gives 43. Restore the child while zoomed out, then restore the other insets and return to 100%. Check all three readings and both ancestor frames at each stop on both delivery paths (LLP 1263.000 D6).
 
+### R103. Does a slow search keystroke mean the editor lost focus?
+
+On the iOS 27.2 Duo simulator, begin a search with no selected detail. Enter `e`, then type one letter after each fold and reopening until the query reads `europ`. Type the final `e` without changing displays. Record when XCTest sends each event, the field value and the position of the first result.
+
+One run took 520 seconds and passed. Starting on the first reopening, XCTest waited 60 seconds for an animation notification before each event and another 60 afterward. In all 103 samples during the first wait the main thread was idle. Screenshots showed `eu` before delivery and `eur` during the second wait. In another stalled run, only the blinking caret was animating on the layers we could observe after the fold. Passing runs also had a blinking caret. These observations leave the missing notification unexplained.
+
+Check selection separately. Double-tap `europe` to select it, fold and type `e`. Restore the word, select it, reopen and repeat. Both edits replaced the word. A retained string alone would miss a lost selection (LLP 1263.002 D1).
+
+### R104. What survives repeated changes of sidebar ownership?
+
+Keep the query at `e` for six round trips. At each stop check the keyboard, field, list and first result. Every third of a second, walk the layer tree of each window in the scene. Keep weak references so the measurement itself releases the layers between samples. Count a detached button only when its layer survives outside those trees. Compare the same posture after each transition.
+
+In Landmarks the list ended at 374 points folded and 405 open. The first result stayed 40⅓ points below the visible top. The open scene settled at 458 attached layers. The number of detached search Close buttons rose from two after the first reopening to seven after the sixth. The number of detached Clear buttons stayed at two. Suppressing animation around the two primary column assignments did not stop the growth. This measures retention during the run. It does not establish a permanent leak or explain the wait in R103.
+
+A separate two-column UIKit split with a search controller lost keyboard focus on collapse. Restoring focus after collapse and expansion kept the field editable. In that trial the total number of observed live layers on reopening stayed between 224 and 225.
+
+A Landmarks trial kept the split mounted with no selected detail and asked UIKit to show the primary on collapse. Asking the active field to resume after each change left only one detached Close button. All six folds lost the keyboard, yet the list still stopped at 374. On reopening the field measured 220 points wide instead of 587. Keep the current handoff until a replacement preserves the keyboard, the native editor frame and the list clearance together (LLP 1263.001 D1).
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
