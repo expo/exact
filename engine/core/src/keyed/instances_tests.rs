@@ -99,67 +99,46 @@ fn staging_one_occurrence_copies_only_its_paths() {
 }
 
 #[test]
-fn drop_under_handles_inline_and_overflow_sets_with_shared_frame_addresses() {
+fn patches_share_the_local_address_and_preserve_other_sites() {
     let mut live = Instances::<u32>::default();
-    let prev = Instances::<u32>::default();
-    let writes = LocalWrites::<u32>::new();
-    let root_ctx = Context::default();
-
-    // Populate >4 keys under `/0:1:a` (exercises overflow path) and 2 keys under `/0:1:b` (inline path).
-    let mut ctx_a0 = Context::default();
-    for i in 0..7u32 {
-        let addr = format!("/0:1:a/{i}");
+    let writes = LocalWrites::new();
+    let root = Context::default();
+    let address = "/0:1:a/2";
+    for i in 0..7 {
+        let key = format!("/0:1:a/{i}");
         let ctx = live
-            .enter_in(
-                &prev,
+            .enter(
+                &Instances::default(),
                 &writes,
-                &root_ctx,
-                addr.clone(),
-                Some(i),
-                Some(i as usize),
+                &root,
+                key.clone(),
                 None,
-                || {
-                    let mut m = BTreeMap::new();
-                    m.insert(0, i * 10);
-                    Ok::<_, ()>(m)
-                },
+                i,
+                || Ok::<_, ()>(BTreeMap::from([(0, i as u32)])),
             )
             .unwrap();
-        if i == 0 {
-            ctx_a0 = ctx.clone();
-        }
-        live.bind(addr, i, &ctx);
+        live.bind(key, i as u32, &ctx);
     }
-    for i in 0..2u32 {
-        let addr = format!("/0:1:b/{i}");
-        let ctx = live
-            .enter_in(
-                &prev,
-                &writes,
-                &root_ctx,
-                addr.clone(),
-                None,
-                None,
-                None,
-                || Ok::<_, ()>(BTreeMap::new()),
-            )
-            .unwrap();
-        live.bind(addr, 100 + i, &ctx);
-    }
+    site(&mut live, "/0:1:b/0");
     live.make("/0:1:tab".into());
-    assert!(live.made("/0:1:tab"));
-    assert_eq!(
-        ctx_a0.owner_slot(0).map(|(a, v)| (a.to_string(), *v)),
-        Some(("/0:1:a/0".into(), 0))
-    );
 
-    let mut render = Instances::<u32>::default();
-    site(&mut render, "/0:1:a/2");
+    let mut render = Instances::default();
+    let ctx = render
+        .enter(&live, &writes, &root, address.into(), None, 0, || {
+            Err("reinitialized a retained local")
+        })
+        .unwrap();
+    render.bind(address.into(), 2, &ctx);
     let next = live.staged(&["/0:1:a".into(), "/0:1:b".into()], &[], render);
-    assert!(next.site("/0:1:a/2").is_some());
-    assert!(next.site("/0:1:a/0").is_none());
-    assert!(next.site("/0:1:a/6").is_none());
-    assert!(next.site("/0:1:b/0").is_none());
+    let (key, _) = next.frames.get_key_value(address).unwrap();
+    let (owner, value) = next.site(address).unwrap().1.owner_slot(0).unwrap();
+    assert_eq!((owner, *value), (address, 2));
+    assert!(
+        core::ptr::eq(owner, &**key),
+        "frame still holds a second address"
+    );
+    assert_eq!(next.sites.len(), 1);
+    assert_eq!(next.frames.len(), 2);
     assert!(next.made("/0:1:tab"));
-    assert_eq!(live.sites.len(), 9);
+    assert_eq!(live.sites.len(), 8);
 }

@@ -678,11 +678,13 @@ fn place_mixed_batch_skips_unchanged_rows_and_updates_changed_ones() {
     session.set_layout_driver(Some(Box::new(
         crate::layout_seam::tests::MockDriver::default(),
     )));
+    let projections = core::cell::Cell::new(0);
+    let value = |text: &str| (String::from(text), &projections);
     let make = |key: &str, body: &str, tid: Option<&str>, decl: u32| Node {
         row: Row {
             key: key.into(),
-            text: Some(body.into()),
-            test_id: tid.map(String::from),
+            text: Some(value(body)),
+            test_id: tid.map(value),
         },
         declaration: decl,
         kind: LayoutKind::Text,
@@ -719,15 +721,14 @@ fn place_mixed_batch_skips_unchanged_rows_and_updates_changed_ones() {
                 ],
                 &Instances::default(),
                 &mut live,
-                String::as_str,
-                String::eq,
+                |v| &v.0,
+                |a, b| a.0 == b.0,
                 |_, _, _, _| Ok(()),
             )?;
             Ok((parent, ids))
         })
         .unwrap();
 
-    // Mixed batch: unchanged Update on a, text+test_id Update on b, Delete c, Insert d.
     let inserted = session
         .turn(|turn| {
             let mut next = Instances::default();
@@ -751,8 +752,11 @@ fn place_mixed_batch_skips_unchanged_rows_and_updates_changed_ones() {
                 ],
                 &live,
                 &mut next,
-                String::as_str,
-                String::eq,
+                |v| {
+                    v.1.set(v.1.get() + 1);
+                    &v.0
+                },
+                |a, b| a.0 == b.0,
                 |_, _, _, _| Ok(()),
             )?;
             live = next;
@@ -760,6 +764,8 @@ fn place_mixed_batch_skips_unchanged_rows_and_updates_changed_ones() {
         })
         .unwrap();
 
+    // Three labels and two test IDs, each projected once.
+    assert_eq!(projections.get(), 5);
     assert_eq!(inserted.len(), 1);
     let order: Vec<_> = session.collection(parent).unwrap().iter().collect();
     assert_eq!(order, [initial_ids[0], initial_ids[1], inserted[0]]);

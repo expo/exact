@@ -302,33 +302,20 @@ where
     K: Borrow<Q>,
 {
     let node = link.as_ref()?;
-    match key.cmp(node.key.borrow()) {
-        Ordering::Less => {
-            let left = remove_shared(&node.left, key)?;
-            let mut root = Rc::new(Node {
-                key: node.key.clone(),
-                value: node.value.clone(),
-                height: 0,
-                left,
-                right: node.right.clone(),
-            });
-            balance(&mut root);
-            Some(Some(root))
-        }
-        Ordering::Greater => {
-            let right = remove_shared(&node.right, key)?;
-            let mut root = Rc::new(Node {
-                key: node.key.clone(),
-                value: node.value.clone(),
-                height: 0,
-                left: node.left.clone(),
-                right,
-            });
-            balance(&mut root);
-            Some(Some(root))
-        }
-        Ordering::Equal => Some(join_children(node.left.clone(), node.right.clone())),
-    }
+    let (left, right) = match key.cmp(node.key.borrow()) {
+        Ordering::Less => (remove_shared(&node.left, key)?, node.right.clone()),
+        Ordering::Greater => (node.left.clone(), remove_shared(&node.right, key)?),
+        Ordering::Equal => return Some(join_children(node.left.clone(), node.right.clone())),
+    };
+    let mut root = Rc::new(Node {
+        key: node.key.clone(),
+        value: node.value.clone(),
+        height: 0,
+        left,
+        right,
+    });
+    balance(&mut root);
+    Some(Some(root))
 }
 
 /// Remove `key` in a single pass, copying nothing when `key` is absent.
@@ -342,35 +329,26 @@ where
     let Some(root) = link.as_mut() else {
         return false;
     };
-    if Rc::strong_count(root) > 1 {
+    let Some(node) = Rc::get_mut(root) else {
         let Some(next) = remove_shared(link, key) else {
             return false;
         };
         *link = next;
         return true;
-    }
-    match key.cmp(root.key.borrow()) {
-        Ordering::Less => {
-            if !remove_if_present(&mut Rc::get_mut(root).unwrap().left, key) {
-                return false;
-            }
-            balance(root);
-            true
-        }
-        Ordering::Greater => {
-            if !remove_if_present(&mut Rc::get_mut(root).unwrap().right, key) {
-                return false;
-            }
-            balance(root);
-            true
-        }
+    };
+    let child = match key.cmp(node.key.borrow()) {
+        Ordering::Less => &mut node.left,
+        Ordering::Greater => &mut node.right,
         Ordering::Equal => {
-            let node = link.take().expect("a present key");
-            let Node { left, right, .. } = Rc::try_unwrap(node).unwrap_or_else(|n| (*n).clone());
-            *link = join_children(left, right);
-            true
+            *link = join_children(node.left.take(), node.right.take());
+            return true;
         }
+    };
+    let removed = remove_if_present(child, key);
+    if removed {
+        balance(root);
     }
+    removed
 }
 
 /// Remove the least entry of a nonempty subtree and return it.

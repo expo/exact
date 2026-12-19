@@ -29,27 +29,10 @@ impl<V> Local<V> {
     }
 }
 
-enum FrameAddress {
-    Owned(String),
-    Shared(Rc<str>),
-}
-
-impl FrameAddress {
-    #[inline]
-    fn as_str(&self) -> &str {
-        match self {
-            Self::Owned(s) => s,
-            Self::Shared(s) => s,
-        }
-    }
-}
-
-const _: () = assert!(core::mem::size_of::<FrameAddress>() == core::mem::size_of::<String>());
-
 struct Frame<V> {
     region: Option<u32>,
     outer: Context<V>,
-    address: FrameAddress,
+    address: Option<Rc<str>>,
     value: Option<V>,
     index: Option<usize>,
     locals: BTreeMap<u32, Rc<Local<V>>>,
@@ -80,7 +63,7 @@ impl<V> Context<V> {
         let mut frame = self.0.as_deref();
         while let Some(f) = frame {
             if let Some(v) = f.locals.get(&id) {
-                return Some((f.address.as_str(), v));
+                return Some((f.address.as_deref().expect("a frame with locals"), v));
             }
             frame = f.outer.0.as_deref();
         }
@@ -227,21 +210,27 @@ impl<V> Instances<V> {
 impl<V: Clone> Instances<V> {
     fn locals<E>(
         &self,
-        address: &str,
+        address: String,
         writes: &LocalWrites<V>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
-    ) -> Result<BTreeMap<u32, Rc<Local<V>>>, E> {
-        let mut locals = match self.frames.get(address) {
-            Some(frame) => frame.locals.clone(),
+    ) -> Result<(Option<Rc<str>>, BTreeMap<u32, Rc<Local<V>>>), E> {
+        let previous = self.frames.get_key_value(address.as_str());
+        let mut locals = match previous {
+            Some((_, frame)) => frame.locals.clone(),
             None => init()?
                 .into_iter()
                 .map(|(k, v)| (k, Local::new(v)))
                 .collect(),
         };
-        if let Some(changes) = writes.get(address) {
+        if let Some(changes) = writes.get(&address) {
             locals.extend(changes.iter().map(|(&k, v)| (k, Local::new(v.clone()))));
         }
-        Ok(locals)
+        // A patch replaces the value at an existing key and retains that key.
+        let key = (!locals.is_empty()).then(|| match previous {
+            Some((key, _)) => key.clone(),
+            None => Rc::from(address),
+        });
+        Ok((key, locals))
     }
 
     /// A missing owner (including a window's own frame) needs normal settlement.
@@ -289,23 +278,17 @@ impl<V: Clone> Instances<V> {
         region: Option<u32>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
-        let locals = previous.locals(&address, writes, init)?;
-        let (frame_address, indexed_key) = if !locals.is_empty() {
-            let shared: Rc<str> = Rc::from(address);
-            (FrameAddress::Shared(shared.clone()), Some(shared))
-        } else {
-            (FrameAddress::Owned(address), None)
-        };
+        let (address, locals) = previous.locals(address, writes, init)?;
         let frame = Rc::new(Frame {
             region,
             outer: outer.clone(),
-            address: frame_address,
+            address: address.clone(),
             value,
             index: index.into(),
             locals,
             component_use: None,
         });
-        if let Some(key) = indexed_key {
+        if let Some(key) = address {
             self.frames.insert(key, frame.clone());
         }
         Ok(Context(Some(frame)))
@@ -326,23 +309,17 @@ impl<V: Clone> Instances<V> {
         prop_values: Rc<[V]>,
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
-        let locals = previous.locals(&address, writes, init)?;
-        let (frame_address, indexed_key) = if !locals.is_empty() {
-            let shared: Rc<str> = Rc::from(address);
-            (FrameAddress::Shared(shared.clone()), Some(shared))
-        } else {
-            (FrameAddress::Owned(address), None)
-        };
+        let (address, locals) = previous.locals(address, writes, init)?;
         let frame = Rc::new(Frame {
             region: Some(region),
             outer: outer.clone(),
-            address: frame_address,
+            address: address.clone(),
             value: None,
             index: None,
             locals,
             component_use: Some((use_id, props_start, prop_values)),
         });
-        if let Some(key) = indexed_key {
+        if let Some(key) = address {
             self.frames.insert(key, frame.clone());
         }
         Ok(Context(Some(frame)))
@@ -452,10 +429,7 @@ fn drop_under<T: Clone>(
         }
         core::ops::ControlFlow::Continue(())
     });
-    for k in inline.into_iter().take(inline_len).flatten() {
-        map.remove(&*k);
-    }
-    for k in overflow {
+    for k in inline.into_iter().flatten().chain(overflow) {
         map.remove(&*k);
     }
 }
@@ -468,7 +442,7 @@ impl<V: Clone> Instances<V> {
         let frame = Rc::new(Frame {
             region: None,
             outer: Context::default(),
-            address: FrameAddress::Shared(key.clone()),
+            address: None,
             value: None,
             index: None,
             locals: BTreeMap::new(),
