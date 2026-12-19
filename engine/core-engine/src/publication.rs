@@ -810,12 +810,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         {
-            let mut site = site;
-            site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
             let linked = self.native.copied();
-            let dynamic_type = crate::carried::owned_text(&row.properties, PropId::Type);
-            let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
-            crate::native::field(sides, node, kind, site, control, row, linked)?;
+            if kind == Kind::Field {
+                let mut site = site;
+                site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
+                let dynamic_type = crate::carried::owned_text(&row.properties, PropId::Type);
+                let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
+                let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
+                crate::native::field(sides, node, margins, site, control, row, linked)?;
+            }
             if let Some([top, right, bottom, left]) = extended.and_then(|e| e.content_insets()) {
                 side(
                     sides,

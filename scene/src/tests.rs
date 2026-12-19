@@ -79,7 +79,9 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=278) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=282) {
+        // Keep the optional audio and hatch tables in the old reader too.
+        let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };
         assert!(!follows(&old, (4, 2, 7)), "accepted obsolete native schema {schema}");
     }
