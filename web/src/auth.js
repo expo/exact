@@ -1,13 +1,10 @@
 const accountApp=/*account.app*/'',accountIssuer=/*account.issuer*/'',accountSession=/*account.session*/'',accountRows=/*account.rows*/[],accountScoped=/*account.scoped*/[],accountSignIn=/*account.sign-in*/-1,accountSignOut=/*account.sign-out*/-1;
-// What each source and send held before any login asked: a fence puts these back.
 const accountBlank=resources.map(row=>row.value),accountUnsent=mutations.map(m=>m.value);
 // Names this tab and the request session. Outside a secure context `randomUUID` is missing.
 function accountId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);}
 const accountTab=accountId();
-// The login this tab works under (LLP 1172.009 E5, E15). `accountLogin` is the generation
-// the session answered: 'none' signed out, null until confirmed. It stays in this closure:
-// never in storage, a URL, a message or a log. `accountRejected` is one a source refused and
-// `accountWait` the subject the next session read must name.
+// `accountLogin` is the session's generation (LLP 1172.009 E5, E15): 'none' signed out, null
+// until confirmed. It stays in this closure: never in storage, a URL, a message or a log.
 const initial=read(),loginHeader='Exact-Login',locks=navigator.locks;
 let accountGen=0,accountLogin=null,accountRejected=null,accountWait=null,accountHold=true,accountPart=null;
 let accountOpening=Promise.resolve(null),accountStage=0,accountAsked=0,accountSeenNow=null,accountTell='arrival';
@@ -56,8 +53,7 @@ accountGate(accountScoped,()=>accountHold);
 accountGate(accountRows,()=>!accountLease?.end||accountPendingLeaves.size||accountLeaving());
 // Whether an account POST of this tab is outstanding; `fresh`, one the running turn made.
 function accountLeaving(fresh=false){return mutations.some(m=>m.active.some(e=>e.request?.change&&(!fresh||!e.capability)));}
-// Every request but the session read is made under the confirmed generation. An account
-// POST fences before it leaves: the cookie can change as soon as its answer's headers arrive.
+// An account POST fences before it leaves: its answer's headers can already change the cookie.
 function accountSend(request,change=false){
   if(accountHold)throw Error('login changed');
   request.login=accountLogin;
@@ -68,9 +64,8 @@ function accountSend(request,change=false){
   }
   return request;
 }
-// Checks an answer from the page's own origin before its body is read: a rejection or a
-// missing confirmation fences the tab, tells the others without the value and reads the
-// session. The header goes on a copy, so the development request trace never holds it.
+// Checks an answer from the page's own origin before its body is read. The header goes on a
+// copy, so the development request trace never holds it.
 async function accountFetch(request,options){
   const url=new URL(request.url,location.href);
   const send=()=>fetch(url.href,options);
@@ -102,7 +97,6 @@ async function accountFetch(request,options){
   }
   return response;
 }
-// The public account record: three strings, with a subject exactly when signed in.
 function accountValid(raw){
   if(!raw||!['state','subject','error'].every(k=>typeof raw[k]==='string')||(raw.state==='signed-in')!==!!raw.subject)
     throw Error('expected the account record {state, subject, error}');
@@ -116,9 +110,8 @@ function accountReaders(raw){
     for(const j of row.members||[])Object.assign(resources[j],state);
   }
 }
-// The fence, inside a turn. A draft can copy any answer, so state, visit locals and cached
-// bindings go with the answers. The turn retires every request; a queued or outstanding
-// send fails as login-changed and is never sent again. `error` is why no login is confirmed.
+// A draft can copy any answer, so a fence resets state, visit locals and cached bindings with
+// the answers. A queued or outstanding send fails as login-changed and is never sent again.
 function accountFence(error=''){
   if(!accountHold){
     restore(initial);
@@ -145,7 +138,6 @@ function accountFence(error=''){
     Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }
-// Reads the session. Each read is numbered at dispatch and only the latest is taken.
 function accountAsk(){
   if(accountPaused||accountPendingLeaves.size||accountLeaving())return;
   if(!accountLease?.end)return accountAcquire();
@@ -175,7 +167,6 @@ function accountConfirm(request,raw,error){
   if(result==='Accepted')land();
   return result;
 }
-// A confirmed session answer, inside its turn. Another generation than the one held fences.
 function accountSeen(raw,login){
   const moved=accountLogin!==login;
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
@@ -187,8 +178,7 @@ function accountSeen(raw,login){
   accountSeenNow={subject:raw.subject,moved};
   if(accountHold){accountHold=false;for(const i of accountScoped)forced.add(i);}
 }
-// After that turn committed, a signed-in login opens its partition, and a new document or a
-// changed login is told to the other tabs. A refused turn is retried a bounded number of times.
+// A new document or a changed login is told to the other tabs only once its turn committed.
 function accountCommit(result){
   const seen=accountSeenNow;
   accountSeenNow=null;
@@ -217,8 +207,7 @@ async function accountOpen(gen,key){
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
-// Another tab's notice, never repeated. `sure:false` precedes an account POST: fence, yield
-// the lock and wait for the outcome, or a bounded time in case that tab goes away.
+// Another tab's notice, never repeated. `sure:false` precedes that tab's account POST.
 function accountHeard(data){
   if(!data||data.tab===accountTab||accountLeaving()||accountPaused)return;
   accountTell=false;
@@ -243,7 +232,6 @@ function accountHeard(data){
   turn(()=>accountFence());
   accountAsk();
 }
-// A settled account POST reads the session again, unless sign-in continues at the provider.
 function accountReceive(entry,reply,apply){
   const answer=decodeReply(entry,reply),request=entry.request;
   if(request.check)return accountConfirm(request,answer.raw,answer.failure?.[1]);
@@ -255,10 +243,9 @@ function accountReceive(entry,reply,apply){
   }
   return result;
 }
-// A sign-in that succeeded may continue at another page, a provider's authorization page:
-// one on this page's origin or the configured issuer's, whose own URL is HTTPS or HTTP to a
-// loopback host (a `blob:` URL carries the origin inside it). Every other origin and scheme
-// is refused.
+// A sign-in that succeeded may continue at a provider's authorization page: one on this
+// page's origin or the configured issuer's, over HTTPS or HTTP to a loopback host (a `blob:`
+// URL carries the origin inside it). Every other origin and scheme is refused.
 function accountContinue(raw){
   if(!raw||raw.ok!==true||typeof raw.location!=='string')return;
   let next,issuer;
@@ -272,8 +259,7 @@ function accountContinue(raw){
   }
 }
 function accountStill(gen){if(gen!==accountGen)throw Error('signed out');}
-// The open partition of the login that holds, with its generation. A partition that cannot
-// open rejects with why storage is unavailable (LLP 1172.009 E11).
+// The confirmed login's partition. One that cannot open rejects with why (LLP 1172.009 E11).
 async function accountFile(name){
   if(name!==undefined&&(typeof name!=='string'||!name||name.startsWith('.')||/[/\\\0]/.test(name)))throw TypeError('a note name is a file name not beginning with "."');
   const gen=accountGen,part=await accountOpening;
@@ -297,10 +283,9 @@ r.exactAccount=Object.freeze({
     accountStill(gen);
     return text;
   },
-  // A write is staged under a hidden name and moved into place only while the login it began
+  // A write is staged under a hidden name, moved into place only while the login it began
   // under holds, and checked again once in place. A refused write removes its stage, and the
-  // name too once it was placed or created, from the directory of the login it began under,
-  // so the name it would have written never appears.
+  // name too once it was placed or created, so the name it would have written never appears.
   async write(name,text){
     const {gen,part}=await accountFile(name),stage='.stage-'+accountTab+'-'+ ++accountStage;
     const put=async handle=>{

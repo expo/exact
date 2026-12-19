@@ -395,11 +395,11 @@ pub(crate) fn account_sources(
     app: &Path,
     manifest: &serde_json::Value,
 ) -> Result<(), Box<Diagnostic>> {
+    // Without an account operation the page carries no account runtime and sends no cookie.
+    let Some(name) = plan.account_call() else {
+        return Ok(());
+    };
     if matches!(contract::web_auth(manifest), Ok(Some(_))) {
-        // Without an account operation the page carries no account runtime and sends no cookie.
-        if plan.account_call().is_none() {
-            return Ok(());
-        }
         // The runtime sets the login generation itself, on requests whose answers it can check
         // (LLP 1172.009 E5).
         if plan.fetches.iter().any(|f| {
@@ -427,19 +427,16 @@ pub(crate) fn account_sources(
         }
         return Ok(());
     }
-    if let Some(name) = plan.account_call() {
-        let range = plan
-            .resources
-            .iter()
-            .find(|r| plan.str(r.source) == name)
-            .and_then(|r| {
-                provenance::declared(map, plan.str(r.name), app)
-                    .ok()
-                    .flatten()
-            });
-        return Err(account_refusal(&format!("`{name}`"), range).into());
-    }
-    Ok(())
+    let range = plan
+        .resources
+        .iter()
+        .find(|r| plan.str(r.source) == name)
+        .and_then(|r| {
+            provenance::declared(map, plan.str(r.name), app)
+                .ok()
+                .flatten()
+        });
+    Err(account_refusal(&format!("`{name}`"), range).into())
 }
 
 pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> Diagnostic {
