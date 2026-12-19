@@ -196,8 +196,7 @@ extension SessionView {
         let placed = state.take(
           row,
           live: state.gesture || scroll.isDragging || scroll.isDecelerating
-            || host.resting.contains(id),
-          offset: mainAxis(scroll).offset, viewport: Double(scroll.bounds.height))
+            || host.resting.contains(id))
       else {
         if row == nil { state.settle(scroll) }
         continue

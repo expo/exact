@@ -395,19 +395,39 @@ object ListPlacementTest {
             check(reports.takeLast(4) == last)
         }
 
+        with(Trace(autoDrain = false)) {
+            extent = 8000f
+            publish()
+            val drag = Any()
+            node.scrollY = 1800f
+            begin(drag)
+            node.scrollY = 1950f
+            check(scene.placements.move(scene, node, true))
+            extent += 3040f
+            publish(1, 1, 3040f)
+            node.scrollY = 1700f
+            rest(drag)
+            check(writes.isEmpty())
+            scene.placements.delivered(scene, reports.last())
+            check(writes == listOf(4740f)) { "reversal at ${node.scrollY} lost the displacement" }
+            check(!answers().single().cancelled)
+        }
+
         with(Trace()) {
             publish()
             val drag = Any()
             begin(drag)
             publish(1, 1, 20f)
             node.scrollY = 201f
+            // The owner has seen the last sample and withdrawn the departed run.
+            publish()
             rest(drag)
-            check(answers().single().cancelled && writes.isEmpty())
+            check(answers().isEmpty() && writes.isEmpty())
             begin(drag)
             publish(2, 2, 35f)
             publish()
             rest(drag)
-            check(writes.isEmpty() && answers().size == 1)
+            check(writes.isEmpty() && answers().isEmpty())
             begin(drag)
             extent = 250f
             publish(3, 3, 20f)

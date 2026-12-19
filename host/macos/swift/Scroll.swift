@@ -919,7 +919,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   /// A scripted settlement can request alignment even without a live gesture.
   func finishScrollSettle(scripted: Bool = true) {
     if isLiveScrolling, let host, let state = placement,
-      state.deferred != nil || pendingRest != nil
+      state.deferred || pendingRest != nil
         || (state.gesture && !macEditsSettled(host, includingModules: false))
     {
       let generation = pendingRest?.generation ?? state.generation
@@ -1017,7 +1017,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let placed = state.take(
         appListPlacementRow(host?.snapshot, nodeId),
         live: isLiveScrolling && !resting && leavingEnd == nil,
-        offset: contentView.scrollPosition.y, viewport: contentView.bounds.height,
         leavingEnd: leavingEnd)
     else { return (0, false) }
     answerPlacement(placed.answer)

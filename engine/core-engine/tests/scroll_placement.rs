@@ -604,6 +604,45 @@ fn a_large_prepend_keeps_the_live_and_deferred_windows_without_filling_the_gap()
 }
 
 #[test]
+fn a_reversal_counts_from_the_edit_even_when_publication_is_late() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1800., 7800.);
+    lab.run_press("page");
+    lab.scroll(1950., 7800.);
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 3040.);
+    lab.scroll(1700., 10840.);
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(1700., 10840.);
+    assert_eq!(lab.row(), Some(row));
+    lab.answer(row, 3040., 4740.);
+    assert_eq!(lab.row(), None);
+    assert!(lab.mounted("item-118"));
+}
+
+#[test]
+fn an_adjusted_report_leaves_the_edit_window_only_beyond_a_viewport() {
+    let narrow = source("", 200).replace("height=200 ", "height=100 ");
+    for step in [90., 100., 110., -90., -100., -110.] {
+        let mut lab = Lab::from_source(&narrow, Some(0.));
+        lab.notice(1, 300.);
+        lab.engine.set_scroll_interactive(true);
+        lab.scroll(300., 7900.);
+        lab.press("prepend");
+        let row = lab.row().unwrap();
+        lab.scroll(300. + step, 7980.);
+        lab.engine.set_scroll_interactive(false);
+        lab.notice(1, 300. + step);
+        assert_eq!(
+            lab.row(),
+            (step.abs() <= 100.).then_some(row),
+            "step {step}"
+        );
+    }
+}
+
+#[test]
 fn a_deferred_displacement_lapses_when_the_reader_leaves_its_window() {
     let mut lab = Lab::long("scrollFollowEnd=true");
     lab.drag_to(7800., 7800.);

@@ -9,7 +9,7 @@
   var gesture = false
   enum DeferredEnd { case none, held, left }
   var end = DeferredEnd.none
-  private(set) var deferred: (run: UInt32, offset: Double)?
+  private(set) var deferred = false
 
   init(_ generation: UInt32) { self.generation = generation }
 
@@ -35,36 +35,31 @@
     end = .none
   }
 
-  /// Wait to answer a live request. Sample travel only for displacements,
-  /// using the same adjusted coordinate that the scroll view reports.
+  /// Wait for core to process the final position before applying a live
+  /// displacement. The edit can predate delivery by several scroll samples.
   func take(
     _ row: ListPlacementRow?, live: @autoclosure () -> Bool,
-    offset: @autoclosure () -> Double, viewport: @autoclosure () -> Double,
     leavingEnd: Bool? = nil
   ) -> (shift: Double, end: Bool, answer: Answer)? {
     guard let row, row.sequence > sequence else {
       end = .none
-      deferred = nil
+      deferred = false
       return nil
     }
     let toEnd = row.kind == 0
     let stale = toEnd && row.input_epoch < epoch
-    if deferred?.run != row.run { deferred = nil }
-    if !stale && live() {
+    let wait = !stale && live()
+    deferred = wait && !toEnd
+    if wait {
       if toEnd {
         if end == .none { end = .held }
       } else {
         end = .none
-        if deferred == nil { deferred = (row.run, offset()) }
       }
       return nil
     }
-    // A reader more than a viewport away has left the anchor's window.
-    let left = leavingEnd ?? (end == .left)
-    let distance = deferred.map { abs(offset() - $0.offset) } ?? 0
-    let cancelled = toEnd ? stale || left : distance > viewport()
+    let cancelled = toEnd && (stale || (leavingEnd ?? (end == .left)))
     end = .none
-    deferred = nil
     sequence = row.sequence
     var shift = 0.0
     if !cancelled && !toEnd {

@@ -238,6 +238,19 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
   check(answers.count == count, "a recycled node answered for the previous mount")
   view.recycleOnFlush = false
 
+  // The edit happened at 300. Delivery can lag by 75 points and a
+  // reversal can travel 125 points from there without leaving the anchor.
+  view.snapshot = Snapshot()
+  scroll.contentOffset.y = 300
+  beginListGestureHook(view, scroll)
+  scroll.contentOffset.y = 375
+  place(1, kind: 1)
+  scroll.contentOffset.y = 250
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentOffset.y == 275, "a reversal inside the anchor window lost its correction")
+  check(answers.last?.cancelled == false, "delivery became a second travel origin")
+
   // The controller can change its top inset before a drag settles. The list
   // reports distance from its adjusted origin throughout the gesture.
   func move(_ from: CGFloat, _ to: CGFloat, by distance: CGFloat, expected: CGFloat) {
@@ -250,12 +263,18 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
     scroll.contentOffset.y = 300 + distance - to
     place(2, kind: 1)
     check(mainAxis(scroll).offset == 300 + distance, "placement interrupted the drag")
+    // Model the withdrawal exercised by the engine's adjusted-origin test.
+    let withdrew = abs(distance) > 100
+    view.removeAtTake = withdrew
+    let before = answers.count
     resumeListPlacementsHook(view, scroll)
     DispatchQueue.main.drain()
+    let rest = answers[before]
+    check(rest.sequence == 0 && rest.offset == Double(300 + distance), "rest used the raw origin")
     check(mainAxis(scroll).offset == expected, "the top inset changed the anchor decision")
-    check(answers.last?.sequence == 2, "the latest correction was not answered")
+    check(answers.last?.sequence == (withdrew ? 0 : 2), "answered a withdrawn correction")
     check(answers.last?.offset == Double(expected), "the answer used the raw origin")
-    check(answers.last?.cancelled == (abs(distance) > 100), "the wrong run was retired")
+    check(answers.last?.cancelled == false, "delivery overrode the placement decision")
   }
   move(40, 0, by: 90, expected: 415)
   move(0, 40, by: 110, expected: 410)

@@ -1,7 +1,6 @@
 package exact.android
 
 import java.nio.ByteBuffer
-import kotlin.math.abs
 
 internal const val LIST_PLACEMENT = true
 
@@ -57,7 +56,6 @@ internal class ListPlacement {
         var scrolled = false
         var run = 0
         var applied = 0f
-        var deferredFrom: Float? = null
         var request: Request? = null
         var maximum: Float? = null
         var liveReport: ListReport? = null
@@ -160,7 +158,6 @@ internal class ListPlacement {
             state.top = scene.scrollRequests?.get(id)?.top
             val request = state.current(row.second)
             if (request != null) state.latest = request.sequence
-            if (request?.run != state.request?.run) state.deferredFrom = null
             state.request = request
         }
         // A placement can reveal a field and scroll another list synchronously.
@@ -259,14 +256,9 @@ internal class ListPlacement {
     private fun settle(scene: SceneState, node: SceneNode, state: Mount, wroteTop: Boolean = false) {
         val request = state.request
         if (state.restReport != null && request != null) return
-        val stale = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
-        if (state.gesture != null && !stale) {
-            if (request != null && !request.end && state.deferredFrom == null) state.deferredFrom = node.scrollY
-            return
-        }
-        val departed = state.deferredFrom?.let { abs(node.scrollY - it) > node.height } == true
-        state.deferredFrom = null
-        val cancelled = stale || departed
+        // Core measures travel from the edit. Delivery can be several samples later.
+        val cancelled = request != null && request.end && Integer.compareUnsigned(request.epoch, state.epoch) < 0
+        if (state.gesture != null && !cancelled) return
         val maximum = node.maxScrollY
         val previous = state.maximum
         state.maximum = maximum

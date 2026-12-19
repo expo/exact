@@ -249,7 +249,7 @@ MainActor.assumeIsolated {
     if expected != 200 { moveAway(200) }
   }
 
-  // A reader who leaves the anchor's window during a gesture cancels its displacement.
+  // The final position lets core withdraw a displacement before delivery at rest.
   update(40)
   moveAway(20)
   center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
@@ -257,9 +257,16 @@ MainActor.assumeIsolated {
   update(40)
   move(300)
   _ = answers()
+  host.onTake = {
+    guard host.changes.last == 300 else { return }
+    host.onTake = nil
+    host.snapshot?.placements[8] = nil
+    host.snapshot?.header.revision += 1
+    update(40)
+  }
   center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
   precondition(offset() == 300, "a departed reader received the displacement")
-  precondition(host.placed.last?.cancelled == true, "the departure was not reported")
+  precondition(host.onTake == nil && host.placed.allSatisfy { $0.sequence == 0 })
   host.placed.removeAll()
 
   // A full worker queue keeps a gesture's notices. The list's reports wait behind
@@ -310,7 +317,7 @@ MainActor.assumeIsolated {
 MainActor.assumeIsolated {
   enum Outcome: CaseIterable {
     case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
-    case slowWorker, unreadRetired, unreadRetained
+    case slowWorker, unreadRetired, unreadRetained, reversal
   }
   for outcome in Outcome.allCases {
     let host = SessionView()
@@ -330,7 +337,7 @@ MainActor.assumeIsolated {
     move(1800)
     host.flushMacScrollReports()
     list.beginScrollGesture()
-    if outcome == .finalStep { move(1950) }
+    if outcome == .finalStep || outcome == .reversal { move(1950) }
     host.flushMacScrollReports()
     func deliver() {
       host.anchorShift = 3040
@@ -350,6 +357,8 @@ MainActor.assumeIsolated {
       host.enqueueMacScroll(list, allowQuiet: false, interactive: true)
       host.flushMacScrollReports()
       move(1800)
+    case .reversal:
+      move(1700)
     case .finalStep:
       // Core started the correction at 1800, before the host received it.
       move(2050)
