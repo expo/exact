@@ -195,6 +195,7 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
 1. **Lazy `nextKeyView` Tab-loop rebuild (hooked at AppKit's actual traversal entry points):**
    - Set `window.autorecalculatesKeyViewLoop = false` and set `window.initialFirstResponder = sessionView` at attach time so AppKit never builds an implicit loop on first key.
    - Invalidate the cached order when controls move, appear, disappear or change focus eligibility. Compare focus and editing flags and crossings between empty and positive sizes on changed nodes. When an ancestor gains or loses `inert`, refresh its descendants even through layout-only groups. The scene publishes the flag on the ancestor and each native control holds its own enabled state. Text, colour and highlight edits alone keep the cached order.
+   - When a video's playback controls become disabled or disappear while they hold focus, restore the document as first responder. `mail::video::video_controls_on_appkit` checks both transitions.
    - `list_fields_on_appkit` and `list_fields_on_main` check the links in both directions and the editor AppKit selects. Each eligibility change defers a single rebuild until traversal. An ordinary letter key leaves the order intact.
    - Keep ordinary buttons subject to AppKit's Keyboard Navigation setting. Explicit nonnegative ranks participate even when it is off. A custom pressable with its own key handler or an explicit rank can take focus on a click. If it or an ancestor sets `retainFocus=true`, leave focus where it was. Resolve this through the current scene so a group needs no view and a binding can change between clicks.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
@@ -1688,14 +1689,20 @@ unreturned replies in addition to the store. An edit can still be queued
 when the store is idle and the window looks clean. Review uses the
 published unsaved state once those turns finish (LLP 1115.002).
 
+Standalone AppKit apps link AVKit's inline player only when a video
+requests `controls=true` or binds `controls` to an expression that can
+enable them. A change to the controls or loop setting keeps the player
+and playhead. An Origin app reports each request at its binding.
+Both products refuse audio elements, which share the video node type.
+
 A video in a virtualized list uses the same engine owner as the list.
 AppKit reads the source, fit and playback flags from the displayed
 snapshot. Changing pause or mute keeps the player and its position.
 Recycling, removing a view and closing a session release the old player
 even when another object still holds the view (LLP 1253.000 D1).
 
-The AppKit tests `mail::list_video_on_appkit` and
-`mail::list_video_on_main` decode a bundled clip, play and pause it,
+The AppKit tests `mail::video::list_video_on_appkit` and
+`mail::video::list_video_on_main` decode a bundled clip, play and pause it,
 scroll to another clip and remove the list. They retain each departed
 view to check its player directly, including at shutdown.
 
