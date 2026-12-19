@@ -15,30 +15,25 @@ final class KeyboardHost: NSObject {
   private weak var owner: SessionView?
   private weak var editor: UIView?
   private var observedFrame: CGRect?
+  private var undockedFrame: CGRect?
   private var laidOutMinY: CGFloat?
 
-  @inline(__always)
-  private static func assocKey() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque())
-  }
+  private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
 
   private static func attached(to controller: ScreenController) -> KeyboardHost? {
-    objc_getAssociatedObject(controller, assocKey()) as? KeyboardHost
+    objc_getAssociatedObject(controller, key) as? KeyboardHost
   }
 
   static func ensure(on controller: ScreenController, onRest: ((SessionView) -> Void)? = nil) {
     guard attached(to: controller) == nil else { return }
     let host = KeyboardHost(controller: controller, onRest: onRest)
-    objc_setAssociatedObject(controller, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(controller, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   static func recordLayout(on controller: ScreenController, base: CGRect, minY: CGFloat?) {
-    if base.width > 0 && base.height > 0 {
-      attached(to: controller)?.laidOutMinY = minY
-    }
+    guard base.width > 0, base.height > 0 else { return }
+    attached(to: controller)?.laidOutMinY = minY
   }
-
-  private var undockedFrame: CGRect?
 
   // A drag can keep reporting the original floating rectangle or a
   // zero-height line. UIKit moves the guide in both cases.
@@ -209,14 +204,14 @@ final class KeyboardHost: NSObject {
     self.onRest = onRest
     self.controller = controller
     super.init()
-    let center = NotificationCenter.default
-    let selector = #selector(handleKeyboard(_:))
-    center.addObserver(
-      self, selector: selector, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
-    center.addObserver(
-      self, selector: selector, name: UIResponder.keyboardWillShowNotification, object: nil)
-    center.addObserver(
-      self, selector: selector, name: UIResponder.keyboardWillHideNotification, object: nil)
+    func observe(_ action: Selector, _ names: Notification.Name...) {
+      for name in names {
+        NotificationCenter.default.addObserver(self, selector: action, name: name, object: nil)
+      }
+    }
+    observe(
+      #selector(handleKeyboard(_:)), UIResponder.keyboardWillChangeFrameNotification,
+      UIResponder.keyboardWillShowNotification, UIResponder.keyboardWillHideNotification)
     #if FIELD && SCROLL
       let follows = true
     #else
@@ -224,45 +219,35 @@ final class KeyboardHost: NSObject {
     #endif
     if follows {
       controller.viewIfLoaded?.keyboardLayoutGuide.followsUndockedKeyboard = true
-      center.addObserver(
-        self, selector: #selector(guideChanged(_:)),
-        name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+      observe(#selector(guideChanged(_:)), UIResponder.keyboardDidChangeFrameNotification)
     }
-    if onRest != nil {
-      for name in [
-        UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
-      ] {
-        center.addObserver(self, selector: #selector(editingBegan(_:)), name: name, object: nil)
-      }
-      for name in [UIWindow.didResignKeyNotification, UIWindow.didBecomeHiddenNotification] {
-        center.addObserver(self, selector: #selector(expire(_:)), name: name, object: nil)
-      }
-      for name in [
-        UIResponder.keyboardDidChangeFrameNotification,
-        UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification,
-      ] {
-        center.addObserver(self, selector: #selector(settled(_:)), name: name, object: nil)
-      }
-    }
+    guard onRest != nil else { return }
+    observe(
+      #selector(editingBegan(_:)), UITextField.textDidBeginEditingNotification,
+      UITextView.textDidBeginEditingNotification)
+    observe(
+      #selector(expire(_:)), UIWindow.didResignKeyNotification, UIWindow.didBecomeHiddenNotification
+    )
+    observe(
+      #selector(settled(_:)), UIResponder.keyboardDidChangeFrameNotification,
+      UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification)
   }
 
-  deinit {
-    NotificationCenter.default.removeObserver(self)
+  deinit { NotificationCenter.default.removeObserver(self) }
+
+  private static func endFrame(_ note: NSNotification) -> CGRect? {
+    (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
   }
 
   @objc private func handleKeyboard(_ notification: NSNotification) {
-    if let window = controller?.viewIfLoaded?.window, !Self.belongs(notification, to: window) {
-      return
-    }
-    let end = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?
-      .cgRectValue
+    let root = controller?.viewIfLoaded
+    if let window = root?.window, !Self.belongs(notification, to: window) { return }
+    let end = Self.endFrame(notification)
     let rect: CGRect
     if notification.name == UIResponder.keyboardWillHideNotification {
       // The first pinch can hide the docked keyboard with the floating
       // keyboard's frame as its destination. Require both readings to agree.
-      if let end, end == observedFrame, let root = controller?.viewIfLoaded,
-        let window = root.window
-      {
+      if let end, end == observedFrame, let root, let window = root.window {
         let live = root.keyboardLayoutGuide.layoutFrame
         if !live.isEmpty, live.width < root.bounds.width, live.intersects(root.bounds),
           root.convert(live, to: window.screen.coordinateSpace) == end
@@ -276,10 +261,10 @@ final class KeyboardHost: NSObject {
       rect =
         (end.origin.x + end.origin.y + end.size.width + end.size.height).isFinite ? end : .zero
     }
-    applyKeyboardFrame(rect)
+    applyKeyboardFrame(rect, info: notification.userInfo)
   }
 
-  private func applyKeyboardFrame(_ rect: CGRect) {
+  private func applyKeyboardFrame(_ rect: CGRect, info: [AnyHashable: Any]? = nil) {
     if onRest != nil { cancelPending() }
     let moved = observedFrame != rect && undockedFrame != rect
     if rect == .zero || (moved && !rect.isEmpty) { undockedFrame = nil }
@@ -296,7 +281,29 @@ final class KeyboardHost: NSObject {
     }
     if minY != laidOutMinY {
       root.setNeedsLayout()
-      if root.window != nil { root.layoutIfNeeded() }
+      guard root.window != nil else { return }
+      if let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
+        duration.isFinite, duration > 0
+      {
+        let curve = info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
+        UIView.animate(
+          withDuration: duration, delay: 0,
+          options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)]
+        ) {
+          #if VIEWPORT
+            root.layoutIfNeeded()
+            for view in controller.sessions { view.publishPendingViewport(forKeyboard: true) }
+          #else
+            // Without viewport samples, resize takes the new scene during layout itself.
+            let views = controller.sessions.filter { !$0.publishingKeyboardHeight }
+            for view in views { view.publishingKeyboardHeight = true }
+            root.layoutIfNeeded()
+            for view in views { view.publishingKeyboardHeight = false }
+          #endif
+        }
+      } else {
+        root.layoutIfNeeded()
+      }
     }
     if moved { keyboardGuideMoved(controller) }
     #if FIELD && SCROLL
@@ -393,11 +400,8 @@ final class KeyboardHost: NSObject {
       return
     }
     let end =
-      note.name == UIResponder.keyboardDidHideNotification
-      ? CGRect.zero
-      : (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
-    guard let end, end == observedFrame else { return }
-    guard let view = owner else { return }
+      note.name == UIResponder.keyboardDidHideNotification ? CGRect.zero : Self.endFrame(note)
+    guard let end, end == observedFrame, let view = owner else { return }
     let current = generation
     // Removing a focused field can synchronously finish hiding its keyboard
     // before the viewport report queued by resize. Deliver after that report.
@@ -453,24 +457,13 @@ final class KeyboardHost: NSObject {
 
   static func overlapRect(in host: UIView) -> CGRect? {
     var at: UIResponder? = host.next
-    var controller: ScreenController?
-    while let responder = at {
-      if let found = responder as? ScreenController {
-        controller = found
-        break
-      }
-      at = responder.next
-    }
-    guard let screenRect = controller.flatMap({ attached(to: $0)?.observedFrame }) else {
-      return nil
-    }
+    while let current = at, !(current is ScreenController) { at = current.next }
+    guard let screen = at as? ScreenController, let screenRect = attached(to: screen)?.observedFrame
+    else { return nil }
     guard !screenRect.isEmpty else { return .zero }
-    let local: CGRect
-    if let space = host.window?.screen.coordinateSpace {
-      local = host.convert(screenRect, from: space)
-    } else {
-      local = host.convert(screenRect, from: nil)
-    }
+    let local =
+      host.window.map { host.convert(screenRect, from: $0.screen.coordinateSpace) }
+      ?? host.convert(screenRect, from: nil)
     // A floating keyboard may cross the bottom of a smaller window. Only
     // a keyboard spanning its usable width creates a shared bottom inset.
     let safe = host.bounds.inset(by: host.safeAreaInsets)
