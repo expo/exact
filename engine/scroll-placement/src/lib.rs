@@ -269,22 +269,19 @@ impl Planner {
             self.pinned = false;
             return None;
         }
-        // A measured page that fits leaves the reader at the end.
+        // A measured page that fits, even an empty one, needs no report to pin the end.
         let fits = geometry.end_measured && geometry.extent <= geometry.viewport + self.pixel;
+        self.pinned |= self.policy.follow_end && fits;
         if !self.opened {
             let end = self.policy.start == Start::End;
             if geometry.count == 0 || (end && !geometry.end_measured) {
-                // An empty list fits, so its reader is at the end without a report.
-                self.pinned |= self.policy.follow_end && geometry.count == 0 && fits;
                 return None;
             }
             self.opened = true;
-            // A reader who already reported the end keeps the pin it took.
-            self.pinned = self.policy.follow_end && (end || fits || self.pinned);
+            self.pinned |= self.policy.follow_end && end;
             self.end_wanted = end || self.pinned;
             return self.publish_end(false);
         }
-        self.pinned |= self.policy.follow_end && fits;
         if self.from_end() {
             self.end_wanted |= previous.is_none_or(|prior| prior.moved(&geometry));
             return self.publish_end(false);
@@ -326,19 +323,15 @@ impl Planner {
                 // grew under a still finger keeps it.
                 let moved =
                     previous.is_none_or(|(offset, _)| (report.offset - offset).abs() > 1e-6);
-                if near {
-                    self.pinned = self.policy.follow_end;
-                } else if moved {
-                    self.pinned = false;
+                if near || moved {
+                    self.pinned = self.policy.follow_end && near;
                 }
             }
             Origin::Directed => self.pinned = self.policy.follow_end && near,
             Origin::Placement => {}
             Origin::Layout => {
                 let changed = previous.is_some_and(|(_, maximum)| maximum != report.maximum);
-                if self.pinned && changed {
-                    self.end_wanted = true;
-                }
+                self.end_wanted |= self.pinned && changed;
             }
         }
         let viewport = self.geometry.map_or(0., |g| g.viewport);

@@ -167,6 +167,12 @@ struct WorkerCore {
     live_exchanges: BTreeMap<Ticket, Exchange>,
 }
 
+fn take_fixtures(rx: &Mutex<Option<Vec<u8>>>) -> Option<Faults> {
+    let bytes = rx.lock().unwrap().take()?;
+    let rows = parse_fixture_rows(core::str::from_utf8(&bytes).ok()?).ok()?;
+    Faults::new(rows).ok()
+}
+
 impl WorkerCore {
     fn new_input(&mut self) {
         #[cfg(any(exact_host_appkit, test))]
@@ -230,16 +236,9 @@ impl WorkerCore {
     }
 
     fn apply_pending_fixtures(&mut self) {
-        let maybe_bytes = self.fixtures_rx.lock().unwrap().take();
-        let Some(bytes) = maybe_bytes else { return };
-        if let Ok(text) = core::str::from_utf8(&bytes) {
-            if let Ok(rows) = parse_fixture_rows(text) {
-                if let Ok(faults) = Faults::new(rows) {
-                    self.loaded.faults = faults;
-                    let now = self.loaded.now();
-                    self.loaded.settle(now);
-                }
-            }
+        if let Some(faults) = take_fixtures(&self.fixtures_rx) {
+            self.loaded.faults = faults;
+            self.loaded.settle(self.loaded.now());
         }
     }
 
@@ -550,6 +549,22 @@ pub struct WorkerSession {
 }
 
 impl WorkerSession {
+    // Report even a full queue as an error. Retryable placement answers use post_window.
+    fn post_required(
+        &mut self,
+        name: &str,
+        send: impl FnOnce(&Worker<WorkerCore>) -> Result<u64, Verdict>,
+    ) -> bool {
+        let Some(worker) = &self.worker else {
+            return false;
+        };
+        if let Err(error) = send(worker) {
+            self.error = format!("worker {name} {error:?}");
+            return false;
+        }
+        true
+    }
+
     fn queue_signal(&self, signal: WorkerSignal) -> Result<u64, Verdict> {
         let worker = self.worker.as_ref().ok_or(Verdict::Ended)?;
         let mut pending = self.pending_signals.lock().unwrap();
@@ -626,19 +641,11 @@ impl WorkerSession {
                         panic!("worker core construction failed");
                     }
                 };
+                let faults = take_fixtures(&fixtures_construct).unwrap_or_default();
                 let mut loaded: SessionLoader<CoreEngine> =
-                    Loaded::with_turn_count(engine, Faults::default(), BODY_CEILING, |e| {
+                    Loaded::with_turn_count(engine, faults, BODY_CEILING, |e| {
                         e.next_turn_index() as usize
                     });
-                if let Some(bytes) = fixtures_construct.lock().unwrap().take() {
-                    if let Ok(text) = core::str::from_utf8(&bytes) {
-                        if let Ok(rows) = parse_fixture_rows(text) {
-                            if let Ok(faults) = Faults::new(rows) {
-                                loaded.faults = faults;
-                            }
-                        }
-                    }
-                }
                 if open_at_creation {
                     let _ = loaded.open("/");
                     loaded.settle(0);
@@ -1007,16 +1014,7 @@ pub unsafe extern "C" fn exact_worker_acknowledge(
     ack: *const Acknowledgement,
 ) -> bool {
     let s = &mut *raw.cast::<WorkerSession>();
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
-    match worker.acknowledge(*ack) {
-        Ok(_) => true,
-        Err(v) => {
-            s.error = format!("worker acknowledge {v:?}");
-            false
-        }
-    }
+    s.post_required("acknowledge", |worker| worker.acknowledge(*ack))
 }
 
 #[no_mangle]
@@ -1025,16 +1023,7 @@ pub unsafe extern "C" fn exact_worker_refuse(
     ack: *const Acknowledgement,
 ) -> bool {
     let s = &mut *raw.cast::<WorkerSession>();
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
-    match worker.refuse(*ack) {
-        Ok(_) => true,
-        Err(v) => {
-            s.error = format!("worker refuse {v:?}");
-            false
-        }
-    }
+    s.post_required("refuse", |worker| worker.refuse(*ack))
 }
 
 #[no_mangle]

@@ -24,14 +24,7 @@ pub unsafe extern "C" fn exact_worker_list_rows(
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_place_lists(raw: *mut c_void, pixel: f64) -> bool {
     let session = &mut *raw.cast::<WorkerSession>();
-    let Some(worker) = &session.worker else {
-        return false;
-    };
-    if let Err(error) = worker.place_lists(pixel) {
-        session.error = format!("list placement refused ({error:?})");
-        return false;
-    }
-    true
+    session.post_required("list placement", |worker| worker.place_lists(pixel))
 }
 
 /// # Safety
@@ -53,9 +46,6 @@ pub unsafe extern "C" fn exact_worker_placed(
     cancelled: bool,
 ) -> bool {
     let s = &mut *raw.cast::<WorkerSession>();
-    let Some(ref worker) = s.worker else {
-        return false;
-    };
     let (record, value) = exact_engine_api::placement_observation(
         session,
         publication_generation,
@@ -65,12 +55,7 @@ pub unsafe extern "C" fn exact_worker_placed(
         offset,
         cancelled,
     );
-    match worker.post_scroll_or_wake(Event::Observed { record, value }) {
-        Ok(_) => true,
-        Err(Verdict::QueueFull) => false,
-        Err(error) => {
-            s.error = format!("worker placement {error:?}");
-            false
-        }
-    }
+    s.post_window("placement answer", (0, 0), |worker| {
+        worker.post_scroll_or_wake(Event::Observed { record, value })
+    }) == 1
 }
