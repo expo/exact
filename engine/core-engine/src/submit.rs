@@ -872,6 +872,7 @@ pub(super) fn native_handler(kind: exact_scene::NativeEvent) -> Option<EventKind
     Some(match kind {
         NativeEvent::Activate => EventKind::Press,
         NativeEvent::Close => EventKind::Close,
+        NativeEvent::Toggle => EventKind::Toggle,
         NativeEvent::RequestClose => EventKind::Cancel,
         NativeEvent::Navigate => EventKind::Navigate,
         NativeEvent::Key => EventKind::Key,

@@ -5910,12 +5910,16 @@
       40
     ],
     [
-      "wheel",
+      "toggle",
       41
     ],
     [
-      "history-swipe",
+      "wheel",
       42
+    ],
+    [
+      "history-swipe",
+      43
     ]
   ],
   "native_field_events": [],

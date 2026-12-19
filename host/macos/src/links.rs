@@ -180,15 +180,15 @@ const PLAIN_ACK: &str = r#"func acknowledgeAppRevision(_ host: SessionView, _ se
 
 fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
     header.push_str(&format!(
-                "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, bool));\n\
+                "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
                  void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t);\n"
             ));
     swift.push_str(&format!(
                 r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {{
-  var commands: [(UInt32, Bool)] = []
+  var commands: [MacDialogCommand] = []
   let ok = withUnsafeMutablePointer(to: &commands) {{ buf in
-    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, show in
-      ctx!.assumingMemoryBound(to: [(UInt32, Bool)].self).pointee.append((node, show))
+    {prefix}acknowledge_dialogs(session, &ack, buf) {{ ctx, node, action, generation, source, mount in
+      ctx!.assumingMemoryBound(to: [MacDialogCommand].self).pointee.append(MacDialogCommand(target: node, action: action, generation: generation, source: source, sourceGeneration: mount))
     }}
   }}
   if ok && !commands.isEmpty {{
@@ -294,8 +294,8 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
     };
     if let Some(captured) = selected.captured {
         let prefix = captured.prefix();
-        let dialogs = selected.dialog_commands && selected.archive_plan.piece == "inputs";
-        let create_suffix = if dialogs { "_dialogs" } else { "" };
+        let commands = selected.dialog_commands && selected.archive_plan.piece == "inputs";
+        let create_suffix = if commands { "_dialogs" } else { "" };
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             let mut alias = |name: &str| {
@@ -324,8 +324,11 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
             ));
         }
         if selected.worker_engine && selected.dialogs {
-            crate::links_optional::emit_worker_dialogs(header, swift);
-        } else if dialogs {
+            header.push_str(
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+            );
+            swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
+        } else if commands {
             emit_dialog_ack(header, swift, prefix);
         } else {
             swift.push_str(PLAIN_ACK);
@@ -616,6 +619,7 @@ fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
         ("macosHasTestIdentifiers", selected.test_identifiers),
         ("macosHasRouter", selected.router),
         ("macosHasDialogs", selected.dialogs),
+        ("macosHasToggleEvents", selected.toggle_events),
         ("macosHasNavChrome", selected.nav_chrome),
         ("macosHasHrefs", selected.hrefs),
         ("macosHasMaterial", selected.material),
@@ -786,6 +790,9 @@ struct ScrollPositionWrites {
 }
 
 fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
+    if selected.dialogs || selected.origin {
+        swift.push_str("struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32 }\n");
+    }
     swift.push_str(if selected.origin {
         r#"@MainActor func startAppOriginSession(_ host: SessionView) {
   let startup = MacOriginStartup()
@@ -1231,8 +1238,7 @@ func resetRecycledMacVector(_ view: NSView, newId: UInt32) {
   (view as? SceneVectorView)?.resetForRecycle(newId: newId)
 }
 func macVectorStore(_ host: SessionView) -> MacVectorStore {
-  if let existing = host.vectorStoreStorage as? MacVectorStore { return existing }
-  let store = MacVectorStore()
+  let store = (host.vectorStoreStorage as? MacVectorStore) ?? MacVectorStore()
   host.vectorStoreStorage = store
   return store
 }

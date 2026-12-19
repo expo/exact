@@ -72,21 +72,26 @@ fn input(target: Target, kind: NativeEvent) -> Event {
 }
 
 fn request(target: Target, kind: NativeEvent, request: u64) -> Event {
-    let Target {
-        revision,
-        node,
-        generation,
-    } = target;
     Event::Native {
-        target: Target::new(revision, node, generation),
+        target,
         kind,
         request,
         value: match kind {
             NativeEvent::Activate => "1,2,0,1".into(),
-            _ => "/".into(),
+            NativeEvent::Navigate => "/".into(),
+            _ => String::new(),
         },
     }
 }
+
+#[test]
+fn wheel_and_history_follow_the_existing_native_events() {
+    assert_eq!(NativeEvent::ScrollDragStart as u32, 40);
+    assert_eq!(NativeEvent::Toggle as u32, 41);
+    assert_eq!(NativeEvent::Wheel as u32, 42);
+    assert_eq!(NativeEvent::HistorySwipe as u32, 43);
+}
+
 #[test]
 fn legacy_native_identity_matrix() {
     for name in NativeEvent::SPELLINGS.split_whitespace() {
@@ -114,6 +119,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Load
             | NativeEvent::ImageError
             | NativeEvent::Message
+            | NativeEvent::Toggle
             | NativeEvent::IntrinsicSize
             | NativeEvent::Submit
             | NativeEvent::PointerDown
