@@ -489,6 +489,14 @@ class ScreenController: LaunchScreen {
           }
           if spokenByParagraph(self, id, forAutomation) { return nil }
           let role = snapshot.role(id)
+          // The button already speaks its caption, even through layout-only wrappers.
+          if hasButtonCaptions(snapshot) && !forAutomation && (role == .text || role == .heading) {
+            var parent = snapshot.parent(id)
+            while let ancestor = UInt32(exactly: parent) {
+              if snapshot.role(ancestor) == .button { return nil }
+              parent = snapshot.parent(ancestor)
+            }
+          }
           if role == .none {
             if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
               return view
@@ -652,6 +660,7 @@ private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFlo
 private func observedKeyboardOverlap<V: UIView>(_: V) -> CGRect? { nil }
 
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
+@inline(__always) private func hasButtonCaptions<T>(_: T) -> Bool { false }
 @inline(__always) private func spokenByParagraph<T: UIView>(_: T, _: UInt32, _: Bool) -> Bool {
   false
 }

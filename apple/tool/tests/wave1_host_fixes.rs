@@ -1012,7 +1012,7 @@ struct DisposeMain {
     check(view.windowHost == nil, "dispose must clear windowHost")
     check(view.entryByNode.isEmpty, "dispose must clear entryByNode")
     check(view.orderIndex == nil && view.orderKeeps.isEmpty, "dispose must clear orderIndex/orderKeeps")
-    check(view.recyclePool == nil, "dispose must release the recycled views")
+    check(view.recyclePool == nil, "dispose must release the view and layer pool")
     check(view.routeDetents.isEmpty, "dispose must clear routeDetents")
     check(view.fieldValues.isEmpty && view.dirtyFields.isEmpty && view.composingFields.isEmpty, "dispose must clear orphaned field maps")
     check(view.dialogues.controllers.isEmpty && view.dialogues.handlers.isEmpty && view.dialogues.actionShapes.isEmpty, "dispose must dispose DialogHost collections")
