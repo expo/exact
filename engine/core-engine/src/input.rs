@@ -371,6 +371,16 @@ where
         Some(id)
     }
 
+    pub(super) fn slot_generation(&self, id: exact_core::SlotId) -> Option<u32> {
+        let reader = self.session.as_ref()?.style_reader();
+        let mount = reader.reader().get(id)?.mount_generation;
+        Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+            reader.list_generation(id).unwrap_or(mount)
+        } else {
+            mount
+        })
+    }
+
     pub(super) fn edit_kind(&self, id: exact_core::SlotId) -> Option<EventKind> {
         let session = self.session.as_ref()?;
         [EventKind::Input, EventKind::Change]
@@ -378,6 +388,7 @@ where
             .find(|&kind| session.handler(id, kind).is_some())
     }
 
+    #[cfg(any(not(exact_native), not(exact_core_product)))]
     pub(super) fn hostless_input(&self) -> bool {
         !cfg!(exact_native) || self.authored_test()
     }

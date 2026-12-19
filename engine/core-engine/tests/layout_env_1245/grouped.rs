@@ -1089,7 +1089,7 @@ component App:
             text "Notes" testId="notes"
 "#,
     );
-    let mut inputs = host(Viewport {
+    let inputs = host(Viewport {
         width: 466.,
         height: 678.,
         font: 17.,

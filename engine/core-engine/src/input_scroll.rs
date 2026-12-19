@@ -19,8 +19,8 @@ enum WindowTarget {
 #[derive(Clone, Copy)]
 struct ScrollOutcome {
     position: ScrollPosition,
-    prior_action: bool,
-    scrollend_generation: Option<u32>,
+    #[cfg(any(not(exact_native), not(exact_core_product)))]
+    scrollend: Option<(u32, bool)>,
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -194,12 +194,14 @@ where
         motion: ScrollMotion,
         writes: &mut Vec<Write>,
     ) -> Result<Option<ScrollPosition>, Verdict> {
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
         let writes_before = writes.len();
         let Some(outcome) = self.scroll(node, motion, None, writes)? else {
             return Ok(None);
         };
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
-            if let Some(generation) = outcome.scrollend_generation {
+            if let Some((generation, prior_action)) = outcome.scrollend {
                 let target = self
                     .session
                     .as_ref()
@@ -217,7 +219,7 @@ where
                     let verdict = self.deliver_action(id, Scrollend, None, writes);
                     if verdict != Verdict::Accepted {
                         // Reopening a checkpoint must retain an earlier scroll or edge commit.
-                        if !outcome.prior_action && writes.len() <= writes_before {
+                        if !prior_action && writes.len() <= writes_before {
                             return Err(verdict);
                         }
                         self.log.refused.truncate(refused_before);
@@ -276,21 +278,23 @@ where
         }
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         // Handlers are site-static per mounted generation, so skip reader lookups without scrollend.
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
         let scrollend_generation = if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 }
             && self.hostless_input()
             && session.handler(id, Scrollend).is_some()
         {
-            let style_reader = session.style_reader();
-            let row = style_reader.reader().get(id).ok_or(Verdict::AppRefused)?;
-            Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-                style_reader
-                    .list_generation(id)
-                    .unwrap_or(row.mount_generation)
-            } else {
-                row.mount_generation
-            })
+            Some(self.slot_generation(id).ok_or(Verdict::AppRefused)?)
         } else {
             None
+        };
+        #[cfg(all(exact_native, exact_core_product))]
+        let outcome = |position, _, _| ScrollOutcome { position };
+        #[cfg(any(not(exact_native), not(exact_core_product)))]
+        let outcome = |position, moved, prior_action| ScrollOutcome {
+            position,
+            scrollend: scrollend_generation
+                .filter(|_| moved)
+                .map(|g| (g, prior_action)),
         };
         #[cfg(test)]
         if self.tests.seed == Seed::ChildWalk {
@@ -359,42 +363,38 @@ where
                         return Err(Verdict::AppRefused);
                     }
                 }
-                let position = self.scroll_window(id, target, at.clamp(0., maximum), writes)?;
-                let (mut moved, mut prior_action) = (false, false);
-                if let Some(current) = position {
-                    // The index settles a window of real rows. The host can travel
-                    // farther when it reserves space below the last one.
-                    let shown = native.unwrap_or(current);
-                    // A reach action can move the reading row before the scroll
-                    // listener runs. Preserve the host's extra trailing travel.
-                    let shown = match placement.and_then(|before| {
-                        let after = self.session.as_ref()?.list_placement(id)?;
-                        (after.shift != before.shift).then_some(after.shift - before.shift)
-                    }) {
-                        Some(shift) => {
-                            let maximum = (shown.maximum + current.maximum - maximum).max(0.);
-                            ScrollPosition {
-                                offset: (shown.offset + shift).clamp(0., maximum),
-                                maximum,
-                            }
+                let Some(position) =
+                    self.scroll_window(id, target, at.clamp(0., maximum), writes)?
+                else {
+                    return Ok(None);
+                };
+                // The index settles a window of real rows. The host can travel
+                // farther when it reserves space below the last one.
+                let shown = native.unwrap_or(position);
+                // A reach action can move the reading row before the scroll
+                // listener runs. Preserve the host's extra trailing travel.
+                let shown = match placement.and_then(|before| {
+                    let after = self.session.as_ref()?.list_placement(id)?;
+                    (after.shift != before.shift).then_some(after.shift - before.shift)
+                }) {
+                    Some(shift) => {
+                        let maximum = (shown.maximum + position.maximum - maximum).max(0.);
+                        ScrollPosition {
+                            offset: (shown.offset + shift).clamp(0., maximum),
+                            maximum,
                         }
-                        None => shown,
-                    };
-                    if shown.offset != current.offset {
-                        self.session
-                            .as_mut()
-                            .unwrap()
-                            .observe_native_offset(id, shown.offset);
-                        self.view.forget_frames();
                     }
-                    prior_action = self.scroll_action(id, offset, shown, false, writes)?;
-                    moved = shown.offset != offset;
+                    None => shown,
+                };
+                if shown.offset != position.offset {
+                    self.session
+                        .as_mut()
+                        .unwrap()
+                        .observe_native_offset(id, shown.offset);
+                    self.view.forget_frames();
                 }
-                return Ok(position.map(|position| ScrollOutcome {
-                    position,
-                    prior_action,
-                    scrollend_generation: scrollend_generation.filter(|_| moved),
-                }));
+                let dispatched = self.scroll_action(id, offset, shown, false, writes)?;
+                return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
             }
         }
         let core = session.core();
@@ -462,11 +462,11 @@ where
             maximum,
         };
         let prior_action = self.scroll_action(id, previous, observed, horizontal, writes)?;
-        Ok(Some(ScrollOutcome {
-            position: ScrollPosition { offset, maximum },
+        Ok(Some(outcome(
+            ScrollPosition { offset, maximum },
+            previous.max(0.) != offset,
             prior_action,
-            scrollend_generation: scrollend_generation.filter(|_| previous.max(0.) != offset),
-        }))
+        )))
     }
 
     fn scroll_action(
