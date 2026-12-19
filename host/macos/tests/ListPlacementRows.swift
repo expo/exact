@@ -67,6 +67,13 @@ MainActor.assumeIsolated {
   update(14)
   precondition(offset() == 80, "the measured end was not applied")
   precondition(answers() == [answer(host.sequence)], "the end was not answered once")
+  // An idle reveal that changes whether appends follow must reach Core
+  // even when the destination is inside the quiet interval.
+  for y: CGFloat in [40, 80] {
+    list.revealPosition(CGPoint(x: 0, y: y))
+    epoch += 1
+    precondition(answers() == [answer(0)] && host.changes.last == y, "lost reveal at \(y)")
+  }
   moveAway(40)
   update(14)
   precondition(offset() == 40, "an answered end was applied again")

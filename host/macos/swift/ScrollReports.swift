@@ -145,25 +145,25 @@ extension SessionView {
   /// so core recognises its echo (LLP 1172.002.001 D2). A full worker queue keeps the rest.
   func flushMacListPlacements() -> Bool {
     guard let session, let snapshot, !scrollReports.answers.isEmpty else { return false }
+    let h = snapshot.header
     var sent = false
-    while let answer = scrollReports.answers.first {
-      guard let view = answer.view, views[answer.node] === view, view.nodeId == answer.node,
+    var consumed = 0
+    for answer in scrollReports.answers {
+      if let view = answer.view, views[answer.node] === view, view.nodeId == answer.node,
         snapshot.node(answer.node)?.generation == answer.generation
-      else {
-        scrollReports.answers.removeFirst()
-        continue
+      {
+        var target = ExactSceneTarget(
+          revision: h.revision, node: answer.node, generation: answer.generation)
+        let placed = appListPlaced(
+          session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
+          answer.applied, view.mainAxis().offset, answer.cancelled)
+        // A direct session records its refusal for the next take.
+        guard placed || !macCoreOffMain else { break }
+        sent = sent || placed
       }
-      let h = snapshot.header
-      var target = ExactSceneTarget(
-        revision: h.revision, node: answer.node, generation: answer.generation)
-      let placed = appListPlaced(
-        session, h.session, h.generation, &target, answer.sequence, answer.epoch, answer.run,
-        answer.applied, view.mainAxis().offset, answer.cancelled)
-      // A direct session records its refusal for the next take.
-      guard placed || !macCoreOffMain else { break }
-      scrollReports.answers.removeFirst()
-      sent = sent || placed
+      consumed += 1
     }
+    scrollReports.answers.removeFirst(consumed)
     return sent
   }
 }

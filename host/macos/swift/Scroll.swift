@@ -223,7 +223,7 @@ final class SceneScrollView: NSScrollView {
   private var nodeGeneration: UInt32? { host?.snapshot?.node(nodeId)?.generation }
 
   var wheelState = MacWheelState()
-  private var revealing = false
+  private var quietReveal = false
   private var revealTimer: Timer?
   fileprivate var measuredPort: CGSize = .zero
   private struct ListPosition {
@@ -771,10 +771,14 @@ final class SceneScrollView: NSScrollView {
 
   // Key repeat moves the clip in small steps without a live-scroll end notification.
   func revealPosition(_ point: CGPoint) {
-    revealing = true
+    // Core needs an end crossing before the next append, even inside the quiet interval.
+    let changesPin =
+      (listAnchor?.endSlack ?? 0) > 0
+      && leavesMeasuredEnd(at: contentView.scrollPosition.y) != leavesMeasuredEnd(at: point.y)
+    quietReveal = !changesPin
     contentView.scrollToPosition(point)
     reflectScrolledClipView(contentView)
-    revealing = false
+    quietReveal = false
     guard !isLiveScrolling, let host, host.scrollReports.skipped.contains(nodeId) else { return }
     let due = Date().addingTimeInterval(0.1)
     if let revealTimer, revealTimer.isValid {
@@ -822,7 +826,9 @@ final class SceneScrollView: NSScrollView {
       if !isLiveScrolling {
         // A wheel or key moves the clip without a live scroll. Its report is the reader's.
         inspectorReader = MacInspectorReader()
-        if !revealing && !movementNoticed { movementNoticed = beginPlacementGesture(live: false) }
+        if !quietReveal && !movementNoticed {
+          movementNoticed = beginPlacementGesture(live: false)
+        }
       } else if let end = placement?.end, end != .none {
         placement?.end = leavesMeasuredEnd(at: contentView.scrollPosition.y) ? .left : .held
       }
@@ -835,7 +841,7 @@ final class SceneScrollView: NSScrollView {
       return
     }
     host?.enqueueMacScroll(
-      self, allowQuiet: isLiveScrolling || revealing, interactive: isLiveScrolling)
+      self, allowQuiet: isLiveScrolling || quietReveal, interactive: isLiveScrolling)
   }
 
   func requestedTop(_ y: CGFloat, in range: CGRect, scale: CGFloat) -> CGFloat {
@@ -983,9 +989,7 @@ final class SceneScrollView: NSScrollView {
     return MacAppliedPlacement(generation: generation)
   }
 
-  /// Take this list's new placement request: a displacement less what this view
-  /// applied for its run, or the measured end. A gesture defers either until rest;
-  /// a newer gesture, a reveal or a move away can cancel an end (LLP 1172.002.001 D3).
+  // Each Delta carries the cumulative displacement since the run began (LLP 1172.002.001 D2).
   private func takePlacement(resting: Bool, leavingEnd: Bool? = nil) -> (shift: Double, end: Bool) {
     guard let generation = nodeGeneration,
       let row: ExactSceneScrollPlacement = host?.snapshot?.row(nodeId, .scrollplacement)
@@ -1032,7 +1036,6 @@ final class SceneScrollView: NSScrollView {
     return true
   }
 
-  /// A script moves the clip as a gesture would.
   func beginScriptedScroll() {
     guard !isLiveScrolling else { return }
     isLiveScrolling = true

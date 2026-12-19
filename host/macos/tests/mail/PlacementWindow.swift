@@ -3,20 +3,23 @@
 // (LLP 1172.002.001), on the worker and the main thread.
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
-    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
     func check(_ ok: Bool, _ message: @autoclosure () -> String) {
       if !ok { fatalError(message()) }
     }
     check(macCoreOffMain == expectsWorker, "wrong delivery path")
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
-    func expect(_ name: String, _ value: String) {
+    func wait(_ message: @autoclosure () -> String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
-      while find(name).flatMap({ host.snapshot?.text($0) }) != value {
-        if Date() > deadline { fatalError("\(name) expected \(value)") }
+      while true {
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        if ready() { return }
+        if Date() >= deadline { fatalError(message()) }
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
+    }
+    func expect(_ name: String, _ value: String) {
+      wait("\(name) expected \(value)") { find(name).flatMap { host.snapshot?.text($0) } == value }
     }
     func list(_ name: String) -> SceneScrollView {
       guard let id = find(name), let view = host.views[id] as? SceneScrollView else {
@@ -24,18 +27,19 @@ extension ExactMacAppDelegate {
       }
       return view
     }
-    // Returns the milliseconds until the list rests at `desired`.
-    @discardableResult func waitForOffset(_ name: String, _ desired: Double) -> Int {
-      let start = Date()
-      while abs(list(name).mainAxis().offset - desired) > 0.01 {
-        if Date().timeIntervalSince(start) > 4 {
-          fatalError("\(name) expected \(desired), got \(list(name).mainAxis())")
-        }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+    func waitForOffset(_ name: String, _ desired: Double) {
+      wait("\(name) expected \(desired), got \(list(name).mainAxis())") {
+        abs(list(name).mainAxis().offset - desired) <= 0.01
       }
-      return Int(Date().timeIntervalSince(start) * 1000)
     }
-    func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.3)) }
+    // The step appears after Core has processed the preceding scroll reports.
+    var step = 0
+    func settle() {
+      host.flushMacScrollReports()
+      step += 1
+      press("advance")
+      expect("step", "Step \(step)")
+    }
     func press(_ name: String) {
       guard let id = find(name), host.performAccessiblePress(id) else {
         fatalError("missing \(name)")
@@ -55,10 +59,10 @@ extension ExactMacAppDelegate {
       list("chat").mainAxis().maximum == 0, "the empty chat has a range \(list("chat").mainAxis())")
     press("fill")
     expect("counts", "14:40")
-    let fill = waitForOffset("chat", 360)
+    waitForOffset("chat", 360)
     press("add")
     expect("counts", "17:40")
-    let append = waitForOffset("chat", 480)
+    waitForOffset("chat", 480)
     move("chat", 100)
     settle()
     press("add")
@@ -134,7 +138,20 @@ extension ExactMacAppDelegate {
     chat.finishScrollSettle()
     settle()
     check(chat.mainAxis().offset == 1120, "rest overrode a later reveal \(chat.mainAxis())")
-    let path = expectsWorker ? "worker" : "main thread"
-    print("List placement on the \(path): first fill \(fill) ms, append \(append) ms")
+    // A reveal outside a gesture also leaves the end. Appending must keep
+    // the newly revealed row in view after the clip reports its position.
+    move("chat", 1240)
+    settle()
+    press("add")
+    expect("counts", "39:41")
+    waitForOffset("chat", 1360)
+    settle()
+    press("reveal")
+    waitForOffset("chat", 1280)
+    settle()
+    press("add")
+    expect("counts", "42:41")
+    settle()
+    check(chat.mainAxis().offset == 1280, "an append undid a reveal at rest \(chat.mainAxis())")
   }
 }

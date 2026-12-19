@@ -1348,7 +1348,7 @@ grow = [
   [43, "Separate zero-fill from executable bytes and weak system runtime links from required framework peers (LLP 1172.006 E9 and LLP 1172.008.003)."],
   [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
-  [60, "Enable and answer AppKit list placement requests through the worker, with each report's gesture (LLP 1172.002.001 D2, D3)."],
+  [50, "Carry AppKit list placement answers and gesture state through the worker (LLP 1172.002.001 D2, D3)."],
   [86, "Encode empty options as null in Swift module records and check the generated bindings and provider replies (LLP 1172.008.003 D4)."],
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
   [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
@@ -2156,7 +2156,6 @@ grow = [
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
   [-17, "Pass intrinsic width and height directly to the box solvers (LLP 1244 D2)."],
-  [21, "Carry AppKit placement acknowledgements and gesture epochs through the engine worker (LLP 1172.002.001 D2, D3)."],
   [198, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
@@ -4390,7 +4389,7 @@ grow = [
   [44, "Route local and text drops through the active AppKit window and its field editor (LLPs 1252 D3 and 1263.003 D2)."],
   [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
   [34, "Size AppKit dialog sheets within the presenting window, update their height in place and serialize nested presentations per window (LLP 1252 D3)."],
-  [177, "Apply and answer windowed list placement requests from the scene on AppKit, reports behind their notices (LLP 1172.002.001 D2, D3)."],
+  [177, "Apply AppKit list placements from the scene and send gesture notices and answers before scroll reports (LLP 1172.002.001 D2, D3)."],
   [6, "Accept the development handshake in debug drawing presenters (LLP 1231.000 D30)."],
   [-6, "Remove the Linux development handshake allowance from AppKit because the GTK trial has its own exception (LLP 1231.000 D30)."],
   [23, "Preserve native segment identifiers across selection, replacement and accessibility changes (LLP 1252 D3)."],
@@ -4518,5 +4517,5 @@ seeded = "cargo test -p exact-scroll-placement seeded_"
 interface = "engine/scroll-placement/src/lib.rs"
 ceiling = 329
 grow = [
-  [4, "Pin an empty list that follows its end and place its first page there (LLP 1172.002.001 D1)."],
+  [3, "Pin an empty list that follows its end and place its first page there (LLP 1172.002.001 D1)."],
 ]
