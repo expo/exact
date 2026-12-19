@@ -16,11 +16,12 @@ nothing.
 | Built-in | Web | iOS | Android | macOS | Linux |
 |---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | No | Yes | Yes | Yes | Yes |
+| `exactDelivery` | No | Accepted | Accepted | Accepted | Yes |
 | `openURL`, `share` | Yes | Yes | No | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | No | Yes | Accepted | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | No | No |
+| `wakelock` attribute | No | Yes | Yes | Yes | No |
+| `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
 | `audio` element | Yes | No | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
@@ -63,13 +64,48 @@ lists the fields of each resource.
 
 ## Read the app's release
 
-`exactDelivery()` gives the installed release of a native app, such as
-`version`, `buildNumber` and `staged`. `staged` is `true` when an update is
-ready to use. Call `deliveryActivate()` to switch to it. On Linux,
-`deliveryActivate()` and `deliveryCheck()` require a signed live-update
-setup (`host.linux.updates` in `app.json` and `delivery.json`) and are
-refused in standalone apps; `buildNumber` reads `host.linux.buildNumber` or
-`app.buildNumber` in `app.json` (or `--build-number` on a release build).
+On Linux, `exactDelivery()` gives the installed `version` and
+`buildNumber`. If you read `buildNumber`, set `host.linux.buildNumber`
+or `app.buildNumber` in `app.json` to a numeric string, or pass
+`--build-number` on a release build.
+
+With [live updates](../docs/site/pages/platforms/linux.md#signed-updates)
+enabled, `deliveryCheck()` checks for an update. When a compatible
+update is ready, `staged` turns `true` and `deliveryActivate()` switches
+to it. Standalone Linux apps and `"nextLaunch"` builds refuse both
+commands.
+
+On iOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
+`app.contract` to use `deliveryCheck()`. The app checks automatically
+after its first frame. Check Now uses the same origin and joins any check
+in progress. A verified update runs on the next launch.
+
+```contract
+type Update = { checkStatus: string, staged: bool, seq: number }
+
+component App:
+  resource release = exactDelivery() as shape Update
+  action check:
+    deliveryCheck()
+  view:
+    column:
+      button "Check Now" press=check
+      text release.checkStatus
+      if release.staged:
+        text "Update ready on next launch"
+```
+
+`checkStatus` starts at `"idle"`, becomes `"checking"`, then reports
+`"current"` for no change, `"selected"` for a verified update selected
+for next launch, or `"failed"` for a network or verification failure.
+A missing metadata file (HTTP 404) counts as no change. A failed check
+leaves any earlier selection in place. `staged` tells you whether a
+different release is selected. `seq` identifies the running release,
+with zero for the embedded app.
+
+Android and macOS refuse `deliveryCheck()`. On those hosts and on iOS,
+the version and build number stay empty and `deliveryActivate()` has
+no effect. The following example uses Linux live updates.
 
 ```contract
 type Delivery = {
@@ -152,8 +188,10 @@ component App:
 
 ## Keep the screen on
 
-Set `wakelock="screen"` on an element to keep the display on while the
-element shows on the screen. Set `wakelock="none"` to release it.
+Set `wakelock="screen"` on an element to keep the screen awake while the
+element is displayed on a visible route. Scrolling it out of view leaves
+the request in place if the element stays mounted. Set `wakelock="none"`
+to withdraw that element's request.
 
 ```contract
 component App:
@@ -161,6 +199,52 @@ component App:
     column wakelock="screen":
       text "Recipe step 3"
 ```
+
+On macOS, a visible window can keep the display awake even when another
+app has focus. Hiding, fully covering or minimizing the window withdraws
+its request.
+
+On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
+origin collection or has a nonempty `worlds` object in `app.json`. On iOS,
+it also refuses `wakelock` if the app has both a `canvas` element and a
+`data/Cargo.toml` file.
+
+## Lock the screen orientation
+
+In a standalone iOS app, set `orientationlock` on an element to request
+an orientation while the element is displayed on a visible route. iOS
+can decline to rotate.
+
+```contract
+component App:
+  view:
+    column orientationlock="portrait":
+      text "Scan the code"
+```
+
+`"portrait"` and `"landscape"` each allow both rotations. Add `-primary`
+or `-secondary` to pick one. `"natural"` requests upright portrait.
+`"current"` keeps the orientation the screen has when the request begins.
+If iOS hasn't reported one yet, Exact waits for the first reading.
+`"any"` adds no restriction. Hiding the element, removing it or setting
+`"none"` withdraws the request.
+
+Requests can only narrow the orientations the app and device allow.
+On iPhone, `orientation` in `app.json` limits that set. On iPad, the app
+allows all four orientations by default. If no allowed orientation
+satisfies every visible request, the app ignores the requests until
+the conflict clears.
+
+If `app.json` sets `orientation` to `"landscape"`, `exact check` rejects
+the portrait example above with `orientationlock-outside-manifest`.
+
+Put the request on the screen content. If you write `orientationlock`
+inside a `dialog` or popover in the same component, `exact check` reports
+`orientationlock-in-top-layer`. If a child component makes the request
+there, Exact ignores it.
+
+`exact check ios` also refuses `orientationlock` in the same apps where
+it refuses [`wakelock`](#keep-the-screen-on).
 
 ## Play video and audio
 

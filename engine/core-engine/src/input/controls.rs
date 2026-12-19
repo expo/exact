@@ -2,10 +2,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_core::{scene_delta::Properties, SlotId};
-#[cfg(all(
-    not(exact_core_product),
-    any(not(exact_native), feature = "development")
-))]
+#[cfg(not(exact_core_product))]
 pub(crate) use exact_core_plan::input_record;
 use exact_core_plan::vocab::PropId;
 use exact_engine_api::{Verdict, Write};
@@ -145,20 +142,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: crate::DataPath,
 {
-    pub(crate) fn deliver_control_event(
-        &mut self,
-        id: SlotId,
-        kind: EventKind,
-        payload: Value,
-        input_record: Value,
-        writes: &mut Vec<Write>,
-    ) -> Verdict {
-        let sample = self.prepare_input();
-        let session = self.session.as_mut().expect("mounted target");
-        let result = session.dispatch_control_event(id, kind, payload, input_record, sample);
-        self.finish_input(id, kind, result, writes)
-    }
-
     #[cfg(any(not(exact_core_product), exact_date_input))]
     fn control_events(&self, id: SlotId, commit: bool) -> (bool, bool) {
         use EventKind::{Change, Input};
@@ -181,8 +164,9 @@ where
     ) -> Verdict {
         use EventKind::{Change, Input};
         let (has_input, has_change) = events;
+        let args = [payload, record];
         if !has_input && has_change {
-            return self.deliver_control_event(id, Change, payload, record, writes);
+            return self.deliver_action_args(id, Change, &args, writes);
         }
         #[cfg(all(
             feature = "form-controls",
@@ -193,8 +177,7 @@ where
             .as_ref()
             .and_then(|s| s.open_modals()?.last())
             .cloned();
-        let verdict =
-            self.deliver_control_event(id, Input, payload.clone(), record.clone(), writes);
+        let verdict = self.deliver_action_args(id, Input, &args, writes);
         if verdict != Verdict::Accepted || !has_change {
             return verdict;
         }
@@ -219,8 +202,7 @@ where
         });
         if still_live {
             let refused_before = self.log.refused.len();
-            if self.deliver_control_event(id, Change, payload, record, writes) != Verdict::Accepted
-            {
+            if self.deliver_action_args(id, Change, &args, writes) != Verdict::Accepted {
                 self.log.refused.truncate(refused_before);
             }
         }
@@ -260,7 +242,9 @@ where
                 return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
             }
             #[cfg(feature = "form-controls")]
-            Dialog(input) => return self.dispatch_dialog(id, input, writes),
+            Dialog(input) => {
+                return self.dispatch_dialog(id, input, writes, |e| e.view.status.routed())
+            }
             #[cfg(feature = "form-controls")]
             _ => return self.dispatch_shown_control(node, id, action, writes),
             #[cfg(not(feature = "form-controls"))]
@@ -284,14 +268,18 @@ where
     }
 
     #[cfg(all(
-        feature = "form-controls",
-        not(any(exact_core_no_std, exact_native, exact_core_product))
+        any(
+            feature = "development",
+            all(feature = "form-controls", not(exact_native))
+        ),
+        not(any(exact_core_no_std, exact_core_product))
     ))]
-    fn dispatch_dialog(
+    pub(crate) fn dispatch_dialog(
         &mut self,
         invoker: SlotId,
         input: &exact_engine_api::DialogInput,
         writes: &mut Vec<Write>,
+        stale: impl Fn(&Self) -> bool,
     ) -> Verdict {
         use exact_core::scene_delta::StringProperty::{Id, SemanticTag};
         use EventKind::{Cancel, Close, Press};
@@ -311,7 +299,7 @@ where
             let dialog = s.shown_target(&engine.view.numbers, input.dialog, input.generation)?;
             let reader = s.reader();
             let props = reader.get(dialog)?.properties;
-            if engine.view.status.routed()
+            if stale(engine)
                 || s.open_modals()?.last() != input.top.as_ref()
                 || s.commands()
                     .iter()
@@ -394,7 +382,7 @@ where
     ) -> Verdict {
         use EventKind::Cancel;
         use Verdict::{Accepted, AppRefused, Dropped};
-        if !self.inspect.dev.as_ref().is_some_and(|dev| dev.authored) {
+        if !self.authored_test() {
             return AppRefused;
         }
         let session = self.session.as_ref().expect("mounted target");
@@ -432,7 +420,7 @@ where
                     && props.flag(PropId::Editable as u16) != Some(false)
             },
             files,
-            input_record(&Value::str(""), false, 0, "", None),
+            input_record(&Value::str(""), false, [0, 0], "none", "", None),
             writes,
         )
     }
@@ -540,17 +528,17 @@ where
         )
     }
 
-    /// Deliver hostless `Event::Press` to a `checkbox` or `switch` without a `press=` handler,
-    /// toggling its `checked` state and running `input` then `change` as native hosts do.
-    /// Excluded from `exact_native` builds because UIKit's `UISwitch` posts a trailing `Press`
-    /// from `.touchUpInside` after `.valueChanged` (`ControlInput`/`ControlChange`).
-    #[cfg(all(not(exact_core_product), not(exact_native)))]
+    /// A native switch sends input and change before its trailing press.
+    #[cfg(not(exact_core_product))]
     pub(super) fn dispatch_toggle_press(
         &mut self,
         id: SlotId,
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         use exact_core::scene_delta::StringProperty;
+        if !self.hostless_input() {
+            return None;
+        }
         let session = self.session.as_ref()?;
         let (Kind::Checkbox | Kind::Switch, _) = self.view.sites.site(session.core(), id)? else {
             return None;
@@ -564,7 +552,7 @@ where
             || props.flag(PropId::Checked as u16) != Some(true);
         let raw = props.owned(StringProperty::Value).ok().flatten();
         let value = Value::str(raw.as_deref().unwrap_or("on"));
-        let record = input_record(&value, next, 0, "", None);
+        let record = input_record(&value, next, [0, 0], "none", "", None);
         Some(self.deliver_input_then_change(
             id,
             events,

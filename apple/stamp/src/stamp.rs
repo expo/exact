@@ -303,41 +303,34 @@ pub fn assemble(
     }
     plist_opts.app_fonts = crate::plist::collect_bundled_fonts(req.app_dir, &compiled.plan);
 
-    write_file_mode(
-        &bundle_path.join("Info.plist"),
-        render_info_plist(&plist_opts).as_bytes(),
-        false,
-    )?;
-    write_file_mode(
-        &bundle_path.join("PrivacyInfo.xcprivacy"),
+    let write = |name: &str, bytes: &[u8]| write_file_mode(&bundle_path.join(name), bytes, false);
+    write("Info.plist", render_info_plist(&plist_opts).as_bytes())?;
+    write(
+        "PrivacyInfo.xcprivacy",
         compiled.classification.privacy_manifest.as_bytes(),
-        false,
     )?;
-    write_file_mode(&bundle_path.join("hello.plan"), &compiled.plan_bytes, false)?;
+    write("hello.plan", &compiled.plan_bytes)?;
     if let Some(stacks_json) = crate::plist::serialize_custom_font_stacks(&compiled.plan) {
-        write_file_mode(&bundle_path.join("font-stacks.json"), &stacks_json, false)?;
+        write("font-stacks.json", &stacks_json)?;
     }
     if !vector_data.is_empty() {
-        write_file_mode(&bundle_path.join("vectors.bin"), &vector_data, false)?;
+        write("vectors.bin", &vector_data)?;
     }
     let sites = compiled
         .map
         .development_table(&compiled.plan_bytes, req.app_dir)
         .map_err(|e| StampError::new("stamp.sites-failed", e))?;
-    write_file_mode(&bundle_path.join("hello.sites"), &sites, false)?;
+    write("hello.sites", &sites)?;
     if interim {
         let sel = compiled
             .map
             .selection_table(&compiled.plan_bytes, req.app_dir)
             .map_err(|e| StampError::new("stamp.selections-failed", e))?;
-        write_file_mode(&bundle_path.join("hello.selections"), &sel, false)?;
+        write("hello.selections", &sel)?;
     }
-    if req.app_dir.join("assets").is_dir() {
-        copy_dir_confined(
-            &req.app_dir.join("assets"),
-            &bundle_path.join("assets"),
-            false,
-        )?;
+    let assets = req.app_dir.join("assets");
+    if assets.is_dir() {
+        copy_dir_confined(&assets, &bundle_path.join("assets"), false)?;
         bake_svg_images(&bundle_path, &compiled.map)?;
     }
     copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
@@ -493,12 +486,8 @@ pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), S
         }
         let data = read_no_follow(&source)?;
         // The compiler also accepts raster files with an SVG extension.
-        if !data
-            .strip_prefix(b"\xef\xbb\xbf")
-            .unwrap_or(&data)
-            .trim_ascii_start()
-            .starts_with(b"<")
-        {
+        let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data);
+        if !xml.trim_ascii_start().starts_with(b"<") {
             continue;
         }
         let fail = |reason: String| {
@@ -516,7 +505,7 @@ pub fn bake_svg_images(bundle: &Path, map: &contract::SourceMap) -> Result<(), S
                 resolve_string: Box::new(|_, _, _| None),
             },
         };
-        let tree = usvg::Tree::from_data(&data, &usvg::Options::default(), &resolvers)
+        let tree = usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers)
             .map_err(|e| fail(e.to_string()))?;
         let size = tree.size().to_int_size();
         let edge = size.width().max(size.height());

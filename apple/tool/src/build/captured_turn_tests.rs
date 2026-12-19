@@ -16,6 +16,34 @@ fn drive_links((header, swift): &(String, String)) -> (bool, bool) {
 }
 
 #[test]
+fn image_take_selects_paired_only_when_reports_selected() {
+    for (reports, accessible, expected) in [
+        (false, false, "exact_images_clock_shown_take"),
+        (false, true, "exact_images_clock_shown_take_accessible"),
+        (true, false, "exact_images_clock_shown_take_paired"),
+        (
+            true,
+            true,
+            "exact_images_clock_shown_take_accessible_paired",
+        ),
+    ] {
+        let (_, swift) = emit(
+            true,
+            LinkSelection {
+                reports,
+                companion: true,
+                accessible,
+                ..Default::default()
+            },
+        );
+        assert!(
+            swift.contains(&format!("let exact_session_take = {expected}\n")),
+            "reports={reports} accessible={accessible}: {swift}"
+        );
+    }
+}
+
+#[test]
 fn captured_products_select_turn_record_inspection_only_outside_device_release() {
     for clock in [false, true] {
         for companion in [false, true] {
@@ -65,6 +93,37 @@ fn canvas_clock_links_do_not_emit_a_turn_record_reader() {
         assert_eq!(swift.contains("let exact_session_deadline = "), clock);
         assert_eq!(drive_links(&(header, swift)), (false, false));
     }
+}
+
+#[test]
+fn captured_dialog_links_only_sheet_measurement_without_navigation() {
+    let plan = |role: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    dialog id="sample" {role}:
+      text "Content"
+      button "Close" commandfor="sample" command="close"
+"#
+        ))
+        .unwrap()
+    };
+    let links = |role: &str| {
+        emit(
+            true,
+            LinkSelection {
+                native: true,
+                dialog_sheet: crate::selection::dialog_sheet(&plan(role)),
+                ..Default::default()
+            },
+        )
+        .1
+    };
+    let sheet = links("");
+    assert!(sheet.contains("exact_session_update_controller ="));
+    assert!(sheet.contains("exact_session_update_owner ="));
+    assert!(!sheet.contains("exact_session_set_modal_bounds"));
+    assert!(!links("role=\"alertdialog\"").contains("exact_session_update_owner"));
 }
 
 #[test]

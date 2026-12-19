@@ -547,7 +547,7 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
 
     // W1 seed: forcing unanimated pop MUST fail main and modal pop animation checks.
     let pop_seed_src = nav_src.replace(
-        "nav.popViewController(animated: !UIAccessibility.isReduceMotionEnabled)",
+        "nav.popViewController(animated: animated)",
         "nav.popViewController(animated: false)",
     );
     assert_ne!(pop_seed_src, nav_src);
@@ -829,8 +829,23 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         assert!(push.is_empty(), "push failures: {push:?}");
         let missing = run_probe(&mut device, &push_seed, &["--only=push"])?;
         assert!(
-            missing.iter().any(|f| f.contains("missing native push")),
+            missing
+                .iter()
+                .any(|f| f == "missing native push in the detail column"),
+            "the split detail did not detect a disabled push: {missing:?}"
+        );
+        assert!(
+            missing
+                .iter()
+                .any(|f| f == "missing native push between retained and new controllers"),
             "{missing:?}"
+        );
+        let missing = run_probe(&mut device, &pop_seed, &["--only=push"])?;
+        assert!(
+            missing
+                .iter()
+                .any(|f| f == "missing native pop in the detail column"),
+            "the split detail did not detect a disabled pop: {missing:?}"
         );
         // The drag uses a synthetic presenter. Start the real sheet checks with a fresh root.
         let drag = run_probe(&mut device, &control, &["--only=sheet_drag"])?;
