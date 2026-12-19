@@ -5914,6 +5914,14 @@
     [
       "toggle",
       41
+    ],
+    [
+      "selection-change",
+      44
+    ],
+    [
+      "range-replacement",
+      45
     ]
   ],
   "geometry_events": [
