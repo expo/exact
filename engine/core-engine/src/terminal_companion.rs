@@ -220,6 +220,7 @@ pub struct TerminalCompanion {
     pub revision: u64,
     pub open_modals: Vec<String>,
     pub nodes: BTreeMap<u32, TerminalNodeMeta>,
+    pub insets: BTreeMap<u32, [f32; 4]>,
     pub scopes: BTreeMap<u32, exact_core_plan::paint::ColourScope>,
 }
 
@@ -523,6 +524,7 @@ where
                 || paint.as_ref().and_then(|p| p.glass_tint) != prev.glass_tint
                 || paint.as_ref().and_then(|p| tint(row, p)) != prev.tint
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
+                || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
             {
                 return true;
@@ -1052,6 +1054,7 @@ where
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut nodes = BTreeMap::new();
+        let mut insets = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut sheets = Vec::new();
         let plain = TerminalNodeMeta::plain();
@@ -1147,6 +1150,8 @@ where
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);
+                } else if let Some(edges) = ext.content_insets() {
+                    insets.insert(node_num, edges);
                 }
             }
             use exact_scene::{flag, Kind};
@@ -1182,6 +1187,7 @@ where
             revision,
             open_modals,
             nodes,
+            insets,
             scopes,
         }
     }
