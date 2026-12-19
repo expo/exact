@@ -548,3 +548,24 @@ fn retiring_whole_chunks_skips_individual_membership_tests() {
     assert!(scene.sides.labels.keys().copied().eq(65..=128));
     assert_eq!(scene.work.finish().retirement_searches, 0);
 }
+
+#[test]
+fn scattered_departures_probe_only_the_five_removed_keys() {
+    for width in [512, 4096] {
+        let mut scene = Snapshot::default();
+        for node in 1..=width {
+            let row = Label { node, ..Default::default() };
+            scene.sides.labels.insert(node.into(), (row, String::new()));
+        }
+        let gone = [1, 65, 129, 193, width].into_iter().collect();
+        scene.reset_work();
+        assert_eq!(scene.sides.remove_nodes(&gone), 5);
+        assert!(scene
+            .sides
+            .labels
+            .keys()
+            .copied()
+            .eq((1..=width).filter(|id| !gone.contains(id)).map(u64::from)));
+        assert_eq!(scene.work.finish().retirement_searches, 0);
+    }
+}

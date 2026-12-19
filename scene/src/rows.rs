@@ -6,7 +6,7 @@
 //!
 //! Keep mutations out of the table visitors so the linker can fold identical code
 //! for records with the same layout.
-use crate::sides::in_runs_cursor;
+use crate::sides::{in_runs_cursor, GoneSet};
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::ops::Index;
@@ -656,12 +656,13 @@ impl<R> Rows<R> {
         }
     }
 
-    /// Remove all keys covered by sorted, disjoint inclusive runs in one chunk-level pass.
+    /// Drop fully covered chunks and filter only the boundaries of each run.
     #[inline(never)]
-    pub(crate) fn remove_runs(&mut self, runs: &[(u32, u32)])
+    pub(crate) fn remove_runs(&mut self, gone: &GoneSet)
     where
         R: Clone,
     {
+        let runs = gone.runs();
         if runs.is_empty() {
             return;
         }
@@ -669,10 +670,11 @@ impl<R> Rows<R> {
             self.remove_range(u64::from(runs[0].0), u64::from(runs[0].1));
             return;
         }
-        // A few distant removals need only their boundary chunks.
-        if runs.len() <= 4 && runs.len() < self.len() / CHUNK_CAP {
-            for &(first, last) in runs {
-                self.remove_range(first.into(), last.into());
+        // Distant keys can span the entire table. Probe them individually
+        // when that visits fewer chunks than a scan.
+        if gone.len() < self.chunk_count() {
+            for &id in gone.iter() {
+                self.remove(&u64::from(id));
             }
             return;
         }

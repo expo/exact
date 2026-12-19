@@ -524,7 +524,7 @@ impl Sides {
                 let gone_len = self.gone.len();
                 self.reads += held_len.min(gone_len);
                 #[cfg(any(test, exact_chunked_rows))]
-                held.remove_runs(self.gone.runs());
+                held.remove_runs(self.gone);
                 #[cfg(not(any(test, exact_chunked_rows)))]
                 if held_len < gone_len {
                     held.retain(|&key, _| !self.gone.contains(key as u32));
