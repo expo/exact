@@ -82,10 +82,9 @@ fn presentation_refusals(plan: &Plan) -> (Vec<MacosAdmissionRefusal>, bool) {
             exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Appkit);
         for issue in issues {
             let node = exact_plan::NodesId(issue.site);
-            let site = match issue.binding {
-                Some(id) => AdmissionSite::NodeBinding(node, id),
-                None => AdmissionSite::Node(node),
-            };
+            let site = issue.binding.map_or(AdmissionSite::Node(node), |id| {
+                AdmissionSite::NodeBinding(node, id)
+            });
             out.push(MacosAdmissionRefusal {
                 sites: BTreeSet::from([site]),
                 key: Some("host.macos.vector".into()),
