@@ -538,6 +538,7 @@ func appTransportProbeMetrics(_ host: SessionView) -> [String: Any]? {{
 
     let observer = if selected.archive_plan.wall_clock {
         link_wall_clock(header, swift, selected.worker_engine, selected.origin);
+        swift.push_str(include_str!("../swift/WallClock.swift"));
         "observeWallClock(host)"
     } else {
         ""

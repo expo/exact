@@ -523,6 +523,7 @@ impl Selected {
     ) {
         if self.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock) {
             link_wall_clock(header, registry, worker, false);
+            *registry += include_str!("../../../swift/WallClock.swift");
         }
     }
 
@@ -684,7 +685,7 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
     })
 }
 
-/// Bind the wall observer to the object that owns this session's engine.
+/// Bind the wall clock refresh entry to the object that owns this session's engine.
 pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, origin: bool) {
     let owner = match (origin, worker) {
         (true, _) => "origin_view",
@@ -694,7 +695,6 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
     let entry = format!("exact_{owner}_refresh_wall_clock");
     *header += &format!("bool {entry}(void *);\n");
     *swift += &format!("let refreshSessionWallClock = {entry}\n");
-    *swift += include_str!("../../../swift/WallClock.swift");
 }
 
 /// The directory, under a product's own, that its session archive is built in, and the
