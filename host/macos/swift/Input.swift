@@ -383,11 +383,13 @@ final class ExactWindow: NSWindow {
   }
 
   override func selectKeyView(following view: NSView) {
+    defer { revealMacKeyView(sessionView, from: view) }
     if sessionView?.traverseContent(from: view, forward: true) == true { return }
     super.selectKeyView(following: view)
   }
 
   override func selectKeyView(preceding view: NSView) {
+    defer { revealMacKeyView(sessionView, from: view) }
     if sessionView?.traverseContent(from: view, forward: false) == true { return }
     super.selectKeyView(preceding: view)
   }
@@ -415,6 +417,5 @@ final class ExactWindow: NSWindow {
     super.resignKey()
     // Update visual window key state without blurring logical text-field focus (`LLP 1252` D3.3).
     sessionView?.isWindowKey = false
-    if let sessionView { deactivateAppWindowMenus(sessionView) }
   }
 }
