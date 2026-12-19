@@ -78,19 +78,17 @@ struct MacInlineRuns: Hashable {
 }
 "#);
     }
-    swift_link!(
-        swift,
-        selected.hrefs && (selected.inline_paragraphs || selected.origin),
-        "InlineLinks",
+    swift.push_str(if selected.hrefs && (selected.inline_paragraphs || selected.origin) {
+        include_str!("../swift/InlineLinks.swift")
+    } else {
         r#"struct MacInlineHits {
   @inline(__always) func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
 "#
-    );
-    swift_link!(
-        swift,
-        selected.text_selection && selected.native_hints,
-        "SelectableParagraph",
+    });
+    swift.push_str(if selected.text_selection && selected.native_hints {
+        include_str!("../swift/SelectableParagraph.swift")
+    } else {
         r#"
 @MainActor enum MacParagraph {
   @inline(__always) static func display(_ reader:NSTextView, _ text:NSAttributedString) {}
@@ -98,7 +96,7 @@ struct MacInlineRuns: Hashable {
   @inline(__always) static func configure(_ view: SceneTextView, _ snapshot: Snapshot, _ id: UInt32, _ enabled: Bool, _ pointerNone: Bool) {}
 }
 "#
-    );
+    });
     swift.push_str(if selected.gradient && selected.native_hints {
         include_str!("../../../apple/gradient/NativeGradient.swift")
     } else {
@@ -137,10 +135,9 @@ struct MacFades {
 "#,
         );
     }
-    swift_link!(
-        swift,
-        selected.transform,
-        "Transform",
+    swift.push_str(if selected.transform {
+        include_str!("../swift/Transform.swift")
+    } else {
         r#"
 extension Revision { var macTransformNodes: EmptyCollection<UInt32> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
@@ -150,7 +147,7 @@ extension Revision { var macTransformNodes: EmptyCollection<UInt32> { .init() } 
   return true
 }
 "#
-    );
+    });
     swift.push_str(if selected.layout_transitions && selected.worker_engine {
         header.push_str("bool exact_worker_frame_resized(void *);\n");
         r#"
@@ -715,16 +712,12 @@ func findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) 
         let intent = if selected.worker_engine {
             header.push_str("void *exact_worker_create_mac_window(void *, uint64_t, bool, bool, float, float, float, void *, ExactWorkerCtxCreate, ExactWorkerCtxDrop, ExactWorkerStyledMeasure);\n");
             header.push_str("uint32_t exact_worker_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);\n");
-            if selected.worker_needs_faces() {
-                crate::links::emit_font_seed(selected, swift);
-                swift.push_str(r#"  return exact_worker_create_mac_window(app, id, primary, rooted, w, h, font, Unmanaged.passRetained(seed).toOpaque(), nil, dropMacFontSeed, measureMacFontSeed)
-}
-"#);
+            let fonts = if selected.worker_needs_faces() {
+                "Unmanaged.passRetained(makeMacFontSeed()).toOpaque(), nil, dropMacFontSeed, measureMacFontSeed"
             } else {
-                swift.push_str(r#"  return exact_worker_create_mac_window(app, id, primary, rooted, w, h, font, nil, createWorkerCoreTextContext, dropWorkerCoreTextContext, measureWorkerCoreText)
-}
-"#);
-            }
+                "nil, createWorkerCoreTextContext, dropWorkerCoreTextContext, measureWorkerCoreText"
+            };
+            swift.push_str(&format!("  return exact_worker_create_mac_window(app, id, primary, rooted, w, h, font, {fonts})\n}}\n"));
             "exact_worker_take_window_intent"
         } else {
             swift.push_str(
@@ -757,10 +750,8 @@ func findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) 
     registry.checkOpening(host, epoch: exact_app_auth_epoch(host.appHandle))
   else { return }
   while true {
-    var urlPtr: UnsafePointer<UInt8>?
-    var urlLen = 0
-    var tgtPtr: UnsafePointer<UInt8>?
-    var tgtLen = 0
+    var urlPtr, tgtPtr: UnsafePointer<UInt8>?
+    var urlLen = 0, tgtLen = 0
     var flag = false
     var epoch: UInt64 = 0
     let kind = "#,
@@ -776,9 +767,9 @@ func findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) 
       registry.appHandle = app.appHandle
       _ = registry.openAuxiliaryWindow(
         planData: app.planData, url: url, title: host.window?.title ?? "Exact",
-        size: host.bounds.size.width > 100 ? host.bounds.size : NSSize(width: 680, height: 500),
+        size: host.frame.width > 100 ? host.frame.size : NSSize(width: 680, height: 500),
         targetId: target?.isEmpty == true ? nil : target, reuse: flag, epoch: epoch)
-    } else if kind == 2, !host.isPrimaryWindow {
+    } else if kind == 2 && !host.isPrimaryWindow {
       if flag { host.window?.close() } else { host.window?.performClose(nil) }
       return
     }
@@ -1058,10 +1049,9 @@ extension ExactWindow {
         );
     }
 
-    swift_link!(
-        swift,
-        selected.pointer,
-        "Pointer",
+    swift.push_str(if selected.pointer {
+        include_str!("../swift/Pointer.swift")
+    } else {
         r#"struct MacPointerTarget {
   var hits: Bool { false }
   var listens: Bool { false }
@@ -1077,7 +1067,7 @@ struct MacPointerInput {
 @inline(__always) func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#
-    );
+    });
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
     if selected.opening_keys || selected.editor_keys || selected.pointer || selected.shortcuts {
         swift.push_str("    if let host = sessionView, let session = host.session {\n");
@@ -1178,13 +1168,7 @@ struct MacPointerInput {
         }
         swift.push_str("@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n");
         if selected.ordered_keys {
-            swift.push_str(
-                r#"  if update.kind == 9 {
-    host.shortcutInput.finish(host, update.request)
-    return
-  }
-"#,
-            );
+            swift.push_str("  if update.kind == 9 { return host.shortcutInput.finish(host, update.request) }\n");
         }
         if selected.context_menus && selected.dialogs {
             swift.push_str(
@@ -1203,7 +1187,15 @@ struct MacPointerInput {
         swift.push_str("struct AppWindowUpdates { @inline(__always) func drain(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool { true } }\n");
     }
 
-    if selected.host_commands && !selected.worker_engine && !selected.origin && !selected.no_std {
+    if !selected.host_commands {
+        swift.push_str("@inline(__always) ");
+    }
+    swift.push_str("@MainActor func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ shown: ExactSceneAcknowledgement? = nil) {\n");
+    if selected.worker_engine && selected.host_commands {
+        swift.push_str(
+            "  if var ack = shown { _ = host.windowUpdates.drain(host, session, &ack) }\n",
+        );
+    } else if selected.host_commands && !selected.origin && !selected.no_std {
         let prefix = selected.session_prefix();
         if selected.captured.is_some() {
             header.push_str(&format!(
@@ -1211,38 +1203,21 @@ struct MacPointerInput {
                  uint32_t {prefix}acknowledge_host_commands(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t));\n"
             ));
         }
-        for (name, parameter, call) in [
-            ("drain", "", "take_host_commands(session, buf)"),
-            (
-                "acknowledge",
-                ", _ ack: inout ExactSceneAcknowledgement",
-                "acknowledge_host_commands(session, &ack, buf)",
-            ),
-        ] {
-            swift.push_str(&format!(
-                r#"func {name}AppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer{parameter}) {{
-  var cmds: [(UInt32, UInt32)] = []
-  _ = withUnsafeMutablePointer(to: &cmds) {{ buf in
-    {prefix}{call} {{ ctx, kind, arg in
-      ctx!.assumingMemoryBound(to: [(UInt32, UInt32)].self).pointee.append((kind, arg))
+        swift.push_str(&format!(
+            r#"  var commands: [(UInt32, UInt32)] = []
+  let receive: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void = {{ ctx, kind, arg in
+    ctx!.assumingMemoryBound(to: [(UInt32, UInt32)].self).pointee.append((kind, arg))
+  }}
+  withUnsafeMutablePointer(to: &commands) {{ buffer in
+    if var ack = shown {{
+      _ = {prefix}acknowledge_host_commands(session, &ack, buffer, receive)
+    }} else {{
+      _ = {prefix}take_host_commands(session, buffer, receive)
     }}
   }}
-  if !cmds.isEmpty {{
-    host.applyMacHostCommands(cmds)
-  }}
-}}
+  if !commands.isEmpty {{ host.applyMacHostCommands(commands) }}
 "#
-            ));
-        }
-    } else {
-        swift.push_str("@inline(__always) func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n");
-        swift.push_str(if selected.worker_engine && selected.host_commands {
-            r#"@MainActor func acknowledgeAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) {
-  _ = host.windowUpdates.drain(host, session, &ack)
-}
-"#
-        } else {
-            "@inline(__always) func acknowledgeAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) {}\n"
-        });
+        ));
     }
+    swift.push_str("}\n");
 }

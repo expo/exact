@@ -702,7 +702,7 @@ final class SceneTextView: MacTextBase, MacBorderSurface {
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    let scale = window?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(self, window?.backingScaleFactor ?? 2.0)
     if scale != cachedScale { layer?.contentsScale = scale }
     if macCoreOffMain || scale != cachedScale { invalidateImage() }
   }
@@ -721,7 +721,8 @@ final class SceneTextView: MacTextBase, MacBorderSurface {
       edgeLayers?.layout(self)
       return
     }
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(
+      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     if cachedImage == nil || cachedSize != bounds.size || cachedScale != scale {
       needsDisplay = true
     }
@@ -747,7 +748,8 @@ final class SceneTextView: MacTextBase, MacBorderSurface {
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(
+      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     // Let Core Text convert the ink once, before rasterization. Otherwise
     // the layer commit converts every pixel of every new list label.
     let space: CGColorSpace
