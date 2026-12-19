@@ -4,14 +4,14 @@ pub mod record;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Catalogue {
-    Appkit,
+    Desktop,
     Android,
     Uikit,
 }
 
-/// AppKit needs a literal name and fixed geometry.
+/// AppKit and GTK need a literal name and fixed geometry.
 pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
-    bake_catalogue(plan, Catalogue::Appkit)
+    bake_catalogue(plan, Catalogue::Desktop)
 }
 
 /// Android reads the name from the scene and draws fixed geometry.
