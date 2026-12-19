@@ -20,8 +20,15 @@ fn wall_time(date: SystemTime, elapsed: f64) -> Result<WallTime, String> {
     })
 }
 
-fn seed_wall(launch: &mut Launch, date: SystemTime, elapsed: f64) -> Result<(), String> {
-    launch.time = Some(wall_time(date, elapsed)?);
+fn seed_wall(
+    launch: &mut Launch,
+    sample: impl FnOnce() -> (SystemTime, f64),
+) -> Result<(), String> {
+    if launch.time.is_some() {
+        return Ok(());
+    }
+    let (date, elapsed) = sample();
+    launch.time = Some(wall_time(date, launch.clock.unwrap_or(0.) + elapsed)?);
     #[cfg(target_os = "macos")]
     launch
         .place
@@ -48,7 +55,7 @@ pub(super) fn refresh_wall(
     Ok(())
 }
 
-fn open_location(engine: &mut Collecting, url: &str) -> Result<String, String> {
+pub(super) fn open_location(engine: &mut Collecting, url: &str) -> Result<String, String> {
     engine
         .open(url)
         .map_err(|error| format!("unknown location {url}: {error:?}; open exact3:///"))
@@ -64,13 +71,7 @@ pub(super) fn open_wall(
         return open_location(engine, url);
     }
     extending_launch(
-        |launch| {
-            if launch.time.is_none() {
-                let (date, elapsed) = sample();
-                seed_wall(launch, date, launch.clock.unwrap_or(0.) + elapsed)?;
-            }
-            Ok(())
-        },
+        |launch| seed_wall(launch, sample),
         || open_location(engine, url),
     )?
 }
@@ -143,13 +144,7 @@ pub(super) fn open_clocked(
         engine,
         url,
         elapsed,
-        |launch, offset, elapsed| {
-            if launch.time.is_none() {
-                let (date, at) = bracket_wall(elapsed, &mut wall);
-                seed_wall(launch, date, offset + at)?;
-            }
-            Ok(())
-        },
+        |launch, elapsed| seed_wall(launch, || bracket_wall(elapsed, &mut wall)),
         #[cfg(test)]
         seed,
     )
@@ -165,7 +160,7 @@ pub(super) fn open_monotonic(
         engine,
         url,
         elapsed,
-        |_, _, _| Ok(()),
+        |_, _| Ok(()),
         #[cfg(test)]
         seed,
     )
@@ -191,7 +186,7 @@ fn open_live<S: FnMut() -> f64 + 'static>(
     engine: &mut Collecting,
     url: &str,
     mut elapsed: S,
-    facts: impl FnOnce(&mut Launch, f64, &mut S) -> Result<(), String>,
+    facts: impl FnOnce(&mut Launch, &mut S) -> Result<(), String>,
     #[cfg(test)] seed: Option<Seed>,
 ) -> Opened {
     if engine.is_open() {
@@ -203,7 +198,7 @@ fn open_live<S: FnMut() -> f64 + 'static>(
     let opened = extending_launch(
         |launch| {
             offset = launch.clock.unwrap_or(0.);
-            facts(launch, offset, &mut elapsed)?;
+            facts(launch, &mut elapsed)?;
             let reading = elapsed();
             #[cfg(test)]
             if seed == Some(Seed::UncheckedRange) {

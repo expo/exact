@@ -29,8 +29,8 @@ use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
 use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
 use exact_engine_api::*;
 use exact_origin_state::{
-    time::WallSample, DrawRefusal, Field, Head, Op, OriginAnswer, OriginCounts, OriginState,
-    OriginWork, Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
+    time, DrawRefusal, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork, Point,
+    PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
 };
 use exact_plan::collection::{Admission, CollectionPlan, Declaration, SERVED};
 use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
@@ -485,9 +485,9 @@ impl Collecting {
     }
 
     /// Current wall-clock host facts (`epoch_at_zero`, `utc_offset`).
-    pub fn wall_time(&self) -> exact_origin_state::time::WallTime {
+    pub fn wall_time(&self) -> time::WallTime {
         let (epoch_at_zero, utc_offset) = self.engine.wall_time();
-        exact_origin_state::time::WallTime {
+        time::WallTime {
             epoch_at_zero,
             utc_offset,
         }
@@ -499,7 +499,7 @@ impl Collecting {
     }
 
     /// Publish one desktop wall sample without changing the elapsed clock or launch seed.
-    pub fn refresh_wall_clock(&mut self, sample: &WallSample) -> Verdict {
+    pub fn refresh_wall_clock(&mut self, sample: &time::WallSample) -> Verdict {
         self.turn(|engine| {
             engine.update_host_facts(|facts| {
                 facts.epoch_at_zero = sample.time.epoch_at_zero;
@@ -940,16 +940,9 @@ impl Collecting {
         open_fn: impl FnOnce(&mut CoreEngine, &str) -> Result<String, Refusal>,
     ) -> Result<String, Refusal> {
         if !self.engine.is_open() {
-            let start = exact_origin_state::time::launch_clock();
-            let start =
-                if start.is_finite() && (0.0..=exact_origin_state::MAX_CLOCK_MS).contains(&start) {
-                    start
-                } else {
-                    0.0
-                };
-            self.engine.set_boot_clock(start);
-            let wall = exact_origin_state::time::launch_time();
-            let place = exact_origin_state::time::launch_place();
+            self.engine.set_boot_clock(time::launch_clock());
+            let wall = time::launch_time();
+            let place = time::launch_place();
             if wall != Default::default() || place.is_some() {
                 self.engine.update_host_facts(|facts| {
                     facts.epoch_at_zero = wall.epoch_at_zero;
@@ -963,11 +956,7 @@ impl Collecting {
                 });
             }
         }
-        let before = self.engine.next_turn_index();
-        let opened = open_fn(&mut self.engine, url);
-        self.after_turns(before);
-        self.publish_owed();
-        let opened = opened?;
+        let opened = self.turn(|engine| open_fn(engine, url))?;
         if let Some(pending) = self.pending.take() {
             let height = self.viewport.height as f64;
             let state = OriginState::new(

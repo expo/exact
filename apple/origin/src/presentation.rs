@@ -363,13 +363,7 @@ fn location<'a>(url: *const u8, len: usize) -> Result<std::borrow::Cow<'a, str>,
 }
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
-    s.call(|engine| {
-        let url = location(url, len)?;
-        engine
-            .open(&url)
-            .map_err(|e| format!("unknown location {url}: {e:?}; open exact3:///"))
-    })
-    .is_some()
+    s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
 });
 
 #[cfg(target_os = "macos")]
