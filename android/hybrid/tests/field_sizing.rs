@@ -105,16 +105,22 @@ fn only_content_sizing_selects_the_growing_editor_without_expanding_paged_code()
         "field-sizing=\"fixed\" must not select growing textarea support (P9)"
     );
 
-    let mut growing = composer();
-    growing
-        .code_mut()
-        .resize(64 * 1024, exact_plan::Opcode::Return as u8);
-    let growing =
-        exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&growing.encode())
-            .unwrap();
-    assert!(growing.is_code_paged());
+    let growing = composer();
     assert!(exact_core_link::plan_uses_growing_textarea(&growing));
-    assert!(!growing.is_code_materialized());
+
+    if exact_plan::code_pool::PAGING_AVAILABLE {
+        use exact_plan::{table_id, Opcode, Plan};
+        for (mut plan, selected) in [(fixed, false), (growing, true)] {
+            plan.code_mut().resize(65_537, Opcode::Return as u8);
+            let paged = Plan::decode_admitted::<{ table_id::ALL_MASK }>(&plan.encode()).unwrap();
+            assert!(paged.is_code_paged());
+            assert_eq!(
+                exact_core_link::plan_uses_growing_textarea(&paged),
+                selected
+            );
+            assert!(!paged.is_code_materialized());
+        }
+    }
 
     // The D8 build removes the stub facade before packaging.
     let stub = fs::read_to_string(
