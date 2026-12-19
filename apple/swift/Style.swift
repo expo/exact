@@ -522,7 +522,6 @@ extension SessionView {
       removePaintLayer(id)
       if let card {
         if view.backgroundColor != card { view.backgroundColor = card }
-        if view.layer.mask != nil { return }
       } else {
         let bg = packedColour(p.background_light, p.background_dark).cgColor
         if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
@@ -536,7 +535,8 @@ extension SessionView {
         view.layer.masksToBounds = false
       }
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      clipBoxCorners(id, nil, fallbackRadius: r)
+      // UIKit draws the material using the view radius. The mask clips its contents.
+      if card == nil { clipBoxCorners(id, nil, fallbackRadius: r) }
       return
     }
     clearDirectBackground()

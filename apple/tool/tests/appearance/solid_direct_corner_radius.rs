@@ -205,6 +205,7 @@ struct SolidDirectCornerMain {
     let path = (box.layer.mask as? CAShapeLayer)?.path
     check(
       box.backgroundColor == .secondarySystemGroupedBackground && host.layers[1] == nil
+        && box.layer.cornerRadius == 16
         && path?.contains(CGPoint(x: 1, y: 1)) == false
         && path?.contains(CGPoint(x: 60, y: 40)) == true,
       "clipped inspector card must retain its dynamic view background and rounded mask"
@@ -279,12 +280,25 @@ fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
     let masked_bin = tmp.path().join("masked_card_seed");
     compile_swift(&[&seeded_path, &harness_path], &masked_bin, false);
 
+    let square = style_src.replacen("if card == nil { clipBoxCorners", "do { clipBoxCorners", 1);
+    assert_ne!(square, style_src);
+    fs::write(&seeded_path, square).unwrap();
+    let square_bin = tmp.path().join("square_card_seed");
+    compile_swift(&[&seeded_path, &harness_path], &square_bin, false);
+
     let sim = Simulator::fresh_named("solid-direct-radius").expect("owned simulator");
     let run = |path: &Path| simctl(&["spawn", &sim.id, path.to_str().unwrap()]);
     let stdout = run(&bin).expect("a solid box keeps its rounded corners");
     assert!(
         stdout.contains("SOLID_DIRECT_CORNER_RADIUS_PASSED"),
         "missing pass marker in {stdout}"
+    );
+    let square_failure = run(&square_bin)
+        .expect_err("the material needs a corner radius")
+        .to_string();
+    assert!(
+        square_failure.contains("clipped inspector card"),
+        "{square_failure}"
     );
     let mask_failure = run(&masked_bin)
         .expect_err("a sibling layer loses the live color")
