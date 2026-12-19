@@ -1062,21 +1062,14 @@ fn face<const HARDWARE: bool>(
             }
             let padding = [1, 1 + FIELD_PAD, 1, 1 + FIELD_PAD];
             let within = rect.inset(padding);
-            let mut value = field_value(view.snapshot, view.companion, view.typed, id);
+            let value = field_value(view.snapshot, view.companion, view.typed, id);
             let secure = meta.is_some_and(|m| m.secure);
             let caret = view.caret == Some(id);
-            let mut end = 0;
-            if caret {
-                // Walk back from the caret. Keep one bitmap cell beyond the left
-                // edge because ink can extend past a glyph's advance.
-                for (i, ch) in value.char_indices().rev() {
-                    end += font::glyph(if secure { '*' } else { ch }).0 as i32;
-                    if end - within.w >= u16::BITS as i32 {
-                        value = &value[i..];
-                        break;
-                    }
-                }
-            }
+            let (value, end) = if caret {
+                field_tail(value, within.w, secure)
+            } else {
+                (value, 0)
+            };
             let placeholder = meta.and_then(|m| m.placeholder.as_deref()).unwrap_or("");
             let mask;
             let (shown, colour) = match (value.is_empty(), secure) {
@@ -1134,6 +1127,18 @@ fn face<const HARDWARE: bool>(
             CONTROL_RADII
         }
     }
+}
+
+// Keep one bitmap cell beyond the left edge because ink can extend past a glyph's advance.
+fn field_tail(value: &str, width: i32, secure: bool) -> (&str, i32) {
+    let mut end = 0;
+    for (i, ch) in value.char_indices().rev() {
+        end += font::glyph(if secure { '*' } else { ch }).0 as i32;
+        if end - width >= u16::BITS as i32 {
+            return (&value[i..], end);
+        }
+    }
+    (value, end)
 }
 
 /// A field's text: what was last typed into it, until the engine publishes its value.

@@ -418,13 +418,14 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
     use exact_linux::{font, Rect};
     use std::collections::HashMap;
 
-    let host = boot(
+    let host = support::boot(
         r#"component App:
   view:
     column:
       input testId="title" aria-label="Title" width=100 height=32
       input testId="code" aria-label="Code" type="password" width=100 height=32
 "#,
+        (100, 64),
     );
     let text = "Wi界é i".repeat(64);
     let mask = "*".repeat(text.chars().count());
@@ -442,6 +443,9 @@ fn a_long_field_matches_the_full_line_clipped_at_the_caret() {
             caret: Some(id),
             ..host.view()
         });
-        assert_eq!(actual.frame, expected, "{name}");
+        assert!(
+            actual.frame == expected,
+            "{name} differs from the clipped line"
+        );
     }
 }
