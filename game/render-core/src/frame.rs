@@ -353,9 +353,6 @@ impl Renderer {
                 geometry.scopes.insert(ScopeKey(batch.scope));
             }
         }
-        if self.fault(RenderFault::GeometryUserSet) && !self.tracks_view_geometry() {
-            self.track_view_geometry();
-        }
         let faults = [
             self.fault(RenderFault::GeometryUsersRebuilt),
             self.fault(RenderFault::GeometryUserSetKept),
