@@ -125,6 +125,33 @@ pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
     })
 }
 
+#[derive(Default)]
+pub struct KeyListeners {
+    pub any: bool,
+    pub editor: bool,
+    pub multiple: bool,
+}
+
+pub fn key_listeners(plan: &Plan) -> KeyListeners {
+    let mut keys = KeyListeners::default();
+    for node in plan.nodes.iter().filter(|node| {
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == exact_plan::EventKind::Key)
+    }) {
+        keys.editor |= node.node_type == NodeType::TextInput as u8;
+        // Even one listener under a repeated template can have several instances.
+        keys.multiple = keys.any
+            || core::iter::successors(Some(node), |n| n.parent.map(|id| plan.node(id)))
+                .any(|n| n.arm.is_some());
+        keys.any = true;
+        if keys.editor && keys.multiple {
+            break;
+        }
+    }
+    keys
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8

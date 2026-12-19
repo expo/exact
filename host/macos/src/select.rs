@@ -16,7 +16,10 @@ use exact_schema::{NodeType, PropId, StyleId};
 // come from one declaration. Destructure Core exhaustively so new archive
 // inputs require a compatibility decision.
 macro_rules! selection_flags {
-    (core { $($core:ident: $linked:literal,)* } swift { $($flag:ident: $enabled:literal,)* }) => {
+    (
+        core { $($core:ident: $linked:literal,)* }
+        swift { $($flag:ident: $enabled:literal $(=> $name:literal)?,)* }
+    ) => {
         /// Resolved single-archive build selection for a macOS Core product (`P11`).
         #[derive(Clone, Debug)]
         pub struct SelectedPlan {
@@ -65,8 +68,14 @@ macro_rules! selection_flags {
             }
         }
 
-
         impl SelectedPlan {
+            pub(crate) fn emit_swift_flags(&self, swift: &mut String) {
+                use std::fmt::Write;
+                $(
+                    $(writeln!(swift, "let {}: Bool = {}", $name, self.$flag).unwrap();)?
+                )*
+            }
+
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _,
@@ -126,20 +135,20 @@ selection_flags! {
     }
     swift {
         worker_engine: false,
-        typography: true,
+        typography: true => "macosHasTypography",
         custom_fonts: true,
         font_families: true,
         native_hints: true,
-        scene_admission: true,
+        scene_admission: true => "macosHasSceneAdmission",
         caret_color: true,
         appearance: true,
-        visual_effects: true,
-        snap: true,
-        scroll_indicators: true,
+        visual_effects: true => "macosHasVisualEffects",
+        snap: true => "macosHasSnap",
+        scroll_indicators: true => "macosHasScrollIndicators",
         scroll_policy: true,
         scroll_positions: true,
         scroll_geometry: true,
-        scroll: true,
+        scroll: true => "macosHasScroll",
         virtual_lists: true,
         pinned_headers: true,
         grouped_rows: true,
@@ -170,8 +179,8 @@ selection_flags! {
         clock: true,
         frame_timers: true,
         heading: true,
-        test_identifiers: true,
-        router: true,
+        test_identifiers: true => "macosHasTestIdentifiers",
+        router: true => "macosHasRouter",
         route_sheets: true,
         route_inspectors: false,
         menus: true,
@@ -181,9 +190,9 @@ selection_flags! {
         tab_indices: true,
         return_presses: true,
         retain_focus: true,
-        dialogs: true,
+        dialogs: true => "macosHasDialogs",
         dialog_commands: true,
-        toggle_events: true,
+        toggle_events: true => "macosHasToggleEvents",
         shortcuts: true,
         opening_keys: false,
         ordered_keys: false,
@@ -191,20 +200,20 @@ selection_flags! {
         select_text: true,
         replace_text: true,
         context_menus: true,
-        multi_window: true,
+        multi_window: true => "macosHasMultiWindow",
         host_commands: true,
         share: true,
         open_url: true,
         reveal: true,
         window_commands: true,
-        nav_chrome: true,
+        nav_chrome: true => "macosHasNavChrome",
         navigation_scroll: true,
         header_search: true,
-        hrefs: true,
+        hrefs: true => "macosHasHrefs",
         drag_links: true,
         local_drops: true,
         spring_links: true,
-        material: true,
+        material: true => "macosHasMaterial",
         box_shadow: true,
         gradient: true,
         text_selection: true,
@@ -226,7 +235,7 @@ selection_flags! {
         prewarm_reader: false,
         native_views: false,
         worlds: false,
-        origin: false,
+        origin: false => "macosUsesOrigin",
         workspace: true,
         styled_measure: true,
         tier2: false,
@@ -316,7 +325,10 @@ pub(crate) fn select_with_modules(
     let visual_effects = selection::visual_effects(plan);
     let snap = selection::snap(plan);
     let dialog_commands = exact_core_link::dialog_commands_required(plan);
-    let has_prop = |prop| selection::native_property(plan, &[prop]);
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    use PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
+    let has_props = |props: &[PropId]| selection::native_property(plan, props);
+    let has_prop = |prop| has_props(&[prop]);
     let context_popover = has_prop(PropId::ContextPopover);
     use exact_plan::EventKind::*;
     let handles =
@@ -328,10 +340,8 @@ pub(crate) fn select_with_modules(
     let return_presses = has_prop(PropId::ReturnPresses);
     let retain_focus = has_prop(PropId::RetainFocus);
     let shortcuts = has_prop(PropId::AccessibilityKeyShortcuts);
-    let menus = shortcuts
-        || has_prop(PropId::MenuPlacement)
-        || has_prop(PropId::MenuRemove)
-        || has_prop(PropId::MenuKeys);
+    let menus =
+        shortcuts || has_props(&[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys]);
     let dialogs = selection::alerts(plan) || dialog_commands || toggle_events || context_popover;
     let form_controls = plan_uses_form_controls(plan);
     let nav_chrome = selection::navigation_chrome(plan);
@@ -368,8 +378,7 @@ pub(crate) fn select_with_modules(
     let image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
     let geometry_observers = handles(&[Resize, Intersect]);
     let native_input = hover || pointer || mouse_press || field_keys || geometry_observers;
-    let scroll_policy =
-        selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES);
+    let scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
     let scroll_geometry = selection::geometry_scroll(plan);
     let shown = native_views || dialogs || form_controls || context_menus || native_input || hrefs;
     let native_hints = shown
@@ -469,19 +478,9 @@ pub(crate) fn select_with_modules(
         && scroll
         && !no_std
         && (virtual_lists || config.workspace.is_some());
-    let listens = |node: &exact_plan::NodesRow| {
-        node.handlers
-            .iter()
-            .any(|h| plan.handler(h).event == exact_plan::EventKind::Key)
-    };
-    let mut listeners = plan.nodes.iter().filter(listens);
-    let first = listeners.next();
-    let keyboard = key_capture || shortcuts || first.is_some();
-    let editor_keys = field && key_capture
-        || plan
-            .nodes
-            .iter()
-            .any(|node| node.node_type == NodeType::TextInput as u8 && listens(&node));
+    let keys = exact_core_plan::native_tables::key_listeners(plan);
+    let keyboard = key_capture || shortcuts || keys.any;
+    let editor_keys = field && key_capture || keys.editor;
     let select_text =
         host_commands && exact_core_plan::any_command(plan, |name, _| name == "selectText");
     let replace_text =
@@ -494,17 +493,13 @@ pub(crate) fn select_with_modules(
     let keyboard_focus = keyboard && can_focus;
     let prepare_editor = keyboard_focus && field && uses_shared_editor(plan);
     // A handler can remove its editor or change the first eligible listener
-    // without issuing a focus command. Even one template can have many instances.
+    // without issuing a focus command.
     let ordered_keys = worker_engine
         && keyboard
         && (can_focus
             || editor_keys
-            || (shortcuts && (field || first.is_some()))
-            || listeners.next().is_some()
-            || first.is_some_and(|node| {
-                std::iter::successors(Some(node), |n| n.parent.map(|id| plan.node(id)))
-                    .any(|n| n.arm.is_some())
-            })
+            || (shortcuts && (field || keys.any))
+            || keys.multiple
             || (host_commands
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
@@ -525,10 +520,7 @@ pub(crate) fn select_with_modules(
         snap,
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_policy,
-        scroll_positions: selection::native_property(
-            plan,
-            &[PropId::ScrollLeft, PropId::ScrollTop],
-        ),
+        scroll_positions: has_props(&[PropId::ScrollLeft, PropId::ScrollTop]),
         scroll_geometry,
         pinned_headers: scroll && selection::pinned_headers(plan),
         grouped_rows: plan
@@ -561,16 +553,13 @@ pub(crate) fn select_with_modules(
         textarea,
         growing_textarea,
         form_controls,
-        tab_strips: plan_uses_segments(plan, "tablist", "tab", PropId::AccessibilitySelected),
-        radio_strips: plan_uses_segments(plan, "radiogroup", "radio", PropId::AccessibilityChecked),
-        choice_states: selection::native_property(
-            plan,
-            &[
-                PropId::AccessibilityChecked,
-                PropId::AccessibilityPressed,
-                PropId::AccessibilitySelected,
-            ],
-        ),
+        tab_strips: plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
+        radio_strips: plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
+        choice_states: has_props(&[
+            AccessibilityChecked,
+            AccessibilityPressed,
+            AccessibilitySelected,
+        ]),
         vectors,
         vector_metrics: vectors
             && plan.bindings.iter().any(|b| {
@@ -589,13 +578,10 @@ pub(crate) fn select_with_modules(
         router,
         route_inspectors: !plan.route_inspectors.is_empty(),
         route_sheets: router
-            && plan.routes.iter().any(|row| {
-                matches!(
-                    row.presentation,
-                    exact_plan::RoutePresentation::Sheet
-                        | exact_plan::RoutePresentation::ModalOnCompact
-                )
-            }),
+            && plan
+                .routes
+                .iter()
+                .any(|row| matches!(row.presentation, Sheet | ModalOnCompact)),
         menus,
         dock: menus && plan_uses_menu_placement(plan, "dock"),
         status_items: menus && plan_uses_menu_placement(plan, "status"),

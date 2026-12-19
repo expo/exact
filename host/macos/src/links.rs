@@ -10,13 +10,14 @@ use exact_apple_tool::build::{
 
 /// Emit `Links.h` and `Links.swift` matching `selected`'s exact single archive and ABI prefix.
 pub fn emit_links(selected: &SelectedPlan) -> (String, String) {
-    emit_with_updates(selected, false, selected.archive_plan.ibex_carrier)
+    emit_with_updates(selected, false, selected.archive_plan.ibex_carrier, true)
 }
 
 pub(crate) fn emit_with_updates(
     selected: &SelectedPlan,
     delivery: bool,
     ibex: bool,
+    framed: bool,
 ) -> (String, String) {
     let mut header = String::from("#pragma once\n#include \"Session.h\"\n");
     let mut swift = String::from(
@@ -59,7 +60,7 @@ func workerTextFrame(
         header.push_str("int32_t exact_mac_text_scale(void *, float);\n");
         swift.push_str("exact_mac_text_scale\n");
     }
-    swift.push_str(&updates::hooks(delivery, ibex));
+    swift.push_str(&updates::hooks(delivery, ibex, framed));
     crate::launch::emit(&selected.launch, &mut swift);
     if selected.archive_plan.root_settings && !selected.origin {
         header.push_str("void exact_mac_prepare_probe_settings(void);\n");
@@ -597,26 +598,7 @@ func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ 
 }
 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
-    for (name, enabled) in [
-        ("macosHasTypography", selected.typography),
-        ("macosHasSceneAdmission", selected.scene_admission),
-        ("macosHasVisualEffects", selected.visual_effects),
-        ("macosHasScrollIndicators", selected.scroll_indicators),
-        ("macosHasSnap", selected.snap),
-        ("macosHasScroll", selected.scroll),
-        ("macosHasTestIdentifiers", selected.test_identifiers),
-        ("macosHasRouter", selected.router),
-        ("macosHasDialogs", selected.dialogs),
-        ("macosHasToggleEvents", selected.toggle_events),
-        ("macosHasNavChrome", selected.nav_chrome),
-        ("macosHasHrefs", selected.hrefs),
-        ("macosHasMaterial", selected.material),
-        ("macosHasMultiWindow", selected.multi_window),
-        ("macosUsesOrigin", selected.origin),
-    ] {
-        swift.push_str(&format!("let {name}: Bool = {enabled}\n"));
-    }
-
+    selected.emit_swift_flags(swift);
     swift.push_str(if selected.scroll && !selected.transform && !selected.pinned_headers {
         include_str!("../swift/DocumentMotion.swift")
     } else {
