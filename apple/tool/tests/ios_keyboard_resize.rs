@@ -1113,10 +1113,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(stretched, kb_src);
     let stretched_bin = compile_full(tmp.path(), &stretched, "guide_stretched");
-    let empty = kb_src.replace(
-        "let guide = root.keyboardLayoutGuide.layoutFrame",
-        "let guide = CGRect.zero",
-    );
+    let docked = kb_src.replace("if frame != reported { applyKeyboardFrame(frame) }", "");
+    assert_ne!(docked, kb_src);
+    let docked_bin = compile_full(tmp.path(), &docked, "guide_docked");
+    // Ignore one report shape only after the guide has released the docked height.
+    let drag = "frame != (undockedFrame ?? reported)";
+    let empty = kb_src.replace(drag, &format!("!reported.isEmpty, {drag}"));
     assert_ne!(empty, kb_src);
     let empty_bin = compile_full(tmp.path(), &empty, "guide_empty");
     let follow = kb_src.replace(
@@ -1131,7 +1133,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(repeat_guide, kb_src);
     let repeat_guide_bin = compile_full(tmp.path(), &repeat_guide, "guide_repeat_guide");
-    let stale = kb_src.replace("reported != .zero,", "reported.isEmpty, reported != .zero,");
+    let stale = kb_src.replace(drag, &format!("reported.isEmpty, {drag}"));
     assert_ne!(stale, kb_src);
     let stale_bin = compile_full(tmp.path(), &stale, "guide_stale");
     let reset = kb_src.replace("moved && !rect.isEmpty", "!rect.isEmpty");
@@ -1348,6 +1350,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         (
             &coast_bin,
             "a selection moved the page during inner deceleration",
+        ),
+        (
+            &docked_bin,
+            "a settled floating guide inherited the old docked height",
         ),
         (&stretched_bin, "the editor forgot the floating guide"),
         (
