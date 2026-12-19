@@ -3,21 +3,16 @@
 //! The format's positional Router, Tab, Entry and Params values at the
 //! boundary to the pure route operations.
 extern crate alloc;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
 use alloc::borrow::Cow;
 use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
+use alloc::{
+    borrow::ToOwned,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::cell::{Cell, RefCell};
 use exact_plan::{Plan, RoutePresentation, Value};
 pub use exact_route::{
@@ -27,9 +22,6 @@ pub use exact_route::{
     Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
 
 /// Admit a document load or restore from outside the app on the web.
 /// A fragment belongs to the browser and is not passed here; supply the path and query.
@@ -421,21 +413,23 @@ impl Routes {
         let (mut kept, mut enums) = (Vec::new(), Vec::new());
         for tp in &self.typed_params {
             if let Some(route_index) = pos_of(tp.route_index) {
-                kept.push((route_index, tp));
-                let v = if tp.enum_values.is_empty() {
-                    Vec::new()
+                let enum_slot = if tp.enum_values.is_empty() {
+                    None
                 } else {
-                    tp.enum_values.split(',').collect()
+                    let slot = enums.len();
+                    enums.push(tp.enum_values.split(',').collect::<Vec<_>>());
+                    Some(slot)
                 };
-                enums.push(v);
+                kept.push((route_index, tp, enum_slot));
             }
         }
         let mut typed = Vec::with_capacity(kept.len());
-        for (&(route_index, tp), v) in kept.iter().zip(&enums) {
+        for &(route_index, tp, enum_slot) in &kept {
+            let variants = enum_slot.map_or(&[][..], |slot| enums[slot].as_slice());
             typed.push(loc::DeclaredParam {
                 route_index,
                 name: &tp.name,
-                kind: param_kind(tp.kind, v),
+                kind: param_kind(tp.kind, variants),
                 required: tp.required,
                 identity: tp.identity,
                 default_value: tp.default_value.as_deref(),
@@ -475,9 +469,7 @@ impl Routes {
         if !is_fast_path(path) {
             return None;
         }
-        let idx = self
-            .table
-            .index_named(&self.table.matches_pattern(path)?.name)?;
+        let idx = self.table.matches_pattern_index(path)?;
         // CheckedTable has already rejected cyclic and missing parents.
         let (mut cur, mut chain) = (Some(idx), Vec::new());
         while let Some(i) = cur {
@@ -687,7 +679,7 @@ impl Routes {
         if values.len() != self.names.len() {
             return None;
         }
-        let mut params = exact_route::Params::new();
+        let mut params = exact_route::Params::with_capacity(self.names.len());
         for &i in &self.param_order {
             params.insert(self.names[i].clone(), values[i].as_str()?.into());
         }
@@ -852,11 +844,11 @@ impl Routes {
                 if e.tab != name || e.id >= next || ids.len() >= 1 << 31 || !ids.insert(e.id) {
                     return None;
                 }
-                let m = self.table.matches(&e.url)?;
-                if exact_route::canonical(&e.url) != e.url
-                    || m.name != e.name
-                    || m.params != e.params
-                {
+                if !exact_route::is_canonical(&e.url) && exact_route::canonical(&e.url) != e.url {
+                    return None;
+                }
+                let m = self.table.matches_canonical(&e.url)?;
+                if m.name != e.name || m.params != e.params {
                     return None;
                 }
                 stack.push(e);
