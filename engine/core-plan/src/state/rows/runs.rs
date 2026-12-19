@@ -22,7 +22,7 @@ impl RunPatch {
     }
 
     /// Position of `id` after this patch, in O(runs + inserted).
-    pub(super) fn index_of(&self, id: &str, old_at: &index::PositionMap) -> Option<usize> {
+    pub(super) fn index_of(&self, id: &str, old_at: &PositionMap) -> Option<usize> {
         if let Some((idx, _)) = self.inserted.iter().find(|(_, i)| &**i == id) {
             return Some(*idx);
         }
@@ -98,7 +98,7 @@ impl Rows {
         let mut raw_runs = runs.to_vec();
         let mut inserted = Vec::new();
         for (idx, k) in keyed {
-            match self.at.get(&k.identity) {
+            match self.at.get(k.identity.as_str()) {
                 Some(&old_idx) => {
                     kept_tracker.visit();
                     raw_runs.push((old_idx, *idx, 1));
@@ -194,7 +194,7 @@ impl Rows {
     ) {
         let survivors: Vec<_> = items
             .iter()
-            .map(|k| self.at.get(&k.identity).copied())
+            .map(|k| self.at.get(k.identity.as_str()).copied())
             .collect();
         let mut kept_old = vec![false; self.kept.len()];
         for &j in survivors.iter().flatten() {

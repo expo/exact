@@ -21,7 +21,7 @@ pub(super) struct Staged {
 
 /// The order a turn leaves, with the positions it leaves.
 struct Order {
-    at: index::PositionMap,
+    at: PositionMap,
     duplicates: bool,
     moves: Moves,
 }
@@ -160,14 +160,14 @@ impl Rows {
             }
         };
         if let Some(order) = &patch.order {
-            let mut at = index::PositionMap::default();
+            let mut at = PositionMap::default();
             for (i, id) in order.iter().enumerate() {
                 at.insert(id.clone(), i);
             }
             let sources = (order.iter())
                 .map(|id| match entries.get(&**id) {
                     Some(&j) => Source::Patch(j),
-                    None => Source::Kept(self.at[id]),
+                    None => Source::Kept(self.position(id)),
                 })
                 .collect();
             return Some(Order {
@@ -184,7 +184,7 @@ impl Rows {
                 at.remove(id);
             }
         }
-        let inserted = |at: &mut index::PositionMap| {
+        let inserted = |at: &mut PositionMap| {
             for (position, id) in &runs.inserted {
                 at.insert(id.clone(), *position);
             }
@@ -319,7 +319,7 @@ impl Rows {
         }
         self.bytes = patch.bytes;
         for (identity, k, nested) in patch.nested {
-            let i = self.at[&identity];
+            let i = self.position(&identity);
             let kept = &mut self.kept[i];
             let before = kept.nested[k].rows.bytes;
             kept.nested[k].rows.install(nested, live);

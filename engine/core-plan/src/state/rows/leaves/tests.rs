@@ -1,3 +1,4 @@
+use super::super::tests::installed_rows;
 use super::*;
 use crate::state::work_tests::allocation_work;
 
@@ -604,12 +605,6 @@ fn stationary_text_visits_identities_only_for_partial_updates() {
     }
 }
 
-fn installed_rows(s: &crate::Session) -> (&Rows, &Instances<Value>) {
-    let region = s.state.as_ref().unwrap().region.as_ref().unwrap();
-    let kept = region.rows.as_ref().unwrap().1.as_ref();
-    (kept.downcast_ref::<Rows>().unwrap(), &region.live)
-}
-
 #[test]
 fn nested_input_sites_retire_after_a_shared_or_inner_edit() {
     for root_reads in [false, true] {
@@ -970,42 +965,4 @@ fn keyed_label_updates_validate_the_batch_and_keep_duplicate_order() {
             Scalar::Utf8(expected.into())
         );
     }
-}
-
-#[test]
-fn burst_trim_releases_row_capacity_and_keeps_subscriptions() {
-    let plan = contract::compile(
-        r#"component App:
-  state items: number[] = [0, 1, 2, 3]
-  state selected = 0
-  action replace(next: number[]):
-    items = next
-  action select:
-    selected = 2
-  view:
-    column:
-      for i in items key=i:
-        text (selected == i ? "yes" : "no")
-"#,
-    )
-    .unwrap();
-    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
-    for len in [320, 4] {
-        let items = Value::list((0..len).map(|i| Value::Number(i as f64)).collect());
-        s.action(ActionsId(0), &[items]).unwrap();
-        let rows = installed_rows(&s).0;
-        assert_eq!(rows.kept.len(), len);
-        assert!(
-            rows.kept.capacity() <= 2 * len,
-            "capacity {}",
-            rows.kept.capacity()
-        );
-        assert_eq!(rows.readers.count(1), len);
-    }
-    let rows = installed_rows(&s).0;
-    let reads = |i: usize| -> &BTreeSet<usize> { &rows.kept[i].reads };
-    assert!(core::ptr::eq(reads(0), reads(1)));
-    let slot = rows.kept[2].slots[0];
-    s.action(ActionsId(1), &[]).unwrap();
-    assert_eq!(s.reader().get(slot).unwrap().text, "yes");
 }

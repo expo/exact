@@ -8,6 +8,7 @@
 //! windows render separately.
 use super::*;
 use alloc::rc::Rc;
+
 pub(in crate::state) mod readers;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -20,6 +21,9 @@ pub(super) use exact_core_eval::same as identical;
 use exact_core_regions::template::{
     Enclosing, Forest, Fresh, Keyed, Occurrences, Rendered, Sole, SoleSite,
 };
+
+/// A staged order shares the existing index until it changes a position.
+type PositionMap = exact_core::Ordered<Rc<str>, usize>;
 
 /// A keyed region kept inside an occurrence: the path of the node it fills, the frames
 /// that enclose it from the outermost, its rows and the node's slot once placed.
@@ -57,7 +61,7 @@ pub(crate) struct Rows {
     width: Option<usize>,
     /// The occurrences in order, and each identity's position among them.
     kept: Vec<Kept>,
-    at: index::PositionMap,
+    at: PositionMap,
     readers: readers::Readers,
     /// The occurrences whose nested regions read each cell.
     inner: readers::Readers,
@@ -682,6 +686,10 @@ impl Rows {
     }
 
     /// The kept occurrence with this identity.
+    fn position(&self, identity: &str) -> usize {
+        *self.at.get(identity).expect("indexed occurrence")
+    }
+
     fn get(&self, identity: &str) -> Option<&Kept> {
         self.at.get(identity).map(|&i| &self.kept[i])
     }
@@ -818,7 +826,7 @@ impl Rows {
                     ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
                 }
                 for id in ids {
-                    let index = self.at[id];
+                    let index = self.position(id);
                     let kept = &self.kept[index];
                     let item = items.get(&index);
                     let keyed = Keyed {
@@ -865,7 +873,7 @@ impl Rows {
                     if items.keyed.iter().any(|(_, k)| k.identity == *id) {
                         continue;
                     }
-                    let old_idx = self.at[*id];
+                    let old_idx = self.position(id);
                     let Some(new_idx) = run_patch.map_old(old_idx) else {
                         continue;
                     };
@@ -877,7 +885,7 @@ impl Rows {
                     }
                 }
                 for (index, keyed) in items.keyed {
-                    let changed = match self.at.get(&keyed.identity) {
+                    let changed = match self.at.get(keyed.identity.as_str()) {
                         None => true,
                         Some(&old_idx) => {
                             dirty.contains(keyed.identity.as_str())
@@ -903,7 +911,7 @@ impl Rows {
                     // it read or a write under it reaches it.
                     let mut reached = BTreeMap::new();
                     for id in dirty.iter().chain(inner.keys()) {
-                        let index = self.at[*id];
+                        let index = self.position(id);
                         let kept = &self.kept[index];
                         reached.entry(index).or_insert_with(|| kept.keyed());
                     }
@@ -1189,7 +1197,7 @@ impl Rows {
         }
         fresh += inserted.iter().map(|(_, k)| k.bytes).sum::<usize>();
         for (id, k, nested) in &patch.nested {
-            gone += self.kept[self.at[id.as_str()]].nested[*k].rows.bytes;
+            gone += self.kept[self.position(id)].nested[*k].rows.bytes;
             fresh += nested.bytes;
         }
         let kept = self
@@ -1265,42 +1273,6 @@ impl Rows {
 pub(crate) fn kept(kept: &mut dyn Any) -> &mut Rows {
     rows_mut(kept)
 }
-#[cfg(test)]
-impl Rows {
-    /// The nested regions the occurrences keep, with a placed parent, at every depth.
-    pub fn nested_placed(&self) -> usize {
-        let placed = |k: &Kept| {
-            k.nested
-                .iter()
-                .map(|n| usize::from(n.parent.is_some()) + n.rows.nested_placed())
-                .sum::<usize>()
-        };
-        self.kept.iter().map(placed).sum()
-    }
-    /// The region's charge, and the limit it is checked against.
-    pub fn charge_and_limit(&mut self) -> (usize, &mut usize) {
-        (self.bytes, &mut self.limit)
-    }
-    /// Seed: check each replacement against the limit as it is rendered.
-    pub fn seed_eager(&mut self) {
-        self.eager = true;
-    }
-    /// Seed: stage the readers and the order again inside install, after the commit.
-    pub fn seed_stage_late(&mut self) {
-        self.stage_late = true;
-    }
-    /// Seed: stage instances by copying every index node.
-    pub fn seed_copy_live(&mut self) {
-        self.copy_live = true;
-    }
-    /// Seed: every occurrence reads `cell`.
-    pub fn seed_reader(&mut self, cell: usize) {
-        for kept in &self.kept {
-            self.readers.add(cell, &kept.identity);
-        }
-    }
-}
-
 /// Find each nested region's node under an occurrence's rows at `parent` and keep the
 /// region's row slots there.
 fn nested_placed(turn: &Turn<'_>, parent: SlotId, slots: &[SlotId], nested: &mut [Nested]) {
@@ -1366,11 +1338,12 @@ fn subtree(turn: &Turn<'_>, id: SlotId, out: &mut Vec<SlotId>) {
     }
 }
 
-mod index;
 mod install;
 mod leaves;
 mod remade;
 mod runs;
+#[cfg(test)]
+mod tests;
 
 /// An occurrence copied into a new order, and one's item compared with the reply's: each
 /// read of a kept occurrence, counted in a development build.

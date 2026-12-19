@@ -22,7 +22,7 @@ impl Rows {
         id: &str,
         patch: &mut Patch,
     ) -> Result<bool, Failure> {
-        let kept = &self.kept[self.at[id]];
+        let kept = &self.kept[self.position(id)];
         let mut whole = false;
         for (k, n) in kept.nested.iter().enumerate() {
             // Each nested region turns with the writes under it alone, and one that neither a
@@ -138,7 +138,7 @@ impl Rows {
             let at_patch = patch.kept.iter().position(|(i, _)| &**i == id);
             let kept = match at_patch {
                 Some(at) => patch.kept[at].1.as_ref(),
-                None => self.at.get(id.as_str()).map(|&i| &self.kept[i]),
+                None => self.get(id),
             };
             let (Some(index), Some(kept)) = (index, kept) else {
                 return Ok(false);
@@ -221,7 +221,7 @@ impl Rows {
         let fresh = patch.and_then(|p| p.kept.iter().find(|(id, _)| &**id == identity));
         let kept = match fresh {
             Some((_, kept)) => kept.as_ref(),
-            None => self.at.get(identity).map(|&i| &self.kept[i]),
+            None => self.get(identity),
         }?;
         let k = kept.nested.iter().position(|n| n.rows.path == path)?;
         let turned = patch.filter(|_| fresh.is_none()).and_then(|p| {
@@ -264,7 +264,7 @@ impl Rows {
                 return Ok(false);
             };
             let stays = !patch.kept.iter().any(|(k, _)| &**k == id);
-            let kept = self.at.get(id).map(|&i| &self.kept[i]).filter(|_| stays);
+            let kept = self.get(id).filter(|_| stays);
             let mut held = None;
             for (k, n) in kept.iter().flat_map(|kept| kept.nested.iter().enumerate()) {
                 let under_nested = site
@@ -295,7 +295,7 @@ impl Rows {
         }
         for (id, k, mut sub_sites) in inner {
             sub_sites.dedup();
-            let n = &self.kept[self.at[id.as_str()]].nested[k];
+            let n = &self.kept[self.position(&id)].nested[k];
             let Some(at) = n.parent else {
                 return Ok(false);
             };
