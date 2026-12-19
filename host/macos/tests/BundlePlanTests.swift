@@ -49,13 +49,25 @@ struct BundlePlanTests {
       return loadBundledPlan(stored, cacheDirectory: cache, digest: digest)!
     }
     func check(_ data: Data, mapped: Bool) {
+      var address: vm_address_t = 0
+      func readByte() -> kern_return_t {
+        var byte: UInt8 = 0
+        var size: vm_size_t = 0
+        return withUnsafeMutablePointer(to: &byte) { dest in
+          vm_read_overwrite(
+            mach_task_self_, address, 1, vm_address_t(UInt(bitPattern: dest)), &size)
+        }
+      }
       data.withUnsafeBytes { source in
         let matches: Bool? = withDecodedPlanBytes(data) { bytes in
           let same = UnsafeRawPointer(bytes.baseAddress) == source.baseAddress
           precondition(same == mapped)
+          address = vm_address_t(UInt(bitPattern: bytes.baseAddress!))
+          precondition(readByte() == KERN_SUCCESS)
           return bytes.elementsEqual(plain)
         }
         precondition(matches == true)
+        precondition(readByte() == (mapped ? KERN_SUCCESS : KERN_INVALID_ADDRESS))
       }
     }
     check(plain, mapped: true)

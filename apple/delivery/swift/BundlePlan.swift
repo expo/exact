@@ -85,20 +85,25 @@ func loadBundledPlan(_ rawData: NSData, cacheDirectory: URL? = nil, digest: Stri
     if let url, let mapped = mapVerifiedPlan(at: url, length: length, digest: expected) {
       return mapped
     }
-    guard let decoded = decompressPlan(raw, length: length), matchesPlan(decoded, digest: expected)
-    else { return nil }
-    guard let url, writeReadOnlyPlan(decoded, to: url) else { return decoded }
-    return mapVerifiedPlan(at: url, length: length, digest: expected) ?? decoded
+    return autoreleasepool {
+      guard let decoded = decompressPlan(raw, length: length),
+        matchesPlan(decoded, digest: expected)
+      else { return nil }
+      guard let url, writeReadOnlyPlan(decoded, to: url) else { return decoded }
+      return mapVerifiedPlan(at: url, length: length, digest: expected) ?? decoded
+    }
   }
 }
 
 func withDecodedPlanBytes<T>(_ data: Data, _ body: (UnsafeBufferPointer<UInt8>) -> T?) -> T? {
   data.withUnsafeBytes { raw in
     if raw.starts(with: "EXPL".utf8) { return body(raw.bindMemory(to: UInt8.self)) }
-    guard let length = frameLength(raw), let decoded = decompressPlan(raw, length: length)
-    else { return nil }
-    return withExtendedLifetime(decoded) {
-      body(UnsafeRawBufferPointer(start: decoded.bytes, count: length).bindMemory(to: UInt8.self))
+    return autoreleasepool {
+      guard let length = frameLength(raw), let decoded = decompressPlan(raw, length: length)
+      else { return nil }
+      return withExtendedLifetime(decoded) {
+        body(UnsafeRawBufferPointer(start: decoded.bytes, count: length).bindMemory(to: UInt8.self))
+      }
     }
   }
 }
