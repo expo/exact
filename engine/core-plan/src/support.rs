@@ -86,7 +86,7 @@ const HOST_TOOL: bool = !cfg!(any(
     target_os = "ios",
     target_os = "android",
     target_family = "wasm",
-    exact_host_appkit
+    all(exact_host_appkit, exact_core_product)
 ));
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
@@ -131,12 +131,15 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     let apple_canvas = apple || canvas;
     match key {
         "style.transition" if !apple => Some(Metadata),
+        #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+        "handlers.event.resize" | "handlers.event.intersect" if !appkit => None,
         "handlers.event.toggle" | "command.showPopover" | "command.hidePopover" if !appkit => None,
         "style.resize" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !canvas => None,
         "style.background_image" | "style.field_sizing" if !apple_canvas => None,
         "style.layout_transition" | "style.rotate" | "style.rotate_axis" if !apple_canvas => None,
+        "style.scroll_snap_stop" if !uikit => None,
         "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_button_metrics))]
         "style.control_size" if !uikit => None,
