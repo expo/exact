@@ -333,14 +333,6 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
     return reportOffset != before
 }
 
-// A list glide drives both axes and ends on the row's settled offset. Null means the row is gone.
-internal fun OverScroller.scrollFrame(node: SceneNode, across: Boolean, landing: ListLanding?, density: Float): Pair<Float, Float>? {
-    val end = if (isFinished && landing != null) landing() ?: return null else null
-    val x = end?.first ?: if (across || landing != null) (currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
-    val y = end?.second ?: if (!across || landing != null) (currY / density).coerceIn(0f, node.maxScrollY) else node.scrollY
-    return x to y
-}
-
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {

@@ -632,7 +632,10 @@ class ExactCanvasView(
                 return
             }
             val landing = if (LIST_REVEALS) downHit?.landing else null
-            val (newX, newY) = scroller.scrollFrame(node, activeScrollAxis == SCROLL_AXIS_X, landing, density) ?: return stopFling()
+            val end = if (landing != null && scroller.isFinished) landing() ?: return stopFling() else null
+            val across = activeScrollAxis == SCROLL_AXIS_X
+            val newX = end?.first ?: if (across || landing != null) (scroller.currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
+            val newY = end?.second ?: if (!across || landing != null) (scroller.currY / density).coerceIn(0f, node.maxScrollY) else node.scrollY
             val moved = newX != node.scrollX || newY != node.scrollY
             if (moved) {
                 val report = node.moveScroll(newX, newY)
@@ -640,9 +643,7 @@ class ExactCanvasView(
                 reportVelocity(scroller.currVelocity)
                 if (report && landing == null) maybeReportScroll(node, force = false)
             }
-            if (!scroller.isFinished) {
-                postOnAnimation(this)
-            } else stopFling()
+            if (scroller.isFinished) stopFling() else postOnAnimation(this)
             if (moved || !topEdge.isFinished || !bottomEdge.isFinished || !leftEdge.isFinished || !rightEdge.isFinished) {
                 invalidate()
             }

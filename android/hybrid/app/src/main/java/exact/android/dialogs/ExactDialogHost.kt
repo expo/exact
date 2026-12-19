@@ -256,6 +256,11 @@ internal class ExactDialogHost(
 
     fun topCanvas(): ExactCanvasView? = presented[topmostPresentedId()]?.sheetCanvas
 
+    // Finish the sheets after a reveal has replaced any scroll write in the same scene.
+    fun onSceneUpdated() {
+        for (held in presented.values) held.sheetCanvas?.onSceneUpdated()
+    }
+
     private fun topmostPresentedId(): Int {
         for (i in openOrder.size - 1 downTo 0) {
             val id = openOrder[i]
@@ -1326,7 +1331,7 @@ internal class ExactDialogHost(
         record.sheetCanvas?.let { cv ->
             cv.isDarkMode = darkMode
             cv.renderRootOverride = spec.node
-            cv.onSceneUpdated()
+            cv.syncGesturesFromScene()
         }
         record.sheetFieldHost?.sync(darkMode)
         val pb = record.predictiveBack

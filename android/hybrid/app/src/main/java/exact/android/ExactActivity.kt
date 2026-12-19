@@ -1113,6 +1113,7 @@ class ExactActivity : WakeActivity() {
                         window.setBackgroundDrawable(null)
                     }
                     canvasView.onSceneUpdated()
+                    if (::dialogHost.isInitialized) dialogHost.onSceneUpdated()
                     if (ExactPredictiveBack.ENABLED) {
                         canvasView.onPredictiveBackSceneUpdated(
                             ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),

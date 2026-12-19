@@ -66,7 +66,10 @@ fn boot() -> Result<Session, String> {
 }
 
 fn boot_app(source: &str) -> Result<Session, String> {
-    let plan = contract::compile(source).unwrap();
+    boot_plan(&contract::compile(source).unwrap())
+}
+
+fn boot_plan(plan: &exact_plan::Plan) -> Result<Session, String> {
     Session::boot(
         &plan.encode(),
         1,
@@ -157,6 +160,28 @@ fn each_reveal_names_a_row_in_its_own_frame_even_without_a_scene_change() {
         scene.reveals.is_empty(),
         "a theme refresh cannot replay a seek"
     );
+}
+
+#[cfg(all(exact_android_canvas, exact_list_reveals))]
+#[test]
+fn the_canvas_receives_scroll_padding_only_for_aligned_reveals() {
+    let source = CHAPTERS.replace("height=350", "height=350 scroll-padding-top=8");
+    let plan = contract::compile(&source).unwrap();
+    #[cfg(exact_native)]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let list = scene.by_test_id("chapters").unwrap();
+    press(&mut session, &scene, "instant");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let &[insets, [row, 1, 0, 3, 0, 0]] = scene.reveals.as_slice() else {
+        panic!("expected padding before the reveal: {:?}", scene.reveals);
+    };
+    assert_eq!(insets, [list, 0, 8 * 64, 0, 0, 0]);
+    press(&mut session, &scene, "restore");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[row, 2, (-7f32).to_bits(), 0, 0, 0]]);
 }
 
 #[cfg(exact_list_reveals)]
