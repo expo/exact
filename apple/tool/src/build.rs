@@ -322,6 +322,7 @@ fn build_at(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
         ibex_carrier,
+        development.then_some(app_dir),
     );
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
