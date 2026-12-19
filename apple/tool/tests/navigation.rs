@@ -399,7 +399,7 @@ fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
                 ("sheet-clear", 31),
                 ("sheet-covered", 32),
                 ("sheet-late", 12),
-                ("sheet-minimum", 38),
+                ("sheet-minimum", 39),
             ] {
                 // A restored sheet can obscure the home controls on the next launch.
                 let row = read_navigation(
