@@ -1206,6 +1206,8 @@ describe('delivery JavaScript bundling and minification', () => {
     const dev = await runBuild(['--game', 'drift', '--development']);
     try {
       assert.equal(dev.code, 0, `dev build failed:\n${dev.err}`);
+      const wasm = await readFile(join(dev.dir, 'fixture.wasm'));
+      assert(wasm.includes('exact_game_drift::interactive::Receipt'), 'development keeps the resource type in diagnostics');
       const table = JSON.parse(await readFile(join(dev.dir, 'bytes.json'), 'utf8'));
       assert(table.files.some(f => f.file === 'ring/ring.mjs'), 'development ships ring/ring.mjs');
       assert(table.files.some(f => f.file === 'wire.mjs'), 'development ships wire.mjs');
