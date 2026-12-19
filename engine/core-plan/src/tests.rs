@@ -719,6 +719,8 @@ fn image_errors_require_a_provider_and_an_image_target() {
         (AdmissionHost::AppKit, DYNAMIC),
         (AdmissionHost::Gtk, DYNAMIC),
         (AdmissionHost::Portable, driver),
+        (AdmissionHost::AndroidCanvas, images),
+        (AdmissionHost::AndroidCanvas, driver),
     ] {
         let inspect = |plan: &Plan| links.admit_on(host, plan, |_, _| {}).unwrap();
         let accepted = inspect(&image);
@@ -733,12 +735,17 @@ fn image_errors_require_a_provider_and_an_image_target() {
     for (host, links) in [
         (AdmissionHost::Portable, DYNAMIC),
         (AdmissionHost::Portable, images),
-        (AdmissionHost::AndroidCanvas, DYNAMIC),
-        (AdmissionHost::AndroidCanvas, driver),
     ] {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
+    let android = DYNAMIC
+        .admit_on(AdmissionHost::AndroidCanvas, &image, |_, _| {})
+        .unwrap();
+    assert_eq!(
+        android.missing.contains_key("handlers.event.error"),
+        !IMAGE_NODES
+    );
 }
 
 #[test]
