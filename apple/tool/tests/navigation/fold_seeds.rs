@@ -136,7 +136,7 @@ pub fn viewport_seeds(
             "fitting_inspector",
             "let clamped = prior.atBottom",
             "let clamped = prior.bottom",
-            "a fitting inspector lost the reader",
+            "an unrelated request lost the inspector row",
         ),
         (
             "staged_inspector",
