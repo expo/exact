@@ -486,9 +486,7 @@ final class MacDialogHost {
       } else {
         content.setFrameSize(spec.size)
         let page = macPopoverContent(host, content, anchor.view)
-        if !explicit, anchor.view is NSStatusBarButton {
-          NSApp.activate(ignoringOtherApps: true)
-        }
+        if !explicit { activateClipboardPopover(host, anchor.view) }
         let shown = nativePopovers.show(dialogId, content: page, anchor: anchor) {
           [weak self] id in
           self?.popoverClosedByPlatform(id)

@@ -37,6 +37,7 @@ extension ExactMacAppDelegate {
     }
     guard !window.isVisible else { fatalError("unexpected visible primary window") }
     button.performClick(nil)
+    guard fixtureActivationRequested else { fatalError("missing status popover activation") }
     guard dialogs.openDialogIds.contains(find("panel")) else {
       fatalError("popover command failed")
     }
@@ -100,6 +101,15 @@ extension ExactMacAppDelegate {
     guard dialogs.presentedCount == presentations + 1 && !window.isVisible else {
       fatalError("reopening changed the primary window or presentation count")
     }
+    // A close waiting for Copy belongs only to the opening that received it.
+    let beforeReopen = board.changeCount
+    guard host.performAccessiblePress(find("close")) else { fatalError("close press refused") }
+    dialogs.dismissDialog(find("panel"), notifyClose: true)
+    button.performClick(nil)
+    until("copy across reopen") { board.changeCount > beforeReopen && anchored(to: button) }
+    guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
+    until("copy in replacement popover") { board.string(forType: .string) == "Collapsed" }
+    guard anchored(to: button) else { fatalError("old close dismissed the new popover") }
     let version = board.changeCount
     fixtureAppActive = false
     guard host.performAccessiblePress(find("close")) else { fatalError("inactive close refused") }
@@ -108,6 +118,7 @@ extension ExactMacAppDelegate {
     fixtureAppActive = true
     showMacWindow(window)
     until("visible primary window") { window.isVisible }
+    fixtureActivationRequested = false
     let ordinary = find("ordinary")
     guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
     guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }
@@ -118,9 +129,10 @@ extension ExactMacAppDelegate {
             == NSSize(width: 360, height: height * 1.5)
       }
     }
-    checkPagePopover(180)
-    guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     checkPagePopover(100)
+    guard !fixtureActivationRequested else { fatalError("ordinary popover activated the app") }
+    guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
+    checkPagePopover(180)
     dialogs.dismissDialog(find("panel"), notifyClose: true)
   }
 }

@@ -1929,8 +1929,9 @@ last enabled item goes away while hidden. Without a way back, Close ends
 the session and `hideWindow()` is refused even with `keepRunning`. The
 accessory window tests exercise both initial states and both engines.
 
-A status button that opens a popover activates the app so its controls
-receive clicks while the primary window stays hidden.
+When an accessory app links the clipboard writer and its primary window is
+hidden, opening a popover from a status button activates the app. A clipboard
+write requires an active app even while the popover is visible.
 
 `choosing_a_pickup_location` checks two close and reopen cycles and Quit.
 The list window tests check that the scrolled inbox and a second window

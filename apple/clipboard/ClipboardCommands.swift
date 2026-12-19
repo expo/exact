@@ -62,6 +62,11 @@ func drainClipboardWrites(_ view: SessionView) {
 }
 
 #if !canImport(UIKit)
+  func activateClipboardPopover(_ host: SessionView, _ anchor: NSView) {
+    guard macAccessory, host.window?.isVisible == false, anchor is NSStatusBarButton else { return }
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
   // Keep the presenting window visible through the adapter's foreground recheck.
   func afterClipboardWrites(_ view: SessionView, _ close: @escaping () -> Void) {
     let deadline = DispatchTime.now() + .seconds(5)
