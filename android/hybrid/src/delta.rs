@@ -1118,19 +1118,13 @@ impl Session {
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                let text = self
-                    .snapshot
-                    .row::<Text>(id)
-                    .map_or("", |(_, s)| s.as_str());
-                push_str(&mut buf, text);
+                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
             }
 
             if mask & MASK_META_STR != 0 {
-                let label = self
-                    .snapshot
-                    .row::<Label>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                push_row_str(&mut buf, self.snapshot.row::<Label>(id));
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
+                push_str(&mut buf, test_id);
                 #[cfg(exact_canvas_images)]
                 let image_url = match self.snapshot.row::<ImageSource>(id) {
                     Some((src, s)) if src.kind == 2 => crate::symbols::encode_symbol(s)
@@ -1148,17 +1142,11 @@ impl Session {
                 };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
-                #[cfg(exact_native)]
-                let placeholder = self
-                    .snapshot
-                    .row::<FieldHints>(id)
-                    .map_or("", |(_, s)| s.as_str());
-                #[cfg(not(exact_native))]
-                let placeholder = "";
-                push_str(&mut buf, label);
-                push_str(&mut buf, test_id);
                 push_str(&mut buf, &image_url);
-                push_str(&mut buf, placeholder);
+                #[cfg(exact_native)]
+                push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id));
+                #[cfg(not(exact_native))]
+                push_str(&mut buf, "");
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
@@ -1386,6 +1374,10 @@ fn push_floats<const N: usize>(buf: &mut Vec<u8>, values: [f32; N]) {
     for value in values {
         push_f32(buf, value);
     }
+}
+
+fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
+    push_str(buf, row.map_or("", |(_, s)| s.as_str()));
 }
 
 #[inline]
