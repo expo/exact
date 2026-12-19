@@ -1422,6 +1422,7 @@ grow = [
   [9, "Respect UIKit gestures along the editor’s scroll path before revealing a docked caret (LLP 1263.002 D2)."],
   [174, "Emit opt-in pre-scene AppDelegate BGTaskScheduler slot registration hooks and physical slot tables in exact-apple-tool while refusing prebuilt hosts (LLP 1266.003)."],
   [233, "Link ExactBackgroundAdapter and apple/background/BackgroundHost.swift, validate declared handlers and bundled app.ibc exports against compiled Contract app sources, and report refused BGTaskScheduler slot registration (LLP 1266.003)."],
+  [15, "Resolve iOS background task slot prefixes against Info.plist BGTaskSchedulerPermittedIdentifiers at launch (LLP 1266.003)."],
 ]
 
 [[piece]]
