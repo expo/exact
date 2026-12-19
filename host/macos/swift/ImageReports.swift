@@ -19,12 +19,7 @@ func configureMacButtonSymbol(
     return
   }
   let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
-  let source =
-    row?.kind != 2
-    ? ""
-    : stringBytes {
-      exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(id), $0)
-    }
+  let source = row?.kind == 2 ? snapshot.sideText(id, .imagesource) : ""
   var config = NSImage.SymbolConfiguration(
     pointSize: CGFloat(snapshot.font(id) ?? Float(NSFont.systemFontSize)),
     weight: macSymbolWeight(snapshot, id))
