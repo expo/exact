@@ -1041,3 +1041,46 @@ export function countLetters(text: string) { return text.length + word.length + 
         },
     );
 }
+// Trusted web sources stage packages like native builds: one hoisted to the
+// workspace resolves for both the checker and the bundler.
+#[test]
+fn web_sources_resolve_a_package_hoisted_above_the_app() {
+    use std::fs;
+
+    let Some(_) = resolve_tools_or_skip("web_sources_hoisted_package") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path();
+    let app = workspace.join("apps/demo");
+    let package = workspace.join("node_modules/shared-word");
+    fs::create_dir_all(&package).unwrap();
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export const word = 'workspace-word';\n",
+    )
+    .unwrap();
+    with_source(
+        &app,
+        r#"
+import { word } from "shared-word";
+export function countLetters(text: string) { return text.length + word.length }
+"#,
+        |req| {
+            let files = exact_js_ts_build::bundle_app_sources(
+                &app,
+                &Default::default(),
+                &Default::default(),
+                req.contract_dts,
+                req.expected_sources,
+                false,
+                false,
+                |_| {},
+            )
+            .unwrap();
+            let index = String::from_utf8(files["index.mjs"].clone()).unwrap();
+            assert!(index.contains("workspace-word"), "{index}");
+        },
+    );
+}

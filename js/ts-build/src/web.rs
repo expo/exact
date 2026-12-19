@@ -13,7 +13,14 @@ pub(super) fn checked_snapshot(
     req: &BuildRequest<'_>,
     probes: Option<&mut BTreeSet<PathBuf>>,
 ) -> Result<snapshot::Snapshot, BuildError> {
-    let mut snapshot = snapshot::stage(req.app_dir, req.entry_file, req.dep_root, None, probes)?;
+    let mut roots = snapshot::PackageRoots::default();
+    let mut snapshot = snapshot::stage(
+        req.app_dir,
+        req.entry_file,
+        req.dep_root,
+        Some(&mut roots),
+        probes,
+    )?;
     snapshot.work.allow_ts_extensions = true;
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
@@ -24,7 +31,7 @@ pub(super) fn checked_snapshot(
         req,
         &source,
         &|c| c.output(),
-        None,
+        Some(&roots),
         &snapshot.work,
     )?;
     Ok(snapshot)
