@@ -95,7 +95,7 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use sites::{
     ancestor_nodes, bound_overflow, bound_overflows, button_box, clock_minutes, file_inputs,
-    needs_clips, needs_date_picker, Site,
+    needs_clips, needs_date_picker, needs_switch, Site,
 };
 pub use sites::{
     button_size, button_size_binding, button_sizes, implicit_control_size, measured_button_style,
@@ -376,7 +376,10 @@ impl Links {
                     } else {
                         0
                     })
-                    | (if s.baked.is_some() || s.paint.is_some() {
+                    | (if s.baked.is_some()
+                        || s.paint.is_some()
+                        || matches!(self.native, Some(n) if n.sheet_headers.is_some())
+                    {
                         MOUNTED_STYLE
                     } else {
                         0
@@ -490,6 +493,7 @@ impl Links {
                 .or_else(|| ((uikit || appkit) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")).then_some(Lower::Metadata))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
+                .or_else(|| metadata(uikit && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| {
@@ -634,8 +638,8 @@ pub use style_selection::{
     grid_column_count, grid_guard_in_scope, grid_style_links, grid_template_id, grid_templates,
     measures_typography, needs_offset_bases, needs_paint_order, plain_text_style, selectable_group,
     selectable_text, selection_binding, style_operand, suppress_focus_ring, uikit_inert,
-    unread_rows, unread_style, unsupported_blocks, uses_selection_group, uses_text_selection,
-    OffsetLink, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
+    unread_rows, unread_style, unsupported_blocks, uses_selectable_paragraph, uses_selection_group,
+    uses_text_selection, OffsetLink, OFFSET_BASES, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{linked_declaration, linked_literal, names_text_style};
 mod style_selection;
