@@ -142,22 +142,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Run the planner and record the request this projection carries.
     /// Return whether it changed since the previous projection.
     pub fn publish_list(&mut self, id: SlotId, pixel: f64) -> bool {
-        self.plan_list(id, pixel).is_some_and(|p| {
-            let pending = p.planner.pending();
-            core::mem::replace(&mut p.published, pending) != pending
-        })
-    }
-
-    /// Plan without advancing the last published request. An acknowledgement
-    /// can clear the request even without a measured port.
-    fn plan_list(&mut self, id: SlotId, pixel: f64) -> Option<&mut Placement> {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
-            return None;
+            return false;
         }
         let port = self.core.scroll_port(id);
         #[cfg(all(exact_android_canvas, exact_android_placement))]
         let top = self.requested_top(id);
-        let (list, _) = self.window_mut(id)?;
+        let Some((list, _)) = self.window_mut(id) else {
+            return false;
+        };
         if let Some(port) = port {
             let height = f64::from(port.height);
             #[cfg(all(exact_android_canvas, exact_android_placement))]
@@ -169,15 +162,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 placement.requested_top = Some(top);
             }
-            let geometry = {
-                let index = list.index.borrow();
-                Geometry {
-                    count: list.len(),
-                    extent: index.scroll_extent() + index.leading(),
-                    viewport: height,
-                    insets: [index.leading(), index.trailing()],
-                    end_measured: list.port.is_some() && end_measured(&index, height),
-                }
+            let index = list.index.borrow();
+            let geometry = Geometry {
+                count: list.len(),
+                extent: index.scroll_extent() + index.leading(),
+                viewport: height,
+                insets: [index.leading(), index.trailing()],
+                end_measured: list.port.is_some() && end_measured(&index, height),
             };
             list.placement.planner.set_pixel(pixel);
             list.placement.planner.turn(Turn {
@@ -186,7 +177,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 reveal: core::mem::take(&mut list.placement.revealed),
             });
         }
-        Some(&mut list.placement)
+        // An acknowledgement can clear the request even without a measured port.
+        let pending = list.placement.planner.pending();
+        core::mem::replace(&mut list.placement.published, pending) != pending
     }
 
     /// Whether any list's request differs from the one the last projection carried.

@@ -896,8 +896,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let (mut arm_nodes, mut surface_nodes) = (0usize, 0usize);
     for (i, n) in p.nodes.iter().enumerate() {
         let node_id = exact_plan::NodesId(i as u32);
-        if SELECT & LISTS != 0
-            && links.property_mask & LISTS != 0
+        if SELECT & links.property_mask & LISTS != 0
             && (n.node_type == vocab::NodeType::List as u8
                 || !n.handlers.is_empty()
                 || has_list_props)
