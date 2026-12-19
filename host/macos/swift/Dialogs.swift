@@ -431,7 +431,8 @@ final class MacDialogHost {
         return node.flags & (SceneFlag.autofocus | SceneFlag.disabled) == SceneFlag.autofocus
           && !snapshot.inert(id)
       }) {
-        host.focusMacNodeById(initial, notifyEngine: false)
+        // An offscreen popover can accept focus without a field delegate callback.
+        host.focusMacNodeById(initial, notifyEngine: spec.kind == 3)
       }
     }
 

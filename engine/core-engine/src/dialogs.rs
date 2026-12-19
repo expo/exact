@@ -1,6 +1,7 @@
 //! Native dialog and popover commands on [`CoreEngine`].
 //! Compiled only under `#[cfg(all(exact_native, not(exact_core_no_std)))]`.
 use super::*;
+
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
@@ -69,6 +70,7 @@ where
             return;
         }
         // Pin both mounts before a later input can reuse an authored name.
+        let session = self.session.as_ref().expect("mounted dialog target");
         let (reader, style) = (session.reader(), session.style_reader());
         let mut by_id = std::collections::BTreeMap::new();
         for (name, node, slot) in self.command_targets(&reader, &self.view.numbers) {
