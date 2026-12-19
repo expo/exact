@@ -697,6 +697,10 @@ component App:
                 lookup("style.control_size"),
                 Some(Lower::Style(StylePropId::CONTROL_SIZE))
             ));
+            assert!(matches!(
+                lookup("style.scroll_snap_stop"),
+                Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
+            ));
         }
         if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
             assert!(expected.remove("style.caret_color"));

@@ -1501,7 +1501,7 @@ grow = [
   [3, "Publish the selected route’s navigation settings through its existing native data row (LLP 1245.000 S4)."],
   [20, "Resolve inline insets before physical clipping and scroll credit (LLP 1263.000 D2)."],
   [24, "Resolve controller navigation widths in the reading direction before layout (LLP 1263.000 D2)."],
-  [203, "Accumulate AppKit wheel deltas per listener and commit a history swipe with its navigation after checking the visit and Back policy (LLP 1250.001 D2 and LLP 1252)."],
+  [246, "Accumulate AppKit wheel deltas per listener and commit a history swipe with its navigation after checking the visit and Back policy (LLP 1250.001 D2 and LLP 1252)."],
   [9, "Keep measured content in controller coordinates across static ancestors and recheck its origin on attachment and withdrawal (LLP 1245.000 S3)."],
   [76, "Read ordered text commands and drain them independently of collection dialogs (LLP 1231.000 D22)."],
   [19, "Check the shown mount and pointer eligibility before a collection hover action writes (LLP 1231.000 D10)."],
