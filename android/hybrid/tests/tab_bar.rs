@@ -446,4 +446,65 @@ component App:
         );
         assert_eq!(badge, "", "badge must stay empty when title contains NUL");
     }
+
+    #[test]
+    fn a_tab_without_text_is_untitled_and_named_by_its_label() {
+        let plan = contract::compile(
+            r##"
+routes nav:
+  tab home "/"
+  tab me "/me"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+                text e.name
+      row role="tablist" height=50:
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" aria-label="Profile" aria-controls="panel-me" aria-selected=(nav.tab == "me") press=pick("me"):
+          image "symbol:person"
+"##,
+        )
+        .unwrap();
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let _ = session.take_and_acknowledge_delta().unwrap();
+        let bar = portable_tab_bar(&session).expect("tab bar projects");
+        let children = &session.snapshot().item(bar.node).unwrap().children;
+        let items: Vec<_> = children
+            .iter()
+            .filter_map(|&cid| session.snapshot().row::<exact_scene::TabBarItem>(cid))
+            .collect();
+        assert_eq!(items.len(), 2);
+        assert_eq!(decode_tab_spec(&items[0].1).0, "Home");
+        assert_eq!(
+            items[0].0.flags & (1 << 3),
+            0,
+            "a tab with text has a title"
+        );
+        assert_eq!(
+            decode_tab_spec(&items[1].1).0,
+            "Profile",
+            "aria-label names the tab"
+        );
+        assert_ne!(
+            items[1].0.flags & (1 << 3),
+            0,
+            "a tab with no text sets the untitled bit so the host shows only its icon"
+        );
+    }
 }

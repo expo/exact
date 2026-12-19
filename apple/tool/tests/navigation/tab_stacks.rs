@@ -104,3 +104,120 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
         );
     }
 }
+
+const TAB_TITLE_PROBE_SWIFT: &str = r##"
+import UIKit
+
+@main
+@MainActor
+struct TabTitleMain {
+  static func main() {
+    guard #available(iOS 18.0, *) else {
+      print("TAB_TITLE_SKIPPED: UITab needs iOS 18")
+      exit(0)
+    }
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    let session = SessionView(frame: window.bounds)
+    window.addSubview(session)
+    window.isHidden = false
+    var failures: [String] = []
+    func check(_ ok: Bool, _ message: String) { if !ok { failures.append(message) } }
+
+    // Root (1) -> [outlet (10), tablist (2) -> tabs (3, 4)]; tab 4 has no text, only a label.
+    let snap = Snapshot()
+    snap.all = [1, 10, 2, 3, 4]
+    snap.parents = [1: -1, 10: 1, 2: 1, 3: 2, 4: 2]
+    snap.kids = [1: [10, 2], 2: [3, 4]]
+    snap.tabBarRow = ExactSceneTabBar(node: 2, outlet: 10, selected_index: 0, hidden: 0, accessory: 0)
+    snap.itemRows[3] = ExactSceneTabBarItem(node: 3, bar: 2, ordinal: 0, flags: 1)
+    snap.itemRows[4] = ExactSceneTabBarItem(node: 4, bar: 2, ordinal: 1, flags: 1 << 3)
+    snap.sideTexts.texts[3] = "4:Home10:house.fill0:"
+    snap.sideTexts.texts[4] = "7:Profile6:person0:"
+    session.snapshot = snap
+    session.syncTabBarHost()
+    let tbc = session.subviews.compactMap { $0.next as? UITabBarController }.first
+    let tabs = tbc?.tabs ?? []
+    check(tabs.count == 2, "built: \(tabs.count) tabs")
+    if tabs.count == 2 {
+      check(tabs[0].title == "Home", "built: a titled tab shows \(tabs[0].title)")
+      check(tabs[1].title.isEmpty, "built: an untitled tab shows \(tabs[1].title)")
+      check(
+        tabs[1].accessibilityLabel == "Profile",
+        "built: an untitled tab speaks \(tabs[1].accessibilityLabel ?? "nil")")
+    }
+
+    // The label changes in place.
+    snap.sideTexts.texts[4] = "7:Account6:person0:"
+    session.syncTabBarHost()
+    if let tab = tbc?.tabs.last {
+      check(tab.title.isEmpty, "updated: an untitled tab shows \(tab.title)")
+      check(
+        tab.accessibilityLabel == "Account",
+        "updated: an untitled tab speaks \(tab.accessibilityLabel ?? "nil")")
+    }
+
+    session.detachTabBarHost()
+    _ = window
+    if failures.isEmpty {
+      print("TAB_TITLE_PASSED")
+      exit(0)
+    }
+    for failure in failures { fputs("FAIL: \(failure)\n", stderr) }
+    exit(2)
+  }
+}
+"##;
+
+#[test]
+fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
+    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |src: &str, name: &str| {
+        compile_tab_bar_host(tmp.path(), src, TAB_TITLE_PROBE_SWIFT, name, &[])
+    };
+    let bin = compile(&tab_src, "tab_title");
+    let seeds = [
+        (
+            "shows-label",
+            "var barTitle: String { untitled ? \"\" : title }",
+            "var barTitle: String { title }",
+            "built: an untitled tab shows Profile",
+        ),
+        (
+            "keeps-spoken-label",
+            "            tab.accessibilityLabel = spec.title\n            if let barItems",
+            "            if let barItems",
+            "updated: an untitled tab speaks Profile",
+        ),
+    ];
+    let seeded: Vec<_> = seeds
+        .iter()
+        .map(|(n, old, new, fail)| {
+            let src = tab_src.replacen(old, new, 1);
+            assert_ne!(src, tab_src, "seed {n}: anchor missing");
+            (*n, compile(&src, &format!("tab_title_{n}")), *fail)
+        })
+        .collect();
+    let Some(sim) = acquire_simulator() else {
+        eprintln!("no simulator runtime; verified compilation only");
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    if stdout.contains("TAB_TITLE_SKIPPED") {
+        return;
+    }
+    assert!(
+        res.status.success() && stdout.contains("TAB_TITLE_PASSED"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    for (name, bin, failure) in seeded {
+        let res = run_on_sim(&sim, &bin);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            !res.status.success() && stderr.contains(failure),
+            "seed {name}: {stderr}"
+        );
+    }
+}
