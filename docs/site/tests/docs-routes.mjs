@@ -197,7 +197,9 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     const markdown = await Bun.file(new URL('../pages/root.md', import.meta.url)).text();
     const prompt = markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
     const source = page.getByTestId('agent-prompt').getByTestId('agent-prompt-text');
-    expect(prompt).not.toContain('\n');
+    const docsMarkdown = await Bun.file(new URL('../pages/home.md', import.meta.url)).text();
+    const docsPrompt = docsMarkdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+    expect(prompt).toBe(docsPrompt);
     expect(await source.textContent()).toBe(prompt);
     expect(await source.isVisible()).toBe(false);
     await page.evaluate(() => {

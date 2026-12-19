@@ -86,7 +86,7 @@ html:not([data-boot-ms]) #landing-theme { visibility: hidden; }
 #landing [data-testid="placeholder-start-link"] { background: light-dark(#000, #f0f1f3); }
 #landing [data-testid="placeholder-start-link"]:hover { background: light-dark(#303236, #d8dbe0); }
 #landing [data-testid="agent-prompt"] { max-width: min(522px, 100%); }
-#landing [data-testid="agent-prompt-text"] { margin-top: 16px; font-size: 14px; line-height: 1.6; }
+#landing [data-testid="agent-prompt-text"] { margin-top: 16px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 #landing [data-testid="agent-prompt-copy"] {
   appearance: none;
   border: 1px solid light-dark(#d9d9e0, #45474f);
