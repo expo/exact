@@ -191,6 +191,33 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            same("empty-columns", simple("", crate::findings::containment::COLUMNS), "pass"),
+            Seed {
+                edit: Some(("column-count:3;", "column-count:2;")),
+                ..same(
+                    "missing-empty-column",
+                    simple("", crate::findings::containment::COLUMNS),
+                    "reading-differs",
+                )
+            },
+            same("contained-scroll", simple("", crate::findings::containment::SCROLL), "pass"),
+            Seed {
+                edit: Some(("width:83px;", "width:38px;")),
+                ..same(
+                    "stale-contained-overflow",
+                    simple("", crate::findings::containment::SCROLL),
+                    "reading-differs",
+                )
+            },
+            same("contained-size", simple("", crate::findings::containment::BOX), "pass"),
+            Seed {
+                edit: Some(("contain-intrinsic-width:37px;", "contain-intrinsic-width:none;")),
+                ..same(
+                    "missing-inner-width",
+                    simple("", crate::findings::containment::BOX),
+                    "reading-differs",
+                )
+            },
             same("first-line-grid", lines.clone(), "pass"),
             Seed {
                 edit: Some(("::first-line{line-height:8px}", "::first-line{line-height:35px}")),
