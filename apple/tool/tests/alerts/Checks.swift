@@ -2,6 +2,7 @@ import UIKit
 
 final class AlertChecks {
   weak var host: SessionView?
+  private var sheetStep = 0
   var stage = 0, comparisons = 0, failures: [String] = [], ticks = 0
   init(_ host: SessionView) {
     self.host = host
@@ -193,17 +194,39 @@ final class AlertChecks {
             == reference.sheetPresentationController?.detents.count, "sheet detent")
         check(controller.presentingViewController != nil, "sheet presented")
         check(controller.view.bounds.height >= 240, "content height")
-        if controller.additionalSafeAreaInsets == .zero {
-          controller.additionalSafeAreaInsets = UIEdgeInsets(top: 9, left: 13, bottom: 0, right: 0)
-          controller.view.layoutIfNeeded()
+        let steps: [(height: CGFloat, insets: UIEdgeInsets)] = [
+          (240, .zero),
+          (240, .init(top: 9, left: 13, bottom: 17, right: 0)),
+          (288, .init(top: 9, left: 13, bottom: 17, right: 0)),
+          (288, .init(top: 17, left: 13, bottom: 9, right: 0)),
+          (288, .init(top: 17, left: 13, bottom: 0, right: 0)),
+          (240, .init(top: 17, left: 13, bottom: 0, right: 0)),
+          (240, .zero),
+        ]
+        let (height, extra) = steps[sheetStep]
+        let guide = controller.view.safeAreaLayoutGuide.layoutFrame
+        let root = host.views[UInt32(controller.view.tag)]
+        check(guide.minX >= extra.left && guide.minY >= extra.top, "sheet guide changed")
+        check(root?.frame.origin == guide.origin, "dialog follows its sheet guide")
+        check(root?.frame.size == CGSize(width: 360, height: height), "authored dialog size")
+        let edge = id("Done").flatMap { host.views[$0] }.map {
+          $0.convert($0.bounds, to: controller.view).maxY
+        }
+        check(
+          edge == guide.maxY,
+          "sheet step \(sheetStep) guide \(guide) button \(String(describing:edge))")
+        sheetStep += 1
+        if sheetStep < steps.count {
+          let next = steps[sheetStep]
+          if next.height != height {
+            press("Resize")
+          } else {
+            controller.additionalSafeAreaInsets = next.insets
+            controller.view.layoutIfNeeded()
+          }
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.next() }
           return
         }
-        let guide = controller.view.safeAreaLayoutGuide.layoutFrame
-        let root = host.views[UInt32(controller.view.tag)]
-        check(guide.minX >= 13 && guide.minY >= 9, "sheet guide changed")
-        check(root?.frame.origin == guide.origin, "dialog follows its sheet guide")
-        check(root?.frame.size == CGSize(width: 360, height: 240), "authored dialog size")
       } else {
         check(false, "sheet missing")
       }
