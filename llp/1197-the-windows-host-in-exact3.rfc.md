@@ -2664,11 +2664,17 @@ dismissal against the picker window itself.
     stop at the document edge. Stop scrolling on reentry, release,
     cancellation, focus transfer or capture loss. A [canceled timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-killtimer)
     can leave a message behind. Give each new timer its own identifier.
+  - [Finish the selection](../host/windows/form/tests/desktop/actions.rs)
+    at the [button release position](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-lbuttonup)
+    even if the last mouse move stopped short. Skip a repeated position
+    so release at an edge cannot add a scroll step. For character and
+    word drags, release capture if an edit or another selection takes
+    over. [Check queued ticks](../host/windows/form/tests/desktop/services.rs)
+    after the button lifts in both single-line and multiline fields.
   - Double-clicking ordinary text selects a word. Keep capture while the
     second button press lasts. Extend by whole words and include the
-    starting word when reversing direction. Release capture if an edit
-    or another selection interrupts the gesture. The private field keeps
-    its single selection unit. [Test both directions](../host/windows/form/tests/desktop/services.rs)
+    starting word when reversing direction. The private field keeps its
+    single selection unit. [Test both directions](../host/windows/form/tests/desktop/services.rs)
     and check that the next single click restores character selection.
   - Publish Contract `maxlength` with the companion revision (LLP 1211
     D3), even when the limit is the only change. Count UTF-16 units after
@@ -2851,9 +2857,12 @@ dismissal against the picker window itself.
 
   - The [index](../host/windows/editor/src/markdown.rs) records a restart
     after a closing fence or a blank line outside fenced code.
-    The [block parser](../markdown/src/block.rs) treats a line of
-    Unicode whitespace as blank. Use the same test when an edit adds
-    or removes a break inside a group. Reparse a changed closing fence
+    The [block parser](../markdown/src/block.rs) treats a line as blank
+    if only Unicode whitespace remains after any quote prefixes. Use
+    the same test when indexing the document and when deciding whether
+    an edit can keep the breaks in a group. Count up to three spaces
+    before each `>` and one optional space after it. Stop at 255 markers.
+    Further markers belong to the text. Reparse a changed closing fence
     from the preceding restart, even when the replacement is blank.
     The opening fence can now put all following lines in code.
     Record both fences and every code line between them, including
@@ -2938,6 +2947,18 @@ dismissal against the picker window itself.
     nonbreaking space or em space separates an opener from a closer.
     Replacing that whitespace with U+200B or an emoji joins the text.
     Inside fenced code the blank line keeps the code style.
+  - [Edit a quoted reply](../host/windows/editor/tests/markdown.rs)
+    inside a list item. Replace the middle line with an empty quote
+    and then add text. Compare each style with a full parse. Check
+    nested quotes, the indentation and depth limits, zero-width space
+    and a line containing only quote markers inside fenced code.
+    In the [1 MiB edit](../host/windows/form/tests/desktop/device.rs),
+    prefix each line with `> ` and end each eight-line reply with a
+    quote marker, 61 spaces and CRLF. Require the same eight lines of
+    context, one rebuilt layout and restored pixels. On Windows 11 x64
+    at 96 DPI, using the four paired runs below, the 95th percentile
+    fell from 18.63 ms with all 16,385 lines as context to 0.67 ms
+    with eight. Timing ends at the GDI flush.
   - [Repeat the outline edit](../host/windows/form/tests/desktop/device.rs)
     with three backticks around two words in every heading. Keep eight
     lines of context and rebuild one layout. On Windows 11 x64 at 96 DPI,
