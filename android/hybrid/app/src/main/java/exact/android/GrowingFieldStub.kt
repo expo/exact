@@ -2,20 +2,10 @@
 
 package exact.android
 
-import android.content.Context
 import android.widget.EditText
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = false
-
-/**
- * Zero-class, compile-time-inlined growing-textarea stub compiled into Android APKs that declare
- * no `field-sizing="content"` bindings (`LLP 1245.001`, `P9`). Every entrypoint is `inline`,
- * leaving zero stub classes or references in plain DEX output under both R8 and D8 packaging.
- */
-internal inline fun <T : EditText> createGrowingEditText(
-    @Suppress("UNUSED_PARAMETER") context: Context,
-    fallback: () -> T,
-): T = fallback()
+internal typealias GrowingEditText = ExactFieldHost.ExactEditText
 
 internal inline fun syncGrowingField(
     @Suppress("UNUSED_PARAMETER") node: SceneNode,

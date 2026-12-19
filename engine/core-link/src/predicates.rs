@@ -561,14 +561,9 @@ pub fn plan_uses_video(p: &Plan) -> bool {
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
 pub fn plan_uses_growing_textarea(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId;
-    use exact_plan::{BindingKind, Opcode, StrId};
-    p.bindings.iter().any(|b| {
-        b.kind == BindingKind::Style
-            && b.id == StyleId::FieldSizing as u16
-            && exact_core_plan::direct(p.code(b.expr), Opcode::Str)
-                .is_some_and(|s| p.str(StrId(s)) == "content")
-    })
+    p.nodes
+        .iter()
+        .any(|node| exact_core_plan::Site::growing_textarea(p, &node))
 }
 
 /// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).

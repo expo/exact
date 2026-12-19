@@ -4,6 +4,7 @@
 #[cfg(exact_native)]
 use crate::delta::rgba_to_argb;
 use exact_scene::Snapshot;
+
 /// Bit shift / mask layout for the packed `FieldHints` trait word emitted inside
 /// `MASK_META_STR` (`scene/tables/scene.json`, `LLP 1246.000` D2, `LLP 1245.001` D3).
 ///
@@ -304,7 +305,9 @@ mod field_unit_tests {
                 placeholder_color: 0,
             }
         );
-        let fixed = pack_traits(1, 0, 1, 0, false, false, false, false, false);
+        let fixed = pack_traits(0, 0, 0, 0, false, false, false, false, false);
+        let growing = pack_traits(0, 0, 0, 0, false, false, false, false, true);
+        assert_eq!((fixed, growing), (0, 1 << 19));
         assert!(!unpack_traits(fixed, 0).content_sizing);
     }
 

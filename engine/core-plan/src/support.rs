@@ -126,17 +126,15 @@ pub(crate) fn named(field: Field) -> Option<&'static str> {
 pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> Option<Lower> {
     let apple = uikit || host == crate::AdmissionHost::AppKit;
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
+    let motion = apple || canvas;
     match key {
         "style.transition" if !apple => Some(Metadata),
         "style.background_image" if !apple => None,
         "style.resize" if host != crate::AdmissionHost::AppKit => None,
+        "style.field_sizing" if !apple && !canvas => None,
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !canvas => None,
-        "style.field_sizing" | "style.layout_transition" | "style.rotate" | "style.rotate_axis"
-            if !apple && !canvas =>
-        {
-            None
-        }
+        "style.layout_transition" | "style.rotate" | "style.rotate_axis" if !motion => None,
         "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_button_metrics))]
         "style.control_size" if !uikit => None,

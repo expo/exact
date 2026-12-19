@@ -7,12 +7,14 @@ import android.text.Spanned
 import android.text.style.LineHeightSpan
 import android.view.Gravity
 import android.view.View
-import android.widget.EditText
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = true
 internal const val CONTENT_SIZING_BIT: Int = 1 shl 19
+
+internal val SceneNode.growsWithContent: Boolean
+    get() = isFieldMultiline && ((fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
 
 /**
  * Scroll-enablement and clamped vertical scroll-offset decision for a content-sized `EditText`
@@ -275,21 +277,12 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
     }
 }
 
-@Suppress("UNCHECKED_CAST")
-internal fun <T : EditText> createGrowingEditText(
-    context: Context,
-    @Suppress("UNUSED_PARAMETER") fallback: () -> T,
-): T = GrowingEditText(context) as T
-
 internal fun syncGrowingField(
     node: SceneNode,
-    edit: EditText,
+    growing: GrowingEditText,
     density: Float,
 ) {
-    val growing = edit as? GrowingEditText ?: return
-    val contentSized = node.isFieldMultiline &&
-        ((node.fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
-    if (!contentSized) {
+    if (!node.growsWithContent) {
         if (growing.contentSized) {
             growing.contentSized = false
             growing.allowVerticalScroll = false
@@ -372,9 +365,8 @@ internal fun syncGrowingField(
     growing.refreshScrollState()
 }
 
-internal fun textareaLineLimit(edit: EditText, innerHeight: Int): Int {
-    val growing = edit as? GrowingEditText
-    val pitch = if (growing != null && growing.contentSized) growing.appliedLineHeight * growing.appliedDensity else 0f
+internal fun textareaLineLimit(edit: GrowingEditText, innerHeight: Int): Int {
+    val pitch = if (edit.contentSized) edit.appliedLineHeight * edit.appliedDensity else 0f
     return growingLineLimit(innerHeight, edit.lineHeight, pitch)
 }
 

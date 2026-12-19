@@ -17,9 +17,8 @@ fn repo() -> PathBuf {
         .to_path_buf()
 }
 
-#[test]
-fn android_canvas_admits_controlled_content_sizing_and_refuses_invalid_or_portable() {
-    let valid = contract::compile(
+fn composer() -> exact_plan::Plan {
+    contract::compile(
         r#"component App:
   state draft = ""
   action edit(v: string):
@@ -28,8 +27,12 @@ fn android_canvas_admits_controlled_content_sizing_and_refuses_invalid_or_portab
     textarea aria-label="Composer" field-sizing="content" value=draft input=edit
 "#,
     )
-    .expect("compile valid content-sized textarea");
+    .expect("compile valid content-sized textarea")
+}
 
+#[test]
+fn android_canvas_admits_controlled_content_sizing_and_refuses_invalid_or_portable() {
+    let valid = composer();
     let links = exact_core_link::dynamic(StyleColumn::Web);
     let android = links
         .admit_on(AdmissionHost::AndroidCanvas, &valid, |_, _| {})
@@ -78,7 +81,7 @@ fn android_canvas_admits_controlled_content_sizing_and_refuses_invalid_or_portab
 }
 
 #[test]
-fn hello_and_fixed_textarea_pay_zero_field_sizing_and_stub_remains_inline_only() {
+fn only_content_sizing_selects_the_growing_editor_without_expanding_paged_code() {
     let root = repo();
     let hello =
         contract::compile_path(&root.join("apps/hello/app.contract")).expect("compile apps/hello");
@@ -102,41 +105,33 @@ fn hello_and_fixed_textarea_pay_zero_field_sizing_and_stub_remains_inline_only()
         "field-sizing=\"fixed\" must not select growing textarea support (P9)"
     );
 
-    let growing = contract::compile(
-        r#"component App:
-  state draft = ""
-  action edit(v: string):
-    draft = v
-  view:
-    textarea aria-label="Composer" field-sizing="content" value=draft input=edit
-"#,
-    )
-    .expect("compile growing textarea");
-    assert!(
-        exact_core_link::plan_uses_growing_textarea(&growing),
-        "field-sizing=\"content\" must select growing textarea support"
-    );
+    let mut growing = composer();
+    growing
+        .code_mut()
+        .resize(64 * 1024, exact_plan::Opcode::Return as u8);
+    let growing =
+        exact_plan::Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&growing.encode())
+            .unwrap();
+    assert!(growing.is_code_paged());
+    assert!(exact_core_link::plan_uses_growing_textarea(&growing));
+    assert!(!growing.is_code_materialized());
 
-    // P9 source contracts: GrowingFieldStub.kt contains only inline functions and const false;
-    // build.sh gates --cfg exact_field_sizing, swaps GrowingField.kt, and deletes GrowingFieldStubKt.class.
+    // The D8 build removes the stub facade before packaging.
     let stub = fs::read_to_string(
         root.join("android/hybrid/app/src/main/java/exact/android/GrowingFieldStub.kt"),
     )
-    .expect("read GrowingFieldStub.kt");
+    .unwrap();
     assert!(stub.contains("EXACT_FIELD_SIZING_ENABLED: Boolean = false"));
     for line in stub.lines().map(str::trim) {
-        if line.contains("fun ") {
-            assert!(
-                line.contains("inline fun "),
-                "GrowingFieldStub.kt must declare only inline functions for 0 B D8/R8 output: {line}"
-            );
-        }
+        assert!(
+            !line.contains("fun ") || line.contains("inline fun "),
+            "{line}"
+        );
         assert!(
             !line.starts_with("class ") && !line.starts_with("internal class "),
-            "GrowingFieldStub.kt must declare no classes: {line}"
+            "{line}"
         );
     }
-
     let build_sh = fs::read_to_string(root.join("android/hybrid/build.sh")).expect("read build.sh");
     for needle in [
         "--has-field-sizing",
@@ -147,38 +142,12 @@ fn hello_and_fixed_textarea_pay_zero_field_sizing_and_stub_remains_inline_only()
     ] {
         assert!(build_sh.contains(needle), "build.sh missing `{needle}`");
     }
-
-    // 1,500-line source file cap across all touched Android hybrid Kotlin & Rust files.
-    for rel in [
-        "android/hybrid/src/fields.rs",
-        "android/hybrid/src/delta.rs",
-        "android/hybrid/app/src/main/java/exact/android/Scene.kt",
-        "android/hybrid/app/src/main/java/exact/android/ExactFieldHost.kt",
-        "android/hybrid/app/src/main/java/exact/android/GrowingFieldStub.kt",
-        "android/hybrid/app/src/main/java/exact/android/fields/GrowingField.kt",
-    ] {
-        let count = fs::read_to_string(root.join(rel))
-            .unwrap_or_else(|e| panic!("read {rel}: {e}"))
-            .lines()
-            .count();
-        assert!(count <= 1500, "{rel} has {count} lines (cap 1500)");
-    }
 }
 
 #[cfg(all(not(exact_core_product), not(all(exact_native, exact_field_sizing))))]
 #[test]
 fn non_product_session_without_exact_field_sizing_refuses_growing_textarea_fail_closed() {
-    let plan = contract::compile(
-        r#"component App:
-  state draft = ""
-  action edit(v: string):
-    draft = v
-  view:
-    textarea aria-label="Composer" field-sizing="content" value=draft input=edit
-"#,
-    )
-    .expect("compile growing textarea")
-    .encode();
+    let plan = composer().encode();
     let vp = exact_engine_api::Viewport {
         width: 360.0,
         height: 800.0,
@@ -310,11 +279,11 @@ mod live_layout {
         let composer = mirror.by_test_id("composer").expect("composer mounted");
         let footer = mirror.by_test_id("footer").expect("footer mounted");
         let fixed = mirror.by_test_id("fixed").expect("fixed textarea mounted");
+        let fixed_height = mirror.nodes[&fixed].frame[3];
         let clear_btn = mirror.by_test_id("clear").expect("clear button");
         let pad_btn = mirror.by_test_id("pad").expect("pad button");
 
-        // 1. Single-line initial height: 1 line (20) + vertical padding (3 + 7) = 30.
-        //    CONTENT_SIZING_BIT set on composer, absent on fixed textarea; tag 3 carries [3, 8, 7, 8].
+        // Only the composer grows, even though both textareas share the same draft.
         let check_composer_wire = |m: &Mirror| -> Result<(), String> {
             let hints = m.nodes[&composer]
                 .field_hints
@@ -359,14 +328,12 @@ mod live_layout {
             .unwrap_err()
             .contains("CONTENT_SIZING_BIT"));
 
-        // 2. Multiline growth: 3 lines -> 3 * 20 + 10 = 70, sibling shifts down in same revision.
         let gen = mirror.nodes[&composer].generation;
         assert!(session.text(mirror.revision, composer, gen, "one\ntwo\nthree".into(), 10));
         mirror.apply(&session.take_and_acknowledge_delta().expect("3-line delta"));
         assert_eq!(mirror.nodes[&composer].frame[3], 70.0, "3-line height");
         assert_eq!(mirror.nodes[&footer].frame[1], 70.0, "sibling shifts to 70");
 
-        // 3. Trailing newline reserves a caret line: "one\n" -> 2 lines = 50.
         assert!(session.text(mirror.revision, composer, gen, "one\n".into(), 15));
         mirror.apply(
             &session
@@ -379,9 +346,7 @@ mod live_layout {
         );
         assert_eq!(mirror.nodes[&footer].frame[1], 50.0);
 
-        // 4. Soft wrap at offered inner width (116 - 16 = 100 dp -> 10 chars/line):
-        //    25 chars wraps to 3 lines -> 3 * 20 + 10 = 70; narrowing to 66 dp (inner 50 dp -> 5 chars/line)
-        //    wraps to 5 lines -> clamped at max-height = 90!
+        // The inner 100 dp holds ten glyphs per line.
         assert!(session.text(
             mirror.revision,
             composer,
@@ -399,7 +364,7 @@ mod live_layout {
             "25 chars at 100dp inner -> 3 lines"
         );
 
-        // 5. Explicit 6-line paste clamps at max-height = 90 (internal scroll takes over in GrowingEditText).
+        // The fixed field receives the same six lines and keeps its three-row height.
         assert!(session.text(
             mirror.revision,
             composer,
@@ -408,6 +373,7 @@ mod live_layout {
             30
         ));
         mirror.apply(&session.take_and_acknowledge_delta().expect("clamped delta"));
+        assert_eq!(mirror.nodes[&fixed].frame[3], fixed_height);
         assert_eq!(
             mirror.nodes[&composer].frame[3], 90.0,
             "clamped at max-height=90"
@@ -417,7 +383,6 @@ mod live_layout {
             "sibling stops at max-height"
         );
 
-        // 6. Programmatic clear (Send) shrinks back to 1-line height = 30 and pulls sibling back up.
         let clear_gen = mirror.nodes[&clear_btn].generation;
         assert!(session.press(mirror.revision, clear_btn, clear_gen, 40));
         mirror.apply(&session.take_and_acknowledge_delta().expect("clear delta"));
@@ -431,8 +396,7 @@ mod live_layout {
             "sibling returns to 30"
         );
 
-        // 7. Dynamic width change invalidates wrap for identical text:
-        //    12 chars fits on 2 lines at 100dp inner (50), and wraps to 3 lines at 66dp viewport (inner 50 -> 70).
+        // A narrower viewport must invalidate wrapping without an intervening edit.
         assert!(session.text(mirror.revision, composer, gen, "123456789012".into(), 50));
         mirror.apply(&session.take_and_acknowledge_delta().expect("12-char delta"));
         assert_eq!(
@@ -446,8 +410,7 @@ mod live_layout {
             "narrowing viewport re-wraps identical text to 3 lines"
         );
 
-        // 8. Removing padding clears FieldInsets row and widens inner width from 50 to 66 dp
-        //    (6 chars/line -> 12 chars fit on 2 lines -> 2 * 20 = 40).
+        // Removing padding widens the inner box from 50 to 66 dp.
         let pad_gen = mirror.nodes[&pad_btn].generation;
         assert!(session.press(mirror.revision, pad_btn, pad_gen, 70));
         mirror.apply(

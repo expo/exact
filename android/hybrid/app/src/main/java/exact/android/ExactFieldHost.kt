@@ -164,7 +164,7 @@ internal class ExactFieldHost(
         }
     }
 
-    private inner class FieldBinding(val view: ExactEditText, val defaultKeyListener: KeyListener?) : FieldSettlement {
+    private inner class FieldBinding(val view: GrowingEditText, val defaultKeyListener: KeyListener?) : FieldSettlement {
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -537,7 +537,7 @@ internal class ExactFieldHost(
     }
 
     private fun createBinding(id: Int, node: SceneNode, axHidden: Boolean): FieldBinding {
-        val edit = createGrowingEditText(context) { ExactEditText(context) }.apply {
+        val edit = GrowingEditText(context).apply {
             this.axHidden = axHidden
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 private fun isAxSuppressed(host: View): Boolean =

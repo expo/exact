@@ -2156,7 +2156,6 @@ grow = [
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
   [-17, "Pass intrinsic width and height directly to the box solvers (LLP 1244 D2)."],
   [198, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
-  [11, "Expose plan_uses_growing_textarea predicate and --has-field-sizing query in exact-core-link for Android field-sizing opt-in (LLP 1245.001)."],
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
   [-2, "Share selection and admission of element scrolling across Apple hosts (LLP 1258.001 D3)."],
@@ -2186,6 +2185,7 @@ grow = [
   [15, "Move changed scratch rows during the comparison and keep structural rows for installation (LLP 1250.003 D1)."],
   [85, "Preserve the cutoff and fire count across replies in an authored clock advance (LLP 1172.025.000 §1.1)."],
   [470, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [10, "Select the Android editor from the same sizing declaration that supplies its field hints (LLP 1245.001 D1)."],
 ]
 
 [[piece]]
@@ -3468,8 +3468,7 @@ grow = [
   [294, "Sample committed layout boxes for painting, touch and accessibility in apps that select Android layout motion (LLP 1172.012 E4)."],
   [181, "Deliver committed clipboard writes in order and discard requests from a previous foreground session."],
   [211, "Seed and refresh standalone Android exactTime wall clock, UTC offset, time zone, and locale behind P9 exact_wall_clock (LLP 1027.000.000)."],
-  [236, "Carry field-sizing content mode and optional EXFI FieldInsets delta tail for Android content-sized textareas (LLP 1245.001)."],
-  [-216, "Reuse textarea insets in FieldHints and remove the separate inset table (LLP 1245.001 D3)."],
+  [20, "Carry the sizing bit in Android field hints and reject growing textareas when the editor is absent (LLP 1245.001 D3)."],
 ]
 
 [[piece]]
