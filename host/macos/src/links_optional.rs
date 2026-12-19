@@ -52,15 +52,11 @@ extension SceneTextView {
     } else {
         "@MainActor func macWheelScroll(_ view: NSView, _ dx: CGFloat, _ dy: CGFloat, _ choosing: Bool) -> (UInt32?, Bool) { (nil, view is NSScrollView) }\n"
     });
-    swift.push_str(if selected.history_swipe {
-        include_str!("../swift/HistorySwipe.swift")
-    } else {
-        r#"struct MacHistoryInput {
+    swift_link!(swift, selected.history_swipe, "HistorySwipe" => r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}
   @inline(__always) func begin(_ event: NSEvent, _ send: @escaping (String) -> Void) -> Bool { false }
 }
-"#
-    });
+"#);
 }
 
 pub(crate) fn emit_optional_host_links(
@@ -247,14 +243,10 @@ struct MacScrollGeometry {
                 | exact_scene::state::SELECTED
         ));
     }
-    swift.push_str(if selected.choice_states {
-        include_str!("../swift/Choices.swift")
-    } else {
-        r#"typealias MacChoiceBox = SceneBoxView
+    swift_link!(swift, selected.choice_states, "Choices" => r#"typealias MacChoiceBox = SceneBoxView
 @inline(__always) func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
-"#
-    });
+"#);
     swift.push_str(if selected.tab_indices {
         r#"let macHasTabRanks = true
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
@@ -356,11 +348,7 @@ func macTabContainer(_ snapshot: Snapshot, _ id: UInt32) -> Bool {{
 "#);
     }
     emit_scroll_and_recycle_links(selected, swift);
-    swift.push_str(if selected.hover {
-        include_str!("../swift/Hover.swift")
-    } else {
-        "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n"
-    });
+    swift_link!(swift, selected.hover, "Hover" => "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);
     emit_dialog_and_menu_links(selected, swift);
     emit_chrome_material_and_scope_links(selected, swift);
@@ -495,10 +483,7 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    swift.push_str(if selected.pinned_headers {
-        include_str!("../swift/SectionHeaders.swift")
-    } else {
-        r#"struct MacHeaderFace: Equatable {
+    swift_link!(swift, selected.pinned_headers, "SectionHeaders" => r#"struct MacHeaderFace: Equatable {
   static func pins(_ node: ExactSceneNode) -> Bool { false }
   var pinned: Bool { false }
   func ground(_ dark: Bool) -> CGColor? { nil }
@@ -507,12 +492,12 @@ struct MacSectionHeaders {
   func position(_ list: NSScrollView) {}
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
-"#
-    });
-    swift_link!(swift, selected.scroll && selected.reveal, "Reveal", "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
+"#);
+    swift_link!(swift, selected.scroll && selected.reveal, "Reveal" => "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 ");
     if selected.scroll {
         swift.push_str(include_str!("../swift/StripReader.swift"));
+        swift.push_str(include_str!("../swift/DeferredDisplays.swift"));
         swift.push_str(
             r#"@MainActor func macScrollIsLive(_ view: NSView) -> Bool { (view as? SceneScrollView)?.isLiveScrolling == true }
 func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
@@ -608,16 +593,10 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
 func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {
   (view as? SceneScrollView)?.resetForRecycle(oldId: oldId, newId: newId, host: host)
 }
-func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool {
-  var cur: NSView? = box.superview
-  while let v = cur {
-    if let doc = v as? FlippedDocumentView, let scroller = doc.scrollOwner {
-      scroller.scrollWheel(with: event)
-      return true
-    }
-    cur = v.superview
-  }
-  return false
+@MainActor func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool {
+  guard let owner = macScrollOwner(box) else { return false }
+  owner.scrollWheel(with: event)
+  return true
 }
 func cancelAppScrollReports(_ host: SessionView) {
   (host.scrollReportsStorage as? MacScrollReports)?.cancel()
@@ -661,7 +640,8 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
         );
     } else {
         swift.push_str(
-            r#"@inline(__always) func macScrollIsLive(_ view: NSView) -> Bool { false }
+            r#"@inline(__always) func deferMacScrollText(_ view: NSView) -> Bool { false }
+@inline(__always) func macScrollIsLive(_ view: NSView) -> Bool { false }
 @inline(__always) func revealMacKeyView(
   _ host: SessionView?, from origin: NSView? = nil, expecting field: NSView? = nil
 ) {}
@@ -712,7 +692,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
         crate::links_desktop::emit_route_owners(selected, header, swift);
         swift.push_str(include_str!("../swift/RouteSheets.swift"));
         let drops = selected.field || selected.local_drops;
-        swift_link!(swift, drops, "SheetDrops", "");
+        swift_link!(swift, drops, "SheetDrops" => "");
         if !(selected.nav_chrome && selected.native_hints) {
             swift.push_str("@inline(__always) func syncRouteToolbars(_ host: SessionView, _ snapshot: Snapshot) {}\n");
         }
@@ -768,7 +748,7 @@ extension SessionView {
             "@inline(__always) func bindDragLink(_ view: SceneControlView, _ node: ExactSceneNode?, _ snapshot: Snapshot?) {}\n",
         );
     }
-    swift_link!(swift, selected.spring_links && selected.hrefs && selected.native_hints, "SpringLinks", "typealias AppSceneControl = SceneControlView\n\
+    swift_link!(swift, selected.spring_links && selected.hrefs && selected.native_hints, "SpringLinks" => "typealias AppSceneControl = SceneControlView\n\
              @inline(__always) func bindSpringLink(_ view: SceneControlView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}\n");
     let hrefs = selected.hrefs && selected.native_hints;
     if hrefs || selected.open_url {
@@ -793,7 +773,7 @@ extension SessionView {
     } else {
         swift.push_str("struct AppExternalLinks {}\n");
     }
-    swift_link!(swift, selected.open_url, "OpenURL", "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
+    swift_link!(swift, selected.open_url, "OpenURL" => "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
     swift.push_str(if hrefs {
         r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
   snapshot.sideText(id, .href)
@@ -818,7 +798,7 @@ func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> B
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     // Native event wire: navigate = 3.
-    if postAppNativeEvent(session, target, 3, appHrefValue(snapshot, id), snapshot) {
+    if postAppNativeEvent(session, target, 3, snapshot.sideText(id, .href), snapshot) {
       host.take()
     }
     return true
@@ -837,7 +817,7 @@ func followAppHref(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot) -> B
 fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.status_items {
         swift.push_str(include_str!("../swift/StatusItems.swift"));
-        swift_link!(swift, selected.archive_plan.images, "StatusImages", "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
+        swift_link!(swift, selected.archive_plan.images, "StatusImages" => "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     } else {
         swift.push_str(
             r#"@inline(__always) func hasMacStatusItems(_ host: SessionView) -> Bool { false }
@@ -866,12 +846,8 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         );
     }
     if selected.native_hints && selected.has_menu_host() {
-        swift.push_str(if selected.dock {
-            include_str!("../swift/Dock.swift")
-        } else {
-            r#"@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}
-"#
-        });
+        swift_link!(swift, selected.dock, "Dock" => r#"@inline(__always) func activateMacDock(_ controller: MacMainMenuController, _ owner: MacMenuHost) {}
+"#);
         swift.push_str(
             r#"@MainActor func activateAppWindowMenus(_ host: SessionView) {
   guard let menuHost = host.menuHostStorage as? MacMenuHost,
@@ -949,7 +925,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         );
     }
     if selected.dialogs && selected.native_hints {
-        swift_link!(swift, selected.material, "GlassPanel", "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n");
+        swift_link!(swift, selected.material, "GlassPanel" => "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n");
         if !selected.page_zoom || selected.origin {
             swift.push_str("@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n");
         }
@@ -1089,7 +1065,7 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         },
     );
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    swift_link!(swift, search, "ToolbarSearch", "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
+    swift_link!(swift, search, "ToolbarSearch" => "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
     if selected.nav_chrome && selected.native_hints {
         swift.push_str(include_str!("../swift/NavigationCover.swift"));
@@ -1272,7 +1248,7 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     swift_link!(
         swift,
         selected.material && selected.native_hints && selected.field,
-        "FieldMaterials",
+        "FieldMaterials" =>
         r#"struct MacFieldMaterials {
   @inline(__always) subscript(_ id: UInt32) -> NSView? { nil }
   @inline(__always) func place(_ field: NSView, _ node: ExactSceneNode, _ snapshot: Snapshot) {}

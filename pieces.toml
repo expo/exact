@@ -1488,6 +1488,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [102, "Accumulate AppKit wheel deltas per listener and commit a history swipe with its navigation after checking the visit and Back policy (LLP 1250.001 D2 and LLP 1252)."],
   [9, "Keep measured content in controller coordinates across static ancestors and recheck its origin on attachment and withdrawal (LLP 1245.000 S3)."],
   [76, "Read ordered text commands and drain them independently of collection dialogs (LLP 1231.000 D22)."],
   [19, "Check the shown mount and pointer eligibility before a collection hover action writes (LLP 1231.000 D10)."],
@@ -4070,7 +4071,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
-  [196, "Route AppKit wheel input before native scrolling and track history swipes through release or cancellation (LLP 1252)."],
+  [180, "Route AppKit wheel input before native scrolling and track history swipes through release or cancellation (LLP 1252)."],
   [63, "Restore a horizontal strip after AppKit clamps its reading position during a pane or safe area resize (LLP 1252 D3)."],
   [2, "Include the focused AppKit segmented control in window Tab traversal (LLP 1252 D3)."],
   [1, "Keep the focused AppKit view with a moving inspector while identifying shared field editors separately (LLP 1263.001 D1)."],

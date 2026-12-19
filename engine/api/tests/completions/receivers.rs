@@ -170,6 +170,9 @@ pub fn current() -> BTreeSet<String> {
         let kinds = enum_names::names::<exact_scene::NativeEvent>("exact_scene::NativeEvent");
         let core = scene_kinds("native_events", "NativeEvent", true);
         let mut selected = core.clone();
+        if cfg!(exact_geometry_observers) {
+            selected.extend(scene_kinds("geometry_events", "NativeEvent", true));
+        }
         if cfg!(exact_canvas_field_events) {
             selected.extend(scene_kinds("native_field_events", "NativeEvent", true));
         }
@@ -177,7 +180,7 @@ pub fn current() -> BTreeSet<String> {
             kinds, selected,
             "the compiled native product accepts the complete declaration table"
         );
-        // The inventory lists core configurations; the native matrix exercises field events too.
+        // The inventory lists core configurations; the native matrix also exercises optional events.
         found.extend(core);
     }
     for (file, namespace) in [

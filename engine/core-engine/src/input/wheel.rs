@@ -5,31 +5,25 @@ use exact_core::scene_delta::{columns, ReaderProjection};
 use exact_engine_api::{Verdict, Write};
 use exact_plan::{EventKind, Value};
 use exact_scene::wheel_payload::{HistorySwipePayload, WheelPayload};
-use exact_scene::{NativeEvent, Target};
+use exact_scene::Target;
 
 const BACK: u32 = 1;
 const FORWARD: u32 = 2;
 
-pub(super) fn parse(kind: NativeEvent, value: &str) -> Option<(EventKind, Vec<Value>)> {
-    let (event, record) = match kind {
-        NativeEvent::Wheel => {
-            let w = WheelPayload::parse(value)?;
-            let mut fields = Vec::with_capacity(11);
-            fields.extend([w.x, w.y, w.dx, w.dy, w.mode.into()].map(Value::Number));
-            fields.extend((0..4).map(|b| Value::Bool(w.flags & (1 << b) != 0)));
-            fields.extend([Value::str(w.phase), Value::Bool(w.momentum)]);
-            (EventKind::Wheel, fields)
-        }
-        NativeEvent::HistorySwipe => {
-            let s = HistorySwipePayload::parse(value)?;
-            let mut fields = Vec::with_capacity(5);
-            fields.extend([Value::str(s.phase), Value::str(s.direction)]);
-            fields.extend([s.amount, s.x, s.y].map(Value::Number));
-            (EventKind::Historyswipe, fields)
-        }
-        _ => return None,
-    };
-    Some((event, vec![Value::record(record)]))
+pub(super) fn wheel_record(value: &str) -> Option<Value> {
+    let w = WheelPayload::parse(value)?;
+    let mut fields = Vec::with_capacity(11);
+    fields.extend([w.x, w.y, w.dx, w.dy, w.mode.into()].map(Value::Number));
+    fields.extend((0..4).map(|b| Value::Bool(w.flags & (1 << b) != 0)));
+    fields.extend([Value::str(w.phase), Value::Bool(w.momentum)]);
+    Some(Value::record(fields))
+}
+
+fn swipe_record(s: &HistorySwipePayload<'_>) -> Value {
+    let mut fields = Vec::with_capacity(5);
+    fields.extend([Value::str(s.phase), Value::str(s.direction)]);
+    fields.extend([s.amount, s.x, s.y].map(Value::Number));
+    Value::record(fields)
 }
 
 /// Only Core sees every committed stack change. The last location ahead
@@ -53,12 +47,8 @@ impl History {
     }
 
     pub(crate) fn follow(&mut self, mut before: Self) {
-        if self
-            .stack
-            .iter()
-            .zip(&before.stack)
-            .any(|(a, b)| a.0 != b.0)
-        {
+        let mut shared = self.stack.iter().zip(&before.stack);
+        if shared.any(|(a, b)| a.0 != b.0) {
             return;
         }
         let n = self.stack.len();
@@ -99,30 +89,6 @@ impl History {
         allowed
             & (u32::from(self.stack.len() > 1) * BACK | u32::from(!self.ahead.is_empty()) * FORWARD)
     }
-
-    fn publish<const DATA: bool, const SELECT: u32>(
-        &self,
-        tables: &mut exact_scene::Tables,
-        numbers: &exact_core::scene_names::NodeNumbers,
-        session: &exact_core_plan::Session<DATA, SELECT>,
-        allowed: u32,
-    ) {
-        let Some(&node) = tables.roots.first() else {
-            return;
-        };
-        let Some(id) = numbers.id(node) else { return };
-        let Some((target, _)) = tables.sides.pointer_targets.get_mut(&u64::from(node)) else {
-            return;
-        };
-        let follows_router = session.handler(id, EventKind::Navigate).is_some()
-            || tables.sides.entries.values().any(|(e, _)| e.outlet != 0);
-        target.history = if follows_router {
-            self.offered(allowed)
-        } else {
-            0
-        };
-        target.history_visit = self.stack.last().map_or(0, |e| e.0);
-    }
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -152,12 +118,28 @@ where
                 entry.back_withheld = u32::from(allowed & BACK == 0);
             }
         }
-        if let Some(history) = &self.view.entries.history {
-            if matches!(self.find_active_back_guard(), Some(BackGuard::Disabled)) {
-                allowed &= !BACK;
-            }
-            history.publish(tables, numbers, self.session.as_ref().unwrap(), allowed);
+        let Some(history) = &self.view.entries.history else {
+            return;
+        };
+        let Some(&node) = tables.roots.first() else {
+            return;
+        };
+        let Some(id) = numbers.id(node) else { return };
+        let Some((target, _)) = tables.sides.pointer_targets.get_mut(&u64::from(node)) else {
+            return;
+        };
+        let session = self.session.as_ref().unwrap();
+        let follows_router = session.handler(id, EventKind::Navigate).is_some()
+            || tables.sides.entries.values().any(|(e, _)| e.outlet != 0);
+        if matches!(self.find_active_back_guard(), Some(BackGuard::Disabled)) {
+            allowed &= !BACK;
         }
+        target.history = if follows_router {
+            history.offered(allowed)
+        } else {
+            0
+        };
+        target.history_visit = history.stack.last().map_or(0, |e| e.0);
     }
 
     pub(crate) fn retire_swipe(&mut self) {
@@ -175,7 +157,8 @@ where
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let Some((event, args)) = parse(NativeEvent::HistorySwipe, value) else {
+        let event = EventKind::Historyswipe;
+        let Some(swipe) = HistorySwipePayload::parse(value) else {
             return Verdict::AppRefused;
         };
         let Some(id) = self.live_native_slot(target, true) else {
@@ -190,12 +173,9 @@ where
         {
             return Verdict::Dropped;
         }
-        let Value::Record(fields) = &args[0] else {
-            unreachable!()
-        };
-        let back = fields[1].as_str() == Some("back");
+        let back = swipe.direction == "back";
         let direction = if back { BACK } else { FORWARD };
-        let phase = fields[0].as_str().unwrap();
+        let phase = swipe.phase;
         // A surviving view can report the next phase on a newer revision.
         let owner = Some((Target::new(0, target.node, target.generation), direction));
         let active = match phase {
@@ -240,7 +220,7 @@ where
             let sample = self.prepare_input();
             let result = self.session.as_mut().unwrap().dispatch_history(
                 id,
-                args.into_iter().next().unwrap(),
+                swipe_record(&swipe),
                 step,
                 sample,
             );
@@ -251,7 +231,7 @@ where
             if phase == "began" {
                 self.view.entries.history.as_mut().unwrap().active = None;
             }
-            self.deliver_action_args(id, event, &args, writes)
+            self.deliver_action_args(id, event, &[swipe_record(&swipe)], writes)
         };
         if result == Verdict::Accepted {
             if let Some(history) = &mut self.view.entries.history {

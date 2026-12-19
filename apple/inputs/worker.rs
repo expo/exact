@@ -1223,6 +1223,17 @@ pub unsafe extern "C" fn exact_worker_shown_identity(raw: *mut c_void) -> *mut S
         .map_or(ptr::null_mut(), |id| Box::into_raw(Box::new(id)))
 }
 
+#[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+fn geometry_observation(input: &Event) -> bool {
+    matches!(
+        input,
+        Event::Native {
+            kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+            ..
+        }
+    )
+}
+
 impl WorkerSession {
     fn shown(&self) -> Option<ShownIdentity> {
         let m = self.meta.0.lock().unwrap();
@@ -1251,6 +1262,8 @@ impl WorkerSession {
         };
         #[cfg(any(exact_host_appkit, test))]
         let editing = matches!(input, Event::Text { .. });
+        #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+        let geometry = geometry_observation(&input);
         let event = Event::Shown {
             revision: target.revision,
             generation: target.generation,
@@ -1259,7 +1272,14 @@ impl WorkerSession {
         // Hold the lock through admission so the worker cannot consume a shown
         // input before its identity is installed at the returned sequence.
         let mut identities = self.pending_shown.lock().unwrap();
-        match worker.post_pointer_coalesced(event) {
+        let post = || {
+            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            if geometry {
+                return worker.post_before_revision(event).map(|seq| (seq, false));
+            }
+            worker.post_pointer_coalesced(event)
+        };
+        match post() {
             Ok((sequence, _)) => {
                 identities.insert(sequence, identity);
                 #[cfg(any(exact_host_appkit, test))]
@@ -1272,6 +1292,9 @@ impl WorkerSession {
                 }
                 true
             }
+            // The observer keeps the unposted reading and reports it on a later pass.
+            #[cfg(all(exact_native, exact_geometry_observers, any(exact_host_appkit, test)))]
+            Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
             Err(v) => {
                 self.error = format!("worker input {v:?}");
                 false
