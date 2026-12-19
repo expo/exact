@@ -13,7 +13,7 @@ use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site};
 use exact_core::keyed::tree::Node;
 use exact_core::scene_delta::Field;
-use exact_core_eval::{run, ReadSite, Scope, Trap};
+use exact_core_eval::{ReadSite, Scope, Scratch, Trap};
 use exact_plan::{NodesId, Opcode, Plan, Value};
 
 /// How a node stands at a gate.
@@ -80,6 +80,7 @@ struct Walk<'a, G> {
     gate: &'a mut G,
     inside_panel: bool,
     first_branch: Option<usize>,
+    scratch: Scratch,
 }
 
 /// A whole render, as [`Forest::render`], through `gate`.
@@ -100,6 +101,7 @@ pub fn render<G: Gate>(
         gate,
         inside_panel: false,
         first_branch: None,
+        scratch: Scratch::default(),
     };
     let (mut live, mut rows) = (Instances::default(), Vec::new());
     walk.append(
@@ -138,6 +140,7 @@ pub fn occurrence<G: Gate>(
         gate,
         inside_panel: false,
         first_branch: None,
+        scratch: Scratch::default(),
     };
     let earlier = scope.reads().map(core::mem::take);
     let mut frame = Item {
@@ -246,7 +249,7 @@ impl<G: Gate> Walk<'_, G> {
     }
 
     fn node(
-        &self,
+        &mut self,
         at: Group,
         declaration: u32,
         path: String,
@@ -280,7 +283,10 @@ impl<G: Gate> Walk<'_, G> {
                     .and_then(|r| hook.as_deref_mut()?.row_style(r))
                     .filter(|_| scope.reads().is_some_and(|r| r.is_empty()));
                 let (value, pc) = match steps {
-                    Some(steps) => (run(steps, p, scope), steps.last().map_or(0, |s| s.pc)),
+                    Some(steps) => (
+                        self.scratch.run(steps, p, scope),
+                        steps.last().map_or(0, |s| s.pc),
+                    ),
                     None => (super::eval_literal(p, expr), expr.len as usize - 1),
                 };
                 let value = match value {
