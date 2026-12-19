@@ -156,12 +156,14 @@ final class SceneScrollView: NSScrollView {
   fileprivate(set) var movedGeneration: UInt32?
   fileprivate var adjustingGeometry = false
   fileprivate var lastReportedOffset = 0.0
+  var stripReader = MacStripReader()
   var reportAxis: UInt32 = 0
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
       if isLiveScrolling {
         inspectorReader = MacInspectorReader()
+        stripReader.cancel()
       } else {
         knob = nil
         discardDeferredPlacement(cancelWrite: false)
@@ -1143,6 +1145,11 @@ final class SceneScrollView: NSScrollView {
       pendingPosition = listPosition(sameCount: false, mayClamp: true)
     }
     listRowCount = rows
+    if resized || prev != target {
+      stripReader.prepare(
+        self, pane: paneSize, document: target, previous: prev,
+        eligible: !primary && listAnchor == nil)
+    }
     let correction = isLiveScrolling ? 0 : pendingShift
     if prev != target || correction != 0 || paddingChanged {
       let position = contentView.scrollPosition
@@ -1211,6 +1218,7 @@ final class SceneScrollView: NSScrollView {
       beforeResize?.top = false
       beforeResize?.bottom = false
     }
+    if resized, let point = stripReader.destination(contentView) { moveClip(to: point) }
     if resized { beforeResize?.paneResized = true }
     if resized || placed.shift != 0 {
       // Measure further movement from the position AppKit allowed after the resize.
@@ -1299,6 +1307,7 @@ final class SceneScrollView: NSScrollView {
     movementNoticed = false
     nodeId = newId
     incarnation &+= 1
+    stripReader = MacStripReader()
     reportAxis = 0
     snapAxis = 0
     host?.deferredWrites.remove(self)
