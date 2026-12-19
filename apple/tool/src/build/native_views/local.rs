@@ -54,7 +54,7 @@ pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
     resolve(plan, app, Target::Macos)
 }
 
-pub(super) fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
+fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Packages, String> {
     check(plan, app, target).map_err(|errors| {
         errors
             .into_iter()
@@ -67,6 +67,35 @@ pub(super) fn resolve(plan: &Plan, app: &Path, target: Target) -> Result<Package
 pub struct ViewRefusal {
     pub node: Option<exact_plan::NodesId>,
     pub message: String,
+    pub(crate) cause: RefusalCause,
+}
+
+pub(crate) enum RefusalCause {
+    MissingProvider,
+    MissingPurpose(&'static str),
+    Configuration,
+}
+
+impl From<String> for ViewRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            node: None,
+            message,
+            cause: RefusalCause::Configuration,
+        }
+    }
+}
+
+impl From<local::AppleAccessError> for ViewRefusal {
+    fn from(error: local::AppleAccessError) -> Self {
+        Self {
+            node: None,
+            message: error.message,
+            cause: error
+                .missing_purpose
+                .map_or(RefusalCause::Configuration, RefusalCause::MissingPurpose),
+        }
+    }
 }
 
 pub fn check_macos(plan: &Plan, app: &Path) -> Result<Packages, Vec<ViewRefusal>> {
@@ -74,12 +103,7 @@ pub fn check_macos(plan: &Plan, app: &Path) -> Result<Packages, Vec<ViewRefusal>
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
-    let general = |message| {
-        vec![ViewRefusal {
-            node: None,
-            message,
-        }]
-    };
+    let general = |message: String| vec![ViewRefusal::from(message)];
     let mut seen = BTreeSet::new();
     let mut uses = Vec::new();
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -124,6 +148,7 @@ pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages,
                     );
                     ViewRefusal {
                         node: Some(node),
+                        cause: RefusalCause::MissingProvider,
                         message: format!(
                             "{view} requires an implementation in `modules/apple/*.swift`. {FIX}"
                         ),
@@ -132,7 +157,7 @@ pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages,
                 .collect());
         }
     }
-    resolve_packages(plan, app, target, result).map_err(general)
+    resolve_packages(plan, app, target, result).map_err(|error| vec![error])
 }
 
 fn resolve_packages(
@@ -140,7 +165,7 @@ fn resolve_packages(
     app: &Path,
     target: Target,
     mut result: Packages,
-) -> Result<Packages, String> {
+) -> Result<Packages, ViewRefusal> {
     let mut seen = BTreeMap::new();
     for id in plan
         .package_extensions()
@@ -151,9 +176,7 @@ fn resolve_packages(
         let stem = codegen::pascal_slug(slug);
         let module = format!("Local{stem}");
         if let Some(first) = seen.insert(module.clone(), id) {
-            return Err(format!(
-                "Swift target {module} belongs to both {first} and {id}"
-            ));
+            return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
         }
         let schema = local::load(app, id, target)?;
         let access = local::apple_access(app, id, target, &schema.slices[0].grants)?;
@@ -217,7 +240,7 @@ fn resolve_packages(
                 .iter()
                 .any(|d| local::view_tag(id, &d.name) == tag)
             {
-                return Err(format!("{id} has no view for {tag}"));
+                return Err(format!("{id} has no view for {tag}").into());
             }
         }
         super::calls::adapter(&schema, &module, &stem, &mut bindings);
@@ -228,7 +251,7 @@ fn resolve_packages(
         for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
             let name = plan.str(row.declared);
             if schema.streams.iter().any(|s| s.name == name) != row.live {
-                return Err(format!("{id}.{name} has an incompatible subscription mode"));
+                return Err(format!("{id}.{name} has an incompatible subscription mode").into());
             }
             if row.live {
                 continue;
@@ -244,14 +267,14 @@ fn resolve_packages(
                         .iter()
                         .any(|v| v.name == view && v.commands.iter().any(|c| c.name == method))
                 {
-                    return Err(format!("{id} does not declare view command {name}"));
+                    return Err(format!("{id} does not declare view command {name}").into());
                 }
                 continue;
             }
             if !schema.operations.iter().any(|op| op.name == name)
                 && !schema.published_values.iter().any(|v| v.name == name)
             {
-                return Err(format!("{id} does not provide {name}"));
+                return Err(format!("{id} does not provide {name}").into());
             }
         }
         for name in schema

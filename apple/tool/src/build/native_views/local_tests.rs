@@ -2,6 +2,65 @@ use super::*;
 use std::fs;
 
 #[test]
+fn ios_check_and_build_identify_the_missing_photo_purpose() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/scanner");
+    fs::create_dir_all(dir.join("ios")).unwrap();
+    fs::write(dir.join("ios/Scanner.swift"), "").unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "module:\n  requires photos.library\n  view photo-card:\n    prop index: number\n",
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use photo-card from "local/scanner"
+component App:
+  view:
+    photo-card index=1 width=100 height=100
+"#,
+    )
+    .unwrap();
+    let mut manifest = serde_json::json!({
+        "app":{"name":"Reader","id":"org.example.reader"},
+        "packages":["local/scanner"],"grants":["photos.library"]
+    });
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let check = crate::admit_ios_plan(&plan, root, false).unwrap_err();
+    let [issue] = check.as_slice() else {
+        panic!("{check:?}");
+    };
+    let key = "apple.permissions.NSPhotoLibraryUsageDescription";
+    assert_eq!(issue.key.as_deref(), Some(key));
+    assert!(issue.message.contains("photos.library"));
+    let hint = issue.guidance.as_deref().unwrap();
+    assert!(hint.contains("app.json") && hint.contains(key), "{hint}");
+
+    let options = crate::build::Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let build = crate::build::build_app_core_from(options, "reader", &entry)
+        .unwrap_err()
+        .outcome();
+    let [finding] = build.findings.as_slice() else {
+        panic!("{:?}", build.findings);
+    };
+    assert_eq!(finding.class, exact_diag::Class::Finding);
+    assert_eq!(finding.actual, issue.key);
+    assert_eq!(finding.expected, issue.guidance);
+    assert_eq!(finding.message, issue.message);
+
+    manifest["apple"]["permissions"]["NSPhotoLibraryUsageDescription"] = "Read a test album".into();
+    fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    crate::admit_ios_plan(&plan, root, false).unwrap();
+}
+
+#[test]
 fn ios_encodes_every_field_of_records_with_options() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
