@@ -1003,6 +1003,28 @@ pub fn push_json_number(n: f64, out: &mut String) {
     }
 }
 
+/// Read the four hexadecimal digits of one JSON `\u` escape (RFC 8259 §7).
+pub fn json_hex4(mut chars: impl Iterator<Item = char>) -> Option<u16> {
+    let mut unit = 0u16;
+    for _ in 0..4 {
+        unit = (unit << 4) | chars.next()?.to_digit(16)? as u16;
+    }
+    Some(unit)
+}
+
+/// Decode one scalar after `\u`, consuming a second escape for a surrogate pair.
+pub fn json_unicode_escape(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    let first = json_hex4(&mut chars)?;
+    if !(0xD800..=0xDBFF).contains(&first) {
+        return char::from_u32(first.into());
+    }
+    if chars.next()? != '\\' || chars.next()? != 'u' {
+        return None;
+    }
+    let low = json_hex4(chars)?;
+    char::decode_utf16([first, low]).next()?.ok()
+}
+
 /// Scan from `at` to the first quote, backslash or control byte, or the end of the input.
 /// The JSON reader and writer can skip whole UTF-8 sequences without decoding them.
 #[inline]
