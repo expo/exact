@@ -800,11 +800,11 @@ fn seeded_an_account_wrapped_gate_puts_the_stand_in_back_on_remount() {
     let manifest = include_str!("auth-cookie/app.json");
     // Only the session is asked at boot. The component asks on confirmation.
     let mut steps = mounted_steps(1, 2);
-    let session = json!({"reply":0,"body":{"state":"signed-out","subject":"","error":""}});
+    let session = json!({"reply":0,"headers":{"Exact-Login":"none","Cache-Control":"no-store"},"body":{"state":"signed-out","subject":"","error":""}});
     steps.as_array_mut().unwrap().insert(0, session);
     let run = |html: &str| {
         let mut seen = hostless(&json!({"html":html,"steps":steps,"ids":MOUNTED_IDS})).unwrap();
-        assert_eq!(seen["requests"][0], "/auth/session");
+        assert_eq!(seen["requests"][0], "https://app.example/auth/session");
         assert_eq!(seen["requests"][1], "https://cards.example/a");
         seen["frames"].as_array_mut().unwrap().remove(0);
         assert_eq!(seen["cancellations"], 1, "{seen}");

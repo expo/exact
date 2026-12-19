@@ -6,6 +6,7 @@
 // after the session confirms the login and fenced the moment it changes, in this tab or
 // another, before the session is asked again. Each behaviour has a seed, a mutation of the
 // published page or of the backend, that the same case refuses.
+import {login, session, withLogin} from './auth-cookie/login.mjs';
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
@@ -43,14 +44,20 @@ component Reader:
       text account.state testId="state"
       text account.subject testId="subject"
 `;
-const LEAVING = `type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+// Large enough for lazy activation and the release build's queue-free sends.
+// Even a page without a session reader must check before the first press.
+const LEAVING = `routes nav:
+  home "/" render=build
+  leaving "/leaving" render=build
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
 component Leaver:
   mutation signOutAttempt as shape AuthOutcome
   action signOut:
     send signOutAttempt = exactSignOut()
   view:
-    button "Sign out" press=signOut testId="sign-out"
-`;
+    column:
+      button "Sign out" press=signOut testId="sign-out"
+${'      text "Row"\n'.repeat(48)}`;
 
 // The backend for the page: sessions by cookie, a JSON or redirect sign-in or one continuing
 // at `location`, a profile and a greeting, and a sign-out and profile whose answers the test may
@@ -65,6 +72,7 @@ const backend = {
     this.flow = 'json';
     this.hold = this.signOutHold = this.signInBody = this.write = null;
     this.asked = [];
+    this.accepted = [];
     this.seeds.clear();
   },
   // Whether `method path` was asked since `mark`, an index into `asked`.
@@ -90,11 +98,10 @@ function cookie(token, clear = false, realm = 'exact_session') {
 
 const tokenOf = (request, realm = 'exact_session') =>
   new RegExp(`(?:^|;\\s*)${realm}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1];
-const subjectOf = (request, realm) => backend.sessions.get(tokenOf(request, realm)) ?? '';
 
 function signIn(subject) {
   const token = crypto.randomUUID();
-  backend.sessions.set(token, subject);
+  backend.sessions.set(token, login(subject));
   return token;
 }
 
@@ -107,7 +114,20 @@ function sameSite(request, name) {
 
 async function serve(request) {
   const url = new URL(request.url);
-  backend.asked.push({method: request.method, path: url.pathname, subject: subjectOf(request)});
+  const realm = realmOf(url.pathname), path = url.pathname.replace(/^\/other\/(?!api\/)/, '/auth/').replace(/^\/other\/api\//, '/api/');
+  const current = backend.sessions.get(tokenOf(request, realm));
+  const claim = request.headers.get('Exact-Login');
+  const call = {method: request.method, path: url.pathname, subject: current?.subject ?? '',
+    claimed: claim !== null, matches: claim === (current?.generation ?? 'none')};
+  backend.asked.push(call);
+  if (path === '/returning') {
+    const html = pages['/'];
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(html.slice(0, html.lastIndexOf('<script'))));
+      },
+    }), {headers: {'content-type': 'text/html', 'content-security-policy': policyOf(html)}});
+  }
   const page = pages[url.pathname === '/index.html' ? '/' : url.pathname];
   if (page) {
     // The strictest policy the page can run under: its inline scripts' digests and nothing else.
@@ -115,11 +135,24 @@ async function serve(request) {
       'content-type': 'text/html; charset=utf-8', 'content-security-policy': policyOf(page),
     }});
   }
-  const realm = realmOf(url.pathname), path = url.pathname.replace(/^\/other\//, '/auth/');
-  if (path === '/auth/session') {
-    const subject = subjectOf(request, realm);
-    return json(subject ? {state: 'signed-in', subject, error: ''} : {state: 'signed-out', subject: '', error: ''});
+  if (url.pathname === '/auth/provider') {
+    const token = signIn(url.searchParams.get('subject'));
+    return new Response(null, {status: 302, headers: {location: url.searchParams.has('hold') ? '/returning' : '/', 'set-cookie': cookie(token)}});
   }
+  if (path === '/authorize') return new Response('Continue');
+  if (path === '/auth/session') return session(current);
+  if (path.startsWith('/auth/') || path.startsWith('/api/')) {
+    const accept = user => {
+      backend.accepted.push(call);
+      return handle(request, url, realm, path, user?.subject ?? '');
+    };
+    if (backend.seeds.has('skip comparison') && !call.matches) return accept(current);
+    return withLogin(request, current, accept);
+  }
+  return new Response(null, {status: 404});
+}
+
+async function handle(request, url, realm, path, subject) {
   if (path === '/auth/sign-in' && request.method === 'POST') {
     if (!sameSite(request, 'exactSignIn')) return new Response(null, {status: 403});
     if (realm !== 'exact_session') return json(OUTCOME, {'set-cookie': cookie(signIn(backend.otherNext), false, realm)});
@@ -138,24 +171,18 @@ async function serve(request) {
       },
     }), {headers: {...headers, 'content-type': 'application/json'}});
   }
-  if (url.pathname === '/auth/provider') {
-    const token = signIn(url.searchParams.get('subject'));
-    return new Response(null, {status: 302, headers: {location: '/', 'set-cookie': cookie(token)}});
-  }
   if (path === '/auth/sign-out' && request.method === 'POST') {
     if (!sameSite(request, 'exactSignOut')) return new Response(null, {status: 403});
     if (backend.signOutHold) await backend.signOutHold.promise;
     backend.sessions.delete(tokenOf(request, realm));
     return json(OUTCOME, {'set-cookie': cookie('', true, realm)});
   }
-  if (url.pathname === '/api/save' && request.method === 'POST') {
-    const subject = subjectOf(request);
+  if (path === '/api/save' && request.method === 'POST') {
     backend.write?.started.release();
     if (backend.write) await backend.write.promise;
     return json({subject});
   }
-  if (url.pathname === '/api/me') {
-    const subject = subjectOf(request);
+  if (path === '/api/me') {
     if (!subject) return new Response(null, {status: 401});
     if (backend.hold) {
       backend.hold.started?.release();
@@ -163,9 +190,9 @@ async function serve(request) {
     }
     return json({subject});
   }
-  if (url.pathname === '/api/greeting') return json({subject: subjectOf(request) || 'anonymous'});
+  if (path === '/api/greeting') return json({subject: subject || 'anonymous'});
   // An ordinary send whose answer names a page on this origin: never a sign-in's continuation.
-  if (url.pathname === '/api/ping' && request.method === 'POST') return json({...OUTCOME, location: `${url.origin}/ok`});
+  if (path === '/api/ping' && request.method === 'POST') return json({...OUTCOME, location: `${url.origin}/ok`});
   return new Response(null, {status: 404});
 }
 
@@ -207,11 +234,11 @@ beforeAll(async () => {
   published.release = await served(published.out);
   published.development = await served(publish('development', source, MANIFEST, true));
   published['/reading'] = await served(publish('reading', READING, MANIFEST));
-  published['/leaving'] = await served(publish('leaving', LEAVING, MANIFEST));
+  published['/leaving'] = await served(publish('leaving', LEAVING, MANIFEST), '/leaving');
   const other = structuredClone(MANIFEST);
   other.auth.issuer = OTHER_ISSUER;
   Object.assign(other.auth.web, {session: '/other/session', signIn: '/other/sign-in', signOut: '/other/sign-out'});
-  published['/issuer'] = await served(publish('issuer', source, other));
+  published['/issuer'] = await served(publish('issuer', source.replaceAll('/api/', '/other/api/'), other));
   const routedSource = readFileSync(join(fixture, 'routed.contract'), 'utf8');
   for (const name of ['routes', 'routesDev']) {
     const out = publish(name, routedSource, MANIFEST, name === 'routesDev');
@@ -317,7 +344,7 @@ async function withBrowser(engine, edit, seeds, wait, body, development = false)
   for (const seed of seeds) backend.seeds.add(seed);
   const documents = routedCases.has(body)
     ? Object.entries(development ? published.routesDev : published.routes)
-    : [['/', published.release], ...['/reading', '/leaving', '/issuer'].map(p => [p, published[p]])];
+    : [['/', development ? published.development : published.release], ...['/reading', '/leaving', '/issuer'].map(p => [p, published[p]])];
   pages = Object.fromEntries(documents.map(([path, html]) => [path, edit(html)]));
   const browser = await suiteBrowser(engine, engines[engine]);
   const violations = [];
@@ -366,12 +393,18 @@ const scenario = development => async (context, violations) => {
   assert.deepEqual(await account(tab, 'list'), ['note-1']);
   assert.equal(await account(tab, 'read', 'note-1'), 'Alice: groceries');
   assert.deepEqual(await directories(tab), [partitionOf('alice')]);
+  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
   const other = await openTab(context, violations);
   await until(other, 'signed-in');
+  await rechecked;
   await hold(tab, 'FileSystemWritableFileStream', 'write', 'Write');
   const writing = settled(tab, 'write', 'note-2', 'Alice: late');
   await waiting(tab, 'Write');
+  const dropped = [tab, other].map(page => page.waitForEvent('requestfailed', {
+    predicate: request => request.url().endsWith('/api/me'), timeout: patience,
+  }));
   await other.getByTestId('sign-out').click();
+  await Promise.all(dropped);
   await until(tab, 'signed-out');
   await until(other, 'signed-out');
   assert.equal(await text(tab, 'who'), '');
@@ -379,17 +412,17 @@ const scenario = development => async (context, violations) => {
   assert.equal(await writing, 'refused: signed out');
   backend.hold.release();
   backend.hold = null;
-  // The held profile requests, the only app requests in flight; a superseded session read
-  // the fence drops is not counted.
+  // The first tab also retired a read when its peer confirmed the session.
   const apps = each => each.dropped.filter(path => path.startsWith('/api/'));
-  for (let i = 0; i < 100 && !(apps(tab).length && apps(other).length); i++) await Bun.sleep(20);
-  assert.deepEqual([apps(tab), apps(other)], [['/api/me'], ['/api/me']]);
+  assert.equal(await (await rechecked).response(), null);
+  assert.deepEqual([apps(tab), apps(other)], [['/api/me', '/api/me'], ['/api/me']]);
   assert.equal(await account(tab, 'partition'), null);
   assert.equal(await tab.getByTestId('profile').count(), 0);
   // 4. Bob signs in through the redirect flow and sees nothing of Alice's; the other tab
   // hears of it from the returning page and follows.
   backend.next = 'bob';
   backend.flow = 'redirect';
+  await until(tab, 'anonymous', 'greeting');
   await tab.getByTestId('sign-in').click();
   await until(tab, 'bob', 'subject');
   await opened(tab, partitionOf('bob'));
@@ -420,34 +453,34 @@ const scenario = development => async (context, violations) => {
 
 // Another tab's account switch through the redirect flow fences this tab at once, while its
 // own session request is still held, and a failed session answer leaves it fenced. Before
-// that, a malformed session answer naming Bob changes neither the page nor its partition.
+// that, a malformed session answer must close the previous partition.
 const switching = async (context, violations) => {
   const tab = await openTab(context, violations);
   await until(tab, 'signed-out');
   await signInAs(tab, 'alice');
   await account(tab, 'write', 'note-1', 'Alice: groceries');
   await tab.getByTestId('profile').waitFor();
-  // A session answer whose account record is malformed: refused before any login changes.
-  let malformed = 0;
-  await tab.route('**/auth/session', route => {
-    malformed++;
-    return route.fulfill({contentType: 'application/json', body: JSON.stringify({state: 'signed-in', subject: 'bob', error: 123})});
+  await tab.route('**/auth/session', async route => {
+    const response = await route.fetch();
+    return route.fulfill({response, json: {state: 'signed-in', subject: 'bob', error: 123}});
   });
-  await tab.getByTestId('sign-in').click();
-  for (let i = 0; i < 250 && !malformed; i++) await Bun.sleep(20);
-  await Bun.sleep(300);
-  assert.ok(malformed > 0);
-  assert.deepEqual([await text(tab, 'state'), await text(tab, 'subject')], ['signed-in', 'alice']);
-  assert.equal(await account(tab, 'partition'), partitionOf('alice'));
+  await pressed(tab, 'sign-in');
+  await until(tab, 'error');
+  assert.equal(await text(tab, 'subject'), '');
+  assert.equal(await account(tab, 'partition'), null);
   await tab.unroute('**/auth/session');
-  // The session is held for this tab; a read of Alice's note waits on its file.
+  await tab.reload();
+  await opened(tab, partitionOf('alice'));
+  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
+  const other = await openTab(context, violations);
+  await until(other, 'alice', 'subject');
+  await rechecked;
+  await opened(tab, partitionOf('alice'));
   const asked = [];
   await tab.route('**/auth/session', route => { asked.push(route); });
   await hold(tab, 'Blob', 'text', 'Read');
   const reading = settled(tab, 'read', 'note-1');
   await waiting(tab, 'Read');
-  const other = await openTab(context, violations);
-  await until(other, 'alice', 'subject');
   backend.next = 'bob';
   backend.flow = 'redirect';
   await other.getByTestId('sign-in').click();
@@ -464,8 +497,8 @@ const switching = async (context, violations) => {
   assert.ok(asked.length > 0);
   await Bun.sleep(200);
   for (const route of asked.splice(0)) await route.abort();
-  await Bun.sleep(300);
-  assert.deepEqual([await text(tab, 'state'), await tab.getByTestId('profile').count()], ['signed-out', 0]);
+  await until(tab, 'error');
+  assert.equal(await tab.getByTestId('profile').count(), 0);
   assert.equal(await account(tab, 'partition'), null);
   await tab.unroute('**/auth/session');
   // Asked again, the session names Bob, whose partition holds nothing of Alice's.
@@ -486,7 +519,9 @@ const leaving = async (context, violations) => {
   await signInAs(tab, 'alice');
   await until(tab, 'alice', 'greeting');
   await until(tab, 'alice', 'profile');
+  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
   const peer = await openTab(context, violations);
+  await rechecked;
   await until(peer, 'alice', 'greeting');
   await until(peer, 'alice', 'profile');
   await account(tab, 'write', 'note-1', 'Alice: groceries');
@@ -516,7 +551,7 @@ const leaving = async (context, violations) => {
   await tab.getByTestId('ping').click();
   await peer.getByTestId('ping').click();
   await Bun.sleep(300);
-  for (const path of ['/api/greeting', '/api/me', '/auth/session', '/api/ping']) assert.deepEqual(backend.askedSince(mark, path), [], path);
+  for (const path of ['/api/ping', '/api/greeting', '/api/me', '/auth/session']) assert.deepEqual(backend.askedSince(mark, path), [], path);
   assert.equal(await account(tab, 'partition'), null);
   assert.equal(await account(peer, 'partition'), null);
   assert.ok(!tab.dropped.includes('/auth/sign-out'), 'sign-out dropped');
@@ -526,10 +561,12 @@ const leaving = async (context, violations) => {
   backend.signOutHold.release();
   for (let i = 0; i < 250 && !failed.length; i++) await Bun.sleep(20);
   assert.ok(failed.length > 0);
-  await Bun.sleep(300);
-  assert.deepEqual([await text(tab, 'state'), await text(tab, 'greeting'), await tab.getByTestId('profile').count()], ['signed-out', '', 0]);
+  await until(tab, 'error');
+  assert.deepEqual([await text(tab, 'greeting'), await tab.getByTestId('profile').count()], ['', 0]);
   for (const path of ['/api/greeting', '/api/me']) assert.deepEqual(backend.askedSince(mark, path), [], path);
   await tab.unroute('**/auth/session');
+  await tab.reload();
+  await until(tab, 'anonymous', 'greeting');
   // Alice again: the fenced write left neither its name nor its stage.
   await signInAs(tab, 'alice');
   await until(tab, 'alice', 'greeting');
@@ -582,6 +619,9 @@ const delayed = async (context, violations) => {
   const leaver = await openTab(context, violations, '/leaving', async page => {
     await page.addInitScript(() => {
       const open = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
+      // Deliver even if the session request has already been aborted.
+      const send = window.fetch;
+      window.fetch = (url, options) => send(url, {...options, signal: undefined});
       window.openedDirectories = [];
       FileSystemDirectoryHandle.prototype.getDirectoryHandle = function (name, ...rest) {
         window.openedDirectories.push(name);
@@ -640,6 +680,7 @@ const variants = async (context, violations) => {
   for (const each of [tab, reader]) assert.equal(await text(each, 'subject'), 'alice');
   for (const each of [tab, reader, leaver]) assert.equal(await account(each, 'partition'), partitionOf('alice'));
   backend.signOutHold.release();
+  await until(issuer, 'anonymous', 'greeting');
   await signInOther();
   assert.deepEqual(await account(tab, 'list'), ['note-1']);
   // This configuration's sign-out-only page fences its tabs before its request settles, and
@@ -688,6 +729,7 @@ const continuing = async (context, violations) => {
     await Bun.sleep(500);
     assert.deepEqual(elsewhere, [], location);
     assert.equal(tab.url(), server.url.href, location);
+    assert.equal(await text(tab, 'subject'), 'alice', location);
   }
   await until(tab, 'alice', 'subject');
   return [tab];
@@ -839,7 +881,7 @@ const changing = async (context, violations) => {
     await tab.getByTestId('sign-in').click();
     await headers;
     const session = (await context.cookies()).find(c => c.name === 'exact_session');
-    assert.equal(backend.sessions.get(session.value), 'second');
+    assert.equal(backend.sessions.get(session.value)?.subject, 'second');
     for (const page of [tab, peer]) {
       assert.equal(await text(page, 'greeting'), '', 'prior answer at cookie change');
       assert.equal(await text(page, 'draft'), '', 'prior draft at cookie change');
@@ -856,6 +898,7 @@ const changing = async (context, violations) => {
   }
   await until(peer, 'second', 'profile');
   assert.equal(await text(peer, 'saved'), '');
+  assert.equal(await text(peer, 'save-failure'), 'login-changed');
   assert.equal(backend.askedSince(0, '/api/save').length, 1);
 
   // A different subject in the peer's session reply cannot reopen its old login.
@@ -869,8 +912,8 @@ const changing = async (context, violations) => {
     });
     observer.observe(document.body, {subtree: true, childList: true, characterData: true});
   });
-  await peer.route('**/auth/session', route => route.fulfill({
-    json: {state: 'signed-in', subject: 'second', error: ''},
+  await peer.route('**/auth/session', async route => route.fulfill({
+    response: await route.fetch(), json: {state: 'signed-in', subject: 'second', error: ''},
   }), {times: 1});
   const markPeer = backend.asked.length;
   backend.next = 'first';
@@ -891,6 +934,7 @@ const changing = async (context, violations) => {
   // Opening a new tab after the broadcast misses the sign-out notice.
   backend.signOutHold = held();
   await tab.route('**/auth/session', route => route.fulfill({
+    headers: {'Exact-Login': login('third').generation, 'Cache-Control': 'no-store'},
     json: {state: 'signed-in', subject: 'third', error: ''},
   }));
   const leaving = tab.waitForRequest('**/auth/sign-out');
@@ -913,8 +957,242 @@ const changing = async (context, violations) => {
   assert.equal(await text(direct, 'profile'), '');
 };
 
-const routedCases = new Set([changing, routed]);
+// The callback document can remain suspended indefinitely after Set-Cookie.
+// Observe every render in the other tab, including the turn before rejection.
+async function observe(tab) {
+  await tab.addInitScript(() => {
+    const get = id => document.querySelector('[data-testid="'+id+'"]')?.textContent;
+    window.framesSeen = [];
+    new MutationObserver(() => framesSeen.push(['subject', 'greeting', 'profile', 'saved'].map(get)))
+      .observe(document, {subtree: true, childList: true, characterData: true});
+  });
+}
+
+async function install(context, subject) {
+  const value = signIn(subject);
+  await context.addCookies([{name: 'exact_session', value, httpOnly: true, url: server.url.href}]);
+  return value;
+}
+
+const pressed = (tab, id) => tab.getByTestId(id).click({timeout: patience});
+const api = call => call.path.startsWith('/api/');
+const sessions = () => backend.askedSince(0, '/auth/session');
+const privateFrames = tab => tab.evaluate(() => framesSeen.filter(([subject, ...values]) =>
+  values.some(v => v && v !== 'anonymous' && v !== subject)));
+
+async function delayedCheck(context, violations, routed, redirect) {
+  await install(context, 'first');
+  const provider = redirect ? await openTab(context, violations) : await context.newPage();
+  if (redirect) {
+    await until(provider, 'first', 'greeting');
+    backend.flow = 'to';
+    backend.location = '/authorize';
+    await Promise.all([provider.waitForURL('**/authorize', {timeout: patience}), pressed(provider, 'sign-in')]);
+  }
+  const checks = [], started = held(), replies = held(), write = held();
+  const tab = await openTab(context, violations, routed ? '/profile' : '/', async page => {
+    await observe(page);
+    await page.route('**/auth/session', async route => {
+      const response = await route.fetch();
+      checks.push(() => route.fulfill({response}));
+      if (checks.length === (routed ? 1 : 2)) started.release();
+    });
+    await page.route('**/api/**', async route => {
+      const response = await route.fetch();
+      if (route.request().method() === 'POST') write.release();
+      await replies.promise;
+      await route.fulfill({response});
+    });
+  });
+  await started.promise;
+  await tab.unroute('**/auth/session');
+  assert.equal(backend.asked.filter(api).length, redirect ? (routed ? 1 : 2) : 0, 'read before confirmation');
+  // The redirect sets a cookie but the destination cannot announce it.
+  await provider.goto(new URL('auth/provider?subject=second&hold', server.url).href, {waitUntil: 'commit'});
+  const mark = backend.asked.length;
+  try {
+    await Promise.all(checks.map(send => send()));
+    await until(tab, 'first', 'subject');
+    await pressed(tab, routed ? 'save' : 'ping');
+    if (routed) await pressed(tab, 'save');
+    await write.promise;
+    const received = backend.asked.slice(mark).filter(api);
+    assert.equal(received.length, 3, 'two reads and one write');
+    assert(received.every(call => call.subject === 'second' && call.claimed && !call.matches));
+    assert.equal(backend.accepted.filter(call => !call.matches).length, 0, 'applied stale work');
+  } finally {
+    replies.release();
+  }
+  await until(tab, 'second', 'profile');
+  await until(tab, 'second', 'greeting');
+  assert.deepEqual(await privateFrames(tab), [], 'mixed accounts');
+  assert.equal(backend.accepted.filter(call => api(call) && call.method === 'POST').length, 0, 'replayed write');
+  assert.equal(new URL(provider.url()).pathname, '/returning');
+}
+
+const redirectDuringCheck = (...args) => delayedCheck(...args, true, true);
+const plainRedirect = (...args) => delayedCheck(...args, false, true);
+const lateCheck = (...args) => delayedCheck(...args, true, false);
+
+async function staleTab(context, violations, signOut, routed = true) {
+  await install(context, 'first');
+  const tab = await openTab(context, violations, routed ? '/profile' : '/', observe);
+  await until(tab, 'first', 'profile');
+  for (const via of signOut ? [false] : [false, true]) {
+    if (!signOut) await pressed(tab, 'copy');
+    if (via) await install(context, 'second');
+    const current = await install(context, 'first');
+    const path = signOut ? '/auth/sign-out' : '/api/save';
+    const rejected = tab.waitForResponse('**' + path, {timeout: patience});
+    await pressed(tab, signOut ? 'sign-out' : 'save');
+    const response = await rejected;
+    assert.equal(response.status(), 409, 'stale action');
+    assert.equal(response.headers()['exact-login'], 'changed');
+    assert.equal(response.headers()['cache-control'], 'no-store');
+    assert.equal(backend.accepted.filter(call => call.method === 'POST').length, 0);
+    assert((await context.cookies()).some(c => c.value === current), 'lost current login');
+    if (routed) await until(tab, '', 'draft');
+    await until(tab, 'first', 'profile');
+  }
+}
+const repeatLogin = (context, violations) => staleTab(context, violations, false);
+const staleSignOut = (context, violations) => staleTab(context, violations, true);
+const plainSignOut = (context, violations) => staleTab(context, violations, true, false);
+
+async function staleSession(context, violations) {
+  let attempts = 0;
+  const stale = signIn('old');
+  await install(context, 'current');
+  const tab = await openTab(context, violations, '/', async page => {
+    await page.route('**/auth/session', route => {
+      if (++attempts > 2) return route.abort();
+      const record = backend.sessions.get(stale);
+      return route.fulfill({headers: {'Exact-Login': record.generation, 'Cache-Control': 'no-store'},
+        json: {state: 'signed-in', subject: record.subject, error: ''}});
+    });
+    await observe(page);
+  });
+  await until(tab, 'error');
+  assert.equal(attempts, 2, 'retried rejected login');
+  assert.equal(backend.asked.filter(api).length, 1);
+  assert.equal(backend.accepted.length, 0);
+  assert.deepEqual(await privateFrames(tab), []);
+}
+
+async function missingSession(context, violations) {
+  const tab = await openTab(context, violations, '/profile', page =>
+    page.route('**/auth/session', route => route.fulfill({
+      headers: {'Cache-Control': 'no-store'}, json: {state: 'signed-in', subject: 'first', error: ''},
+    })));
+  await until(tab, 'error');
+  assert.match(await text(tab, 'error'), /Exact-Login/);
+  await pressed(tab, 'save');
+  await pressed(tab, 'sign-out');
+  assert.deepEqual(backend.asked.filter(call => api(call) || call.method === 'POST'), [], 'sent before Exact-Login confirmation');
+}
+
+async function wrongAnswer(context, violations, missing) {
+  const old = await install(context, 'first');
+  const tab = await openTab(context, violations, '/', observe);
+  await until(tab, 'first', 'greeting');
+  await signInAs(tab, 'second');
+  await until(tab, 'second', 'greeting');
+  await tab.route('**/api/me', route => route.fulfill({
+    headers: missing ? {} : {'Exact-Login': backend.sessions.get(old).generation}, json: {subject: 'first'},
+  }));
+  await pressed(tab, 'open');
+  await tab.waitForFunction(() => document.querySelector('[data-testid="state"]').textContent === 'error' ||
+    document.querySelector('[data-testid="profile"]').textContent, null, {timeout: patience});
+  assert.deepEqual(await privateFrames(tab), [], 'cached answer escaped');
+  assert.equal(await text(tab, 'profile'), '');
+  assert.equal(sessions().length, 3, 'unbounded session checks');
+  assert.match(await text(tab, 'error'), /Exact-Login/);
+}
+const cachedAnswer = (context, violations) => wrongAnswer(context, violations, false);
+const missingAnswer = (context, violations) => wrongAnswer(context, violations, true);
+
+async function conflict(context, violations) {
+  const token = await install(context, 'first');
+  const tab = await openTab(context, violations);
+  await until(tab, 'first', 'greeting');
+  await tab.route('**/api/save', route => route.fulfill({
+    status: 409, headers: {'Exact-Login': backend.sessions.get(token).generation}, body: 'conflict',
+  }));
+  await pressed(tab, 'save');
+  await until(tab, 'error', 'save-failure');
+  assert.equal(await text(tab, 'greeting'), 'first');
+  assert.equal(sessions().length, 1, 'application conflict fenced the login');
+}
+
+async function signedOut(context, violations) {
+  const tab = await openTab(context, violations, '/', observe);
+  await until(tab, 'anonymous', 'greeting');
+  await install(context, 'second');
+  const check = tab.waitForResponse('**/api/me', {timeout: patience});
+  await tab.route('**/auth/session', () => {});
+  await pressed(tab, 'open');
+  assert.equal((await check).status(), 409, 'signed-out read reached the handler');
+  assert.deepEqual(await privateFrames(tab), []);
+  assert.equal(await text(tab, 'profile'), '');
+  assert.equal(backend.accepted.length, 1);
+}
+
+async function confined(context, violations) {
+  const log = [];
+  context.on('request', request => log.push(request.url()));
+  context.on('console', message => log.push(message.text()));
+  const tab = await openTab(context, violations, '/', page => page.addInitScript(() => {
+    const post = BroadcastChannel.prototype.postMessage;
+    window.messages = [];
+    BroadcastChannel.prototype.postMessage = function (msg) {
+      messages.push([this.name, msg]);
+      return post.call(this, msg);
+    };
+  }));
+  await until(tab, 'anonymous', 'greeting');
+  await signInAs(tab, 'first');
+  await until(tab, 'first', 'greeting');
+  await pressed(tab, 'open');
+  await until(tab, 'first', 'profile');
+  await tab.goBack();
+  await until(tab, 'home', 'route');
+  await tab.goForward();
+  await until(tab, 'first', 'profile');
+  assert.equal(sessions().length, 2, 'extra session reads');
+  assert(sessions().every(c => !c.claimed));
+  assert.equal(backend.accepted.length, 5);
+  assert(backend.accepted.every(c => c.matches));
+  log.push(await tab.evaluate(() => [localStorage, sessionStorage, messages, document.cookie,
+    navigation.entries().map(e => e.getState()), history.state, [...document.querySelectorAll('*')].find(n => n.exact)?.exact.work]));
+  log.push(await directories(tab), await tab.evaluate(() => indexedDB.databases()));
+  for (const {generation} of backend.sessions.values()) {
+    assert(!JSON.stringify(log).includes(generation), 'generation escaped');
+  }
+}
+
+const generationCases = {redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
+  signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined};
+
+test('login comparison precedes the handler and preserves application conflicts', async () => {
+  const user = login('first');
+  let calls = 0;
+  const conflict = () => { calls++; return new Response('conflict', {status: 409}); };
+  for (const claim of [null, 'none', 'invalid', login('first').generation, user.generation]) {
+    const headers = claim ? {'Exact-Login': claim} : {};
+    const result = await withLogin(new Request('https://app.example', {headers}), user, conflict);
+    const accepted = claim === user.generation;
+    assert.equal(result.status, 409);
+    assert.equal(result.headers.get('Exact-Login'), accepted ? claim : 'changed');
+    assert.equal(await result.text(), accepted ? 'conflict' : '');
+    assert.equal(calls, Number(accepted));
+  }
+});
+
+const routedCases = new Set([changing, routed, ...Object.values(generationCases)]);
+routedCases.delete(plainRedirect);
+routedCases.delete(plainSignOut);
 const cases = {
+  ...generationCases,
   'blocks writes and fresh tabs throughout a routed login change': changing,
   'shares one cookie session across routes and retires private replies': routed,
   'keeps the session in an HttpOnly cookie and each account in its own partition': scenario(false),
@@ -928,7 +1206,7 @@ const cases = {
 
 for (const engine of Object.keys(engines)) {
   for (const [name, body] of Object.entries(cases)) {
-    for (const development of routedCases.has(body) ? [false, true] : [false]) {
+    for (const development of routedCases.has(body) || body === plainRedirect || body === plainSignOut ? [false, true] : [false]) {
       test(`${engine} ${development ? 'development ' : ''}${name}`,
         () => withBrowser(engine, html => html, [], 10000, body, development), 90000);
     }
@@ -973,18 +1251,49 @@ for (const engine of Object.keys(engines)) {
     }
   }, 30000);
 
-  // Each seed weakens one behaviour, and the case that passes on the real page refuses it at
-  // the step that checks that behaviour: the case, the seed's page edit, the backend seeds it
-  // adds, and what the refusal names.
   const edit = (...pairs) => html => {
     for (let i = 0; i < pairs.length; i += 2) html = mutate(html, pairs[i], pairs[i + 1]);
     return html;
   };
+  const bypass = ['skip comparison'];
+  const generationSeeds = [
+    [redirectDuringCheck, edit(), bypass, /applied stale work/],
+    [plainRedirect, edit(), bypass, /applied stale work/],
+    [lateCheck, edit(), bypass, /applied stale work/],
+    [repeatLogin, edit(), bypass, /stale action/],
+    [staleSignOut, edit(), bypass, /stale action/],
+    [plainSignOut, edit(), bypass, /stale action/],
+    [signedOut, edit(), bypass, /signed-out read reached the handler/],
+    [staleSession, edit('login===accountRejected||', ''), [], /retried rejected login/],
+    [cachedAnswer, edit('else if(value!==request.login)', 'else if(false)'), [], /cached answer escaped/],
+    [missingAnswer, edit('else if(value!==request.login)', 'else if(value&&value!==request.login)'), [], /cached answer escaped/],
+    [conflict, edit('else if(value!==request.login)', 'else if(response.status===409||value!==request.login)'), [], /Timeout/],
+    [confined, edit('subject:seen.subject,sure:true', 'subject:seen.subject,leak:accountLogin,sure:true'), [], /generation escaped/],
+    [confined, edit('const send=()=>fetch(url.href,options);',
+      "const send=()=>fetch(url.href+'?leak='+accountLogin,options);"), [], /generation escaped/],
+    [missingSession, edit('if(!value||!', 'if(!', 'request.login=value;', "request.login=value||'a'.repeat(22);"),
+      [], /sent before Exact-Login/],
+    [confined, edit('accountLogin=login;', 'accountLogin=login;localStorage.setItem("leak",login);'), [], /generation escaped/],
+  ];
+  for (const [i, [body, page, weakened, named]] of generationSeeds.entries()) {
+    for (const dev of [false, true]) {
+      test(`${engine} detects ${body.name} without guard ${i + 1} in ${dev ? 'development' : 'release'}`, async () => {
+        await assert.rejects(withBrowser(engine, page, weakened, 3000, body, dev), error => named.test(error.message));
+      }, 30000);
+    }
+  }
+
+  // Each seed weakens one behaviour, and the case that passes on the real page refuses it at
+  // the step that checks that behaviour: the case, the seed's page edit, the backend seeds it
+  // adds, and what the refusal names.
   const seeds = {
     'routed reads before confirmation': [routed, edit('accountHold=true,accountPart', 'accountHold=false,accountPart'),
       [], /read before confirmation/],
-    'routed sign-in keeps prior answers': [changing, edit('  accountFence();\n  accountKey=',
-      '  accountKey='), [], /prior answer at cookie change/],
+    'routed history preserves a private answer': [routed, edit('else turn(()=>accountFence());', ''),
+      [], /cached a private answer/],
+    'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n    request.change=true;', '    request.change=true;'), [], /prior answer at cookie change/],
+    'routed sign-in commits its buffered draft': [changing, edit('if(!accountLeaving(true))', ''),
+      [], /prior draft at cookie change/],
     'routed sign-in keeps a private draft': [changing, edit('restore(initial);', ''),
       [], /prior draft at cookie change/],
     'routed sign-in reuses a cached visit': [changing, edit('bindingVersions=bindingVersions.map(v=>v+1);', 'void 0;'),
@@ -993,8 +1302,8 @@ for (const engine of Object.keys(engines)) {
       [], /stale confirmation reopened the old login/],
     // (a) A token a script can read: the backend drops HttpOnly, or the page keeps a token.
     'script-readable cookie': [scenario(false), edit(), ['script-cookie'], /exact_session=/],
-    'token in page storage': [scenario(false), edit('function accountSeen(raw){',
-      "function accountSeen(raw){if(raw&&raw.subject)localStorage.setItem('exact.token',raw.subject);"), [], /local: 1/],
+    'token in page storage': [scenario(false), edit('function accountSeen(raw,login){',
+      "function accountSeen(raw,login){if(raw&&raw.subject)localStorage.setItem('exact.token',raw.subject);"), [], /local: 1/],
     // (b) Every account in the first account's directory, or the page origin for the issuer.
     'shared partition': [scenario(false), edit("encode(accountApp+'\\n'+key)",
       "encode(accountApp+'\\n'+JSON.stringify([accountIssuer,'alice']))"), [], /Timeout/],
@@ -1002,7 +1311,7 @@ for (const engine of Object.keys(engines)) {
       'JSON.stringify([location.origin,subject])'), [], /Timeout/],
     // (c) No cross-tab fence; a write or read that completes after the login changed; a write
     // that names its file before it commits; answers kept across a switch.
-    'no cross-tab fence': [scenario(false), edit('c.onmessage=e=>accountHeard(e.data);', ''), [], /Timeout/],
+    'no cross-tab fence': [scenario(false), edit('accountChannel.onmessage=e=>accountHeard(e.data);', ''), [], /Timeout/],
     'unfenced write': [scenario(false), edit('try{await out.write(text);accountStill(gen);await out.close();}',
       'try{await out.write(text);await out.close();}', 'await put(file);\n      accountStill(gen);', 'await put(file);',
       '\n      }\n      accountStill(gen);\n    }catch', '\n      }\n    }catch'), [], /none/],
@@ -1012,32 +1321,30 @@ for (const engine of Object.keys(engines)) {
     'unfenced read': [switching, edit('accountStill(gen);\n    return text;', 'return text;'), [], /read|Alice: groceries/],
     'refused write keeps its name': [leaving, edit('const file=await part.dir.getFileHandle(stage,{create:true});',
       'await part.dir.getFileHandle(name,{create:true});const file=await part.dir.getFileHandle(stage,{create:true});'), [], /note-3/],
-    'kept answers across a switch': [scenario(false), edit('if(accountKey!==null)accountFence();else ', ''), [], /Timeout/],
+    'kept answers across a switch': [changing, edit('value:accountBlank[i]', 'value:resources[i].value'),
+      [], /prior answer at cookie change/],
     // (d) A returning redirect sign-in told to no tab; a heard switch that waits on the session.
-    'redirect unannounced': [switching, edit('tell:moved||held', 'tell:held&&!moved'), [], /Timeout/],
-    'heard switch unfenced': [switching, edit("turn(()=>{accountFence();accountKey=key?null:'';accountWait=key;});",
-      "if(!key)turn(()=>{accountFence();accountKey='';accountWait='';});"), [], /Timeout/],
-    // (e) Account-scoped sources asked again before the sign-out settles; one reader reset of
-    // two; a sign-out told to no tab until it settles.
-    'sources asked during a sign-out': [leaving, edit('accountOpening=Promise.resolve(null);accountHold=true;',
-      'accountOpening=Promise.resolve(null);for(const i of accountScoped)forced.add(i);'), [], /greeting|'alice'/],
-    'one reader fenced': [variants, edit('for(const i of accountRows)Object.assign(', 'for(const i of accountRows.slice(0,1))Object.assign('),
-      [], /alice/],
-    'sign-out unannounced': [variants, edit('if(!accountRoutes)accountNotify();', ''), [], /Timeout/],
-    // A tab whose sign-out is in flight fenced again by what another tab heard, or sending an
-    // account-scoped request; a page with no reader applying an obsolete session answer.
-    'heard during a sign-out': [leaving, edit("typeof data.subject!=='string'||accountLeaving())return;", "typeof data.subject!=='string')return;"), [], /\/api\/|\/auth\/session|sign-out dropped/],
-    'sends during a sign-out': [leaving, edit('function accountSend(){if(accountHold)', 'function accountSend(){if(0)'), [], /\/api\/ping/],
-    'obsolete session answer': [delayed, edit('if(!raw||ask<=accountApplied)return;', 'if(!raw)return;'), [], /account-/],
+    'redirect unannounced': [changing, edit('if(accountTell)accountChannel.postMessage', 'if(accountTell===true)accountChannel.postMessage'),
+      [], /Timeout/],
+    'heard switch unfenced': [changing, edit("if(turn(()=>accountFence())==='Accepted')accountRelease();",
+      "accountRelease();"), [], /prior answer at cookie change/],
+    'sources asked during a sign-out': [leaving, edit('request.change=true;',
+      'request.change=true;if(request.url.endsWith("/sign-out")){accountHold=false;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
+    'one reader fenced': [variants, edit("for(const i of accountRows){",
+      "for(const i of raw.state==='signed-out'?accountRows.slice(0,1):accountRows){"), [], /alice/],
+    'sign-out unannounced': [variants, edit("accountChannel.postMessage({tab:accountTab,subject:'',sure:false});",
+      ''), [], /Timeout/],
+    'heard during a sign-out': [leaving, edit('||accountLeaving()||accountPaused', '||accountPaused'),
+      [], /\/api\/|\/auth\/session|sign-out dropped/],
+    'sends during a sign-out': [leaving, edit("if(accountHold)throw Error('login changed');", "if(accountHold&&request.method!=='POST')throw Error('login changed');"), [], /\/api\/ping/],
+    'obsolete session answer': [delayed, edit('if(request.ask!==accountAsked)return;', ''), [], /account-/],
     // One channel for every configuration on the origin.
     'one channel across issuers': [variants, edit("new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer)",
       "new BroadcastChannel('exact-auth:'+accountApp)"), [], /alice|signed out/],
     // (f) An account answer applied before its record is checked.
-    'unchecked account answer': [switching, edit('try{return {value:row.decode(parsed),raw:parsed};}',
-      "if(row.source==='exactAccount')accountSeen(parsed);try{return {value:row.decode(parsed),raw:parsed};}"), [], /signed-out|bob|account-/],
-    // (g) A continuation from any send, to any origin, or at any scheme, each check alone.
-    'continuation from any send': [continuing, edit('&&(entry.source===accountSignIn||entry.source===accountSignOut)){', '){',
-      'if(entry.source===accountSignIn&&!answer.failure)', 'if(!answer.failure)'), [], /continued an ordinary send/],
+    'unchecked account answer': [switching, edit('    accountValid(raw);', ''), [], /Timeout|bob/],
+    'continuation from any send': [continuing, edit('if(request.change){\n    if(entry.source===accountSignIn&&!answer.failure',
+      'if(true){\n    if(!answer.failure'), [], /continued an ordinary send/],
     'continuation to any origin': [continuing, edit('(next.origin===location.origin||next.origin===issuer.origin)', '(true)'), [], /evil/],
     'continuation at any scheme': [continuing, edit("const web=next.protocol==='https:'||", 'const web=true||'), [], /blob/],
     // (h) A partition that cannot open, reported as a sign-out.
@@ -1045,8 +1352,10 @@ for (const engine of Object.keys(engines)) {
       "}catch(error){return null;throw Error('account storage is unavailable: '"), [], /signed out/],
   };
   for (const [name, [body, page, weakened, named]] of Object.entries(seeds)) {
-    test(`${engine} refuses the seed: ${name}`, async () => {
-      await assert.rejects(withBrowser(engine, page, weakened, 5000, body), error => named.test(String(error.message)));
-    }, 90000);
+    for (const dev of routedCases.has(body) ? [false, true] : [false]) {
+      test(`${engine} ${dev ? 'development ' : ''}refuses the seed: ${name}`, async () => {
+        await assert.rejects(withBrowser(engine, page, weakened, 5000, body, dev), error => named.test(error.message));
+      }, 90000);
+    }
   }
 }

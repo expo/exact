@@ -898,7 +898,8 @@ function makeAuth({ turnResult = "Accepted" } = {}) {
   const env = new Function(
     "r", "resources", "mutations", "forced", "turn", "land", "fetch",
     "BroadcastChannel", "addEventListener", "crypto", "setTimeout", "clearTimeout",
-    `${src}
+    `const read=()=>[],restore=()=>{},navigator={locks:{request:async(name,options,run)=>run()}};
+     ${src}
      return {
        getHold: () => accountHold,
        getPendingLeaves: () => accountPendingLeaves,

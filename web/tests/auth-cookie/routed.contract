@@ -33,6 +33,7 @@ component Notebook:
   mutation signInAttempt as shape AuthOutcome
   mutation signOutAttempt as shape AuthOutcome
   action signIn:
+    draft = hello.subject
     send signInAttempt = exactSignIn()
   action signOut:
     send signOutAttempt = exactSignOut()
@@ -41,6 +42,7 @@ component Notebook:
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
       text draft testId="draft"
+      text (match failure(saved) { case some(f) => f.code, case none => "" }) testId="save-failure"
       text (match saved { case some(x) => x.subject, case none => "" }) testId="saved"
       button "Copy" press=copy testId="copy"
       button "Save" press=submit testId="save"
@@ -48,6 +50,7 @@ component Notebook:
         column navigationKey=entry.id.toString():
           Draft(value=hello.subject)
       text (failed(account) ? "failed" : "ready") testId="check"
+      text account.error testId="error"
       text account.state testId="state"
       text account.subject testId="subject"
       text hello.subject testId="greeting"

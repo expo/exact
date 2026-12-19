@@ -5,88 +5,39 @@ const accountBlank=resources.map(row=>row.value),accountUnsent=mutations.map(m=>
 // missing.
 function accountId(){return typeof crypto.randomUUID==='function'?crypto.randomUUID():Math.random().toString(36).slice(2)+Date.now().toString(36);}
 const accountTab=accountId();
-// The login this page holds: null until the session confirms one, '' signed out, else the
-// partition key [issuer, subject]. `accountWait` is a login another tab named, until the
-// session confirms it; `accountHold` keeps every account-scoped source unasked and send
-// unsent meanwhile. A page with no reader numbers its session asks; a reply is applied only
-// if it is newer than the last applied and than the last fence.
-let accountGen=0,accountKey=null,accountWait=null,accountHold=true,accountPart=null,accountOpening=Promise.resolve(null),accountAnswer=null,accountSeenNow=null,accountStage=0,accountAsked=0,accountApplied=0,accountRefusals=0,accountRetryTimer=null;
-const accountPendingLeaves=new Map(),accountLeaveTtl=15000,accountMaxRefusals=3;
-function accountClearLeaves(){for(const id of accountPendingLeaves.values())if(id!=null)clearTimeout(id);accountPendingLeaves.clear();}
-function accountDropLeave(tab){const id=accountPendingLeaves.get(tab);if(id!=null)clearTimeout(id);return accountPendingLeaves.delete(tab);}
-function accountCancelRetry(){if(accountRetryTimer!=null){clearTimeout(accountRetryTimer);accountRetryTimer=null;}}
-// One channel per app and configured issuer: configurations on one origin never fence each
-// other.
-const accountChannel=(()=>{try{const c=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);c.onmessage=e=>accountHeard(e.data);return c;}catch{return null;}})();
-let accountPaused=false;
-const accountRoutes=/*account.routes*/null;
-/*routed{*/
-// A tab opened after the broadcast cannot know a cookie change is pending.
-// Readers hold a shared lock from the session check until they clear their
-// answers. The writer queues its exclusive lock before asking them to yield.
-function routedAccount(){
-  const locks=globalThis.navigator?.locks,initial=read();
-  let lease=null;
-  function release(){
-    lease?.end?.();
-    lease=null;
-  }
-  return {
-    release,
-    ready:()=>!!lease?.end,
-    acquire(){
-      if(lease||!locks||!accountChannel)return;
-      const reader=lease={};
-      locks.request(accountChannel.name,{mode:'shared'},()=>{
-        if(reader!==lease)return;
-        return new Promise(end=>{reader.end=end;accountAsk();});
-      }).catch(()=>{if(reader===lease)release();});
-    },
-    check(){
-      if(!locks||!accountChannel)throw Error('routed sign-in needs Web Locks and BroadcastChannel');
-      if(accountPendingLeaves.size||accountLeaving())throw Error('another login is pending');
-    },
-    fetch(request,options){
-      const send=()=>fetch(request.url,options);
-      if(!request.change)return send();
-      release();
-      const result=locks.request(accountChannel.name,{signal:options.signal},send);
-      accountNotify();
-      return result;
-    },
-    validate(raw){
-      const valid=raw.subject?raw.state==='signed-in':raw.state==='signed-out';
-      if(!valid||raw.error)throw Error('session unavailable');
-      if(accountWait!==null&&accountKeyOf(raw.subject)!==accountWait)throw Error('session changed');
-    },
-    clear(){
-      restore(initial);
-      if(typeof routeLocals!=='undefined')routeLocals.clear();
-      // A cached subtree can otherwise reuse a cleared local's rendered value.
-      if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
-    },
-    navigate(url){
-      // The provider's URL belongs to the server. Skip link interception.
-      publishing++;
-      try{location.assign(url);}finally{publishing--;}
-    },
-  };
+const initial=read(),loginHeader='Exact-Login',locks=navigator.locks;
+let accountGen=0,accountLogin=null,accountRejected=null,accountWait=null,accountHold=true,accountPart=null;
+let accountOpening=Promise.resolve(null),accountStage=0,accountAsked=0,accountSeenNow=null,accountTell='arrival';
+let accountLease=null,accountPaused=false,accountRefusals=0,accountRetryTimer=null,accountCheck=null;
+const accountPendingLeaves=new Map();
+function accountClearLeaves(){for(const id of accountPendingLeaves.values())clearTimeout(id);accountPendingLeaves.clear();}
+const accountChannel=new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer);
+accountChannel.onmessage=e=>accountHeard(e.data);
+
+// Queue the writer before asking readers to yield. Even a new tab that
+// missed the notice must wait behind that writer before checking its cookie.
+function accountRelease(){
+  accountLease?.end?.();
+  accountLease=null;
 }
-/*}else{*//*}routed*/
-// A frozen document can miss a login change. Cache only the signed-out
-// view and confirm the cookie again on restoration.
-if(typeof addEventListener==='function'){
-  addEventListener('pagehide',e=>{
-    accountCancelRetry();
-    accountPaused=true;
-    accountRoutes?.release();
-    if(!e.persisted){accountClearLeaves();accountChannel?.close();}
-    else if(!accountLeaving())turn(()=>{accountFence();accountKey=null;});
-  });
-  addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk();}});
+function accountAcquire(){
+  if(accountLease)return;
+  const reader=accountLease={};
+  locks.request(accountChannel.name,{mode:'shared'},()=>{
+    if(reader!==accountLease)return;
+    return new Promise(end=>{reader.end=end;accountAsk();});
+  }).catch(()=>{if(reader===accountLease)accountRelease();});
 }
-// Route changes can reopen a reader while a peer's sign-out is in flight.
-// Preserve the receiver and item of a component's mount gate.
+addEventListener('pagehide',e=>{
+  accountPaused=true;
+  clearTimeout(accountRetryTimer);
+  accountRelease();
+  accountClearLeaves();
+  if(!e.persisted)accountChannel.close();
+  else turn(()=>accountFence());
+});
+addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk();}});
+
 function accountGate(indices,blocked){
   for(const i of indices){
     const gate=resources[i].gate;
@@ -94,77 +45,147 @@ function accountGate(indices,blocked){
   }
 }
 accountGate(accountScoped,()=>accountHold);
-accountGate(accountRows,()=>accountPendingLeaves.size||accountLeaving()||accountRoutes&&!accountRoutes.ready());
-function accountLeaving(){return mutations.some(m=>m.active.some(e=>e.source===accountSignOut||accountRoutes&&e.source===accountSignIn));}
-// An account-scoped send, refused while the login is fenced.
-function accountSend(){if(accountHold)throw Error('signed out');}
-// The public account record a session answers (LLP 1172.009 E5), checked before any login
-// changes.
+accountGate(accountRows,()=>!accountLease?.end||accountPendingLeaves.size||accountLeaving());
+function accountLeaving(fresh=false){return mutations.some(m=>m.active.some(e=>e.request?.change&&(!fresh||!e.capability)));}
+function accountSend(request,change=false){
+  if(accountHold)throw Error('login changed');
+  request.login=accountLogin;
+  if(change){
+    accountFence();
+    request.change=true;
+    accountTell=true;
+  }
+  return request;
+}
+// Copy the headers at dispatch. The development request trace retains
+// the formatter's headers and must never see the login generation.
+async function accountFetch(request,options){
+  const url=new URL(request.url,location.href);
+  const send=()=>fetch(url.href,options);
+  if(url.origin!==location.origin)return send();
+  if(request.check)request.ask=++accountAsked;
+  else options.headers=[...options.headers,[loginHeader,request.login]];
+  const gen=accountGen;
+  let response;
+  if(request.change){
+    accountRelease();
+    const result=locks.request(accountChannel.name,{signal:options.signal},send);
+    accountChannel.postMessage({tab:accountTab,subject:'',sure:false});
+    response=await result;
+  }else response=await send();
+  const value=response.headers.get(loginHeader);
+  if(request.check){
+    if(!value||!/(^|,)\s*no-store\s*(,|$)/i.test(response.headers.get('Cache-Control')))
+      throw Error('Session needs Exact-Login and Cache-Control: no-store');
+    request.login=value;
+  }else if(value!==request.login){
+    if(gen===accountGen&&!options.signal.aborted){
+      accountRejected=request.login;
+      accountTell=false;
+      turn(()=>accountFence());
+      accountChannel.postMessage({tab:accountTab,changed:true});
+      accountAsk();
+    }
+    throw Error('Source did not confirm Exact-Login');
+  }
+  return response;
+}
 function accountValid(raw){
-  if(!raw||typeof raw!=='object'||Array.isArray(raw)||!['state','subject','error'].every(k=>typeof raw[k]==='string'))throw Error('expected the account record {state, subject, error}');
-  accountRoutes?.validate(raw);
-  return raw;
+  if(!raw||typeof raw.subject!=='string'||raw.error!==''||raw.state!==(raw.subject?'signed-in':'signed-out'))
+    throw Error('expected the account record {state, subject, error}');
 }
-// The partition key of `subject` under the configured issuer: '' when signed out.
 function accountKeyOf(subject){return subject?JSON.stringify([accountIssuer,subject]):'';}
-function accountOut(i){try{return resources[i].decode({state:'signed-out',subject:'',error:''});}catch{return accountBlank[i];}}
-// The fence, inside a turn: a new login generation, the partition closed, every account
-// reader signed out and every account-scoped answer and send put back, so what the previous
-// login asked lands nowhere (LLP 1172.009 E15). Account-scoped sources stay unasked until
-// the session confirms the login.
-function accountFence(){
-  if(accountKey)accountRoutes?.clear();
-  accountGen++;accountApplied=accountAsked;accountPart=null;accountOpening=Promise.resolve(null);accountHold=true;
-  for(const i of accountRows)Object.assign(resources[i],{value:accountOut(i),pending:false,failed:false,failure:null,active:null});
-  for(const i of accountScoped)Object.assign(resources[i],{value:accountBlank[i],pending:false,failed:false,failure:null,active:null});
-  mutations.forEach((m,i)=>{m.value=accountUnsent[i];Object.assign(m,{failure:null,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});});
+function accountReaders(raw){
+  for(const i of accountRows){
+    const row=resources[i],failure=raw.error?['error',raw.error,'']:null;
+    const state={value:row.decode(raw),pending:false,failed:!!failure,failure,active:null};
+    Object.assign(row,state);
+    for(const j of row.members||[])Object.assign(resources[j],state);
+  }
 }
-// Asks the session who is signed in: through the page's account readers, or itself when the
-// page has none, never while a sign-out is in flight.
+// A draft can copy any reply. Invalidate the whole login's slots, cached
+// bindings and request owners together, including queued writes.
+function accountFence(error=''){
+  if(!accountHold){
+    restore(initial);
+    if(typeof routeLocals!=='undefined')routeLocals.clear();
+    if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
+  }
+  accountGen++;
+  accountAsked++;
+  accountCheck?.abort();
+  accountPart=null;
+  accountOpening=Promise.resolve(null);
+  accountHold=true;
+  accountLogin=null;
+  accountReaders({state:error?'error':'signed-out',subject:'',error});
+  for(const i of accountScoped){
+    const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};
+    Object.assign(row,blank);
+    for(const j of row.members||[])Object.assign(resources[j],blank,{value:row.initial()});
+  }
+  mutations.forEach((m,i)=>{
+    const cancelled=m.waiting?.length||m.active.length||m.failure?.[0]==='login-changed';
+    const failure=cancelled?['login-changed','login changed','']:null;
+    m.value=accountUnsent[i];
+    Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
+  });
+}
 function accountAsk(){
   if(accountPaused||accountPendingLeaves.size||accountLeaving())return;
-  if(accountRoutes&&!accountRoutes.ready())return accountRoutes.acquire();
+  if(!accountLease?.end)return accountAcquire();
   if(accountRows.length){turn(()=>{for(const i of accountRows)forced.add(i);});return;}
-  const ask=++accountAsked;
-  fetch(accountSession,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error'})
+  accountCheck?.abort();
+  accountCheck=new AbortController();
+  const request={url:accountSession,check:true};
+  accountFetch(request,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:accountCheck.signal})
     .then(response=>response.ok?response.json():null)
-    .then(raw=>{
-      if(!raw||ask<=accountApplied)return;
-      let valid;try{valid=accountValid(raw);}catch{return;}
-      if(accountCommit(turn(()=>accountSeen(valid)))!=='CommitRefused'){accountApplied=Math.max(accountApplied,ask);land();}
-    })
-    .catch(()=>{});
+    .then(raw=>accountConfirm(request,raw),error=>accountConfirm(request,null,error.message));
 }
-// A session answer, inside the turn that accepts it: every reader shows it, and a login
-// other than the one held fences first (a first login raises the generation). Once the
-// session confirms the login, every account-scoped source is asked again in this turn.
-function accountSeen(raw){
-  const subject=raw.state==='signed-in'?raw.subject:'',key=accountKeyOf(subject),moved=key!==accountKey,held=accountHold;
-  if(moved){if(accountKey!==null)accountFence();else accountGen++;}
-  for(const i of accountRows){try{resources[i].value=resources[i].decode(raw);}catch{}}
-  if(moved)accountKey=key;
-  accountWait=null;accountClearLeaves();
-  accountSeenNow={key,subject,moved,tell:moved||held};
+function accountConfirm(request,raw,error){
+  if(request.ask!==accountAsked)return;
+  const login=request.login;
+  try{
+    if(error)throw Error(error);
+    accountValid(raw);
+    const valid=raw.subject?login.length%4!==1&&/^[A-Za-z0-9_-]{22,}$/.test(login):login==='none';
+    if(login===accountRejected||!valid)
+      throw Error('Session needs a new Exact-Login');
+    if(accountWait!==null&&raw.subject!==accountWait)throw Error('session changed');
+  }catch(e){
+    if(!accountRows.length)console.error('auth.web could not confirm the session and Exact-Login');
+    return turn(()=>accountFence(e.message));
+  }
+  const result=accountCommit(turn(()=>accountSeen(raw,login)));
+  if(result==='Accepted')land();
+  return result;
+}
+function accountSeen(raw,login){
+  const moved=accountLogin!==login;
+  if(moved&&!accountHold){accountFence();accountTell=true;}
+  accountReaders(raw);
+  accountLogin=login;
+  accountRejected=accountWait=null;
+  accountSeenNow={subject:raw.subject,moved};
   if(accountHold){accountHold=false;for(const i of accountScoped)forced.add(i);}
 }
-// After the turn that took a session answer: once it committed, a new login opens its own
-// partition and a new or confirmed one is told to the app's other tabs; a refused turn is
-// fenced and retried with bounded exponential backoff.
 function accountCommit(result){
-  const seen=accountSeenNow;accountSeenNow=null;
-  if(!seen)return result;
+  const seen=accountSeenNow;
+  accountSeenNow=null;
+  clearTimeout(accountRetryTimer);
   if(result==='CommitRefused'){
-    turn(()=>{accountFence();accountKey=null;});
-    if(accountRefusals<accountMaxRefusals){
-      const delay=Math.min(250*2**accountRefusals++,4000);
-      accountCancelRetry();
-      accountRetryTimer=setTimeout(()=>{accountRetryTimer=null;accountAsk();},delay);
-    }
+    turn(()=>accountFence());
+    if(accountRefusals<3)accountRetryTimer=setTimeout(accountAsk,250*2**accountRefusals++);
     return result;
   }
-  accountRefusals=0;accountCancelRetry();
-  if(seen.moved){accountOpening=seen.key?accountOpen(accountGen,seen.key):Promise.resolve(null);accountOpening.catch(()=>{});}
-  if(seen.tell)accountChannel?.postMessage({tab:accountTab,subject:seen.subject,sure:true});
+  if(result!=='Accepted')return result;
+  accountRefusals=0;
+  if(seen.moved&&seen.subject){
+    accountOpening=accountOpen(accountGen,accountKeyOf(seen.subject));
+    accountOpening.catch(()=>{});
+  }
+  if(accountTell)accountChannel.postMessage({tab:accountTab,subject:seen.subject,sure:true,arrival:accountTell==='arrival'});
+  accountTell=false;
   return result;
 }
 async function accountOpen(gen,key){
@@ -176,59 +197,35 @@ async function accountOpen(gen,key){
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
-function accountNotify(){
-  accountChannel?.postMessage({tab:accountTab,subject:'',sure:false});
-}
-function accountLeave(){
-  accountRoutes?.check();
-  accountFence();
-  accountKey='';
-  accountWait=null;
-  accountClearLeaves();
-  if(!accountRoutes)accountNotify();
-}
-// Another tab's login, the subject its session named: a different one fences at once, then
-// the session is asked to confirm it. Every pending sign-out is tracked by its originating tab
-// with a bounded TTL so a tab that closes mid-sign-out cannot permanently fence live peers.
-// A tab whose own sign-out is in flight hears nothing until its own request settles.
 function accountHeard(data){
-  if(!data||data.tab===accountTab||typeof data.subject!=='string'||accountLeaving())return;
-  const key=accountKeyOf(data.subject);
-  if(!data.sure&&!key){
-    accountDropLeave(data.tab);
-    const id=setTimeout(()=>{if(accountPendingLeaves.delete(data.tab)&&!accountPendingLeaves.size&&accountHold)accountAsk();},accountLeaveTtl);
+  if(!data||data.tab===accountTab||accountLeaving()||accountPaused)return;
+  accountTell=false;
+  if(data.sure===false){
+    clearTimeout(accountPendingLeaves.get(data.tab));
+    const id=setTimeout(()=>{if(accountPendingLeaves.delete(data.tab))accountAsk();},15000);
     accountPendingLeaves.set(data.tab,id);
-    const result=turn(()=>{accountFence();accountKey='';accountWait=null;});
-    if(result==='Accepted')accountRoutes?.release();
-    land();
+    if(turn(()=>accountFence())==='Accepted')accountRelease();
     return;
   }
-  if(accountPendingLeaves.size){
-    // A redirect returns in a new document with a different tab id. A
-    // routed reader still has to acquire its lock behind every writer.
-    if(!data.sure)return;
-    if(accountRoutes)accountClearLeaves();
-    else if(!accountDropLeave(data.tab)||accountPendingLeaves.size)return;
-    accountWait=key;
-    accountAsk();
-    return;
+  // A provider can return in a different document. The lock still
+  // orders its session check after every pending account POST.
+  if(data.arrival)accountClearLeaves();
+  else if(accountPendingLeaves.size){
+    clearTimeout(accountPendingLeaves.get(data.tab));
+    if(!accountPendingLeaves.delete(data.tab)||accountPendingLeaves.size)return;
   }
-  if(key===accountKey||key===accountWait){if(data.sure&&accountHold)accountAsk();return;}
-  turn(()=>{accountFence();accountKey=key?null:'';accountWait=key;});
-  if(data.sure)accountAsk();
-  land();
+  accountWait=data.changed?null:data.subject;
+  turn(()=>accountFence());
+  accountAsk();
 }
-// After a delivery: a session answer takes effect, and a sign-in or sign-out that settled
-// asks the session again (a sign-out's readers were asked in its own turn).
-function accountAfter(entry,result){
-  const answer=accountAnswer;accountAnswer=null;
-  if(accountCommit(result)==='CommitRefused')return result;
-  if(answer&&entry.mutation!==undefined&&(entry.source===accountSignIn||entry.source===accountSignOut)){
-    if(entry.source===accountSignIn&&!answer.failure){
-      if(accountContinue(answer.raw)&&accountRoutes)return result;
-    }
-    if(accountRoutes&&entry.source===accountSignOut&&answer.raw?.ok===true)accountWait='';
-    if(accountRoutes||entry.source===accountSignIn||!accountRows.length)accountAsk();
+function accountReceive(entry,reply,apply){
+  const answer=decodeReply(entry,reply),request=entry.request;
+  if(request.check)return accountConfirm(request,answer.raw,answer.failure?.[1]);
+  const result=turn(apply(answer));
+  if(request.change){
+    if(entry.source===accountSignIn&&!answer.failure&&accountContinue(answer.raw))return result;
+    if(entry.source===accountSignOut&&answer.raw?.ok===true)accountWait='';
+    accountAsk();
   }
   return result;
 }
@@ -242,8 +239,9 @@ function accountContinue(raw){
   try{next=new URL(raw.location,location.href);issuer=new URL(accountIssuer);}catch{return;}
   const web=next.protocol==='https:'||next.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(next.hostname);
   if(web&&(next.origin===location.origin||next.origin===issuer.origin)){
-    if(accountRoutes)accountRoutes.navigate(next.href);
-    else location.assign(next.href);
+    // A continuation belongs to the server. Skip the router's link interception.
+    /*routed{*/publishing++;
+    try{location.assign(next.href);}finally{publishing--;}/*}else{*/location.assign(next.href);/*}routed*/
     return true;
   }
 }
@@ -316,4 +314,4 @@ r.exactAccount=Object.freeze({
     }
   },
 });
-if(accountRoutes||!accountRows.length)accountAsk();
+accountAsk();

@@ -114,27 +114,16 @@ pub(crate) fn refusal(
     None
 }
 
-/// A cookie change can take effect as soon as response headers arrive.
-/// A routed page fences both account POSTs before dispatch.
+/// The session GET establishes the login. Every other request uses it.
 pub(crate) fn factory(plan: &Plan, f: &FetchesRow, request: String) -> String {
-    match plan.str(plan.sources[f.source.0 as usize].name) {
-        "exactSignIn" | "exactSignOut" if plan.router.is_some() => {
-            format!("args=>(accountLeave(),{{...({request})(args),change:true}})")
-        }
-        "exactAccount" | "exactSignIn" => request,
-        "exactSignOut" => format!("args=>(accountLeave(),({request})(args))"),
-        _ if declared(plan) => format!("args=>(accountSend(),({request})(args))"),
-        _ => request,
+    if !declared(plan) {
+        return request;
     }
-}
-
-/// The decoder of resource `row`, `decode` being the shape's: an account answer must be the
-/// public account record before the shape reads it, and before any login changes.
-pub(crate) fn seen(plan: &Plan, row: &exact_plan::ResourcesRow, decode: String) -> String {
-    if declared(plan) && plan.str(row.source) == "exactAccount" {
-        format!("(accountValid(v),{decode})")
-    } else {
-        decode
+    let make = format!("({request})(args)");
+    match plan.str(plan.sources[f.source.0 as usize].name) {
+        "exactAccount" => format!("args=>({{...{make},check:true}})"),
+        "exactSignIn" | "exactSignOut" => format!("args=>accountSend({make},true)"),
+        _ => format!("args=>accountSend({make})"),
     }
 }
 
@@ -160,8 +149,8 @@ fn account_script(paginated: bool) -> Result<String, String> {
     )?;
     crate::active::events::replace_once(
         &script,
-        "for(const i of accountScoped)Object.assign(",
-        "for(const i of accountScoped)if(resources[i].pageLimit)pageGate(resources[i],i,false);else Object.assign(",
+        "    Object.assign(row,blank);",
+        "    if(row.pageLimit){pageGate(row,i,false);continue;}Object.assign(row,blank);",
     )
 }
 
@@ -195,15 +184,6 @@ pub(crate) fn runtime(
     let template = account_script(!plan.resource_pages.is_empty())?;
     let mut script = crate::routes::select_template(&template, "routed", plan.router.is_some());
     for (from, to) in [
-        (
-            "/*account.routes*/null",
-            if plan.router.is_some() {
-                "routedAccount()"
-            } else {
-                "null"
-            }
-            .to_owned(),
-        ),
         ("/*account.app*/''", crate::resource::quote(&plan.app_id)),
         ("/*account.issuer*/''", crate::resource::quote(&web.issuer)),
         (
@@ -229,6 +209,14 @@ pub(crate) fn runtime(
         *activation = activation.replacen(from, to, 1);
         Ok(())
     };
+    // The action can copy a private reply before it asks to change the login.
+    // Discard that turn's buffered writes while keeping later navigation live.
+    if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
+        edit(
+            "for(const [i,v]of edits)applyWrite(i,v);",
+            "if(!accountLeaving(true))for(const [i,v]of edits)applyWrite(i,v);",
+        )?;
+    }
     edit("credentials:'omit'", "credentials:'same-origin'")?;
     edit(
         "const session=crypto.randomUUID()",
@@ -240,38 +228,14 @@ pub(crate) fn runtime(
             "options.cache='no-store';",
         )?;
     }
-    if !rows.is_empty() {
-        edit(
-            "if(success)row.value=answer.value;",
-            "if(success){row.value=answer.value;if(accountRows.includes(entry.resource))accountSeen(answer.raw);}",
-        )?;
-    }
-    if plan.router.is_some()
-        && (plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some())
-    {
-        edit(
-            "fetch(request.url,options)",
-            "accountRoutes.fetch(request,options)",
-        )?;
-    }
+    edit(
+        "fetch(request.url,options)",
+        "accountFetch(request,options)",
+    )?;
     edit(
         "const result=turn(apply(decodeReply(entry,reply)));",
-        "const result=accountAfter(entry,turn(apply(accountAnswer=decodeReply(entry,reply))));",
+        "const result=accountReceive(entry,reply,apply);",
     )?;
-    // Each hook the page's rows carry, so a runtime shape that skips one is refused.
-    for (hooked, hook) in [
-        (!rows.is_empty(), "(accountValid(v),"),
-        (
-            plan.fetch_named("exactSignOut").is_some(),
-            "(accountLeave(),",
-        ),
-    ] {
-        if hooked && !activation.contains(hook) {
-            return Err(format!(
-                "account sign-in on the web needs the page's own request rows; this page has none for {hook}"
-            ));
-        }
-    }
     let anchor = "function turn(";
     if activation.matches(anchor).count() != 1 {
         return Err(format!(

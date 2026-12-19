@@ -396,6 +396,30 @@ pub(crate) fn account_sources(
     manifest: &serde_json::Value,
 ) -> Result<(), Box<Diagnostic>> {
     if matches!(contract::web_auth(manifest), Ok(Some(_))) {
+        if plan.fetches.iter().any(|f| {
+            plan.fetch_parts(f.headers)
+                .any(|(name, _)| name.eq_ignore_ascii_case("Exact-Login"))
+        }) {
+            return Err(refusal(
+                STATIC,
+                "Exact-Login is reserved for auth.web",
+                "Remove the source header",
+            )
+            .into());
+        }
+        if manifest
+            .get("event_streams")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|streams| !streams.is_empty())
+            || plan.resources.iter().any(|r| r.reader)
+        {
+            return Err(refusal(
+                STATIC,
+                "auth.web cannot confirm Exact-Login for event_streams or streaming readers",
+                "Use a one-shot HTTP source",
+            )
+            .into());
+        }
         return Ok(());
     }
     if let Some(name) = plan.account_call() {

@@ -180,7 +180,7 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
             "url:\"/auth/sign-out\"",
             "redirect:'error',credentials:'same-origin'",
             "options.cache='no-store'",
-            "(accountLeave(),",
+            "const login=request.login;",
             "new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer)",
             "const session=accountId()",
             "accountIssuer=\"http://127.0.0.1:8787\"",
@@ -189,8 +189,7 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
         ] {
             assert_eq!(page.matches(text).count(), 1, "{text}");
         }
-        // Both readers check the public account record before any login changes.
-        assert_eq!(page.matches("(accountValid(v),").count(), 2);
+        assert!(page.contains("accountValid(raw);"));
         for text in [
             "credentials:'omit'",
             "session=crypto.randomUUID()",
@@ -398,9 +397,9 @@ fn a_page_reading_or_only_signing_out_carries_the_account_runtime() {
             for text in [
                 rows,
                 "redirect:'error',credentials:'same-origin'",
-                "c.onmessage=e=>accountHeard(e.data);",
+                "accountChannel.onmessage=e=>accountHeard(e.data);",
                 "r.exactAccount=Object.freeze(",
-                "accountAfter(entry,turn(",
+                "const result=accountReceive(entry,reply,apply);",
             ] {
                 assert_eq!(page.matches(text).count(), 1, "{text}");
             }
@@ -441,11 +440,55 @@ fn cookie_account_replies_keep_the_raw_record_with_retained_numeric_rows() {
         let page = page.unwrap();
         for hook in [
             "return {value:$retain(row.value,row.decode(parsed)),raw:parsed};",
-            "accountSeen(answer.raw)",
+            "accountConfirm(request,answer.raw",
             "accountContinue(answer.raw)",
             "redirect:'error',credentials:'same-origin'",
         ] {
             assert_eq!(page.matches(hook).count(), 1, "{hook}");
+        }
+    }
+}
+
+#[test]
+fn cookie_sessions_require_a_source_that_can_confirm_the_login() {
+    let mut streams: serde_json::Value = serde_json::from_str(COOKIE_MANIFEST).unwrap();
+    streams["event_streams"] = serde_json::json!({"hello":{"on_event":"record"}});
+    for source in [ROUTED, COOKIE_SOURCE] {
+        // These transports have no source form that could bypass the check.
+        for transport in ["EventSource", "WebSocket", "beacon", "navigation"] {
+            let input = source.replace(
+                "source greeting() -> Profile:",
+                &format!("source greeting() -> Profile:\n  {transport} \"/events\""),
+            );
+            for page in publish(&input, COOKIE_MANIFEST) {
+                let findings = page.expect_err("unsupported source transport");
+                assert!(
+                    findings.iter().any(|d| d.message.contains(transport)),
+                    "{findings:?}"
+                );
+            }
+        }
+        let reserved = source.replace(
+            "source greeting() -> Profile:",
+            "source greeting() -> Profile:\n  header \"eXaCt-LoGiN\" \"none\"",
+        );
+        let callbacks = source.replace(
+            "component Notebook:",
+            "component Notebook:\n  action record:\n    refresh hello",
+        );
+        for (input, manifest, reason) in [
+            (reserved, COOKIE_MANIFEST.to_owned(), "reserved"),
+            (callbacks, streams.to_string(), "event_streams"),
+        ] {
+            for result in publish(&input, &manifest) {
+                let findings = result.err().expect("unconfirmed source admitted");
+                assert!(
+                    findings
+                        .iter()
+                        .any(|d| d.message.contains("Exact-Login") && d.message.contains(reason)),
+                    "{findings:?}"
+                );
+            }
         }
     }
 }

@@ -8,7 +8,7 @@
 # static-web release CSS/single-session specialization, release request retirement out of `book` (LLP 1247.002),
 # Format-7 development site metadata (LLP 1248), development console.error logging for unobserved resource failures,
 # bounded release resource.js history, and auth.js peer-leave TTL + CommitRefused backoff (LLP 1184).
-# The account runtime waits for session confirmation and clears private answers before suspension (LLP 1172.009 E15).
+# Cookie sessions confirm Exact-Login before accepting a same-origin answer (LLP 1172.009 E5 and E15).
 6f0e5e3ddb2762ca44637ed335a203aca637325bbdb51f674353f7a465dc9d56  root-false
 2a9eb19aa0661880689b2c74d572828b3c04a026e1d2b9653d6b31eb081a7017  root-true
 0c93d176b81414425b580024907a5f83be62de64864e727e08fc1ac0b7ae933e  keyed-false
