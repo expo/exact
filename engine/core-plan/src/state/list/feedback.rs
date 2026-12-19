@@ -1055,6 +1055,7 @@ fn feedback_fault(failure: rows::Failure, diagnostic: &mut Option<Trap>) -> Core
 impl List {
     pub(super) fn row_window(&self, index: &SizeIndex, height: f64) -> Result<Window, IndexError> {
         let window = |lead| index.window_led(self.offset, height, lead, [None, None]);
+        let count = |w: &Window| w.segments.iter().map(Range::len).sum::<usize>();
         // A keyed replacement can move the anchor before the next clip report.
         let head = self.offset.max(0.);
         let tail = (index.total_height() - self.offset - height).max(0.);
@@ -1104,7 +1105,6 @@ impl List {
         }
         let Some(jump) = self.jump_buffer else {
             if let Some((side, reach)) = self.opening_extension(index, height) {
-                let count = |w: &Window| w.segments.iter().map(|r| r.len()).sum::<usize>();
                 let limit = count(&window(lead)?) + APPKIT_OPENING_ROWS;
                 let mut extended = lead;
                 extended[side] = reach;
@@ -1132,7 +1132,7 @@ impl List {
             };
             let wider = window(shifted([reach; 2]))?;
             let slots = self.jump_slots();
-            let needed = wider.segments.iter().map(|r| r.len()).sum::<usize>();
+            let needed = count(&wider);
             if matches!(jump, JumpBuffer::ShiftAtEdges { retain: true })
                 && (head == 0. || tail == 0.)
                 && needed > 0
@@ -1162,11 +1162,7 @@ impl List {
                 };
                 if extra > 0 {
                     let take = needed + extra;
-                    let skip = if head == 0. {
-                        0
-                    } else {
-                        full.segments.iter().map(|r| r.len()).sum::<usize>() - take
-                    };
+                    let skip = if head == 0. { 0 } else { count(&full) - take };
                     return Ok(Self::trim_window(full, skip, take));
                 }
             }
@@ -1176,7 +1172,7 @@ impl List {
             // Crossing a partial row can put a jump one slot over budget.
             // Trim the outer rows evenly without cutting into the compact band.
             let base = window(shifted(compact))?;
-            let required = base.segments.iter().map(|r| r.len()).sum::<usize>();
+            let required = count(&base);
             if required == 0
                 || required >= slots
                 || base.overscan.start < wider.overscan.start
