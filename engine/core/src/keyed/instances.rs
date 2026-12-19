@@ -29,10 +29,27 @@ impl<V> Local<V> {
     }
 }
 
+enum FrameAddress {
+    Owned(String),
+    Shared(Rc<str>),
+}
+
+impl FrameAddress {
+    #[inline]
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Owned(s) => s,
+            Self::Shared(s) => s,
+        }
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<FrameAddress>() == core::mem::size_of::<String>());
+
 struct Frame<V> {
     region: Option<u32>,
     outer: Context<V>,
-    address: String,
+    address: FrameAddress,
     value: Option<V>,
     index: Option<usize>,
     locals: BTreeMap<u32, Rc<Local<V>>>,
@@ -63,7 +80,7 @@ impl<V> Context<V> {
         let mut frame = self.0.as_deref();
         while let Some(f) = frame {
             if let Some(v) = f.locals.get(&id) {
-                return Some((&f.address, v));
+                return Some((f.address.as_str(), v));
             }
             frame = f.outer.0.as_deref();
         }
@@ -273,19 +290,23 @@ impl<V: Clone> Instances<V> {
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
         let locals = previous.locals(&address, writes, init)?;
-        let has_locals = !locals.is_empty();
+        let (frame_address, indexed_key) = if !locals.is_empty() {
+            let shared: Rc<str> = Rc::from(address);
+            (FrameAddress::Shared(shared.clone()), Some(shared))
+        } else {
+            (FrameAddress::Owned(address), None)
+        };
         let frame = Rc::new(Frame {
             region,
             outer: outer.clone(),
-            address,
+            address: frame_address,
             value,
             index: index.into(),
             locals,
             component_use: None,
         });
-        if has_locals {
-            self.frames
-                .insert(Rc::from(frame.address.as_str()), frame.clone());
+        if let Some(key) = indexed_key {
+            self.frames.insert(key, frame.clone());
         }
         Ok(Context(Some(frame)))
     }
@@ -306,19 +327,23 @@ impl<V: Clone> Instances<V> {
         init: impl FnOnce() -> Result<BTreeMap<u32, V>, E>,
     ) -> Result<Context<V>, E> {
         let locals = previous.locals(&address, writes, init)?;
-        let has_locals = !locals.is_empty();
+        let (frame_address, indexed_key) = if !locals.is_empty() {
+            let shared: Rc<str> = Rc::from(address);
+            (FrameAddress::Shared(shared.clone()), Some(shared))
+        } else {
+            (FrameAddress::Owned(address), None)
+        };
         let frame = Rc::new(Frame {
             region: Some(region),
             outer: outer.clone(),
-            address,
+            address: frame_address,
             value: None,
             index: None,
             locals,
             component_use: Some((use_id, props_start, prop_values)),
         });
-        if has_locals {
-            self.frames
-                .insert(Rc::from(frame.address.as_str()), frame.clone());
+        if let Some(key) = indexed_key {
+            self.frames.insert(key, frame.clone());
         }
         Ok(Context(Some(frame)))
     }
@@ -347,12 +372,12 @@ impl<V: Clone> Instances<V> {
             return;
         }
         self.fields.overlay(render.fields);
-        for (key, frame) in render.frames.iter() {
+        render.frames.for_each(|key, frame| {
             self.frames.insert(key.clone(), frame.clone());
-        }
-        for (key, site) in render.sites.iter() {
+        });
+        render.sites.for_each(|key, site| {
             self.sites.insert(key.clone(), site.clone());
-        }
+        });
     }
     /// A static site owns both its direct node path and every keyed arm
     /// at that position. A colon can also occur *inside* a key, so this
@@ -404,18 +429,33 @@ fn drop_under<T: Clone>(
     stays: &Ordered<Rc<str>, T>,
     root: bool,
 ) {
-    let under: Vec<Rc<str>> = map
-        .range_from(prefix)
-        .take_while(|(k, _)| k.starts_with(prefix))
-        .filter(|(k, _)| {
-            k.len() == prefix.len()
-                || k.as_bytes()[prefix.len()] == b'/'
-                || (root && k.as_bytes()[prefix.len()] == b':')
-        })
-        .filter(|(k, _)| !stays.contains_key(&***k))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for k in under {
+    if map.is_empty() {
+        return;
+    }
+    let mut inline: [Option<Rc<str>>; 4] = [None, None, None, None];
+    let mut inline_len = 0usize;
+    let mut overflow = Vec::new();
+    map.for_each_from(prefix, |k, _| {
+        if !k.starts_with(prefix) {
+            return core::ops::ControlFlow::Break(());
+        }
+        let sep = k.len() == prefix.len()
+            || k.as_bytes()[prefix.len()] == b'/'
+            || (root && k.as_bytes()[prefix.len()] == b':');
+        if sep && !stays.contains_key(&**k) {
+            if inline_len < inline.len() {
+                inline[inline_len] = Some(k.clone());
+                inline_len += 1;
+            } else {
+                overflow.push(k.clone());
+            }
+        }
+        core::ops::ControlFlow::Continue(())
+    });
+    for k in inline.into_iter().take(inline_len).flatten() {
+        map.remove(&*k);
+    }
+    for k in overflow {
         map.remove(&*k);
     }
 }
@@ -424,16 +464,17 @@ impl<V: Clone> Instances<V> {
     /// A tab panel whose contents were made at `address`, its node's site. It is held as a
     /// frame without locals, so it lasts while a render keeps the panel and goes with it.
     pub fn make(&mut self, address: String) {
+        let key: Rc<str> = Rc::from(address);
         let frame = Rc::new(Frame {
             region: None,
             outer: Context::default(),
-            address: address.clone(),
+            address: FrameAddress::Shared(key.clone()),
             value: None,
             index: None,
             locals: BTreeMap::new(),
             component_use: None,
         });
-        self.frames.insert(Rc::from(address), frame);
+        self.frames.insert(key, frame);
     }
     /// Whether the contents of the tab panel at `address` were made.
     pub fn made(&self, address: &str) -> bool {
@@ -442,104 +483,5 @@ impl<V: Clone> Instances<V> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use alloc::{format, string::ToString, vec};
-
-    fn site(map: &mut Instances<u32>, key: &str) {
-        map.bind(key.into(), 0, &Context::default());
-    }
-
-    #[test]
-    fn staged_fields_keep_the_rendered_entries() {
-        let mut live = Instances::default();
-        let mut render = Instances::default();
-        for slot in 0..64 {
-            live.set_fields(SlotId::initial(slot), vec![(Field::Role, Some(slot))]);
-        }
-        for slot in 32..96 {
-            render.set_fields(SlotId::initial(slot), vec![(Field::Role, Some(slot + 100))]);
-        }
-        let old = SlotId::initial(7);
-        let fresh = SlotId {
-            generation: 1,
-            ..old
-        };
-        let updated = SlotId::initial(35);
-        render.set_fields(fresh, vec![(Field::Role, Some(107))]);
-        let staged = live.staged(&[], &[old, updated], render.clone());
-        assert!(staged.fields(old).is_empty());
-        assert_eq!(live.fields(old)[0].1, Some(7));
-        assert_eq!(live.fields(updated)[0].1, Some(35));
-        assert_eq!(staged.fields(fresh)[0].1, Some(107));
-        assert_eq!(staged.fields(updated)[0].1, Some(135));
-        for (key, entry) in render.fields.iter() {
-            assert!(core::ptr::eq(staged.fields.get(key).unwrap(), entry));
-        }
-    }
-
-    /// A patch removes what a replaced prefix holds, a path separator apart, but for what
-    /// the render holds, and keeps keys that only share the prefix's text.
-    #[test]
-    fn a_patch_replaces_under_its_prefixes_only() {
-        let mut live = Instances::default();
-        for key in [
-            "/0:3:a/b",
-            "/0:3:a/b/1",
-            "/0:3:a/b/1/0:2:k1/0",
-            "/0:3:a/bc",
-            "/0/2",
-        ] {
-            site(&mut live, key);
-        }
-        let mut render = Instances::default();
-        site(&mut render, "/0:3:a/b/1");
-        let before = live.clone();
-        live.patch(&["/0:3:a/b".into()], &[], render);
-        let held: Vec<_> = live.sites.keys().map(|k| format!("{k}")).collect();
-        assert_eq!(held, ["/0/2", "/0:3:a/b/1", "/0:3:a/bc"]);
-        assert_eq!(
-            before.sites.len(),
-            5,
-            "the instances a patch began from stand"
-        );
-    }
-
-    /// Cost law: staging one occurrence's render over n held occurrences copies at most
-    /// 2·(1.45 log2 n + 2) index nodes, at 1,000 and at 8,000 occurrences, and shares
-    /// every other. The seed stages by copying every entry, and the same check refuses it.
-    #[test]
-    fn staging_one_occurrence_copies_only_its_paths() {
-        for seed in [false, true] {
-            let mut refused = 0;
-            for n in [1_000usize, 8_000] {
-                let mut live = Instances::<u32>::default();
-                for i in 0..n {
-                    site(&mut live, &format!("/0:{}:{i}/0", i.to_string().len()));
-                }
-                let id = (n / 2).to_string();
-                let key = format!("/0:{}:{id}/0", id.len());
-                let mut render = Instances::default();
-                site(&mut render, &key);
-                let replaced = vec![format!("/0:{}:{id}", id.len())];
-                let next = if seed {
-                    let mut copied = Instances::default();
-                    for (k, v) in live.sites.iter() {
-                        copied.sites.insert(Rc::from(&**k), v.clone());
-                    }
-                    copied.patch(&replaced, &[], render);
-                    copied
-                } else {
-                    live.staged(&replaced, &[], render)
-                };
-                let log = usize::BITS - n.leading_zeros();
-                let bound = 2 * (log as usize * 3 / 2 + 2);
-                if next.copied_from(&live) > bound {
-                    refused += 1;
-                }
-                assert_eq!(next.sites.len(), n);
-            }
-            assert_eq!(refused, if seed { 2 } else { 0 }, "seed={seed}");
-        }
-    }
-}
+#[path = "instances_tests.rs"]
+mod tests;
