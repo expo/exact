@@ -408,20 +408,19 @@ extension SessionView {
     captureFoldPaint(self, enabled: prevAnim && !whole)
     #if COLOUR_SCOPES
       var created: [UInt32] = []
-      let trackViews = appliesScopes || watchReadouts
+      let trackViews = appliesScopes || watchReadouts || tracksFieldSwaps(self)
     #else
-      let trackViews = watchReadouts
+      let trackViews = watchReadouts || tracksFieldSwaps(self)
     #endif
     for id in touched {
-      let draft = prepareFieldTypeSwap(self, snapshot, id, &gates, &geometry, &replaced)
       let gated = gates.contains(id)
       #if SCROLL || NOTES
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
       update(id, skipAccess: gated)
-      if let draft { (views[id] as? UITextField)?.text = draft }
       guard trackViews, views[id] !== prev else { continue }
+      finishFieldSwap(self, prev, id, &gates, &geometry, &replaced)
       #if COLOUR_SCOPES
         if appliesScopes && views[id] != nil { created.append(id) }
       #endif
@@ -523,7 +522,7 @@ extension SessionView {
         guard scroll.contentSize != size else { return }
         #if VIEWPORT && SCROLL
           if positions[id] == nil, scrollInsets.cover || usesScrollPadding(self) {
-            positions[id] = .init(scroll)
+            positions[id] = .init(scroll, sameChildren: oldChildren[id] == nil)
           }
         #endif
         scroll.contentSize = size
@@ -991,7 +990,7 @@ extension SessionView {
           ? PlatformScroll.self
           : (n.kind == SceneKind.box.rawValue ? PlatformBox.self : PlatformLabel.self)
       if n.kind == SceneKind.canvas.rawValue { type = canvasViewType() ?? type }
-      if n.kind == SceneKind.video.rawValue { type = videoViewType(self) ?? type }
+      if n.kind == SceneKind.video.rawValue { type = videoViewType(self, id) ?? type }
       if n.kind == SceneKind.nativeview.rawValue { type = nativeViewType(self) ?? type }
       if n.kind == SceneKind.text.rawValue { type = tier2TextViewType(id) ?? type }
       type = selectedViewType(self, n) ?? type
@@ -1318,33 +1317,19 @@ private func prepareRowRasterApply<T: UIView>(
 @inline(__always) private func installEditor<T: UIView>(_: T, _: UIView) {}
 @inline(__always)
 func applyTextAreaGate<T: UIView>(_: T, _: UIView, enabled: Bool, node: ExactSceneNode) {}
-@inline(__always)
-private func videoViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always)
+private func videoViewType<T: UIView>(_: T, _: UInt32) -> UIView.Type? { nil }
 private func videoFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func retireVideo<T: UIView>(_: T, _: UIView, keepingDisplay: Bool) {}
-@inline(__always)
 private func isVideoViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func nativeViewType<T: UIView>(_: T) -> UIView.Type? { nil }
-@inline(__always)
 private func nativeViewFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
-@inline(__always)
 private func retireNativeView<T: UIView>(_: T, _: UIView) {}
-@inline(__always)
 private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func affectsNativeRootScroll<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always)
 private func materialFace<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func prepareButtonMaterialHook<T: UIView>(_: T, _: UInt32) {}
-@inline(__always)
 private func materialMountTargetHook<T: UIView>(_: T, _ view: UIView) -> UIView { view }
-@inline(__always)
 private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDisplay: Bool) {}
 @inline(__always) private func syncTabBarHostHook<T: UIView>(_: T) {}
 @inline(__always) private func mountTabBarAccessoryHook<T: UIView>(
@@ -1429,9 +1414,10 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func retireTextSelection<T: UIView>(_: T, _: UIView) {}
 @inline(__always) private func refreshTextSelection<T: UIView>(_: T) {}
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always) private func prepareFieldTypeSwap<T: UIView>(
-  _: T, _: Snapshot, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
-) -> String? { nil }
+@inline(__always) private func tracksFieldSwaps<T>(_: T) -> Bool { false }
+@inline(__always) private func finishFieldSwap<T>(
+  _: T, _: UIView?, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
+) {}
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits

@@ -32,21 +32,6 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
 }
 
 impl SwiftHooks {
-    pub(crate) fn select_search_field(
-        &mut self,
-        plan: &exact_plan::Plan,
-        reloadable: bool,
-        sources: &mut Vec<std::path::PathBuf>,
-    ) {
-        self.search_field = self.field && (reloadable || crate::selection::search_field(plan));
-        if self.search_field {
-            sources.push(crate::root().join("apple/swift/SearchField.swift"));
-            if self.padded_fields {
-                sources.push(crate::root().join("apple/swift/InsetSearchTextField.swift"));
-            }
-        }
-    }
-
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         if !self.radio_segments {
             out.push_str(
@@ -140,12 +125,9 @@ impl SwiftHooks {
             }
             out.push_str("}\n");
             if self.search_field {
-                let prompt = if self.alerts {
-                    "adoptedPromptFields.contains(id)"
-                } else {
-                    "false"
-                };
-                let _ = writeln!(out, "extension SessionView {{\n  func isPromptField(_ id: UInt32) -> Bool {{ {prompt} }}\n}}");
+                if self.alerts {
+                    types.push_str("    if view.adoptedPromptFields.contains(node.node), let prompt = view.views[node.node] { return type(of: prompt) }\n");
+                }
                 if !self.padded_fields {
                     out.push_str("extension SessionView { typealias PlatformSearchField = UISearchTextField }\n");
                 }

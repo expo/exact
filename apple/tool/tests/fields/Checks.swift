@@ -16,7 +16,11 @@ final class FieldChecks {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
       return
     }
+    let rtl = CommandLine.arguments.contains("--rtl")
+    let direction: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+    field.semanticContentAttribute = direction
     let expected = UITextField(frame: field.frame)
+    expected.semanticContentAttribute = direction
     expected.font = field.font
     expected.placeholder = ["Your name", "Full name", ""][stage]
     expected.autocapitalizationType = [.words, .allCharacters, .sentences][stage]
@@ -51,6 +55,10 @@ final class FieldChecks {
       return zip(x!, y!).allSatisfy { abs($0 - $1) < 0.000001 }
     }
     let rows: [(String, Bool)] = [
+      (
+        "direction",
+        field.effectiveUserInterfaceLayoutDirection == (rtl ? .rightToLeft : .leftToRight)
+      ),
       ("placeholder", field.placeholder == expected.placeholder),
       ("capitalization", field.autocapitalizationType == expected.autocapitalizationType),
       ("content", field.textContentType == expected.textContentType),
@@ -110,6 +118,21 @@ final class FieldChecks {
       if !sameInk(tinted, reference) { failures.append("stage \(stage) placeholder colour") }
     } else {
       failures.append("tinted field missing")
+    }
+    if let draft = host.views.values.compactMap({ $0 as? UITextField }).first(where: {
+      $0.accessibilityLabel == "Draft"
+    }) {
+      if stage == 0 { draft.text = "local edit" }
+      comparisons += 3
+      if (draft is UISearchTextField) != (stage == 1) {
+        failures.append("stage \(stage) wrong editor class")
+      }
+      if draft.window == nil || draft.bounds.isEmpty {
+        failures.append("stage \(stage) detached editor")
+      }
+      if draft.text != "local edit" { failures.append("stage \(stage) lost draft") }
+    } else {
+      failures.append("draft field missing")
     }
     if stage < 2 {
       stage += 1

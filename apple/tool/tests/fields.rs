@@ -116,46 +116,57 @@ fn fields_match_uikit_and_refuse_trait_mutations() -> Result<()> {
     let mut device = Simulator::named(&format!("native-fields-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         device.install(&product)?;
-        for seed in [
-            "control",
-            "field-drops-insets",
-            "field-placeholder",
-            "field-placeholder-colour",
-            "field-capitalization",
-            "field-content",
-            "field-correction",
-            "field-return",
-            "field-keyboard",
-        ] {
-            let report = device.documents(&product)?.join("fields.json");
-            let _ = fs::remove_file(&report);
-            let pid = device.start(&product, &["--fields-suite", "--applier-seed", seed])?;
-            let row = device.tree(&product, "fields.json", pid);
-            device.stop(pid)?;
-            let row = row?;
-            let failures = row["failures"].as_array().ok_or("missing failures")?;
-            if seed == "control" {
-                assert!(failures.is_empty(), "{row}");
-            } else if seed == "field-drops-insets" {
-                for stage in [0, 1] {
-                    for kind in ["text", "editing"] {
-                        let prefix = format!("stage {stage} {kind} rect ");
-                        assert!(
-                            failures.iter().any(|failure| failure
-                                .as_str()
-                                .is_some_and(|s| s.starts_with(&prefix))),
-                            "lost insets escaped the {kind} comparison at stage {stage}: {row}"
-                        );
+        for direction in ["--ltr", "--rtl"] {
+            for seed in [
+                "control",
+                "keeps-class",
+                "field-drops-insets",
+                "field-placeholder",
+                "field-placeholder-colour",
+                "field-capitalization",
+                "field-content",
+                "field-correction",
+                "field-return",
+                "field-keyboard",
+            ] {
+                let report = device.documents(&product)?.join("fields.json");
+                let _ = fs::remove_file(&report);
+                let pid = device.start(
+                    &product,
+                    &["--fields-suite", "--applier-seed", seed, direction],
+                )?;
+                let row = device.tree(&product, "fields.json", pid);
+                device.stop(pid)?;
+                let row = row?;
+                let failures = row["failures"].as_array().ok_or("missing failures")?;
+                if seed == "control" {
+                    assert!(failures.is_empty(), "{row}");
+                } else if seed == "keeps-class" {
+                    assert!(
+                        failures.iter().any(|f| f == "stage 1 wrong editor class"),
+                        "{row}"
+                    );
+                } else if seed == "field-drops-insets" {
+                    for stage in [0, 1] {
+                        for kind in ["text", "editing"] {
+                            let prefix = format!("stage {stage} {kind} rect ");
+                            assert!(
+                                failures.iter().any(|failure| failure
+                                    .as_str()
+                                    .is_some_and(|s| s.starts_with(&prefix))),
+                                "lost insets escaped the {kind} comparison at stage {stage}: {row}"
+                            );
+                        }
                     }
+                } else {
+                    assert!(!failures.is_empty(), "native seed {seed} escaped: {row}");
                 }
-            } else {
-                assert!(!failures.is_empty(), "native seed {seed} escaped: {row}");
+                eprintln!(
+                    "{direction} {seed}: {} comparisons; {} refusals",
+                    row["comparisons"],
+                    failures.len()
+                );
             }
-            eprintln!(
-                "{seed}: {} comparisons; {} refusals",
-                row["comparisons"],
-                failures.len()
-            );
         }
         Ok(())
     })();

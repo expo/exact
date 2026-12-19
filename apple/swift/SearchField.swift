@@ -1,15 +1,9 @@
 import UIKit
 
-extension SessionView {
-  @objc func textFieldShouldClear(_ field: UITextField) -> Bool {
-    textInputPermitsEdit(field)
-  }
-}
-
 @MainActor func singleLineFieldType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type {
   let id = node.node
   if let held = view.views[id] as? UITextField,
-    view.isPromptField(id) || nativeSearchField(held) || held.markedTextRange != nil
+    nativeSearchField(held) || held.markedTextRange != nil
   {
     return type(of: held)
   }
@@ -21,19 +15,22 @@ extension SessionView {
   return SessionView.PlatformTextField.self
 }
 
-// A change in the field hints can replace the view without changing its frame or generation.
-@MainActor @discardableResult func prepareFieldTypeSwap(
-  _ view: SessionView, _ snapshot: Snapshot, _ id: UInt32,
+@inline(__always) func tracksFieldSwaps(_: SessionView) -> Bool { true }
+
+// A hint can replace an editor without changing its frame or generation.
+@MainActor func finishFieldSwap(
+  _ view: SessionView, _ previous: UIView?, _ id: UInt32,
   _ gates: inout Set<UInt32>, _ geometry: inout [UInt32], _ replaced: inout [UInt32]
-) -> String? {
-  guard let held = view.views[id] as? UITextField,
-    let n = snapshot.node(id), n.kind == SceneKind.field.rawValue,
-    n.flags & SceneFlag.fieldMultiline == 0,
-    type(of: held) != singleLineFieldType(view, n)
-  else { return nil }
+) {
+  guard let old = previous as? UITextField, let field = view.views[id] as? UITextField else {
+    return
+  }
   gates.insert(id)
   geometry.append(id)
   replaced.append(id)
-  // A field without a value binding has no scene text to restore after removal.
-  return view.textInputReadsValue(n.flags) || held.isSecureTextEntry ? nil : held.text
+  if !old.isSecureTextEntry, let node = view.snapshot?.node(id),
+    !view.textInputReadsValue(node.flags)
+  {
+    field.text = old.text
+  }
 }

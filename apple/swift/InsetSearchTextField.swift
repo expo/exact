@@ -1,15 +1,10 @@
 import UIKit
 
-final class InsetSearchTextField: UISearchTextField {
-  var contentInsets = UIEdgeInsets.zero {
-    didSet {
-      guard contentInsets != oldValue else { return }
-      setNeedsLayout()
-      setNeedsDisplay()
-    }
-  }
+final class InsetSearchTextField: UISearchTextField, PaddedField {
+  var contentInsets = UIEdgeInsets.zero
   private var insetting = false
 
+  // UIKit asks for other rectangles while measuring one. Inset only the outer call.
   private func withContentBounds(_ bounds: CGRect, _ body: (CGRect) -> CGRect) -> CGRect {
     guard !insetting, contentInsets != .zero else { return body(bounds) }
     let inset = insetContentBounds(bounds, contentInsets)
@@ -46,8 +41,4 @@ final class InsetSearchTextField: UISearchTextField {
 
 extension SessionView {
   typealias PlatformSearchField = InsetSearchTextField
-
-  func applySearchInsets(_ field: UITextField, _ id: UInt32) {
-    (field as? InsetSearchTextField)?.contentInsets = fieldContentInsets(id)
-  }
 }

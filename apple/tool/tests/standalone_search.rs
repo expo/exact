@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 //! Compare standalone search editors with UIKit, including custom insets in both directions.
-//! The two mutations check that the probe detects a missing editor and ignored padding.
+//! Mutations omit the search hint, field padding or local draft.
 
 use exact_apple_tool::{root, simulator::Simulator};
 use std::fs;
@@ -281,8 +281,17 @@ struct Runner {
   }
 
   static func main() {
+    for rtl in [false, true] {
+      exercise(rtl)
+      print("\(rtl ? "RTL" : "LTR") edits, drafts and adopted editors passed")
+    }
+    print("STANDALONE_SEARCH_SIM_PASSED")
+  }
+
+  static func exercise(_ rtl: Bool) {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
+    let direction: UISemanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
     window.addSubview(host)
     let snap = host.snapshot!
     let baseFlags = SceneFlag.editable | SceneFlag.fieldPolicy | SceneFlag.fieldInput | SceneFlag.fieldComputed
@@ -298,7 +307,8 @@ struct Runner {
       t1 == SessionView.PlatformSearchField.self,
       "standalone search input must select PlatformSearchField even with done/numeric overrides")
     let searchField = (t1!.init() as! UITextField)
-    searchField.frame = CGRect(x: 24, y: 60, width: 342, height: 44)
+    searchField.frame = CGRect(x: 24, y: 60, width: 340, height: 44)
+    searchField.semanticContentAttribute = direction
     searchField.tag = 1
     host.views[1] = searchField
     host.addSubview(searchField)
@@ -327,11 +337,9 @@ struct Runner {
       searchField.placeholder == "Search foods",
       "standalone UISearchTextField must apply its placeholder")
 
+    check(searchField.effectiveUserInterfaceLayoutDirection == (rtl ? .rightToLeft : .leftToRight),
+      "wrong search editor direction")
     #if !UNPADDED
-    // Custom padding on standalone UISearchTextField: verify absolute laid-out frames against
-    // an unpadded baseline UISearchTextField of the same 340x44 size in both LTR and RTL.
-    searchField.frame = CGRect(x: 24, y: 60, width: 340, height: 44)
-    searchField.semanticContentAttribute = .forceLeftToRight
     var edges = ExactSceneFieldInsets()
     edges.node = 1
     edges.top = 6
@@ -342,121 +350,48 @@ struct Runner {
     host.fieldFace(1)
     searchField.layoutIfNeeded()
 
-    let baseLTR = UISearchTextField(frame: searchField.frame)
-    baseLTR.semanticContentAttribute = .forceLeftToRight
-    baseLTR.font = searchField.font
-    baseLTR.placeholder = searchField.placeholder
-    host.addSubview(baseLTR)
-    baseLTR.layoutIfNeeded()
+    let base = UISearchTextField(frame: searchField.frame)
+    base.semanticContentAttribute = direction
+    base.font = searchField.font
+    base.placeholder = searchField.placeholder
+    host.addSubview(base)
+    base.layoutIfNeeded()
+    let bounds = base.bounds
+    func magnifier(_ field: UITextField) -> CGRect {
+      rtl ? field.rightViewRect(forBounds: bounds) : field.leftViewRect(forBounds: bounds)
+    }
+    func leading(_ rect: CGRect) -> CGFloat { rtl ? rect.maxX : rect.minX }
+    func trailing(_ rect: CGRect) -> CGFloat { rtl ? rect.minX : rect.maxX }
+    let shift: CGFloat = rtl ? -12 : 16
+    func checkShift(_ name: String, _ measure: (UITextField) -> CGRect) {
+      let start = leading(measure(base))
+      let end = leading(measure(searchField))
+      print("\(rtl ? "RTL" : "LTR") \(name) \(start) -> \(end)")
+      check(abs(end - start - shift) < 0.5, "InsetSearchTextField \(name) shift")
+    }
+    checkShift("magnifier rect", magnifier)
+    checkShift("magnifier frame") { $0.leftView!.frame }
+    checkShift("text") { $0.textRect(forBounds: bounds) }
+    checkShift("editing") { $0.editingRect(forBounds: bounds) }
+    checkShift("placeholder") { $0.placeholderRect(forBounds: bounds) }
+    let before = trailing(base.clearButtonRect(forBounds: bounds))
+    let after = trailing(searchField.clearButtonRect(forBounds: bounds))
+    print("clear \(before) -> \(after)")
+    check(abs(after - before - (rtl ? 16 : -12)) < 0.5, "clear button shift")
+    func gap(_ field: UITextField) -> CGFloat {
+      abs(leading(field.textRect(forBounds: bounds)) - trailing(magnifier(field)))
+    }
+    print("gap \(gap(base)) -> \(gap(searchField))")
+    check(abs(gap(searchField) - gap(base)) < 0.5, "magnifier to text gap changed")
 
-    let b = searchField.bounds
-    let baseLTRMagRect = baseLTR.leftViewRect(forBounds: b)
-    let padLTRMagRect = searchField.leftViewRect(forBounds: b)
-    let baseLTRMagFrame = baseLTR.leftView!.frame
-    let padLTRMagFrame = searchField.leftView!.frame
-    let baseLTRText = baseLTR.textRect(forBounds: b)
-    let padLTRText = searchField.textRect(forBounds: b)
-    let baseLTREdit = baseLTR.editingRect(forBounds: b)
-    let padLTREdit = searchField.editingRect(forBounds: b)
-    let baseLTRClear = baseLTR.clearButtonRect(forBounds: b)
-    let padLTRClear = searchField.clearButtonRect(forBounds: b)
-    let baseLTRGap = baseLTRText.minX - baseLTRMagRect.maxX
-    let padLTRGap = padLTRText.minX - padLTRMagRect.maxX
-
-    print(
-      "LTR base mag=\(baseLTRMagFrame) text=\(baseLTRText) clear=\(baseLTRClear) gap=\(baseLTRGap)"
-    )
-    print(
-      "LTR pad  mag=\(padLTRMagFrame) text=\(padLTRText) clear=\(padLTRClear) gap=\(padLTRGap)"
-    )
-
-    check(
-      abs((padLTRMagRect.minX - baseLTRMagRect.minX) - 16) < 0.5,
-      "InsetSearchTextField LTR leftViewRect minX must shift right by +left (16): base=\(baseLTRMagRect) pad=\(padLTRMagRect)")
-    check(
-      abs((padLTRMagFrame.minX - baseLTRMagFrame.minX) - 16) < 0.5,
-      "InsetSearchTextField LTR laid-out magnifier frame must shift right by +left (16): base=\(baseLTRMagFrame) pad=\(padLTRMagFrame)")
-    check(
-      abs((padLTRText.minX - baseLTRText.minX) - 16) < 0.5,
-      "InsetSearchTextField LTR textRect minX must shift right by +left (16): base=\(baseLTRText) pad=\(padLTRText)")
-    check(
-      abs((padLTREdit.minX - baseLTREdit.minX) - 16) < 0.5,
-      "InsetSearchTextField LTR editingRect minX must shift right by +left (16): base=\(baseLTREdit) pad=\(padLTREdit)")
-    check(
-      abs((baseLTRClear.maxX - padLTRClear.maxX) - 12) < 0.5,
-      "InsetSearchTextField LTR clearButtonRect maxX must shift left by -right (12): base=\(baseLTRClear) pad=\(padLTRClear)")
-    check(
-      abs(padLTRGap - baseLTRGap) < 0.5,
-      "InsetSearchTextField LTR magnifier-to-text gap must stay constant: base=\(baseLTRGap) pad=\(padLTRGap)")
-
-    // RTL standalone UISearchTextField with the same 340x44 size and asymmetric insets.
-    let baseRTL = UISearchTextField(frame: CGRect(x: 24, y: 120, width: 340, height: 44))
-    baseRTL.semanticContentAttribute = .forceRightToLeft
-    baseRTL.font = searchField.font
-    baseRTL.placeholder = searchField.placeholder
-    host.addSubview(baseRTL)
-    baseRTL.layoutIfNeeded()
-
-    let padRTL = InsetSearchTextField(frame: baseRTL.frame)
-    padRTL.semanticContentAttribute = .forceRightToLeft
-    padRTL.font = searchField.font
-    padRTL.placeholder = searchField.placeholder
-    padRTL.contentInsets = UIEdgeInsets(top: 6, left: 16, bottom: 8, right: 12)
-    host.addSubview(padRTL)
-    padRTL.layoutIfNeeded()
-
-    let baseRTLMagRect = baseRTL.rightViewRect(forBounds: b)
-    let padRTLMagRect = padRTL.rightViewRect(forBounds: b)
-    let baseRTLMagFrame = baseRTL.leftView!.frame
-    let padRTLMagFrame = padRTL.leftView!.frame
-    let baseRTLText = baseRTL.textRect(forBounds: b)
-    let padRTLText = padRTL.textRect(forBounds: b)
-    let baseRTLEdit = baseRTL.editingRect(forBounds: b)
-    let padRTLEdit = padRTL.editingRect(forBounds: b)
-    let baseRTLClear = baseRTL.clearButtonRect(forBounds: b)
-    let padRTLClear = padRTL.clearButtonRect(forBounds: b)
-    let baseRTLGap = baseRTLMagRect.minX - baseRTLText.maxX
-    let padRTLGap = padRTLMagRect.minX - padRTLText.maxX
-
-    print(
-      "RTL base mag=\(baseRTLMagFrame) magRect=\(baseRTLMagRect) text=\(baseRTLText) clear=\(baseRTLClear) gap=\(baseRTLGap)"
-    )
-    print(
-      "RTL pad  mag=\(padRTLMagFrame) magRect=\(padRTLMagRect) text=\(padRTLText) clear=\(padRTLClear) gap=\(padRTLGap)"
-    )
-
-    check(
-      abs((baseRTLMagRect.maxX - padRTLMagRect.maxX) - 12) < 0.5,
-      "InsetSearchTextField RTL rightViewRect maxX must shift left by -right (12): base=\(baseRTLMagRect) pad=\(padRTLMagRect)")
-    check(
-      abs((baseRTLMagFrame.maxX - padRTLMagFrame.maxX) - 12) < 0.5,
-      "InsetSearchTextField RTL laid-out magnifier frame must shift left by -right (12): base=\(baseRTLMagFrame) pad=\(padRTLMagFrame)")
-    check(
-      abs((baseRTLText.maxX - padRTLText.maxX) - 12) < 0.5,
-      "InsetSearchTextField RTL textRect maxX must shift left by -right (12): base=\(baseRTLText) pad=\(padRTLText)")
-    check(
-      abs((baseRTLEdit.maxX - padRTLEdit.maxX) - 12) < 0.5,
-      "InsetSearchTextField RTL editingRect maxX must shift left by -right (12): base=\(baseRTLEdit) pad=\(padRTLEdit)")
-    check(
-      abs((padRTLClear.minX - baseRTLClear.minX) - 16) < 0.5,
-      "InsetSearchTextField RTL clearButtonRect minX must shift right by +left (16): base=\(baseRTLClear) pad=\(padRTLClear)")
-    check(
-      abs(padRTLGap - baseRTLGap) < 0.5,
-      "InsetSearchTextField RTL magnifier-to-text gap must stay constant: base=\(baseRTLGap) pad=\(padRTLGap)")
-
-    // Clearing insets restores the unpadded UISearchTextField geometry.
     snap.insets.removeValue(forKey: 1)
     host.fieldFace(1)
     searchField.layoutIfNeeded()
-    check(
-      near(searchField.textRect(forBounds: b), baseLTR.textRect(forBounds: b)),
-      "clearing FieldInsets must restore unpadded UISearchTextField textRect")
-    check(
-      near(searchField.leftView!.frame, baseLTR.leftView!.frame),
-      "clearing FieldInsets must restore unpadded UISearchTextField magnifier frame")
-    baseLTR.removeFromSuperview()
-    baseRTL.removeFromSuperview()
-    padRTL.removeFromSuperview()
+    check(near(searchField.textRect(forBounds: bounds), base.textRect(forBounds: bounds)),
+      "clearing insets must restore the text rectangle")
+    check(near(searchField.leftView!.frame, base.leftView!.frame),
+      "clearing insets must restore the magnifier frame")
+    base.removeFromSuperview()
     #endif
 
     // Controlled edits and clearing on the standalone UISearchTextField.
@@ -495,7 +430,12 @@ struct Runner {
     check(
       !host.textFieldShouldClear(searchField),
       "readonly standalone UISearchTextField must refuse clear button")
+    snap.nodes[1] = makeNode(1, flags: baseFlags | SceneFlag.disabled)
+    check(!host.textFieldShouldClear(searchField), "a disabled field must refuse clear")
     snap.nodes[1] = makeNode(1, flags: baseFlags)
+    snap.inertIds.insert(1)
+    check(!host.textFieldShouldClear(searchField), "an inert field must refuse clear")
+    snap.inertIds.remove(1)
 
     // Node 2: input type="text" with enterkeyhint="search" (4) & inputmode="search" (7).
     snap.nodes[2] = makeNode(2, flags: baseFlags)
@@ -505,6 +445,7 @@ struct Runner {
       t2 == SessionView.PlatformTextField.self,
       "input type=text with search keyboard/return hints must stay PlatformTextField")
     let textField = (t2!.init() as! UITextField)
+    textField.semanticContentAttribute = direction
     textField.tag = 2
     host.views[2] = textField
     host.addSubview(textField)
@@ -526,36 +467,51 @@ struct Runner {
       t3 == SessionView.PlatformTextField.self,
       "appearance=none search input must stay PlatformTextField")
 
-    // Dynamic type flip on node 2 (text -> search -> text) triggers prepareFieldTypeSwap.
+    func updateEditor(_ id: UInt32) -> UITextField {
+      let old = host.views[id] as! UITextField
+      let next = selectedViewType(host, snap.nodes[id]!)!
+      if type(of: old) == next { return old }
+      host.retireField(id, old)
+      old.removeFromSuperview()
+      let field = next.init() as! UITextField
+      field.semanticContentAttribute = direction
+      field.tag = Int(id)
+      host.views[id] = field
+      host.addSubview(field)
+      installEditor(host, field)
+      host.fieldFace(id)
+      var gates = Set<UInt32>()
+      var geometry: [UInt32] = []
+      var replaced: [UInt32] = []
+      finishFieldSwap(host, old, id, &gates, &geometry, &replaced)
+      check(gates == [id] && geometry == [id] && replaced == [id],
+        "a replaced editor must refresh its frame, placement and gates")
+      return field
+    }
+    check(tracksFieldSwaps(host), "the applier must track editor replacements")
     snap.hints[2]!.search = 1
-    var gates = Set<UInt32>()
-    var geometry: [UInt32] = []
-    var replaced: [UInt32] = []
     snap.nodes[2]!.flags &= ~SceneFlag.fieldComputed
+    textField.setMarkedText("draft", selectedRange: NSRange(location: 5, length: 0))
+    check(textField.markedTextRange != nil && updateEditor(2) === textField,
+      "a type change must leave active composition alone")
+    textField.unmarkText()
     textField.text = "local edit"
-    let draft = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
-    check(draft == "local edit", "a field without a value binding must keep its draft")
-    check(
-      gates.contains(2) && geometry.contains(2) && replaced.contains(2),
-      "flipping FieldHints.search 0->1 must schedule field swap in gates/geometry/replaced")
-    textField.isSecureTextEntry = true
-    textField.text = "private"
-    let secure = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
-    check(secure == nil, "a secure draft must stay out of the search editor")
-    let swapped = (selectedViewType(host, snap.nodes[2]!)!.init() as! UITextField)
-    check(swapped is UISearchTextField, "flipped node 2 must mount UISearchTextField")
-    host.views[2] = swapped
-    swapped.text = draft
+    let swapped = updateEditor(2)
+    check(swapped is UISearchTextField && swapped.text == "local edit",
+      "a field without a value binding must keep its draft")
     snap.nodes[2]!.flags = baseFlags
+    snap.texts[2] = "scene value"
     snap.hints[2]!.search = 0
-    gates.removeAll()
-    geometry.removeAll()
-    replaced.removeAll()
-    let controlled = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
-    check(controlled == nil, "a bound field must use the scene value")
-    check(
-      gates.contains(2) && geometry.contains(2) && replaced.contains(2),
-      "flipping FieldHints.search 1->0 must schedule field swap back to PlatformTextField")
+    let bound = updateEditor(2)
+    check(!(bound is UISearchTextField) && bound.text == "scene value",
+      "a bound field must use the scene value")
+    bound.isSecureTextEntry = true
+    bound.text = "private"
+    snap.nodes[2]!.flags &= ~SceneFlag.fieldComputed
+    snap.hints[2]!.search = 1
+    let secure = updateEditor(2)
+    check(secure is UISearchTextField && secure.text?.isEmpty != false,
+      "a secure draft must stay out of the search editor")
 
     // Node 4: navigation-bar-adopted UISearchController editor stays untouched.
     let sc = UISearchController(searchResultsController: nil)
@@ -571,197 +527,106 @@ struct Runner {
     check(
       navEditor.font == headerFont && !navEditor.adjustsFontForContentSizeCategory,
       "the header editor must keep its own font and scaling")
-    gates.removeAll()
-    geometry.removeAll()
-    replaced.removeAll()
-    prepareFieldTypeSwap(host, snap, 4, &gates, &geometry, &replaced)
-    check(
-      gates.isEmpty && geometry.isEmpty && replaced.isEmpty && host.views[4] === navEditor,
-      "navigation-bar UISearchController editor must never be replaced by prepareFieldTypeSwap")
+    snap.hints[4]!.search = 0
+    check(updateEditor(4) === navEditor, "the search controller must retain its editor")
 
-    // Node 5: adopted alert prompt UITextField subclass keeps its identity.
-    let prompt = PromptTextField()
     snap.nodes[5] = makeNode(5, flags: baseFlags)
     snap.hints[5] = makeHints(5, keyboard: 7, returnkey: 4, search: 1)
-    host.views[5] = prompt
     host.adoptedPromptFields.insert(5)
-    check(
-      selectedViewType(host, snap.nodes[5]!) == PromptTextField.self,
-      "adopted prompt field subclass must retain its class")
-    gates.removeAll()
-    geometry.removeAll()
-    replaced.removeAll()
-    prepareFieldTypeSwap(host, snap, 5, &gates, &geometry, &replaced)
-    check(
-      gates.isEmpty && geometry.isEmpty && replaced.isEmpty,
-      "adopted prompt field must not be swapped")
-
-    let plain = UITextField()
-    host.views[5] = plain
-    check(
-      selectedViewType(host, snap.nodes[5]!) == UITextField.self,
-      "a prompt that uses the standard field class must also keep its editor")
-
+    for prompt in [PromptTextField(), UITextField()] {
+      host.views[5] = prompt
+      check(updateEditor(5) === prompt, "a prompt must retain its adopted editor")
+    }
     _ = window
-    print("STANDALONE_SEARCH_SIM_PASSED")
-    exit(0)
   }
 }
 "#;
 
 #[test]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
-    let root = root();
-    let field_src = format!(
-        "{}\n{}",
-        fs::read_to_string(root.join("apple/swift/Field.swift")).unwrap(),
-        fs::read_to_string(root.join("apple/swift/SearchFont.swift")).unwrap()
-    );
-    let insets_src =
-        fs::read_to_string(root.join("apple/swift/InsetSearchTextField.swift")).unwrap();
-    let text_insets = root.join("apple/swift/InsetTextField.swift");
-    let search_src = fs::read_to_string(root.join("apple/swift/SearchField.swift")).unwrap();
-    let hooks = |padded| {
-        let links = exact_apple_tool::build::standalone_search_hooks(padded);
-        format!("{links}\n{search_src}")
-    };
-    let hooks_src = hooks(true);
-
+    let swift = root().join("apple/swift");
     let tmp = tempfile::tempdir().unwrap();
-    let header_path = tmp.path().join("Scene.h");
-    let scene_path = tmp.path().join("Scene.swift");
-    let field_path = tmp.path().join("Field.swift");
-    let insets_path = tmp.path().join("InsetSearchTextField.swift");
-    let hooks_path = tmp.path().join("SearchHooks.swift");
-    let plain_hooks = tmp.path().join("PlainSearchHooks.swift");
-    let harness_path = tmp.path().join("Harness.swift");
-
-    fs::write(&header_path, exact_scene::NATIVE_C_HEADER).unwrap();
-    fs::write(&scene_path, exact_scene::NATIVE_SWIFT).unwrap();
-    fs::write(&field_path, &field_src).unwrap();
-    fs::write(&insets_path, &insets_src).unwrap();
-    fs::write(&hooks_path, &hooks_src).unwrap();
-    fs::write(&plain_hooks, hooks(false)).unwrap();
-    fs::write(&harness_path, HARNESS_SWIFT).unwrap();
-
-    let defines = [
-        "FIELD",
-        "NATIVE_HINTS",
-        "FIELD_POLICY",
-        "FIELD_INPUT",
-        "FIELD_CHANGE",
-        "CAPTURED_SHOWN",
+    let header = tmp.path().join("Scene.h");
+    let scene = tmp.path().join("Scene.swift");
+    let hooks = tmp.path().join("SearchHooks.swift");
+    let harness = tmp.path().join("Harness.swift");
+    fs::write(&header, exact_scene::NATIVE_C_HEADER).unwrap();
+    fs::write(&scene, exact_scene::NATIVE_SWIFT).unwrap();
+    fs::write(&harness, HARNESS_SWIFT).unwrap();
+    let compile = |label: &str, padded: bool, mutation: Option<(&str, &str)>| {
+        let mut defines = vec![
+            "FIELD",
+            "NATIVE_HINTS",
+            "FIELD_POLICY",
+            "FIELD_INPUT",
+            "FIELD_CHANGE",
+            "CAPTURED_SHOWN",
+        ];
+        let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
+        source.push_str(include_str!("../../swift/SearchField.swift"));
+        let field = swift.join("Field.swift");
+        let font = swift.join("SearchFont.swift");
+        let insets = swift.join("InsetTextField.swift");
+        let mut files: Vec<&Path> = vec![&scene, &field, &font, &hooks, &harness];
+        if padded {
+            files.push(&insets);
+            source.push_str(include_str!("../../swift/InsetSearchTextField.swift"));
+        } else {
+            defines.push("UNPADDED");
+        }
+        if let Some((from, to)) = mutation {
+            assert_eq!(source.matches(from).count(), 1, "{label}");
+            source = source.replacen(from, to, 1);
+        }
+        fs::write(&hooks, source).unwrap();
+        let bin = tmp.path().join(label);
+        compile_swift(&header, &files, &defines, &bin);
+        bin
+    };
+    let padded = compile("padded", true, None);
+    let plain = compile("plain", false, None);
+    let seeds = [
+        (
+            compile("hint", true, Some(("r.search != 0", "false"))),
+            "must select PlatformSearchField",
+        ),
+        (
+            compile(
+                "insets",
+                true,
+                Some(("guard !insetting, contentInsets != .zero", "guard false")),
+            ),
+            "InsetSearchTextField magnifier rect shift",
+        ),
+        (
+            compile(
+                "draft",
+                false,
+                Some(("field.text = old.text", "field.text = nil")),
+            ),
+            "must keep its draft",
+        ),
     ];
-    let padded_bin = tmp.path().join("standalone_search_padded");
-    compile_swift(
-        &header_path,
-        &[
-            &scene_path,
-            &field_path,
-            &text_insets,
-            &insets_path,
-            &hooks_path,
-            &harness_path,
-        ],
-        &defines,
-        &padded_bin,
-    );
-
-    let unpadded_defines = [
-        "FIELD",
-        "NATIVE_HINTS",
-        "FIELD_POLICY",
-        "FIELD_INPUT",
-        "FIELD_CHANGE",
-        "CAPTURED_SHOWN",
-        "UNPADDED",
-    ];
-    let unpadded_bin = tmp.path().join("standalone_search_unpadded");
-    compile_swift(
-        &header_path,
-        &[&scene_path, &field_path, &plain_hooks, &harness_path],
-        &unpadded_defines,
-        &unpadded_bin,
-    );
-
-    // W1 negative control 1: ignoring FieldHints.search must fail the simulator check.
-    let seeded_hooks = hooks_src.replacen("r.search != 0", "false", 1);
-    assert_ne!(seeded_hooks, hooks_src);
-    let seeded_hooks_path = tmp.path().join("SearchHooksSeeded.swift");
-    fs::write(&seeded_hooks_path, &seeded_hooks).unwrap();
-    let seeded_search_bin = tmp.path().join("standalone_search_seed_type");
-    compile_swift(
-        &header_path,
-        &[
-            &scene_path,
-            &field_path,
-            &text_insets,
-            &insets_path,
-            &seeded_hooks_path,
-            &harness_path,
-        ],
-        &defines,
-        &seeded_search_bin,
-    );
-
-    // W1 negative control 2: dropping search contentInsets must fail the padding check.
-    let seeded_insets = insets_src.replacen(
-        "contentInsets = fieldContentInsets(id)",
-        "contentInsets = .zero",
-        1,
-    );
-    assert_ne!(seeded_insets, insets_src);
-    let seeded_insets_path = tmp.path().join("InsetTextFieldSeeded.swift");
-    fs::write(&seeded_insets_path, &seeded_insets).unwrap();
-    let seeded_insets_bin = tmp.path().join("standalone_search_seed_insets");
-    compile_swift(
-        &header_path,
-        &[
-            &scene_path,
-            &field_path,
-            &text_insets,
-            &seeded_insets_path,
-            &hooks_path,
-            &harness_path,
-        ],
-        &defines,
-        &seeded_insets_bin,
-    );
-
     let mut sim = Simulator::named(&format!("standalone-search-{}", std::process::id())).unwrap();
-
-    for (label, bin) in [("padded", &padded_bin), ("unpadded", &unpadded_bin)] {
-        let res = sim.run_probe(bin).unwrap();
+    for bin in [padded, plain] {
+        let res = sim.run_probe(&bin).unwrap();
         let stdout = String::from_utf8_lossy(&res.stdout);
         let stderr = String::from_utf8_lossy(&res.stderr);
         assert!(
             res.status.success() && stdout.contains("STANDALONE_SEARCH_SIM_PASSED"),
-            "{label} simulator probe failed:\nstatus={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            "{bin:?} failed: {:?}\n{stdout}\n{stderr}",
             res.status
         );
-        eprintln!("[{label}]\n{stdout}");
+        eprintln!("{bin:?}\n{stdout}");
     }
-
-    let seed_type = sim.run_probe(&seeded_search_bin).unwrap();
-    assert!(
-        !seed_type.status.success(),
-        "W1 negative control 1 (ignoring FieldHints.search) MUST fail"
-    );
-    assert!(
-        String::from_utf8_lossy(&seed_type.stderr).contains("must select PlatformSearchField"),
-        "unexpected W1 search-type seed stderr: {}",
-        String::from_utf8_lossy(&seed_type.stderr)
-    );
-
-    let seed_insets = sim.run_probe(&seeded_insets_bin).unwrap();
-    assert!(
-        !seed_insets.status.success(),
-        "W1 negative control 2 (dropping InsetSearchTextField insets) MUST fail"
-    );
-    assert!(
-        String::from_utf8_lossy(&seed_insets.stderr).contains("InsetSearchTextField"),
-        "unexpected W1 insets seed stderr: {}",
-        String::from_utf8_lossy(&seed_insets.stderr)
-    );
+    for (bin, reason) in seeds {
+        let res = sim.run_probe(&bin).unwrap();
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            !res.status.success() && stderr.contains(reason),
+            "{bin:?}: {stderr}"
+        );
+        eprintln!("Rejected {bin:?} for {reason}");
+    }
     sim.delete().unwrap();
 }
