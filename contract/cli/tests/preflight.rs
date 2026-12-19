@@ -1058,6 +1058,12 @@ fn a_declared_file_dependency_can_live_beside_the_app() {
     assert!(app.run(BUILD, 0).is_empty());
     let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
     assert!(plan.strings.iter().any(|text| text == "Library"));
+    // `link:` names the same directory through the same symlink.
+    app.write(
+        "package.json",
+        &json!({"dependencies": {(name): dependency.replacen("file:", "link:", 1)}}).to_string(),
+    );
+    assert!(app.run(BUILD, 0).is_empty());
 
     let outside = App::new();
     library.write(
