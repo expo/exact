@@ -307,77 +307,47 @@ fn bake_and_verify_world_shaders(
         } else {
             dir.join("Cargo.toml")
         };
-        let manifest_str = manifest_for_bake.display().to_string();
-        let dest_str = dest.display().to_string();
-        let meta_str = meta.display().to_string();
-        let run_bake = |args: &[&str], assets: Option<&str>, label: &str| -> Result<_> {
+        let bake_command = |mode: &str| {
             let mut cmd = Command::new("cargo");
-            cmd.args([
-                "run",
-                "--locked",
-                "--manifest-path",
-                &manifest_str,
-                "-p",
-                package,
-                "--example",
-                "bake_shaders",
-                "--",
-            ])
-            .args(args)
-            .env_remove("CARGO_ENCODED_RUSTFLAGS");
-            if let Some(path) = assets {
-                cmd.args(["--assets", path]);
-            }
+            cmd.args(["run", "--locked", "--manifest-path"])
+                .arg(&manifest_for_bake)
+                .args(["-p", package, "--example", "bake_shaders", "--", mode])
+                .env_remove("CARGO_ENCODED_RUSTFLAGS");
+            cmd
+        };
+        let run = |cmd: &mut Command| -> Result<bool> {
             cmd.status()
-                .map_err(|e| format!("failed to spawn {label} for {package}: {e}").into())
+                .map(|status| status.success())
+                .map_err(|e| format!("failed to run {cmd:?}: {e}").into())
         };
 
-        let asset_dest = if world_audit::world_requires_assets(dir, package)? {
+        let mut bake = bake_command("--contract");
+        bake.arg(bake_target).arg(&dest).arg("--meta").arg(&meta);
+        let mut verify = bake_command("--verify");
+        verify.arg(bake_target).arg(&dest);
+
+        if world_audit::world_requires_assets(dir, package)? {
             let asset_file = world_audit::asset_bundle_filename(index);
-            let adest = crate_dir.join(&asset_file);
-            let adest_str = adest.display().to_string();
-            if !run_bake(
-                &["--bake-assets", &adest_str],
-                None,
-                "bake_shaders --bake-assets",
-            )?
-            .success()
-            {
+            let path = crate_dir.join(&asset_file);
+            if !run(bake_command("--bake-assets").arg(&path))? {
                 return Err(format!("baking multi-family assets for {package} failed").into());
             }
-            let abytes = fs::read(&adest)
-                .map_err(|e| format!("cannot read asset bundle {}: {e}", adest.display()))?;
-            world_audit::verify_asset_bundle_magic(&abytes, package, &adest)?;
-            bundles.push(abytes);
+            let bytes = fs::read(&path)
+                .map_err(|e| format!("cannot read asset bundle {}: {e}", path.display()))?;
+            world_audit::verify_asset_bundle_magic(&bytes, package, &path)?;
+            bundles.push(bytes);
             baked_assets.insert(surface.clone(), asset_file);
-            Some(adest_str)
-        } else {
-            None
-        };
+            for cmd in [&mut bake, &mut verify] {
+                cmd.arg("--assets").arg(&path);
+            }
+        }
 
-        if !run_bake(
-            &["--contract", bake_target, &dest_str, "--meta", &meta_str],
-            asset_dest.as_deref(),
-            "bake_shaders",
-        )?
-        .success()
-        {
+        if !run(&mut bake)? {
             return Err(
                 format!("baking Metal shaders for {package} ({bake_target}) failed").into(),
             );
         }
-
-        let verify_status = run_bake(
-            &["--verify", bake_target, &dest_str],
-            asset_dest.as_deref(),
-            "bake_shaders --verify",
-        )?;
-        world_audit::require_verifier_success(
-            verify_status.success(),
-            package,
-            bake_target,
-            &dest,
-        )?;
+        world_audit::require_verifier_success(run(&mut verify)?, package, bake_target, &dest)?;
 
         let bytes = fs::read(&dest)
             .map_err(|e| format!("cannot read verified shader bundle {}: {e}", dest.display()))?;
