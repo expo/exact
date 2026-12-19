@@ -891,19 +891,36 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
         "row width=\"100%\" height=40",
         "row width=\"100%\" height=(i < 40 ? 40 : 70)",
     );
+    let listening = source
+        .replace(
+            "  view",
+            r#"  state position = 0
+  action moved(x: number, y: number)
+    position = y
+  view"#,
+        )
+        .replace("list id=", "list scroll=moved id=");
     for (offset, phase) in [(2400., Completed), (3000., Changed), (3000., Completed)] {
-        let (mut engine, list) = boot_report(&source);
-        let jump = format!("{offset}/3000");
-        assert_eq!(
-            report(&mut engine, list, "0/3000", Changed),
-            Verdict::Accepted
-        );
-        assert_eq!(report(&mut engine, list, &jump, phase), Verdict::Accepted);
-        let shift = engine.list_placement(list.node).unwrap().shift;
+        let jump = |source: &str| {
+            let (mut engine, list) = boot_report(source);
+            let value = format!("{offset}/3000");
+            assert_eq!(
+                report(&mut engine, list, "0/3000", Changed),
+                Verdict::Accepted
+            );
+            assert_eq!(report(&mut engine, list, &value, phase), Verdict::Accepted);
+            (engine, list)
+        };
+        let (engine, _) = jump(&listening);
+        let writes = engine.turns(0).pop().unwrap().writes;
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        let shown = writes[0].value.parse::<f64>().unwrap();
         if cfg!(exact_host_appkit) && offset == 3000. {
-            assert_eq!(shift, 0.);
+            assert_eq!(shown, offset);
             #[cfg(debug_assertions)]
             {
+                // Without a listener the window can settle beyond the reported clip.
+                let (engine, list) = jump(&source);
                 let window = engine.probe_window_position(list.node).unwrap();
                 assert!(window.maximum > offset);
                 let goal = if phase == Changed {
@@ -914,7 +931,7 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
                 assert_eq!(window.offset, goal);
             }
         } else {
-            assert!(shift > 0., "lost the row above {offset}");
+            assert!(shown > offset, "lost the row above {offset}");
         }
     }
 }
