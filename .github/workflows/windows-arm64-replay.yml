@@ -1,0 +1,67 @@
+name: Windows ARM64 Markdown fields
+on:
+  push:
+    branches: [windows/arm64-brush-977af4d1]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: "4"
+      CARGO_PROFILE_HOST_DEV_PANIC: "unwind"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check architecture and interactive desktop
+        run: |
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'Arm64') { throw 'Expected Windows ARM64' }
+          rustup set default-host aarch64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = rustc -vV
+          $version
+          if ($LASTEXITCODE -or !($version -match '^host: aarch64-pc-windows-msvc$')) { throw 'Expected native Rust' }
+          $session = (Get-Process -Id $PID).SessionId
+          if (-not [Environment]::UserInteractive -or ($session -le 0)) { throw 'An interactive session is required' }
+          Write-Output "Verified interactive session $session"
+      - name: Exercise text services and edit history
+        run: |
+          $editor = @('test', '--locked', '--profile', 'host-dev', '-p', 'exact-windows-editor', '--features', 'markdown,gpu-fields', '--test', 'tsf')
+          $output = cargo @editor --test document --test history --test markdown
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match 'seeded_syllable_steps_require_one_precomposed_character .* ok') -or !($output -match 'seeded_numeric_steps_do_not_establish_selection_order .* ok') -or !($output -match '23 passed; 0 failed') -or !($output -match 'seeded_live_ranges_follow_edits_at_both_edges .* ok') -or !($output -match 'seeded_find_italic_uses_the_live_utf16_styles_in_either_direction .* ok') -or !($output -match 'seeded_pipe_before_a_table_moves_its_header .* ok') -or !($output -match 'seeded_text_reads_preserve_punctuation_and_whole_surrogates .* ok')) { throw 'Check text services' }
+          $output = cargo @editor -- --ignored --exact windows_text_services_edit_and_read_the_same_store
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match '1 passed; 0 failed')) { throw 'Check composition rollback' }
+      - name: Check color glyph clips and shaping
+        run: |
+          $output = cargo test --locked --profile host-dev -p exact-windows-editor --features markdown,gpu-fields --test shaping seeded_
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match 'seeded_undo_during_cancellation_requires_a_new_reply .* ok') -or !($output -match 'seeded_local_mapping_bounds_font_names .* ok') -or !($output -match 'seeded_local_mapping_requires_the_whole_request .* ok') -or !($output -match 'seeded_long_paragraphs_only_compare_runs_for_enough_color_ink .* ok') -or !($output -match 'seeded_color_clip_requires_the_whole_glyph_outside_the_strip .* ok') -or !($output -match 'seeded_color_reader_keeps_unbounded_glyphs_and_other_faces .* ok')) { throw 'Check color clips' }
+      - name: Compare word commands with Rich Edit
+        run: |
+          $output = cargo test --locked --profile host-dev -p exact-windows-editor --features markdown,gpu-fields --test words -- --nocapture --test-threads=1
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match 'Compared 766 word moves against Rich Edit') -or !($output -match '19 passed; 0 failed') -or !($output -match 'seeded_word_stops_survive_mixed_rope_chunks .* ok')) { throw 'Check word boundaries' }
+      - name: Compare pending keys with DirectWrite
+        run: |
+          $output = cargo test --locked --profile host-dev -p exact-windows --features directwrite,quads --test multiline -- --ignored --nocapture --test-threads=1 --exact bidi::seeded_pending_arrow_follows_the_caret_side bidi::seeded_pending_collapse_follows_visual_order reflow::seeded_uncertain_arrows_still_require_layout bidi::seeded_wrapped_edge_arrows_match_the_painted_selection reflow::seeded_single_line_arrows_before_layout_match_directwrite
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match '5 passed; 0 failed')) { throw 'Check DirectWrite navigation' }
+      - name: Check queued selection and history in a mounted form
+        run: |
+          $output = cargo test --locked --profile host-dev -p exact-windows-form --features apps,markdown,exact-windows/directwrite,exact-windows/quads,gpu-fields --bin exact-windows-form -- --ignored --nocapture --test-threads=1 --exact desktop::services::reflow::seeded_edit_keys_wait_for_wrapped_movement desktop::services::reflow::seeded_markdown_repaints_unchanged_text_after_a_fence_edit
+          $rc = $LASTEXITCODE
+          $output
+          if ($rc -or !($output -match '2 passed; 0 failed')) { throw 'Check the mounted form' }
