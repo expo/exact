@@ -459,6 +459,12 @@ impl Packages {
         self.installed_abi || !self.bindings.is_empty()
     }
 
+    fn needs_capture_permission(&self) -> bool {
+        self.installed_abi
+            || self.purposes.contains_key("NSCameraUsageDescription")
+            || self.purposes.contains_key("NSMicrophoneUsageDescription")
+    }
+
     pub fn selected(&self) -> bool {
         !self.providers.is_empty() || !self.legacy.is_empty()
     }
@@ -669,7 +675,7 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
-            if self.installed_abi || !self.purposes.is_empty() {
+            if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {

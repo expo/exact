@@ -20,6 +20,7 @@ pub fn apple_access(
     }
     let bytes = fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?;
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let permissions = &manifest["apple"]["permissions"];
     for grant in required {
         let name = approved_capability(&manifest, id, grant)?;
         result.names.push(name.clone());
@@ -49,9 +50,34 @@ pub fn apple_access(
             "media.camera" => "NSCameraUsageDescription",
             "photos.library" => "NSPhotoLibraryUsageDescription",
             "media.microphone" => "NSMicrophoneUsageDescription",
+            "geolocation" if target == Target::Ios => {
+                for key in [
+                    "NSLocationAlwaysAndWhenInUseUsageDescription",
+                    "NSLocationAlwaysUsageDescription",
+                ] {
+                    if permissions.get(key).is_some() {
+                        return Err(format!("{id} supports only When In Use location on iOS. Remove apple.permissions.{key}."));
+                    }
+                }
+                if manifest["host"]["ios"]["backgroundModes"]
+                    .as_array()
+                    .is_some_and(|modes| modes.iter().any(|mode| mode == "location"))
+                {
+                    return Err(format!("{id} supports only When In Use location on iOS. Remove location from host.ios.backgroundModes."));
+                }
+                "NSLocationWhenInUseUsageDescription"
+            }
+            "geolocation-background"
+            | "geolocation-always"
+            | "geolocation.background"
+            | "geolocation.always"
+                if target == Target::Ios =>
+            {
+                return Err(format!("{id} cannot request {name} on iOS. Use geolocation for When In Use location only."));
+            }
             _ => continue,
         };
-        let purpose = manifest["apple"]["permissions"][key]
+        let purpose = permissions[key]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
