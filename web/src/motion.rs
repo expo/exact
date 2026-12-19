@@ -134,9 +134,10 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 
 // Cargo can treat an older checkout as fresh in a shared target. The exports
 // alone do not identify the recognizer code linked into a module.
-fn motion_target(root: &Path, target: &Path) -> std::io::Result<PathBuf> {
+fn motion_build(root: &Path, target: &Path) -> std::io::Result<(PathBuf, Command)> {
     let mut files = BTreeMap::new();
-    let mut paths = vec![PathBuf::from("Cargo.lock"), PathBuf::from("Cargo.toml")];
+    let mut paths =
+        Vec::from(["Cargo.lock", "Cargo.toml", "rust-toolchain.toml"].map(PathBuf::from));
     for package in ["web/motion", "motion", "color", "num"] {
         paths.extend(["src", "Cargo.toml"].map(|p| Path::new(package).join(p)));
     }
@@ -154,7 +155,17 @@ fn motion_target(root: &Path, target: &Path) -> std::io::Result<PathBuf> {
         }
     }
     let digest = crate::witness::canonical_artifact_digest(&files);
-    Ok(target.join("web-motion").join(digest))
+    let target = target.join("web-motion").join(digest);
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(root)
+        .args(["rustc", "--locked", "--offline", "--release"])
+        .args(["--target", "wasm32-unknown-unknown"])
+        .args(["-p", "exact-web-motion", "--lib", "--crate-type", "cdylib"])
+        // Cargo can store dependency fingerprints separately from final artifacts.
+        .env("CARGO_TARGET_DIR", &target)
+        .env("CARGO_BUILD_BUILD_DIR", &target);
+    Ok((target, cargo))
 }
 
 fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
@@ -185,19 +196,13 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
     if !root.join("web/motion/Cargo.toml").is_file() {
         return read_module(&target.join(wasm), motion);
     }
-    let target =
-        motion_target(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
+    let (target, mut cargo) =
+        motion_build(root, &target).map_err(|e| format!("Cannot read motion sources: {e}"))?;
     let module = target.join(wasm);
     if let Ok(bytes) = read_module(&module, motion) {
         return Ok(bytes);
     }
-    let build = Command::new("cargo")
-        .current_dir(root)
-        .args(["rustc", "--locked", "--offline", "--release"])
-        .args(["--target", "wasm32-unknown-unknown"])
-        .args(["-p", "exact-web-motion"])
-        .args(["--lib", "--crate-type", "cdylib", "--target-dir"])
-        .arg(&target)
+    let build = cargo
         .output()
         .map_err(|error| format!("Cannot build the required motion.wasm: {error}"))?;
     if !build.status.success() {
@@ -271,18 +276,32 @@ mod tests {
 
     #[test]
     fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
+        use std::{ffi::OsStr, fs};
+
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        for package in ["", "web/motion", "motion", "color", "num"] {
-            std::fs::create_dir_all(root.join(package).join("src"))?;
-            std::fs::write(root.join(package).join("Cargo.toml"), "")?;
+        for package in ["web/motion", "motion", "color", "num"] {
+            fs::create_dir_all(root.join(package).join("src"))?;
+            fs::write(root.join(package).join("Cargo.toml"), "")?;
         }
-        std::fs::write(root.join("Cargo.lock"), "")?;
-        let file = root.join("motion/src/gesture.rs");
-        std::fs::write(&file, "old")?;
-        let first = motion_target(root, root)?;
-        std::fs::write(file, "new")?;
-        assert_ne!(motion_target(root, root)?, first);
+        for file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+            fs::write(root.join(file), "")?;
+        }
+        fs::create_dir(root.join("motion/src/gesture"))?;
+        let file = root.join("motion/src/gesture/runtime.rs");
+        fs::write(&file, "old")?;
+        let (first, _) = motion_build(root, root)?;
+        fs::write(&file, "new")?;
+        let (second, cargo) = motion_build(root, root)?;
+        assert_ne!(second, first);
+        let env: BTreeMap<_, _> = cargo.get_envs().collect();
+        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+            assert_eq!(env[OsStr::new(key)], Some(second.as_os_str()), "{key}");
+        }
+        fs::write(file, "old")?;
+        assert_eq!(motion_build(root, root)?.0, first);
+        fs::write(root.join("rust-toolchain.toml"), "new pin")?;
+        assert_ne!(motion_build(root, root)?.0, first);
         Ok(())
     }
 
