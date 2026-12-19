@@ -208,6 +208,8 @@ selection_flags! {
         layout_transitions: true,
         hover: true,
         pointer: true,
+        wheel: true,
+        history_swipe: true,
         mouse_press: true,
         field_keys: true,
         editor_keys: true,
@@ -495,8 +497,12 @@ pub(crate) fn select_with_modules(
             .iter()
             .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == id as u16)
     };
-    let pointer =
-        handles(&[Pan, Pointerdown, Pointermove, Pointerup]) || has_style(StyleId::Cursor);
+    let wheel = handles(&[Wheel]);
+    let history_swipe = handles(&[Historyswipe]);
+    let pointer = wheel
+        || history_swipe
+        || handles(&[Pan, Pointerdown, Pointermove, Pointerup])
+        || has_style(StyleId::Cursor);
     let hover = handles(&[Hover]);
     let key_capture = handles(&[Keycapture]);
     let field_keys = key_capture || handles(&[Key, Focus, Blur, Focusin, Focusout]);
@@ -526,6 +532,7 @@ pub(crate) fn select_with_modules(
         selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES);
     let scroll_geometry = selection::geometry_scroll(plan);
     let native_hints = native_views
+        || has_prop(PropId::NavigationHistory)
         || !plan.route_inspectors.is_empty()
         || scroll_geometry
         || scroll_policy
@@ -801,6 +808,8 @@ pub(crate) fn select_with_modules(
         layout_transitions,
         hover,
         pointer,
+        wheel,
+        history_swipe,
         mouse_press,
         field_keys,
         key_capture,

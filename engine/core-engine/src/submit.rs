@@ -572,18 +572,8 @@ where
                 request,
                 value,
             } => {
-                if *kind == exact_scene::NativeEvent::Key {
-                    if !self.view.key_receiver_installed {
-                        return Verdict::AppRefused;
-                    }
-                    if value.len() > MAX_NATIVE_KEY_BYTES {
-                        return Verdict::AppRefused;
-                    }
-                }
-                if matches!(
-                    kind,
-                    exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave
-                ) && !self.view.sites.hover
+                if !self.native_receiver_installed(*kind)
+                    || input::check_key_bytes(*kind, value.len()).is_err()
                 {
                     return Verdict::AppRefused;
                 }
@@ -637,10 +627,8 @@ where
             Event::Submit { .. } if !self.view.sites.submit => return Verdict::AppRefused,
             #[cfg(exact_native)]
             Event::Native {
-                kind: exact_scene::NativeEvent::Key,
-                ref value,
-                ..
-            } if value.len() > MAX_NATIVE_KEY_BYTES => {
+                kind, ref value, ..
+            } if input::check_key_bytes(kind, value.len()).is_err() => {
                 return Verdict::AppRefused;
             }
             #[cfg(exact_native)]
@@ -741,17 +729,13 @@ where
                         .then_some(*input)
                         .ok_or(Verdict::Dropped);
                 }
-                if kind == exact_scene::NativeEvent::Key && !self.view.key_receiver_installed {
+                if !self.native_receiver_installed(kind) {
                     return Err(Verdict::AppRefused);
                 }
-                if matches!(
-                    kind,
-                    exact_scene::NativeEvent::HoverEnter | exact_scene::NativeEvent::HoverLeave
-                ) && !self.view.sites.hover
+                if revision != target.revision
+                    || generation != target.generation
+                    || native_handler(kind).is_none()
                 {
-                    return Err(Verdict::AppRefused);
-                }
-                if revision != target.revision || generation != target.generation {
                     return Err(Verdict::Dropped);
                 }
                 if self.navigable(target, kind).is_some() {
@@ -880,5 +864,54 @@ where
     }
 }
 
+/// Admission, dispatch and diagnostics share this mapping. Only an intrinsic
+/// size measurement bypasses handler dispatch.
+#[cfg(exact_native)]
+pub(super) fn native_handler(kind: exact_scene::NativeEvent) -> Option<EventKind> {
+    use exact_scene::NativeEvent;
+    Some(match kind {
+        NativeEvent::Activate => EventKind::Press,
+        NativeEvent::Close => EventKind::Close,
+        NativeEvent::RequestClose => EventKind::Cancel,
+        NativeEvent::Navigate => EventKind::Navigate,
+        NativeEvent::Key => EventKind::Key,
+        NativeEvent::HoverEnter | NativeEvent::HoverLeave => EventKind::Hover,
+        NativeEvent::PointerDown => EventKind::Pointerdown,
+        NativeEvent::PointerMove => EventKind::Pointermove,
+        NativeEvent::PointerUp => EventKind::Pointerup,
+        NativeEvent::Wheel => EventKind::Wheel,
+        NativeEvent::HistorySwipe => EventKind::Historyswipe,
+        NativeEvent::SwipeRight => EventKind::Swiperight,
+        NativeEvent::SwipeLeft => EventKind::Swipeleft,
+        NativeEvent::DetentRelease => EventKind::Detentrelease,
+        NativeEvent::HeightRelease => EventKind::Heightrelease,
+        NativeEvent::TransformRelease => EventKind::Transformrelease,
+        NativeEvent::TransformGeometry => EventKind::Transformgeometry,
+        NativeEvent::DoubleTap => EventKind::Dblclick,
+        NativeEvent::LongPress => EventKind::Longpress,
+        NativeEvent::Pan => EventKind::Pan,
+        NativeEvent::PanCancel => EventKind::Pancancel,
+        NativeEvent::PanRelease => EventKind::Panrelease,
+        NativeEvent::ReorderDrop => EventKind::Reorderdrop,
+        NativeEvent::Focus => EventKind::Focus,
+        NativeEvent::Blur => EventKind::Blur,
+        NativeEvent::Contextmenu => EventKind::Contextmenu,
+        NativeEvent::DragStart => EventKind::Dragstart,
+        NativeEvent::DragEnd => EventKind::Dragend,
+        NativeEvent::LocalDrop | NativeEvent::LocalDropPreviewed => EventKind::Drop,
+        NativeEvent::LocalEnter => EventKind::Dragenter,
+        NativeEvent::LocalOver => EventKind::Dragover,
+        NativeEvent::LocalLeave => EventKind::Dragleave,
+        NativeEvent::ControlInput => EventKind::Input,
+        NativeEvent::ControlChange => EventKind::Change,
+        NativeEvent::Load => EventKind::Load,
+        NativeEvent::ImageError => EventKind::Error,
+        NativeEvent::Message => EventKind::Message,
+        NativeEvent::IntrinsicSize => return None,
+        NativeEvent::Submit => EventKind::Submit,
+        NativeEvent::Refresh => EventKind::Refresh,
+        NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
+    })
+}
 #[cfg(all(test, any(exact_native, not(exact_core_product))))]
 mod focus_tests;

@@ -81,7 +81,10 @@ fn request(target: Target, kind: NativeEvent, request: u64) -> Event {
         target: Target::new(revision, node, generation),
         kind,
         request,
-        value: "/".into(),
+        value: match kind {
+            NativeEvent::Activate => "1,2,0,1".into(),
+            _ => "/".into(),
+        },
     }
 }
 #[test]
@@ -116,6 +119,8 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::PointerDown
             | NativeEvent::PointerMove
             | NativeEvent::PointerUp
+            | NativeEvent::Wheel
+            | NativeEvent::HistorySwipe
             | NativeEvent::DragStart
             | NativeEvent::DragEnd
             | NativeEvent::LocalDrop

@@ -707,8 +707,10 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
     if macCoreOffMain || scale != cachedScale { invalidateImage() }
   }
 
+  var wheelNode: UInt32?
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
+    if wheelNode != nil, NSApp?.currentEvent?.type == .scrollWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit

@@ -41,6 +41,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub portable_symbols: bool,
     #[cfg(exact_native)]
     pub navigation: bool,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
     #[cfg(exact_native)]
@@ -179,6 +181,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(all(exact_native, exact_host_appkit))]
+            history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && crate::native::needs_dialogs(plan),
@@ -1424,19 +1428,6 @@ pub(super) struct Staged {
     pub removals: Vec<exact_scene::Removal>,
 }
 impl Staged {
-    /// Seed: leave out the last changed side row, from the revision and the projection.
-    #[cfg(test)]
-    pub(super) fn drop_last_row(&mut self) {
-        struct Last<'a>(&'a mut exact_scene::Sides, bool);
-        impl exact_scene::Visit for Last<'_> {
-            fn side<R: exact_scene::Side>(&mut self) {
-                if !self.1 {
-                    self.1 = R::of_mut(self.0).pop_last().is_some();
-                }
-            }
-        }
-        exact_scene::each_side(&mut Last(&mut self.rows, false));
-    }
     /// Install only the changed records, upserts, and removals into `last`.
     pub(super) fn install(
         self,
@@ -1483,3 +1474,7 @@ impl AsRef<Tables> for Projection {
 mod helpers;
 use helpers::fault;
 pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed};
+
+#[cfg(test)]
+#[path = "publication_tests.rs"]
+mod tests;
