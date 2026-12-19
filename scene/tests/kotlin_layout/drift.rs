@@ -288,6 +288,8 @@ fn kotlin_layout_matches_rust_and_refuses_omitted_getter_offset_and_stride() {
     let mutant = seed(&mutant, order, &order.replace("24", "20"));
     let getter = "rowOffset(index, STRIDE, ScenePaintOrder.OFFSET_RANK)";
     let mutant = seed(&mutant, getter, "rowOffset(index, STRIDE, ScenePaintOrder.OFFSET_NODE)");
+    #[cfg(all(exact_native, exact_geometry_observers))]
+    let mutant = seed(&mutant, "SceneSite.OFFSET_MARGIN + 4)", "SceneSite.OFFSET_MARGIN + 8)");
     let children = getters(&source)["Array"].1["CHILDREN"].parse::<u32>().unwrap();
     let array = format!("const val CHILDREN: Int = {children}");
     let mutant = seed(&mutant, &array, &format!("const val CHILDREN: Int = {}", children + 1));
@@ -295,6 +297,8 @@ fn kotlin_layout_matches_rust_and_refuses_omitted_getter_offset_and_stride() {
     assert!(errors.contains("SceneNode.generation getter is missing"), "{errors}");
     assert!(errors.contains("ScenePaintOrder.STRIDE does not equal Rust 24"), "{errors}");
     assert!(errors.contains("ScenePaintOrder.rank: Kotlin Long at 0; Rust Long at 8"), "{errors}");
+    #[cfg(all(exact_native, exact_geometry_observers))]
+    assert!(errors.contains("SceneSite.margin1: Kotlin Float at "), "{errors}");
     assert!(
         errors.contains(&format!("SceneArray.CHILDREN should be {children} on Android")),
         "{errors}"

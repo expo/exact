@@ -849,6 +849,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
     runtime.filter(&mut selected);
+    #[cfg(all(target_os = "android", not(exact_sdui)))]
+    omit(&mut selected, &["tables"], "sdui");
     runtime.reader_table(selected)
 }
 
