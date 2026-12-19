@@ -59,6 +59,7 @@ pub fn apple_access(
     }
     let bytes = fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?;
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let permissions = &manifest["apple"]["permissions"];
     for grant in required {
         if let (Target::Ios, GrantSpec::Capability { name }) = (target, grant) {
             if matches!(name.as_str(), "fs.read" | "fs.write") {
@@ -98,9 +99,34 @@ pub fn apple_access(
             "media.camera" => "NSCameraUsageDescription",
             "photos.library" => "NSPhotoLibraryUsageDescription",
             "media.microphone" => "NSMicrophoneUsageDescription",
+            "geolocation" if target == Target::Ios => {
+                for key in [
+                    "NSLocationAlwaysAndWhenInUseUsageDescription",
+                    "NSLocationAlwaysUsageDescription",
+                ] {
+                    if permissions.get(key).is_some() {
+                        return Err(format!("{id} supports only When In Use location on iOS. Remove apple.permissions.{key}.").into());
+                    }
+                }
+                if manifest["host"]["ios"]["backgroundModes"]
+                    .as_array()
+                    .is_some_and(|modes| modes.iter().any(|mode| mode == "location"))
+                {
+                    return Err(format!("{id} supports only When In Use location on iOS. Remove location from host.ios.backgroundModes.").into());
+                }
+                "NSLocationWhenInUseUsageDescription"
+            }
+            "geolocation-background"
+            | "geolocation-always"
+            | "geolocation.background"
+            | "geolocation.always"
+                if target == Target::Ios =>
+            {
+                return Err(format!("{id} cannot request {name} on iOS. Use geolocation for When In Use location only.").into());
+            }
             _ => continue,
         };
-        let purpose = manifest["apple"]["permissions"][key]
+        let purpose = permissions[key]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -142,18 +168,12 @@ pub fn apple_provider(
     } else {
         let schema = load(app, id, target)?;
         let folder = app.join("modules").join(slug(id)?);
-        let mut sources = Vec::new();
-        for item in &schema.slices[0].contributions {
-            if let BundleContribution::AdapterSources {
-                target: selected,
-                paths,
-            } = item
-            {
-                if *selected == target {
-                    sources.extend(paths.iter().map(|path| folder.join(path)));
-                }
-            }
-        }
+        let sources = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("{id} needs Swift sources for {}", target.as_str()))?
+            .iter()
+            .map(|path| folder.join(path))
+            .collect();
         (schema, folder, sources)
     };
     let access = apple_access(app, &schema.package_id, target, &schema.slices[0].grants)?;

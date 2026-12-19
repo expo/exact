@@ -285,6 +285,15 @@ pub struct AssignOp {
     pub expr: FormulaExpr,
 }
 
+impl AssignOp {
+    pub(crate) fn check_target(&self, earlier: &[Self]) -> Result<(), WireError> {
+        if earlier.iter().any(|op| op.target_cell == self.target_cell) {
+            return Err(WireError::DuplicateAssignTarget);
+        }
+        Ok(())
+    }
+}
+
 /// Reclaimable per-widget reactive state cell, formula DAG, table, and series engine.
 #[derive(Clone, Debug, Default)]
 pub struct WidgetCellGraph {
@@ -535,16 +544,12 @@ impl WidgetCellGraph {
         if ops.len() > MAX_ASSIGNMENTS_PER_EVENT {
             return Err(WireError::BudgetExceeded);
         }
-        let mut seen = Vec::with_capacity(ops.len());
         let mut dummy_counts = 0usize;
-        for op in ops {
+        for (i, op) in ops.iter().enumerate() {
             if usize::from(op.target_cell) >= self.values.len() {
                 return Err(WireError::InvalidTag);
             }
-            if seen.contains(&op.target_cell) {
-                return Err(WireError::DuplicateAssignTarget);
-            }
-            seen.push(op.target_cell);
+            op.check_target(&ops[..i])?;
             validate_expr(
                 &op.expr,
                 self.values.len(),
