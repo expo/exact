@@ -533,7 +533,7 @@ final class SessionView: NSView {
   var keyViewLoopDirty = false
   var isWindowKey = false
   var buttonBezels = MacButtonBezels()
-  var scrollReportsStorage: AnyObject?
+  let scrollReports = MacScrollReports()
   var deferredWrites = MacDeferredWrites()
   var retiredViews = MacRetiredViews()
   var editorIdle = MacEditorIdle()
@@ -571,12 +571,6 @@ func isAppBackdropSubview(_ v: NSView) -> Bool { false }
 func isFormControlSceneKind(_ kind: UInt32) -> Bool { false }
 func macHeaderCovered(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macTabContainer(_ s: Snapshot, _ id: UInt32) -> Bool { false }
-func prepareAppRowRecycle(_ h: SessionView, _ s: Snapshot, _ r: Revision, _ rm: [UInt32]) -> Int {
-  0
-}
-func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
-func detachAppRecycledViews(_ h: SessionView, _ plan: Int) -> Int { 0 }
-func adoptAppRecycledViews(_ h: SessionView, _ d: Int) {}
 func postAppNativeEvent(
   _ s: UnsafeMutableRawPointer, _ t: ExactSceneTarget, _ k: Int32, _ m: String, _ snap: Snapshot
 ) -> Bool { false }
@@ -589,7 +583,12 @@ func collectTestIdentifiers(
   _ s: UnsafeMutableRawPointer, _ c: inout UInt64, _ sl: inout [UInt32: UInt64],
   _ ids: inout [UInt32: String]
 ) {}
-func revisitAppScrollOrder(_ h: SessionView, _ p: inout [ObjectIdentifier: NSView]) {}
+extension SessionView {
+  func prepareMacRowRecycle(_ s: Snapshot, _ r: Revision, _ rm: [UInt32]) -> Int { 0 }
+  func detachMacRecycledViews(_ plan: Int) -> Int { 0 }
+  func adoptMacRecycledViews(_ d: Int) {}
+}
+func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 func retireAppBoxShadow(_ h: SessionView, _ id: UInt32) {}
 func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}

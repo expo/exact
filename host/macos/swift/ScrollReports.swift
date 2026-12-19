@@ -72,7 +72,7 @@ final class MacScrollReports {
 
 @discardableResult
 func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool {
-  guard let reports = host.scrollReportsStorage as? MacScrollReports else { return true }
+  let reports = host.scrollReports
   guard !reports.flushingAfterDrain else { return false }
   let needsFlush = beforeDrop ? !reports.pending.isEmpty : reports.needsFlushAfterDrain
   guard needsFlush || !reports.answers.isEmpty else { return true }
@@ -96,15 +96,8 @@ struct MacAppliedPlacement {
 }
 
 extension SessionView {
-  var scrollReports: MacScrollReports {
-    if let existing = scrollReportsStorage as? MacScrollReports { return existing }
-    let created = MacScrollReports()
-    scrollReportsStorage = created
-    return created
-  }
-
   func clearMacScrollReports(for id: UInt32) {
-    guard let reports = scrollReportsStorage as? MacScrollReports else { return }
+    let reports = scrollReports
     reports.pending.removeValue(forKey: id)
     reports.answers.removeAll { $0.node == id }
     reports.quiet.removeValue(forKey: id)

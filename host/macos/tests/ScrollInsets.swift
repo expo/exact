@@ -143,7 +143,7 @@ final class SessionView {
   }
   var editorIdle = AppEditorIdle()
   var rowRecycleAllowed = false
-  var scrollReportsStorage: AnyObject?
+  let scrollReports = MacScrollReports()
   var deferredWrites = MacDeferredWrites()
   var scrollGeometry: SessionView { self }
   func schedule(_ host: SessionView, node: UInt32) {}

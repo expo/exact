@@ -534,9 +534,6 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 @MainActor func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool {
   macCoreOffMain && (parent as? FlippedDocumentView)?.deferOrder(desired) == true
 }
-@MainActor func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {
-  (host.scrollReportsStorage as? MacScrollReports)?.revisitOrder(&parents)
-}
 func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
   scroll.host = host
@@ -582,28 +579,10 @@ func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, 
   scroll.syncAccessibility(label: label == nil ? "" : snapshot.name(id), identifier: testId ?? "", hidden: axHidden)
   return true
 }
-func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {
-  (view as? SceneScrollView)?.resetForRecycle(oldId: oldId, newId: newId, host: host)
-}
 func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool {
-  var cur: NSView? = box.superview
-  while let v = cur {
-    if let doc = v as? FlippedDocumentView, let scroller = doc.scrollOwner {
-      scroller.scrollWheel(with: event)
-      return true
-    }
-    cur = v.superview
-  }
-  return false
-}
-func cancelAppScrollReports(_ host: SessionView) {
-  (host.scrollReportsStorage as? MacScrollReports)?.cancel()
-}
-func appScrollQuietHits(_ host: SessionView) -> Int {
-  (host.scrollReportsStorage as? MacScrollReports)?.quietHitCount ?? 0
-}
-func appScrollPostedCount(_ host: SessionView) -> Int {
-  (host.scrollReportsStorage as? MacScrollReports)?.postedCount ?? 0
+  guard let owner = box.sceneScrollOwner else { return false }
+  owner.scrollWheel(with: event)
+  return true
 }
 func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ offset: Double) -> Bool {
   guard let scroll = host.views[id] as? SceneScrollView else { return false }
@@ -622,17 +601,8 @@ func scriptAppScrollSettle(_ host: SessionView, _ id: UInt32) -> Bool {
   scroll.finishScrollSettle()
   return true
 }
-func prepareAppRowRecycle(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> MacRowRecyclePlan {
-  host.prepareMacRowRecycle(snapshot, revision, removed)
-}
 func appRowRecycleContainsOld(_ plan: MacRowRecyclePlan, _ id: UInt32) -> Bool {
   plan.contains { $0.old == id }
-}
-func detachAppRecycledViews(_ host: SessionView, _ plan: MacRowRecyclePlan) -> MacRecycledViews {
-  host.detachMacRecycledViews(plan)
-}
-func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
-  host.adoptMacRecycledViews(detached)
 }
 "#,
         );
@@ -642,30 +612,33 @@ func adoptAppRecycledViews(_ host: SessionView, _ detached: MacRecycledViews) {
 @inline(__always) func revealMacKeyView(
   _ host: SessionView?, from origin: NSView? = nil, expecting field: NSView? = nil
 ) {}
+struct MacScrollReports {
+  var quietHitCount: Int { 0 }
+  var postedCount: Int { 0 }
+  func cancel() {}
+  func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {}
+}
+extension SessionView {
+  @inline(__always) func prepareMacRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> Int { 0 }
+  @inline(__always) func detachMacRecycledViews(_ plan: Int) -> Int { 0 }
+  @inline(__always) func adoptMacRecycledViews(_ detached: Int) {}
+}
+@inline(__always) func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
 @inline(__always) func isMacScrollView(_ view: NSView) -> Bool { false }
 @inline(__always) func appDefersRestingPointer(_ hit: NSView?) -> Bool { false }
 @inline(__always) func makeMacScrollView(_ id: UInt32, host: SessionView) -> NSView { SceneBoxView(nodeId: id, frame: .zero) }
 @inline(__always) func macScrollDocumentContainer(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool { false }
-@inline(__always) func revisitAppScrollOrder(_ host: SessionView, _ parents: inout [ObjectIdentifier: NSView]) {}
 @inline(__always) func updateAppScrollExtent(
   _ view: NSView, _ extent: @autoclosure () -> CGSize, revision: Revision? = nil,
   paneSize: CGSize? = nil, extentDirty: Bool? = nil, place: () -> Void = {}
 ) { place() }
 @inline(__always) func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool { false }
-@inline(__always) func resetRecycledMacScroll(_ view: NSView, oldId: UInt32, newId: UInt32, host: SessionView) {}
 @inline(__always) func forwardBoxWheelToScrollOwner(_ box: NSView, _ event: NSEvent) -> Bool { false }
 @discardableResult @inline(__always) func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool { true }
-@inline(__always) func cancelAppScrollReports(_ host: SessionView) {}
-@inline(__always) func appScrollQuietHits(_ host: SessionView) -> Int { 0 }
-@inline(__always) func appScrollPostedCount(_ host: SessionView) -> Int { 0 }
 @inline(__always) func scriptAppScroll(_ host: SessionView, _ id: UInt32, _ y: Double) -> Bool { false }
 @inline(__always) func scriptAppScrollSettle(_ host: SessionView, _ id: UInt32) -> Bool { false }
-@inline(__always) func prepareAppRowRecycle(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> Int { 0 }
-@inline(__always) func appRowRecycleContainsOld(_ plan: Int, _ id: UInt32) -> Bool { false }
-@inline(__always) func detachAppRecycledViews(_ host: SessionView, _ plan: Int) -> Int { 0 }
-@inline(__always) func adoptAppRecycledViews(_ host: SessionView, _ detached: Int) {}
 "#,
         );
     }
