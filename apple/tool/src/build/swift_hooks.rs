@@ -1,4 +1,6 @@
 use std::fmt::Write;
+#[path = "background.rs"]
+pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 #[path = "row_raster.rs"]
@@ -280,6 +282,8 @@ pub(super) struct SwiftHooks {
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
+    /// Declared `BGTaskScheduler` tasks registered before any scene opens (`background.rs`).
+    pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub layout_pan: bool,
@@ -1247,6 +1251,7 @@ impl SwiftHooks {
             }
         }
         out.push_str("}\n");
+        background::emit_hooks(out, &self.background_tasks);
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
             if self.scene_admission_acceptance || self.canvas_acceptance {

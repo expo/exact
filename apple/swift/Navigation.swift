@@ -148,23 +148,20 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       prepareTabStack(self, outlet, group)
       stacks[outlet] = group.map { modalEntryController($0) }
     }
-    // Decide before retiring visits. A replacement can look like a push after removal.
-    let mainUncovered =
-      desiredModals.isEmpty && modalPresenter()?.presentedViewController == nil
-      && hostViewController()?.presentedViewController == nil
-    func changedStack(_ outlet: UInt32) {
+    func recordStackChange(_ outlet: UInt32) {
       #if NATIVE_HINTS && DEVELOPMENT
         worked("navigation-stack", outlet)
       #endif
     }
+    // Decide before retiring visits. A replacement can look like a push after removal.
+    let uncovered = desiredModals.isEmpty && hostViewController()?.presentedViewController == nil
     var pushes = Set<UInt32>()
-    var deferred = Set(
-      stacks.compactMap { outlet, stack in
-        stack.contains(where: modals.holdsRetiringController) ? outlet : nil
-      })
-    if !deferred.isEmpty { modals.needsEntryReconcile = true }
-    for (outlet, nav) in navigation {
-      if deferred.contains(outlet) { continue }
+    var deferred = Set<UInt32>()
+    for (outlet, stack) in stacks where stack.contains(where: modals.holdsRetiringController) {
+      deferred.insert(outlet)
+      modals.needsEntryReconcile = true
+    }
+    for (outlet, nav) in navigation where !deferred.contains(outlet) {
       if let coordinator = nav.transitionCoordinator, isInteractiveTransition(coordinator) {
         deferred.insert(outlet)
         let desiredStack =
@@ -181,16 +178,16 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           nav.viewIfLoaded?.window != nil, let stack = stacks[outlet],
           stagePop(stack, on: nav, from: outgoing, outlet: outlet)
         {
-          changedStack(outlet)
+          recordStackChange(outlet)
           worked("back-pop-staged", outlet)
           continue
         }
       #endif
-      if animateTransitions, mainUncovered, splitColumnCount(outlet) <= 1,
+      if animateTransitions, uncovered, splitColumnCount(outlet) <= 1,
         let stack = stacks[outlet], let current = settledTop(nav)
       {
         if stagePop(stack, on: nav, from: current, outlet: outlet) {
-          changedStack(outlet)
+          recordStackChange(outlet)
           continue
         }
         if singlePush(stack, on: nav) != nil {
@@ -202,7 +199,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         stacks[outlet]?.contains(where: { $0 === c }) == true
       }
       if retained != nav.viewControllers {
-        changedStack(outlet)
+        recordStackChange(outlet)
         nav.setViewControllers(retained, animated: false)
       }
     }
@@ -234,19 +231,22 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         navigation[outlet] = nav
       }
       if pendingPops[outlet] != nil || deferred.contains(outlet) { continue }
-      if let group = groups[outlet],
-        syncSplitColumns(
-          outlet, group, animatePush: animateTransitions && mainUncovered,
-          { self.modalEntryController($0) },
-          { self.makeNavigationController(outlet: $0) })
+      let group = groups[outlet] ?? []
+      if syncSplitColumns(
+        outlet, group, animatePush: animateTransitions && uncovered,
+        { self.modalEntryController($0) }, makeNavigationController)
       {
         continue
       }
       if nav.viewControllers != stack {
-        changedStack(outlet)
+        recordStackChange(outlet)
         if pushes.contains(outlet), let destination = stack.last {
-          pushAnimated(destination, groups[outlet]?.last, on: nav)
+          pushAnimated(destination, group.last, on: nav)
           continue
+        }
+        // Placement reads the first controller's safe area before bar items are installed.
+        if nav.topViewController == nil, hidesNavigationBar(self, group) {
+          nav.isNavigationBarHidden = true
         }
         nav.setViewControllers(stack, animated: false)
       }
@@ -263,8 +263,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       controllers.removeValue(forKey: visit)
     }
   }
-  func hostViewController() -> UIViewController? {
-    var responder: UIResponder? = self
+  func hostViewController(for view: UIView? = nil) -> UIViewController? {
+    var responder: UIResponder? = view ?? self
     while responder != nil && !(responder is UIViewController) { responder = responder?.next }
     return responder as? UIViewController
   }
@@ -549,8 +549,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           nav.setViewControllers(stack, animated: false)
         }
       }
-      let guarded = item.entries.contains { $0.backGuarded }
-      nav.isModalInPresentation = guarded
+      nav.isModalInPresentation = item.entries.contains { $0.backGuarded }
       switch item.presentation {
       case .fullscreen:
         if registered == nil {
@@ -853,9 +852,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     var retained = Set<CALayer>()
     if !visits.isEmpty {
       let mainGroups = entryGroups()
-      let mainUncovered =
-        modalGroups.isEmpty && modalPresenter()?.presentedViewController == nil
-        && hostViewController()?.presentedViewController == nil
+      let uncovered = modalGroups.isEmpty && hostViewController()?.presentedViewController == nil
       var interactiveFrom = Set<ObjectIdentifier>()
       for nav in Array(navigation.values) + Array(modals.navigation.values) + splitColumnNavs() {
         guard nav.viewIfLoaded?.window != nil, !nav.view.isHidden,
@@ -876,7 +873,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           nav.viewIfLoaded?.window != nil
         else { continue }
         if let owner = splitColumnOwner(nav) {
-          guard animate, mainUncovered, settledTop(nav) === controller,
+          guard animate, uncovered, settledTop(nav) === controller,
             let entries = mainGroups[owner.outlet], entries.last?.column == owner.column
           else { continue }
           let column = entries.filter { $0.column == owner.column }
@@ -892,7 +889,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         let animatedEligible: Bool
         if let outlet = navigation.first(where: { $0.value === nav })?.key {
           remaining = mainGroups[outlet] ?? []
-          animatedEligible = animate && splitColumnCount(outlet) <= 1 && mainUncovered
+          animatedEligible = animate && splitColumnCount(outlet) <= 1 && uncovered
         } else if let group = modals.group(of: nav) {
           remaining = modalGroups.first(where: { $0.group == group })?.entries ?? []
           animatedEligible =
@@ -1182,12 +1179,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     func attachStack(
       _ nav: UINavigationController, to target: UIView, owner: UIViewController? = nil
     ) {
-      let controller =
-        owner
-        ?? (sequence(first: target as UIResponder, next: { $0.next }).first {
-          $0 is UIViewController
-        } as? UIViewController)
-      guard let controller = controller, nav.parent !== controller else {
+      guard let controller = owner ?? hostViewController(for: target), nav.parent !== controller
+      else {
         target.addSubview(nav.view)
         return
       }
@@ -1350,6 +1343,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
   }
 }
 @MainActor private func prepareTabStack(_: some UIView, _: UInt32, _: [ExactSceneEntry]) {}
+private func hidesNavigationBar(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 private func needsFullscreenBackdrop(_: some UIView, _: UInt32) -> Bool { false }
 private func tabBarOwnsOutletHook(_: some UIView, _: UInt32) -> Bool { false }
 private func layoutTabBarHostHook(_: some UIView) {}

@@ -324,6 +324,7 @@ pub(super) fn deployment_target(
 
 pub(super) struct SwiftLinkInputs<'a> {
     pub clipboard_writer: bool,
+    pub shared_host: bool,
     pub app: &'a str,
     pub app_dir: &'a Path,
     pub manifest: &'a contract::Manifest,
@@ -490,6 +491,18 @@ pub(super) fn compile_and_link(
             separate.then_some(&mut link),
         )?;
     }
+    if ctx.own.background_tasks {
+        sources.push(root().join("apple/background/BackgroundHost.swift"));
+        super::swift_hooks::background::attach(
+            ctx.out,
+            ctx.sdk,
+            ctx.triple,
+            ctx.swift_cache_root,
+            ctx.clipboard_writer,
+            &mut args,
+            separate.then_some(&mut link),
+        )?;
+    }
     let package_build = native_views::local::Build {
         out: ctx.out,
         cache: ctx.swift_cache_root,
@@ -497,7 +510,7 @@ pub(super) fn compile_and_link(
         sdk: ctx.sdk,
         sdk_name: ctx.sdk_name,
         triple: ctx.triple,
-        clipboard: ctx.clipboard_writer,
+        has_exact_modules: ctx.clipboard_writer || ctx.own.background_tasks,
     };
     if separate {
         link.extend(
@@ -689,15 +702,12 @@ pub(super) fn compile_and_link(
     }
     ctx.own.mark(&mut sources);
     if ctx.observed || ctx.notes_checks || ctx.launch_marks {
-        prebuilt::compile_clock_object(
-            ctx.sdk_name,
-            ctx.triple,
-            ctx.sdk,
-            ctx.out,
-            ctx.compile_only,
-            separate,
-            if separate { &mut link } else { &mut args },
-        )?;
+        let clock =
+            prebuilt::compile_clock_object(ctx.sdk_name, ctx.triple, ctx.sdk, ctx.out, separate)?;
+        if !ctx.compile_only {
+            let inputs = if separate { &mut link } else { &mut args };
+            inputs.push(clock.display().to_string());
+        }
     }
     prebuilt::status_observation(simulator, ctx.app, ctx.app_dir, &mut sources, &mut args);
     seed_patches::stage_development_sources(development, &mut sources, ctx.out)?;
@@ -729,7 +739,7 @@ pub(super) fn compile_and_link(
         run_swift(&args, ctx.swift_cache_root)?;
         return Ok(None);
     }
-    link_and_finalize(ctx, piece, &names, args, action)
+    link_and_finalize(ctx, &package_build, piece, &names, args, action)
 }
 
 fn dsym_path(executable: &Path) -> PathBuf {
@@ -769,6 +779,7 @@ fn select_piece(ctx: &SwiftLinkInputs<'_>) -> &'static str {
 
 fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
+    package_build: &native_views::local::Build<'_>,
     piece: &str,
     names: &publication::ProductNames,
     mut args: Vec<String>,
@@ -1058,7 +1069,7 @@ fn link_and_finalize(
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
-    );
+    )?;
     names.apply(&mut opts);
     opts.minimum_os = ctx.minimum_os.to_owned();
     opts.usage_descriptions
@@ -1066,6 +1077,12 @@ fn link_and_finalize(
     opts.authentication_schemes = ctx.own.packages.callbacks.iter().cloned().collect();
     for scheme in ctx.own.packages.url_schemes() {
         opts.add_url_scheme(&scheme);
+    }
+    // The store archive compiles its own --icon before copying the linked files.
+    let archive_icon =
+        !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");
+    if !ctx.shared_host && !archive_icon {
+        module_pack::compile_icon(ctx.manifest, ctx.app_dir, package_build, &mut opts)?;
     }
     let plist = ctx
         .own
