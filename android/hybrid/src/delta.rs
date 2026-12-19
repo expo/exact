@@ -1270,16 +1270,7 @@ impl Session {
             &mut self.live_transforms,
         );
         #[cfg(all(exact_native, exact_gradients))]
-        crate::gradients::encode_gradient_tail(
-            &mut buf,
-            whole,
-            _rev,
-            &self.snapshot,
-            node_entries,
-            host_dark,
-            ignore_colour_scope,
-            &mut self.gradient_schemes,
-        );
+        self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
         #[cfg(all(exact_native, exact_dialogs))]
         crate::dialogs::encode_dialog_tail(
             &mut buf,
