@@ -46,43 +46,30 @@ pub(super) struct NativeTarget {
     pub host: AdmissionHost,
 }
 
-/// Select UIKit presentation policies without changing admission for other native hosts.
-pub fn emit_uikit(
-    p: &Plan,
-    with_images: bool,
-    tier2: bool,
-    native: bool,
-    scene_admission: bool,
-) -> Result<String, String> {
-    emit_uikit_with_sites(
-        p,
-        with_images,
-        tier2,
-        native,
-        scene_admission,
-        false,
-        &mut Vec::new(),
-    )
+// Both Apple archives use literal colours. Development builds select the
+// same presenters as release builds and supply their own expression bodies.
+macro_rules! apple_emitter {
+    ($name:ident, $host:ident, $development:literal) => {
+        pub fn $name(
+            p: &Plan,
+            with_images: bool,
+            tier2: bool,
+            native: bool,
+            scene_admission: bool,
+        ) -> Result<String, String> {
+            let target = Some(NativeTarget {
+                scene_admission: native.then_some(scene_admission),
+                host: AdmissionHost::$host,
+            });
+            emit_for(p, false, with_images, tier2, target, true, $development).map(|(src, _)| src)
+        }
+    };
 }
 
-/// Use the same admission and feature selection with development expression bodies.
-pub fn emit_uikit_development(
-    p: &Plan,
-    with_images: bool,
-    tier2: bool,
-    native: bool,
-    scene_admission: bool,
-) -> Result<String, String> {
-    emit_uikit_with_sites(
-        p,
-        with_images,
-        tier2,
-        native,
-        scene_admission,
-        true,
-        &mut Vec::new(),
-    )
-}
+apple_emitter!(emit_uikit, UIKit, false);
+apple_emitter!(emit_uikit_development, UIKit, true);
+apple_emitter!(emit_appkit, AppKit, false);
+apple_emitter!(emit_appkit_development, AppKit, true);
 
 /// Emit the selected archive links and identify paint bindings that lack a reader.
 pub fn emit_uikit_with_sites(
@@ -110,43 +97,6 @@ pub fn emit_uikit_with_sites(
         paint_gaps,
     )
     .map(|(src, _)| src)
-}
-
-/// Emit links with the command vocabulary and literal colours of the Mac archive.
-pub fn emit_appkit(
-    p: &Plan,
-    with_images: bool,
-    tier2: bool,
-    native: bool,
-    scene_admission: bool,
-) -> Result<String, String> {
-    appkit(p, with_images, tier2, native, scene_admission, false)
-}
-
-/// Use the same admission and feature selection with development expression bodies.
-pub fn emit_appkit_development(
-    p: &Plan,
-    with_images: bool,
-    tier2: bool,
-    native: bool,
-    scene_admission: bool,
-) -> Result<String, String> {
-    appkit(p, with_images, tier2, native, scene_admission, true)
-}
-
-fn appkit(
-    p: &Plan,
-    with_images: bool,
-    tier2: bool,
-    native: bool,
-    scene_admission: bool,
-    development: bool,
-) -> Result<String, String> {
-    let target = Some(NativeTarget {
-        scene_admission: native.then_some(scene_admission),
-        host: AdmissionHost::AppKit,
-    });
-    emit_for(p, false, with_images, tier2, target, true, development).map(|(src, _)| src)
 }
 
 /// Android supplies its native selection via the tool's own build configuration.
@@ -272,17 +222,6 @@ fn capped_bodies(
     }
     out.push_str("                _ => None,\n            });\n        }\n");
     Ok(())
-}
-
-#[test]
-fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
-    let mut code = exact_plan::asm::Asm::new();
-    let start = code.label();
-    code.place(start).jump(start);
-    let wire = code.finish();
-    let bodies = BTreeSet::from([exact_plan::CodeSlice::borrowed(&wire)]);
-    let err = capped_bodies(&mut String::new(), bodies).unwrap_err();
-    assert!(err.contains("backward jump"), "{err}");
 }
 
 pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
@@ -476,41 +415,19 @@ pub fn android_style_refusals(p: &Plan) -> impl Iterator<Item = AndroidStyleRefu
     })
 }
 
-#[test]
-fn android_links_refuse_missing_canvas_effects() {
-    let canvas = Some(NativeTarget {
-        host: AdmissionHost::AndroidCanvas,
-        scene_admission: None,
-    });
-    for (style, reason) in [
-        (r#"transition="translate -exact-spring()""#, "translate"),
-        (r#"transition="all 1s, translate 0s""#, "opacity"),
-        (r#"transition=(on ? "opacity 2s" : "none")"#, "opacity"),
-        ("transition=timing", "literal"),
-        (r#"border-right-style="dashed""#, "solid"),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state on = false
-  state timing = "none"
-  action update(value: string):
-    timing = value
-  view:
-    view {style}
-"#
-        ))
-        .unwrap();
-        let message = require_presenters(&plan, canvas).expect_err(style);
-        assert!(message.contains(reason), "{style} received {message}");
-    }
-}
-
 /// Check that the selected native target can present every admitted style and control.
 pub(super) fn require_presenters(
     p: &Plan,
     native_target: Option<NativeTarget>,
 ) -> Result<(), String> {
     let scene = native_target.and_then(|target| target.scene_admission);
+    if scene.is_none()
+        && p.handlers
+            .iter()
+            .any(|h| h.event == exact_plan::EventKind::Scrolldragstart)
+    {
+        return Err("scrolldragstart requires the native UIKit scroll delegate".into());
+    }
     if scene.is_none() && exact_core_plan::uses_text_selection(p) {
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }
@@ -578,3 +495,7 @@ pub(super) fn provider_mask(host: AdmissionHost, plan: &Plan) -> u32 {
     }
     mask
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod tests;

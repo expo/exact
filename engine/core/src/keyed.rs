@@ -892,6 +892,68 @@ impl Turn<'_> {
         self.session.unmount_node(id, handled_parent)
     }
 
+    #[inline(always)]
+    fn mount_row(
+        &mut self,
+        p: SlotId,
+        before: SlotId,
+        text: &str,
+        kind: LayoutKind,
+        site: Option<StyleSite>,
+    ) -> Result<SlotId, CoreFault> {
+        let site = match site.or_else(|| self.session.keyed.row_site.clone()) {
+            Some(site) => site,
+            None => {
+                let rule = crate::style_ir::StyleRule::initial_content_box();
+                let site = StyleSite::new(crate::style_ir::StyleIr::compile(&[rule])?);
+                self.session.keyed.row_site = Some(site.clone());
+                site
+            }
+        };
+        self.layout_node_before(
+            text,
+            Some(p),
+            kind,
+            Constraints::default(),
+            site,
+            Some(before),
+        )
+    }
+
+    #[inline(always)]
+    fn install_row(
+        &mut self,
+        p: SlotId,
+        id: SlotId,
+        at: u32,
+        row_fields: RowFields,
+        inserted: Option<&mut Vec<SlotId>>,
+    ) -> Result<(), CoreFault> {
+        let c = self.session.keyed.edit(p);
+        if let RowFields::Generic(ref slice) = row_fields {
+            c.add_key(&slice[c.schema.key_field])?;
+        }
+        c.order.insert_in_turn(at, id, 1)?;
+        c.rows.put(
+            id.bits(),
+            KeyedRow {
+                fields: row_fields,
+                local_count: 0,
+                position: at,
+            },
+        );
+        #[cfg(debug_assertions)]
+        {
+            c.visits += 1;
+        }
+        // A later edit can move this row away from the insertion index.
+        if let Some(slots) = inserted {
+            slots.try_reserve(1)?;
+            slots.push(id);
+        }
+        Ok(())
+    }
+
     fn apply_edits(
         &mut self,
         p: SlotId,
@@ -901,6 +963,7 @@ impl Turn<'_> {
         let detached = self.session.detach_leading_rows(p, edits)?;
         for (i, edit) in edits.drain(..).enumerate() {
             let c = self.session.keyed.get(p).unwrap();
+            let positioned = c.binding.render_with_position.is_some();
             let n = c.order.len();
             let mut positions = 0..0;
             match edit {
@@ -918,50 +981,12 @@ impl Turn<'_> {
                     } else {
                         (LayoutKind::Text, Some(StyleSite::default()))
                     };
-                    // Every declared row shares one program, where each compiled its own.
-                    let site = match site.or_else(|| self.session.keyed.row_site.clone()) {
-                        Some(site) => site,
-                        None => {
-                            let rule = crate::style_ir::StyleRule::initial_content_box();
-                            let site = StyleSite::new(crate::style_ir::StyleIr::compile(&[rule])?);
-                            self.session.keyed.row_site = Some(site.clone());
-                            site
-                        }
-                    };
-                    let id = self.layout_node_before(
-                        &text,
-                        Some(p),
-                        kind,
-                        Constraints::default(),
-                        site,
-                        Some(anchor.unwrap_or(p)),
-                    )?;
+                    let id = self.mount_row(p, anchor.unwrap_or(p), &text, kind, site)?;
                     if named {
-                        self.stage_row_name(id, &fields)?;
+                        self.stage_row_name::<true>(id, &fields)?;
                     }
                     let row_fields = RowFields::new(fields, is_declared, self.session, id);
-                    let c = self.session.keyed.edit(p);
-                    if let RowFields::Generic(ref slice) = row_fields {
-                        c.add_key(&slice[c.schema.key_field])?;
-                    }
-                    c.order.insert_in_turn(at, id, 1)?;
-                    c.rows.put(
-                        id.bits(),
-                        KeyedRow {
-                            fields: row_fields,
-                            local_count: 0,
-                            position: at,
-                        },
-                    );
-                    #[cfg(debug_assertions)]
-                    {
-                        c.visits += 1;
-                    }
-                    // A later edit can move this row away from the insertion index.
-                    if let Some(slots) = &mut inserted {
-                        slots.try_reserve(1)?;
-                        slots.push(id);
-                    }
+                    self.install_row(p, id, at, row_fields, inserted.as_deref_mut())?;
                     positions = at + 1..n + 1;
                 }
                 KeyedEdit::Update { id, fields } => {
@@ -980,7 +1005,7 @@ impl Turn<'_> {
                         self.set_text(id, &text)?;
                     }
                     if renamed {
-                        self.stage_row_name(id, &fields)?;
+                        self.stage_row_name::<false>(id, &fields)?;
                     }
                     let row_fields = RowFields::new(fields, is_declared, self.session, id);
                     let c = self.session.keyed.edit(p);
@@ -1040,15 +1065,7 @@ impl Turn<'_> {
                     positions = old.min(to)..old.max(to) + 1;
                 }
             }
-            if self
-                .session
-                .keyed
-                .get(p)
-                .unwrap()
-                .binding
-                .render_with_position
-                .is_some()
-            {
+            if positioned {
                 for pos in positions {
                     let c = self.session.keyed.edit(p);
                     let id = c.order.select_logical(pos)?;
