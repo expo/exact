@@ -112,7 +112,7 @@ pub(crate) struct Facts {
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
     pub(crate) row_labels:
-        OnceCell<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+        Rc<OnceCell<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -372,6 +372,7 @@ impl<'p> Plan<'p> {
         out.facts
             .tx_constant_derives
             .clone_from(&source.facts.tx_constant_derives);
+        out.facts.row_labels.clone_from(&source.facts.row_labels);
         out.locations = source.locations;
         out
     }
