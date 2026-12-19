@@ -84,6 +84,10 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
 
 #[test]
 fn spring_link_destination_and_source_are_independently_opt_in() {
+    let controls = include_str!("../swift/Controls.swift");
+    let spring = include_str!("../swift/SpringLinks.swift");
+    assert!(controls.contains("wasPressed && acceptsPointerPress(at: event.locationInWindow)"));
+    assert!(spring.contains("acceptsPointerPress(at: point)"));
     let config = MacosAppConfig::defaults_for("apple-navigation");
     let drag = r#"draggable=true dataTransfer=DataTransfer(text="Landmark")"#;
     for (attr, dwell, lift) in [
@@ -580,6 +584,14 @@ fn image_results_link_only_the_events_the_image_reads() {
 
 #[test]
 fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
+    let vectors = include_str!("../swift/Vectors.swift");
+    assert!(vectors.contains("guard key != drawing else { return }"));
+    let path = vectors.split_once("func setPath(").unwrap().1;
+    assert!(path
+        .split("func setRadius(")
+        .next()
+        .unwrap()
+        .contains("layer.path = CGMutablePath()"));
     let cfg = MacosAppConfig::defaults_for("Icons");
     let dir = tempfile::tempdir().unwrap();
 
