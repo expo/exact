@@ -32,6 +32,8 @@ Keep `app.id` stable. It identifies the app in the compiled plan and gives `web_
 - `host.ios.bundleId` sets the bundle identifier for iOS builds and signing. It defaults to `app.id`. Use at least two nonempty parts separated by dots, with ASCII letters, digits or hyphens in each part.
 - `host.android.applicationId` sets the package name for APKs and Play. It defaults to `app.id` with each hyphen replaced by an underscore. An explicit value needs at least two dot-separated parts. Start each with an ASCII letter and use only ASCII letters, digits and underscores.
 
+Check both identifiers before updating an existing app. Android keeps persisted state in the installed package's private preferences. iOS keeps it in the app's preferences and includes `app.id` in the key when it differs from the bundle identifier. The iOS account Keychain service uses the bundle identifier. Changing identifiers does not migrate saved state or credentials.
+
 To publish a web app manifest with a static site, set `start_url` to a path such as `/` and list at least one icon in `icons`. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode`, `share_target` and `icons` when supplied.
 
 Use the optional `host.web.head` array for extra tags. Omitting it has the same effect as supplying an empty array.
