@@ -1076,3 +1076,41 @@ fn a_departure_before_publication_retires_the_anchor() {
     lab.press("prepend");
     assert_eq!(lab.row().unwrap().total, 80.);
 }
+
+#[test]
+fn a_page_prepared_while_idle_keeps_the_host_covered_before_a_drag() {
+    let mut lab = Lab::long("");
+    lab.drag_to(400., 7800.);
+    lab.press("page");
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 3040.);
+    assert!(
+        lab.mounted("item-10"),
+        "the idle edit unmounted the live port"
+    );
+    assert!(lab.mounted("item-86"));
+    assert!(!lab.mounted("item-50"));
+    lab.notice(1, 400.);
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(480., 10840.);
+    assert_eq!(lab.row(), Some(row));
+    assert!(lab.mounted("item-12"));
+    assert!(lab.mounted("item-88"));
+}
+
+#[test]
+fn an_idle_append_covers_both_ends_until_the_host_applies_it() {
+    let mut lab = Lab::from_source(&page_source("scrollFollowEnd=true", 200, 76, 76), Some(0.));
+    lab.drag_to(7800., 7800.);
+    lab.press("add");
+    let row = lab.row().unwrap();
+    assert_eq!(row.kind, 0);
+    assert!(lab.mounted("item-195"), "the old end must remain covered");
+    assert!(lab.mounted("item-275"));
+    assert!(!lab.mounted("item-240"));
+    lab.answer(row, 0., 10840.);
+    lab.scroll(10840., 10840.);
+    assert!(!lab.mounted("item-195"));
+    assert!(lab.mounted("item-275"));
+    assert_eq!(lab.row(), None);
+}

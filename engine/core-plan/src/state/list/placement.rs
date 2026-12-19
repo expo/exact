@@ -92,18 +92,19 @@ impl Placement {
 }
 
 impl List {
-    /// A touch can hold the old port while an edit changes the destination.
-    /// The last scroll report can precede the host's answer to that request.
+    /// A gesture may begin after preparation but before the host applies
+    /// the first request. Cover that position even on an idle edit.
     pub(super) fn deferred_offset(&self) -> Option<f64> {
-        let planner = &self.placement.planner;
-        if !PLACES
-            || self.placement.revealed
-            || (planner.gesture_epoch().is_none() && planner.pending().is_none())
-            || (!planner.from_end() && self.placement.unapplied() == 0.)
-        {
+        if !PLACES || self.placement.revealed {
             return None;
         }
-        planner.host_offset()
+        let planner = &self.placement.planner;
+        let at = planner.host_offset()?;
+        let end = planner.from_end()
+            && (planner.gesture_epoch().is_some()
+                || planner.pending().is_some()
+                || at != (self.offset + self.index.borrow().leading()).max(0.));
+        (end || self.placement.unapplied() != 0.).then_some(at)
     }
 
     /// Subscribe separately from the keys. A policy-only change must not walk
