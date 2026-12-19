@@ -140,26 +140,6 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     }
 }
 
-#[test]
-fn macos_check_admits_video_controls_that_android_refuses() {
-    let app = br#"component App:
-  state shown = false
-  view:
-    column:
-      video src="https://media.example/clip.mp4" controls=shown width=320 height=180
-      video src="https://media.example/clip.mp4" controls=false width=320 height=180
-"#;
-    let files: Files = &[("app.contract", app)];
-    let (mac, _) = run("exact check macos", files);
-    assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
-    let (android, _) = run("exact check android", files);
-    assert!(
-        finding(&android, "value.prop.controls").is_some(),
-        "{:?}",
-        android.findings
-    );
-}
-
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
     out.findings
         .iter()
@@ -417,6 +397,42 @@ fn the_reopen_schema_admits_scoped_text_verification() {
             &mut errors,
         );
         assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_test_operation_describes_a_mixed_suite() {
+    let app = b"component App:\n  view:\n    text \"Hello\" testId=\"greeting\"\n";
+    let suite = br#"test "present"
+  expect text "greeting" == "Hello"
+test "mismatch"
+  expect text "greeting" == "Goodbye"
+test "on device" on ios
+  expect text "greeting" == "Hello"
+"#;
+    let (out, _) = run(
+        "exact test --json",
+        &[("app.contract", app), ("app.test.contract", suite)],
+    );
+    assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+    let tests = out.result["tests"].as_array().unwrap();
+    assert_eq!(tests.len(), 3);
+    assert!(tests[0]["checkpoint"].is_string());
+    assert_eq!(tests[0]["failures"], serde_json::json!([]));
+    assert!(tests[1]["failures"][0].is_string());
+    assert_eq!(tests[2]["unknown"], "requires a host from ios");
+    assert_eq!(tests[2]["inputs"], serde_json::json!([]));
+    assert!(tests[2]["checkpoint"].is_null());
+
+    let (ops, _) = run("exact ops test --json", &[]);
+    let op = &ops.result["operations"][0];
+    let errors = validate(&op["output_schema"], &serde_json::to_value(&out).unwrap());
+    assert!(errors.is_empty(), "{errors:?}");
+    let refusals = op["refusals"].as_array().unwrap();
+    for id in ["verify.false", "verify.incomplete"] {
+        assert!(out.findings.iter().any(|f| f.id == id), "missing {id}");
+        assert!(refusals.iter().any(|r| r == id), "undeclared {id}");
     }
 }
 

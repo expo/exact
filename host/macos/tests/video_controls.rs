@@ -46,7 +46,7 @@ fn seeded_appkit_admits_video_controls_and_nothing_else_with_them() {
         let refuses = |host| missing(host, &plan).contains(&"value.prop.controls".to_owned());
         assert!(!refuses(AdmissionHost::AppKit), "{props}");
         assert_eq!(refuses(AdmissionHost::Portable), requested, "{props}");
-        assert_eq!(refuses(AdmissionHost::AndroidCanvas), requested, "{props}");
+        assert_eq!(refuses(AdmissionHost::Gtk), requested, "{props}");
         // The build admits through the same AppKit rules as the check.
         admit_plan(&plan, dir.path(), false)
             .unwrap_or_else(|refusals| panic!("{props}: {refusals:?}"));
@@ -66,6 +66,7 @@ fn seeded_appkit_admits_video_controls_and_nothing_else_with_them() {
     }
 
     let audio = app("    audio \"https://media.example/clip.mp3\" controls=true\n");
+    assert!(!exact_core_link::plan_uses_video_controls(&audio));
     let keys = missing(AdmissionHost::AppKit, &audio);
     assert!(keys.contains(&"node.Audio".to_owned()), "{keys:?}");
 }
@@ -118,24 +119,36 @@ fn seeded_origin_products_refuse_video_controls_at_their_bindings() {
         ("controls=true", true),
         ("controls=shown", true),
     ] {
-        let plan = video(props);
-        let refusals = admit_plan(&plan, dir.path(), true)
-            .err()
-            .unwrap_or_default();
-        let refusal = refusals.iter().find(|r| r.key.as_deref() == Some(REFUSAL));
-        assert_eq!(refusal.is_some(), requested, "{props}: {refusals:?}");
-        if let Some(refusal) = refusal {
-            assert_eq!(refusal.sites.len(), 1, "{props}");
-            assert!(refusal
-                .guidance
-                .as_deref()
-                .unwrap()
-                .contains("controls=false"));
+        let mixed = app(&format!(
+            r#"    column:
+      audio "https://media.example/clip.mp3" controls=true
+      video "https://media.example/clip.mp4" {props} width=320 height=180
+"#
+        ));
+        for plan in [video(props), mixed] {
+            assert_eq!(
+                exact_core_link::plan_uses_video_controls(&plan),
+                requested,
+                "{props}"
+            );
+            let refusals = admit_plan(&plan, dir.path(), true)
+                .err()
+                .unwrap_or_default();
+            let refusal = refusals.iter().find(|r| r.key.as_deref() == Some(REFUSAL));
+            assert_eq!(refusal.is_some(), requested, "{props}: {refusals:?}");
+            if let Some(refusal) = refusal {
+                assert_eq!(refusal.sites.len(), 1, "{props}");
+                assert!(refusal
+                    .guidance
+                    .as_deref()
+                    .unwrap()
+                    .contains("controls=false"));
+            }
+            // Standalone products have no Origin restriction, even when audio is refused.
+            let standalone = admit_plan(&plan, dir.path(), false)
+                .err()
+                .unwrap_or_default();
+            assert!(standalone.iter().all(|r| r.key.as_deref() != Some(REFUSAL)));
         }
-        // A standalone product presents the same plan.
-        let standalone = admit_plan(&plan, dir.path(), false)
-            .err()
-            .unwrap_or_default();
-        assert!(standalone.iter().all(|r| r.key.as_deref() != Some(REFUSAL)));
     }
 }

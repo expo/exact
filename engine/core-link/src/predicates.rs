@@ -206,7 +206,7 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
 
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {
     use exact_kernel_style::style::metrics;
-    if !b.written && value.as_str().and_then(metrics::named).is_some() {
+    if !b.written && value.as_str().and_then(metrics::sheet).is_some() {
         return crate::METRIC_COLUMNS.iter().all(|&column| {
             crate::style::in_column(p, b, value, column)
                 .as_ref()
@@ -540,40 +540,42 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
-/// Whether `p` declares any `Video` node (excluding `<audio>`, which carries `SemanticTag = "audio"`).
-pub fn plan_uses_video(p: &Plan) -> bool {
-    let video_type = exact_kernel_style::generated::NodeType::Video as u8;
-    let semantic_tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
-    p.nodes.iter().any(|n| {
-        if n.node_type != video_type {
-            return false;
-        }
-        let is_audio = n.bindings.iter().any(|id| {
-            let b = p.binding(id);
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == semantic_tag
-                && exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str)
-                    .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
-        });
-        !is_audio
+fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
+    let video = exact_kernel_style::generated::NodeType::Video as u8;
+    let tag = exact_kernel_style::generated::PropId::SemanticTag as u16;
+    p.nodes.iter().filter(move |n| {
+        n.node_type == video
+            && !n.bindings.iter().any(|id| {
+                let b = p.binding(id);
+                b.kind == exact_plan::BindingKind::Prop
+                    && b.id == tag
+                    && exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str)
+                        .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
+            })
     })
 }
 
-/// Whether a `controls` binding of `p` can ask a host for native playback controls (`P9`).
+/// Whether `p` declares a video. Audio uses the same node with a different semantic tag.
+pub fn plan_uses_video(p: &Plan) -> bool {
+    video_nodes(p).next().is_some()
+}
+
+/// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_bindings(p).next().is_some()
 }
 
-/// The `controls` bindings of `p` that are not the literal `false`.
+/// The video `controls` bindings that are not the literal `false`.
 pub fn video_control_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
     let controls = exact_kernel_style::generated::PropId::Controls as u16;
-    let bindings = p.bindings.iter().enumerate();
-    let shown = bindings.filter(move |(_, b)| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == controls
-            && exact_core_plan::literal_value(p, b) != Some(Value::Bool(false))
-    });
-    shown.map(|(index, _)| exact_plan::BindingsId(index as u32))
+    video_nodes(p)
+        .flat_map(|n| n.bindings.iter())
+        .filter(move |&id| {
+            let b = p.binding(id);
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == controls
+                && exact_core_plan::literal_value(p, &b) != Some(Value::Bool(false))
+        })
 }
 
 /// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).

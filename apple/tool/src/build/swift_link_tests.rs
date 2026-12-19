@@ -522,7 +522,7 @@ fn a_switch_without_handlers_posts_through_the_shown_native_entry() {
 }
 
 #[test]
-fn video_controls_are_admitted_only_on_apple_hosts() {
+fn video_controls_are_admitted_on_both_apple_hosts() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let links = exact_core_link::dynamic(StyleColumn::Web);
     for (props, controls) in [
@@ -536,7 +536,7 @@ fn video_controls_are_admitted_only_on_apple_hosts() {
         )).unwrap();
         for host in [
             AdmissionHost::Portable,
-            AdmissionHost::AndroidCanvas,
+            AdmissionHost::Gtk,
             AdmissionHost::AppKit,
             AdmissionHost::UIKit,
         ] {
