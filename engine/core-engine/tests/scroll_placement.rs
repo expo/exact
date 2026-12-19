@@ -1141,7 +1141,7 @@ fn a_refused_host_band_does_not_publish_an_unmeasured_displacement() {
     );
     lab.engine.set_scroll_interactive(true);
     lab.scroll(600., 31400.);
-    lab.press_before_take("page");
+    lab.run_press("page");
     for _ in 0..2 {
         match lab.engine.take_revision() {
             Err(message) => assert!(
