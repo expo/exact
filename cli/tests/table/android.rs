@@ -74,3 +74,26 @@ fn immediate_changes_and_scale_timing_pass() {
     let (out, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
+
+#[test]
+fn check_accepts_initial_end_only_on_the_standalone_host() {
+    let source =
+        include_bytes!("../../../android/hybrid/tests/fixtures/list-placement/app.contract");
+    let (checked, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
+    let origin = include_str!("../../../contract/corpus/origin-collection.contract")
+        .replace("virtualized=true", "virtualized=true scroll-start=\"end\"");
+    let (refused, _) = run(
+        "exact check android",
+        &[("app.contract", origin.as_bytes())],
+    );
+    assert!(
+        refused.exit_code != 0
+            && refused
+                .findings
+                .iter()
+                .any(|d| d.message.contains("lower-collection-port")),
+        "{:?}",
+        refused.findings
+    );
+}
