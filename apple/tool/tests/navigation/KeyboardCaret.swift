@@ -93,6 +93,18 @@
       postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: openRect)
       KeyboardHost.revealCaret(in: list, owner: body, previous: 662, clearance: 662)
       check(list.contentOffset == .zero, "unchanged keyboard reclaimed a manual scroll")
+      // Document padding can pay part of the obstruction. The adjusted
+      // inset then describes more travel than the keyboard leaves visible.
+      list.contentInset.bottom -= 40
+      list.contentOffset.y = clip.minY - list.adjustedContentInset.top
+      body.scrollInsets.applied[8]?.credit.bottom = 40
+      check(caretVisible(), "the native inset alone must allow the last line")
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      let last = note.convert(note.caretRect(for: note.selectedTextRange!.end), to: list)
+      check(
+        list.bounds.inset(by: list.adjustedContentInset).maxY - 40 >= last.maxY,
+        "credited padding left the caret under the keyboard")
+      check(list.contentInset.bottom == 622, "revealing the caret rewrote the signed range")
       // A content resize spends the keyboard clearance in the frame.
       body.scrollInsets.applied.removeAll()
       list.contentInset = .zero
@@ -252,6 +264,20 @@
         outer.contentOffset == anchor && outer.contentInset.top == top,
         "the outer reader moved when the inner editor had room")
 
+      // The same edge can move into the parent document without
+      // moving the controller or increasing native scroll travel.
+      outer.contentInset.top = 0
+      outer.contentOffset = anchor
+      body.scrollInsets.applied[10] = .init(keyboard: false)
+      body.scrollInsets.applied[10]?.credit.top = top
+      list.contentOffset = rest
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(
+        cursor().minY >= across.maxY && outer.contentOffset == anchor,
+        "a floating keyboard pushed the caret under a credited header")
+      body.scrollInsets.applied[10] = nil
+      outer.contentInset.top = top
+      outer.contentOffset = anchor
       list.contentOffset = rest
       outer.simulatedDrag = true
       floatKeys(across.offsetBy(dx: 0, dy: 1))
