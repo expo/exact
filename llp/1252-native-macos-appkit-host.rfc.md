@@ -1664,10 +1664,9 @@ the pool discards the old pages without decoding them.
 The engine and script workers copy transient plans of at least 1 MiB
 into private anonymous mappings. Dropping the copy after decoding
 unmaps its pages. Smaller inputs and failed mappings use the heap.
-After the engine worker first opens and settles successfully, it asks
-the allocator to release free pages once on a background queue.
-The Apple session tests check the bundle identity and mapping threshold.
-`boot_bytes` checks the copy after the caller releases its buffer.
+The Apple session tests check bundle identity and the mapping threshold.
+`boot_bytes` reads the copy after the caller frees its buffer and checks
+that dropping the copy unmaps both the first and last pages.
 
 The workspace uses its own window worker for input, layout and app
 replies. AppKit owns the split view, table, panels and native editors.
