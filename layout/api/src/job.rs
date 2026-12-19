@@ -1089,9 +1089,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             let removed = edits.removed_nodes();
             let from = removed.len().saturating_sub(WRITES_A_CALL);
             for node in removed.drain(from..) {
-                self.state.caches.remove(&node);
-                self.state.leaf_memos.remove(&node);
-                self.state.arena.clear_natural(&node);
+                self.state.discard_node_caches(node);
             }
             left |= from != 0;
         }
@@ -1159,7 +1157,6 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         work.diff = None;
         self.state.recycle_work(work);
-        self.state.maybe_trim_post_burst();
         self.state.cancellations = 0;
         Poll::Done(AcceptedLayout { root, receipt })
     }
@@ -1394,14 +1391,20 @@ impl JobState {
         work.warm_same_space = false;
         work.used_cold = false;
         work.dirty_prev.clear();
-        if work.dirty_prev.capacity() > 64 {
-            work.dirty_prev.shrink_to(32);
-        }
-        if work.stack.capacity() > 32 {
-            work.stack.shrink_to(16);
-        }
         work.cold_declined.reclaim(&self.arena);
         work.cold_obs.clear();
+        if !self.txn.active {
+            let live = self.caches.len();
+            self.caches_peak = self.caches_peak.max(live);
+            if self.caches_peak >= 128 && live.saturating_mul(2) < self.caches_peak {
+                self.caches_peak = live;
+                work.dirty_prev.shrink_to(32);
+                work.stack.shrink_to(16);
+                work.cold_obs.records.shrink_to(64);
+                work.cold_obs.bookmarks.shrink_to(32);
+                self.trim_idle_shaping();
+            }
+        }
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;
