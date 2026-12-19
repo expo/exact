@@ -56,6 +56,7 @@ pub mod clipboard;
 pub mod delivery;
 pub(crate) mod haptics;
 mod motion;
+pub mod native_session;
 pub mod native_views;
 mod sdui;
 mod world;
@@ -162,6 +163,10 @@ enum BuildAction<'a> {
         archive: Option<&'a Path>,
     },
     PrepareAndLink(fn(bool) -> Result<PathBuf>),
+}
+
+fn swift_if(needed: bool, name: &str) -> Option<PathBuf> {
+    needed.then(|| root().join(format!("apple/swift/{name}.swift")))
 }
 
 fn build_at(
@@ -488,12 +493,8 @@ fn build_at(
         let test_identifiers = reloadable || crate::selection::test_identifiers(&plan);
         visual_effects |= crate::selection::visual_effects(&plan);
         snap |= crate::selection::snap(&plan);
-        if visual_effects {
-            sources.push(root().join("apple/swift/NativeAppearance.swift"));
-        }
-        if snap {
-            sources.push(root().join("apple/swift/Snap.swift"));
-        }
+        sources.extend(swift_if(visual_effects, "NativeAppearance"));
+        sources.extend(swift_if(snap, "Snap"));
         if appearance_acceptance {
             sources.push(root().join("apple/tool/tests/appearance/Checks.swift"));
         }
@@ -502,12 +503,8 @@ fn build_at(
         colour_scopes |= crate::selection::colour_scopes(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
         scene_admission = canvas || document_head || landmarks || colour_scopes || scheme;
-        if colour_scopes {
-            sources.push(root().join("apple/swift/ColourScopes.swift"));
-        }
-        if document_head {
-            sources.push(root().join("apple/swift/Head.swift"));
-        }
+        sources.extend(swift_if(colour_scopes, "ColourScopes"));
+        sources.extend(swift_if(document_head, "Head"));
         hrefs |= crate::selection::hrefs(&plan);
         let mut owner = swift_hooks::owner_policy(&plan);
         owner.scroll_drag_start |= reloadable && !canvas && origin.is_none();
@@ -523,12 +520,8 @@ fn build_at(
             || crate::selection::navigation_chrome(&plan)
             || hosts.native_tab_bar
             || (owner.enabled && owner.routed);
-        if hrefs {
-            sources.push(root().join("apple/swift/Href.swift"));
-        }
-        if viewport {
-            sources.push(root().join("apple/swift/Viewport.swift"));
-        }
+        sources.extend(swift_if(hrefs, "Href"));
+        sources.extend(swift_if(viewport, "Viewport"));
         if fold_env {
             sources.push(root().join("apple/swift/FoldHost.swift"));
             if crate::selection::viewport_preferences(&plan) {
@@ -536,9 +529,7 @@ fn build_at(
             }
             sources.push(fold_sdk_source(&sdk)?);
         }
-        if nav_chrome {
-            sources.push(root().join("apple/swift/Chrome.swift"));
-        }
+        sources.extend(swift_if(nav_chrome, "Chrome"));
         if development && app == "apple-tabs" {
             sources.push(root().join("apple/tool/tests/navigation/Tabs.swift"));
         }
@@ -599,9 +590,7 @@ fn build_at(
         let layout_pan = exact_core_plan::presentation::hears_pan(&plan);
         let gesture_commits = swift_hooks::plan_uses_gesture_commits(&plan);
         let separator_keys = resident_submit || crate::selection::separator_keys(&plan);
-        if separator_keys {
-            sources.push(root().join("apple/swift/Separator.swift"));
-        }
+        sources.extend(swift_if(separator_keys, "Separator"));
         let keys = field_keys || separator_keys;
         let media = hosts.video || own.audio;
         let input_controls =
@@ -645,10 +634,8 @@ fn build_at(
             || hosts.motion
             || hosts.native_tab_bar
             || image_events.any();
-        if alerts {
-            sources.push(root().join("apple/swift/Dialogs.swift"));
-            dialog_access_fixture = simulator_checks && products::is_dialog_fixture(source);
-        }
+        sources.extend(swift_if(alerts, "Dialogs"));
+        dialog_access_fixture = alerts && simulator_checks && products::is_dialog_fixture(source);
         if (development || simulator) && app == "apple-alerts" {
             sources.push(root().join("apple/tool/tests/alerts/Checks.swift"));
         }
@@ -724,10 +711,7 @@ fn build_at(
         selected_inputs = if canvas {
             None
         } else if reloadable {
-            Some(captured_inputs::CapturedInputs {
-                clock: true,
-                shown: true,
-            })
+            Some(captured_inputs::CapturedInputs::CLOCK_SHOWN)
         } else {
             captured_inputs::CapturedInputs::for_plan(
                 &plan,
@@ -940,18 +924,12 @@ fn build_at(
             sources.push(root().join("apple/swift/Reports.swift"));
             sources.push(root().join("apple/swift/RowRecycle.swift"));
         }
-        if clock {
-            sources.push(root().join("apple/swift/Wake.swift"));
-        }
+        sources.extend(swift_if(clock, "Wake"));
         if button || field || hosts.select_control || colour_scopes || hrefs {
             sources.push(root().join("apple/swift/Control.swift"));
         }
-        if button || hosts.material {
-            sources.push(root().join("apple/swift/ButtonCaption.swift"));
-        }
-        if button {
-            sources.push(root().join("apple/swift/Button.swift"));
-        }
+        sources.extend(swift_if(button || hosts.material, "ButtonCaption"));
+        sources.extend(swift_if(button, "Button"));
         sharing::emit(
             selected_inputs,
             sharing::Commands {
@@ -1054,9 +1032,7 @@ fn build_at(
         }
         own.select_plan_updates(delivery_json.is_some() || resident.is_some());
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
-        if test_identifiers {
-            sources.push(root().join("apple/swift/TestIdentifiers.swift"));
-        }
+        sources.extend(swift_if(test_identifiers, "TestIdentifiers"));
         let ordinary_resident = resident.is_some_and(|(_, _, kind)| !kind.draws());
         let mut hooks = swift_hooks::SwiftHooks {
             appearance,
