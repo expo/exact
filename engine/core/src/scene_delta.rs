@@ -64,7 +64,7 @@ pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
 pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty};
-pub(crate) use properties::{PropertyStorage, PropertyWrite};
+pub(crate) use properties::{PropertyStorage, PropertyWrite, RecentProperties};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNode {
@@ -808,7 +808,7 @@ pub struct ChildSplice {
 pub(crate) struct SpliceBatch {
     pub base: SceneBase,
     pub parent: SlotId,
-    pub edits: Vec<SpliceEdit>,
+    pub edits: crate::splices::StagedEdits,
 }
 #[derive(Clone)]
 struct EditRecord {
