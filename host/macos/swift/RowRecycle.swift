@@ -23,8 +23,6 @@ private struct MacRowShape: Hashable {
   }
 }
 
-extension SceneScrollView: MacAccessibilityLeaf {}
-
 extension SessionView {
   func prepareMacRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32])
     -> MacRowRecyclePlan
@@ -155,9 +153,7 @@ extension SessionView {
       // The typed resets above clear appearance and accessibility on direct reuse too.
       view.appearance = nil
       view.setAccessibilityIdentifier("")
-      if isMacFormControlView(view) {
-        resetRecycledMacFormControl(view, newId: newId)
-      }
+      resetRecycledMacFormControl(view, newId: newId)
     }
   }
 }

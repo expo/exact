@@ -696,6 +696,13 @@ impl KeyedCollection {
         });
     }
 }
+/// A consecutive insertion advances the mixed rank while keeping
+/// the same following box, even across a zero-width site marker.
+pub(crate) enum InsertPoint {
+    Before(SlotId),
+    Next { at: u32, following: Option<SlotId> },
+}
+
 #[derive(Clone)]
 pub(crate) struct Collections {
     session: u64,
@@ -801,8 +808,12 @@ impl Turn<'_> {
                 s.keyed.orders.clone(),
             )?;
             s.scratch.journal.before_keyed(&s.keyed)?;
-            let order = s.keyed.children(parent);
-            order.insert_in_turn(order.len(), parent, 0)?;
+            if collection.binding.declared_kind.is_none()
+                || s.keyed.parents.get(parent.bits()).is_some()
+            {
+                let order = s.keyed.children(parent)?;
+                order.insert_in_turn(order.len(), parent, 0)?;
+            }
             s.keyed.items.put(parent.bits(), collection);
             Ok(())
         })
@@ -863,7 +874,14 @@ impl Turn<'_> {
                 .get(p)
                 .ok_or(CoreFault::StaleBase)?
                 .validate(base, edits)?;
-            s.begin_keyed(base)
+            s.begin_keyed(base)?;
+            // A removal changes the source before it detaches the child.
+            if s.keyed.parents.get(p.bits()).is_none()
+                && edits.iter().any(|e| !matches!(e, KeyedEdit::Update { .. }))
+            {
+                s.keyed.children(p)?;
+            }
+            Ok(())
         })?;
         let result = self.apply_edits(p, edits, inserted);
         if let Err(e) = result {
@@ -896,7 +914,7 @@ impl Turn<'_> {
     fn mount_row(
         &mut self,
         p: SlotId,
-        before: SlotId,
+        before: &mut InsertPoint,
         text: &str,
         kind: LayoutKind,
         site: Option<StyleSite>,
@@ -960,10 +978,19 @@ impl Turn<'_> {
         edits: &mut Vec<KeyedEdit>,
         mut inserted: Option<&mut Vec<SlotId>>,
     ) -> Result<(), CoreFault> {
-        let detached = self.session.detach_leading_rows(p, edits)?;
+        let positioned = self
+            .session
+            .keyed
+            .get(p)
+            .unwrap()
+            .binding
+            .render_with_position
+            .is_some();
+        let detached = self.session.detach_leading_rows(p, edits, positioned)?;
+        let mut next = None;
         for (i, edit) in edits.drain(..).enumerate() {
+            let prior = next.take();
             let c = self.session.keyed.get(p).unwrap();
-            let positioned = c.binding.render_with_position.is_some();
             let n = c.order.len();
             let mut positions = 0..0;
             match edit {
@@ -971,7 +998,10 @@ impl Turn<'_> {
                     let text = c.label(&fields, at, 0)?;
                     let named = c.binding.named_text;
                     let is_declared = c.binding.declared_kind.is_some();
-                    let anchor = c.order.select_logical(at).ok();
+                    let mut point = match prior {
+                        Some((index, point)) if index == at => point,
+                        _ => InsertPoint::Before(c.order.select_logical(at).unwrap_or(p)),
+                    };
                     let (kind, site) = if let Some(index) = c.binding.declared_kind {
                         let Some(Scalar::U32(tag)) = fields.get(usize::from(index)) else {
                             return Err(CoreFault::TypeMismatch);
@@ -981,7 +1011,8 @@ impl Turn<'_> {
                     } else {
                         (LayoutKind::Text, Some(StyleSite::default()))
                     };
-                    let id = self.mount_row(p, anchor.unwrap_or(p), &text, kind, site)?;
+                    let id = self.mount_row(p, &mut point, &text, kind, site)?;
+                    next = Some((at + 1, point));
                     if named {
                         self.stage_row_name::<true>(id, &fields)?;
                     }
@@ -1028,9 +1059,10 @@ impl Turn<'_> {
                         )
                     };
                     let c = self.session.keyed.edit(p);
-                    // Each collection entry contributes one row. Only the parent's
-                    // mixed child order can include zero-width markers.
-                    let (at, _) = c.order.remove_in_turn(id)?;
+                    if positioned || i >= detached {
+                        let (at, _) = c.order.remove_in_turn(id)?;
+                        positions = at..n - 1;
+                    }
                     if let Some(key) = &key {
                         c.drop_key(key);
                     }
@@ -1040,7 +1072,6 @@ impl Turn<'_> {
                         c.visits += 1;
                     }
                     self.retire_row(id, (i < detached).then_some(p))?;
-                    positions = at..n - 1;
                 }
                 KeyedEdit::Move { id, .. } | KeyedEdit::MoveBefore { id, .. } => {
                     let old = c.order.rank_logical(id)?;

@@ -578,19 +578,6 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
   private var cachedAppearance: NSAppearance?
   private var cachedScale: CGFloat = 0
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    translatesAutoresizingMaskIntoConstraints = false
-    wantsLayer = true
-    layerContentsRedrawPolicy = .onSetNeedsDisplay
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneTextView programmatically")
-  }
-
-  override var isFlipped: Bool { true }
-  override var isOpaque: Bool { false }
   override var wantsUpdateLayer: Bool { true }
 
   func resetForRecycle() {
@@ -698,7 +685,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
 
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    let scale = window?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(self, window?.backingScaleFactor ?? 2.0)
     if scale != cachedScale { layer?.contentsScale = scale }
     if macCoreOffMain || scale != cachedScale { invalidateImage() }
   }
@@ -716,7 +703,8 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       edgeLayers?.layout(self)
       return
     }
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(
+      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     if cachedImage == nil || cachedSize != bounds.size || cachedScale != scale {
       needsDisplay = true
     }
@@ -744,7 +732,8 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    let scale = macRasterScale(
+      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
     // Let Core Text convert the ink once, before rasterization. Otherwise
     // the layer commit converts every pixel of every new list label.
     let space: CGColorSpace
@@ -765,7 +754,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       }
       return
     }
-    if allowDefer, let scroll = enclosingScrollView, deferMacScrollText(self, in: scroll) {
+    if allowDefer, deferMacScrollText(self) {
       (layer.contents, cachedImage) = (nil, nil)
       return
     }
@@ -924,10 +913,6 @@ final class SceneLinkTextView: SceneControlView {
     addSubview(textView)
   }
 
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneLinkTextView programmatically")
-  }
-
   override func layout() {
     super.layout()
     if textView.frame != bounds { textView.frame = bounds }
@@ -956,18 +941,4 @@ private let macAppearanceNames: [NSAppearance.Name] = [.darkAqua, .aqua]
 
 func macViewIsDark(_ view: NSView) -> Bool {
   macViewAppearance(view).bestMatch(from: macAppearanceNames) == .darkAqua
-}
-
-func macBitmapContext(
-  _ width: Int, _ height: Int, _ scale: CGFloat = 1,
-  _ space: CGColorSpace = CGColorSpaceCreateDeviceRGB()
-) -> CGContext? {
-  guard
-    let ctx = CGContext(
-      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-        | CGBitmapInfo.byteOrder32Little.rawValue)
-  else { return nil }
-  if scale != 1 { ctx.scaleBy(x: scale, y: scale) }
-  return ctx
 }

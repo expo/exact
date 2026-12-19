@@ -4,25 +4,32 @@ extension SceneScrollView {
   }
 
   func flushDeferredDisplays() {
-    guard let deferred = deferredDisplays, deferred.count > 0 else { return }
-    let band = displayBand
+    guard let deferred = deferredDisplays else { return }
+    preparedBand = displayBand
     for view in deferred.allObjects
     where view.enclosingScrollView !== self
-      || view.convert(view.bounds, to: contentView).intersects(band)
+      || view.convert(view.bounds, to: contentView).intersects(preparedBand)
     {
       deferred.remove(view)
-      if view.enclosingScrollView === self { view.needsDisplay = true }
+      view.needsDisplay = true
     }
+    if deferred.count == 0 { deferredDisplays = nil }
   }
 }
 
-@MainActor func deferMacScrollText(_ view: NSView, in scroll: NSScrollView) -> Bool {
-  guard let s = scroll as? SceneScrollView,
-    s.contentView.bounds.width > 0, s.contentView.bounds.height > 0,
-    !view.convert(view.bounds, to: s.contentView).intersects(s.displayBand)
+@MainActor func deferMacScrollText(_ view: NSView) -> Bool {
+  guard let s = view.enclosingScrollView as? SceneScrollView,
+    !s.contentView.bounds.isEmpty
   else { return false }
-  let table = s.deferredDisplays ?? NSHashTable<NSView>.weakObjects()
-  s.deferredDisplays = table
-  table.add(view)
+  let band = s.displayBand
+  guard !view.convert(view.bounds, to: s.contentView).intersects(band) else { return false }
+  // A small clip move within the prepared area needs no scan of distant labels.
+  if s.deferredDisplays == nil {
+    s.deferredDisplays = .weakObjects()
+    s.preparedBand = band
+  } else {
+    s.preparedBand = s.preparedBand.intersection(band)
+  }
+  s.deferredDisplays?.add(view)
   return true
 }
