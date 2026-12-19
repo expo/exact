@@ -99,6 +99,11 @@ Without one of the two, a reviewer refuses the change.
 
 ## Authoring and verification
 
+- **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  Both arms remain subject to target admission in the beta. Reopen selection
+  after beta once every reader shares one resolved tree, both arms pass the
+  language checks now in lowering, and the migration preserves plan bytes,
+  web output and diagnostics across the app corpus.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -123,6 +128,12 @@ Without one of the two, a reviewer refuses the change.
   pending the owner's ratification. Refuse `persist` on routed web pages
   with an account operation until restoration can prove that the draft
   belongs to the confirmed login. A draft can contain a private reply.
+
+- **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
+  The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
+  `when` or `key=` for the C1 client’s reconnect backoff. Native and static
+  web sessions read the delay once per arm. Mount tasks, repeating intervals
+  and scheduling options keep their literal rules.
 
 - **Mutation failure handlers** (LLP 1217.000 D4, LLP 1172.013 E11), granted 2026-12-18 under the owner's delegation, pending ratification.
   The waiver covers only `on failed(e)` on mutations. Answers keep `then`.

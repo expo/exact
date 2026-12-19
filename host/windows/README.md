@@ -52,8 +52,8 @@ The preview shows an error if it cannot open a plan.
 In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.rs)
 alone on a private desktop. The test edits fields through UI Automation
 from another process and checks the heading after Back. With `markdown`
-it also finds italic text at each end of a long draft. It sends no
-system input.
+it also finds italic, bold and struck-through text at each end of a
+long draft. It sends no system input.
 
 ```powershell
 cargo test -p exact-windows-form --features apps,markdown,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
@@ -285,6 +285,12 @@ while the first is still wrapping. The editor can [reuse the first
 layout](editor/src/tsf/prepare.rs) across several keystrokes. Narrow
 the window and check that both paragraphs wrap to the new width.
 
+Paste several paragraphs into Notes. End the last one with a long
+run of English and Hebrew words ending in `parcel`. While the text
+wraps, press Ctrl+Left and Enter. The last word should start a new
+paragraph. Press Ctrl+Z to rejoin it. Check the earlier paragraphs
+for changes.
+
 When a key needs the positions of wrapped lines, the field queues
 the key and following text while Windows measures the paragraph.
 The caret hides until the field paints. A drag can pause for layout.
@@ -314,6 +320,13 @@ Typing X should give “Xcole”. Undo should restore the letter with
 its accent. Try the first letter of “סֵפֶר” or “كُتب” with Left
 and Shift+Right. Check that replacing or restoring the letter also
 replaces or restores its vowel mark.
+
+Paste a paragraph ending in “किताब” or “বিকেল”. Press Ctrl+Left,
+then Right. The vowel sign appears to the left of the consonant.
+Right moves over both. Press Shift+Left, type X and check for
+“Xताब” or “Xকেল”. Ctrl+Z should restore the word with “कि” or
+“বি” selected. With “বাংলা” at the end, press Shift+Left alone
+to select “লা”. Type X to get “বাংX”.
 
 Try a paragraph ending in “2048”. Press Ctrl+Left, Right and
 Shift+Left, then type X. Check for “X048”. Undo should restore
@@ -521,10 +534,12 @@ forward search returns the first spelling and backward search returns
 the second. Replace the first match and search again. Both directions
 should now find the second match. Undo should restore both spellings.
 
-In a Markdown draft, type `*Sunday* by the river`. Ask UI Automation
-for the italic text in Message. It should find *Sunday* without the
-stars. The full line has mixed formatting. Remove the final star.
-The same word should now report upright text. Undo to restore italics.
+In a Markdown draft, type `*Sunday* at ~~noon~~ **three**`. Ask UI
+Automation for italic text, single strikethrough and font weight 700
+in Message. The matches should be “Sunday”, “noon” and “three” without
+the punctuation. The whole line should report a mixed value for each
+attribute. Remove the star after “Sunday”. The same word should now
+report upright text. Undo to restore italics.
 
 On a wrapped line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
@@ -645,6 +660,11 @@ lines need a style check. Three consecutive backticks or tildes can
 close the block and change the meaning of everything below it. In
 ordinary text, keep blank lines between paragraphs to limit how far
 the editor looks for a missing link bracket or emphasis marker.
+
+Try `*Report* for order_id: count * price ~20` on many consecutive
+lines. Only “Report” should be italic. Change `order_id` to `_id` on
+one line and to `order_` several lines below. The words between the
+underscores become italic. Undo the second edit to remove that span.
 
 In a long checklist, try two consecutive tasks. Type `- [ ] *Visit`
 on one line and `the museum*` on the next. The words on both lines
