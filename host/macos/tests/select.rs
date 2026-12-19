@@ -236,7 +236,7 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
         let (_, links) = emit_links(&selected);
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(
-            (reads(".transforms"), reads("SceneNativeEvent")),
+            (reads("transforms"), reads("SceneNativeEvent")),
             (transform, hover),
             "{attrs}"
         );
