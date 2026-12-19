@@ -629,7 +629,24 @@ These measurements in points agreed within half a point in both release and deve
 
 On the 402-point phone on iOS 26.5 the collection list and the reference agree. The table in R84 has a different outer margin. Forcing `cardInset=20` in the pushed case narrowed the card to 362 points and moved both labels to 36. The check rejected all three changes and accepted the unchanged 16-point inner inset.
 
-Keep the controller minimum for the full-width case (LLP 1263.004 D6). A partially inset list needs a separate comparison. On the same phone on iOS 27.2, moving each edge of a native collection list inward by eight points kept its label at 36. Moving each edge inward by 16 points placed the label at 44. The two Duo measurements cover settled postures.
+Keep the controller minimum for the full-width case (LLP 1263.004 D6). R87 covers partially inset lists. On the same phone on iOS 27.2, moving each edge of a native collection list inward by eight points kept its label at 36. Moving each edge inward by 16 points placed the label at 44. The two Duo measurements cover settled postures.
+
+### R87. How much of a controller margin has the list already cleared?
+
+Repeat R86 with six points outside the list on the left and 16 on the right. Compare a native collection list in the same frame. Read the label edge in page coordinates and the card width in points.
+
+| Simulator | iOS | Card width | Heading and row start |
+|---|---|---:|---:|
+| 17 Pro | 26.5 | 348 | 38 |
+| 17 Pro | 27.2 | 362 | 36 |
+| Duo folded | 27.1 | 346 | 40 |
+| Duo open | 27.1 | 831 | 40 |
+
+On iOS 26.5 both card margins stay at 16. On the 27.2 phone the left margin falls to 10 and the right to eight. Reversing the two gaps on a native list reversed the margins. On Duo the leading margin falls from 20 to 14 and the trailing minimum stays zero. A fresh view reported eight points on the 27.2 phone and zero on Duo. These values also held when a native list had 20 points of space on both sides outside its frame.
+
+Always applying both controller minimums put the heading and row six points too far right on all three iOS 27 allocations. It narrowed the card by 14 points on the phone and six on Duo. Credit the distance to the list edge once per side (LLP 1263.004 D6). Keep safe-area clearance independent. In a separate edge-to-edge Duo controller the trailing safe area was 84 points. A list ending 16 points before that edge had 68 points of clearance left to pay.
+
+In release and development builds, the full-width and partially inset lists matched the native widths and label edges in all four configurations. Open and refold the Duo simulator while the pushed page stays mounted. At three pixels per point the same process drew a white card 1038, 2493 and 1038 pixels wide. In each settled frame the card began at pixel 60. This measures the endpoints of each transition.
 
 ## Confidence and exit criteria
 
