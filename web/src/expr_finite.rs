@@ -100,6 +100,15 @@ fn checked_number(js: &str, prop: &str, signed: bool) -> String {
     )
 }
 
+// `calc(N% / #)` shares N percent among the slot's count.
+fn percent_share(shape: &str) -> Option<u32> {
+    shape
+        .strip_prefix("calc(")?
+        .strip_suffix("% / #)")?
+        .parse()
+        .ok()
+}
+
 fn numeric_css(
     id: exact_kernel_style::StyleId,
     value: &Entry,
@@ -112,9 +121,10 @@ fn numeric_css(
     let mut css = format!("'{prop}:'");
     let comparison = length
         && value.template.as_ref().is_some_and(|t| {
-            ["min(", "max(", "clamp("]
+            ["min(", "max(", "clamp(", "calc("]
                 .iter()
                 .any(|prefix| t.shape.starts_with(prefix))
+                && percent_share(&t.shape).is_none()
         });
     if comparison || matches!(id, Translate | GridTemplateColumns | GridTemplateRows) {
         let error = || format!("{prop} needs numeric slots in a fixed template");
@@ -173,12 +183,7 @@ fn numeric_css(
             || crate::bindings::styles::margin(id);
         let (number, unit) = match value.template.as_deref() {
             Some(template) if length => {
-                if let Some(n) = template
-                    .shape
-                    .strip_prefix("calc(")
-                    .and_then(|s| s.strip_suffix("% / #)"))
-                    .and_then(|s| s.parse::<u32>().ok())
-                {
+                if let Some(n) = percent_share(&template.shape) {
                     map(&Value::str("1%"))?;
                     let divisor = checked(&template.slots[0], false);
                     let percent = checked(&format!("{n}/({divisor})"), false);
