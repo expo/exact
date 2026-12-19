@@ -96,8 +96,7 @@ impl Session {
         self.flight.seq()
     }
 
-    /// True when a delta is currently in flight or a whole/theme/dialog refresh is queued behind it.
-    #[inline]
+    /// A flight, queued refresh or unsuccessful take still needs delivery.
     pub fn has_pending_revision(&self) -> bool {
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
@@ -107,7 +106,8 @@ impl Session {
         if !self.host_commands.is_empty() {
             return true;
         }
-        self.flight.is_in_flight() || self.pending_theme_refresh || self.need_whole_delta
+        let refresh = self.pending_theme_refresh || self.need_whole_delta;
+        self.take_failed || self.flight.is_in_flight() || refresh
     }
 
     /// Invalidate incremental wire-encoder caches so the next delta must start clean (`LLP 1247.000` D2).
@@ -231,6 +231,7 @@ impl Session {
             self.loan(false, true);
             return Some(&self.delta_buf);
         }
+        self.take_failed = false;
         let rev = {
             let mut chosen = None;
             for _attempt in 0..2 {
@@ -310,6 +311,7 @@ impl Session {
                     }
                     Err(err) => {
                         self.error = err;
+                        self.take_failed = true;
                         return None;
                     }
                 }
@@ -327,11 +329,10 @@ impl Session {
             if whole {
                 self.pending_theme_refresh = false;
                 self.encode_whole_from_snapshot(hdr.revision, hdr.generation);
-            } else {
-                if !self.has_pending_revision() {
-                    return None;
-                }
+            } else if self.has_pending_revision() {
                 self.encode_tail_only(hdr.revision, hdr.generation);
+            } else {
+                return None;
             }
             self.loan(whole, true);
             return Some(&self.delta_buf);

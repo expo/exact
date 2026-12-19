@@ -966,7 +966,7 @@ class ExactActivity : PageActivity() {
         }
     }
 
-    private fun drainOwner(settledFlightSeq: Long = 0L): DrainOutcome {
+    private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
@@ -1174,10 +1174,11 @@ class ExactActivity : PageActivity() {
                 }
             }
         }
-        if (ownerSettleWaiters?.isNotEmpty() == true) {
-            val idleNow = !withheld && Native.inFlightSeq(h) == 0L
-            ownerSettleWaiters?.takeReadyOnNoDelta(settledFlightSeq, idleNow)?.let(::dispatchSettledWaiters)
-        }
+        val inFlight = withheld && Native.inFlightSeq(h) != 0L
+        // A failed measurement has no acknowledgement to wake us. Retry once
+        // behind queued inputs, then let the next edit or measurement resume it.
+        if (withheld && !inFlight && retry) owner.scheduleDrain { drainOwner(settledFlightSeq, retry = false) }
+        ownerSettleWaiters?.takeReadyOnNoDelta(settledFlightSeq, withheld, inFlight)?.let(::dispatchSettledWaiters)
         if (!withheld && settled && !reportedFullyDrawn) {
             // Kept commit-0 hydrated scene may match the live refresh identically (no scene delta
             // on refresh); still reportFullyDrawn() once initial HTTP finishes (`LLP 1240.002` D4).
