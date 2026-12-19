@@ -191,7 +191,7 @@ impl<T: Clone> Directory<T> {
         }
     }
 
-    pub fn get_or_insert_with<E>(
+    pub(crate) fn get_or_insert_with<E>(
         &mut self,
         key: u64,
         make: impl FnOnce() -> Result<T, E>,
@@ -400,6 +400,22 @@ impl<T: Clone> Directory<T> {
 mod tests {
     use super::Directory;
     use alloc::{collections::BTreeMap, vec::Vec};
+
+    #[test]
+    fn lazy_insert_preserves_siblings_and_snapshots_on_refusal() {
+        let mut dir = Directory::default();
+        for k in [0xf0, 0xf3, 0x01] {
+            *dir.get_or_insert_with(k, || Ok::<_, ()>(0)).unwrap() = k;
+        }
+        let held = dir.clone();
+        *dir.get_or_insert_with(0xf0, || Err(())).unwrap() += 1;
+        assert_eq!(dir.get_or_insert_with(0xf2, || Err(())), Err(()));
+        assert_eq!(dir.get(0xf2), None);
+        assert_eq!(dir.get(0xf3), Some(&0xf3));
+        assert_eq!(dir.get(0x01), Some(&0x01));
+        assert_eq!(dir.get(0xf0), Some(&0xf1));
+        assert_eq!(held.get(0xf0), Some(&0xf0));
+    }
 
     #[test]
     fn overlay_matches_replacement_across_sparse_and_dense_prefixes() {

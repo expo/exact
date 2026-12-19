@@ -222,8 +222,8 @@ impl SubArenaTable {
         Ok(())
     }
 
-    /// Remove an empty arena entry while preserving any unacknowledged quarantine
-    /// tuples for accurate `aggregate_sandboxed_slots` debit on `advance_ack`.
+    /// Keep an empty arena's quarantine batches charged until acknowledgement,
+    /// even if the arena ID is reused.
     pub fn unregister(&mut self, id: SubArenaId) -> Result<(), CoreFault> {
         let Some(entry) = self.arenas.get(&id) else {
             return Ok(());
@@ -1025,13 +1025,22 @@ mod tests {
         table.advance_ack(ep);
 
         // Same-length edits keep bytes_used exact and roll back cleanly.
-        let _ = table.run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
+        let refused = table.run_turn(&mut session, sb, SubArenaProfile::Sandboxed, |t| {
             t.set_text(slots[0], "wxyz")?;
+            assert!(t.undo.is_empty());
             t.remove(slots[1])?;
             t.remove(slots[2])?;
             t.remove(slots[3])?;
+            assert_eq!(t.table.quarantined.len(), 1);
+            assert_eq!(t.table.quarantined[0].count, 3);
             Err::<(), _>(CoreFault::BudgetExceeded)
         });
+        assert_eq!(
+            refused,
+            Err(CoreVerdict::Refused(crate::RefusalCause::Fault(
+                CoreFault::BudgetExceeded
+            )))
+        );
         assert_eq!(table.live_slots(sb), 16);
         assert_eq!(table.bytes_used(sb), 16 * 4);
         assert_eq!(table.quarantined.len(), 0);

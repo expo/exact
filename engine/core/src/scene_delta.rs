@@ -526,8 +526,8 @@ impl ReaderProjection {
     fn directed_slot(&self, slot: u32) -> bool {
         self.directed.as_ref().is_some_and(|d| d.contains(slot))
     }
-    pub(crate) fn for_each_node(&self, mut f: impl FnMut(&TextNode) -> bool) -> bool {
-        self.nodes.for_each_while(|node| f(node))
+    pub(crate) fn for_each_node(&self, f: impl FnMut(&TextNode) -> bool) -> bool {
+        self.nodes.for_each_while(f)
     }
     pub(crate) fn matches_row(
         &self,
@@ -1295,6 +1295,8 @@ impl crate::CoreSession {
 
     /// Visit every directed pending edit and changed parent without cloning rows.
     /// A root change or promotion returns `None`. The first `false` stops the visit.
+    /// Keep earlier revisions alive while a callback borrows a created or updated
+    /// row. Releasing their rows can require a mutable borrow of the same pool.
     pub fn visit_pending(&self, mut visit: impl FnMut(PendingItem<'_>) -> bool) -> Option<bool> {
         let pending = &self.scene.pending;
         // A visitor may release a frozen delta that shares these directory pools.

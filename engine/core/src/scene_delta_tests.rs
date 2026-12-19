@@ -78,6 +78,9 @@ fn changing_one_sparse_page_keeps_ranks_in_its_siblings() {
         assert_eq!((t.len(), t.rank(4095), t.select(5)), (6, 4, Some(65535)));
         assert_eq!((t.get(255), t.select(2)), (None, Some(22)));
     }
+    let mut cursor = removed.iter();
+    let walked: Vec<_> = core::iter::from_fn(|| cursor.next_mapped(|&slot| slot)).collect();
+    assert_eq!(walked, [0, 15, 22, 256, 4095, 65535]);
     assert_eq!((held.get(255), held.select(2)), (Some(255), Some(16)));
 }
 
@@ -367,28 +370,31 @@ fn cursor_encoding_coalesced_splices_and_property_dedup_match_semantics() {
     assert!(p2.identical(&p3));
 
     let rev = session.take_revision().unwrap();
-    let encoded = rev.delta.encode().unwrap();
-    let records: Vec<_> = rev.delta.records().collect();
-    let splices: Vec<_> = rev.delta.child_splices().collect();
-    assert_eq!(records.len(), 1 + 8 * 3);
-    assert_eq!(splices.len(), 1 + 8);
-    assert!(!encoded.is_empty());
-
-    // Preorder traversal matches exact tree order.
-    let pre: Vec<SlotId> = session
+    let expected = core::iter::once(root).chain(
+        cards
+            .iter()
+            .zip(&leaves)
+            .flat_map(|(&card, &(a, b))| [card, a, b]),
+    );
+    assert!(rev
+        .delta
+        .records()
+        .map(|(edit, _)| edit.id())
+        .eq(expected.clone()));
+    assert!(session
         .reader()
         .preorder(&[root])
         .map(|r| r.unwrap().0.id)
-        .collect();
-    assert_eq!(pre.len(), 1 + 8 * 3);
-    assert_eq!(pre[0], root);
+        .eq(expected));
+    assert_eq!(rev.delta.child_splices().count(), 1 + cards.len());
+    assert!(!rev.delta.encode().unwrap().is_empty());
 
     let ep = rev.epoch;
     drop(rev);
     session.acknowledge(ep).unwrap();
 
     // Mutating one deduplicated card leaves its peer intact; refusal rolls back cleanly.
-    let _ = session.turn(|t| {
+    let refused = session.turn(|t| {
         t.set_style_choice(cards[2], 1, 9)?;
         assert!(t.has_dialog_target("modal-1", 99, crate::DialogTarget::Modal));
         t.remove(leaves[3].1)?;
@@ -396,26 +402,25 @@ fn cursor_encoding_coalesced_splices_and_property_dedup_match_semantics() {
         let sites = t.split_sites(98, 99);
         assert_eq!(sites.keyed, alloc::vec![(cards[0], 42)]);
         assert_eq!(sites.outlets, alloc::vec![cards[1]]);
-        Err::<(), _>(CoreFault::InvalidPlan)
+        let stale = SlotId {
+            generation: cards[2].generation + 1,
+            ..cards[2]
+        };
+        t.set_style_choice(stale, 1, 7)
     });
     assert_eq!(
-        session
-            .reader()
-            .get(cards[2])
-            .unwrap()
-            .properties
-            .style_choice(1),
-        Some(2)
+        refused,
+        Err(crate::CoreVerdict::Refused(crate::RefusalCause::Fault(
+            CoreFault::StaleSlot
+        )))
     );
-    assert_eq!(
-        session
-            .reader()
-            .get(cards[3])
-            .unwrap()
-            .properties
-            .style_choice(1),
-        Some(2)
-    );
+    assert!(session.take_revision().is_none());
+    let choice = |session: &crate::CoreSession, id| {
+        session.reader().get(id).unwrap().properties.style_choice(1)
+    };
+    for &id in &cards[2..4] {
+        assert_eq!(choice(&session, id), Some(2));
+    }
 
     session
         .turn(|t| {
@@ -423,24 +428,8 @@ fn cursor_encoding_coalesced_splices_and_property_dedup_match_semantics() {
             t.set_text(leaves[0].0, "edited")
         })
         .unwrap();
-    assert_eq!(
-        session
-            .reader()
-            .get(cards[2])
-            .unwrap()
-            .properties
-            .style_choice(1),
-        Some(9)
-    );
-    assert_eq!(
-        session
-            .reader()
-            .get(cards[3])
-            .unwrap()
-            .properties
-            .style_choice(1),
-        Some(2)
-    );
+    assert_eq!(choice(&session, cards[2]), Some(9));
+    assert_eq!(choice(&session, cards[3]), Some(2));
     let mut visited = Vec::new();
     assert_eq!(
         session.visit_pending(|item| {
