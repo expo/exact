@@ -1289,7 +1289,7 @@ impl Session {
             node_entries,
             host_dark,
             ignore_colour_scope,
-            &mut self.live_gradients,
+            &mut self.gradient_schemes,
         );
         #[cfg(all(exact_native, exact_dialogs))]
         {

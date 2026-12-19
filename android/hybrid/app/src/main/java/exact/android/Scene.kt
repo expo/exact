@@ -432,7 +432,7 @@ class SceneState : ScrollSnapHost() {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
-        if (EXACT_GRADIENTS_ENABLED) gradients.clear()
+        if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -1231,7 +1231,7 @@ class SceneState : ScrollSnapHost() {
             if (trackNativeViews) nvLayoutTouched = true
             if (trackAx) axTopologyChanged = true
         }
-        if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this)) {
+        if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
         dialogTailHook?.invoke(buf)

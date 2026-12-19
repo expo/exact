@@ -1,20 +1,13 @@
 package exact.android
 
-import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.graphics.Shader
 import java.nio.ByteBuffer
 
 internal const val EXACT_GRADIENTS_ENABLED: Boolean = true
 
-/**
- * Session-scoped `Table::LinearGradient` (`EXGR`) decoder, shader cache, and HWUI painter
- * compiled into Android APKs declaring `background-image` gradients (`--has-gradients == 1`,
- * `P9`, `P12`).
- */
+/** A scene keeps one shader per gradient at its last painted size. */
 internal class ExactGradients {
     private class Entry(
         val startX: Float,
@@ -60,7 +53,7 @@ internal class ExactGradients {
         }
     }
 
-    private val entries = HashMap<Int, Entry>(16)
+    private var entries = HashMap<Int, Entry>(16)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
     fun clear() {
@@ -85,56 +78,16 @@ internal class ExactGradients {
         return paint
     }
 
-    fun draw(
-        canvas: Canvas,
-        node: SceneNode,
-        wPx: Float,
-        hPx: Float,
-        density: Float,
-        hasRadius: Boolean,
-        tmpRectF: RectF,
-        tmpPath: Path,
-        tmpRadii: FloatArray,
-    ) {
-        val gradPaint = paintFor(node.id, wPx, hPx) ?: return
-        if (hasRadius) {
-            if (node.radiusTL == node.radiusTR &&
-                node.radiusTR == node.radiusBR &&
-                node.radiusBR == node.radiusBL
-            ) {
-                val r = node.radiusTL * density
-                canvas.drawRoundRect(0f, 0f, wPx, hPx, r, r, gradPaint)
-            } else {
-                tmpPath.rewind()
-                tmpRectF.set(0f, 0f, wPx, hPx)
-                val tl = node.radiusTL * density
-                val tr = node.radiusTR * density
-                val br = node.radiusBR * density
-                val bl = node.radiusBL * density
-                tmpRadii[0] = tl; tmpRadii[1] = tl
-                tmpRadii[2] = tr; tmpRadii[3] = tr
-                tmpRadii[4] = br; tmpRadii[5] = br
-                tmpRadii[6] = bl; tmpRadii[7] = bl
-                tmpPath.addRoundRect(tmpRectF, tmpRadii, Path.Direction.CW)
-                canvas.drawPath(tmpPath, gradPaint)
-            }
-        } else {
-            canvas.drawRect(0f, 0f, wPx, hPx, gradPaint)
-        }
-        gradPaint.shader = null
-    }
-
-    fun applyTail(buf: ByteBuffer, scene: SceneState): Boolean {
-        if (buf.remaining() < 4) return false
-        val startPos = buf.position()
-        if (buf.int != GRADIENT_TAIL_MAGIC) {
-            buf.position(startPos)
+    // A whole scene can reuse unchanged shaders. An omitted table means it has no gradients.
+    fun applyTail(buf: ByteBuffer, scene: SceneState, whole: Boolean): Boolean {
+        if (buf.remaining() < 4 || buf.getInt(buf.position()) != GRADIENT_TAIL_MAGIC) {
+            if (whole) clear()
             return false
         }
+        buf.int
         check(buf.remaining() >= 9) { "truncated EXGR gradient tail header" }
         val flags = buf.get().toInt() and 0xFF
-        check(flags in 0..1) { "unknown EXGR flags $flags" }
-        val whole = flags != 0
+        check(flags == (if (whole) 1 else 0)) { "invalid EXGR flags $flags for whole=$whole" }
         val remCount = buf.int
         check(remCount >= 0 && remCount <= buf.remaining() / 4) {
             "truncated EXGR removals: count=$remCount remaining=${buf.remaining()}"
@@ -175,46 +128,26 @@ internal class ExactGradients {
             upsertEntries[i] = Entry(sx, sy, ex, ey, positions, colors, allOpaque)
         }
 
+        val next = if (whole) HashMap<Int, Entry>(upsertCount) else entries
         var coverageChanged = false
-        if (whole) {
-            val next = HashMap<Int, Entry>(upsertCount.coerceAtLeast(16))
-            for (i in 0 until upsertCount) {
-                val id = upsertIds[i]
-                val incoming = upsertEntries[i]!!
-                val prev = entries.remove(id)
-                if (prev != null && prev.sameSpec(incoming)) {
-                    next[id] = prev
-                } else {
-                    next[id] = incoming
-                    scene.markEnclosingRowDirty(id)
-                    if (incoming.changesCoverage(prev)) coverageChanged = true
-                }
-            }
-            for ((staleId, staleEntry) in entries) {
-                scene.markEnclosingRowDirty(staleId)
-                if (staleEntry.painted) coverageChanged = true
-            }
-            entries.clear()
-            entries.putAll(next)
-        } else {
-            for (id in removed) {
-                val prev = entries.remove(id)
-                if (prev != null) {
-                    scene.markEnclosingRowDirty(id)
-                    if (prev.painted) coverageChanged = true
-                }
-            }
-            for (i in 0 until upsertCount) {
-                val id = upsertIds[i]
-                val incoming = upsertEntries[i]!!
-                val prev = entries[id]
-                if (prev == null || !prev.sameSpec(incoming)) {
-                    entries[id] = incoming
-                    scene.markEnclosingRowDirty(id)
-                    if (incoming.changesCoverage(prev)) coverageChanged = true
-                }
+        for (id in removed) {
+            val prev = next.remove(id) ?: continue
+            scene.markEnclosingRowDirty(id)
+            if (prev.painted) coverageChanged = true
+        }
+        for (i in 0 until upsertCount) {
+            val id = upsertIds[i]
+            val incoming = upsertEntries[i]!!
+            val prev = entries[id]
+            if (prev != null && prev.sameSpec(incoming)) {
+                if (whole) next[id] = prev
+            } else {
+                next[id] = incoming
+                scene.markEnclosingRowDirty(id)
+                if (incoming.changesCoverage(prev)) coverageChanged = true
             }
         }
+        entries = next
         if (coverageChanged && scene.trackAccessibilityChanges) {
             scene.axTopologyChanged = true
         }

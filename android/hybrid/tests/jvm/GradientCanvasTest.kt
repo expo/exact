@@ -288,11 +288,19 @@ object GradientCanvasTest {
         requireTrue(scene.coveredByLaterSibling(1, 0f, 0f, 100f, 100f, cache = OcclusionSyncCache())) {
             "the native occlusion index includes opaque gradients"
         }
+        val parent = SceneNode(4).apply {
+            width = 100f
+            height = 100f
+            children = intArrayOf(3)
+        }
+        fun skipsParentFill() = isNodeOccludedByOpaqueChild(scene, parent, false, 0, false) { null }
+        requireTrue(skipsParentFill()) { "an opaque child gradient covers the parent fill" }
         checkHit(-1)
         scene.trackNativeViews = true
         val before = scene.nativeViewLayoutSeq
         val clear = encodeExgrTail(whole = false, removals = intArrayOf(3))
         scene.applyDelta(buildDeltaFrame(2L, false, scene.roots, emptyList(), tail = clear))
+        requireTrue(!skipsParentFill()) { "removing the gradient reveals the parent fill" }
         requireTrue(scene.nativeViewLayoutSeq != before) { "removing only the gradient invalidates native occlusion" }
         requireTrue(!scene.coveredByLaterSibling(1, 0f, 0f, 100f, 100f)) {
             "translucent scrim gradient must not occlude earlier sibling"
@@ -461,9 +469,9 @@ object GradientCanvasTest {
         requireTrue(s3 === s1) { "identical EXGR upsert must retain cached Shader" }
         requireTrue(!scene.nodes[1]!!.renderDirty) { "identical EXGR upsert must not dirty RenderNode" }
 
-        // Direct whole-tail re-apply with identical spec also preserves cached shader.
-        val wholeBuf = ByteBuffer.wrap(encodeExgrTail(whole = true, upserts = listOf(row))).order(ByteOrder.LITTLE_ENDIAN)
-        scene.gradients.applyTail(wholeBuf, scene)
+        val boxes = listOf(TestBoxSpec(1, 100f, 80f))
+        val same = encodeExgrTail(whole = true, upserts = listOf(row))
+        scene.applyDelta(buildDeltaFrame(3L, true, intArrayOf(1), boxes, tail = same))
         requireTrue(scene.gradients.paintFor(1, 100f, 80f)!!.shader === s1) {
             "whole EXGR tail with identical spec must retain cached Shader"
         }
@@ -479,7 +487,7 @@ object GradientCanvasTest {
         val changed = TestGradientRow(1, 0f, 0f, 1f, 1f, listOf(0f to 0xFF00FF00.toInt(), 1f to 0xFF0000FF.toInt()))
         scene.applyDelta(
             buildDeltaFrame(
-                revision = 3L,
+                revision = 4L,
                 whole = false,
                 roots = intArrayOf(1),
                 boxes = emptyList(),
@@ -488,6 +496,8 @@ object GradientCanvasTest {
         )
         val sChanged = scene.gradients.paintFor(1, 200f, 80f)!!.shader
         requireTrue(sChanged != null && sChanged !== sResized) { "changed colors must rebuild LinearGradient Shader" }
+        scene.applyDelta(buildDeltaFrame(5L, true, intArrayOf(1), boxes))
+        requireTrue(!scene.gradients.hasGradient(1)) { "whole scene without a gradient must evict the old shader" }
     }
 
     private fun testRemovalsAndMalformedExgrFailClosed() {
@@ -546,7 +556,7 @@ object GradientCanvasTest {
         fun expectFail(label: String, bytes: ByteArray) {
             var threw = false
             try {
-                scene.gradients.applyTail(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), scene)
+                scene.gradients.applyTail(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), scene, whole = true)
             } catch (_: IllegalStateException) {
                 threw = true
             }
@@ -554,6 +564,7 @@ object GradientCanvasTest {
         }
         expectFail("truncated", valid.copyOf(valid.size - 1))
         expectFail("bad flags", valid.clone().also { it[4] = 2 })
+        expectFail("incremental table in a whole scene", valid.clone().also { it[4] = 0 })
         expectFail("stop count 1", valid.clone().also { it[33] = 1 })
         expectFail("stop count 17", valid.clone().also { it[33] = 17 })
         val nanBytes = valid.clone()

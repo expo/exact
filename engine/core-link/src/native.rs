@@ -432,26 +432,18 @@ pub(super) fn require_presenters(
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }
     let host = native_target.map(|t| t.host);
-    let presents_gradient = match host {
-        Some(AdmissionHost::UIKit | AdmissionHost::AppKit) => scene.is_some(),
-        Some(AdmissionHost::AndroidCanvas) => true,
-        _ => false,
-    };
-    if !presents_gradient && super::plan_uses_gradient(p) {
+    let canvas = host == Some(AdmissionHost::AndroidCanvas);
+    let apple = matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
+    let presents_gradients_and_rotation = canvas || (apple && scene.is_some());
+    if !presents_gradients_and_rotation && super::plan_uses_gradient(p) {
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
-    if host == Some(AdmissionHost::AndroidCanvas) {
+    if canvas {
         if let Some(issue) = android_style_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
     }
-    // The metric column alone cannot supply a transform presenter.
-    let presents_rotation = match host {
-        Some(AdmissionHost::UIKit | AdmissionHost::AppKit) => scene.is_some(),
-        Some(AdmissionHost::AndroidCanvas) => true,
-        _ => false,
-    };
-    if !presents_rotation
+    if !presents_gradients_and_rotation
         && p.bindings
             .iter()
             .any(|b| exact_core_plan::presentation::rotates(&b))

@@ -85,7 +85,7 @@ impl Session {
         #[cfg(all(exact_native, exact_transforms))]
         self.live_transforms.clear();
         #[cfg(all(exact_native, exact_gradients))]
-        self.live_gradients.clear();
+        self.gradient_schemes.clear();
         #[cfg(all(exact_native, exact_dialogs))]
         self.dialogs.clear_cache();
         #[cfg(all(exact_native, exact_scene_admission))]

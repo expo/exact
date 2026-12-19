@@ -44,6 +44,7 @@ fn android_canvas_admits_published_linear_gradients_and_refuses_unsupported_form
             true,
             true,
         ),
+        ("linear-gradient(to top right, white, transparent)", true, true),
         ("none", true, false),
         ("radial-gradient(red, green)", false, false),
         ("conic-gradient(red, blue)", false, false),
@@ -81,6 +82,20 @@ fn android_canvas_admits_published_linear_gradients_and_refuses_unsupported_form
             );
         }
     }
+    // Out-of-range stop positions are already rejected by Contract lowering.
+    for out_of_range in [
+        "linear-gradient(red -10%, green 100%)",
+        "linear-gradient(red 0%, green 110%)",
+    ] {
+        let src = format!(
+            "component App:\n  view:\n    view width=120 height=60 background-image=\"{out_of_range}\"\n"
+        );
+        assert!(
+            contract::compile(&src).is_err(),
+            "out-of-range stop `{out_of_range}` must be refused"
+        );
+    }
+
     let on_text = contract::compile(
         "component App:\n  view:\n    text \"Hi\" background-image=\"linear-gradient(#000, #fff)\"\n",
     )

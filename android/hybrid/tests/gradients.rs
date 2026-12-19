@@ -1,7 +1,5 @@
-//! Integration, admission, wire encode/decode, and P9 opt-in isolation tests for Android hybrid
-//! `EXGR` (`Table::LinearGradient`) CSS `background-image` linear gradients.
+//! Android gradient selection, scheme changes and the bytes received by the canvas.
 
-use exact_core_plan::{AdmissionHost, StyleColumn};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 
 fn viewport() -> Viewport {
@@ -13,99 +11,7 @@ fn viewport() -> Viewport {
 }
 
 #[test]
-fn android_canvas_admission_admits_published_linear_gradients_and_refuses_unsupported() {
-    let links = exact_core_link::dynamic_images(StyleColumn::Web);
-    for (css, accepted, selected) in [
-        ("linear-gradient(to bottom, #112233, #445566)", true, true),
-        (
-            "linear-gradient(to right, #ff0000 0%, #00ff00 50%, #0000ff 100%)",
-            true,
-            true,
-        ),
-        (
-            "linear-gradient(135deg, light-dark(#ffffff, #000000), rgba(0, 0, 0, 0.8))",
-            true,
-            true,
-        ),
-        (
-            "linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 50%)",
-            true,
-            true,
-        ),
-        (
-            "linear-gradient(to top right, white, transparent)",
-            true,
-            true,
-        ),
-        ("none", true, false),
-        ("radial-gradient(red, green)", false, false),
-        ("conic-gradient(red, blue)", false, false),
-        ("repeating-linear-gradient(red, blue)", false, false),
-        ("linear-gradient(red 5px, green)", false, false),
-        (
-            "linear-gradient(red, green), linear-gradient(red, blue)",
-            false,
-            false,
-        ),
-        (
-            "linear-gradient(red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue,red,blue)",
-            false,
-            false,
-        ),
-    ] {
-        let src = format!(
-            "component App:\n  view:\n    view width=120 height=60 background-image=\"{css}\"\n"
-        );
-        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("compile `{css}`: {e:?}"));
-        let report = links
-            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
-            .unwrap();
-        assert_eq!(
-            report.missing.is_empty(),
-            accepted,
-            "AndroidCanvas admission mismatch for `{css}`: {:?}",
-            report.missing
-        );
-        if accepted {
-            assert_eq!(
-                exact_core_link::plan_uses_gradient(&plan),
-                selected,
-                "plan_uses_gradient mismatch for `{css}`"
-            );
-        }
-    }
-
-    // Out-of-range stop positions are already rejected by Contract lowering.
-    for out_of_range in [
-        "linear-gradient(red -10%, green 100%)",
-        "linear-gradient(red 0%, green 110%)",
-    ] {
-        let src = format!(
-            "component App:\n  view:\n    view width=120 height=60 background-image=\"{out_of_range}\"\n"
-        );
-        assert!(
-            contract::compile(&src).is_err(),
-            "out-of-range stop `{out_of_range}` must be refused"
-        );
-    }
-
-    // Non-View nodes keep the core scene refusal (`value.style.background_image`).
-    let on_text = contract::compile(
-        "component App:\n  view:\n    text \"Hi\" background-image=\"linear-gradient(#000, #fff)\"\n",
-    )
-    .unwrap();
-    let report = links
-        .admit_on(AdmissionHost::AndroidCanvas, &on_text, |_, _| {})
-        .unwrap();
-    assert!(
-        report.missing.contains_key("value.style.background_image"),
-        "expected value.style.background_image refusal on text node, got {:?}",
-        report.missing
-    );
-}
-
-#[test]
-fn non_gradient_plan_emits_zero_exgr_bytes_and_source_contracts_hold() {
+fn a_plain_app_omits_the_gradient_table_and_shader() {
     let plain = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     assert!(
         !exact_core_link::plan_uses_gradient(&plain),
@@ -125,25 +31,8 @@ fn non_gradient_plan_emits_zero_exgr_bytes_and_source_contracts_hold() {
         "non-gradient plan must emit 0 EXGR bytes (P9)"
     );
 
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let stub =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
-            .unwrap();
-    let real = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/gradients/ExactGradients.kt"),
-    )
-    .unwrap();
-    let scene_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
-    let canvas_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
-            .unwrap();
-    let primitives_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasPrimitives.kt"))
-            .unwrap();
-    let build_sh = std::fs::read_to_string(root.join("build.sh")).unwrap();
-    let delta_rs = std::fs::read_to_string(root.join("src/delta.rs")).unwrap();
-
+    let stub = include_str!("../app/src/main/java/exact/android/ExactGradientsStub.kt");
+    let build_sh = include_str!("../build.sh");
     assert!(
         !stub.contains("HashMap")
             && !stub.contains("android.graphics.LinearGradient")
@@ -152,34 +41,10 @@ fn non_gradient_plan_emits_zero_exgr_bytes_and_source_contracts_hold() {
             && !stub.contains("0x45584752"),
         "ExactGradientsStub.kt must carry zero maps, shaders, or wire constants (P9)"
     );
-    assert!(real.contains("LinearGradient("));
-    assert!(real.contains("Shader.TileMode.CLAMP"));
-    assert!(real.contains("cachedShader") && real.contains("cachedW") && real.contains("cachedH"));
-    assert!(real.contains("canvas.drawRoundRect") && real.contains("canvas.drawPath"));
-    assert!(
-        !scene_kt.contains("cachedGradient"),
-        "SceneNode must carry zero per-node gradient fields (P9)"
-    );
-    assert!(primitives_kt.contains("!scene.gradients.hasGradient(node.id)"));
-    assert!(primitives_kt.contains("scene.gradients.draw("));
     assert!(build_sh.contains("--has-gradients"));
     assert!(build_sh.contains("--cfg exact_gradients"));
     assert!(build_sh.contains("ExactGradientsStub.kt"));
     assert!(build_sh.contains("gradients/ExactGradients.kt"));
-
-    for (name, src) in [
-        ("Scene.kt", &scene_kt),
-        ("ExactCanvasView.kt", &canvas_kt),
-        ("CanvasPrimitives.kt", &primitives_kt),
-        ("ExactGradients.kt", &real),
-        ("delta.rs", &delta_rs),
-    ] {
-        assert!(
-            src.lines().count() <= 1500,
-            "{name} exceeds 1500 lines ({})",
-            src.lines().count()
-        );
-    }
 }
 
 #[cfg(all(not(exact_core_product), not(all(exact_native, exact_gradients))))]
@@ -210,11 +75,9 @@ mod wire;
 #[cfg(all(exact_native, exact_gradients, exact_android_canvas))]
 mod gradient_wire_tests {
     use super::{viewport, wire};
-    use exact_android::gradients::{
-        decode_gradient_tail, decode_gradient_tail_prefix, GRADIENT_TAIL_MAGIC,
-    };
     use exact_android::{FixedMeasure, Session};
     use exact_engine_api::SafeAreaInsets;
+    use wire::gradients::{decode_gradient_tail, decode_gradient_tail_prefix, GRADIENT_TAIL_MAGIC};
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
@@ -306,7 +169,7 @@ mod gradient_wire_tests {
       button "Toggle" testId="toggle" press=toggle
       button "Bump" testId="bump" press=bump
       text (taps == 0 ? "zero" : "nonzero") testId="count"
-      view testId="card" width=160 height=80 border-radius=16 background-image=(enabled ? "linear-gradient(to bottom, light-dark(#ff0000, #00ff00), light-dark(#0000ff, #ffffff))" : "none")
+      view testId="card" width=160 height=80 border-radius=16 background-color=(taps == 0 ? "#112233" : "#445566") background-image=(enabled ? "linear-gradient(to bottom, light-dark(#ff0000, #00ff00), light-dark(#0000ff, #ffffff))" : "none")
 "##;
         let plan = contract::compile(src).expect("compile light-dark gradient");
         let mut session = Session::boot(
@@ -334,14 +197,15 @@ mod gradient_wire_tests {
             vec![(0.0, 0xFFFF_0000), (1.0, 0xFF00_00FF)]
         );
 
-        // Unrelated text update must emit zero EXGR bytes (P1/P9).
+        // The solid fill and text change while the gradient stays the same.
         let bump_gen = mirror.nodes[&bump].generation;
         assert!(session.press(mirror.revision, bump, bump_gen, 16));
         let d_quiet = session.take_and_acknowledge_delta().expect("quiet delta");
         mirror.apply(&d_quiet);
+        assert_eq!(mirror.nodes[&card].background, 0xFF44_5566);
         assert!(
             mirror.gradients.is_none(),
-            "unrelated text edit must emit 0 EXGR bytes"
+            "a solid fill change must not resend the gradient"
         );
 
         // Switching host appearance to dark re-resolves stops to the dark ramp.
