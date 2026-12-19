@@ -44,7 +44,7 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
             && after_launch.contains("loadMacLaunchPlan("),
         "launchParts.start() must precede plan loading and unwind on missing plan"
     );
-    assert!(window.contains("win.backgroundColor = .windowBackgroundColor"));
+    assert!(setup.contains("backgroundColor = .windowBackgroundColor"));
     assert!(!include_str!("../src/calls.rs").contains("Bundle.main.url(forResource: \"app\""));
 }
 

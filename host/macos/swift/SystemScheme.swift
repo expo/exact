@@ -1,8 +1,6 @@
 import AppKit
 
-struct SchemeReading: Equatable {
-  var dark: Bool?
-}
+struct SchemeReading: Equatable { var dark: Bool? }
 
 struct SchemeObservation {
   var observation: NSKeyValueObservation?
