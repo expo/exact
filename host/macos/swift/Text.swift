@@ -561,9 +561,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
   private var boxPaint: LabelPaint?
   // A new configuration can arrive before AppKit draws the previous one.
   private var paintedBox = false
-  private var cachedSize: CGSize = .zero
-  private var cachedAppearance: NSAppearance?
-  private var cachedScale: CGFloat = 0
+  private var raster: (size: CGSize, scale: CGFloat, appearance: NSAppearance)?
 
   override var wantsUpdateLayer: Bool { true }
 
@@ -571,7 +569,6 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
     MacParagraph.reader(self)?.removeFromSuperview()
     backgroundTransition.reset()
     (label, axHidden, boxPaint) = (nil, false, nil)
-    (cachedSize, cachedScale) = (.zero, 0)
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
     invalidateImage()
@@ -618,7 +615,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
 
   private func invalidateImage() {
     inlineHits = MacInlineHits()
-    cachedAppearance = nil
+    raster = nil
     needsDisplay = true
   }
 
@@ -678,8 +675,8 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     let scale = rasterScale
-    if scale != cachedScale { layer?.contentsScale = scale }
-    if macCoreOffMain || scale != cachedScale { invalidateImage() }
+    if scale != raster?.scale { layer?.contentsScale = scale }
+    if macCoreOffMain || scale != raster?.scale { invalidateImage() }
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -695,7 +692,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       edgeLayers?.layout(self)
       return
     }
-    if layer?.contents == nil || cachedSize != bounds.size || cachedScale != rasterScale {
+    if layer?.contents == nil || raster?.size != bounds.size || raster?.scale != rasterScale {
       needsDisplay = true
     }
   }
@@ -733,7 +730,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
     } else {
       space = CGColorSpaceCreateDeviceRGB()
     }
-    if cachedSize == bounds.size && cachedScale == scale && cachedAppearance === drawing,
+    if let raster, raster.size == bounds.size, raster.scale == scale, raster.appearance === drawing,
       let raw = layer.contents, CFGetTypeID(raw as CFTypeRef) == CGImage.typeID,
       !macCoreOffMain || (raw as! CGImage).colorSpace == space
     {
@@ -747,9 +744,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor : macLabelInk(drawing)
     let draw = { self.drawText(label, ink, scale, space) }
     let img = boxPaint == nil ? appRowImage(self, label, ink, scale, space, draw) : draw()
-    cachedSize = bounds.size
-    cachedAppearance = drawing
-    cachedScale = scale
+    raster = (bounds.size, scale, drawing)
     layer.contentsScale = scale
     // On flipped `NSView` (`layer.isGeometryFlipped == true`), `.bottomLeft` pins row 0 (top of
     // the upright `CGImage`) to the top-left of the view (`y = 0`).
