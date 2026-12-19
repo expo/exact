@@ -129,8 +129,20 @@ pub(crate) struct Effects {
     animated_records: Vec<(Option<ViewId>, Owner, u32)>,
     pub(super) translucency: bool,
     patterns: u32,
-    pub(super) no_dither_discard: bool,
+    pub(crate) dither: Option<&'static Dither>,
 }
+
+pub(crate) struct Dither {
+    #[cfg(not(exact_baked_shaders))]
+    pub text: &'static str,
+    pub entries: [&'static str; 2],
+}
+
+pub(crate) static DITHER: Dither = Dither {
+    #[cfg(not(exact_baked_shaders))]
+    text: crate::text::shader!("dither_depth.wgsl"),
+    entries: ["fx_opaque_depth", "fx_cutout_depth"],
+};
 
 pub(crate) struct Hooks {
     pub register: fn(&mut Effects, &mut Registrar<'_>, &mut Option<PayloadId>, &[u8; 128]),
@@ -156,7 +168,7 @@ pub(crate) fn hooks<const PATTERNS: bool>() -> &'static Hooks {
 
 #[cfg(not(exact_baked_shaders))]
 fn apply_translucency(text: &mut String) {
-    text.push_str(TRANSLUCENCY_WGSL);
+    text.push_str(crate::text::shader!("translucency.wgsl"));
     *text = text
         .replaced("rim: f32,\n}", "rim: f32,\ntranslucency: f32,\n}")
         .replaced(
@@ -169,10 +181,15 @@ fn apply_translucency(text: &mut String) {
         );
 }
 
-#[cfg(not(exact_baked_shaders))]
-const TRANSLUCENCY_WGSL: &str = include_str!("translucency.wgsl");
-
 impl Effects {
+    #[inline(always)]
+    pub(crate) fn new() -> Self {
+        Self {
+            dither: Some(&DITHER),
+            ..Self::default()
+        }
+    }
+
     // Overrides can change scale and strength, but never the registered pattern.
     pub(crate) fn include(&mut self, pattern: SurfacePattern) {
         use SurfacePattern::*;
@@ -206,7 +223,7 @@ impl Effects {
         if self.translucency {
             r.shader_part(15, &[1]);
         }
-        if self.no_dither_discard {
+        if self.dither.is_none() {
             r.shader_part(16, &[1]);
         }
         self.atmo = Some(atmo);
@@ -232,7 +249,7 @@ impl Effects {
                 branches.push_str(&format!("if (pat == {id}u) {{\n{body}}}\n"));
             }
         }
-        let mut apply = String::from("let inv_s = 1.0 / pat_scale;\n");
+        let mut apply = String::new();
         if has(Water) {
             apply.push_str(shader!("patterns/water.wgsl"));
         }
@@ -249,7 +266,11 @@ impl Effects {
             );
             apply.push_str("if (pat >= 9u) {\ns = fx_timber(s, world * inv_s, footprint * inv_s, pat, pat_strength);\n}\n");
         }
-        *text = text.replaced("let inv_s = 1.0 / pat_scale;", &apply);
+        let at = find(text, "var strength = 1.0;").expect("surface effect strength");
+        text.insert_str(
+            at,
+            &shader!("patterns/apply.wgsl").replaced("FX_PATTERNS", &apply),
+        );
     }
 
     #[cfg(not(exact_baked_shaders))]
@@ -278,16 +299,6 @@ impl Effects {
         // Hook lit_shade: dithered opacity, procedural PBR patterns, bump normals,
         // grid, animated surface FX, clearcoat, rim, clouds in reflections, and linear fog.
         let over_expr = if has_models { "in.over" } else { "0u" };
-        let base_anchor = if has_models {
-            "let base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;"
-        } else {
-            "let base = m[0].rgb * in.colour.rgb;"
-        };
-        let base_var = if has_models {
-            "var base = m[0].rgb * in.colour.rgb * model_picture(in).rgb;"
-        } else {
-            "var base = m[0].rgb * in.colour.rgb;"
-        };
         let normal_anchor = if has_models {
             "let n = model_normal(in, front, m[5].x, m[6].x);"
         } else {
@@ -299,19 +310,17 @@ impl Effects {
             "let fx_n_geom = lit_normal(in, front);"
         };
         *text = text
-            .replaced(base_anchor, base_var)
+            .replaced("let base = m[0].rgb", "var base = m[0].rgb")
             .replaced("let metallic = m[1].w;", "var metallic = m[1].w;")
             .replaced(
                 "let rough = clamp(m[2].x, 0.045, 1.0);",
                 "var rough = clamp(m[2].x, 0.045, 1.0);",
             )
             .replaced("let alpha = rough * rough;", "");
-        let dither_line = if self.no_dither_discard {
-            String::new()
+        let dither_line = if self.dither.is_some() {
+            "if (fx_dither_discard(in)) { discard; }\n    "
         } else {
-            format!(
-                "if (fx_dither_discard(in.position.xy, in.world, m, {over_expr})) {{ discard; }}\n    "
-            )
+            ""
         };
         let after_normal = format!(
             "{normal_geom}\n    {dither_line}let fx_s = fx_eval_surface(in.world, fx_n_geom, m, base, m[1].rgb, metallic, rough, {over_expr});\n    base = fx_s.base;\n    metallic = fx_s.metallic;\n    rough = clamp(fx_s.roughness, 0.045, 1.0);\n    let alpha = rough * rough;\n    let n = fx_s.normal;"

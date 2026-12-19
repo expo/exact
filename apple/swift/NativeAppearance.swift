@@ -1,7 +1,6 @@
 import UIKit
 
-@inline(__always)
-private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 
 private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
   var at: UIView? = view
@@ -73,7 +72,7 @@ extension SessionView {
         applyTextAreaGate(self, view, enabled: enabled, node: n)
       }
       #if BUTTON
-        if let button = view as? SceneButton {
+        if let button = view as? SceneButton, button.configuration == nil {
           let styled = r?.disabled_styled == 1
           (button.adjustsImageWhenDisabled, button.tintAdjustmentMode) = (
             !styled, styled ? .normal : .automatic

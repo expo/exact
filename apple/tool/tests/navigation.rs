@@ -5,6 +5,10 @@ mod applier_helpers;
 mod hourly;
 #[path = "navigation/modal_sheet_bounds.rs"]
 mod modal_sheet_bounds;
+#[path = "navigation/readouts.rs"]
+mod readouts;
+#[path = "navigation/tabs_insets_headers.rs"]
+mod tabs_insets_headers;
 use exact_apple_tool::{
     build::{self, Options, Product},
     root,
@@ -12,6 +16,63 @@ use exact_apple_tool::{
     Result,
 };
 use std::fs;
+#[cfg(target_os = "macos")]
+#[test]
+fn navigation_observers_visit_only_loaded_modules_of_the_live_session() {
+    use std::{path::Path, process::Command};
+
+    let apple = root().join("apple");
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("ObserverProbe");
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "macosx", "--show-sdk-path"])
+        .output()
+        .unwrap();
+    assert!(sdk.status.success());
+    let sdk = String::from_utf8(sdk.stdout).unwrap();
+    let ios = Path::new(sdk.trim()).join("System/iOSSupport");
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let links = dir.path().join("Links.swift");
+    let hook = exact_apple_tool::build::native_views::NAVIGATION_ITEM_HOOK;
+    fs::write(&links, format!("import UIKit\n{hook}")).unwrap();
+    let build = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-parse-as-library",
+            "-target",
+            &format!("{arch}-apple-ios17.0-macabi"),
+        ])
+        .arg("-Fsystem")
+        .arg(ios.join("System/Library/Frameworks"))
+        .arg("-L")
+        .arg(ios.join("usr/lib"))
+        .arg(links)
+        .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
+        .arg(apple.join("native-views/NativeProviders.swift"))
+        .arg(apple.join("tool/tests/navigation/Observers.swift"))
+        .arg("-o")
+        .arg(&probe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(probe).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[test]
 fn navigation_fixture_selects_native_links_chrome_and_viewport() {
     use exact_apple_tool::selection;
@@ -181,7 +242,7 @@ fn navigation_and_viewport_match_independent_uikit_controllers() -> Result<()> {
             (
                 "direct",
                 "viewport-loses-scroll-origin",
-                "restored scroll starts at its origin under the bar",
+                "stage 4 large title row edges",
             ),
             ("direct", "control", ""),
             ("uncover", "release", ""),
@@ -207,11 +268,11 @@ fn navigation_and_viewport_match_independent_uikit_controllers() -> Result<()> {
                             .find_map(|row| row["reference"]["header"][3].as_f64())
                     });
                 }
-                // Each of six stages also holds the two outlet comparisons.
+                // Each of six stages also holds the two outlet comparisons, plus two Detail bar readout checks.
                 let counts = if reset == "direct" {
-                    (72, 11)
+                    (74, 16)
                 } else {
-                    (73, 12)
+                    (75, 17)
                 };
                 if !f.is_empty()
                     || row["comparisons"] != counts.0
@@ -451,6 +512,49 @@ fn cover_with_native_bar_counts_safe_area_once() -> Result<()> {
     let deleted = device.delete();
     result?;
     deleted
+}
+
+#[test]
+#[ignore = "measures automatic scroll insets and authored padding on UIKit"]
+fn automatic_route_insets_only_lay_out_readers() -> Result<()> {
+    hourly::catalogue(true)?;
+    let product = build::build_app(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-navigation",
+    )?;
+    let mut device = Simulator::named(&format!("navigation-insets-{}", std::process::id()))?;
+    let result = device
+        .install(&product)
+        .and_then(|_| read_navigation(&mut device, &product, &["--automatic-route-insets", "yes"]));
+    let deleted = device.delete();
+    let row = result?;
+    deleted?;
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    let sequence = row["geometry"].as_array().ok_or("missing inset sequence")?;
+    let [initial, route, window, padded, changed] = sequence.as_slice() else {
+        return Err(format!("expected five inset readings: {row}").into());
+    };
+    for state in sequence {
+        assert_eq!(state["automatic"], true);
+        assert_eq!(state["cover"], true);
+    }
+    let value = |state: &serde_json::Value, key: &str| state[key].as_f64().unwrap();
+    assert!(value(initial, "native") > 0.);
+    assert_eq!(value(route, "native") - value(initial, "native"), 11.);
+    assert_eq!(value(window, "reported") - value(route, "reported"), 13.);
+    for state in [route, window] {
+        for key in ["layouts", "revision", "marker", "ordered"] {
+            assert_eq!(state[key], initial[key], "{key}: {row}");
+        }
+    }
+    assert_eq!(value(changed, "reported") - value(padded, "reported"), 17.);
+    assert_eq!(value(changed, "marker") - value(padded, "marker"), 17.);
+    assert!(value(changed, "layouts") > value(padded, "layouts"));
+    Ok(())
 }
 
 #[path = "navigation/inset_work.rs"]
@@ -742,6 +846,25 @@ fn ignored_navigation_shards_cover_the_harness() {
 }
 
 #[test]
+#[ignore = "checks the opening position of a pushed list on UIKit"]
+fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
+    let check = |row: &serde_json::Value| -> Result<()> {
+        let read = |key: &str| row["geometry"][0][key].as_f64().unwrap();
+        assert!(
+            read("port") < read("height") && read("height") < read("window"),
+            "{row}"
+        );
+        assert!(read("offset").abs() <= 0.5, "{row}");
+        assert!(read("bar") > 0. && read("heading") >= read("bar"), "{row}");
+        Ok(())
+    };
+    let list = include_str!("navigation/pushed_list.contract");
+    check_scroll_clearance("pushed-list", list, "--pushed-list", check)?;
+    let named = include_str!("navigation/pushed_scroll.contract");
+    check_scroll_clearance("pushed-scroll", named, "--pushed-list", check)
+}
+
+#[test]
 #[ignore = "checks a pinned section in a real navigation controller"]
 fn pinned_heading_tracks_native_clearance() -> Result<()> {
     check_scroll_clearance(
@@ -834,7 +957,15 @@ fn window_padding_tracks_insets_without_a_new_scene() -> Result<()> {
             },
         )?;
     }
-    Ok(())
+    check_scroll_clearance(
+        "plain-fit",
+        include_str!("navigation/plain_fit.contract"),
+        "--plain-fit",
+        |row| {
+            assert_eq!(row["comparisons"], 13, "{row}");
+            Ok(())
+        },
+    )
 }
 
 #[test]
@@ -842,11 +973,21 @@ fn window_padding_tracks_insets_without_a_new_scene() -> Result<()> {
 fn scroll_action_reaches_adjusted_end() -> Result<()> {
     let source = include_str!("navigation/window_padding.contract")
         .replace("  action previous:", r#"  state reading = "-"
+  state across = "across:none"
+  state grabs = 0
+  action grab:
+    grabs = grabs + 1
+  action slid(x: number, y: number, e: ScrollEvent):
+    across = `across:${x}:${y}:${e.scrollWidth - e.clientWidth}`
   action moved(x: number, y: number, e: ScrollEvent):
     reading = `read:${y}:${e.scrollHeight - e.clientHeight}`
   action previous:"#)
         .replace(r#"padding-top="max(140px, env(safe-area-inset-top))" padding-bottom="max(90px, env(safe-area-inset-bottom))""#, "scroll=moved")
-        .replace(r#"text "Back to map""#, "text reading");
+        .replace(r#"text "Back to map""#, r#"text reading
+              scroll width=240 height=40 flex-shrink=0 overflow-x="auto" overflow-y="hidden" scroll=slid scrolldragstart=grab:
+                -exact-scroll-content-inset="0px 84px 0px 16px"
+                row width=220 height=40 flex-shrink=0:
+                  text `${across}:${grabs}`"#);
     check_scroll_clearance("scroll-range", &source, "--scroll-range", |row| {
         let end = &row["geometry"][0];
         let native = end["native"].as_f64().unwrap();

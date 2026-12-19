@@ -53,6 +53,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 where
     Self: DataPath,
 {
+    /// Resolve the picture and list through the live scene before reading ahead.
+    pub fn next_image_sources(&self, list: u32, image: u32, forward: bool) -> Option<Vec<&str>> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let list = self.view.numbers.resolve(&reader, list)?;
+        let image = self.view.numbers.resolve(&reader, image)?;
+        session.next_image_sources(list, image, forward)
+    }
+
     // A bundled document belongs to a plan declaration. List instances can share the
     // bytes, but only a live instance can authorize a load or change its layout.
     fn webview_target(&self, session: u64, target: Target) -> Option<(exact_core::SlotId, u32)> {
@@ -746,17 +755,8 @@ where
     /// Live generation of host node `node` in the current mounted session, if mounted.
     pub fn node_generation(&self, node: u32) -> Option<u32> {
         let session = self.session.as_ref()?;
-        let style_reader = session.style_reader();
-        let reader = style_reader.reader();
-        let id = self.view.numbers.resolve(&reader, node)?;
-        let row = reader.get(id)?;
-        Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-            style_reader
-                .list_generation(id)
-                .unwrap_or(row.mount_generation)
-        } else {
-            row.mount_generation
-        })
+        let id = self.view.numbers.resolve(&session.reader(), node)?;
+        self.slot_generation(id)
     }
 
     /// A companion can still show the old frame after an action covers or removes a scroller.

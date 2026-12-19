@@ -1,6 +1,6 @@
 import UIKit
 
-@inline(__always) private func refreshUnpublishedPadding<T: UIView>(_: T) {}
+private func refreshUnpublishedPadding(_: some UIView) {}
 
 extension SessionView {
   @inline(__always)
@@ -9,16 +9,12 @@ extension SessionView {
       wake.rearm(self)
     #endif
   }
-  @inline(__always)
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
   }
-  @inline(__always)
   private func applyAutofocus<T>(_ ids: T, owner: UnsafeMutableRawPointer) {}
-  @inline(__always)
   func fieldCompletionAcknowledged<T>(_ accepted: T) {}
-  @inline(__always)
   func fieldCompletionDidRun<T>(_ session: T, reported: Bool? = nil) {}
 
   #if RESIDENT
@@ -57,6 +53,7 @@ extension SessionView {
     #endif
     guard acknowledgement == nil, let session = session else {
       drainHapticCommands(self)
+      drainDeliveryChecks(self)
       drainClipboardWrites(self)
       rearmWakeIfClock()
       return
@@ -78,8 +75,9 @@ extension SessionView {
       let queuedEdits = fieldEditsQueued(session)
     #endif
     drainHapticCommands(self)
+    drainDeliveryChecks(self)
     drainClipboardWrites(self)
-    syncWakelock(self)
+    syncScreenRequests(self)
     guard let raw = taken else {
       let error = sessionError()
       completeModuleCommands(self, error.isEmpty)
@@ -95,6 +93,7 @@ extension SessionView {
         opening?.finish(error.isEmpty ? .presented : .refused(error))
       #endif
       if error.isEmpty {
+        settleFoldDisplay(self)
         syncTestIdentifiers(session)
         // Equal padding can change which safe edge it pays for without moving a row.
         refreshUnpublishedPadding(self)
@@ -127,9 +126,7 @@ extension SessionView {
           guard exact_canvas_apply_drawing(session, snapshot.raw, revision.raw) else {
             throw NSError(domain: stringBytes { exact_snapshot_error(snapshot.raw, $0) }, code: 1)
           }
-          #if CANVAS_FIELD_EVENTS
-            snapshot.publishNativeInputs(session)
-          #endif
+          publishShownInputs(snapshot, session)
         } else {
           try apply(revision)
         }
@@ -203,9 +200,11 @@ extension SessionView {
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
+    renewNearbyImagesHook(self)
     captureViewportFrame(revision.header.revision)
     // The acknowledgement is after this turn's layout and before another input turn.
-    // It also waits for UIKit's bar chrome, which can still move after a pop's didShow.
+    // A push can receive data and field commands while its bar moves. Back waits for the
+    // outgoing bar items to disappear, which can happen after didShow.
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000
     ) { [weak self] observer, _ in
@@ -215,11 +214,15 @@ extension SessionView {
       }
       self.layoutIfNeeded()
       self.notifyLateScrollFrame()
-      #if NAVIGATION
-        if self.barsMoving() { return }
-      #endif
       #if ALERTS
         if self.dialogues.moving { return }
+      #endif
+      #if NAVIGATION
+        if self.barsMoving(ignoringPushes: true) { return }
+        let takePushLayout = self.isPushing(self.pendingPushOwner)
+        self.pendingPushOwner = nil
+      #else
+        let takePushLayout = false
       #endif
       CFRunLoopObserverInvalidate(observer)
       let h = snapshot.header
@@ -269,6 +272,7 @@ extension SessionView {
       #endif
       self.acknowledgement = nil
       if accepted {
+        settleBarSelection(self, true)
         self.drainWorldCommands()
         sampleScrollGeometry(self)
         _ = sampleViewGeometry(self)
@@ -281,11 +285,14 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
+      // Apply the destination's measured layout before Core Animation commits the frame.
+      let tookPushLayout = takePushLayout && accepted
+      if tookPushLayout { self.take() }
       DispatchQueue.main.async { [weak self] in
         #if CANVAS && IMAGES
           if accepted { self?.flushCanvasImageSizes() }
         #endif
-        self?.take()
+        if !tookPushLayout { self?.take() }
         if let self {
           resumeImageLoadHost(self)
           reconcileRefreshHost(self, 0)
@@ -329,7 +336,7 @@ extension SessionView {
             else { return nil }
             return node.node
           }
-          self.dispatchPress(node, captured: captured, shown: shown)
+          self.dispatchPress(node, target: captured, shown: shown)
         }
         return
       }
@@ -337,29 +344,26 @@ extension SessionView {
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
   }
 
-  @inline(__always)
   private func pressTarget(_ node: UInt32, _ generation: UInt32, in snapshot: Snapshot)
     -> ExactSceneTarget
   {
     ExactSceneTarget(revision: snapshot.header.revision, node: node, generation: generation)
   }
 
-  @inline(__always)
-  func dispatchPress(
-    _ node: UInt32?, generation: UInt32 = 0, snapshot: Snapshot? = nil,
-    captured: ExactSceneTarget? = nil, shown: CapturedPress? = nil
+  func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {
+    let target = pressTarget(node, generation, in: snapshot)
+    dispatchPress(node, target: target, snapshot: snapshot)
+  }
+
+  private func dispatchPress(
+    _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
+    shown: CapturedPress? = nil
   ) {
     if let node {
       if followHref(node) { return }
       #if ALERTS
         if dialogues.activate(node) { return }
       #endif
-    }
-    guard
-      let target = captured
-        ?? (node.flatMap { n in snapshot.map { pressTarget(n, generation, in: $0) } })
-    else {
-      return
     }
     #if DEVELOPMENT
       pressSink?(target)
@@ -413,10 +417,7 @@ extension SessionView {
       let ready = self.acknowledgement == nil
       // A recorded input turn requests a take even when it only changed focus.
       var publish = true
-      #if CANVAS_FIELD_EVENTS
-        let accepted =
-          shown ? exact_canvas_run_native(session, &publish) : exact_session_run(session)
-      #elseif CAPTURED_SHOWN
+      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
         let accepted =
           shown ? exact_session_run_shown(session, &publish) : exact_session_run(session)
       #else
@@ -439,6 +440,7 @@ extension SessionView {
           self.take()
         } else {
           drainHapticCommands(self)
+          drainDeliveryChecks(self)
           drainClipboardWrites(self)
           if ready && accepted { self.drainWorldCommands() }
         }
@@ -463,26 +465,23 @@ extension SessionView {
 }
 
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
-@inline(__always)
-private func markDeliveryFirstPixel<T: UIView>(_: T) {}
-@inline(__always)
-private func pumpIbexCarrier<T: UIView>(_: T) -> Bool { false }
-@inline(__always) private func drainHapticCommands<T: UIView>(_: T) {}
-@MainActor @inline(__always)
-private func resumeImageLoadHost<T: UIView>(_: T) {}
-@MainActor @inline(__always)
-private func beginRefreshPostedTurnHook<T: UIView>(_: T) -> UInt64 { 0 }
-@MainActor @inline(__always)
-private func reconcileRefreshHost<T: UIView>(_: T, _: UInt64) {}
-@inline(__always) private func sampleScrollGeometry<T: UIView>(_: T) {}
-@inline(__always) private func applyListPlacementsHook<T: UIView>(_: T) {}
+private func markDeliveryFirstPixel(_: some UIView) {}
+private func pumpIbexCarrier(_: some UIView) -> Bool { false }
+private func drainDeliveryChecks(_: some UIView) {}
+private func drainHapticCommands(_: some UIView) {}
+@MainActor private func resumeImageLoadHost(_: some UIView) {}
+@MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
+@MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
+private func sampleScrollGeometry(_: some UIView) {}
+private func renewNearbyImagesHook(_: some UIView) {}
+private func applyListPlacementsHook(_: some UIView) {}
 
-@inline(__always) private func drainClipboardWrites<T: UIView>(_: T) {}
+private func drainClipboardWrites(_: some UIView) {}
 
-@inline(__always) private func completeModuleCommands<T: UIView>(_: T, _: Bool) {}
+private func completeModuleCommands(_: some UIView, _: Bool) {}
 
-@inline(__always) private func activateNativeModules<T: UIView>(_: T) {}
+private func activateNativeModules(_: some UIView) {}
 
-@MainActor @inline(__always) private func syncWakelock<T: UIView>(_: T) {}
-
-@inline(__always) private func sampleViewGeometry<T: UIView>(_: T) -> Bool { false }
+@MainActor private func syncScreenRequests(_: some UIView) {}
+private func sampleViewGeometry(_: some UIView) -> Bool { false }
+@MainActor @inline(__always) func settleFoldDisplay<T: UIView>(_: T) {}

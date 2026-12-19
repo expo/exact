@@ -22,7 +22,7 @@ mod labels;
 #[cfg(all(windows, feature = "directwrite", feature = "quads"))]
 pub use labels::hardware::DeviceText;
 #[cfg(all(windows, feature = "directwrite"))]
-pub use labels::{Measurer as LabelMeasurer, Style as LabelStyle};
+pub use labels::{Labels, Measurer as LabelMeasurer, Style as LabelStyle};
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
@@ -323,7 +323,7 @@ impl Display {
         #[cfg(all(windows, feature = "directwrite"))]
         let platform = labels
             .as_ref()
-            .map(|labels| labels.platform())
+            .map(Labels::platform)
             .unwrap_or_else(|| Box::new(display::font::Measurer));
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = Box::new(display::font::Measurer);

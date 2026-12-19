@@ -152,6 +152,7 @@ class SceneNode(var id: Int) {
     var fontWeight: Int = 400
     var fontFamily: Int = 0
     var textFlags: Int = 0
+    var maxLines: Int = 0
     val isPointerNone: Boolean get() = (textFlags and 32) != 0
     val italic: Boolean get() = (textFlags and 2) != 0
     val singleLine: Boolean get() = (textFlags and 64) != 0
@@ -180,7 +181,7 @@ class SceneNode(var id: Int) {
     var quietHi: Float = Float.NEGATIVE_INFINITY
     var inert: Boolean = false
     var axValue: Int = 0
-    internal var lastApplyStamp: Int = 0
+    internal var lastApplyStamp: Long = 0
 
     var children: IntArray = EMPTY_INTS
     var text: String = ""
@@ -188,9 +189,7 @@ class SceneNode(var id: Int) {
     var testId: String = ""
     var imageUrl: String = ""
     var placeholder: String = ""
-    var hasFieldHints: Boolean = false
-    var fieldHints: Int = 0
-    var placeholderColor: Int = 0
+    internal var fieldHints: FieldHints? = null
     internal var mountedAt = 0L
     internal var motion: CanvasMotion? = null
     var gestureSpec: String = ""
@@ -266,7 +265,7 @@ class SceneNode(var id: Int) {
         bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
         borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
         radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
-        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; lineHeight = 0f
+        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
         textAlign = 0; opacity = 1f; objectFit = FIT_FILL
         clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
         contentWidth = 0f; contentHeight = 0f
@@ -274,7 +273,7 @@ class SceneNode(var id: Int) {
         quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
         inert = false; axValue = 0; lastApplyStamp = 0; children = EMPTY_INTS
         text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
-        hasFieldHints = false; fieldHints = 0; placeholderColor = 0
+        fieldHints = null
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
@@ -290,21 +289,17 @@ class SceneNode(var id: Int) {
     }
 }
 
-private class SavedScroll(
-    val gen: Int,
-    val x: Float,
-    val y: Float,
-)
-
-class SceneState {
+class SceneState : PlacementOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
+    internal val gradients = ExactGradients()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
     val nodes = HashMap<Int, SceneNode>(512)
     val imageNodesByUrl = HashMap<String, MutableSet<Int>>(128)
     val editableIds = HashSet<Int>(8)
+    internal var autofocusRequests: ArrayList<Int>? = null
     private var _liveRegionIds: HashSet<Int>? = null
     private var _axTouchedIds: HashSet<Int>? = null
     private var _axStateChanged: HashMap<Int, Int>? = null
@@ -323,6 +318,7 @@ class SceneState {
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
     val scrollableIds = HashSet<Int>(8)
+    internal var scrollRequests: HashMap<Int, ScrollRequest>? = null
     val scrollAncestors = HashSet<Int>(32)
     internal val motionIds = HashSet<Int>()
     val gestureNodeIds = HashSet<Int>(8)
@@ -337,6 +333,7 @@ class SceneState {
     var gesturesChanged: Boolean = true
     var gesturesVersion: Int = 0
     var entriesChanged: Boolean = true
+    internal var videoControls: ((Int) -> VideoTouch?)? = null
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
@@ -354,9 +351,7 @@ class SceneState {
     internal fun rootUnderlayStackZ(): Map<Int, Float> {
         if (!EXACT_NATIVE_VIEWS_ENABLED) return emptyMap()
         val cur = cachedRootUnderlayZ
-        if (cur != null && cachedRootUnderlayZSeq == nativeViewTopologySeq) {
-            return cur
-        }
+        if (cur != null && cachedRootUnderlayZSeq == nativeViewTopologySeq) return cur
         val computed = computeUnderlayStackZ(this, rootOverride = 0)
         cachedRootUnderlayZ = computed
         cachedRootUnderlayZSeq = nativeViewTopologySeq
@@ -366,7 +361,9 @@ class SceneState {
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
-    private var applyStamp: Int = 0
+    // Command-only deltas can share a revision. Each publication gets its own stamp.
+    internal var applyStamp: Long = 0
+        private set
     private val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -386,6 +383,7 @@ class SceneState {
 
     /** Clear a partially mutated scene after a decode failure before requesting a whole snapshot (`LLP 1247.000` D2). */
     fun resetOnDecodeFailure() {
+        if (LIST_PLACEMENT) placements.resetOnDecodeFailure()
         revision = 0L
         generation = 0
         roots = SceneNode.EMPTY_INTS
@@ -398,6 +396,7 @@ class SceneState {
         axTopologyChanged = true
         if (trackAccessibilityChanges) axDeltaSeq++
         clearNodes(hardReset = true)
+        scrollRequests = null
         editableChanged = true
         gesturesChanged = true
         gesturesVersion++
@@ -405,8 +404,14 @@ class SceneState {
     }
 
     private fun clearNodes(hardReset: Boolean) {
+        autofocusRequests = null
         for (old in nodes.values) recycleNode(old)
         nodes.clear()
+        if (SCROLL_SNAP) clearSnap()
+        if (DATE_PICKERS) {
+            if (hardReset) dismissPicker()
+            clearPickers()
+        }
         imageNodesByUrl.clear()
         editableIds.clear()
         _liveRegionIds?.clear()
@@ -429,15 +434,19 @@ class SceneState {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
+        if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
 
-    fun applyDelta(bytes: ByteArray) {
+    fun applyDelta(bytes: ByteArray): ByteBuffer? {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         revision = buf.long
         val incomingGeneration = buf.int
-        if (generation != incomingGeneration) layoutMotion.clear()
+        if (generation != incomingGeneration) {
+            layoutMotion.clear()
+            scrollRequests = null
+        }
         generation = incomingGeneration
         val whole = buf.get().toInt() != 0
 
@@ -481,6 +490,7 @@ class SceneState {
         axTopologyChanged = !trackAx || whole || removedCount != 0 || !oldRoots.contentEquals(roots)
 
         var savedScrolls: HashMap<Int, SavedScroll>? = null
+        val priorFields = beginFieldMounts(whole)
         if (whole) {
             if (scrollableIds.isNotEmpty()) {
                 val renewedSet = if (renewedIds.isNotEmpty()) renewedIds.toHashSet() else null
@@ -496,10 +506,14 @@ class SceneState {
             clearNodes(hardReset = false)
         } else {
             for (id in removedIds) {
+                scrollRequests?.remove(id)
                 val old = nodes.remove(id)
+                if (DATE_PICKERS) removePicker(id)
+                if (SCROLL_SNAP) removeSnap(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
                 if (transforms.removeNode(id)) gesturesChanged = true
+                if (EXACT_GRADIENTS_ENABLED) gradients.removeNode(id)
                 tier2.removeNode(id)
                 if (editableIds.remove(id)) editableChanged = true
                 if (trackAx) _liveRegionIds?.remove(id)
@@ -528,6 +542,7 @@ class SceneState {
         dirtyPos.clear()
 
         for (id in renewedIds) {
+            scrollRequests?.remove(id)
             val node = nodes[id]
             if (node != null) {
                 if (node.isScrollable) {
@@ -552,28 +567,21 @@ class SceneState {
         var ovChildTouched: ArrayList<Int>? = null
         var ovParentTouched: ArrayList<Int>? = null
         if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowBeginDelta(this)
-        var stamp = 0
-        if (nodeCount > 1) {
-            if (applyStamp == Int.MAX_VALUE) {
-                for (existingNode in nodes.values) existingNode.lastApplyStamp = 0
-                applyStamp = 0
-            }
-            stamp = ++applyStamp
-        }
+        val stamp = Math.incrementExact(applyStamp)
+        applyStamp = stamp
         for (i in 0 until nodeCount) {
             val id = buf.int
             val mask = buf.get().toInt() and 0xFF
             val existing = nodes[id]
             val isNew = existing == null
-            if (stamp != 0 && existing != null) {
-                check(existing.lastApplyStamp != stamp) { "duplicate node record $id in delta" }
-            }
+            check(existing?.lastApplyStamp != stamp) { "duplicate node record $id in delta" }
             check(!isNew || (mask and MASK_GEOM) != 0) {
                 "unknown partial node $id arrived without MASK_GEOM (mask=$mask)"
             }
             val node = existing ?: obtainNode(id).also { nodes[id] = it }
-            if (stamp != 0) node.lastApplyStamp = stamp
+            node.lastApplyStamp = stamp
 
+            var request: ScrollRequest? = null
             val oldGen = node.generation
             val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.isExposableNode(node) else false
             val oldExpandedState = if (stateChanged != null && !isNew) CanvasAccessibility.expandedStateOf(node) else 0
@@ -604,6 +612,7 @@ class SceneState {
             val oldFontWeight = node.fontWeight
             val oldFontFamily = node.fontFamily
             val oldTextFlags = node.textFlags
+            val oldMaxLines = node.maxLines
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
             val oldOpacity = node.opacity
@@ -622,6 +631,7 @@ class SceneState {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) node.mountedAt = revision
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
+                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) node.scrollY = 0f
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
@@ -637,6 +647,14 @@ class SceneState {
                 val geometry = buf.get().toInt()
                 node.inert = geometry and 1 != 0
                 node.reportsScrollX = geometry and 2 != 0
+                if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
+                    val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
+                    if (previous != nextGeneration) {
+                        (autofocusRequests ?: ArrayList<Int>(1).also { autofocusRequests = it }).add(id)
+                    }
+                }
+                request = readScrollRequest(node, geometry, buf)
+                if (SCROLL_SNAP) readSnap(id, geometry, buf)
                 if ((node.flags and FLAG_AX_VALUED) != 0) {
                     (expectedValuedIds ?: HashSet<Int>(4).also { expectedValuedIds = it }).add(id)
                     if (trackAx && !isNew && oldGen == node.generation) {
@@ -710,6 +728,11 @@ class SceneState {
                 node.opacity = buf.float
                 node.objectFit = buf.get().toInt() and 0xFF
                 node.fontFamily = buf.short.toInt() and 0xFFFF
+                node.maxLines = when {
+                    node.singleLine -> 1
+                    node.ellipsize -> buf.int.also { require(it > 1) }
+                    else -> 0
+                }
             }
 
             if ((mask and MASK_CLIP) != 0) {
@@ -752,16 +775,17 @@ class SceneState {
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
                 node.placeholder = readUtf8(buf)
-                val hasHints = buf.get().toInt() and 0xFF
-                if (hasHints == 1) {
-                    node.hasFieldHints = true
-                    node.fieldHints = buf.int
-                    node.placeholderColor = buf.int
-                } else {
-                    check(hasHints == 0) { "unexpected field_hints tag $hasHints" }
-                    node.hasFieldHints = false
-                    node.fieldHints = 0
-                    node.placeholderColor = 0
+                if (DATE_PICKERS) removePicker(id)
+                node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
+                    0 -> null
+                    1 -> FieldHints(buf.int, buf.int)
+                    2 -> {
+                        check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
+                        readPicker(node, buf)
+                        null
+                    }
+                    3 -> FieldHints(buf.int, buf.int, buf.float, buf.float, buf.float, buf.float)
+                    else -> error("unexpected field_hints tag $tag")
                 }
             }
 
@@ -863,37 +887,31 @@ class SceneState {
             }
             if (mask and MASK_GEOM != 0 && !isNew) layoutMotion.geometry(node, oldGen, oldParent, oldX, oldY, oldW, oldH)
             if (oldParent != node.parentId) parentsChanged = true
+            val scrolled = node.isScrollable && node.applyScrollBounds(
+                savedScrolls?.get(id), request, LIST_PLACEMENT && placements.owns(node),
+            )
             if (node.isScrollable) {
                 if (scrollableIds.add(id) || oldParent != node.parentId) scrollableTopologyChanged = true
-                savedScrolls?.get(id)?.let { saved ->
-                    if (saved.gen == node.generation) {
-                        node.scrollX = saved.x
-                        node.scrollY = saved.y
-                    }
-                }
-                val prevScrollX = node.scrollX
-                val prevScrollY = node.scrollY
-                node.scrollX = node.scrollX.coerceIn(0f, node.maxScrollX)
-                node.scrollY = node.scrollY.coerceIn(0f, node.maxScrollY)
-                if (node.scrollX != prevScrollX || node.scrollY != prevScrollY) {
+                if (scrolled) {
                     if (trackAx) axTopologyChanged = true
                     if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                 }
-            } else if (scrollableIds.remove(id)) {
-                scrollableTopologyChanged = true
-            } else if (oldParent != node.parentId && scrollAncestors.contains(id)) {
+            } else if (scrollableIds.remove(id) || (oldParent != node.parentId && id in scrollAncestors)) {
                 scrollableTopologyChanged = true
             }
 
-            if (isNew ||
-                (INLINE_PARAGRAPHS && childrenChanged && node.kind == KIND_TEXT) ||
-                oldText != node.text ||
+            val textStyleChanged =
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
                 oldFontFamily != node.fontFamily ||
                 oldTextFlags != node.textFlags ||
+                oldMaxLines != node.maxLines ||
                 oldLineHeight != node.lineHeight ||
-                oldTextAlign != node.textAlign ||
+                oldTextAlign != node.textAlign
+            if (isNew ||
+                (INLINE_PARAGRAPHS && childrenChanged && node.kind == KIND_TEXT) ||
+                oldText != node.text ||
+                textStyleChanged ||
                 oldTextColor != node.textColor ||
                 oldW != node.width
             ) {
@@ -919,7 +937,7 @@ class SceneState {
                 }
             }
 
-            val visualChanged = isNew ||
+            val visualChanged = isNew || scrolled ||
                 oldKind != node.kind ||
                 ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
@@ -938,12 +956,7 @@ class SceneState {
                 oldRBR != node.radiusBR ||
                 oldRBL != node.radiusBL ||
                 oldTextColor != node.textColor ||
-                oldFontSize != node.fontSize ||
-                oldFontWeight != node.fontWeight ||
-                oldFontFamily != node.fontFamily ||
-                oldTextFlags != node.textFlags ||
-                oldLineHeight != node.lineHeight ||
-                oldTextAlign != node.textAlign ||
+                textStyleChanged ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||
                 oldClipEnabled != node.clipEnabled ||
@@ -964,6 +977,7 @@ class SceneState {
             }
         }
 
+        if (whole) scrollRequests?.keys?.retainAll(scrollableIds)
         // Maintain the tiny set of ancestors above any scrollable node only when scroll topology changes.
         if (scrollableTopologyChanged) {
             scrollAncestors.clear()
@@ -1214,7 +1228,12 @@ class SceneState {
             if (trackNativeViews) nvLayoutTouched = true
             if (trackAx) axTopologyChanged = true
         }
+        if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
+        }
         dialogTailHook?.invoke(buf)
+        val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
+        if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
             if (trackNativeViews) {
@@ -1232,6 +1251,8 @@ class SceneState {
         }
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
+        if (DATE_PICKERS) reconcilePicker()
+        return commands
     }
 
     internal fun isOverflowAncestor(id: Int): Boolean =

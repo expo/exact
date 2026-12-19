@@ -7,8 +7,8 @@
 //! `keyboardWillShowNotification`, `keyboardWillHideNotification`), handles the first-open
 //! `keyboardLayoutGuide` race via `laidOutMinY`, resizes `SessionView` for both
 //! `viewport-fit="cover"` and safe-area layouts, handles offset windows and wrapped views,
-//! restores full height on dismiss even when `keyboardLayoutGuide.layoutFrame` lags, ignores
-//! floating keyboards, avoids redundant relayout on duplicate notifications (`P1`), keeps
+//! restores full height on dismiss even when `keyboardLayoutGuide.layoutFrame` lags, reveals carets
+//! beside floating keyboards, avoids redundant relayout on duplicate notifications (`P1`), keeps
 //! `FoldHost.sampleKeyboardHeight` aligned with `ScreenController` (`P11`), releases without
 //! retain cycles, and leaves apps without `KeyboardHost.swift` at zero `KeyboardHost` symbols (`P9`).
 
@@ -16,15 +16,6 @@ use exact_apple_tool::simulator::Simulator;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
 
 fn sim_sdk() -> String {
     let out = Command::new("xcrun")
@@ -44,6 +35,9 @@ fn sim_target() -> String {
 const KEYBOARD_LINKS_SWIFT: &str = r#"
 import UIKit
 
+@MainActor func reorderCredit(_ owner: SessionView, _ id: UInt32) -> UIEdgeInsets {
+  owner.scrollInsets.applied[id]?.credit ?? .zero
+}
 @MainActor @inline(__always) func prepareKeyboardHost(_ screen: ScreenController) {
   KeyboardHost.ensure(on: screen) { view in
     view.rested.append(FoldHost.sampleKeyboardHeight(of: view))
@@ -218,16 +212,29 @@ func takeFieldCommands(_ owner: UnsafeMutableRawPointer, _ buffer: UnsafeMutable
   return 2
 }
 func acknowledgeFieldCommands(_ owner: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement, _ buffer: UnsafeMutableRawPointer, _ receive: Receive) -> UInt32 {
-  if ack.revision != 9 { return 0 }
-  receive(buffer, 2, 7)
+  switch ack.revision {
+  case 9: receive(buffer, 2, 7)
+  case 10: receive(buffer, 3, 0)
+  case 11: receive(buffer, 60, 7)
+  default: return 0
+  }
   return 1
 }
 #endif
 
 final class SessionView: UIView {
   #if VIEWPORT
+    var rotatingFrom: CGSize?
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
+    struct Insets {
+      struct Contribution {
+        var keyboard = true
+        var credit = UIEdgeInsets.zero
+      }
+      var applied: [UInt32: Contribution] = [:]
+    }
+    var scrollInsets = Insets()
     var snapshot: FocusScene? = FocusScene()
     func textInputPermitsEdit(_ input: UITextField) -> Bool { input.isEnabled }
     var calls: [String] = []
@@ -371,12 +378,15 @@ struct KeyboardResizeMain {
       session.addSubview(editor)
       finishQueuedWork()
       check(session.calls.isEmpty, "a replacement generation cannot inherit a focus request")
-      editor.removeFromSuperview()
-      session.applyAutofocus(candidates, owner: owner)
-      session.applyEditorCommand(3, 0)
-      session.addSubview(editor)
-      finishQueuedWork()
-      check(session.calls.isEmpty, "dismissal cancels focus before attachment")
+      for revision: UInt64 in [10, 11] {
+        editor.removeFromSuperview()
+        session.applyAutofocus(candidates, owner: owner)
+        let request = ExactSceneAcknowledgement(revision: revision)
+        check(session.applyFieldCommands(owner, request), "missing explicit editor request")
+        session.addSubview(editor)
+        finishQueuedWork()
+        check(session.calls.isEmpty, "dismissal or selection must cancel focus before attachment")
+      }
       editor.removeFromSuperview()
       session.applyAutofocus(candidates, owner: owner)
       session.addSubview(editor)
@@ -597,10 +607,13 @@ struct KeyboardResizeMain {
       session.applyFieldCommands(owner, nil)
       window.current = true
       check(session.calls.isEmpty, "an inactive window cannot dismiss a presented editor")
+      editor.mockEditing = false
       editor.tag = 8
       session.applyFieldCommands(owner, nil)
       editor.tag = 7
       check(session.calls.isEmpty, "a different node tag cannot receive field commands")
+      session.applyEditorCommand(2, 7)
+      editor.mockEditing = true
       session.applyFieldCommands(owner, nil)
       check(session.calls == ["focus", "editor blur"], "presented editor must receive focus and local dismissal")
       session.calls.removeAll()
@@ -906,6 +919,10 @@ struct KeyboardResizeMain {
       splitWindow.rootViewController = nil
     }
 
+    #if SCROLL
+      checkCarets(root, openRect: openRect)
+    #endif
+
     // 9. Releasing a ScreenController deallocates both controller and associated KeyboardHost
     //    without retain cycles and removes keyboard observers cleanly.
     weak var weakController: ScreenController?
@@ -938,7 +955,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let sdk = sim_sdk();
     let fold_sdk = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let triple = sim_target();
-    let swift_dir = repo_root().join("apple/swift");
+    let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../swift");
     let app_src = fs::read_to_string(swift_dir.join("App.swift"))
         .unwrap()
         .replacen(
@@ -956,7 +973,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         .unwrap();
     let end = search.find("@MainActor\nfunc applySearchGate(").unwrap();
     let owners = &search[start..end];
-    let kb_src = format!("{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{owners}");
+    let (rotation, _) = include_str!("../../swift/Viewport.swift")
+        .split_once("#if SCROLL && VIEWPORT")
+        .unwrap();
+    let kb_src = format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{owners}");
     let fold_src = fs::read_to_string(swift_dir.join("FoldHost.swift")).unwrap();
 
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
@@ -970,7 +990,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         fs::write(&kb_path, kb).unwrap();
         fs::write(&fold_path, &fold_src).unwrap();
         fs::write(&links_path, KEYBOARD_LINKS_SWIFT).unwrap();
-        fs::write(&harness_path, KEYBOARD_RESIZE_HARNESS_SWIFT).unwrap();
+        fs::write(
+            &harness_path,
+            [
+                KEYBOARD_RESIZE_HARNESS_SWIFT,
+                include_str!("navigation/KeyboardCaret.swift"),
+            ]
+            .concat(),
+        )
+        .unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -985,6 +1013,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
                 "VIEWPORT",
                 "-D",
                 "FIELD",
+                "-D",
+                "SCROLL",
                 "-D",
                 "REFERENCE",
                 app_path.to_str().unwrap(),
@@ -1061,6 +1091,128 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
 
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
+
+    let clipped = kb_src.replace(
+        "scroll.scrollRectToVisible(target, animated: false)",
+        "scroll.scrollRectToVisible(caret, animated: false)",
+    );
+    assert_ne!(clipped, kb_src);
+    let clipped_bin = compile_full(tmp.path(), &clipped, "keyboard_clipped_editor");
+    let covered = kb_src.replace(
+        "scroll.scrollRectToVisible(target, animated: false)",
+        "_ = target",
+    );
+    assert_ne!(covered, kb_src);
+    let covered_bin = compile_full(tmp.path(), &covered, "keyboard_covered_caret");
+    let unclipped = kb_src.replace(
+        "let exposed = scroll.convert(opening, from: window)",
+        "let exposed = visible",
+    );
+    assert_ne!(unclipped, kb_src);
+    let unclipped_bin = compile_full(tmp.path(), &unclipped, "floating_unclipped");
+    let carry = kb_src.replace("if !clip.contains(caret) { choice = nil }", "");
+    assert_ne!(carry, kb_src);
+    let carry_bin = compile_full(tmp.path(), &carry, "floating_carry");
+    let outer = kb_src.replace(
+        "if best.isFinite { choice = (scroll, target) }",
+        "if best.isFinite, choice == nil { choice = (scroll, target) }",
+    );
+    assert_ne!(outer, kb_src);
+    let outer_bin = compile_full(tmp.path(), &outer, "floating_outer");
+    let mask = kb_src.replace(
+        "guard port != nil || view.clipsToBounds else",
+        "guard port != nil else",
+    );
+    assert_ne!(mask, kb_src);
+    let mask_bin = compile_full(tmp.path(), &mask, "floating_mask");
+    let stretched = kb_src.replace(
+        "guard guide.width < root.bounds.width else { return }",
+        "guard guide.width < root.bounds.width else { undockedFrame = nil; return }",
+    );
+    assert_ne!(stretched, kb_src);
+    let stretched_bin = compile_full(tmp.path(), &stretched, "guide_stretched");
+    let empty = kb_src.replace(
+        "let guide = root.keyboardLayoutGuide.layoutFrame",
+        "let guide = CGRect.zero",
+    );
+    assert_ne!(empty, kb_src);
+    let empty_bin = compile_full(tmp.path(), &empty, "guide_empty");
+    let follow = kb_src.replace(
+        "followsUndockedKeyboard = true",
+        "followsUndockedKeyboard = false",
+    );
+    assert_ne!(follow, kb_src);
+    let follow_bin = compile_full(tmp.path(), &follow, "guide_follow");
+    let repeat_guide = kb_src.replace(
+        "guard frame != (undockedFrame ?? reported) else { return }",
+        "",
+    );
+    assert_ne!(repeat_guide, kb_src);
+    let repeat_guide_bin = compile_full(tmp.path(), &repeat_guide, "guide_repeat_guide");
+    let stale = kb_src.replace("reported != .zero,", "reported.isEmpty, reported != .zero,");
+    assert_ne!(stale, kb_src);
+    let stale_bin = compile_full(tmp.path(), &stale, "guide_stale");
+    let reset = kb_src.replace("moved && !rect.isEmpty", "!rect.isEmpty");
+    assert_ne!(reset, kb_src);
+    let reset_bin = compile_full(tmp.path(), &reset, "guide_reset");
+    let late = kb_src.replace(" && undockedFrame != rect", "");
+    assert_ne!(late, kb_src);
+    let late_bin = compile_full(tmp.path(), &late, "guide_late");
+    let dismissed = kb_src.replace("reported != .zero,", "");
+    assert_ne!(dismissed, kb_src);
+    let dismissed_bin = compile_full(tmp.path(), &dismissed, "guide_dismissed");
+    let stationary = kb_src.replace("if moved, minY == nil", "if false, minY == nil");
+    assert_ne!(stationary, kb_src);
+    let stationary_bin = compile_full(tmp.path(), &stationary, "floating_over_caret");
+    let vertical = kb_src.replace(
+        "guard abs(step) < best",
+        "guard !horizontal, abs(step) < best",
+    );
+    assert_ne!(vertical, kb_src);
+    let vertical_bin = compile_full(tmp.path(), &vertical, "floating_vertical_only");
+    let repeated = kb_src.replace("if moved, minY == nil", "if minY == nil");
+    assert_ne!(repeated, kb_src);
+    let repeated_bin = compile_full(tmp.path(), &repeated, "floating_repeated");
+    let tap = kb_src.replace(".dropFirst().contains", ".contains");
+    assert_ne!(tap, kb_src);
+    let tap_bin = compile_full(tmp.path(), &tap, "tracking_selection");
+    let drag = kb_src.replace(" || scroll.isDragging", "");
+    assert_ne!(drag, kb_src);
+    let drag_bin = compile_full(tmp.path(), &drag, "nested_drag");
+    let coast = kb_src.replace(" || scroll.isDecelerating", "");
+    assert_ne!(coast, kb_src);
+    let coast_bin = compile_full(tmp.path(), &coast, "nested_deceleration");
+    let unpaid = kb_src.replace(
+        "let paid = credit(scroll, in: owner)",
+        "let paid = UIEdgeInsets.zero",
+    );
+    assert_ne!(unpaid, kb_src);
+    let unpaid_bin = compile_full(tmp.path(), &unpaid, "keyboard_unpaid");
+    let parent = kb_src.replace(
+        "let clear = visible.inset(by: credit(view, in: owner))",
+        "let clear = visible",
+    );
+    assert_ne!(parent, kb_src);
+    let parent_bin = compile_full(tmp.path(), &parent, "keyboard_parent_credit");
+    let midpoint = kb_src.replace(
+        "!visible.contains(caret)",
+        "!visible.contains(CGPoint(x: caret.midX, y: caret.midY))",
+    );
+    assert_ne!(midpoint, kb_src);
+    let midpoint_bin = compile_full(tmp.path(), &midpoint, "keyboard_midpoint_caret");
+    let idle = kb_src.replace(
+        "KeyboardHost.reveal(input, in: scroll, owner: owner)",
+        "return",
+    );
+    assert_ne!(idle, kb_src);
+    let idle_bin = compile_full(tmp.path(), &idle, "keyboard_idle_edit");
+    let resized = kb_src.replace("guard endsAtKeyboard(scroll),", "guard false,");
+    assert_ne!(resized, kb_src);
+    let resized_bin = compile_full(tmp.path(), &resized, "keyboard_resized_port");
+    let duplicate_layout = kb_src.replace("previous != clearance", "true");
+    assert_ne!(duplicate_layout, kb_src);
+    let duplicate_layout_bin =
+        compile_full(tmp.path(), &duplicate_layout, "keyboard_duplicate_layout");
 
     // W1 negative control 1: dropping keyboard notification observer registration MUST fail.
     let no_observers_src = kb_src.replacen(
@@ -1154,8 +1306,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     assert_ne!(mismatched, kb_src);
     let tag_bin = compile_full(tmp.path(), &mismatched, "keyboard_tag");
     let inactive = kb_src.replacen(
-        "if let window, window.isKeyWindow, !window.isHidden,",
-        "if let window,",
+        "if kind == 3, let window, window.isKeyWindow, !window.isHidden,",
+        "if kind == 3, let window,",
         1,
     );
     assert_ne!(inactive, kb_src);
@@ -1197,6 +1349,92 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
 
     for (binary, failure) in [
+        (
+            &tap_bin,
+            "a selection stayed behind the docked keyboard until typing",
+        ),
+        (
+            &drag_bin,
+            "the docked editor moved during its parent's drag",
+        ),
+        (
+            &coast_bin,
+            "a selection moved the page during inner deceleration",
+        ),
+        (&stretched_bin, "the editor forgot the floating guide"),
+        (
+            &empty_bin,
+            "the empty notification hid a moving keyboard guide",
+        ),
+        (&follow_bin, "the keyboard guide stayed docked"),
+        (&stale_bin, "a stale floating report overruled the guide"),
+        (&reset_bin, "the return drag left the caret covered"),
+        (&late_bin, "a late report replayed a completed drag"),
+        (
+            &repeat_guide_bin,
+            "the same guide reclaimed a manual scroll",
+        ),
+        (
+            &dismissed_bin,
+            "a stale guide reclaimed the editor after dismissal",
+        ),
+        (
+            &unclipped_bin,
+            "the nearest opening put the caret under a parent inset",
+        ),
+        (
+            &carry_bin,
+            "the parent tried to fix a caret hidden inside a fixed clip",
+        ),
+        (
+            &outer_bin,
+            "the outer reader moved when the inner editor had room",
+        ),
+        (
+            &mask_bin,
+            "the nearest opening put the caret outside a clipping view",
+        ),
+        (
+            &stationary_bin,
+            "a floating keyboard covered the insertion point",
+        ),
+        (
+            &vertical_bin,
+            "the horizontal port failed to reveal its caret",
+        ),
+        (
+            &repeated_bin,
+            "duplicate floating frame reclaimed a manual scroll",
+        ),
+        (
+            &resized_bin,
+            "a shorter port must reveal the caret without a second inset",
+        ),
+        (
+            &unpaid_bin,
+            "credited padding left the caret under the keyboard",
+        ),
+        (
+            &parent_bin,
+            "a floating keyboard pushed the caret under a credited header",
+        ),
+        (
+            &midpoint_bin,
+            "a selection stayed behind the docked keyboard until typing",
+        ),
+        (
+            &idle_bin,
+            "typing below the keyboard left the last line covered",
+        ),
+        (&clipped_bin, "a short editor must fit above the keyboard"),
+        (
+            &covered_bin,
+            "docked keyboard left the insertion point covered",
+        ),
+        (
+            &duplicate_layout_bin,
+            "unchanged keyboard reclaimed a manual scroll",
+        ),
         (&selection_bin, "replacement field lost the selection"),
         (&steal_bin, "sidebar took focus from another editor"),
         (&missed_bin, "moving the sidebar ended an active edit"),

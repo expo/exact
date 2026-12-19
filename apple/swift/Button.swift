@@ -1,8 +1,12 @@
 import UIKit
 
-final class SceneButton: UIButton {
+final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
   var slop = UIEdgeInsets.zero
+  override func tintColorDidChange() {
+    super.tintColorDidChange()
+    if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }
+  }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
   }
@@ -11,6 +15,8 @@ extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
     button.slop = .zero
+    button.tintAdjustmentMode = .automatic
+    button.adjustsImageWhenDisabled = true
     if button.image(for: .normal) != nil {
       button.setImage(nil, for: .normal)
       button.setPreferredSymbolConfiguration(nil, forImageIn: .normal)
@@ -49,7 +55,7 @@ extension SessionView {
       } ?? .zero
     // A configured button owns its title label. Clearing its attributed
     // text here can erase the foreground that UIKit chose for the fill.
-    guard button.configuration == nil else { return }
+    guard button.configuration == nil && !usesButtonMaterialStyle(self, id) else { return }
     if let label = button.titleLabel { clearAttributedForTypography(self, label) }
     let caption = snapshot.buttonCaption(ids)
     button.setTitle(caption.title, for: .normal)
@@ -68,5 +74,5 @@ extension SessionView {
     button.setTitleColor(ink.map { packedControlColour($0.light, $0.dark) }, for: .normal)
   }
 }
-@inline(__always)
-private func clearAttributedForTypography<T: UIView>(_: T, _: UILabel) {}
+private func clearAttributedForTypography(_: some UIView, _: UILabel) {}
+@MainActor private func usesButtonMaterialStyle(_: some UIView, _: UInt32) -> Bool { false }

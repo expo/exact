@@ -374,6 +374,11 @@ fn full_post() -> Post {
         .lit()
 }
 
+pub(super) const GENERAL_CAMERA: (&str, &str) = (
+    "let fwd = normalize(ao_project(mid, m[3]) - ao_project(near, m[3]));",
+    "let fwd = normalize(ao_world(m, vec2f(0.5), 0.5) - ao_world(m, vec2f(0.5), 1.0));",
+);
+
 /// Reusable live GPU harness sharing one `WgpuDevice` and one `Renderer` across renders.
 struct Harness {
     dev: WgpuDevice,
@@ -480,13 +485,7 @@ fn multipass_depth_bilateral_silhouettes_fallbacks_and_variance() {
     let size = [64, 64];
     let mut gpu = Harness::new(full_post(), &[]);
     #[cfg(debug_assertions)]
-    let mut general = Harness::new(
-        full_post(),
-        &[(
-            "let fwd = normalize(ao_project(mid, m[3]) - ao_project(near, m[3]));",
-            "let fwd = normalize(ao_world(m, vec2f(0.5), 0.5) - ao_world(m, vec2f(0.5), 1.0));",
-        )],
-    );
+    let mut general = Harness::new(full_post(), &[GENERAL_CAMERA]);
     #[cfg(debug_assertions)]
     let mut seeded_const_weight = Harness::new(
         full_post(),

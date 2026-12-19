@@ -118,6 +118,7 @@ where
             batch,
             &effect,
             None,
+            Default::default(),
         )
     }
 
@@ -170,17 +171,7 @@ where
         quads: &mut Vec<crate::paint::Quad>,
         effect: impl Fn(u32) -> Effect,
     ) -> Painted {
-        paint_with::<HARDWARE>(
-            &self.view(),
-            &self.navigation,
-            Default::default(),
-            None,
-            pixels,
-            &mut |_, _, _| false,
-            Some(quads),
-            &effect,
-            None,
-        )
+        self.stage_native_layers::<HARDWARE>(pixels, &mut |_, _, _| false, Some(quads), effect)
     }
 
     /// Hold the applied snapshot while a display owns the staged frame.
@@ -213,7 +204,8 @@ where
         Ok(())
     }
 
-    pub(crate) fn view(&self) -> View<'_> {
+    /// Borrow the applied revision and its current input and scroll state for painting.
+    pub fn view(&self) -> View<'_> {
         let (focus, caret) = self.painted_focus();
         View {
             snapshot: &self.snapshot,

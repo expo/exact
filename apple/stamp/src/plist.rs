@@ -4,6 +4,7 @@
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::StampError;
 use exact_plan::Plan;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -98,6 +99,274 @@ pub fn sanitize_bundle_stem(name: &str) -> String {
     }
 }
 
+const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
+    "Info.plist",
+    "PrivacyInfo.xcprivacy",
+    "PkgInfo",
+    "_CodeSignature",
+    "Assets.car",
+    "Frameworks",
+    "assets",
+    "haptics",
+    "hello.plan",
+    "hello.sites",
+    "hello.selections",
+    "origin.plan",
+    "vectors.bin",
+    "font-stacks.json",
+    "launch.exls",
+    "fixtures.json",
+    "canvas-drawers.json",
+    "ExactModules.json",
+    "app.ibc",
+    "delivery.json",
+    "delivery-assets.json",
+    "embedded.mobileprovision",
+    "PlugIns",
+    "Watch",
+    "AppClips",
+    "SC_Info",
+];
+
+const RESERVED_SWIFT_MODULES: &[&str] = &[
+    // Swift keywords rejected by `swiftc -module-name` or ambiguous in module qualification.
+    "Any",
+    "Self",
+    "as",
+    "associatedtype",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "continue",
+    "default",
+    "defer",
+    "deinit",
+    "do",
+    "else",
+    "enum",
+    "extension",
+    "fallthrough",
+    "false",
+    "fileprivate",
+    "for",
+    "func",
+    "guard",
+    "if",
+    "import",
+    "in",
+    "init",
+    "inout",
+    "internal",
+    "is",
+    "let",
+    "nil",
+    "open",
+    "operator",
+    "precedencegroup",
+    "private",
+    "protocol",
+    "public",
+    "repeat",
+    "rethrows",
+    "return",
+    "self",
+    "static",
+    "struct",
+    "subscript",
+    "super",
+    "switch",
+    "throw",
+    "throws",
+    "true",
+    "try",
+    "typealias",
+    "var",
+    "where",
+    "while",
+    // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFoundation",
+    "AVKit",
+    "Accessibility",
+    "AppKit",
+    "AuthenticationServices",
+    "Builtin",
+    "CoreFoundation",
+    "CoreGraphics",
+    "CoreHaptics",
+    "CoreImage",
+    "CoreMedia",
+    "CoreText",
+    "CryptoKit",
+    "Darwin",
+    "Dispatch",
+    "ExactAppModules",
+    "ExactClipboardAdapter",
+    "ExactClipboardFFI",
+    "ExactModules",
+    "ExactRegistration",
+    "ExactTransport",
+    "ExactVectors",
+    "Foundation",
+    "GameController",
+    "ImageIO",
+    "LinkPresentation",
+    "MapKit",
+    "Metal",
+    "MetalKit",
+    "ObjectiveC",
+    "QuartzCore",
+    "SQLite3",
+    "SafariServices",
+    "Security",
+    "Swift",
+    "UIKit",
+    "UniformTypeIdentifiers",
+    "XCTest",
+    "_Concurrency",
+    "_StringProcessing",
+    "_SwiftConcurrencyShims",
+    "os",
+];
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn apfs_fold(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    let nfd = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+    let fold = icu_casemap::CaseMapper::new();
+    nfd.normalize(&fold.fold_string(&nfd.normalize(s)))
+        .into_owned()
+}
+
+/// Reject characters forbidden in XML 1.0 property lists (P13).
+pub fn validate_plist_xml_string(key: &str, value: &str) -> Result<(), String> {
+    for c in value.chars() {
+        let code = c as u32;
+        let allowed = matches!(
+            code,
+            0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        );
+        if !allowed {
+            return Err(format!(
+                "manifest field `{key}` contains U+{code:04X}, which XML 1.0 forbids in Info.plist; remove non-XML control or noncharacter scalars from `{key}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Derive Xcode's `PRODUCT_NAME` for `.app`, `CFBundleName`, and `CFBundleExecutable`.
+/// Strips control characters and Apple path/colon separators, bounds filename length for
+/// `.app.dSYM` on APFS, disambiguates reserved bundle-root entries using APFS-compatible
+/// canonical case folding, and falls back to `"Hello"` when not a single normal component.
+pub fn product_name(name: &str) -> String {
+    use std::path::{Component, Path};
+    let filtered: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '$'))
+        .collect();
+    let trimmed = filtered
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end();
+    // Leave room for `" App"` (4 bytes) + `.app.dSYM` (9 bytes) within APFS's 255-byte limit.
+    let cleaned = truncate_utf8_bytes(trimmed, 240).trim_end();
+    let mut components = Path::new(cleaned).components();
+    let single_normal =
+        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none();
+    if !single_normal {
+        return "Hello".into();
+    }
+    let folded_ext = Path::new(cleaned)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(apfs_fold);
+    let has_reserved_suffix = folded_ext
+        .as_deref()
+        .is_some_and(|ext| ["app", "framework", "appex", "dylib", "bundle"].contains(&ext));
+    let folded_name = apfs_fold(cleaned);
+    if has_reserved_suffix
+        || RESERVED_BUNDLE_ENTRIES
+            .iter()
+            .any(|reserved| folded_name == apfs_fold(reserved))
+    {
+        return format!("{cleaned} App");
+    }
+    cleaned.to_owned()
+}
+
+/// Derive an NFC-normalized Unicode XID Swift module identifier from `PRODUCT_NAME` for
+/// `swiftc -module-name` and `UISceneDelegateClassName`, replacing other scalars and invalid
+/// leading characters in place with `_`, and disambiguating all-underscore names, Swift
+/// keywords, and host-imported Swift modules.
+pub fn product_module_name(product_name: &str) -> String {
+    let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(product_name);
+    let mut out = String::with_capacity(normalized.len());
+    for (idx, c) in normalized.chars().enumerate() {
+        let ok = if idx == 0 {
+            c == '_' || unicode_ident::is_xid_start(c)
+        } else {
+            c == '_' || unicode_ident::is_xid_continue(c)
+        };
+        out.push(if ok { c } else { '_' });
+    }
+    if out.is_empty() || out.bytes().all(|b| b == b'_') {
+        return "ExactApp".into();
+    }
+    if RESERVED_SWIFT_MODULES.contains(&out.as_str()) {
+        out.push_str("App");
+    }
+    out
+}
+
+/// Return the manifest field path (`app.name` or top-level `name`) that supplied `manifest.name`.
+pub fn manifest_name_key(manifest: &contract::Manifest) -> &'static str {
+    if manifest
+        .json
+        .get("app")
+        .and_then(|a| a.get("name"))
+        .and_then(|v| v.as_str())
+        .is_some()
+    {
+        "app.name"
+    } else {
+        "name"
+    }
+}
+
+/// Resolve the user-visible display name and its source manifest key (`short_name`,
+/// then top-level `name`, then `app.name` / `manifest.name`), skipping blank strings.
+pub fn manifest_display_entry(manifest: &contract::Manifest) -> (&'static str, &str) {
+    for key in ["short_name", "name"] {
+        if let Some(value) = manifest
+            .json
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            return (key, value);
+        }
+    }
+    (manifest_name_key(manifest), &manifest.name)
+}
+
+/// Resolve the user-visible display name from a manifest (`short_name`, then `name`,
+/// then `manifest.name`), skipping blank strings.
+pub fn manifest_display_name(manifest: &contract::Manifest) -> &str {
+    manifest_display_entry(manifest).1
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlternativeName {
     pub name: String,
@@ -111,6 +380,7 @@ pub struct PlistOptions {
     pub alternative_names: Vec<AlternativeName>,
     pub bundle_name: String,
     pub executable_name: String,
+    pub module_name: String,
     pub short_version: String,
     pub build_version: String,
     pub minimum_os: String,
@@ -132,6 +402,8 @@ pub struct PlistOptions {
     pub icon_files: Vec<String>,
     pub asset_icon: Option<String>,
     pub app_fonts: Vec<String>,
+    pub background_modes: Vec<String>,
+    pub background_task_identifiers: Vec<String>,
     pub sdk: Option<SdkMetadata>,
     pub usage_descriptions: BTreeMap<String, String>,
 }
@@ -242,6 +514,30 @@ impl PlistOptions {
         self
     }
 
+    /// Derive `UIBackgroundModes` and deduplicated physical `BGTaskSchedulerPermittedIdentifiers`
+    /// slots from `background_tasks`.
+    pub fn with_background_tasks(
+        mut self,
+        manifest: &contract::Manifest,
+    ) -> Result<Self, StampError> {
+        let tasks = background_tasks_from_manifest(&self.bundle_id, manifest)?;
+        let slots = ios_background_slots(&tasks);
+        let mut modes = BTreeSet::new();
+        for slot in &slots {
+            modes.insert(
+                if slot.processing {
+                    "processing"
+                } else {
+                    "fetch"
+                }
+                .to_owned(),
+            );
+        }
+        self.background_modes = modes.into_iter().collect();
+        self.background_task_identifiers = slots.into_iter().map(|s| s.identifier).collect();
+        Ok(self)
+    }
+
     pub fn minimal(bundle_id: impl Into<String>, bundle_name: impl Into<String>) -> Self {
         Self {
             bundle_id: bundle_id.into(),
@@ -249,6 +545,7 @@ impl PlistOptions {
             alternative_names: Vec::new(),
             bundle_name: bundle_name.into(),
             executable_name: "Hello".into(),
+            module_name: "ExactHello".into(),
             short_version: "1.0".into(),
             build_version: "1".into(),
             minimum_os: "16.0".into(),
@@ -270,6 +567,8 @@ impl PlistOptions {
             icon_files: Vec::new(),
             asset_icon: None,
             app_fonts: Vec::new(),
+            background_modes: Vec::new(),
+            background_task_identifiers: Vec::new(),
             sdk: None,
             usage_descriptions: BTreeMap::new(),
         }
@@ -366,12 +665,14 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     } else {
         "<false/>"
     };
+    let scene_delegate = format!("{}.SceneDelegate", opts.module_name);
     let _ = write!(
         w.0,
         "<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key>{multiple_scenes}\n\
          <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>\n\
          <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>\n\
-         <key>UISceneDelegateClassName</key><string>ExactHello.SceneDelegate</string></dict></array></dict></dict>\n"
+         <key>UISceneDelegateClassName</key><string>{}</string></dict></array></dict></dict>\n",
+        xml_escape(&scene_delegate)
     );
     if let Some(sdk) = &opts.sdk {
         w.bool_entry("LSRequiresIPhoneOS", true);
@@ -409,8 +710,17 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
     w.str_array("UIAppFonts", &opts.app_fonts);
+    w.str_array("UIBackgroundModes", &opts.background_modes);
+    w.str_array(
+        "BGTaskSchedulerPermittedIdentifiers",
+        &opts.background_task_identifiers,
+    );
     if let Some(name) = &opts.asset_icon {
-        let _=writeln!(w.0,"<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>{}</string></dict></dict>",xml_escape(name));
+        let _ = writeln!(
+            w.0,
+            "<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconName</key><string>{}</string></dict></dict>",
+            xml_escape(name)
+        );
     } else if !opts.icon_files.is_empty() {
         w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
         for f in &opts.icon_files {
@@ -657,13 +967,14 @@ pub(crate) fn options_from_manifest(
     validate_apple_version("CFBundleVersion", &build_version)?;
 
     let ios = manifest.host("ios");
-    let display_name = manifest
-        .json
-        .get("short_name")
-        .or_else(|| manifest.json.get("name"))
-        .and_then(|v| v.as_str())
-        .unwrap_or(&manifest.name)
-        .to_string();
+    let (display_key, display_raw) = manifest_display_entry(manifest);
+    validate_plist_xml_string(display_key, display_raw)
+        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
+    validate_plist_xml_string(manifest_name_key(manifest), &manifest.name)
+        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
+    validate_plist_xml_string("CFBundleExecutable", executable_name)
+        .map_err(|msg| StampError::new("stamp.invalid-manifest", msg))?;
+    let display_name = display_raw.to_string();
     let minimum_os = minimum_os(
         manifest,
         sdk.as_ref().map(|s| s.minimum_os_version.as_str()),
@@ -735,6 +1046,7 @@ pub(crate) fn options_from_manifest(
         alternative_names: Vec::new(),
         bundle_name: manifest.name.clone(),
         executable_name: executable_name.into(),
+        module_name: "ExactHello".into(),
         short_version,
         build_version,
         minimum_os,
@@ -756,12 +1068,15 @@ pub(crate) fn options_from_manifest(
         icon_files: Vec::new(),
         asset_icon: None,
         app_fonts: Vec::new(),
+        background_modes: Vec::new(),
+        background_task_identifiers: Vec::new(),
         sdk,
         usage_descriptions: BTreeMap::new(),
     }
     .with_app_preferences(manifest)
     .with_url_schemes(manifest)
-    .with_open_url_schemes(manifest);
+    .with_open_url_schemes(manifest)
+    .with_background_tasks(manifest)?;
     let entitlements = EntitlementsOptions {
         associated_domains,
         keychain_access_groups: Vec::new(),
@@ -827,3 +1142,194 @@ fn apple_category(raw: &str) -> Option<String> {
     };
     Some(format!("public.app-category.{suffix}"))
 }
+
+/// One validated logical background task declaration derived from `app.json` (`LLP 1266.003`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundTaskSpec {
+    pub id: String,
+    pub handler: String,
+    pub slot_identifier: String,
+    pub processing: bool,
+    pub requires_network: bool,
+    pub requires_external_power: bool,
+}
+
+/// One deduplicated physical iOS `BGTaskScheduler` slot derived from `background_tasks`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IosBackgroundSlot {
+    pub identifier: String,
+    pub processing: bool,
+    pub requires_network: bool,
+    pub requires_external_power: bool,
+}
+
+/// Deduplicate physical iOS `BGTaskScheduler` slots in deterministic sorted identifier order.
+pub fn ios_background_slots(tasks: &[BackgroundTaskSpec]) -> Vec<IosBackgroundSlot> {
+    let mut slots = BTreeMap::new();
+    for task in tasks {
+        slots
+            .entry(task.slot_identifier.clone())
+            .or_insert_with(|| IosBackgroundSlot {
+                identifier: task.slot_identifier.clone(),
+                processing: task.processing,
+                requires_network: task.requires_network,
+                requires_external_power: task.requires_external_power,
+            });
+    }
+    slots.into_values().collect()
+}
+
+fn valid_task_id(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 128
+        && raw.split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        })
+}
+
+fn valid_handler_name(raw: &str) -> bool {
+    let mut bytes = raw.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$'))
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+}
+
+fn physical_slot_suffix(
+    processing: bool,
+    requires_network: bool,
+    requires_external_power: bool,
+) -> &'static str {
+    if !processing {
+        "refresh"
+    } else {
+        match (requires_network, requires_external_power) {
+            (false, false) => "processing",
+            (true, false) => "processing.network",
+            (false, true) => "processing.power",
+            (true, true) => "processing.network-power",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RawBackgroundKind {
+    Refresh,
+    Processing,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum RawNetworkConstraint {
+    Any,
+    #[default]
+    Connected,
+    Unmetered,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIosConstraints {
+    #[serde(default, rename = "requiresExternalPower")]
+    requires_external_power: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct RawAndroidConstraints {
+    #[serde(default)]
+    charging: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackgroundConstraints {
+    #[serde(default)]
+    network: RawNetworkConstraint,
+    #[serde(default)]
+    ios: RawIosConstraints,
+    #[serde(default)]
+    #[allow(dead_code)]
+    android: RawAndroidConstraints,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBackgroundTask {
+    id: String,
+    kind: RawBackgroundKind,
+    handler: String,
+    #[serde(default)]
+    constraints: RawBackgroundConstraints,
+}
+
+/// Validate `background_tasks` in `manifest` and return sorted logical task specifications
+/// mapped to deduplicated physical iOS `BGTaskScheduler` slots (`LLP 1266.003`).
+pub fn background_tasks_from_manifest(
+    bundle_id: &str,
+    manifest: &contract::Manifest,
+) -> Result<Vec<BackgroundTaskSpec>, StampError> {
+    let invalid = |msg: String| StampError::new("stamp.invalid-background-tasks", msg);
+    let Some(raw) = manifest.json.get("background_tasks") else {
+        return Ok(Vec::new());
+    };
+    let entries = raw
+        .as_array()
+        .ok_or_else(|| invalid("background_tasks must be an array of task declarations".into()))?;
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    validate_bundle_id(bundle_id)?;
+    let mut specs = BTreeMap::new();
+    for (idx, entry) in entries.iter().enumerate() {
+        let task = RawBackgroundTask::deserialize(entry)
+            .map_err(|err| invalid(format!("background_tasks[{idx}]: {err}")))?;
+        if !valid_task_id(&task.id) {
+            return Err(invalid(format!(
+                "background_tasks[{idx}].id must be dot-separated ASCII labels"
+            )));
+        }
+        if !valid_handler_name(&task.handler) {
+            return Err(invalid(format!(
+                "background_tasks[{idx}].handler must be a valid exported identifier"
+            )));
+        }
+        let processing = task.kind == RawBackgroundKind::Processing;
+        let requires_network = task.constraints.network != RawNetworkConstraint::Any;
+        let requires_external_power = task.constraints.ios.requires_external_power;
+        if requires_external_power && !processing {
+            return Err(invalid(format!(
+                "background_tasks[{idx}] sets requiresExternalPower on a refresh task; use kind \"processing\""
+            )));
+        }
+        let slot_identifier = format!(
+            "{bundle_id}.{}",
+            physical_slot_suffix(processing, requires_network, requires_external_power)
+        );
+        let spec = BackgroundTaskSpec {
+            id: task.id,
+            handler: task.handler,
+            slot_identifier,
+            processing,
+            requires_network,
+            requires_external_power,
+        };
+        if let Some(prev) = specs.insert(spec.id.clone(), spec) {
+            return Err(StampError::new(
+                "stamp.duplicate-background-task",
+                format!("duplicate background task id {:?}", prev.id),
+            ));
+        }
+    }
+    Ok(specs.into_values().collect())
+}
+
+#[cfg(test)]
+#[path = "plist_product_tests.rs"]
+mod product_name_tests;

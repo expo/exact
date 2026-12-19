@@ -7,21 +7,25 @@ final class AppRouteSheets {
   var toolbar: AnyObject? { windows.last?.toolbarStorage }
   private var pending: [[ExactSceneEntry]]?
   private var ending: MacRouteSheet?
+  @MainActor private lazy var inspector = MacInspector()
   private var applying = false
   private var takeAgain = false
+  private var retryAfterDrain = false
+
+  @MainActor func retry(_ host: SessionView) {
+    if retryAfterDrain { settle(host) }
+  }
+
+  func retryAttachment() { retryAfterDrain = true }
+
   private var chromeChanged = false
   func changedChrome() { chromeChanged = true }
-
-  // A change in fit can leave every sheet's native bounds and safe area unchanged.
-  @MainActor func fitChanged() {
-    for sheet in windows { sheet.measure() }
-  }
 
   var transitioning: Bool { applying || ending != nil || pending != nil }
 
   // AppKit can finish presentation before the page receives its first local allocation.
   @MainActor var probePending: Bool {
-    transitioning || windows.contains { $0.measuring }
+    transitioning || inspector.measuring || windows.contains { $0.measuring }
   }
 
   func deferTake() -> Bool {
@@ -56,10 +60,13 @@ final class AppRouteSheets {
   // AppKit can synchronously move focus while beginning or ending a sheet.
   // Only reconcile acknowledged entries. Leave a reentrant take in the engine.
   @MainActor func settle(_ host: SessionView) {
-    guard pending != nil || chromeChanged, !applying, ending == nil, !host.retired,
+    let reconcile = pending != nil || retryAfterDrain
+    guard !applying, ending == nil, !host.retired,
+      reconcile || chromeChanged || inspector.resized(host),
       let snapshot = host.snapshot, let document = host.window
     else { return }
-    if pending != nil && waitingForDialog(host) { return }
+    if reconcile && waitingForDialog(host) { return }
+    retryAfterDrain = false
     applying = true
     defer {
       applying = false
@@ -68,6 +75,22 @@ final class AppRouteSheets {
       if takeAgain {
         takeAgain = false
         DispatchQueue.main.async { [weak host] in host?.take() }
+      }
+    }
+    if inspector.reconcile(host, snapshot, changed: reconcile) {
+      pending = nil
+      if !macCoreOffMain { takeAgain = true }
+      return
+    }
+    if retryAfterDrain { return }
+    // A released column still has its old width in this snapshot.
+    if pending?.isEmpty == false {
+      if takeAgain { return }
+      if macCoreOffMain, let session = host.session,
+        host.routeOwners.clearing || !macOwnersReleased(session)
+      {
+        retryAfterDrain = true
+        return
       }
     }
     if let stacks = pending {
@@ -87,7 +110,7 @@ final class AppRouteSheets {
         guard let root = entries.first, let node = snapshot.node(root.node) else { break }
         if index == windows.count {
           let parent = front ?? document
-          let available = parent.contentView?.bounds.size ?? host.bounds.size
+          let available = parent.contentView?.frame.size ?? host.frame.size
           let size = CGSize(
             width: min(available.width, max(1, CGFloat(node.width))),
             height: min(available.height, max(1, CGFloat(node.height))))
@@ -130,6 +153,7 @@ final class AppRouteSheets {
 
   @MainActor func retire() {
     pending = nil
+    inspector.retire()
     let closing = ending
     ending = nil
     while let sheet = windows.popLast() {
@@ -148,7 +172,7 @@ final class MacRouteSheet: NSWindow {
   private var appearanceObservation: NSKeyValueObservation?
   fileprivate var measuring = false
   private(set) weak var presenter: NSWindow?
-  private(set) weak var previous: NSView?
+  fileprivate(set) weak var previous: NSView?
   var route: UInt32? { pages.last?.node }
   private(set) var pushed = false
 
@@ -212,26 +236,13 @@ final class MacRouteSheet: NSWindow {
       guard let host = self.host, !host.retired, let id = self.pages.last,
         host.routeOwners.pane(id.node, id.generation) === self.pane
       else { return }
-      self.report(host, id, content: self.pane)
-    }
-  }
-
-  private func report(
-    _ host: SessionView, _ id: ExactContentOwnerId, content: AppRoutePane?
-  ) {
-    guard let status = host.routeOwners.update(host, id, content: content),
-      !macCoreOffMain
-    else { return }
-    if status > 0 {
-      host.take()
-    } else if status == 0 {
-      refreshNavigationInsets(host, route: id.node)
+      host.reportRoute(id, content: self.pane)
     }
   }
 
   private func releasePage(_ host: SessionView, _ id: ExactContentOwnerId) {
     if host.detachRoute(id, from: pane) {
-      report(host, id, content: nil)
+      host.reportRoute(id, content: nil)
     }
   }
 
@@ -284,14 +295,20 @@ final class MacRouteSheet: NSWindow {
     if !host.dispatchMacKeyEvent(event) { super.keyDown(with: event) }
   }
 
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    !macVideoBlocksFocus(responder) && super.makeFirstResponder(responder)
+  }
+
   override func selectKeyView(following view: NSView) {
     guard let host = inputHost else { return }
     if !host.traverseContent(from: view, forward: true) { super.selectKeyView(following: view) }
+    revealMacKeyView(host, from: view)
   }
 
   override func selectKeyView(preceding view: NSView) {
     guard let host = inputHost else { return }
     if !host.traverseContent(from: view, forward: false) { super.selectKeyView(preceding: view) }
+    revealMacKeyView(host, from: view)
   }
 
   override func selectNextKeyView(_ sender: Any?) {

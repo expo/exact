@@ -21,6 +21,10 @@ internal object ExactIbexBoot {
         measurer: TextMeasurer,
         waker: AuthFenceWaker,
     ): Long {
+        if (EXACT_WALL_CLOCK) return createWithWallClock(
+            plan, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav, keptBytes,
+            null, window, measurer, waker,
+        )
         val (width, height, font, top, right, bottom, left) = window
         val created = if (sharedApp != 0L) {
             try {
@@ -38,21 +42,9 @@ internal object ExactIbexBoot {
         }
         if (created != 0L) return created
         if (ROOT_SETTINGS) error("Persisted state requires a shared Android app session")
-        if (keptBytes != null) {
-            return try {
-                Native.createWithKept(
-                    plan, keptBytes,
-                    width, height, font, top, right, bottom, left,
-                    measurer,
-                )
-            } catch (_: UnsatisfiedLinkError) {
-                Native.create(
-                    plan, width, height, font, top, right, bottom, left, measurer,
-                )
-            }
-        }
-        return Native.create(
-            plan, width, height, font, top, right, bottom, left, measurer,
+        if (EXACT_OPEN_URL) error("URL delivery requires an Android app session")
+        return Native.createWithKept(
+            plan, keptBytes, width, height, font, top, right, bottom, left, measurer,
         )
     }
 }
