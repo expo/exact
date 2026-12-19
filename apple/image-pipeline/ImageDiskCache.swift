@@ -528,10 +528,11 @@ final class ImageDiskCache: @unchecked Sendable {
 
   // Only a bundle lookup can fall back to a named UIKit asset.
   static func decodeAsset(_ name: String, appFile: Bool, bucket: Int) throws -> LoadedImage? {
-    func decode(_ source: CGImageSource?) throws -> LoadedImage {
-      let (cg, natural) = try decodeImage(source) {
+    func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
+      let (cg, size) = try decodeImage(source) {
         min(CGFloat(bucket), max($0.width, $0.height))
       }
+      let natural = CGSize(width: size.width / scale, height: size.height / scale)
       return LoadedImage(cg, natural: natural, mode: .automatic)
     }
     if appFile {
@@ -543,6 +544,15 @@ final class ImageDiskCache: @unchecked Sendable {
     let scheme = name.utf8.drop(while: { $0 == UInt8(ascii: " ") }).prefix(5)
     if String(decoding: scheme, as: UTF8.self).lowercased() == "data:" {
       throw URLError(.unsupportedURL)
+    }
+    if name.suffix(4).lowercased() == ".svg" {
+      for (suffix, scale) in [(".3x.png", 3), (".png", 1)] {
+        if let url = Bundle.main.url(
+          forResource: "ExactImages/\(name)\(suffix)", withExtension: nil)
+        {
+          return try decode(CGImageSourceCreateWithURL(url as CFURL, nil), scale: CGFloat(scale))
+        }
+      }
     }
     guard let url = Bundle.main.url(forResource: name, withExtension: nil) else { return nil }
     return try? decode(CGImageSourceCreateWithURL(url as CFURL, nil))
