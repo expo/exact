@@ -203,9 +203,30 @@ refuse lost matches by name, and the ordinary replay names new matches.
   For example, `width: max-width` leaves an earlier valid width in force.
   It maps `-webkit-fill-available` to `stretch`. Scripted assignments still
   require the standard value.
+  On the same static properties, `calc-size(keyword, size)` uses the
+  keyword throughout layout. The calculation returns its used size, so
+  intrinsic sizing and percentage resolution follow the ordinary rules
+  for that keyword. Accept `auto` where the property allows it, along with
+  `min-content`, `max-content`, `fit-content` and `stretch`. Refuse other
+  bases, other calculations and scripted `calc-size()` assignments.
+  [CSS Sizing 4 §7](https://drafts.csswg.org/css-sizing-4/#calc-size)
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
+- **Flex basis.** A basis can precede or follow the pair of flex factors.
+  Discard a static shorthand such as `flex: 1 0% 1` before the cascade
+  because the percentage splits the pair. A unitless zero can be a factor.
+  Refuse an invalid scripted assignment.
+
+  On an in-flow flex item, `flex-basis: stretch` fits the margin box to
+  the container's inner main size. The content size supplies the shrink
+  weight. In a 120 px row, an item with 20 px of margins and 20 px of
+  padding and borders starts with 80 px of content. Beside a 120 px item
+  with the same shrink factor, their final widths are 52 px and 48 px.
+  An indefinite main size makes the basis depend on content.
+  [Flexbox §7.1](https://www.w3.org/TR/css-flexbox-1/#flex-property) ·
+  [§7.2.3](https://www.w3.org/TR/css-flexbox-1/#flex-basis-property) ·
+  [CSS Sizing 4 §3.2](https://drafts.csswg.org/css-sizing-4/#stretch-fit-sizing)
 - **Size containment.** A horizontal inline block directly under an
   unstyled body can use `contain: size`. An empty `div`, `span` or
   `button` may have a generated block. Keep the button's native font
@@ -495,6 +516,46 @@ refuse lost matches by name, and the ordinary replay names new matches.
   selectors, later-sibling dependencies and a preexisting harness log.
   Keep local names distinct and preserve the bindings of `document`,
   `checkLayout` and `done`.
+- **Flex block sizes after a layout read.** A final body script can read
+  an item's `offsetHeight` by unique ID and set its padding to one
+  nonnegative integer pixel length. Check its flex container by class
+  on body load. With 17 px of padding, an empty item and its column
+  both measure 34 px when their heights are automatic. Revalidate the
+  column before the check. Keep the read, write and load handler
+  in both browser documents.
+
+  After a body offset read, a script can remove the final item from
+  each checked flex container. Walk one live class collection from
+  last to first. Reject global bindings that discard or coerce the
+  collection. Require an empty item without data attributes so that
+  no assertion leaves the tree. Apply every removal to the layout job
+  before the load handler checks the surviving boxes. Removing a 108 px
+  item lets a stretched sibling shrink to its 14 px minimum. For a
+  vertical sibling, the inline minimum still sizes the row. With 3 px
+  margins the row measures 20 px. The read, each removal and the
+  check share the 256-action limit.
+  [CSS Flexbox §9.4](https://www.w3.org/TR/css-flexbox-1/#cross-sizing) ·
+  [DOM live collections](https://dom.spec.whatwg.org/#concept-collection-live)
+
+  A body class can change the height of each checked block from a
+  pixel length to `auto` before an immediate check. Each block must
+  be a direct child of the body with one percentage-height flex
+  container in horizontal writing mode. A vertical container can
+  resolve its height against the viewport after the change.
+  Compare the cascade on both class lists. Require the
+  same checker targets and exclude any other change. Restore the
+  height rule in the reading so that the script can override the
+  initial inline heights. With 48 px of content, flex heights of
+  0% and 200% both resolve to 48 px once the 160 px basis is gone.
+  [CSS Sizing §5.2](https://www.w3.org/TR/css-sizing-3/#percentage-sizing)
+
+  Require static blocks and flex boxes under an unstyled root and body.
+  Check only their border-box sizes. An unstyled `p` or `pre` label and
+  the empty harness log can move boxes without changing these sizes. Keep
+  them in both documents for the viewport checks. Exclude generated
+  boxes, floats, selectors that read attributes or later siblings and
+  padding writes that compete with logical or important declarations.
+  [CSS Flexbox §9.3](https://www.w3.org/TR/css-flexbox-1/#main-sizing)
 - **Intrinsic flex sizes.** A script may iterate one literal class
   with `for (const item of document.querySelectorAll(".class"))` and finish
   with `checkLayout` on that class. The loop may read `offsetWidth` or
@@ -590,6 +651,33 @@ refuse lost matches by name, and the ordinary replay names new matches.
   labels together and each implicit grid row separately. The bound limits
   admission only. The solvers use the line height without a glyph advance.
 
+  In a single-line flex column, apply the same bound separately to each
+  text item. The column must be a block directly under an unstyled body.
+  It fills the available width or has a fixed content width. Each item
+  stretches across that width. Subtract the item's borders before testing
+  the fit. Exclude margins, padding, width limits, preferred ratios and
+  generated content. Check only the column and item border-box and client
+  heights. An unstyled paragraph with text and plain inline `code` can
+  move the column without changing these heights. Exclude any measurement
+  of the paragraph or its contents.
+  Keep the text in both browser documents. The flex solver uses the line's
+  block size for the [automatic minimum](https://www.w3.org/TR/css-flexbox-1/#min-size-auto)
+  and the content basis. In a column capped at zero height, an item with
+  a 13 px line can shrink to zero with a percentage minimum. An automatic
+  minimum keeps it at 13 px. In an auto-height column, a `stretch` minimum
+  lets an item with a zero basis keep a zero client height even when its
+  content needs an 18 px line.
+
+  In an auto-sized inline flex row, a single vertical item can supply
+  the row's width from its line height. Require automatic sizes, no size
+  limits or borders, and mixed text orientation. The run must fit the
+  [fallback inline size](https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows)
+  of 600 px. Use a positive whole-pixel line height. For example, one
+  22 px line gives the row a width of 22 px. A height limit could wrap
+  the text and double the width. Adjacent rows can contain an empty
+  vertical item of fixed dimensions. Check only widths. The browser
+  replay also compares heights, so shortening the run must fail replay.
+
   A literal `.style.fontSize` assignment can resize verified Ahem text between
   checks. The browser reading preserves inherited sizes and unitless line
   heights so the same script resizes descendants. The layout transaction
@@ -620,6 +708,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   its items' order. The same size and offset restrictions apply to the
   original expectations and every assignment by an auto-placement helper.
   Both browser replays retain the text and check viewport overflow.
+
+  On a static page, text blocks can move a sibling flex container without
+  changing its items' client sizes. Require every check to read a client
+  size on a direct item of a block-level flex container directly under
+  the body. Exclude existing harness logs and selectors that depend on
+  later siblings. The browser rounds the padding-box size independently
+  of the item's position.
 
   A single float can also take its width from a replaced child after
   a height change. At each layout read, follow static, marginless horizontal
