@@ -46,6 +46,21 @@ fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
     }
 }
 
+/// A wide-gamut background or border paints its sRGB clip on UIKit, as text colour does,
+/// instead of refusing the product.
+#[test]
+fn wide_gamut_paint_bakes_its_srgb_clip_on_uikit() {
+    let src = "component App:\n  view:\n    view width=10 height=10 background-color=\"color(display-p3 0 1 0)\" border=\"1px solid color(display-p3 1 0 0)\"\n";
+    let plan = contract::compile(src).unwrap();
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::background([16711935, 16711935])"));
+    for side in 0..4 {
+        assert!(links.contains(&format!(
+            "PaintOp::border({side}, [4278190335, 4278190335])"
+        )));
+    }
+}
+
 #[test]
 fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let mut code = exact_plan::asm::Asm::new();

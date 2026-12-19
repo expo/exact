@@ -693,6 +693,11 @@ pub(super) fn parse(
             let pair = match colour {
                 ColorValue::Fixed(c) => [c.0; 2],
                 ColorValue::LightDark(a, b) => [a.0, b.0],
+                ColorValue::Wide(_) => match colour.fallback() {
+                    ColorValue::Fixed(c) => [c.0; 2],
+                    ColorValue::LightDark(a, b) => [a.0, b.0],
+                    _ => return None,
+                },
                 _ => return None,
             };
             match field {
