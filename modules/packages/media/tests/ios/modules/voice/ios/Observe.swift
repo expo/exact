@@ -7,7 +7,12 @@ extension VoiceModule {
   }
 
   private func exercise() async {
-    let files = FileManager.default
+    let center = NotificationCenter.default
+    let token = center.addObserver(forName: .init("VoiceInputWritten"), object: nil, queue: .main) {
+      [weak self] _ in
+      MainActor.assumeIsolated { self?.inputWritten = true }
+    }
+    defer { center.removeObserver(token) }
     var stage = "Record"
     let deadline = ContinuousClock.now + .seconds(22)
     while ContinuousClock.now < deadline {
@@ -29,12 +34,7 @@ extension VoiceModule {
           stage = "Stop"
         }
       case "Stop":
-        let clips = try? files.contentsOfDirectory(
-          at: files.temporaryDirectory, includingPropertiesForKeys: [.fileSizeKey])
-        if let file = clips?.first(where: { $0.pathExtension == "m4a" }),
-          let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
-          let stop = button("Stop")
-        {
+        if inputWritten, let stop = button("Stop") {
           stop.sendActions(for: .touchUpInside)
           stage = "Recognize"
         }

@@ -4,6 +4,7 @@ import ExactModules
 import Foundation
 
 final class VoiceModule: ExactModule {
+  var inputWritten = false
   var count: Int { first?.1.count ?? 0 }
   private var first: (String, Data)?
 
@@ -23,7 +24,7 @@ final class VoiceModule: ExactModule {
     )
     .filter { $0.pathExtension == "m4a" }
     guard clips.count == 1, try Data(contentsOf: clips[0]) == bytes,
-      try AVAudioFile(forReading: clips[0]).length > 0
+      try AVAudioFile(forReading: clips[0]).length == 48_000
     else { return "Invalid recording" }
     try await context.removeFile(path, for: call)
     guard !files.fileExists(atPath: clips[0].path) else { return "File retained" }

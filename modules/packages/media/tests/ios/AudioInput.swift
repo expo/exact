@@ -20,7 +20,11 @@ final class AVAudioRecorder {
     for i in 0..<Int(samples.frameLength) {
       channel[i] = 0.5 * sin(Float(i) * .pi / 60)
     }
-    return (try? file.write(from: samples)) != nil
+    guard (try? file.write(from: samples)) != nil else { return false }
+    DispatchQueue.main.async {
+      NotificationCenter.default.post(name: .init("VoiceInputWritten"), object: nil)
+    }
+    return true
   }
 
   func stop() {
