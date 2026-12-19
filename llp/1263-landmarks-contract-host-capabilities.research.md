@@ -762,6 +762,16 @@ Add 7 points above the split’s children, 20 above the inspector’s content an
 
 The right edge also depends on the frame. A pane ending at 1151.6 in a 1152-point page cleared 0.4 points before the list began. With 5 points on the split and 8 on the pane, AppKit supplied 12.6 on the right. Adding both insets in full overcounts that edge.
 
+### R101. Which row stays visible when the results title returns?
+
+On the iOS 27.2 Duo simulator, start at `/`, search for `e` and drag up as in R97. Leave the keyboard dismissed. Fold and reopen twice, waiting four seconds after each hinge change. Read the top of result 1004 in window coordinates and subtract the top of the list’s accessible rectangle. Check the preceding row visually as well.
+
+The list began at 24 points after the drag. Reopening placed the large title above it and moved the visible edge to 82. Holding result 1004 at 126⅓ window points reduced its distance from the visible edge from 102⅓ to 44⅓. The preceding row disappeared behind the title. In two reference runs the top of result 1004 on the first reopening differed by 52 points. Use the visible edge as the guide.
+
+The results controller keeps the same route through the move. UIKit can briefly supply 58 points of top inset and adjust the offset from 148 to 90. When UIKit withdraws the inset the controller can still report the full 82. During a fold a report with zero clearance can precede the final 24. Use the final adjusted inset of each update for the result list (LLP 1245.000 S3). No separate position or delayed correction is needed.
+
+On two Duo simulators result 1004 stayed 102⅓ points below the visible edge at all five stops. The preceding row remained visible. The keyboard stayed down. Tap the field and add `u`. The first result started 40⅓ points below the visible edge in both runs.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
