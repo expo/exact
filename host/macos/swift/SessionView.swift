@@ -568,6 +568,9 @@ final class SessionView: NSView {
     }
     if node.kind == SceneKind.field.rawValue, activeFocusedMacNodeId() == nodeId { return true }
     let ok = owner.makeFirstResponder(responderView)
+    if ok, node.kind == SceneKind.field.rawValue {
+      revealMacKeyView(self, expecting: v)
+    }
     if notifyEngine && (ok || ProcessInfo.processInfo.arguments.contains("--exact-background")) {
       deliverMacNodeFocus(nodeId, focused: true)
     }
@@ -772,7 +775,9 @@ final class SessionView: NSView {
     var anyWorldFound = false
     var allWorldsCaptured = true
     func flushLayers(_ v: NSView) {
-      if v.wantsUpdateLayer && v.layer != nil && (v is SceneTextView || v is SceneBoxView) {
+      if v.wantsUpdateLayer && v.layer != nil
+        && (v is SceneTextView || v is SceneBoxView || isMacVectorView(v))
+      {
         v.updateLayer()
       }
       materials.prepare(v)
