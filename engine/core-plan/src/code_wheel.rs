@@ -29,18 +29,15 @@ pub(crate) fn optional_record(kind: exact_plan::EventKind) -> bool {
     )
 }
 
-pub(crate) fn refuses_command(
+pub(crate) fn conditional_wheel_veto(
     plan: &exact_plan::Plan,
     host: crate::AdmissionHost,
-    apple: bool,
     key: &str,
 ) -> bool {
-    (apple && key == "command.stopPropagation" && super::non_key_stop(plan))
-        || (crate::support::WHEEL_ROWS
-            && host == crate::AdmissionHost::AppKit
-            && key == "command.preventDefault"
-            && plan.handlers.iter().any(|h| {
-                h.event == exact_plan::EventKind::Wheel
-                    && wheel_consumption(plan, h.action).is_none()
-            }))
+    crate::support::WHEEL_ROWS
+        && host == crate::AdmissionHost::AppKit
+        && key == "command.preventDefault"
+        && plan.handlers.iter().any(|h| {
+            h.event == exact_plan::EventKind::Wheel && wheel_consumption(plan, h.action).is_none()
+        })
 }

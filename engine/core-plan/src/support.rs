@@ -132,7 +132,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
     let canvas = host == crate::AdmissionHost::AndroidCanvas;
     let apple_canvas = apple || canvas;
     match key {
-        "prop.navigationHistory" if appkit && WHEEL_ROWS => Some(Column(
+        #[cfg(any(not(exact_core_product), exact_native))]
+        "prop.navigationHistory" if appkit => Some(Column(
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
