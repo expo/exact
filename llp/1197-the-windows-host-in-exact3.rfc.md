@@ -1629,8 +1629,11 @@ measurement. These times exclude desktop composition.
 
 If a layout is missing on a new revision, wrapping width or DPI,
 repaint before submitting text so a burst replaces obsolete requests.
-Keep old pixels, hide the caret and report layout unavailable. Notify
-TSF after paint. Stop notifications before destroying the field.
+Keep the previous text and report layout unavailable. Clear the system
+caret before invalidating the field. On Windows 11, releasing it after
+invalidation can leave the caret visible until the next draw, even
+when Windows reports no owner. Notify TSF after paint. Stop
+notifications before destroying the field.
 
 The [reflow check](../host/windows/tests/multiline/reflow.rs) replaces
 a character and changes width and DPI before the next paint. Compare the
@@ -2100,8 +2103,11 @@ In a full field, verify that a rejected insertion leaves Home visible.
 Page keys still need a painted viewport.
 
 In the [mounted field](../host/windows/form/tests/desktop/held.rs),
-paste 4,096 repetitions of a numbered stop. Press Home, hold Ctrl
-and Shift and press Left, Right, End or Down. Type X. Check the
+capture the field with the caret hidden. Show the caret and check
+that the pixels change. Paste 4,096 repetitions of a numbered stop.
+The field must match the capture with the caret hidden and have no
+caret owner while it waits for paint. Press Home, hold Ctrl and Shift
+and press Left, Right, End or Down. Type X. Check the
 field pixels after each requested paint through delivery of the edit.
 Keep the old pixels and withhold the caret and selection bounds
 while the replacement wraps. Undo must restore the original text and
