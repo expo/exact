@@ -65,6 +65,8 @@ pub(crate) struct PublicationWork {
     pub(crate) count_data_documents: bool,
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
+    /// Seed: disable parallel route projection to verify byte-identical parallel vs sequential parity.
+    pub(crate) disable_parallel_routes: bool,
     /// Seed: the data split admits a read whose request reads only local state.
     pub(crate) admit_local_reads: bool,
     /// Seed: a view's comparison of any value with a route's name selects that route.
@@ -212,6 +214,102 @@ pub(crate) struct Census {
     #[cfg(test)]
     pub route_cases: Vec<(String, String)>,
 }
+/// The fields of a publication's `Census` that a route projection thread starts from.
+pub(crate) struct WorkerCensusConfig {
+    agent_manifest: bool,
+    worlds: crate::world::Worlds,
+    tooltips: crate::tooltip::Policy,
+    shortcuts: Option<crate::shortcuts::Policy>,
+    modules: crate::modules::Modules,
+    motion: crate::motion::Motion,
+    media: crate::media::Media,
+    length_stops: crate::bindings::stops::Stops,
+    control_paint: BTreeMap<usize, String>,
+    literal_regions: bool,
+    split_regions: bool,
+    tx_split: bool,
+    data_regions: bool,
+    shared_region_url: bool,
+    deferred_route_hrefs: BTreeSet<exact_plan::NodesId>,
+    route_launch: bool,
+    development: bool,
+    session_selection: bool,
+    title: String,
+    app_id: Option<String>,
+    mounted_refs: bool,
+    settings: Option<crate::web_persist::Settings>,
+    web_auth: Option<contract::WebAuth>,
+    webpage_origin: Option<String>,
+    scheme_cookie: Option<crate::commands::SchemeCookie>,
+    pointer: crate::viewport_pointer::Sheet,
+    css_sheet_enabled: bool,
+    edit_scheme: &'static str,
+    mixed: bool,
+    use_activation_cache: bool,
+}
+
+impl WorkerCensusConfig {
+    pub(crate) fn build(&self, thread: usize) -> Census {
+        let mut local = Census::default();
+        local.agent_manifest = self.agent_manifest;
+        local.worlds = self.worlds.clone();
+        local.tooltips = self.tooltips;
+        local.shortcuts = self.shortcuts.clone();
+        local.modules = self.modules.clone();
+        local.motion = self.motion.clone();
+        local.media = self.media.clone();
+        local.length_stops = self.length_stops.clone();
+        local.control_paint = self.control_paint.clone();
+        local.literal_regions = self.literal_regions;
+        local.split_regions = self.split_regions;
+        local.tx_split = self.tx_split;
+        local.data_regions = self.data_regions;
+        local.shared_region_url = self.shared_region_url;
+        local.deferred_route_hrefs = self.deferred_route_hrefs.clone();
+        local.route_launch = self.route_launch;
+        local.development = self.development;
+        local.session_selection = self.session_selection;
+        local.title = self.title.clone();
+        local.app_id = self.app_id.clone();
+        local.mounted_refs = self.mounted_refs;
+        local.settings = self.settings.clone();
+        local.web_auth = self.web_auth.clone();
+        local.webpage_origin = self.webpage_origin.clone();
+        local.scheme_cookie = self.scheme_cookie.clone();
+        local.pointer = self.pointer.clone();
+        local.css_sheet = crate::css_sheet::Sheet::for_thread(thread, self.css_sheet_enabled);
+        local.edit_scheme = self.edit_scheme;
+        local.mixed = self.mixed;
+        if self.use_activation_cache {
+            local.activation_cache = Some(std::rc::Rc::new(std::cell::RefCell::new(
+                Default::default(),
+            )));
+        }
+        local
+    }
+}
+
+/// `Send` accumulated output of one parallel worker's `Census`.
+pub(crate) struct WorkerCensusDelta {
+    pub(crate) css_sheet: crate::css_sheet::Sheet,
+    mixed: bool,
+    emitted_live: bool,
+    live_style: bool,
+    input: bool,
+    events_multiple: bool,
+    mode_children: bool,
+    editable_button_layout: bool,
+    emitted_handlers: usize,
+    route_selectors: BTreeMap<(String, String), String>,
+    refusals: BTreeMap<(String, String, Option<CommandSite>), exact_diag::Diagnostic>,
+    emitted: BTreeMap<String, BTreeSet<&'static str>>,
+    row_tables: BTreeSet<u32>,
+    #[cfg(test)]
+    activation_cache_hits: usize,
+    #[cfg(test)]
+    activation_cache_misses: usize,
+}
+
 #[derive(Default)]
 pub(crate) struct ShadowEdit {
     pub used: bool,
@@ -252,6 +350,99 @@ impl Census {
 
     pub(crate) fn uses_omitted_style_reader(&self) -> bool {
         self.keep_omitted_style_reader || self.has_omitted_styles()
+    }
+
+    /// Snapshot the `Send + Sync` read-only configuration of this `Census` for parallel workers.
+    pub(crate) fn worker_config(&self) -> WorkerCensusConfig {
+        WorkerCensusConfig {
+            agent_manifest: self.agent_manifest,
+            worlds: self.worlds.clone(),
+            tooltips: self.tooltips,
+            shortcuts: self.shortcuts.clone(),
+            modules: self.modules.clone(),
+            motion: self.motion.clone(),
+            media: self.media.clone(),
+            length_stops: self.length_stops.clone(),
+            control_paint: self.control_paint.clone(),
+            literal_regions: self.literal_regions,
+            split_regions: self.split_regions,
+            tx_split: self.tx_split,
+            data_regions: self.data_regions,
+            shared_region_url: self.shared_region_url,
+            deferred_route_hrefs: self.deferred_route_hrefs.clone(),
+            route_launch: self.route_launch,
+            development: self.development,
+            session_selection: self.session_selection,
+            title: self.title.clone(),
+            app_id: self.app_id.clone(),
+            mounted_refs: self.mounted_refs,
+            settings: self.settings.clone(),
+            web_auth: self.web_auth.clone(),
+            webpage_origin: self.webpage_origin.clone(),
+            scheme_cookie: self.scheme_cookie.clone(),
+            pointer: self.pointer.clone(),
+            css_sheet_enabled: self.css_sheet.enabled,
+            edit_scheme: self.edit_scheme,
+            mixed: self.mixed,
+            use_activation_cache: self.activation_cache.is_some(),
+        }
+    }
+
+    /// Extract the `Send` accumulated delta produced by a worker `Census`.
+    pub(crate) fn into_worker_delta(self) -> WorkerCensusDelta {
+        #[cfg(test)]
+        let (activation_cache_hits, activation_cache_misses) =
+            self.activation_cache.as_ref().map_or((0, 0), |c| {
+                let c = c.borrow();
+                (c.hits, c.misses)
+            });
+        WorkerCensusDelta {
+            css_sheet: self.css_sheet,
+            mixed: self.mixed,
+            emitted_live: self.emitted_live,
+            live_style: self.live_style,
+            input: self.input,
+            events_multiple: self.events_multiple,
+            mode_children: self.mode_children,
+            editable_button_layout: self.editable_button_layout,
+            emitted_handlers: self.emitted_handlers,
+            route_selectors: self.route_selectors,
+            refusals: self.refusals,
+            emitted: self.emitted,
+            row_tables: self.row_tables,
+            #[cfg(test)]
+            activation_cache_hits,
+            #[cfg(test)]
+            activation_cache_misses,
+        }
+    }
+
+    /// Merge a completed worker delta back into the publication `Census` in route order.
+    pub(crate) fn merge_worker(&mut self, other: WorkerCensusDelta) {
+        self.mixed |= other.mixed;
+        self.emitted_live |= other.emitted_live;
+        self.live_style |= other.live_style;
+        self.input |= other.input;
+        self.events_multiple |= other.events_multiple;
+        self.mode_children |= other.mode_children;
+        self.editable_button_layout |= other.editable_button_layout;
+        self.emitted_handlers += other.emitted_handlers;
+        for (k, v) in other.route_selectors {
+            self.route_selectors.insert(k, v);
+        }
+        for (k, d) in other.refusals {
+            self.refusals.entry(k).or_insert(d);
+        }
+        for (k, classes) in other.emitted {
+            self.emitted.entry(k).or_default().extend(classes);
+        }
+        self.row_tables.extend(other.row_tables);
+        #[cfg(test)]
+        if let Some(cache) = &self.activation_cache {
+            let mut cache = cache.borrow_mut();
+            cache.hits += other.activation_cache_hits;
+            cache.misses += other.activation_cache_misses;
+        }
     }
 
     pub fn design() -> Self {

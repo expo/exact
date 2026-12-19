@@ -294,6 +294,53 @@ impl Facts {
     }
 }
 
+/// `Send + Sync` snapshot of read-only `Plan::facts` used to seed parallel worker threads.
+pub(crate) struct WorkerPlanConfig {
+    replies: crate::live_replies::Replies,
+    drawings: crate::drawing::Drawings,
+    worlds: crate::world::Worlds,
+    tooltips: crate::tooltip::Policy,
+    mounted_refs: bool,
+    shortcuts: Option<crate::shortcuts::Policy>,
+    modules: crate::modules::Modules,
+    app_module: crate::app_data::esm::AppModule,
+    motion: crate::motion::Motion,
+    media: crate::media::Media,
+    development: bool,
+    authored_tab_keys: BTreeSet<u32>,
+    route_options: crate::routes::codec::Options,
+    app_id: Option<String>,
+    tx_split: bool,
+    release_single_session: bool,
+    asset_dims: BTreeMap<String, (u32, u32)>,
+    asset_urls: BTreeMap<String, String>,
+}
+
+impl WorkerPlanConfig {
+    pub(crate) fn build<'a>(&self, raw: &'a exact_plan::Plan) -> Plan<'a> {
+        let mut out = Plan::new(raw);
+        out.facts.replies = self.replies.clone();
+        out.facts.drawings = self.drawings.clone();
+        out.facts.worlds = self.worlds.clone();
+        out.facts.tooltips = self.tooltips;
+        out.facts.mounted_refs = self.mounted_refs;
+        out.facts.shortcuts = self.shortcuts.clone();
+        out.facts.modules = self.modules.clone();
+        out.facts.app_module = self.app_module.clone();
+        out.facts.motion = self.motion.clone();
+        out.facts.media = self.media.clone();
+        out.facts.development = self.development;
+        out.facts.authored_tab_keys = self.authored_tab_keys.clone();
+        out.facts.route_options = self.route_options.clone();
+        out.facts.app_id = self.app_id.clone();
+        out.facts.tx_split = self.tx_split;
+        out.facts.release_single_session = self.release_single_session;
+        out.facts.asset_dims = Rc::new(self.asset_dims.clone());
+        out.facts.asset_urls = Rc::new(self.asset_urls.clone());
+        out
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ColdRegion {
     pub(crate) prelude: String,
@@ -352,6 +399,31 @@ impl<'p> Plan<'p> {
             .publication_work
             .clone_from(&self.facts.publication_work);
         plan
+    }
+
+    /// Snapshot the `Send + Sync` pre-loop configuration facts so each parallel worker
+    /// thread can construct its own local `Plan` without sending `Rc` or `OnceCell`.
+    pub(crate) fn worker_config(&self) -> WorkerPlanConfig {
+        WorkerPlanConfig {
+            replies: self.facts.replies.clone(),
+            drawings: self.facts.drawings.clone(),
+            worlds: self.facts.worlds.clone(),
+            tooltips: self.facts.tooltips,
+            mounted_refs: self.facts.mounted_refs,
+            shortcuts: self.facts.shortcuts.clone(),
+            modules: self.facts.modules.clone(),
+            app_module: self.facts.app_module.clone(),
+            motion: self.facts.motion.clone(),
+            media: self.facts.media.clone(),
+            development: self.facts.development,
+            authored_tab_keys: self.facts.authored_tab_keys.clone(),
+            route_options: self.facts.route_options.clone(),
+            app_id: self.facts.app_id.clone(),
+            tx_split: self.facts.tx_split,
+            release_single_session: self.facts.release_single_session,
+            asset_dims: (*self.facts.asset_dims).clone(),
+            asset_urls: (*self.facts.asset_urls).clone(),
+        }
     }
 
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
