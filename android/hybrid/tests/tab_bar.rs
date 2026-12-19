@@ -455,6 +455,9 @@ routes nav:
   tab home "/"
   tab me "/me"
 component App:
+  state profile = "Profile"
+  action rename:
+    profile = "Account"
   action pick(name: string):
     nav = select(nav, name)
   view:
@@ -464,16 +467,18 @@ component App:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
             for e in t.stack key=e.id:
               column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
-                text e.name
+                button press=rename:
+                  text "Rename"
       row role="tablist" height=50:
-        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+        button role="tab" aria-label="Home" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
           image "symbol:home"
           text "Home"
-        button role="tab" aria-label="Profile" aria-controls="panel-me" aria-selected=(nav.tab == "me") press=pick("me"):
+        button role="tab" aria-label=profile aria-controls="panel-me" aria-selected=(nav.tab == "me") press=pick("me"):
           image "symbol:person"
 "##,
         )
         .unwrap();
+        assert!(exact_core_link::plan_uses_native_tab_bar(&plan));
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -482,29 +487,21 @@ component App:
             FixedMeasure,
         )
         .unwrap();
-        let _ = session.take_and_acknowledge_delta().unwrap();
+        session.take_and_acknowledge_delta().unwrap();
         let bar = portable_tab_bar(&session).expect("tab bar projects");
         let children = &session.snapshot().item(bar.node).unwrap().children;
-        let items: Vec<_> = children
-            .iter()
-            .filter_map(|&cid| session.snapshot().row::<exact_scene::TabBarItem>(cid))
-            .collect();
-        assert_eq!(items.len(), 2);
-        assert_eq!(decode_tab_spec(&items[0].1).0, "Home");
-        assert_eq!(
-            items[0].0.flags & (1 << 3),
-            0,
-            "a tab with text has a title"
-        );
-        assert_eq!(
-            decode_tab_spec(&items[1].1).0,
-            "Profile",
-            "aria-label names the tab"
-        );
-        assert_ne!(
-            items[1].0.flags & (1 << 3),
-            0,
-            "a tab with no text sets the untitled bit so the host shows only its icon"
-        );
+        fn tab(s: &Session, id: u32) -> (&str, bool) {
+            let (item, spec) = s.snapshot().row::<exact_scene::TabBarItem>(id).unwrap();
+            (decode_tab_spec(spec).0, item.flags & (1 << 3) != 0)
+        }
+        assert_eq!(children.len(), 2);
+        let me = children[1];
+        assert_eq!(tab(&session, children[0]), ("Home", false));
+        assert_eq!(tab(&session, me), ("Profile", true));
+
+        let (id, generation) = find_by_text(&session, "Rename");
+        assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+        session.take_and_acknowledge_delta().unwrap();
+        assert_eq!(tab(&session, me), ("Account", true));
     }
 }

@@ -32,8 +32,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let untitled: Bool
     var identifier: String?
 
-    /// The title the bar draws: an untitled tab shows only its icon and speaks `title`.
-    var barTitle: String { untitled ? "" : title }
+    // A symbol can be unavailable on an older OS. Keep the tab visible in that case.
+    func barTitle(for image: UIImage?) -> String {
+      untitled && image != nil ? "" : title
+    }
   }
 
   #if COLOUR_SCOPES
@@ -740,17 +742,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           let vc = slotControllers[idx]
           let img = tabImage(spec.symbol)
+          let title = spec.barTitle(for: img)
           let tab: UITab
           // UIKit enforces a single UISearchTab system identifier per UITabBarController;
           // fall back to a distinct UITab for any duplicate rel="search" entry.
           if spec.isSearch && !searchAssigned {
             searchAssigned = true
             let st = UISearchTab { _ in vc }
-            st.title = spec.barTitle
+            st.title = title
             st.image = img
             tab = st
           } else {
-            tab = UITab(title: spec.barTitle, image: img, identifier: "exact-tab-\(spec.node)") {
+            tab = UITab(title: title, image: img, identifier: "exact-tab-\(spec.node)") {
               _ in vc
             }
           }
@@ -758,8 +761,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if #available(iOS 18.4, *) {
             tab.isEnabled = !spec.disabled
           }
-          tab.accessibilityIdentifier = spec.identifier
           tab.accessibilityLabel = spec.title
+          tab.accessibilityIdentifier = spec.identifier
           vc.tabBarItem.accessibilityIdentifier = spec.identifier
           return tab
         }
@@ -773,16 +776,18 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       } else {
         for (idx, spec) in items.enumerated() where idx < tbc.tabs.count {
           let prev = currentItems[idx]
+          guard prev != spec else { continue }
           let tab = tbc.tabs[idx]
-          if prev.barTitle != spec.barTitle { tab.title = spec.barTitle }
+          if prev.symbol != spec.symbol {
+            tab.image = tabImage(spec.symbol)
+          }
+          let title = spec.barTitle(for: tab.image)
+          if tab.title != title { tab.title = title }
           if prev.title != spec.title {
             tab.accessibilityLabel = spec.title
             if let barItems = authoredItems(in: tbc), idx < barItems.count {
               barItems[idx].accessibilityLabel = spec.title
             }
-          }
-          if prev.symbol != spec.symbol {
-            tab.image = tabImage(spec.symbol)
           }
           if prev.badge != spec.badge {
             tab.badgeValue = spec.badge.isEmpty ? nil : spec.badge
@@ -812,7 +817,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let vc = UIViewController()
           vc.view.backgroundColor = .clear
           let img = tabImage(spec.symbol)
-          vc.tabBarItem = UITabBarItem(title: spec.barTitle, image: img, tag: Int(spec.node))
+          vc.tabBarItem = UITabBarItem(
+            title: spec.barTitle(for: img), image: img, tag: Int(spec.node))
           vc.tabBarItem.accessibilityLabel = spec.title
           vc.tabBarItem.badgeValue = spec.badge.isEmpty ? nil : spec.badge
           vc.tabBarItem.isEnabled = !spec.disabled
@@ -823,12 +829,14 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       } else {
         for (idx, spec) in items.enumerated() where idx < slotControllers.count {
           let prev = currentItems[idx]
+          guard prev != spec else { continue }
           let item = slotControllers[idx].tabBarItem!
-          if prev.barTitle != spec.barTitle { item.title = spec.barTitle }
-          if prev.title != spec.title { item.accessibilityLabel = spec.title }
           if prev.symbol != spec.symbol {
             item.image = tabImage(spec.symbol)
           }
+          let title = spec.barTitle(for: item.image)
+          if item.title != title { item.title = title }
+          if prev.title != spec.title { item.accessibilityLabel = spec.title }
           if prev.badge != spec.badge {
             item.badgeValue = spec.badge.isEmpty ? nil : spec.badge
           }

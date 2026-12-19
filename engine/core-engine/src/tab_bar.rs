@@ -409,8 +409,7 @@ fn extract_tab_parts(
             }
         }
     }
-    // A tab with no visible text is named by its `aria-label`: the host speaks that name and
-    // shows only the icon.
+    // Record whether the tab has visible text before falling back to its accessible name.
     let untitled = title.is_empty();
     if untitled {
         if let Some((_, label)) = tables.sides.labels.get(&u64::from(tab_node)) {
