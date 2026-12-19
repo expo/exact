@@ -128,7 +128,7 @@ struct MacFades {
         );
     }
     swift_link!(swift, selected.transform, "Transform" => r#"
-extension Revision { var macTransformNodes: EmptyCollection<UInt32> { .init() } }
+extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
   guard view.frame != frame else { return false }
@@ -1013,10 +1013,8 @@ extension ExactWindow {
     if selected.ordered_keys {
         header.push_str("bool exact_worker_key_needs_wake(void *, uint64_t);\n");
         header.push_str("bool exact_worker_shortcut(void *, const ExactSceneTarget *, const ExactShownIdentity *, uint64_t);\n");
-        swift.push_str(include_str!("../swift/WorkerShortcut.swift"));
-    } else {
-        swift.push_str(
-            r#"struct AppShortcutInput {
+    }
+    swift_link!(swift, selected.ordered_keys, "WorkerShortcut" => r#"struct AppShortcutInput {
   var hasPendingKey: Bool { false }
   @inline(__always) func cancel() {}
   @inline(__always) func hold(_ event: NSEvent, _ session: UnsafeMutableRawPointer) -> Bool { false }
@@ -1027,9 +1025,7 @@ extension ExactWindow {
     postAppPress(session, target, snapshot)
   }
 }
-"#,
-        );
-    }
+"#);
 
     swift_link!(swift, selected.pointer, "Pointer" => r#"struct MacPointerTarget {
   var hits: Bool { false }
