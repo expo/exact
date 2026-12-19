@@ -57,7 +57,7 @@ final class MacVectorStore {
   }
 }
 
-final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
+final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   // The view can receive new geometry while its layers are absent.
   private struct BoundShape {
     var wire: String?
@@ -82,31 +82,27 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  private func clearLayers() {
-    guard let rootLayer else { return }
-    rootLayer.removeFromSuperlayer()
-    self.rootLayer = nil
-    shapeLayers.removeAll(keepingCapacity: true)
+  private func display(_ image: CGImage?) {
+    layer?.contents = image
+    rootLayer?.removeFromSuperlayer()
+    rootLayer = nil
+    shapeLayers.removeAll()
   }
 
-  private func clearDisplay(resetBindings: Bool = false) {
+  override func clearDisplay() {
     drawing = nil
-    layer?.contents = nil
-    clearLayers()
-    if resetBindings { bindings.removeAll() }
+    display(nil)
   }
 
-  func resetForRecycle(newId: UInt32) {
-    nodeId = newId
-    incarnation &+= 1
+  func resetForRecycle() {
     store = nil
     axHidden = false
     label = ""
-    setAccessibilityLabel(nil)
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
     rowColors.removeAll(keepingCapacity: true)
-    clearDisplay(resetBindings: true)
+    bindings.removeAll()
+    clearDisplay()
   }
 
   func configure(
@@ -117,17 +113,14 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
     if self.store !== store || self.site != id {
       self.store = store
       self.site = id
-      clearDisplay(resetBindings: true)
+      bindings.removeAll()
+      clearDisplay()
     }
     current = hasCurrent ? (currentLight, currentDark) : nil
     rowColors = rec.rows.enumerated().map { index, row in
       rowProvider(row.site, row.what, rec.boundShapes[index])
     }
-    let ax = label.isEmpty ? (rec.label ?? "") : label
-    if !self.label.utf8.elementsEqual(ax.utf8) {
-      self.label = ax
-      setAccessibilityLabel(ax.isEmpty ? nil : ax)
-    }
+    self.label = label.isEmpty ? (rec.label ?? "") : label
     if !bounds.isEmpty && (window != nil || !rec.boundShapes.isEmpty) {
       repaint()
     } else {
@@ -213,11 +206,11 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
 
   override func updateLayer() { repaint() }
 
-  func repaint() {
+  override func repaint() {
     guard let store, !isHiddenOrHasHiddenAncestor, let layer else { return }
     guard !bounds.isEmpty else { return clearDisplay() }
     let appearance = macViewAppearance(self)
-    let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = macAppearanceIsDark(appearance)
     let scale = rasterScale
     let tint = current.map { dark ? $0.1 : $0.0 }
     let rows = rowColors.isEmpty ? [] : rowColors.map { pair in pair.map { dark ? $0.1 : $0.0 } }
@@ -232,8 +225,7 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
     layer.contentsScale = scale
     guard let rec = store.records[key.site]?.record else { return }
     if rec.boundShapes.isEmpty, let image = store.images[key] {
-      display(image, on: layer)
-      return
+      return display(image)
     }
     layer.contents = nil
     let root = rootLayer ?? makeLayers(for: rec)
@@ -275,33 +267,9 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
     root.render(in: ctx)
     guard let image = ctx.makeImage() else { return }
     store.remember(image, for: key)
-    display(image, on: layer)
+    display(image)
   }
 
-  private func display(_ image: CGImage, on layer: CALayer) {
-    layer.contentsGravity = .resize
-    layer.contents = image
-    clearLayers()
-  }
-
-  override func viewDidHide() {
-    super.viewDidHide()
-    clearDisplay()
-  }
-
-  override func viewDidUnhide() {
-    super.viewDidUnhide()
-    repaint()
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if window != nil { needsDisplay = true }
-  }
-  override func viewDidChangeBackingProperties() {
-    super.viewDidChangeBackingProperties()
-    if window != nil { needsDisplay = true }
-  }
   override func layout() {
     super.layout()
     if bounds.isEmpty {
@@ -310,10 +278,8 @@ final class SceneVectorView: SceneLayerNode, MacAccessibilityLeaf {
       if !bindings.isEmpty { repaint() } else { needsDisplay = true }
     }
   }
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    if !bounds.isEmpty { needsDisplay = true }
-  }
+
+  override func accessibilityLabel() -> String? { label.isEmpty ? nil : label }
   override func accessibilityRole() -> NSAccessibility.Role? { .image }
   override func isAccessibilityElement() -> Bool { !axHidden && !label.isEmpty }
 }

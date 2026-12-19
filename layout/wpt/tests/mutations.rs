@@ -3,12 +3,14 @@
 
 use crate::{
     css::{Rule, Selectors},
-    document::{js_space, skip_comments, Child, Document},
+    document::{hyphenated_name, js_space, skip_comments, Child, Document},
 };
 use regex::Regex;
 use std::{collections::BTreeMap, sync::LazyLock};
 
+pub(crate) mod flex;
 mod grid;
+pub(crate) use grid::resize::grid_load;
 
 const MAX_ACTIONS: usize = 256;
 
@@ -17,11 +19,18 @@ pub const STYLE_CHANGE_HELPER_SUFFIX: &str = "support/style-change.js";
 
 /// A single bounded action in a WPT script sequence.
 pub enum ScriptAction {
+    Flex(flex::Edit),
     /// Set inline CSS property `prop` (kebab-case) to `value` on element `target`.
     SetStyle {
         target: ElementRef,
         prop: String,
         value: String,
+    },
+    /// A class replacement whose sole cascade change is the grid's width.
+    WidthClass {
+        index: usize,
+        class: String,
+        width: String,
     },
     /// Set a `data-*` expectation attribute on element `target`.
     SetDataAttr {
@@ -39,10 +48,15 @@ pub enum ScriptAction {
     /// commits the pending transaction and runs a real incremental relayout step.
     ForceLayout,
     /// `checkLayout(selector, done)` call.
-    Check { selectors: Selectors, done: bool },
+    Check {
+        selectors: Selectors,
+        done: bool,
+    },
     /// A selector whose matches are known by element identity after a rename
     /// or a phase change in the style-change helper.
-    CheckTargets { targets: Vec<ElementRef> },
+    CheckTargets {
+        targets: Vec<ElementRef>,
+    },
 }
 
 /// A statically resolved reference to a DOM element inside a script.
@@ -72,11 +86,23 @@ impl ElementRef {
     }
 }
 
+pub enum GridChecks {
+    SizesAndOffsets,
+    Edges,
+}
+
+/// Recheck these measurements after each edit before leaving sibling text unmeasured.
+pub struct GridResize {
+    pub grid: usize,
+    pub checks: GridChecks,
+}
+
 /// Actions in execution order, including any expanded size loop.
 pub struct ParsedScript {
     pub actions: Vec<ScriptAction>,
     pub has_done_call: bool,
     pub guard: Option<String>,
+    pub grid_resize: Option<GridResize>,
 }
 
 const LINE_END: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
@@ -348,9 +374,45 @@ fn parse_multi_object(s: &str) -> Option<(MultiObj, &str)> {
     }
 }
 
+// The cascade precedes both the helper's writes and the harness log.
+// An authored class must not pick up another element's ::before rule
+// or change the first class match in the reading.
+fn stable_targets(doc: &Document<'_>) -> bool {
+    !doc.rules
+        .iter()
+        .any(|rule| rule.reads_attributes() || rule.reads_later_siblings())
+        && !doc
+            .elements
+            .iter()
+            .filter_map(|node| node.attrs.get("class"))
+            .flat_map(|names| names.split(crate::css::space))
+            .any(|class| class.starts_with(crate::reading::BEFORE_CLASS))
+}
+
+fn css_name(value: &str) -> bool {
+    value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
 struct Input<'a>(&'a str);
 
 impl<'a> Input<'a> {
+    fn literal(&mut self) -> Option<&'a str> {
+        let (text, tail) = parse_string_lit(skip_comments(self.0).ok()?)?;
+        self.0 = tail;
+        Some(text)
+    }
+
+    fn exact_word(&mut self, word: &str) -> Option<()> {
+        (self.word()? == word).then_some(())
+    }
+
+    fn exact_literal(&mut self, text: &str) -> Option<()> {
+        (self.literal()? == text).then_some(())
+    }
+
     fn eat(&mut self, token: &str) -> bool {
         let Ok(rest) = skip_comments(self.0) else {
             return false;
@@ -401,27 +463,15 @@ pub fn parse_script(
                 if !source.trim_start().starts_with("function") {
                     return Err(error);
                 }
-                box_sizing_recheck(body, doc).ok_or(error)
+                box_sizing_recheck(body, doc)
+                    .or_else(|| grid::resize::track_edits(body, doc))
+                    .ok_or(error)
             });
         }
     } else if entry.is_none() && Input(source).word() != Some("function") {
         return parse_mutation_body(source, allow_style_change, doc);
     }
-    // The cascade precedes both the helper's writes and the harness log.
-    // An authored class must not pick up another element's ::before rule
-    // or change the first class match in the reading.
-    if allow_style_change
-        || doc
-            .rules
-            .iter()
-            .any(|rule| rule.reads_attributes() || rule.reads_later_siblings())
-        || doc
-            .elements
-            .iter()
-            .filter_map(|node| node.attrs.get("class"))
-            .flat_map(|names| names.split(crate::css::space))
-            .any(|class| class.starts_with(crate::reading::BEFORE_CLASS))
-    {
+    if allow_style_change || !stable_targets(doc) {
         return Err("script".into());
     }
     grid::parse(source, entry, doc).ok_or_else(|| "script".into())
@@ -553,13 +603,10 @@ fn class_loop<'a>(
 
 /// An inert marker on a div, read only by a literal attribute-presence test.
 pub fn guard_name(name: &str) -> bool {
-    name.contains('-')
-        && !name.starts_with("aria-")
+    !name.starts_with("aria-")
         && !name.starts_with("on")
         && !name.starts_with("data-")
-        && name
-            .split('-')
-            .all(|word| !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase()))
+        && hyphenated_name(name)
 }
 
 fn guarded_assignment<'a>(body: &'a str, binding: &str) -> Option<(Option<&'a str>, &'a str)> {
@@ -665,6 +712,7 @@ fn box_sizing_recheck(source: &str, doc: &Document<'_>) -> Option<ParsedScript> 
         actions,
         has_done_call: false,
         guard: guard.map(str::to_owned),
+        grid_resize: None,
     })
 }
 
@@ -738,6 +786,74 @@ impl<'a> SizeStep<'a> {
             value: value.into(),
         })
     }
+}
+
+/// A synchronous harness test can flush layout, resize one element and
+/// check that same element before returning to the harness.
+pub fn resize_test(source: &str, doc: &Document<'_>) -> Option<ParsedScript> {
+    fn last_argument<'a>(source: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
+        let args = source.trim_start_matches(js_space).strip_prefix(prefix)?;
+        let (value, rest) = parse_string_lit(args)?;
+        let tail = rest.trim_start_matches(js_space).strip_prefix(')')?;
+        Some((value, tail.trim_matches(js_space)))
+    }
+    if !doc.stable_when_logging() || doc.rules.iter().any(Rule::reads_style) {
+        return None;
+    }
+    let callback = source
+        .strip_prefix("test(")?
+        .trim_start_matches(js_space)
+        .strip_prefix("()")?
+        .trim_start_matches(|c| js_space(c) && !LINE_END.contains(&c))
+        .strip_prefix("=>")?
+        .trim_start_matches(js_space)
+        .strip_prefix('{')?;
+    let (body, name) = callback.split_once('}')?;
+    let (_, end) = last_argument(name, ",")?;
+    if !matches!(end, "" | ";") {
+        return None;
+    }
+    let (read, write) = body.split_once(';')?;
+    if !matches!(
+        read.trim_matches(js_space).strip_prefix("document.body.")?,
+        "offsetTop" | "offsetLeft" | "offsetWidth" | "offsetHeight"
+    ) {
+        return None;
+    }
+    let (id, rest) = last_argument(write, "document.getElementById(")?;
+    let (statement, check) = rest.strip_prefix('.')?.split_once(';')?;
+    let step @ SizeStep::Write {
+        first_child: false, ..
+    } = SizeStep::parse(statement)?
+    else {
+        return None;
+    };
+    let (selector, end) = last_argument(check, "checkLayout(")?;
+    if !matches!(end, "" | ";")
+        || selector.strip_prefix('#')? != id
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    let selectors = Selectors::parse(selector).ok()?;
+    let [index] = doc.select_indices(&selectors)[..] else {
+        return None;
+    };
+    Some(ParsedScript {
+        actions: vec![
+            ScriptAction::ForceLayout,
+            step.action(doc, index)?,
+            ScriptAction::Check {
+                selectors,
+                done: true,
+            },
+        ],
+        has_done_call: false,
+        guard: None,
+        grid_resize: None,
+    })
 }
 
 /// A class query has a static result. Size writes cannot change its membership,
@@ -816,6 +932,7 @@ fn parse_mutation_body(
             ],
             has_done_call: false,
             guard: None,
+            grid_resize: None,
         });
     }
     let mut vars: BTreeMap<String, ElementRef> = BTreeMap::new();
@@ -1096,6 +1213,7 @@ fn parse_mutation_body(
         actions,
         has_done_call,
         guard: None,
+        grid_resize: None,
     })
 }
 

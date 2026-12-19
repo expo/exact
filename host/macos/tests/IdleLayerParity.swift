@@ -139,7 +139,11 @@ typealias MacChoiceBox = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
-let macCoreOffMain = false
+let macosHasScroll = false
+typealias MacTextBase = SceneBitmapView
+extension SceneTextView {
+  var acceptsWheel: Bool { false }
+}
 
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
@@ -163,7 +167,7 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 @MainActor func deferMacScrollText(_ view: NSView) -> Bool { false }
 @MainActor func appRowImage(
   _ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace,
-  _ draw: () -> CGImage?
+  _ draw: () -> CGImage?, centered: Bool = false
 ) -> CGImage? { draw() }
 
 final class Snapshot { func node(_ id: UInt32) -> ExactSceneNode? { nil } }
@@ -340,7 +344,7 @@ private func checkIdleLayerParity() {
 
   let store = MacVectorStore()
   store.installParityIcon()
-  let icon = SceneVectorView(nodeId: 2, frame: NSRect(x: 0, y: 88, width: 20, height: 20))
+  let icon = SceneVectorView(frame: NSRect(x: 0, y: 88, width: 20, height: 20))
   icon.configure(
     site: 1, store: store, currentLight: 0x2244_88ff, currentDark: 0x88aa_ffff, hasCurrent: false,
     label: "Status icon"
@@ -434,7 +438,7 @@ private func checkIdleLayerParity() {
 
         glyph.selectAll(nil)
         glyph.updateLayer()
-        precondition(glyph.bitmap?.image.width == fullW)
+        precondition((glyph.layer!.contents as! CGImage).width == fullW)
         let selLayer = pixels(glyph, scale: scale, space: space)
         let selDirect = pixels(glyph, scale: scale, space: space, direct: true)
         precondition(selLayer != layerPixels, "selection highlight missing")
@@ -453,6 +457,12 @@ private func checkIdleLayerParity() {
   glyph.updateLayer()
   icon.repaint()
 
+  let button = MacButtonFace(frame: NSMakeRect(0, 180, 96, 32))
+  button.cell.title = "Show"
+  panel.addSubview(button)
+  button.updateLayer()
+  let buttonBefore = pixels(button, scale: 2, space: srgb)
+  precondition(buttonBefore.contains { $0 != 0 })
   let labelBefore = pixels(label, scale: 2, space: srgb)
   let glyphBefore = pixels(glyph, scale: 2, space: srgb)
   let iconBefore = pixels(icon, scale: 2, space: srgb)
@@ -463,6 +473,8 @@ private func checkIdleLayerParity() {
   panel.isHidden = true
   precondition(label.layer?.contents == nil && glyph.layer?.contents == nil)
   // Snapshot capture can request layer updates under a hidden panel.
+  button.updateLayer()
+  precondition(button.layer?.contents == nil && button.bitmap == nil, "hidden button kept bitmap")
   label.updateLayer()
   glyph.updateLayer()
   icon.repaint()
@@ -492,6 +504,8 @@ private func checkIdleLayerParity() {
   label.updateLayer()
   glyph.updateLayer()
   lateLabel.updateLayer()
+  button.updateLayer()
+  precondition(pixels(button, scale: 2, space: srgb) == buttonBefore, "button hide/show diff")
   precondition(pixels(label, scale: 2, space: srgb) == labelBefore, "label hide/show diff")
   precondition(pixels(glyph, scale: 2, space: srgb) == glyphBefore, "glyph hide/show diff")
   precondition(pixels(icon, scale: 2, space: srgb) == iconBefore, "vector hide/show diff")
@@ -503,7 +517,7 @@ private func checkIdleLayerParity() {
     let size = view.frame.size
     view.setFrameSize(.zero)
     view.layout()
-    if let text = view as? SceneTextLayerView {
+    if let text = view as? SceneBitmapView {
       precondition(
         text.layer?.contents == nil && text.bitmap == nil, "collapsed text kept bitmap")
     } else {

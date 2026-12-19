@@ -2,22 +2,18 @@
 //! directly to CSS and expectations so none can introduce a script statement.
 
 use super::{
-    parse_string_lit, skip_comments, ElementRef, Input, LoadHandler, ParsedScript, ScriptAction,
-    MAX_ACTIONS,
+    css_name, skip_comments, stable_targets, ElementRef, Input, LoadHandler, ParsedScript,
+    ScriptAction, MAX_ACTIONS,
 };
 use crate::{css::Selectors, document::Document};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) mod resize;
 
 impl<'a> Input<'a> {
     fn name(&mut self) -> Option<&'a str> {
         let name = self.word()?;
         super::binding_name(name).then_some(name)
-    }
-
-    fn literal(&mut self) -> Option<&'a str> {
-        let (text, tail) = parse_string_lit(skip_comments(self.0).ok()?)?;
-        self.0 = tail;
-        Some(text)
     }
 
     fn argument(&mut self) -> Option<Argument<'a>> {
@@ -119,6 +115,7 @@ enum Write<'a> {
 enum Arguments {
     Fixed(usize),
     Records,
+    Array,
 }
 
 struct Helper<'a> {
@@ -162,12 +159,21 @@ impl<'a> Helper<'a> {
                 }
                 self.bind(&args, actions)?;
             }
-            Arguments::Records => loop {
-                self.bind(&[input.argument()?], actions)?;
-                if !input.eat(",") {
-                    break;
+            Arguments::Records | Arguments::Array => {
+                let array = matches!(self.arguments, Arguments::Array);
+                if array {
+                    input.expect("[")?;
                 }
-            },
+                loop {
+                    self.bind(&[input.argument()?], actions)?;
+                    if !input.eat(",") {
+                        break;
+                    }
+                }
+                if array {
+                    input.expect("]")?;
+                }
+            }
         }
         input.expect(")")?;
         input.expect(";")?;
@@ -185,14 +191,18 @@ impl<'a> Helper<'a> {
 }
 
 impl<'a> Input<'a> {
-    fn checker(&mut self) -> Option<Selectors> {
+    fn checker_query(&mut self) -> Option<&'a str> {
         self.expect("(")?;
-        let selector = Selectors::grid_check(self.literal()?)?;
+        let query = self.literal()?;
         self.expect(",")?;
         self.expect("false")?;
         self.expect(")")?;
         self.expect(";")?;
-        Some(selector)
+        Some(query)
+    }
+
+    fn checker(&mut self) -> Option<Selectors> {
+        Selectors::stable_check(self.checker_query()?)
     }
 
     fn write(&mut self, target: Target<'a>, params: &Params, records: bool) -> Option<Write<'a>> {
@@ -216,6 +226,16 @@ impl<'a> Input<'a> {
             let value = self.binding(params)?;
             return Some(Write::Style(target, super::camel_to_kebab(prop)?, value));
         }
+        let attr = self.expectation()?;
+        let value = self.binding(params)?;
+        if !matches!(value, Binding::Field(..)) {
+            return None;
+        }
+        self.expect(")")?;
+        Some(Write::Expect(target, attr, value))
+    }
+
+    fn expectation(&mut self) -> Option<&'a str> {
         self.expect(".setAttribute(")?;
         let attr = self.literal()?;
         if !matches!(
@@ -225,12 +245,7 @@ impl<'a> Input<'a> {
             return None;
         }
         self.expect(",")?;
-        let value = self.binding(params)?;
-        if !matches!(value, Binding::Field(..)) {
-            return None;
-        }
-        self.expect(")")?;
-        Some(Write::Expect(target, attr, value))
+        Some(attr)
     }
 
     fn parameters(&mut self) -> Option<(Params<'a>, Option<&'a str>)> {
@@ -405,6 +420,7 @@ pub(super) fn parse(
         actions,
         has_done_call: true,
         guard: None,
+        grid_resize: None,
     })
 }
 
@@ -445,14 +461,6 @@ impl<'a> Input<'a> {
             }
             self.expect(",")?;
         }
-    }
-
-    fn exact_word(&mut self, word: &str) -> Option<()> {
-        (self.word()? == word).then_some(())
-    }
-
-    fn exact_literal(&mut self, text: &str) -> Option<()> {
-        (self.literal()? == text).then_some(())
     }
 
     fn each(&mut self, list: &str, names: &mut BTreeSet<&'a str>) -> Option<&'a str> {
@@ -498,12 +506,7 @@ impl<'a> Input<'a> {
             self.expect("document.getElementById(")?;
             let id = self.literal()?;
             self.expect(");")?;
-            if !id.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || !id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                || targets.len() == MAX_ACTIONS
-            {
+            if !css_name(id) || targets.len() == MAX_ACTIONS {
                 return None;
             }
             targets.insert(name, (id, *ids.get(id)?));
@@ -523,6 +526,14 @@ impl<'a> Input<'a> {
         Some(())
     }
 
+    fn track_property(&mut self) -> Option<&'static str> {
+        match self.word()? {
+            "gridTemplateColumns" => Some("grid-template-columns"),
+            "gridTemplateRows" => Some("grid-template-rows"),
+            _ => None,
+        }
+    }
+
     fn tracks(
         &mut self,
         mut targets: Targets,
@@ -533,11 +544,7 @@ impl<'a> Input<'a> {
         while !targets.is_empty() {
             let (_, index) = targets.remove(self.word()?)?;
             self.expect(".style.")?;
-            let prop = match self.word()? {
-                "gridTemplateColumns" => "grid-template-columns",
-                "gridTemplateRows" => "grid-template-rows",
-                _ => return None,
-            };
+            let prop = self.track_property()?;
             self.expect("=")?;
             self.exact_literal("minmax(")?;
             self.join_pair(low, ", ", high)?;
@@ -562,6 +569,18 @@ impl<'a> Input<'a> {
         }
         Some(checks)
     }
+}
+
+fn unique_ids(doc: &Document<'_>) -> Option<BTreeMap<String, usize>> {
+    let mut ids = BTreeMap::new();
+    for (index, element) in doc.elements.iter().enumerate() {
+        if let Some(id) = element.attrs.get("id") {
+            if ids.insert(id.clone(), index).is_some() {
+                return None;
+            }
+        }
+    }
+    Some(ids)
 }
 
 /// A nested pair of literal lists supplies the arguments to minmax().
@@ -598,14 +617,7 @@ pub(super) fn track_pairs(source: &str, entry: &str, doc: &Document<'_>) -> Opti
     {
         return None;
     }
-    let mut ids = BTreeMap::new();
-    for (index, element) in doc.elements.iter().enumerate() {
-        if let Some(id) = element.attrs.get("id") {
-            if ids.insert(id.clone(), index).is_some() {
-                return None;
-            }
-        }
-    }
+    let mut ids = unique_ids(doc)?;
     let targets = input.targets(&mut names, &ids)?;
     // Count all three operations, including each ID assignment.
     if minima.len() * maxima.len() * targets.len() * 3 > MAX_ACTIONS {
@@ -647,5 +659,6 @@ pub(super) fn track_pairs(source: &str, entry: &str, doc: &Document<'_>) -> Opti
         actions,
         has_done_call: true,
         guard: None,
+        grid_resize: None,
     })
 }

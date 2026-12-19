@@ -155,6 +155,8 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     scene.nodes[2] = SceneNode(2).apply {
         kind = KIND_FIELD
         parentId = 1
+        text = "Editor"
+        fieldHints = FieldHints(0, 0, scrollMarginBottom = 20f)
         y = if (sheet) 4f else 240f
         width = 280f
         height = 48f
@@ -206,8 +208,20 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         root.layout(0, 0, px(420), px(420))
     }
     fields.sync(false)
+    val covered = content.getChildAt(1) as EditText
+    check(covered.requestFocus())
+    covered.setSelection(6, 3)
+    port.flags = FLAG_SCROLLS or FLAG_COVERED
+    fields.sync(false)
+    check(covered.parent == null)
+    port.flags = FLAG_SCROLLS
+    fields.sync(false)
     layout()
     val edit = content.getChildAt(1) as EditText
+    check(edit !== covered && edit.isFocused)
+    check(edit.selectionStart == 6 && edit.selectionEnd == 3) {
+        "Remount collapsed the backward selection"
+    }
     check(edit.requestFocus())
     fun drag(
         distance: Int,
@@ -270,9 +284,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     scene.revision++
     fields.sync(false)
     layout()
-    check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(200)) <= 1) {
-        "The footer covered the focused field at offset ${port.scrollY}"
+    check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(180)) <= 1) {
+        "Expected 20 dp below the editor at offset ${port.scrollY}"
     }
     drag(32)
-    check(abs(port.scrollY - 56f) < 1f) { "Focus overrode a later drag" }
+    check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
 }

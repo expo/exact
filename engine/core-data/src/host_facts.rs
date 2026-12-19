@@ -46,6 +46,9 @@ pub fn validate_surface_record(plan: &Plan, name: &str, text: &str) -> bool {
     matched || JsonReader::run(plan, None, text, None, false).is_some()
 }
 
+/// Wire order for the generated Swift check status and the Contract projection.
+pub const DELIVERY_CHECK_STATES: [&str; 5] = ["idle", "checking", "current", "selected", "failed"];
+
 /// Host-supplied delivery metadata observed by `exactDelivery()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryFacts {
@@ -53,6 +56,9 @@ pub struct DeliveryFacts {
     pub seq: u64,
     pub embedded_seq: u64,
     pub staged: bool,
+    /// Only a host with a known binary flavor can supply this fact (LLP 1172.014 E8).
+    pub production: Option<bool>,
+    pub check_status: u8,
     pub sunset: String,
     pub interpreted: Vec<String>,
     pub compatibility_id: String,
@@ -67,6 +73,8 @@ impl Default for DeliveryFacts {
             seq: 0,
             embedded_seq: 0,
             staged: false,
+            production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
+            check_status: 0,
             sunset: String::new(),
             interpreted: Vec::new(),
             compatibility_id: String::new(),
@@ -155,24 +163,9 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         return None;
     }
     match plan.str(row.source) {
-        "exactTime" => {
-            if row.args.len != 0 {
-                return None;
-            }
-            project_time(plan, row.ty, facts)
-        }
-        "exactDelivery" => {
-            if row.args.len != 0 {
-                return None;
-            }
-            project_delivery(plan, row.ty, &facts.delivery)
-        }
-        "exactActivities" => {
-            if row.args.len != 0 {
-                return None;
-            }
-            project_activities(plan, row.ty, facts)
-        }
+        "exactTime" if row.args.len == 0 => project_time(plan, row.ty, facts),
+        "exactDelivery" if row.args.len == 0 => project_delivery(plan, row.ty, &facts.delivery),
+        "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
@@ -181,35 +174,37 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
     }
 }
 
-fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
+fn project_record(
+    plan: &Plan,
+    ty: TypesId,
+    mut read: impl FnMut(&str) -> Option<Value>,
+) -> Option<Value> {
     let record = plan.type_(ty);
-    if record.kind != TypeKind::Record {
-        return None;
-    }
+    let members = (record.kind == TypeKind::Record).then_some(record.fields)?;
+    crate::viewport::collect_record::<16>(members, |index| {
+        let field = plan.field(index);
+        read(plan.str(field.name)).filter(|v| v.conforms(plan, field.ty))
+    })
+}
+
+fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     let format_locale = if facts.format_locale.is_empty() {
         facts.locale.as_str()
     } else {
         facts.format_locale.as_str()
     };
-    let fields = record
-        .fields
-        .iter()
-        .map(|index| {
-            let field = plan.field(index);
-            let value = match plan.str(field.name) {
-                "epochAtZero" => Value::Number(facts.epoch_at_zero),
-                "utcOffset" => Value::Number(facts.utc_offset),
-                "locale" => Value::str(&facts.locale),
-                "formatLocale" => Value::str(format_locale),
-                "resolvedLocale" => Value::str(&facts.resolved_locale),
-                "timeZone" => Value::str(&facts.time_zone),
-                "seed" => Value::Number(facts.seed),
-                _ => return None,
-            };
-            value.conforms(plan, field.ty).then_some(value)
+    project_record(plan, ty, |name| {
+        Some(match name {
+            "epochAtZero" => Value::Number(facts.epoch_at_zero),
+            "utcOffset" => Value::Number(facts.utc_offset),
+            "locale" => Value::str(&facts.locale),
+            "formatLocale" => Value::str(format_locale),
+            "resolvedLocale" => Value::str(&facts.resolved_locale),
+            "timeZone" => Value::str(&facts.time_zone),
+            "seed" => Value::Number(facts.seed),
+            _ => return None,
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Value::record(fields))
+    })
 }
 
 /// At link time select any window field. At delivery refresh only the rows
@@ -243,67 +238,48 @@ pub const NATIVE_SHARE: bool = cfg!(all(
 ));
 
 pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Value> {
-    let record = plan.type_(row.ty);
-    if plan.str(row.source) != exact_plan::page::SOURCE
-        || row.args.len != 0
-        || row.each.len != 0
-        || record.kind != TypeKind::Record
-    {
+    if plan.str(row.source) != exact_plan::page::SOURCE || row.args.len != 0 || row.each.len != 0 {
         return None;
     }
     let page = facts.window_page.unwrap_or_default();
     let window_name = if cfg!(exact_host_appkit) { "main" } else { "" };
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     let window_name = facts.window_name.as_deref().unwrap_or(window_name);
-    let fields = record
-        .fields
-        .iter()
-        .map(|i| {
-            let field = plan.field(i);
-            let name = plan.str(field.name);
-            let value = match name {
-                "name" => Value::str(window_name),
-                "canShare" if NATIVE_SHARE => Value::Bool(true),
-                "platform" if cfg!(target_os = "ios") => Value::str("ios"),
-                "platform" if cfg!(target_os = "macos") => Value::str("macos"),
-                "platform" if cfg!(target_os = "android") => Value::str("android"),
-                #[cfg(not(exact_core_no_std))]
-                "platform" if !cfg!(target_arch = "wasm32") => Value::str(std::env::consts::OS),
-                "platform" if !cfg!(target_arch = "wasm32") => return None,
-                _ => page.field(name)?,
-            };
-            value.conforms(plan, field.ty).then_some(value)
+    project_record(plan, row.ty, |name| {
+        Some(match name {
+            "name" => Value::str(window_name),
+            "canShare" if NATIVE_SHARE => Value::Bool(true),
+            "platform" if cfg!(target_os = "ios") => Value::str("ios"),
+            "platform" if cfg!(target_os = "macos") => Value::str("macos"),
+            "platform" if cfg!(target_os = "android") => Value::str("android"),
+            #[cfg(not(exact_core_no_std))]
+            "platform" if !cfg!(target_arch = "wasm32") => Value::str(std::env::consts::OS),
+            "platform" if !cfg!(target_arch = "wasm32") => return None,
+            _ => page.field(name)?,
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Value::record(fields))
+    })
 }
 
+pub const PRODUCTION: &str = "production";
+
 fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value> {
-    let record = plan.type_(ty);
-    if record.kind != TypeKind::Record {
-        return None;
-    }
-    let fields = record
-        .fields
-        .iter()
-        .map(|index| {
-            let field = plan.field(index);
-            let value = match plan.str(field.name) {
-                "stream" => Value::str(&d.stream),
-                "seq" => Value::Number(d.seq as f64),
-                "embeddedSeq" => Value::Number(d.embedded_seq as f64),
-                "staged" => Value::Bool(d.staged),
-                "sunset" => Value::str(&d.sunset),
-                "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
-                "compatibilityId" => Value::str(&d.compatibility_id),
-                "version" => Value::str(&d.version),
-                "buildNumber" => Value::str(&d.build_number),
-                _ => return None,
-            };
-            value.conforms(plan, field.ty).then_some(value)
+    project_record(plan, ty, |name| {
+        Some(match name {
+            "stream" => Value::str(&d.stream),
+            "seq" => Value::Number(d.seq as f64),
+            "embeddedSeq" => Value::Number(d.embedded_seq as f64),
+            "staged" => Value::Bool(d.staged),
+            PRODUCTION => Value::Bool(d.production?),
+            #[cfg(any(not(exact_core_product), exact_delivery_check))]
+            "checkStatus" => Value::str(DELIVERY_CHECK_STATES.get(d.check_status as usize)?),
+            "sunset" => Value::str(&d.sunset),
+            "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
+            "compatibilityId" => Value::str(&d.compatibility_id),
+            "version" => Value::str(&d.version),
+            "buildNumber" => Value::str(&d.build_number),
+            _ => return None,
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Value::record(fields))
+    })
 }
 
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
@@ -332,6 +308,7 @@ struct JsonReader<'a> {
     linked: Option<bool>,
     build: bool,
     scratch: String,
+    items: Vec<Value>,
 }
 
 impl<'a> JsonReader<'a> {
@@ -349,6 +326,7 @@ impl<'a> JsonReader<'a> {
             linked,
             build,
             scratch: String::new(),
+            items: Vec::new(),
         };
         r.ws();
         if r.peek()? != b'{' {
@@ -442,13 +420,14 @@ impl<'a> JsonReader<'a> {
         json_depth: usize,
         type_depth: usize,
     ) -> Option<Value> {
+        let base = self.items.len();
         let elem = match ty {
             Some(t) => Some(self.plan.type_(t).elem?),
             None => None,
         };
         self.at += 1;
         self.ws();
-        let (mut items, mut count) = (Vec::new(), 0usize);
+        let mut count = 0usize;
         if self.peek() == Some(b']') {
             self.at += 1;
         } else {
@@ -456,7 +435,7 @@ impl<'a> JsonReader<'a> {
                 let v = self.value(elem, json_depth + 1, type_depth + 1)?;
                 count += 1;
                 if self.build && ty.is_some() {
-                    items.push(v);
+                    self.items.push(v);
                 }
                 if !self.more(b']')? {
                     break;
@@ -466,10 +445,14 @@ impl<'a> JsonReader<'a> {
         let Some(ty) = ty else {
             return Some(Value::Unit);
         };
-        self.plan
-            .list_length_violation(ty, count)
-            .is_none()
-            .then(|| self.keep(|| Value::list(items)))
+        if self.plan.list_length_violation(ty, count).is_some() {
+            return None;
+        }
+        Some(if self.build {
+            Value::List(exact_plan::Items::from(self.items.drain(base..)))
+        } else {
+            Value::Unit
+        })
     }
     fn object(
         &mut self,
@@ -477,30 +460,33 @@ impl<'a> JsonReader<'a> {
         json_depth: usize,
         type_depth: usize,
     ) -> Option<Value> {
+        let base = self.items.len();
         let fields = ty.map_or(&[][..], |t| {
             let range = self.plan.type_(t).fields;
             &self.plan.fields[range.start as usize..][..range.len as usize]
         });
-        let index = |key: &str| {
-            fields
-                .iter()
-                .position(|field| self.plan.str(field.name) == key)
-        };
-        let mut slots = if self.build {
-            vec![None; fields.len()]
-        } else {
-            Vec::new()
+        if self.build && !fields.is_empty() {
+            self.items.resize(base + fields.len(), Value::Unit);
+        }
+        let mut hint = 0usize;
+        let find_field = |key: &str, hint: &mut usize| -> Option<usize> {
+            let pos = match fields.get(*hint) {
+                Some(f) if self.plan.str(f.name) == key => *hint,
+                _ => fields.iter().position(|f| self.plan.str(f.name) == key)?,
+            };
+            *hint = pos + 1;
+            Some(pos)
         };
         let linked = self
             .linked
             .filter(|_| json_depth == 0)
-            .and_then(|val| index("linked").map(|i| (i, val)));
+            .and_then(|val| find_field("linked", &mut 0).map(|i| (i, val)));
         if let Some((i, val)) = linked {
             if self.plan.type_(fields[i].ty).kind != TypeKind::Bool {
                 return None;
             }
             if self.build {
-                slots[i] = Some(Value::Bool(val));
+                self.items[base + i] = Value::Bool(val);
             }
         }
         // Most records fit the mask. A tree bounds the cost of out-of-order
@@ -521,23 +507,22 @@ impl<'a> JsonReader<'a> {
                 let span = self.str_span()?;
                 self.ws();
                 self.lit(b":")?;
-                let matched = index(span.unwrap_or(&self.scratch));
+                let matched = find_field(span.unwrap_or(&self.scratch), &mut hint);
                 if let Some(i) = matched.filter(|&i| i < 64) {
                     if mask & (1u64 << i) != 0 {
                         return None;
                     }
                     mask |= 1u64 << i;
-                } else {
-                    let key = span.map_or_else(|| Cow::Owned(self.scratch.clone()), Cow::Borrowed);
-                    if !extras.insert(key) {
-                        return None;
-                    }
+                } else if !extras
+                    .insert(span.map_or_else(|| Cow::Owned(self.scratch.clone()), Cow::Borrowed))
+                {
+                    return None;
                 }
                 if let Some(i) = matched.filter(|&i| linked.is_none_or(|(slot, _)| slot != i)) {
                     seen += 1;
                     let value = self.value(Some(fields[i].ty), json_depth + 1, type_depth + 1)?;
                     if self.build {
-                        slots[i] = Some(value);
+                        self.items[base + i] = value;
                     }
                 } else {
                     self.value(None, json_depth + 1, 0)?;
@@ -553,21 +538,27 @@ impl<'a> JsonReader<'a> {
         if !self.build || ty.is_none() {
             return Some(Value::Unit);
         }
-        let out = slots
-            .into_iter()
-            .zip(fields)
-            .map(|(slot, field)| slot.or_else(|| zero(self.plan, field.ty)))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Value::record(out))
+        if seen < fields.len() {
+            for (i, field) in fields.iter().enumerate() {
+                let set = if i < 64 {
+                    mask & (1u64 << i) != 0
+                } else {
+                    extras.contains(self.plan.str(field.name))
+                };
+                if !set {
+                    self.items[base + i] = zero(self.plan, field.ty)?;
+                }
+            }
+        }
+        Some(Value::Record(exact_plan::Items::from(
+            self.items.drain(base..),
+        )))
     }
     /// Borrow plain text directly. Escaped text stays in scratch until the next string.
     fn str_span(&mut self) -> Option<Option<&'a str>> {
         self.at += 1;
         let (bytes, start) = (self.bytes, self.at);
-        let mut at = start;
-        while at < bytes.len() && !matches!(bytes[at], b'"' | b'\\' | 0..=0x1f) {
-            at += 1;
-        }
+        let at = exact_plan::value::scan_plain_json_bytes(bytes, start);
         if at < bytes.len() && bytes[at] == b'"' {
             self.at = at + 1;
             return Some(Some(core::str::from_utf8(&bytes[start..at]).ok()?));
@@ -617,11 +608,7 @@ impl<'a> JsonReader<'a> {
                 0..=0x1f => return None,
                 _ => {
                     let start = self.at;
-                    while self.at < bytes.len()
-                        && !matches!(bytes[self.at], b'"' | b'\\' | 0..=0x1f)
-                    {
-                        self.at += 1;
-                    }
+                    self.at = exact_plan::value::scan_plain_json_bytes(bytes, start);
                     self.scratch
                         .push_str(core::str::from_utf8(&bytes[start..self.at]).ok()?);
                 }
@@ -630,13 +617,11 @@ impl<'a> JsonReader<'a> {
         None
     }
     fn hex4(&mut self) -> Option<u16> {
-        let s = core::str::from_utf8(self.bytes.get(self.at..self.at + 4)?).ok()?;
+        let four = self.bytes.get(self.at..self.at + 4)?;
         self.at += 4;
-        // from_str_radix also accepts a leading plus sign.
-        if s.starts_with('+') {
-            return None;
-        }
-        u16::from_str_radix(s, 16).ok()
+        four.iter().try_fold(0u16, |v, &b| {
+            Some((v << 4) | (b as char).to_digit(16)? as u16)
+        })
     }
     fn digits(&mut self) -> Option<()> {
         let s = self.at;
@@ -646,20 +631,20 @@ impl<'a> JsonReader<'a> {
         (self.at > s).then_some(())
     }
     fn number(&mut self) -> Option<f64> {
+        const POW10: [f64; 23] = [
+            1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+            1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+        ];
         let (bytes, start) = (self.bytes, self.at);
         let neg = self.peek() == Some(b'-');
-        if neg {
-            self.at += 1;
-        }
-        let (mut integer, mut digits) = (0u64, 1usize);
+        self.at += usize::from(neg);
+        let (mut sig, mut digits) = (0u64, 0usize);
         match self.peek()? {
             b'0' => self.at += 1,
-            d @ b'1'..=b'9' => {
-                integer = u64::from(d - b'0');
-                self.at += 1;
+            b'1'..=b'9' => {
                 while let Some(c @ b'0'..=b'9') = self.peek() {
-                    if digits < 15 {
-                        integer = integer * 10 + u64::from(c - b'0');
+                    if digits < 16 {
+                        sig = sig * 10 + u64::from(c - b'0');
                     }
                     digits += 1;
                     self.at += 1;
@@ -667,24 +652,32 @@ impl<'a> JsonReader<'a> {
             }
             _ => return None,
         }
-        let float = matches!(self.peek(), Some(b'.' | b'e' | b'E'));
+        let mut frac = 0usize;
         if self.peek() == Some(b'.') {
             self.at += 1;
-            self.digits()?;
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.at += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
+            while let Some(c @ b'0'..=b'9') = self.peek() {
+                if digits != 0 || c != b'0' {
+                    if digits < 16 {
+                        sig = sig * 10 + u64::from(c - b'0');
+                    }
+                    digits += 1;
+                }
+                frac += 1;
                 self.at += 1;
             }
+            if frac == 0 {
+                return None;
+            }
+        }
+        let has_exp = matches!(self.peek(), Some(b'e' | b'E'));
+        if has_exp {
+            self.at += 1;
+            self.at += usize::from(matches!(self.peek(), Some(b'+' | b'-')));
             self.digits()?;
         }
-        if !float && digits <= 15 {
-            return Some(if neg {
-                -(integer as f64)
-            } else {
-                integer as f64
-            });
+        if !has_exp && digits <= 15 && frac < POW10.len() {
+            let v = (sig as f64) / POW10[frac];
+            return Some(if neg { -v } else { v });
         }
         let n = core::str::from_utf8(&bytes[start..self.at])
             .ok()?

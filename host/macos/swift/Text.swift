@@ -16,21 +16,18 @@ func macTextWeight(_ css: UInt32) -> NSFont.Weight {
 
 func resolveMacFont(
   size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0
-)
-  -> NSFont
-{
+) -> NSFont {
   let points = max(1, size)
   let w = weight == 0 ? NSFont.Weight.regular : macTextWeight(weight)
-  var font: NSFont
-  if family == 5 || family == 6 {
-    font = NSFont.monospacedSystemFont(ofSize: points, weight: w)
-  } else {
-    let sys = NSFont.systemFont(ofSize: points, weight: w)
-    font =
-      (family == 3 || family == 4 || family == 7)
-      ? sys.fontDescriptor.withDesign(family == 7 ? .rounded : .serif)
-        .flatMap { NSFont(descriptor: $0, size: points) } ?? sys
-      : sys
+  var font =
+    family == 5 || family == 6
+    ? NSFont.monospacedSystemFont(ofSize: points, weight: w)
+    : NSFont.systemFont(ofSize: points, weight: w)
+  if family == 3 || family == 4 || family == 7,
+    let desc = font.fontDescriptor.withDesign(family == 7 ? .rounded : .serif),
+    let styled = NSFont(descriptor: desc, size: points)
+  {
+    font = styled
   }
   if slant != 0,
     let italic = NSFont(
@@ -89,17 +86,24 @@ func measureStyledTextMac(
         family: s.family)
   }
 
+  func runText(_ run: ExactSceneMeasureRun) -> String {
+    let start = Int(run.text_offset)
+    let end = start + Int(run.text_count)
+    return end <= arena.count ? String(decoding: arena[start..<end], as: UTF8.self) : ""
+  }
+
   if runBuf.count == 1 {
     let run = runBuf[0]
     let font = runFont(run)
-    let text = normalizeMacWhitespace(
-      sliceUTF8(arena, run.text_offset, run.text_count), whitespace: whitespace)
+    let text = normalizeMacWhitespace(runText(run), whitespace: whitespace)
     var attrs: [CFString: Any] = [kCTFontAttributeName: font]
     if run.style.spacing != 0 { attrs[kCTKernAttributeName] = CGFloat(run.style.spacing) }
     let label = CFAttributedStringCreate(nil, text as CFString, attrs as CFDictionary)!
-    out.pointee = measureMacLabel(
-      text, label as NSAttributedString, font: font, spacing: run.style.spacing,
-      width: CGFloat(effectiveWidth), clamp: clamp, lineHeight: lineHeight)
+    out.pointee =
+      measureMacLabel(
+        text, label as NSAttributedString, font: font, spacing: run.style.spacing,
+        width: CGFloat(effectiveWidth), clamp: clamp, lineHeight: lineHeight
+      ).metrics
     return
   }
 
@@ -110,7 +114,7 @@ func measureStyledTextMac(
     let font = runFont(run)
     if idx == 0 { leadFont = font }
     // The layout seam resolved spaces across the whole paragraph.
-    let text = sliceUTF8(arena, run.text_offset, run.text_count)
+    let text = runText(run)
     var attrs: [NSAttributedString.Key: Any] = [.font: font]
     if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
     if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
@@ -119,16 +123,6 @@ func measureStyledTextMac(
   out.pointee = measureAttributedMac(
     composed, font: leadFont, width: effectiveWidth, lineHeight: lineHeight,
     clamp: clamp)
-}
-
-private func sliceUTF8(
-  _ arena: UnsafeBufferPointer<UInt8>, _ offset: UInt32, _ count: UInt32
-) -> String {
-  let start = Int(offset)
-  let len = Int(count)
-  guard len > 0, start >= 0, start + len <= arena.count else { return "" }
-  return String(
-    decoding: UnsafeBufferPointer(rebasing: arena[start..<(start + len)]), as: UTF8.self)
 }
 
 func normalizeMacWhitespace(_ input: String, whitespace: UInt32) -> String {
@@ -176,7 +170,7 @@ func collapseWhitespace(_ input: String, preservingLines: Bool = false) -> Strin
 // Core Text breaks on the Unicode newline set. Scan normalized UTF-8 so a long
 // single line needs no Character iteration or conversion to UTF-16.
 private func macNeedsTextFrame(_ text: String) -> Bool {
-  if let needsFrame = text.utf8.withContiguousStorageIfAvailable({ bytes in
+  text.utf8.withContiguousStorageIfAvailable { bytes in
     for i in bytes.indices {
       let b = bytes[i]
       if (9...13).contains(b)
@@ -188,10 +182,7 @@ private func macNeedsTextFrame(_ text: String) -> Bool {
       }
     }
     return false
-  }) {
-    return needsFrame
-  }
-  return text.rangeOfCharacter(from: .newlines) != nil || text.utf8.contains(9)
+  } ?? (text.rangeOfCharacter(from: .newlines) != nil || text.utf8.contains(9))
 }
 
 func clampBaseline(_ value: CGFloat, height: Float) -> Float {
@@ -440,39 +431,40 @@ private func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
 func measureMacLabel(
   _ text: String, _ label: NSAttributedString, font: CTFont, spacing: Float, width: CGFloat,
   clamp: Int, lineHeight: CGFloat?
-) -> ExactSceneMetrics {
+) -> (metrics: ExactSceneMetrics, singleLineAdvance: CGFloat?) {
   let mandatory = macNeedsTextFrame(text)
   let title = clamp == 1 && width.isFinite && width > 0 && !mandatory
   // A taller fallback face may appear only in the hidden tail. Go straight
   // to the frame for titles likely to use more than one glyph run.
   let mayNeedFallback =
     title
-    && text.utf8.withContiguousStorageIfAvailable { bytes in
-      bytes.prefix(64).contains { $0 >= 128 }
-    } == true
+    && text.utf8.withContiguousStorageIfAvailable { $0.prefix(64).contains { $0 >= 128 } } == true
   if !mandatory && !mayNeedFallback {
-    let fit = macTextFit(
-      label, width: width, clamp: clamp, lineHeight: lineHeight, spacing: spacing)
-    switch fit {
+    switch macTextFit(label, width: width, clamp: clamp, lineHeight: lineHeight, spacing: spacing) {
     case .frame(let frame):
-      return measureMacLines(
-        frame, font: font, maxW: width, lineHeight: lineHeight, clamp: clamp)
+      return (
+        measureMacLines(frame, font: font, maxW: width, lineHeight: lineHeight, clamp: clamp), nil
+      )
     case .line(let line):
       let (advance, height, base) = macLineMetrics(line, lineHeight)
       // Check the actual runs for later characters and gaps in a custom face.
-      if !width.isFinite || advance <= width
-        || (title && CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1)
-      {
+      let fitsUnwrapped = width.isInfinite || advance <= width
+      if fitsUnwrapped || (title && CFArrayGetCount(CTLineGetGlyphRuns(line)) == 1) {
         let h = Float(ceil(height))
-        return ExactSceneMetrics(
-          width: Float(min(width, advance)), height: h, baseline: clampBaseline(base, height: h))
+        return (
+          ExactSceneMetrics(
+            width: Float(min(width, advance)), height: h, baseline: clampBaseline(base, height: h)),
+          fitsUnwrapped && !macCanPreview(label.length, clamp) ? advance : nil
+        )
       }
     }
   }
-  let styled = macPreviewLineHeight(label, lineHeight)
-  return measureAttributedMac(
-    styled, font: font, width: Float(width), lineHeight: lineHeight, clamp: clamp,
-    fillWrappedTitle: title)
+  return (
+    measureAttributedMac(
+      macPreviewLineHeight(label, lineHeight), font: font, width: Float(width),
+      lineHeight: lineHeight, clamp: clamp, fillWrappedTitle: title),
+    nil
+  )
 }
 
 private func emptyMacMetrics(_ font: CTFont, _ lineHeight: CGFloat?) -> ExactSceneMetrics {
@@ -496,12 +488,14 @@ private func measureAttributedMac(
 private func measureMacLines(
   _ frame: CTFrame, font: CTFont, maxW: CGFloat, lineHeight: CGFloat?, clamp: Int
 ) -> ExactSceneMetrics {
-  let lines = CTFrameGetLines(frame) as! [CTLine]
-  guard !lines.isEmpty else { return emptyMacMetrics(font, lineHeight) }
-  let count = clamp > 0 ? min(clamp, lines.count) : lines.count
+  let rawLines = CTFrameGetLines(frame)
+  let lineCount = CFArrayGetCount(rawLines)
+  guard lineCount > 0 else { return emptyMacMetrics(font, lineHeight) }
+  let count = clamp > 0 ? min(clamp, lineCount) : lineCount
   var (maxLineW, totalH, firstBaseline): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   for i in 0..<count {
-    let metrics = macLineMetrics(lines[i], lineHeight)
+    let line = unsafeBitCast(CFArrayGetValueAtIndex(rawLines, i), to: CTLine.self)
+    let metrics = macLineMetrics(line, lineHeight)
     maxLineW = max(maxLineW, metrics.width)
     totalH += metrics.height
     if i == 0 { firstBaseline = metrics.baseline }
@@ -531,10 +525,10 @@ struct MacLabel: Hashable {
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
   var text: String { source.value }
-  var font: NSFont
+  let font: NSFont
   let alignment: NSTextAlignment
-  var decoration: UInt32
-  var spacing: Float
+  let decoration: UInt32
+  let spacing: Float
   let lineHeight: CGFloat?
   let clamp: Int
   let clips: Bool
@@ -542,7 +536,7 @@ struct MacLabel: Hashable {
 }
 
 // Drawing uses the retained label so scrolling never needs a snapshot read.
-final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilityLeaf {
+final class SceneTextView: MacTextBase, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
@@ -552,23 +546,30 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
   private var hasAuthoredInk = false
   var axHidden = false
 
-  // Only a painted label retains a scene paint row.
+  // Only a painted label retains a scene paint row. A color or edge
+  // change can reuse the glyphs while the label stays a painted box.
   private final class LabelPaint {
     var row: ExactScenePaint
+
     init(_ paint: ExactScenePaint) { row = paint }
   }
 
   private var boxPaint: LabelPaint?
+  // A new configuration can arrive before AppKit draws the previous one.
   private var paintedBox = false
 
-  func resetForRecycle() {
-    MacParagraph.reader(self)?.removeFromSuperview()
+  func resetForRecycle(live: Bool = false) {
+    let reader = MacParagraph.reader(self)
+    reader?.removeFromSuperview()
     backgroundTransition.reset()
-    (label, axHidden, boxPaint) = (nil, false, nil)
+    axHidden = false
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
+    if live, reader == nil, appearance == nil, bitmap != nil, layer?.contents != nil { return }
     if appearance != nil { appearance = nil }
+    label = nil
+    boxPaint = nil
     inlineHits = MacInlineHits()
-    clearBitmap()
+    clearDisplay()
     clearBoxPaint()
   }
 
@@ -601,21 +602,17 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
       }
       return
     }
-    (label, self.lightInk, self.darkInk, self.hasAuthoredInk) = (next, lightInk, darkInk, hasInk)
+    label = next
+    self.lightInk = lightInk
+    self.darkInk = darkInk
+    self.hasAuthoredInk = hasInk
     boxPaint = paint.map(LabelPaint.init)
-    invalidateBitmap()
+    invalidateDisplay()
   }
 
-  override func invalidateBitmap() {
+  override func invalidateDisplay() {
     inlineHits = MacInlineHits()
-    super.invalidateBitmap()
-  }
-
-  func refreshAppearance(font: NSFont, decoration: UInt32, spacing: Float) {
-    label?.font = font
-    label?.decoration = decoration
-    label?.spacing = spacing
-    invalidateBitmap()
+    super.invalidateDisplay()
   }
 
   private var isDark: Bool { macViewIsDark(self) }
@@ -651,6 +648,7 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
+    if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
@@ -658,11 +656,7 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
 
   override func layout() {
     super.layout()
-    if MacParagraph.reader(self) != nil {
-      edgeLayers?.layout(self)
-      return
-    }
-    layoutBitmap()
+    if MacParagraph.reader(self) != nil { edgeLayers?.layout(self) }
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
@@ -671,7 +665,7 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
   func updateLayer(allowDefer: Bool) {
     guard let layer else { return }
     let drawing = macViewAppearance(self)
-    let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let dark = macAppearanceIsDark(drawing)
     if let boxPaint {
       applySurfacePaint(boxPaint.row, dark: dark, clampRadius: true)
       paintedBox = true
@@ -680,24 +674,18 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
     }
     backgroundTransition.painted(layer)
     let reader = MacParagraph.reader(self)
-    guard !isHiddenOrHasHiddenAncestor, let label, reader == nil, !label.text.isEmpty,
-      bounds.width > 0.5, bounds.height > 0.5
-    else {
-      clearBitmap()
+    guard let label, reader == nil, !label.text.isEmpty else {
+      clearDisplay()
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    guard let (scale, space) = redrawTarget(drawing) else { return }
-    if allowDefer, deferMacScrollText(self) {
-      clearBitmap()
-      return
+    paintBitmap(drawing) { scale, space in
+      if allowDefer, deferMacScrollText(self) { return nil }
+      let ink =
+        hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor : macLabelInk(drawing)
+      let draw = { self.drawText(label, ink, scale, space) }
+      return appRowImage(self, label, ink, scale, space, draw, centered: boxPaint != nil)
     }
-    let ink =
-      hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor : macLabelInk(drawing)
-    let draw = { self.drawText(label, ink, scale, space) }
-    guard let img = boxPaint == nil ? appRowImage(self, label, ink, scale, space, draw) : draw()
-    else { return clearBitmap() }
-    storeBitmap(img, scale: scale, appearance: drawing)
   }
 
   func textLines(_ label: MacLabel, _ resolvedAttr: NSAttributedString) -> ([CTLine], [CGPoint]) {
@@ -732,14 +720,46 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
     return (lines, origins)
   }
 
+  // Avoid shaping a long clamped paragraph just to discover that it wraps.
+  private func singleLineFit(_ label: MacLabel, _ ink: CGColor) -> ([CTLine], [CGPoint])? {
+    guard macosHasScroll || macosHasTypography, label.runs.joined == nil,
+      label.lineHeight == nil, label.decoration == 0,
+      label.text.utf8.count <= 256, !macNeedsTextFrame(label.text)
+    else { return nil }
+    var attrs: [CFString: Any] = [
+      kCTFontAttributeName: label.font, kCTForegroundColorAttributeName: ink,
+    ]
+    if label.spacing != 0 { attrs[kCTKernAttributeName] = CGFloat(label.spacing) }
+    let line = CTLineCreateWithAttributedString(
+      CFAttributedStringCreate(nil, label.text as CFString, attrs as CFDictionary)!)
+    let (width, height, ascent) = macLineMetrics(line, nil)
+    let offer = max(1, bounds.width)
+    guard width <= offer - 1e-4 else { return nil }
+    if label.alignment == .natural, label.text.utf8.contains(where: { $0 >= 128 }),
+      !macStableDirection([line][...], text: label.text as NSString)
+    {
+      return nil
+    }
+    let flush: Double = label.alignment == .center ? 0.5 : (label.alignment == .right ? 1 : 0)
+    var x = flush == 0 ? 0 : CGFloat(CTLineGetPenOffsetForFlush(line, flush, Double(offer)))
+    var y = max(ascent, CTFontGetAscent(label.font)).rounded()
+    if boxPaint != nil {
+      if label.alignment == .left || label.alignment == .natural {
+        x = floor((bounds.width - width) / 2)
+      }
+      y += max(0, floor((bounds.height - height) / 2))
+    }
+    return ([line], [CGPoint(x: x, y: y)])
+  }
+
   private func drawText(
     _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ colorSpace: CGColorSpace
   ) -> CGImage? {
-    let resolvedAttr =
+    lazy var resolvedAttr =
       label.runs.joined == nil
       ? makeAttributed(label, ink)
       : makeAttributed(label, NSColor(cgColor: ink) ?? NSColor.labelColor)
-    let (lines, origins) = textLines(label, resolvedAttr)
+    let (lines, origins) = singleLineFit(label, ink) ?? textLines(label, resolvedAttr)
     let limit = origins.count
     let truncates =
       label.ellipsis && limit > 0
@@ -754,7 +774,7 @@ final class SceneTextView: SceneTextLayerView, MacBorderSurface, MacAccessibilit
         max($0, CTLineGetImageBounds($1, nil).maxX)
       }
     }
-    guard let ctx = textBitmap(right, scale, colorSpace, scaled: true) else { return nil }
+    guard let ctx = textBitmap(right, scale, colorSpace) else { return nil }
     ctx.textMatrix = .identity
 
     for i in 0..<limit {
@@ -850,7 +870,7 @@ final class SceneLinkTextView: SceneControlView {
 
 // An ancestor’s colour scope takes precedence over the window appearance.
 func macViewAppearance(_ view: NSView) -> NSAppearance {
-  sequence(first: view, next: \.superview).compactMap(\.appearance).first
+  sequence(first: view, next: \.superview).first { $0.appearance != nil }?.appearance
     ?? view.window?.appearance ?? view.effectiveAppearance
 }
 
@@ -863,98 +883,99 @@ func macLabelInk(_ drawing: NSAppearance) -> CGColor {
 
 private let macAppearanceNames: [NSAppearance.Name] = [.darkAqua, .aqua]
 
+func macAppearanceIsDark(_ appearance: NSAppearance) -> Bool {
+  let name = appearance.name
+  if name == .darkAqua { return true }
+  if name == .aqua { return false }
+  return appearance.bestMatch(from: macAppearanceNames) == .darkAqua
+}
+
 func macViewIsDark(_ view: NSView) -> Bool {
-  macViewAppearance(view).bestMatch(from: macAppearanceNames) == .darkAqua
+  macAppearanceIsDark(macViewAppearance(view))
 }
 
-// Returns the window's standard-range RGB profile so Core Animation avoids per-layer copies.
-func macOutputColorSpace(_ window: NSWindow?) -> CGColorSpace {
-  guard let rgb = window?.colorSpace?.cgColorSpace, rgb.model == .rgb, rgb.supportsOutput,
-    !CGColorSpaceUsesExtendedRange(rgb)
-  else { return CGColorSpaceCreateDeviceRGB() }
-  return rgb
+class SceneDrawingView: SceneIdentifiedView {
+  override var wantsUpdateLayer: Bool { true }
+  func clearDisplay() { layer?.contents = nil }
+  func repaint() { needsDisplay = true }
+  func invalidateDisplay() { needsDisplay = true }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    clearDisplay()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    repaint()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { clearDisplay() }
+    invalidateDisplay()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    invalidateDisplay()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsDisplay = true
+  }
 }
 
-class SceneTextLayerView: SceneIdentifiedView {
-  private(set) var bitmap: (image: CGImage, size: CGSize, scale: CGFloat, appearance: NSAppearance)?
+// The layer owns the image. Retain only the inputs needed to detect an unchanged draw.
+class SceneBitmapView: SceneDrawingView {
+  private(set) var bitmap:
+    (size: CGSize, scale: CGFloat, appearance: NSAppearance, space: CGColorSpace)?
   private var backingScale: CGFloat {
     macRasterScale(self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
   }
 
-  override var wantsUpdateLayer: Bool { true }
-
-  func layoutBitmap() {
+  override func layout() {
+    super.layout()
     if bounds.width <= 0.5 || bounds.height <= 0.5 {
-      clearBitmap()
+      clearDisplay()
     } else if bitmap?.size != bounds.size || bitmap?.scale != backingScale {
       needsDisplay = true
     }
   }
 
-  func invalidateBitmap() {
+  override func invalidateDisplay() {
     bitmap = nil
-    needsDisplay = true
+    super.invalidateDisplay()
   }
 
-  func clearBitmap() {
+  override func clearDisplay() {
     bitmap = nil
-    layer?.contents = nil
+    super.clearDisplay()
   }
 
-  func redrawTarget(_ appearance: NSAppearance) -> (scale: CGFloat, space: CGColorSpace)? {
+  func paintBitmap(
+    _ appearance: NSAppearance, space: CGColorSpace? = nil,
+    draw: (CGFloat, CGColorSpace) -> CGImage?
+  ) {
+    guard let layer, !isHiddenOrHasHiddenAncestor, bounds.width > 0.5, bounds.height > 0.5
+    else { return clearDisplay() }
     let scale = backingScale
-    let space = macOutputColorSpace(window)
-    guard let bitmap, bitmap.size == bounds.size, bitmap.scale == scale,
-      bitmap.appearance === appearance, bitmap.image.colorSpace == space
-    else { return (scale, space) }
-    if let layer, layer.contents == nil {
-      (layer.contentsScale, layer.contents) = (scale, bitmap.image)
-    }
-    return nil
+    let space = space ?? macWindowRGBSpace(window)
+    let key = (bounds.size, scale, appearance, space)
+    if let bitmap, bitmap == key, layer.contents != nil { return }
+    guard let image = draw(scale, space) else { return clearDisplay() }
+    bitmap = key
+    layer.contentsScale = scale
+    // On flipped views this pins cropped text to the top left.
+    if isFlipped { layer.contentsGravity = .bottomLeft }
+    layer.contents = image
   }
 
   // Leave two device pixels for antialiasing at the trailing ink edge.
-  func textBitmap(
-    _ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace, scaled: Bool = false
-  ) -> CGContext? {
+  func textBitmap(_ right: CGFloat, _ scale: CGFloat, _ space: CGColorSpace) -> CGContext? {
     let full = Int(ceil(bounds.width * scale))
     let width = right > 0 && right < bounds.width ? min(full, Int(ceil(right * scale)) + 2) : full
-    return macBitmapContext(width, Int(ceil(bounds.height * scale)), scaled ? scale : 1, space)
-  }
-
-  func storeBitmap(_ img: CGImage, scale: CGFloat, appearance: NSAppearance) {
-    bitmap = (img, bounds.size, scale, appearance)
-    guard let layer else { return }
-    // On flipped `NSView`, `.bottomLeft` pins row 0 (top of the `CGImage`) to `y = 0`.
-    (layer.contentsScale, layer.contentsGravity, layer.contents) = (scale, .bottomLeft, img)
-  }
-
-  override func viewDidHide() {
-    super.viewDidHide()
-    clearBitmap()
-  }
-
-  override func viewDidUnhide() {
-    super.viewDidUnhide()
-    needsDisplay = true
-  }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    invalidateBitmap()
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    invalidateBitmap()
-  }
-
-  override func viewDidChangeBackingProperties() {
-    super.viewDidChangeBackingProperties()
-    let next = backingScale
-    if next != layer?.contentsScale { layer?.contentsScale = next }
-    if next != bitmap?.scale || bitmap?.image.colorSpace != macOutputColorSpace(window) {
-      invalidateBitmap()
-    }
+    return macBitmapContext(width, Int(ceil(bounds.height * scale)), scale, space)
   }
 }

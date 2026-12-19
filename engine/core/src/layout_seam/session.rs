@@ -177,14 +177,19 @@ impl LayoutRow {
                 0
             },
             border: borders.map_or_else(Default::default, |read| read(style)),
-            #[cfg(exact_native)]
-            field_insets: match self.interior.as_deref() {
-                Some([LayoutInterior::FieldInsets(edges)]) => *edges,
-                _ => [0; 4],
-            },
-            scroll_bounds: match self.interior.as_deref() {
+            bounds: match self.interior.as_deref() {
                 Some([LayoutInterior::Scroll(bounds)]) => *bounds,
-                _ => ScrollBounds::default(),
+                interior => {
+                    let mut bounds = ScrollBounds::default();
+                    if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
+                        bounds.padding = *edges;
+                    }
+                    #[cfg(all(exact_native, exact_android_canvas))]
+                    if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
+                        [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
+                    }
+                    bounds
+                }
             },
             typography: style.typography(),
             interactive: style.interactive(),
@@ -290,16 +295,36 @@ impl LayoutSeam {
         if id == peer {
             return None;
         }
-        let (row, other) = (self.rows.get(id)?, self.rows.get(peer)?);
-        if row.kind != other.kind
-            || row.site.ptr_key() != other.site.ptr_key()
-            || row.state != other.state
-            || row.inline != other.inline
+        let row = self.rows.get(id)?;
+        self.peer_style(
+            peer,
+            row.parent,
+            row.kind,
+            &row.site,
+            &row.state,
+            &row.inline,
+        )
+    }
+
+    pub(super) fn peer_style(
+        &self,
+        peer: SlotId,
+        parent: Option<SlotId>,
+        kind: LayoutKind,
+        site: &StyleSite,
+        state: &SelectorState,
+        inline: &InlineStyle,
+    ) -> Option<Shared> {
+        let other = self.rows.get(peer)?;
+        if kind != other.kind
+            || site.ptr_key() != other.site.ptr_key()
+            || *state != other.state
+            || *inline != other.inline
         {
             return None;
         }
-        if row.parent != other.parent {
-            let parent = self.rows.get(row.parent?)?;
+        if parent != other.parent {
+            let parent = self.rows.get(parent?)?;
             let previous = self.rows.get(other.parent?)?;
             if !parent.style.0.identical(&previous.style.0) {
                 return None;
@@ -1019,7 +1044,16 @@ impl Turn<'_> {
         space: Constraints,
         site: StyleSite,
     ) -> Result<SlotId, CoreFault> {
-        let id = self.layout_node_before(text, parent, kind, space, site, None)?;
+        let id = self.layout_node_before(
+            text,
+            parent,
+            kind,
+            space,
+            site,
+            InlineStyle::default(),
+            None,
+            None,
+        )?;
         self.body_paint(id, None)?;
         Ok(id)
     }
@@ -1030,6 +1064,8 @@ impl Turn<'_> {
         kind: LayoutKind,
         space: Constraints,
         site: StyleSite,
+        inline: InlineStyle,
+        peer: Option<SlotId>,
         before: Option<&mut crate::keyed::InsertPoint>,
     ) -> Result<SlotId, CoreFault> {
         let id = self.create_text(text)?;
@@ -1041,6 +1077,7 @@ impl Turn<'_> {
                 kind,
                 text: text_val.clone(),
                 site,
+                inline,
                 parent,
                 space: space.validate()?,
             };
@@ -1048,6 +1085,7 @@ impl Turn<'_> {
                 id,
                 row,
                 text,
+                peer,
                 &mut s.scratch.journal,
                 &mut s.layout_links.driver,
             )?;
