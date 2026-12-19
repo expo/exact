@@ -489,6 +489,7 @@ impl Links {
         self,
         host: AdmissionHost,
     ) -> impl Fn(&str) -> Option<Lower> {
+        let host = host.presenter();
         let appkit = host == AdmissionHost::AppKit;
         let uikit = native_tables::uikit_scene(host, self.style_column);
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
