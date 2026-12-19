@@ -15,6 +15,7 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
+    pub dialog_sheet: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -48,6 +49,7 @@ impl CapturedInputs {
                             | EventKind::Key
                             | EventKind::Keycapture
                             | EventKind::Hover
+                            | EventKind::Scrolldragstart
                             | EventKind::Load
                             | EventKind::Error
                             | EventKind::Message
@@ -94,6 +96,7 @@ impl CapturedInputs {
             companion,
             accessible,
             navigation,
+            dialog_sheet,
             core_in_app,
             styled,
             worker,
@@ -115,16 +118,12 @@ impl CapturedInputs {
                         | "shown_identity"
                         | "wake"
                 );
-                let mut symbol = format!(
-                    "{}{name}",
-                    if worker {
-                        "exact_worker_"
-                    } else if companion && override_ {
-                        self.image_prefix()
-                    } else {
-                        self.prefix()
-                    }
-                );
+                let prefix = if worker {
+                    "exact_worker_"
+                } else {
+                    Self::publisher(companion && override_)
+                };
+                let mut symbol = format!("{prefix}{name}");
                 if companion && !worker && name == "take" {
                     if accessible {
                         symbol += "_accessible";
@@ -161,13 +160,13 @@ impl CapturedInputs {
             ("update_controller", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *"),
             ("set_modal_bounds", "void *, uint32_t, float, float"),
         ] {
-            emit(navigation, name, "int32_t", args);
+            emit(navigation || (dialog_sheet && matches!(name, "update_owner" | "update_controller")), name, "int32_t", args);
         }
         for (name, args) in [
             ("update_controller_chain", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *, const ExactNativeBand *, size_t"),
             ("update_controller_regions", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *"),
         ] {
-            emit(navigation && native, name, "int32_t", args);
+            emit((navigation || dialog_sheet) && native, name, "int32_t", args);
         }
         emit(
             navigation,
@@ -284,7 +283,7 @@ impl CapturedInputs {
             ),
             (
                 "update_scroll_geometry",
-                "void *, uint64_t, ExactContentOwnerId, const ExactSafeAreaInsets *",
+                "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *",
             ),
             (
                 "resize_placed",
@@ -312,7 +311,7 @@ impl CapturedInputs {
         emit(
             native,
             "next_scroll_geometry",
-            "bool",
+            "uint8_t",
             "void *, size_t *, ExactContentOwnerId *",
         );
         for (name, output) in [
@@ -364,7 +363,7 @@ impl CapturedInputs {
             );
         }
         if companion {
-            let prefix = self.image_prefix();
+            let prefix = Self::publisher(true);
             if reports {
                 *header += &format!(
                     "bool {prefix}scrolled(void *, uint64_t, const ExactSceneTarget *, double, double, bool);\n"
@@ -402,11 +401,7 @@ impl DialogEntries {
         let commands = resident || exact_core_plan::dialog_commands_required(plan);
         let guards = resident || exact_core_plan::back_guards_required(plan);
         (commands || guards).then_some(Self {
-            prefix: if companion {
-                "exact_images_clock_shown_"
-            } else {
-                "exact_clock_shown_"
-            },
+            prefix: CapturedInputs::publisher(companion),
             commands,
             guards,
             resident,
@@ -445,40 +440,6 @@ fn date_picker_in_a_scroll_without_handlers_needs_shown_input() {
     assert!(scroll && plan.handlers.is_empty());
     let captured = CapturedInputs::for_plan(&plan, false, scroll, false, false).unwrap();
     assert!(captured.shown);
-}
-
-#[test]
-fn image_take_selects_paired_only_when_reports_selected() {
-    let inputs = CapturedInputs {
-        clock: true,
-        shown: true,
-    };
-    for (reports, accessible, expected) in [
-        (false, false, "exact_images_clock_shown_take"),
-        (false, true, "exact_images_clock_shown_take_accessible"),
-        (true, false, "exact_images_clock_shown_take_paired"),
-        (
-            true,
-            true,
-            "exact_images_clock_shown_take_accessible_paired",
-        ),
-    ] {
-        let (mut header, mut swift) = (String::new(), String::new());
-        inputs.emit(
-            &mut header,
-            &mut swift,
-            LinkSelection {
-                reports,
-                companion: true,
-                accessible,
-                ..Default::default()
-            },
-        );
-        assert!(
-            swift.contains(&format!("let exact_session_take = {expected}\n")),
-            "reports={reports} accessible={accessible}: {swift}"
-        );
-    }
 }
 
 #[test]
@@ -576,23 +537,36 @@ pub(super) fn add_event_sources(
     if observe {
         sources.push(crate::root().join("apple/swift/FieldEvents.swift"));
     }
-    if observe || other_native {
+    if observe || other_native || crate::selection::scroll_drag_start(plan) {
         sources.push(crate::root().join("apple/swift/NativeInput.swift"));
     }
 }
 
 impl super::swift_hooks::SwiftHooks {
-    pub(crate) fn select_header_search(&mut self, search: bool, sources: &mut Vec<PathBuf>) {
-        if self.owner.inspector && self.window_host {
-            sources.push(crate::root().join("apple/swift/Inspector.swift"));
-        }
+    pub(crate) fn select_editors(
+        &mut self,
+        header: bool,
+        keyboard: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
         self.header_search =
-            search && self.field && self.window_host && !self.worker_engine && !self.canvas;
-        if self.header_search {
-            sources.push(crate::root().join("apple/swift/HeaderSearch.swift"));
-            sources.push(crate::root().join("apple/swift/SearchFont.swift"));
-            if self.owner.search_detail {
-                sources.push(crate::root().join("apple/swift/SearchResults.swift"));
+            header && self.field && self.window_host && !self.worker_engine && !self.canvas;
+        let detail = self.header_search && self.owner.search_detail;
+        let search_insets = self.search_field && self.padded_fields;
+        for (selected, name) in [
+            (self.owner.inspector && self.window_host, "Inspector"),
+            (self.header_search, "HeaderSearch"),
+            (self.header_search, "SearchFont"),
+            (detail, "SearchResults"),
+            (keyboard, "KeyboardHost"),
+            (self.textarea, "TextArea"),
+            (self.growing_textarea, "GrowingTextArea"),
+            (self.padded_fields, "InsetTextField"),
+            (self.search_field, "SearchField"),
+            (search_insets, "InsetSearchTextField"),
+        ] {
+            if selected {
+                sources.push(crate::root().join(format!("apple/swift/{name}.swift")));
             }
         }
     }
@@ -607,23 +581,6 @@ pub(super) fn no_header_search(swift: &mut String) {
              @MainActor @inline(__always) func searchKeyboardDefaults(_ field: UITextField, _ keyboard: inout UIKeyboardType, _ correction: inout UITextAutocorrectionType) {}\n\
              @MainActor @inline(__always) func searchFieldOwner(_ field: UITextField) -> SessionView? { nil }\n"
         );
-}
-
-pub(super) fn add_editor_sources(
-    sources: &mut Vec<PathBuf>,
-    keyboard: bool,
-    insets: bool,
-    textarea: bool,
-) {
-    for (selected, name) in [
-        (keyboard, "KeyboardHost"),
-        (insets, "InsetTextField"),
-        (textarea, "TextArea"),
-    ] {
-        if selected {
-            sources.push(crate::root().join(format!("apple/swift/{name}.swift")));
-        }
-    }
 }
 
 pub(super) fn emit_field_entries(
@@ -662,13 +619,9 @@ pub(super) fn emit_field_entries(
             sources.push(root.join("apple/swift/FieldAutofocus.swift"));
         }
         if commands {
-            super::sharing::emit_drain(Some(inputs), sources, header, swift);
+            super::sharing::emit_drain(Some(inputs), companion, sources, header, swift);
         }
-        if companion {
-            inputs.image_prefix()
-        } else {
-            inputs.prefix()
-        }
+        CapturedInputs::publisher(companion)
     };
     *header += &format!("bool {prefix}field_edit_queued(void *, uint32_t, uint32_t);\n");
     if image_queue_probe {
@@ -972,197 +925,12 @@ fn compile_clock_check_refuses_divergent_flags_and_archives() {
 mod guard_selection;
 
 #[cfg(test)]
-mod field_observation_selection {
-    use super::*;
-
-    const NATIVE: &str = "exact_canvas_post_native";
-    const CANVAS_HEADER: &str = include_str!("../../../include/Canvas.h");
-    const COMMON_HEADER: &str = include_str!("../../../include/Session.h");
-    const NATIVE_SWIFT: &str = include_str!("../../../swift/NativeInput.swift");
-    const FIELD_SWIFT: &str = include_str!("../../../swift/Field.swift");
-
-    fn check_ordinary(header: &str, swift: &str) -> Result<(), &'static str> {
-        // Session.h declares a general native door, not a field observation producer.
-        // Canvas uses its own native door with a focus or blur event kind.
-        if header.contains(NATIVE) || swift.contains(NATIVE) {
-            return Err("an ordinary field selects the Canvas focus entry");
-        }
-        if [header, swift].iter().any(|text| {
-            [
-                "_post_composition",
-                "_report_composition",
-                "_post_focus",
-                "_report_focus",
-            ]
-            .iter()
-            .any(|entry| text.contains(entry))
-        }) {
-            return Err("an ordinary field selects a composition or focus observation entry");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn uikit_field_listeners_use_the_shared_native_input_entry() {
-        use exact_plan::EventKind::{Blur, Focus};
-        let canvas = include_str!("../../../canvas/swift/ResidentCanvas.swift");
-        assert!(CANVAS_HEADER.contains(&format!(
-            "bool {NATIVE}(void *, const ExactSceneTarget *, const ExactShownIdentity *"
-        )));
-        assert!(canvas.contains(&format!("let exact_session_native = {NATIVE}")));
-        assert!(NATIVE_SWIFT.contains("exact_session_native("));
-        assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: true)"));
-        assert!(FIELD_SWIFT.contains("endTextInputFocus(UInt32(clamping: field.tag), field)"));
-        assert!(FIELD_SWIFT.contains("endTextInputFocus(id, input)"));
-        assert!(FIELD_SWIFT.contains("textInputFocus(input, focused: false)"));
-        let plan_source = r#"component App
-  state text = ""
-  action edit(value: string)
-    text = value
-  action focused
-    text = "focus"
-  action blurred
-    text = "blur"
-  view
-    column
-"#;
-        let mut count = 0;
-        for (handlers, focus) in [
-            ("input=edit", false),
-            ("change=edit", false),
-            ("input=edit change=edit", false),
-            ("type=\"password\" input=edit", false),
-            ("input=edit focus=focused blur=blurred", true),
-            (
-                "input=edit aria-label=\"Draft\"\n      input change=edit",
-                false,
-            ),
-        ] {
-            for image in [false, true] {
-                let mut source = format!(
-                    "{plan_source}      input value=text {handlers} aria-label=\"Field\"\n"
-                );
-                if image {
-                    source.push_str("      image \"assets/sample.png\" aria-label=\"Picture\"\n");
-                }
-                let plan = contract::compile(&source).unwrap();
-                let field = crate::selection::native(&plan, "Field");
-                let companion = crate::selection::native(&plan, "Image");
-                assert!(field);
-                assert_eq!(companion, image);
-                assert_eq!(crate::selection::field_handles(&plan, Focus), focus);
-                assert_eq!(crate::selection::field_handles(&plan, Blur), focus);
-                let mut sources = Vec::new();
-                add_event_sources(&mut sources, &plan, field, false, false);
-                for name in ["FieldEvents.swift", "NativeInput.swift"] {
-                    assert_eq!(
-                        sources.iter().any(|path| path.ends_with(name)),
-                        focus,
-                        "{handlers}"
-                    );
-                }
-                assert!(crate::selection::kind_refusals(&plan, false).is_empty());
-                assert!(crate::selection::style_refusals(&plan).is_empty());
-                crate::recorded_canvas::check_plan(&plan).unwrap();
-
-                for (development, clock) in
-                    [(false, false), (true, false), (false, true), (true, true)]
-                {
-                    let ((mut header, mut swift), _) =
-                        crate::selection::swift_registry(&plan.encode()).unwrap();
-                    header.insert_str(0, COMMON_HEADER);
-                    let selected =
-                        CapturedInputs::for_plan(&plan, clock, false, companion, false).unwrap();
-                    selected.emit(
-                        &mut header,
-                        &mut swift,
-                        LinkSelection {
-                            native: crate::selection::native_hints(&plan)
-                                || crate::selection::field_policy(&plan),
-                            development,
-                            companion,
-                            ..Default::default()
-                        },
-                    );
-                    if companion {
-                        let (image_header, image_swift) =
-                            super::super::images::image_api(false).unwrap();
-                        header += &image_header;
-                        swift += &image_swift;
-                    }
-                    emit_field_entries(
-                        &mut Vec::new(),
-                        &mut header,
-                        &mut swift,
-                        FieldEntries {
-                            selected: Some(selected),
-                            companion,
-                            completion: crate::selection::field_completion(&plan),
-                            secure: crate::selection::secure_field_text(&plan),
-                            shown: selected.shown,
-                            ..Default::default()
-                        },
-                    );
-                    let prefix = if companion {
-                        selected.image_prefix()
-                    } else {
-                        selected.prefix()
-                    };
-                    if focus {
-                        assert!(
-                            swift.contains(&format!("let exact_session_native = {prefix}native"))
-                        );
-                    }
-                    assert!(header.contains(&format!("{prefix}text(")));
-                    assert!(swift.contains(&format!("let exact_session_text = {prefix}text")));
-                    assert!(swift.contains("func postFieldText"));
-                    let completion = handlers == "input=edit change=edit" && !companion;
-                    assert_eq!(
-                        header.contains("exact_clock_shown_field_completed"),
-                        completion
-                    );
-                    assert_eq!(
-                        swift.contains("func postFieldCompletion("),
-                        completion && !clock
-                    );
-                    assert_eq!(
-                        header.contains("exact_clock_shown_field_verdict"),
-                        completion && clock
-                    );
-                    assert_eq!(swift.contains("func readFieldCompletion("), completion);
-                    check_ordinary(&header, &swift).unwrap_or_else(|reason| {
-                        panic!("{handlers}, image={image}, development={development}: {reason}")
-                    });
-                    count += 1;
-                }
-            }
-        }
-        assert_eq!(count, 48);
-        for field in ["input", "textarea"] {
-            for handler in ["focus=focused", "blur=blurred"] {
-                let plan = contract::compile(&format!(
-                    "{plan_source}      {field} {handler} aria-label=\"Field\"\n"
-                ))
-                .unwrap();
-                let mut sources = Vec::new();
-                add_event_sources(&mut sources, &plan, true, false, true);
-                assert!(crate::selection::field_policy(&plan));
-                assert_eq!(
-                    sources
-                        .iter()
-                        .filter(|s| s.ends_with("NativeInput.swift"))
-                        .count(),
-                    1
-                );
-                assert!(sources.iter().any(|s| s.ends_with("FieldEvents.swift")));
-            }
-        }
-        let refused = Err("an ordinary field selects the Canvas focus entry");
-        assert_eq!(check_ordinary(CANVAS_HEADER, ""), refused);
-        assert_eq!(check_ordinary("", canvas), refused);
-    }
-}
+#[path = "field_observation_tests.rs"]
+mod field_observation_selection;
 
 #[cfg(test)]
 #[path = "captured_turn_tests.rs"]
 mod turn_record_selection;
+
+#[cfg(test)]
+mod focus_tests;

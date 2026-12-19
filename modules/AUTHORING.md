@@ -1,4 +1,10 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Build an app-owned module
+
+Check the [standard packages](PACKAGES.md) and the [built-in
+features](BUILTINS.md) first. Build an app-owned module for a platform
+feature that they do not cover.
 
 Start in an app directory with an `app.json` and an `app.contract`. Run
 `exact module new meter`. This adds `local/meter` to `packages` and writes
@@ -283,6 +289,12 @@ On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
 Changing any of these purposes requires a new native release.
+
+Run `exact check ios` to see which keys in `apple.permissions` the selected
+providers leave out of `Info.plist`. Use `--strict` to fail the check on a
+warning. For example, `requires geolocation` does not add
+`NSLocationWhenInUseUsageDescription`. A local module that needs that
+purpose cannot rely on the generated plist for location access.
 
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.

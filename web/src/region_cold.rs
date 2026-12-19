@@ -280,11 +280,18 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     if let Some(pattern) = &private {
         script.push_str(&format!("const privateKey={pattern};"));
     }
-    let capture = select_template(
-        include_str!("region-capture.js"),
-        "scroll",
-        !kinds.is_empty(),
+    let nodes = crate::route_scroll::capture_nodes(
+        plan,
+        &kinds,
+        "r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)",
+        "[routePath(n),n.scrollLeft,n.scrollTop,null]",
+        false,
     );
+    let capture = crate::control_emission::parts(
+        include_str!("region-capture.js"),
+        &[("capture-nodes", &nodes)],
+    )?;
+    let capture = select_template(&capture, "scroll", !kinds.is_empty());
     let capture = select_template(&capture, "private", private.is_some());
     let capture = crate::events::replace_once(
         &capture,
@@ -313,34 +320,31 @@ pub(super) struct Prelude {
 
 impl Prelude {
     fn timer_route(&self, plan: &Plan, index: usize) -> String {
-        let row = &plan.routes[index];
-        let names = plan
-            .str(row.pattern)
-            .split('/')
-            .filter_map(|p| p.strip_prefix(':'))
-            .collect::<Vec<_>>();
+        use crate::routes::codec;
+
+        let mut spec = codec::CodecSpec::from_plan(plan);
         let parameters = self.parameters.get_or_init(|| {
-            let mut seen = BTreeSet::new();
-            crate::routes::path_parameter_names(plan, |name| seen.insert(name))
+            spec.param_names()
                 .into_iter()
                 .enumerate()
-                .map(|(i, name)| (name.to_owned(), i))
+                .map(|(i, name)| (name, i))
                 .collect()
         });
         let mut entry = format!("const coldParams=Array({}).fill('');", parameters.len());
-        for name in &names {
+        for name in spec.routes[index].path_params() {
             entry.push_str(&format!(
                 "coldParams[{}]=d.params[{}];",
-                parameters[*name],
+                parameters[name],
                 resource::quote(name)
             ));
         }
-        crate::routes::emit_url_rows(
-            plan,
-            vec![crate::routes::url_row(plan, &row)],
-            &names,
-            row.notfound,
-        ) + OPEN_URL
+        if spec.routes.len() > 1 {
+            let name = plan.str(plan.routes[index].name);
+            spec.routes.retain(|r| r.name == name);
+            spec.redirects.clear();
+        }
+        codec::emit_codec(&spec)
+            + OPEN_URL
             + &entry
             + "const routeTop=()=>[0,d.row.name,d.url,'',coldParams,''];let nav;"
     }
@@ -467,7 +471,7 @@ pub(super) fn dynamic(
     page.deferred_href = document.deferred_href;
     crate::routes::script(&cold_plan, &mut page, &mut local)?;
     crate::control::activate(&cold_plan, &mut page)?;
-    projection::nodes::runtime(&cold_plan, &mut page.activation, false)?;
+    projection::nodes::runtime(&cold_plan, &mut page.activation)?;
     crate::markup::row::finish(&mut local, &mut page);
     if census.literal_regions && !local.refusals.is_empty() {
         return Err("A literal cold region did not emit".into());

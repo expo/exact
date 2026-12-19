@@ -246,19 +246,21 @@ fn windows_line_endings_collapse_to_one_space() {
     let source = include_str!("../swift/Text.swift");
     let start = source.find("func collapseWhitespace(").unwrap();
     let end = source.find("func clampBaseline(").unwrap();
-    let program = format!(
-        r#"import Foundation
-{}
-precondition(collapseWhitespace("  Natural\r\n  spacing  ") == "Natural spacing")
-precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")
-"#,
-        &source[start..end]
-    );
-    assert!(Command::new("swift")
+    run_swift(&[
+        "import Foundation",
+        &source[start..end],
+        r#"precondition(collapseWhitespace("  Natural\r\n  spacing  ") == "Natural spacing")
+precondition(collapseWhitespace("\r\n🍰\t\tcafé\r\n") == "🍰 café")"#,
+    ]);
+}
+
+fn run_swift(parts: &[&str]) {
+    let program = parts.join("\n");
+    let status = Command::new("swift")
         .args(["-e", &program])
         .status()
-        .unwrap()
-        .success());
+        .unwrap();
+    assert!(status.success(), "Swift probe exited with {status}");
 }
 
 #[test]
@@ -267,48 +269,14 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
     let source = include_str!("../swift/Field.swift");
     let start = source.find("class SceneTextAreaView:").unwrap();
     let end = source.find("final class SceneTextAreaScroll:").unwrap();
-    let program = format!(
-        r#"import AppKit
-func macViewIsDark(_ view: NSView) -> Bool {{ false }}
-final class SessionView {{
-  var changes: [String] = []
-  let isDarkAppearance = false
-  func deliverFieldText(nodeId: UInt32, value: String) {{ changes.append(value) }}
-  func flushPendingFocusOut() {{}}
-  func deliverFieldFocus(nodeId: UInt32, focused: Bool) {{}}
-  func noteFieldBlur(_ node: UInt32) {{}}
-}}
-{}
-_ = NSApplication.shared
-let host = SessionView()
-let view = SceneTextAreaView(nodeId: 1, frame: .zero)
-view.host = host
-view.applyControlledValue("one")
-view.insertText("!", replacementRange: NSRange(location: 3, length: 0))
-view.applyControlledValue("one!")
-precondition(view.editorUndo.canUndo)
-view.isEditable = false
-view.undo(nil)
-precondition(view.string == "one!", "read-only undo")
-view.isEditable = true
-view.undo(nil)
-precondition(view.string == "one" && host.changes == ["one!", "one"], "undo once")
-view.isEditable = false
-view.redo(nil)
-precondition(view.string == "one", "read-only redo")
-view.isEditable = true
-view.redo(nil)
-precondition(host.changes == ["one!", "one", "one!"], "redo once")
-view.applyControlledValue("second")
-precondition(!view.editorUndo.canUndo && !view.editorUndo.canRedo, "stale history")
-"#,
-        &source[start..end]
-    );
-    assert!(Command::new("swift")
-        .args(["-e", &program])
-        .status()
-        .unwrap()
-        .success());
+    run_swift(&[
+        &source[start..end],
+        include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../swift/ReplaceText.swift"),
+        include_str!("Replacement.swift"),
+        include_str!("../swift/MarkdownImages.swift"),
+        include_str!("ImageReplacement.swift"),
+    ]);
 }
 
 #[test]
@@ -496,7 +464,7 @@ fn slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws() {
     );
     assert_eq!(fields_probe["tracking_areas"].as_u64(), Some(1));
     assert_eq!(fields_probe["key_loop_rebuilds"].as_u64(), Some(0));
-    assert_eq!(fields_probe["script"]["field_views"].as_u64(), Some(2));
+    assert_eq!(fields_probe["script"]["field_views"].as_u64(), Some(3));
     assert_eq!(fields_probe["script"]["steps"].as_u64(), Some(2));
 
     // 3. 1,000-row virtualized list benchmark app exercising cursor moves (`press`),
@@ -1204,28 +1172,32 @@ mod package;
 
 #[test]
 fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("main.swift");
-    fs::write(
-        &source,
-        concat!(
-            include_str!("../swift/ViewInsets.swift"),
-            include_str!("../swift/Viewport.swift"),
-            "\n",
-            include_str!("Viewport.swift")
-        ),
-    )
-    .unwrap();
-    let output = Command::new("xcrun")
-        .arg("swift")
-        .arg(source)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    check_viewport(&[
+        include_str!("../swift/ViewInsets.swift"),
+        include_str!("Viewport.swift"),
+    ]);
+}
+
+#[test]
+fn appkit_reports_the_system_scheme_under_window_overrides() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("SystemScheme.swift"),
+    ]);
+}
+
+fn check_viewport(parts: &[&str]) {
+    let shared = concat!(
+        include_str!("../swift/PageZoom.swift"),
+        include_str!("../swift/Viewport.swift"),
+        include_str!("ViewportSession.swift")
     );
+    assert!(Command::new("xcrun")
+        .args(["swift", "-e", &format!("{shared}\n{}", parts.join("\n"))])
+        .status()
+        .unwrap()
+        .success());
 }
 
 #[test]
@@ -1372,6 +1344,7 @@ fn build_window_fixture(
         };
         compile.arg(path);
     }
+    compile.args([work.join("Links.swift"), work.join("Scene.swift")]);
     let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
     let chrome = selected.nav_chrome
         || selected.material
@@ -1385,6 +1358,7 @@ fn build_window_fixture(
         ),
         (config.store || app.join("app.ts").is_file(), "Calls"),
         (selected.scroll, "Scroll"),
+        (selected.scroll, "ScrollReports"),
         (selected.scroll, "RowRecycle"),
         (menus, "Menus"),
         (selected.field, "DragDrop"),
@@ -1406,6 +1380,7 @@ fn build_window_fixture(
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
         (selected.transport, "TransportHost"),
+        (selected.video_controls, "VideoControls"),
     ] {
         if enabled {
             compile.arg(host.join(format!("{file}.swift")));
@@ -1448,8 +1423,6 @@ fn build_window_fixture(
     let target = exact_macos::select::macos_target_triple();
     let library = format!("release/libexact_apple_{}.a", product.piece);
     let status = compile
-        .arg(work.join("Scene.swift"))
-        .arg(work.join("Links.swift"))
         .arg(work.join("Clock.o"))
         .arg(work.join(core).join(target).join(library))
         .arg("-o")
@@ -1460,11 +1433,11 @@ fn build_window_fixture(
     home
 }
 
-fn run_window(home: &tempfile::TempDir, name: &str, argument: Option<&str>) {
+fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<Item = &'a str>) {
     let root = home.path().canonicalize().unwrap();
     let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
     let result = Command::new(executable)
-        .args(argument)
+        .args(args)
         .current_dir(&root)
         .env("HOME", &root)
         .env("CFFIXED_USER_HOME", &root)
@@ -1478,6 +1451,9 @@ fn run_window(home: &tempfile::TempDir, name: &str, argument: Option<&str>) {
         panic!("{name} window {}: {stderr}\n{report}", result.status);
     }
 }
+
+#[path = "mail/field_input.rs"]
+mod field_input;
 
 mod mail;
 
@@ -1493,3 +1469,6 @@ mod select;
 
 #[path = "buttons/mod.rs"]
 mod buttons;
+
+mod cold_boot;
+mod geometry;
