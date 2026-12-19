@@ -5893,11 +5893,15 @@
     [
       "scroll-drag-start",
       40
+    ],
+    [
+      "toggle",
+      41
     ]
   ],
   "geometry_events": [
-    ["resize", 41],
-    ["intersect", 42]
+    ["resize", 42],
+    ["intersect", 43]
   ],
   "native_field_events": [],
   "native_commands": {

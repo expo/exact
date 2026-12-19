@@ -183,6 +183,7 @@ selection_flags! {
         retain_focus: true,
         dialogs: true,
         dialog_commands: true,
+        toggle_events: true,
         shortcuts: true,
         opening_keys: false,
         ordered_keys: false,
@@ -320,6 +321,7 @@ pub(crate) fn select_with_modules(
     use exact_plan::EventKind::*;
     let handles =
         |events: &[exact_plan::EventKind]| plan.handlers.iter().any(|h| events.contains(&h.event));
+    let toggle_events = handles(&[Toggle]);
     let context_menus = context_popover || handles(&[Contextmenu]);
     let tooltips = has_prop(PropId::Title);
     let tab_indices = has_prop(PropId::TabIndex);
@@ -330,7 +332,7 @@ pub(crate) fn select_with_modules(
         || has_prop(PropId::MenuPlacement)
         || has_prop(PropId::MenuRemove)
         || has_prop(PropId::MenuKeys);
-    let dialogs = selection::alerts(plan) || dialog_commands || context_popover;
+    let dialogs = selection::alerts(plan) || dialog_commands || toggle_events || context_popover;
     let form_controls = plan_uses_form_controls(plan);
     let nav_chrome = selection::navigation_chrome(plan);
     let hrefs = selection::hrefs(plan);
@@ -369,7 +371,8 @@ pub(crate) fn select_with_modules(
     let scroll_policy =
         selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES);
     let scroll_geometry = selection::geometry_scroll(plan);
-    let native_hints = native_views
+    let shown = native_views || dialogs || form_controls || context_menus || native_input || hrefs;
+    let native_hints = shown
         || !plan.route_inspectors.is_empty()
         || scroll_geometry
         || scroll_policy
@@ -386,22 +389,17 @@ pub(crate) fn select_with_modules(
         || return_presses
         || retain_focus
         || scene_admission
-        || dialogs
-        || form_controls
-        || context_menus
         || host_commands
         || visual_effects
         || snap
         || nav_chrome
-        || hrefs
         || material
         || box_shadow
         || fades
         || transform
         || webview
         || video
-        || viewport
-        || native_input;
+        || viewport;
     let scroll = selection::native(plan, "Scroll");
     let field = selection::native(plan, "Field");
     let textarea = selection::textarea(plan);
@@ -409,13 +407,7 @@ pub(crate) fn select_with_modules(
     let test_identifiers = selection::test_identifiers(plan);
     let router = plan.router.is_some();
     let clock = selection::clock(plan);
-    let captured = CapturedInputs::for_plan(
-        plan,
-        clock || dialog_commands,
-        scroll,
-        false,
-        native_views || dialogs || form_controls || context_menus || native_input || hrefs,
-    );
+    let captured = CapturedInputs::for_plan(plan, clock || dialog_commands, scroll, false, shown);
     let transport = !plan.fetches.is_empty();
     let piece = match captured {
         Some(c) if c.clock || scroll || native_input || dialog_commands => "inputs",
@@ -613,6 +605,7 @@ pub(crate) fn select_with_modules(
         retain_focus,
         dialogs,
         dialog_commands,
+        toggle_events,
         shortcuts,
         opening_keys: worker_engine && (keyboard || can_focus),
         ordered_keys,
