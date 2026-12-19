@@ -63,7 +63,8 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
     - `seeded = "cargo test -p exact-macos seeded_"`,
     - Initial Slice 1a `ceiling = 3500` (tracked `.rs` + `.swift` non-test source lines under `host/macos/`, grown explicitly via `grow` pairs per slice `W2`).
   - **Gate vs. hardware units (`loop/tables/units/`):**
-    - Blocking fast unit `loop/tables/units/macos-host.toml` (`gate = true`, runs on both macOS and Linux — gating `xcrun swift-format` checks under `#[cfg(target_os = "macos")]` just like `apple/tests/source_contract.rs:155`, and declaring every cross-package input path under `paths = [...]` per `loop/README.md:103-108`).
+    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Share the compiled plan and bytecode within the test binary. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
+    - `macos-host-full.toml` runs the full default suite hourly on macOS. It formats all host and benchmark sources and runs the native probes with their own Swift bindings. A new window probe enters this suite by default. Keep its selection and refusal cases in the gate (LLP 1172.025 B1).
     - Hourly/manual hardware qualification unit `loop/tables/units/macos-host-appkit.toml` (`gate = false`, `platform = "macos"`) compiling, signing, launching, and verifying real `.app` bundles outside the process (`P16`).
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
 - **Distribution & `P18` note:** Slice 1 (`exact build macos`) uses `HostBuildMode::LocalXcode` (`toolchain/api/src/release_matrix.rs:144-150`) to compile per-plan `exact-apple-session` staticlibs via local Rust/Xcode for in-tree development and hardware measurement. Author-machine checkout-free distribution (`P18`, no `rustc` required on author machines) enters via prebuilt stampable macOS host packs (`macos-dev-host` on `exact_core_dynamic`, mirroring `LLP 1242` D2) in Slice 2 / `exact dev macos` and prebuilt macOS release catalogues in Slice 3 (`LLP 1209.010` D3).
@@ -92,6 +93,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Remove the `#[cfg(exact_core_product)] { false }` stub in `apple/inputs/captured.rs:525-529` (which exports `exact_clock_shown_scroll_quiet` on the `inputs` archive selected for scrolling/list apps, matching iOS `swift_link.rs:381-391`) and `apple/inputs/entries.rs:59-63`, forwarding directly to `e.engine.scroll_quiet_interval(node)` (`engine/core-engine/src/input.rs:984-999`). Quiet-band queries on macOS are strictly routed through captured `inputs` recipes (never expected on plain `session`/`transport` archives).
 4. **Shared UIKit-free Darwin Swift:**
    - Reuse compilation of unchanged Swift host inputs across per-app builds and relink each generation with its selected archives (LLP 1258.002 D2, D3).
+   - Both Mac builders use the shared Apple build tool to compile `Clock.c`. Keep `-O2` for macOS and `-Oz` for iOS. Only the link step consumes `Clock.o`.
    - Reuse verbatim (declared in `loop/tables/units/macos-host.toml` `paths`): generated `Scene.h`, `Scene.swift`, `ExglWire.swift`, `apple/include/Session.h`, `apple/include/Clock.h`, `apple/swift/Clock.c`, and (in Slice 1c) `apple/transport/Carrier.h` + `apple/transport/Carrier.swift`.
    - Do **not** compile `SceneAccessibility.swift` (which hardcodes `import UIKit`, `scene/build.rs:406`) into `host/macos/`.
    - Do **not** string-slice `apple/image-pipeline/{ImageDecodeScheduler,ImageDiskCache}.swift`; in Slice 1c, extract their pure CoreGraphics/ImageIO core cleanly so both iOS and macOS share one tested implementation without breaking `apple/tests/source_contract.rs`.
@@ -153,6 +155,29 @@ Any of these inputs selects an app-specific development build. The builder stage
 declared resources under `Contents/Resources` before signing. It compares source identities
 at admission and copy time, rejects links and special files, and reserves host paths
 and case-equivalent destinations. A failed build leaves the last published bundle intact.
+
+Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless
+LZFSE saves at least 32 KiB including the 16-byte header. This reserves two
+arm64 pages for the decoder and signed metadata. In a signed release of
+`apps/hello`, compressing 257 bytes to 201 added 20,400 executable bytes.
+In paired signed builds, keeping the raw plan and omitting the decoder
+left Hello unchanged at 1,254,105 bytes. Reusable development hosts and
+apps accepting signed updates always include the reader because the next
+plan can differ.
+
+The header is `EXACTZ1\0` followed by the original byte count as an unsigned
+little-endian 64-bit integer. Reject empty output, lengths above 512 MiB,
+a size mismatch or a missing `EXPL` prefix. Larger plans stay raw. Delivery
+hashes the stored bytes. The plan digest identifies the original bytes.
+For a framed resource, both builders sign that digest with the app in
+`Info.plist` as `ExactPlanSHA256`.
+
+Keep one expanded file in the app's cache directory. Verify its length and
+digest before use. On a miss, verify the decoded bytes and atomically replace
+the file so running apps retain their existing mappings. If the cache is
+unavailable, keep the read-only memory mapping. The primary window releases
+the last delivery reply at first pixel. A framed update borrows its expanded
+bytes only for the duration of the native call.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -1680,10 +1705,10 @@ prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
 The host keeps one immutable mapping of the bundled plan for the process
-lifetime. When the base address and length both match, the worker can
-borrow that mapping across startup. The decoder borrows node rows,
-bytecode, data and validated string spans from it (LLP 1248 D4).
-Delivered plans and decoded compressed bundles retain their own bytes.
+lifetime, using the verified expansion for a framed resource (D1). When
+the base address and length both match, the worker can borrow that mapping
+across startup. The decoder borrows node rows, bytecode, data and validated
+string spans from it (LLP 1248 D4). A staged update retains its own bytes.
 Both paths validate the input before admission. Validation of a stored
 plan uses one private page and leaves the dispatch cache unchanged.
 
