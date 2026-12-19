@@ -148,11 +148,7 @@ fn emit_rust_decode_field(
 fn emit_js_size_field(out: &mut String, expr: &str, ty: &str, idx: usize) {
     let width = field_width(ty);
     let (value, limit, field) = match ty {
-        "text" => (
-            format!("{expr}.length === 0 ? EMPTY_BYTES : encoder.encode({expr})"),
-            "MAX_TEXT",
-            "max_text",
-        ),
+        "text" => (format!("encodeText({expr})"), "MAX_TEXT", "max_text"),
         "bytes" => (
             format!("{expr} instanceof Uint8Array ? {expr} : new Uint8Array({expr})"),
             "MAX_PAYLOAD",
@@ -244,6 +240,7 @@ fn main() {
          const encoder = new TextEncoder();\n\
          const decoder = new TextDecoder('utf-8', {{ fatal: true }});\n\
          const EMPTY_BYTES = new Uint8Array(0);\n\
+         const encodeText = text => text === \"\" ? EMPTY_BYTES : encoder.encode(text);\n\
          export const DEFAULT_BUDGET = Object.freeze({{\n\
            maxBytes: MAX_PAYLOAD,\n\
            maxText: MAX_TEXT,\n\
