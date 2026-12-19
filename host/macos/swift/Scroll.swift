@@ -20,6 +20,10 @@ import QuartzCore
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
 
+@MainActor func macScrollPath(_ view: NSView) -> some Sequence<NSView> {
+  sequence(first: view) { $0.enclosingScrollView }.dropFirst()
+}
+
 struct MacWheelState {
   var unsentBegan: NSEvent?
   var pendingBeganDecision: Bool { unsentBegan != nil }
@@ -442,12 +446,7 @@ final class SceneScrollView: NSScrollView {
 
   private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
     guard !canConsumeWheel(dx: dx, dy: dy) else { return nil }
-    var ancestor = superview
-    while let view = ancestor {
-      if let outer = view as? SceneScrollView { return outer }
-      ancestor = view.superview
-    }
-    return nil
+    return macScrollPath(self).first { $0 is SceneScrollView } as? SceneScrollView
   }
 
   // Keep the document's toolbar credit independent of authored indicator margins.

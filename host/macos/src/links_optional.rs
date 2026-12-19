@@ -537,9 +537,10 @@ func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
     !target.isHiddenOrHasHiddenAncestor,
     let window = target.window, window === macInputWindow(host)
   else { return }
-  var parent = target.enclosingScrollView
-  while let scroll = parent as? SceneScrollView {
-    guard !scroll.isLiveScrolling else { return }
+  // A parent gesture must also keep the nested document under the pointer.
+  let path = macScrollPath(target)
+  guard !path.contains(where: macScrollIsLive) else { return }
+  for case let scroll as SceneScrollView in path {
     // AppKit counts the clip insets. Only the document's share scrolls away.
     let credit = scroll.documentCredit
     let doc = scroll.flippedDoc
@@ -549,11 +550,11 @@ func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
     rect.size.width += credit.left + credit.right
     rect.size.height += credit.top + credit.bottom
     _ = doc.scrollToVisible(rect)
-    parent = scroll.enclosingScrollView
   }
 }
 @MainActor func appDefersRestingPointer(_ hit: NSView?) -> Bool {
-  (hit?.enclosingScrollView as? SceneScrollView)?.isLiveScrolling == true
+  guard let hit else { return false }
+  return macScrollPath(hit).contains(where: macScrollIsLive)
 }
 func makeMacScrollView(_ id: UInt32, host: SessionView) -> NSView {
   let s = SceneScrollView(nodeId: id, frame: .zero)
