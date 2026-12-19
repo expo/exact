@@ -43,6 +43,7 @@ impl Own {
 /// What a build holds of a product with a session archive of its own: which of the pair
 /// it is, if either, whether it reports the host's launch mark on a device, and the core
 /// links generated for its plan.
+#[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
     pub(super) packages: super::native_views::local::Packages,
@@ -204,31 +205,9 @@ impl Selected {
         Self {
             own,
             module_host: matches!(action, BuildAction::ModuleHost(_)),
-            packages: Default::default(),
-            development: false,
             observed,
             stress_lab: own == Some(Own::Tier2),
-            images: false,
-            worlds: false,
-            gestures: false,
-            ibex_carrier: false,
-            worker_haptics: false,
-            clipboard_writer: false,
-            wakelock: false,
-            orientationlock: false,
-            audio: false,
-            bar_menus: false,
-            arrangement: false,
-            key_routes: false,
-            file_picker: false,
-            bound_path: false,
-            date_picker: false,
-            select_control: false,
-            switch_control: false,
-            wall_clock: false,
-            button_metrics: false,
-            root_settings: false,
-            links: None,
+            ..Self::default()
         }
     }
 
