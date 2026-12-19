@@ -1258,7 +1258,7 @@ unsafe fn take_worker_error(session: *mut c_void) -> String {
 #[test]
 fn shared_clock_anchors_unsampled_and_sampled_states_and_refuses_non_finite() {
     let uptime = 250_000_000.0_f64;
-    let mut unsampled = SharedClock::new();
+    let mut unsampled = SharedClock::default();
     assert_eq!(unsampled.last_ms, 0.0);
     assert!(unsampled.set_host(test_nan_uptime).is_err());
     assert!(unsampled.host_origin.is_none() && unsampled.now_fn.is_none());
@@ -1272,7 +1272,7 @@ fn shared_clock_anchors_unsampled_and_sampled_states_and_refuses_non_finite() {
     assert_eq!(unsampled.host_origin, saved_origin);
     assert!(unsampled.now_fn.is_some());
 
-    let mut sampled = SharedClock::new();
+    let mut sampled = SharedClock::default();
     sampled.last_ms = 5_000.0;
     assert!(sampled.set_host(test_fixed_uptime).is_ok());
     assert!(sampled.to_engine_ms(uptime) >= 5_000.0);

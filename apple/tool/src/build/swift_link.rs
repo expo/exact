@@ -1124,7 +1124,7 @@ fn link_and_finalize(
         ctx.multiple_scenes,
         ctx.app_fonts.to_vec(),
         ctx.manifest,
-    );
+    )?;
     names.apply(&mut opts);
     opts.minimum_os = ctx.minimum_os.to_owned();
     opts.usage_descriptions
