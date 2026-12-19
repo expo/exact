@@ -27,34 +27,18 @@ pub(crate) enum Scope {
     Segment,
 }
 
-// Origin segments can be incomplete JavaScript. Require a complete parse
-// before exempting any reference or member site in the segment.
-pub(crate) fn ts_type_annotations(src: &str) -> HashMap<usize, usize> {
+// Plain object literals also contain colons. They need no scope analysis
+// until a caller asks about a binding or a computed key.
+pub(crate) fn parses_as_js(src: &str) -> bool {
     let allocator = Allocator::default();
-    let parsed_js = Parser::new(&allocator, src, SourceType::mjs()).parse();
-    if parsed_js.diagnostics.is_empty() {
-        return HashMap::new();
-    }
-    let parsed_ts = Parser::new(&allocator, src, SourceType::ts()).parse();
-    if !parsed_ts.diagnostics.is_empty() {
-        return HashMap::new();
-    }
-    let built = SemanticBuilder::new()
-        .with_build_nodes(true)
-        .with_check_syntax_error(true)
-        .build(&parsed_ts.program);
-    if !built.diagnostics.is_empty() {
-        return HashMap::new();
-    }
-    let mut annotations = HashMap::new();
-    for node in built.semantic.nodes().iter() {
-        if let AstKind::TSTypeAnnotation(annotation) = node.kind() {
-            annotations.insert(annotation.span.start as usize, annotation.span.end as usize);
-        }
-    }
-    annotations
+    Parser::new(&allocator, src, SourceType::mjs())
+        .parse()
+        .diagnostics
+        .is_empty()
 }
 
+// Origin segments can be incomplete JavaScript. Require a complete parse
+// before exempting any reference or member site in the segment.
 pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     let allocator = Allocator::default();
     let mut parsed = Parser::new(&allocator, src, SourceType::mjs()).parse();
