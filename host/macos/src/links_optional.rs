@@ -191,14 +191,14 @@ struct MacScrollGeometry {
                 | exact_scene::state::SELECTED
         ));
     }
-    if selected.choice_states {
-        swift.push_str(include_str!("../swift/Choices.swift"));
+    swift.push_str(if selected.choice_states {
+        include_str!("../swift/Choices.swift")
     } else {
-        swift.push_str(r#"typealias MacChoiceBox = SceneBoxView
+        r#"typealias MacChoiceBox = SceneBoxView
 @inline(__always) func syncMacChoice(_ view: SceneControlView, _ snapshot: Snapshot) {}
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
-"#);
-    }
+"#
+    });
     swift.push_str(if selected.tab_indices {
         r#"let macHasTabRanks = true
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
@@ -460,13 +460,14 @@ struct MacSectionHeaders {
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}
 "#
     });
-    if selected.scroll && selected.reveal {
-        swift.push_str(include_str!("../swift/Reveal.swift"));
+    swift.push_str(if selected.scroll && selected.reveal {
+        include_str!("../swift/Reveal.swift")
     } else {
-        swift.push_str("struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
-");
-    }
+        "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
+"
+    });
     if selected.scroll {
+        swift.push_str(include_str!("../swift/StripReader.swift"));
         swift.push_str(
             r#"@MainActor func macScrollIsLive(_ view: NSView) -> Bool { (view as? SceneScrollView)?.isLiveScrolling == true }
 func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
@@ -728,11 +729,11 @@ extension SessionView {
     } else {
         swift.push_str("struct AppExternalLinks {}\n");
     }
-    if selected.open_url {
-        swift.push_str(include_str!("../swift/OpenURL.swift"));
+    swift.push_str(if selected.open_url {
+        include_str!("../swift/OpenURL.swift")
     } else {
-        swift.push_str("struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
-    }
+        "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n"
+    });
     swift.push_str(if hrefs {
         r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
   stringBytes { exact_snapshot_side_text(snapshot.raw, SceneTable.href.rawValue, UInt64(id), $0) }
@@ -797,9 +798,27 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    if (selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus)
-        && selected.native_hints
-    {
+    let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
+    if selected.native_hints && (menus || selected.nav_chrome) {
+        swift.push_str(
+            r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
+  var bytes = ArraySlice(raw.utf8)
+  func nextPart() -> String {
+    guard let colon = bytes.firstIndex(of: 58),
+      let length = Int(String(decoding: bytes[..<colon], as: UTF8.self)),
+      length >= 0, length < bytes.endIndex - colon
+    else { return "" }
+    let start = colon + 1
+    let end = start + length
+    defer { bytes = bytes[end...] }
+    return String(decoding: bytes[start..<end], as: UTF8.self)
+  }
+  return (nextPart(), nextPart(), nextPart())
+}
+"#,
+        );
+    }
+    if selected.native_hints && menus {
         swift.push_str(if selected.dock {
             include_str!("../swift/Dock.swift")
         } else {
@@ -830,22 +849,6 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     let controller = delegate.mainMenuControllerStorage as? MacMainMenuController
   else { return }
   controller.deactivate(menuHost)
-}
-private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
-  let bytes = Array(raw.utf8)
-  var pos = 0
-  func nextPart() -> String {
-    var colon = pos
-    while colon < bytes.count && bytes[colon] != 58 { colon += 1 }
-    guard colon < bytes.count,
-      let len = Int(String(decoding: bytes[pos..<colon], as: UTF8.self)),
-      colon + 1 + len <= bytes.count
-    else { return "" }
-    let start = colon + 1
-    pos = start + len
-    return String(decoding: bytes[start..<pos], as: UTF8.self)
-  }
-  return (nextPart(), nextPart(), nextPart())
 }
 @MainActor func syncAppMenuCommands(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
@@ -1062,12 +1065,14 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
         },
     );
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
-    swift.push_str(if search {
-        include_str!("../swift/ToolbarSearch.swift")
+    if search {
+        swift.push_str(include_str!("../swift/ToolbarSearch.swift"));
     } else {
-        "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
-             @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n"
-    });
+        swift.push_str(
+            "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
+             @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n",
+        );
+    }
     if selected.nav_chrome && selected.native_hints {
         swift.push_str(include_str!("../swift/NavigationCover.swift"));
         if !search {
@@ -1118,26 +1123,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
             "@inline(__always) private func syncNavigationScroll(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, _ th: MacToolbarHost, whole: Bool) {}\n"
         });
         swift.push_str(
-            r#"private func decodeMacChromeSpec(_ raw: String) -> (String, String, String) {
-  let bytes = Array(raw.utf8)
-  var pos = 0
-  func readField() -> String {
-    var len = 0
-    let start = pos
-    while pos < bytes.count, bytes[pos] >= 48, bytes[pos] <= 57 {
-      len = len &* 10 &+ Int(bytes[pos] - 48)
-      pos += 1
-    }
-    guard pos > start, pos < bytes.count, bytes[pos] == 58 else { return "" }
-    pos += 1
-    guard len >= 0, pos + len <= bytes.count else { return "" }
-    let slice = bytes[pos..<(pos + len)]
-    pos += len
-    return String(decoding: slice, as: UTF8.self)
-  }
-  return (readField(), readField(), readField())
-}
-@MainActor func syncAppToolbarChrome(
+            r#"@MainActor func syncAppToolbarChrome(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32], reordered: Bool
 ) {
@@ -1181,7 +1167,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let raw = stringBytes {
       exact_snapshot_side_text(snapshot.raw, SceneTable.chromeitem.rawValue, UInt64(id), $0)
     }
-    let (title, symbol, label) = decodeMacChromeSpec(raw)
+    let (title, symbol, label) = decodeLenPrefixed3(raw)
     let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.

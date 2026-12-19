@@ -42,7 +42,7 @@ fn admitted_keyframes(plan: &Plan, binding: &BindingsRow) -> bool {
         .is_some_and(|forms| forms.iter().all(|(_, d)| supported(d)))
 }
 
-fn presentation_refusals(plan: &Plan, origin: bool) -> (Vec<MacosAdmissionRefusal>, bool) {
+fn presentation_refusals(plan: &Plan, is_origin: bool) -> (Vec<MacosAdmissionRefusal>, bool) {
     let mut out = Vec::new();
     let mut report = |sites: BTreeSet<_>, key: &str, message: &str, repair: &str| {
         if sites.is_empty() {
@@ -62,6 +62,14 @@ fn presentation_refusals(plan: &Plan, origin: bool) -> (Vec<MacosAdmissionRefusa
         "macOS native host does not yet present pull-to-refresh (`refresh=` / `refreshing=`)",
         "remove `refresh=`/`refreshing=` on macOS or target iOS",
     );
+    if is_origin {
+        report(
+            exact_core_link::video_control_sites(plan).collect(),
+            "video-controls",
+            "macOS Origin products do not yet present native video playback controls (`controls`)",
+            "set `controls=false` or remove `controls` in a macOS Origin app",
+        );
+    }
     let presses = report(
         exact_core_link::press_feedback_bindings(plan).map(AdmissionSite::Binding).collect(),
         "press-feedback",
@@ -79,7 +87,7 @@ fn presentation_refusals(plan: &Plan, origin: bool) -> (Vec<MacosAdmissionRefusa
     );
     if exact_core_link::plan_uses_vectors(plan) {
         let (_, issues) =
-            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Desktop);
+            exact_vector::lower::lower_catalogue(plan, None, exact_vector::Catalogue::Uikit);
         for issue in issues {
             let node = exact_plan::NodesId(issue.site);
             let site = issue.binding.map_or(AdmissionSite::Node(node), |id| {
@@ -93,7 +101,7 @@ fn presentation_refusals(plan: &Plan, origin: bool) -> (Vec<MacosAdmissionRefusa
             });
         }
     }
-    if origin && crate::select::uses_page_zoom(plan) {
+    if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(MacosAdmissionRefusal {
             key: Some(format!("command.{}", exact_core_plan::PAGE_ZOOM_COMMAND)),
             sites: BTreeSet::new(),
@@ -139,6 +147,13 @@ pub(super) fn plan_refusals(
                 });
             r.sites.insert(AdmissionSite::Node(id));
         };
+        if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
+            refuse(
+                "node.Audio".into(),
+                "AppKit cannot play audio elements.".into(),
+                "Remove the audio element from the macOS view.",
+            );
+        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Some(word) = last_prop(plan, &node, PropId::Type)
                 .and_then(|b| exact_core_plan::native_tables::unsupported_field_type(plan, &b))
