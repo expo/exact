@@ -355,7 +355,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             styles
         } else {
             unmounted.as_ref()
-        };
+        }
+        .map(|unit| (unit, links.style_column));
         if let Err(r) = links
             .region_shape::<SELECT>(p)
             .ok_or("regions.unlinked")
@@ -703,7 +704,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint)
-                        && styles.and_then(|unit| unit.prepare(p, &b, paint)).is_some();
+                        && styles
+                            .and_then(|unit| unit.prepare(p, &b, paint, links.style_column))
+                            .is_some();
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
@@ -765,7 +768,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 })
                 .is_some()
                     || (code::guarded_values::<SELECT>(p, &b, |_| Some(())).is_none()
-                        && unit.prepare(p, &b, true).is_some());
+                        && unit.prepare(p, &b, true, links.style_column).is_some());
                 c.border = u8::from(explicit) << side;
             }
         }
