@@ -32,17 +32,7 @@ private final class ResultPane: ContentPane {
 
   required init?(coder: NSCoder) { nil }
 
-  override func loadView() {
-    view = UIView()
-    view.backgroundColor = .systemBackground
-    view.clipsToBounds = true
-    view.isHidden = true
-    watchOwnerEdge(view) { [weak self] in self?.report() }
-  }
-
-  override func report() {
-    if root != 0 { super.report() }
-  }
+  override var isSearchResult: Bool { true }
 
   func retire(_ scene: Snapshot, _ geometry: inout [UInt32]) {
     detach()
@@ -56,11 +46,8 @@ private final class ResultPane: ContentPane {
     obscured = nil
     if let nav = parent as? UINavigationController {
       let pages =
-        host?.snapshot?.entries.compactMap { entry -> UIViewController? in
-          guard entry.outlet == outlet, entry.column == 1, entry.modal_group == 0 else {
-            return nil
-          }
-          return host?.controllers[entry.visit]
+        host?.snapshot?.entries.compactMap {
+          isDetail($0) ? host?.controllers[$0.visit] : nil
         } ?? []
       let stack = pages.isEmpty ? blank.map { [$0] } ?? [] : pages
       let front = nav.topViewController === self
@@ -80,11 +67,11 @@ private final class ResultPane: ContentPane {
     removeFromParent()
   }
 
-  var detail: ExactSceneEntry? {
-    host?.snapshot?.entries.last {
-      $0.outlet == outlet && $0.column == 1 && $0.modal_group == 0
-    }
+  private func isDetail(_ entry: ExactSceneEntry) -> Bool {
+    entry.outlet == outlet && entry.column == 1 && entry.modal_group == 0
   }
+
+  var detail: ExactSceneEntry? { host?.snapshot?.entries.last(where: isDetail) }
 
   func layout(_ frames: [CGRect]) {
     guard let host, let source, let search else { return detach() }
@@ -170,60 +157,12 @@ private final class ResultPane: ContentPane {
 
 @MainActor
 private final class SearchPanes {
-  private static let key = unsafeBitCast(SearchPanes.self, to: UnsafeRawPointer.self)
+  static let key = unsafeBitCast(SearchPanes.self, to: UnsafeRawPointer.self)
   var panes: [UInt64: ResultPane] = [:]
   var roots: [UInt32: ResultPane] = [:]
 
   static func installed(_ host: SessionView) -> SearchPanes? {
     objc_getAssociatedObject(host, key) as? SearchPanes
-  }
-
-  static func bind(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [UInt32]) {
-    let state = installed(host) ?? SearchPanes()
-    var old = state.panes
-    state.panes.removeAll(keepingCapacity: true)
-    state.roots.removeAll(keepingCapacity: true)
-    for entry in scene.entries where entry.column == 0 && entry.modal_group == 0 {
-      guard let source = host.controllers[entry.visit],
-        let search = source.navigationItem.searchController,
-        let chrome: ExactSceneChrome = scene.row(entry.node, .chrome),
-        let row = scene.children(chrome.header).compactMap({ id -> ExactSceneChromeItem? in
-          guard let item: ExactSceneChromeItem = scene.row(id, .chromeitem),
-            item.route == entry.node, item.flags & 4 != 0
-          else { return nil }
-          return item
-        }).first
-      else { continue }
-      let root = row.results
-      let generation = scene.node(root)?.generation ?? 0
-      let pane: ResultPane
-      if let previous = old[entry.visit], previous.source === source, previous.search === search,
-        previous.route == entry.node, previous.outlet == entry.outlet
-      {
-        old[entry.visit] = nil
-        pane = previous
-      } else {
-        pane = ResultPane(host, source, search, entry)
-      }
-      // The search owns the selection even while its list is absent or replaced.
-      if pane.root != root || pane.generation != generation {
-        pane.retire(scene, &geometry)
-        pane.root = root
-        pane.generation = generation
-        if root != 0 {
-          _ = applyControllerMinimum(host, root, pane)
-          geometry.append(root)
-        }
-      }
-      state.panes[entry.visit] = pane
-      if root != 0 { state.roots[root] = pane }
-    }
-    for pane in old.values {
-      pane.retire(scene, &geometry)
-    }
-    objc_setAssociatedObject(
-      host, key, state.panes.isEmpty ? nil : state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    if !state.panes.isEmpty || !old.isEmpty { host.layoutEntries() }
   }
 
   func frames(_ host: SessionView) -> [CGRect] {
@@ -266,7 +205,48 @@ func replacedSearchRoot(_ host: SessionView, _ scene: Snapshot) -> Bool {
 
 @MainActor
 func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [UInt32]) {
-  SearchPanes.bind(host, scene, &geometry)
+  let state = SearchPanes.installed(host) ?? SearchPanes()
+  var old = state.panes
+  state.panes.removeAll(keepingCapacity: true)
+  state.roots.removeAll(keepingCapacity: true)
+  for entry in scene.entries where entry.column == 0 && entry.modal_group == 0 {
+    guard let source = host.controllers[entry.visit],
+      let search = source.navigationItem.searchController,
+      let chrome: ExactSceneChrome = scene.row(entry.node, .chrome),
+      let row = scene.children(chrome.header).lazy.compactMap({
+        scene.row($0, .chromeitem) as ExactSceneChromeItem?
+      }).first(where: { $0.route == entry.node && $0.flags & 4 != 0 })
+    else { continue }
+    let root = row.results
+    let generation = scene.node(root)?.generation ?? 0
+    let pane: ResultPane
+    if let previous = old[entry.visit], previous.source === source, previous.search === search,
+      previous.route == entry.node, previous.outlet == entry.outlet
+    {
+      old[entry.visit] = nil
+      pane = previous
+    } else {
+      pane = ResultPane(host, source, search, entry)
+    }
+    // The search owns the selection even while its list is absent or replaced.
+    if pane.root != root || pane.generation != generation {
+      pane.retire(scene, &geometry)
+      pane.root = root
+      pane.generation = generation
+      if root != 0 {
+        _ = applyControllerMinimum(host, root, pane)
+        geometry.append(root)
+      }
+    }
+    state.panes[entry.visit] = pane
+    if root != 0 { state.roots[root] = pane }
+  }
+  for pane in old.values {
+    pane.retire(scene, &geometry)
+  }
+  objc_setAssociatedObject(
+    host, SearchPanes.key, state.panes.isEmpty ? nil : state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  if !state.panes.isEmpty || !old.isEmpty { host.layoutEntries() }
 }
 
 @MainActor
@@ -303,10 +283,6 @@ func layoutSearchPanes(_ host: SessionView) {
   let frames = state.frames(host)
   for pane in state.panes.values { pane.layout(frames) }
 }
-
-@inline(__always) private func applyControllerMinimum(
-  _: some UIView, _: UInt32, _: UIViewController
-) -> Bool { false }
 
 @MainActor
 func syncSearchMinimums(_ host: SessionView) {

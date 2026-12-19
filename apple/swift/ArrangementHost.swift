@@ -1,10 +1,6 @@
 import ObjectiveC
 import UIKit
 
-private func applyControllerMinimum(_: some UIView, _: UInt32, _: UIViewController) -> Bool {
-  false
-}
-
 @MainActor
 func arrangementCapability(_ host: SessionView) -> UInt32 {
   if #available(iOS 27.1, *) { return 1 << 31 }
@@ -44,21 +40,6 @@ func syncArrangements(_ host: SessionView, _ revision: Revision) {
 }
 
 @MainActor
-private final class MeasuredPane: ContentPane {
-  override func loadView() {
-    view = UIView()
-    view.clipsToBounds = true
-    view.backgroundColor = .systemBackground
-    watchOwnerEdge(view) { [weak self] in self?.report() }
-  }
-
-  override func viewDidAppear(_ animated: Bool) {
-    super.viewDidAppear(animated)
-    report()
-  }
-}
-
-@MainActor
 func reportArrangedOwners(_ host: SessionView, in tabs: UITabBarController? = nil) {
   guard #available(iOS 27.1, *), let state = Arrangements.installed(host) else { return }
   for pane in state.roots.values where tabs == nil || pane.tabBarController === tabs {
@@ -70,16 +51,16 @@ func reportArrangedOwners(_ host: SessionView, in tabs: UITabBarController? = ni
 @MainActor
 private final class Arrangements {
   private static let key = unsafeBitCast(Arrangements.self, to: UnsafeRawPointer.self)
-  var roots: [UInt32: MeasuredPane] = [:]
+  var roots: [UInt32: ContentPane] = [:]
 
   @MainActor
   private final class Pair {
     let controller = UIArrangementViewController()
-    let panes: [MeasuredPane]
+    let panes: [ContentPane]
     let bar = ArrangementBar()
     var ownerNode: UInt32 = 0
 
-    init(_ panes: [MeasuredPane]) {
+    init(_ panes: [ContentPane]) {
       self.panes = panes
       controller.setViewController(panes[0], for: .primary)
       controller.setViewController(panes[1], for: .secondary)
@@ -117,7 +98,7 @@ private final class Arrangements {
     for pair in pairs.values {
       let container = pair.controller.viewIfLoaded
       guard let container, container.window != nil else { continue }
-      func path(_ pane: MeasuredPane) -> [UIView] {
+      func path(_ pane: ContentPane) -> [UIView] {
         var views: [UIView] = []
         var current = pane.viewIfLoaded
         while let view = current, view !== container {
@@ -178,7 +159,7 @@ private final class Arrangements {
       if state.pairs[id] == nil {
         let panes = children.compactMap { child in
           scene.node(child).map {
-            MeasuredPane(host, child, $0.generation, mounted: arrangedParent)
+            ContentPane(host, child, $0.generation, mounted: arrangedParent)
           }
         }
         guard panes.count == 2 else { continue }

@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) func applyControllerMinimum(
+  _: some UIView, _: UInt32, _: UIViewController
+) -> Bool { false }
+
 @MainActor
 class ContentPane: UIViewController {
   weak var host: SessionView?
@@ -21,6 +25,22 @@ class ContentPane: UIViewController {
 
   required init?(coder: NSCoder) { nil }
 
+  // Search mounts its view on demand and reports from its own layout.
+  var isSearchResult: Bool { false }
+
+  override func loadView() {
+    view = UIView()
+    view.backgroundColor = .systemBackground
+    view.clipsToBounds = true
+    if isSearchResult { view.isHidden = true }
+    watchOwnerEdge(view) { [weak self] in self?.report() }
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    if !isSearchResult { report() }
+  }
+
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     report()
@@ -38,7 +58,7 @@ class ContentPane: UIViewController {
 
   // UIKit can change bounds and insets in the same layout pass.
   func report() {
-    guard !pending, viewIfLoaded?.window != nil else { return }
+    guard !pending, !isSearchResult || root != 0, viewIfLoaded?.window != nil else { return }
     pending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
