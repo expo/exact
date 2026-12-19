@@ -197,7 +197,7 @@ use alloc::collections::VecDeque;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
-use exact_core_plan::{Admitted, IntoPlan, Links, Session};
+use exact_core_plan::{ActionError, Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
@@ -754,14 +754,8 @@ where
         if const { SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0 }
             && verdict == Verdict::CommitRefused
         {
-            let last = self
-                .log
-                .turns
-                .last()
-                .and_then(|t| self.action_refusal(t.index));
-            if let Some(exact_core_plan::ActionError::MalformedStyle { binding }) =
-                last.map(|r| &r.error)
-            {
+            let last = self.action_refusal(self.recorded().saturating_sub(1));
+            if let Some(ActionError::MalformedStyle { binding }) = last.map(|r| &r.error) {
                 let detail = exact_core_plan::style_refusal(&self.plan, *binding);
                 return format!("turn {verdict:?}. {detail}");
             }
