@@ -5,6 +5,11 @@ struct TestRouteOwners {
   func topInsetChanged(_ id: UInt32) -> Bool { false }
 }
 
+extension SessionView {
+  var geometryObservers: SessionView { self }
+  func moved(_ host: SessionView, _ root: UInt32) {}
+}
+
 extension Snapshot {
   func childCount(_ id: UInt32) -> Int { children(id).count }
 }

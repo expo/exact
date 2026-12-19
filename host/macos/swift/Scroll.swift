@@ -752,6 +752,7 @@ final class SceneScrollView: NSScrollView {
 
   @objc private func handleBoundsDidChange(_ notification: Notification) {
     sectionHeaders.position(self)
+    if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
       let event = NSApp.currentEvent
       if let event, event.type == .leftMouseUp,
