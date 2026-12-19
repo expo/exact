@@ -16,7 +16,7 @@ mod wheel;
 mod word;
 pub use crate::Decoration;
 use crate::{Document, Edit, Refused};
-pub use binding::{character, Binding};
+pub use binding::{character, Binding, PendingChar};
 #[cfg(feature = "gpu-fields")]
 pub use line::FieldDevice;
 pub use line::{field_offscreen, Contrast, Line};
@@ -72,12 +72,14 @@ enum Reveal {
     },
     Caret,
     Page(f32),
+    Left(f32),
     Text(usize, bool),
 }
 
 #[derive(PartialEq)]
 pub struct EditTarget {
     revision: u64,
+    composition: Option<Range<usize>>,
     selection: Range<usize>,
     style: TS_SELECTIONSTYLE,
     trailing: bool,
@@ -113,7 +115,7 @@ mod object {
         pub(super) service_epoch: Cell<u64>,
         pub(super) input_scope: InputScope,
         pub(super) pending_scope: Cell<Option<bool>>,
-        pub(super) before: Cell<(TS_SELECTIONSTYLE, bool, Option<f32>)>,
+        pub(super) before: Cell<(TS_SELECTIONSTYLE, bool, Option<Reveal>)>,
         pub(super) rejecting: Cell<bool>,
         pub(super) target: RefCell<Option<Range<usize>>>,
         pub(super) composition_events: RefCell<Option<Vec<CompositionEvent>>>,
@@ -357,15 +359,20 @@ impl Store {
     /// Text services can move the active end without changing the range
     /// while a clipboard request or visual movement is outstanding.
     pub fn edit_target(&self) -> Option<EditTarget> {
-        (self.lock.get() == 0 && !self.is_composing()).then(|| {
-            let doc = self.document.borrow();
-            EditTarget {
-                revision: doc.revision(),
-                selection: doc.selection(),
-                style: self.style.get(),
-                trailing: self.trailing.get(),
-            }
-        })
+        (self.lock.get() == 0)
+            .then(|| self.input_target())
+            .filter(|target| target.composition.is_none())
+    }
+
+    fn input_target(&self) -> EditTarget {
+        let doc = self.document.borrow();
+        EditTarget {
+            revision: doc.revision(),
+            composition: doc.composition(),
+            selection: doc.selection(),
+            style: self.style.get(),
+            trailing: self.trailing.get(),
+        }
     }
 
     pub fn submit_target(&self) -> Option<(crate::Field, u64)> {
@@ -470,17 +477,7 @@ impl Store {
     }
 
     fn service_write(&self, apply: impl FnOnce() -> Result<()>) -> Result<()> {
-        let state = || {
-            let doc = self.document.borrow();
-            (
-                doc.revision(),
-                doc.selection(),
-                doc.composition(),
-                self.target.borrow().clone(),
-                self.style.get(),
-                self.trailing.get(),
-            )
-        };
+        let state = || (self.input_target(), self.conversion_target());
         let before = state();
         let result = apply();
         if before != state() {
@@ -515,10 +512,14 @@ impl Store {
         result.err().map_or(S_OK, |e| e.code())
     }
 
+    fn check_line_breaks(&self, text: &str) -> Result<()> {
+        require(self.multiline || !text.contains(['\r', '\n']))
+    }
+
     fn replace(&self, at: Range<usize>, text: &str, kind: Kind) -> Result<Option<TS_TEXTCHANGE>> {
         self.require_writable()?;
         require(!self.rejecting.get())?;
-        require(self.multiline || !text.contains(['\r', '\n']))?;
+        self.check_line_breaks(text)?;
         let mut doc = self.document.borrow_mut();
         let before = self
             .history
@@ -543,12 +544,8 @@ impl Store {
         if let Some(edit) = edit {
             self.target.take();
             if let (Some(before), Some(history)) = (before, self.history.borrow_mut().as_mut()) {
-                history.record(
-                    before,
-                    State::capture(self, &self.document.borrow()),
-                    edit.replaced.clone(),
-                    kind,
-                );
+                let after = State::capture(self, &self.document.borrow());
+                history.record(before, after, edit.replaced.clone(), kind);
             }
             self.record_edit(edit);
         } else {
@@ -940,12 +937,10 @@ impl ITextStoreACP_Impl for Store_Impl {
         n: u32,
     ) -> Result<TS_TEXTCHANGE> {
         self.access(true)?;
-        self.replace(
-            range(start, end)?,
-            &unsafe { decode(*text, n)? },
-            Kind::Atomic,
-        )?
-        .ok_or_else(|| E_INVALIDARG.into())
+        let at = range(start, end)?;
+        let text = unsafe { decode(*text, n)? };
+        self.replace(at, &text, Kind::Atomic)?
+            .ok_or_else(|| E_INVALIDARG.into())
     }
 
     fn InsertTextAtSelection(
@@ -967,16 +962,17 @@ impl ITextStoreACP_Impl for Store_Impl {
         )?;
         let at = self.document.borrow().selection();
         require(!self.rejecting.get() && self.document.borrow().fits(at.len(), n as usize))?;
-        let new_end = at.start + n as usize;
+        let first = at.start as i32;
         unsafe {
-            if !query {
-                *change = self
-                    .replace(at.clone(), &decode(*text, n)?, Kind::Atomic)?
-                    .ok_or(E_INVALIDARG)?;
+            let text = decode(*text, n)?;
+            if query {
+                self.check_line_breaks(&text)?;
+            } else {
+                *change = self.replace(at, &text, Kind::Atomic)?.ok_or(E_INVALIDARG)?;
             }
             if flags != TS_IAS_NOQUERY {
-                *start = at.start as i32;
-                *end = new_end as i32;
+                *start = first;
+                *end = first + n as i32;
             }
         }
         Ok(())
@@ -1134,13 +1130,16 @@ impl ITfContextOwnerCompositionSink_Impl for Store_Impl {
         }
         // A conversion can scroll the selection offscreen before the
         // service submits an overlong replacement.
-        let row = self.painted_layout().and_then(|view| {
+        let reveal = self.painted_layout().and_then(|view| {
             let (_, at) = self.painted_selection()?;
+            if !self.multiline {
+                return Some(Reveal::Left(view.paragraphs[0].x));
+            }
             let (_, y, _) = view.caret(at).ok()??;
-            Some(view.row_top(y))
+            Some(Reveal::Page(view.row_top(y)))
         });
         self.before
-            .set((self.style.get(), self.trailing.get(), row));
+            .set((self.style.get(), self.trailing.get(), reveal));
         Ok(true.into())
     }
     fn OnUpdateComposition(&self, view: Ref<ITfCompositionView>, new: Ref<ITfRange>) -> Result<()> {
@@ -1190,8 +1189,8 @@ impl Store {
             let change = text_change(&edit.replaced, end);
             self.record_edit(edit);
             self.column.take();
-            let (style, trailing, row) = self.before.get();
-            self.reveal.set(row.map_or(Reveal::Caret, Reveal::Page));
+            let (style, trailing, reveal) = self.before.get();
+            self.reveal.set(reveal.unwrap_or(Reveal::Caret));
             self.style.set(style);
             self.trailing.set(trailing);
             self.notify(Some(change), true)?;

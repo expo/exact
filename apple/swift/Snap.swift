@@ -44,7 +44,7 @@ extension SessionView {
     guard let s = snapshot, let port: ExactSceneSnapPort = s.row(id, .snapport) else {
       return
     }
-    defer { armDeleteDismissal(self, scroll, target.pointee.x) }
+    defer { finishDeleteSwipe(self, scroll, &target.pointee.x) }
     // UIKit projects from the interrupted destination. A second clamp
     // from the fractional drag origin would consume the previous page twice.
     #if !os(tvOS)
@@ -66,4 +66,4 @@ extension SessionView {
   }
 }
 
-@inline(__always) private func armDeleteDismissal<T: UIView>(_: T, _: UIScrollView, _: CGFloat) {}
+private func finishDeleteSwipe(_: some UIView, _: UIScrollView, _: inout CGFloat) {}

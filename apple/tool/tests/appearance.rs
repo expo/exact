@@ -100,7 +100,7 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     }
                 }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 138, "{row}");
+                    assert_eq!(row["comparisons"], 141, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(
@@ -858,6 +858,7 @@ final class SessionView: UIView {
               "changing the paint owner restarted the background clock")
         check(backing.animation(forKey: name) == nil, "the pooled layer kept its clock")
         row.background_timing.duration = 0
+        row.background_timing.curve = .max
         present(1)
         check(box.layer.animation(forKey: name) == nil, "none left a background clock")
         box.layer.speed = 1
@@ -1025,6 +1026,7 @@ final class SessionView: UIView {
         checkTranslation(check)
         checkParagraph(s, check)
         checkGradient(s, check)
+        if CommandLine.arguments.count == 1 { checkVoice(s, check) }
         checkScalePivot(s, check)
         checkScrollHits(window, s, check)
 
@@ -1286,6 +1288,10 @@ final class SessionView: UIView {
                 .display()
                 .to_string(),
             root()
+                .join("apple/swift/ScrollButton.swift")
+                .display()
+                .to_string(),
+            root()
                 .join("apple/selection/SelectableParagraph.swift")
                 .display()
                 .to_string(),
@@ -1326,6 +1332,10 @@ final class SessionView: UIView {
                 .to_string(),
             root()
                 .join("apple/swift/GestureScroll.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/tool/tests/appearance/TransitionChoices.swift")
                 .display()
                 .to_string(),
             dir.join("Probe.swift").display().to_string(),
