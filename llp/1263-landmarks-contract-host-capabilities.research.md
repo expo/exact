@@ -695,6 +695,32 @@ On macOS 27.0.1 compare all four clip insets at 50%, 100%, 125% and 200%. Inset 
 
 Measure the isolated calculation with an optimized build, alternating implementations on the same hierarchy. With four levels inset one point each and no local additions, median time per call moved from 272 to 279 ns. At 32 levels it moved from 1.74 to 2.11 µs. Adding two points of clearance at every third level changed the 32-level result from 4.81 to 2.35 µs. These measurements cover one Mac and exclude drawing and layout. The extra work on deep hierarchies without additions remains a cost of checking each boundary.
 
+### R93. Do native children inherit the page’s clearance?
+
+At 200% zoom give the session 42, 32, 30 and 24 window points of clearance in top, left, bottom, right order. Place a primary list and an ordinary AppKit scroll view four page points inside both sides and six inside the top and bottom. Correcting only the list gave it 15, 12, 9 and 8 points while the native clip received 36, 28, 24 and 20. Converting the session view’s safe area at the page boundary gave both the first result. The intermediate parent and clip also matched AppKit in all 24 placements in R92. At a fixed size and 125% zoom, changing the window insets to 25, 10, 5 and 15 gave a native child and the engine 20, 8, 4 and 12. A repeat layout delivered no further sample.
+
+Measure the scroll view’s safe area getter in an optimized build on one Mac. Alternate the parent walk and AppKit inheritance, discard the first pair and take the median of six batches per implementation. At four levels with no local additions, 40,000 steady reads per batch took 300 and 35 ns per read. At 32 levels they took 1,879 and 34 ns. Alternating the root’s additional top inset between 44 and 16 points for 600 reads per batch at 32 levels took 24.88 and 23.18 µs per change and read. The sums of all four edges agreed. These times exclude drawing and a layout pass.
+
+### R94. Which scroll policies can move a row at fixed padding?
+
+Give a vertical scroll view at least 140 points of top padding and 90 at the bottom, each reading the corresponding window safe edge. Scroll until the large title collapses. Add 28 and 17 points to the root controller’s top and bottom insets, reduce them to 12 and 5, then remove both. Measure the same row in window coordinates after each change. The document keeps its padding and scene revision throughout.
+
+With `always` and `scrollable-axes`, saving the reader only for `automatic` let the row move from −132 to −104 points on the SE simulator running iOS 26.5. It finished at −120. On the folded Duo simulator running iOS 27.2 the row moved from −80 to −76 and back. UIKit changed the scroll view’s native top inset by 28 points on the first phone and four on the second.
+
+Remember the position for all three native adjustment policies (LLP 1245.000 S3). In release builds the row stayed at −132 on the SE and −80 on both Duo displays. Repeat with the default policy under ordinary and transparent bars. All twelve runs kept the same row position and revision. Check an elastic pull during the first change so even a window without a home indicator has bottom clearance. Under `never`, moving from 220 to 224 while a report is pending must leave the reader at 224.
+
+### R95. Who owns a scroll between a window change and its report?
+
+Start a padded scroll view at (120, 220). Schedule a window inset change, move to (124, 224) and deliver the new insets. In the host probe, model tracking, dragging and deceleration separately at the first reading and let each finish before the report. Checking for motion only at the report took the reader back to (120, 220). Skipping the initial snapshot during motion left all three at (124, 224). An idle reader still returned to (120, 220) under each native adjustment policy in R94.
+
+Repeat from idle with a scroll request before the report. Keeping the entire snapshot lost the request. Replacing it entirely kept UIKit’s displacement on the other axis. On the Duo and SE simulators, accepting only the requested axes gave (248, 220) for `scrollLeft` of 300 and (120, 342) for `scrollTop` of 400. Requesting both coordinates already reached by UIKit kept (124, 224). Requesting zero on one axis kept the first column at −80 or the first row at −82 after the insets changed (LLP 1245.000 S3).
+
+### R96. Does the reader still want the old row when search opens?
+
+At the end of a list, focus the header search field or a floating find field. In the viewport probe, lower the bottom inset to 66 points before the keyboard arrives. This clamps offsets of 1,350 and 1,364 to 1,330. Requesting `scrollTop` of 1,330 leaves the offset unchanged. Comparing offsets alone restored the old row in both cases.
+
+On the Duo and SE simulators, discard the saved search row when the list accepts a new vertical request (LLP 1263.002 D2). With 347 points of keyboard clearance for header search and 320 for the floating field, the list followed the bottom to 1,677 and 1,650 respectively. Changing only `scrollLeft` to 20 kept that horizontal position and restored the original row in each case.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

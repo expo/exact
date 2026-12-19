@@ -168,6 +168,7 @@ final class SessionView: UIView {
     var pendingPops: [UInt32: UIViewController] = [:],
       pendingModalPops: Set<UInt32> = [], pendingBarHidden: [UInt32: Bool] = [:],
       pendingModalBarHidden: [UInt32: Bool] = [:],
+      postedPops: [ObjectIdentifier: ObjectIdentifier] = [:],
       interactiveReconcileOutlets: [UInt32: ObjectIdentifier] = [:],
       interactiveReconcileModals: [UInt32: ObjectIdentifier] = [:],
       interactiveDivergedNavs: [ObjectIdentifier: ObjectIdentifier] = [:],
@@ -191,6 +192,7 @@ final class SessionView: UIView {
     var authoredInert: Bool?
   #endif
   #if FIELD
+    let textAreaSelections = TextAreaSelections()
     var applyingFieldRevision = false
     var fieldValues: [UInt32: String] = [:], dirtyFields: [UInt32: String?] = [:]
     #if DEVELOPMENT
@@ -836,6 +838,7 @@ final class SessionView: UIView {
       }
       (navigation, controllers, pendingPops, pendingModalPops) = ([:], [:], [:], [])
       (pendingBarHidden, pendingModalBarHidden) = ([:], [:])
+      postedPops.removeAll()
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
