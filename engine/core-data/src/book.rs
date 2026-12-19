@@ -134,6 +134,8 @@ pub trait Book: Any {
     ) -> Option<usize>;
     fn reschedule_poll(&mut self, index: usize, nominal: f64, done: f64, cutoff: f64);
     fn set_follow(&mut self, index: usize, armed: bool, now: f64);
+    fn next_failure(&self, index: usize) -> Option<&Value>;
+    fn finish_follow(&mut self, index: usize, now: f64);
     fn defer(&mut self, index: usize, deferred: bool) -> bool;
     fn waiting(&self, index: usize) -> usize;
     fn binding(&self, index: usize) -> usize;
@@ -199,7 +201,7 @@ pub trait Book: Any {
         &self,
         plan: &Plan,
         sends: Vec<Send>,
-        writes: &[(SlotsId, Value)],
+        writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
     ) -> Result<Option<MutationEffects>, CoreFault>;
@@ -216,8 +218,13 @@ pub trait Book: Any {
     fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64>;
 }
 
-impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED: bool> Book
-    for Data<SENDS, CALLS, MEMBERS, PAGINATED>
+impl<
+        const SENDS: bool,
+        const CALLS: bool,
+        const MEMBERS: bool,
+        const PAGINATED: bool,
+        const F: usize,
+    > Book for Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
 {
     #[cfg(debug_assertions)]
     fn member_work(&self, index: usize) -> Option<(usize, usize)> {
@@ -272,6 +279,12 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
             row.follow = armed;
             self.install_row(index, row, now);
         }
+    }
+    fn next_failure(&self, index: usize) -> Option<&Value> {
+        self.mutations[index].next_failure()
+    }
+    fn finish_follow(&mut self, index: usize, now: f64) {
+        Data::finish_follow(self, index, now);
     }
     fn defer(&mut self, index: usize, deferred: bool) -> bool {
         if !SENDS {
@@ -684,7 +697,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
         &self,
         plan: &Plan,
         sends: Vec<Send>,
-        writes: &[(SlotsId, Value)],
+        writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
     ) -> Result<Option<MutationEffects>, CoreFault> {
@@ -710,7 +723,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
         {
             return Ok(None);
         }
-        let mut changes = Data::mutations(self, plan, sends, assigned, head, landed)?;
+        let mut changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
         Ok(Some(MutationEffects {
             flags: changes.flags().collect(),
             value: changes.value.take(),
@@ -740,7 +753,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
         Data::install(
             self,
             *prepared
-                .downcast::<Prepared>()
+                .downcast::<Prepared<F>>()
                 .expect("same source work book"),
             now,
         );
@@ -803,6 +816,7 @@ impl<const SENDS: bool, const CALLS: bool, const MEMBERS: bool, const PAGINATED:
             out.extend_from_slice(&at.to_bits().to_le_bytes());
             let (tag, idx) = match due {
                 Due::Then(i) => (1u8, i as u64),
+                Due::Completion(i, _) => (6, i as u64),
                 Due::Queue(i) => (2, i as u64),
                 Due::Timer(i) => (3, i as u64),
                 Due::Poll(i) => (4, i as u64),
