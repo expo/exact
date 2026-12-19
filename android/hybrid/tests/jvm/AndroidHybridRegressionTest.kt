@@ -100,6 +100,7 @@ object AndroidHybridRegressionTest {
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
         testNativeViewAndVideoGeometryProjectionParity()
+        testDialogSheetDetentsAndGrabber()
         testGrowingFieldSizing()
         Wave3AccessibilityTest.runAll()
         println("AndroidHybridRegressionTest passed")
