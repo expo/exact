@@ -1502,7 +1502,6 @@ grow = [
   [68, "Publish fixed hit areas and bundled tab icons and read state colours, shadows and screen reader status (LLPs 1172.007, 1245.000 and 1258.003)."],
   [18, "Apply natural image sizes against the acknowledged drawing revision (LLP 1231.000 D30)."],
   [227, "Apply checked presentation edits between drawing frames and retire stale work (LLP 1231.000 D30)."],
-  [11, "Admit Android image errors and select the result queue for plans with image handlers (LLP 1172.023.000)."],
   [68, "Resolve a sheet’s scroll binding with native header coverage before publishing the route (LLP 1245.000 S3)."],
   [13, "Apply a mounted sheet’s bar and edge changes before layout using its last controller measurement (LLP 1245.000 S3)."],
   [11, "Let a named scroll view reach under a transparent UIKit sheet bar while retaining the other controller edges (LLP 1245.000 S3)."],
