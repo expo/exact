@@ -60,7 +60,10 @@ func exact_session_update_owner(
   _ s: UnsafeMutableRawPointer, _ id: ExactContentOwnerId, _ sample: UnsafeRawPointer?
 ) -> Int32 { 0 }
 
+final class SceneContent: UIView {}
+
 final class SessionView: UIView {
+  func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
@@ -268,8 +271,11 @@ private final class EdgeChange {
 @MainActor private func checkPaneEdges(_ host: SessionView, _ results: UIView) {
   let window = UIWindow(frame: host.bounds)
   host.owner.view = host
-  window.rootViewController = host.owner
-  window.addSubview(host)
+  let tabs = UITabBarController()
+  window.rootViewController = tabs
+  tabs.viewControllers = [host.owner]
+  window.addSubview(tabs.view)
+  tabs.view.layoutIfNeeded()
   let pane = arrangedPane(host)
   host.owner.addChild(pane)
   host.views[30] = pane.view
@@ -282,6 +288,7 @@ private final class EdgeChange {
     pane.willMove(toParent: nil)
     pane.view.removeFromSuperview()
     pane.removeFromParent()
+    tabs.viewControllers = []
     window.rootViewController = nil
     host.removeFromSuperview()
     host.owner.view = nil
@@ -305,6 +312,26 @@ private final class EdgeChange {
   precondition(host.reports.isEmpty, "pane reentered layout from a trait callback")
   drain()
   precondition(host.reports.sorted() == [20, 30], "missed or repeated pane bar edge")
+  host.reports.removeAll()
+  reportTabOwners(host, tabs)
+  reportTabOwners(host, tabs)
+  precondition(host.reports.isEmpty, "sidebar callback reentered layout")
+  drain()
+  let expected: [UInt32]
+  if #available(iOS 27.1, *) {
+    expected = [20, 30]
+  } else {
+    expected = [20]
+  }
+  precondition(host.reports.sorted() == expected, "sidebar skipped a mounted pane")
+  host.reports.removeAll()
+  reportTabOwners(host, UITabBarController())
+  drain()
+  precondition(host.reports.isEmpty, "another tab controller refreshed the panes")
+  reportSearchOwners(host)
+  reportArrangedOwners(host)
+  drain()
+  precondition(host.reports.sorted() == expected, "window refresh skipped a pane")
 }
 
 @main
