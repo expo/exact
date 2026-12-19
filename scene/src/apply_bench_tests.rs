@@ -1,14 +1,26 @@
 //! Replay the Android fill trial’s first timed apple-list step after twenty warm-up scrolls.
 use super::apply_tests::{assert_snapshot_eq, by_node_side_table_count, node_item};
 use super::*;
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::time::Instant;
 
 const PADDING_ROOT: u32 = 10_000_000;
 
+// Tables added since the capture have no rows in this scroll.
+fn captured_revision(rows: Map<String, Value>) -> Revision {
+    let mut current = serde_json::to_value(Revision::default()).unwrap();
+    current.as_object_mut().unwrap().extend(rows);
+    let mut revision: Revision = serde_json::from_value(current).unwrap();
+    revision.header.schema = SCHEMA;
+    revision
+}
+
 fn fixture(total: usize) -> (Snapshot, Revision) {
-    let (list, whole, mut delta): (u32, Revision, Revision) =
+    let (list, whole, delta): (u32, _, _) =
         serde_json::from_str(include_str!("../tests/fixtures/list-apply.json")).unwrap();
+    let whole = captured_revision(whole);
+    let mut delta = captured_revision(delta);
     let mut tables = Tables::of(&whole).unwrap();
     let padding = total.checked_sub(tables.items.len()).expect("captured list exceeds total");
     assert!(padding > 0);
@@ -69,6 +81,11 @@ fn fixture(total: usize) -> (Snapshot, Revision) {
         (10, 10)
     );
     (before, delta)
+}
+
+#[test]
+fn captured_scroll_replaces_ten_rows() {
+    fixture(100);
 }
 
 #[test]
