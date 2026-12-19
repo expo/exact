@@ -168,10 +168,7 @@ fn reveal<const DATA: bool, const SELECT: u32>(
             options(block, inline, behavior),
         ),
         [name, key, block, inline, behavior, outer, offset] => {
-            let outer = match outer {
-                Value::Option(None) => None,
-                value => Some(value),
-            };
+            let outer = (!matches!(outer, Value::Option(None))).then_some(outer);
             let position = match offset {
                 Value::Number(n) if n.is_finite() && (*n as f32).is_finite() => {
                     RevealPosition::Offset((*n as f32).to_bits())
@@ -179,13 +176,9 @@ fn reveal<const DATA: bool, const SELECT: u32>(
                 Value::Option(None) => options(block, inline, behavior),
                 _ => return None,
             };
+            let block = block.as_str().unwrap_or("start");
             let row = session
-                .reveal_row(
-                    name.as_str()?,
-                    key,
-                    block.as_str().unwrap_or("start"),
-                    outer,
-                )
+                .reveal_row(name.as_str()?, key, block, outer)
                 .ok()??;
             (RevealTarget::Row(row), position)
         }
@@ -243,12 +236,9 @@ where
         for (name, args) in drained {
             let command = match (name.as_str(), args.as_slice()) {
                 ("share", args) if NATIVE_SHARE => {
-                    let node = origin.and_then(|slot| {
-                        self.view
-                            .numbers
-                            .held(slot)
-                            .or_else(|| session.reader().number(slot))
-                    });
+                    let numbers = &self.view.numbers;
+                    let node = origin
+                        .and_then(|id| numbers.held(id).or_else(|| session.reader().number(id)));
                     Share(share(args, node))
                 }
                 ("openURL", [url]) => {
@@ -287,13 +277,12 @@ where
                     SetWindowOpacity(opacity.to_bits())
                 }
                 (name, args) => {
-                    let command = match name {
-                        "scrollIntoView" => {
-                            // Revealing a row can move its window without a scene edit.
-                            self.view.forget_frames();
-                            reveal(session, args)
-                        }
-                        _ => element_command(name, args),
+                    let command = if name == "scrollIntoView" {
+                        // Revealing a row can move its window without a scene edit.
+                        self.view.forget_frames();
+                        reveal(session, args)
+                    } else {
+                        element_command(name, args)
                     };
                     let Some(command) = command else { continue };
                     command
@@ -405,11 +394,8 @@ where
                         RevealTarget::Row(slot) => self.session.as_ref().and_then(|s| {
                             let reader = s.reader();
                             reader.get(slot)?;
-                            let node = self
-                                .view
-                                .numbers
-                                .held(slot)
-                                .or_else(|| reader.number(slot))?;
+                            let numbers = &self.view.numbers;
+                            let node = numbers.held(slot).or_else(|| reader.number(slot))?;
                             Some((node, slot))
                         }),
                     };
@@ -448,25 +434,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn page_zoom_bounds_and_menu_steps_preserve_custom_factors() {
-        for (value, expected) in [
-            (f64::MIN_POSITIVE, 0.25),
-            (0.75, 0.75),
-            (1.0, 1.0),
-            (1.25, 1.25),
-            (1. + 9e-10, 1.),
-            (1. - 2e-9, 1. - 2e-9),
-            (1.15 - 1e-12, 1.15),
-            (f64::MAX, 5.0),
-        ] {
-            assert_eq!(f64::from_bits(page_zoom(value)), expected);
-        }
-        for invalid in [0., -1., f64::INFINITY, f64::NAN] {
-            assert!(f64::from_bits(page_zoom(invalid)).is_nan());
-        }
-    }
-}
+mod tests;
