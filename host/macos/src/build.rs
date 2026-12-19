@@ -163,9 +163,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     // canImport(AppKit) in Scene.swift or a package.
     sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
     let chrome = s.nav_chrome || s.material || s.router || s.multi_window || s.workspace;
-    let menus = s.dialogs || s.menus || s.shortcuts || s.context_menus;
     let shadow = s.box_shadow && s.native_hints;
-    let rules = chrome || menus || s.field || s.field_keys;
+    let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
     for (enabled, name) in [
         (rules, "WorkspaceRules"),
         (s.workspace, "Workspace"),
@@ -176,7 +175,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.scroll, "RowRecycle"),
         (s.router, "Router"),
         (s.dialogs, "Dialogs"),
-        (menus, "Menus"),
+        (s.has_menu_host(), "Menus"),
         (s.segmented_controls(), "TabStrip"),
         (s.form_controls && s.native_hints, "FormControls"),
         (shadow, "BoxShadow"),
@@ -796,13 +795,11 @@ fn build_compiled(
     }
     if options.release {
         // The separate object build must resolve each provider's imported SDKs.
-        swift_args.extend(
-            package_links
-                .windows(2)
-                .filter(|pair| matches!(pair[0].as_str(), "-I" | "-F"))
-                .flatten()
-                .cloned(),
-        );
+        for pair in package_links.windows(2) {
+            if matches!(pair[0].as_str(), "-I" | "-F") {
+                swift_args.extend_from_slice(pair);
+            }
+        }
         let link = compile_macos_release(
             packages,
             !config.launch.is_empty(),
