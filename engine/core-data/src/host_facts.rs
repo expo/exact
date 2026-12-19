@@ -176,11 +176,9 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
 
 fn project_record(plan: &Plan, ty: TypesId, read: impl Fn(&str) -> Option<Value>) -> Option<Value> {
     let record = plan.type_(ty);
-    if record.kind != TypeKind::Record {
-        return None;
-    }
-    let mut fields = Vec::with_capacity(record.fields.len as usize);
-    for index in record.fields.iter() {
+    let members = (record.kind == TypeKind::Record).then_some(record.fields)?;
+    let mut fields = Vec::with_capacity(members.len as usize);
+    for index in members.iter() {
         let field = plan.field(index);
         fields.push(read(plan.str(field.name)).filter(|v| v.conforms(plan, field.ty))?);
     }

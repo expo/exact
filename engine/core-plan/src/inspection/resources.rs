@@ -41,7 +41,7 @@ pub(super) fn inspect<const SELECT: u32>(
         let answer = (r.each.len == 0 && !page)
             .then_some(r.ty)
             .or(p.type_(r.ty).elem);
-        let sampled_viewport = viewport.is_some() && src == "exactViewport";
+        let viewport = viewport.filter(|_| src == "exactViewport");
         let sampled_surface = terminal_surface.is_some() && src == "exactSurface";
         let project = projector.filter(|_| !sampled_surface && host_facts::is_host_resource(src));
         let geometry = matches!(src, "exactGeometry" | "exactNativeChain");
@@ -49,13 +49,11 @@ pub(super) fn inspect<const SELECT: u32>(
         {
             missing_resource("resources.geometry-fields");
         }
-        let sampled = geometry || sampled_viewport || sampled_surface || project.is_some();
-        if sampled_viewport
-            && (r.args.len != 0
-                || r.each.len != 0
-                || viewport.is_none_or(|f| f(p, r.ty, &Default::default()).is_none()))
-        {
-            missing_resource("resources.viewport-fields");
+        let sampled = geometry || viewport.is_some() || sampled_surface || project.is_some();
+        if let Some(read) = viewport {
+            if r.args.len != 0 || r.each.len != 0 || read(p, r.ty, &Default::default()).is_none() {
+                missing_resource("resources.viewport-fields");
+            }
         }
         if sampled_surface && !terminal::surface_fields_ok(p, r, terminal_surface) {
             missing_resource("resources.terminal-surface-fields");
