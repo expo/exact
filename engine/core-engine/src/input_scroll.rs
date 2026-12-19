@@ -89,11 +89,7 @@ where
         Ok(())
     }
 
-    fn prepare_list_viewport(
-        &mut self,
-        id: exact_core::SlotId,
-        placing: bool,
-    ) -> Result<(), Verdict> {
+    fn prepare_list_viewport(&mut self, id: SlotId, placing: bool) -> Result<(), Verdict> {
         let Some(session) = self.session.as_mut() else {
             return Ok(());
         };
@@ -268,6 +264,17 @@ where
             && listener().is_some_and(|s| s.horizontal_scroll())
     }
 
+    // A scroll or edge action can retire the original row. Hostless input
+    // also checks that the target is still interactive before delivery.
+    fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
+        let session = self.session.as_ref()?;
+        let id = session.shown_target(&self.view.numbers, node, generation)?;
+        if hostless && (self.view.slot_inert(&session.reader(), id) || self.covers(id, node)) {
+            return None;
+        }
+        session.handler(id, Scrollend).map(|_| id)
+    }
+
     pub(crate) fn scroll_event(
         &mut self,
         node: u32,
@@ -282,19 +289,7 @@ where
         #[cfg(any(not(exact_native), not(exact_core_product)))]
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
             if let Some((generation, prior_action)) = outcome.scrollend {
-                let target = self
-                    .session
-                    .as_ref()
-                    .and_then(|session| {
-                        let id = session.shown_target(&self.view.numbers, node, generation)?;
-                        let reader = session.reader();
-                        if self.view.slot_inert(&reader, id) {
-                            return None;
-                        }
-                        session.handler(id, Scrollend).map(|_| id)
-                    })
-                    .filter(|&id| !self.covers(id, node));
-                if let Some(id) = target {
+                if let Some(id) = self.scrollend_target(node, generation, true) {
                     let refused_before = self.log.refused.len();
                     let verdict = self.deliver_action(id, Scrollend, None, writes);
                     if verdict != Verdict::Accepted {
@@ -550,7 +545,7 @@ where
 
     fn scroll_action(
         &mut self,
-        id: exact_core::SlotId,
+        id: SlotId,
         previous: f64,
         position: ScrollPosition,
         horizontal: bool,
@@ -603,7 +598,7 @@ where
     #[inline(never)]
     fn scroll_window(
         &mut self,
-        id: exact_core::SlotId,
+        id: SlotId,
         mut target: WindowTarget,
         mut offset: f64,
         writes: &mut Vec<Write>,
@@ -760,19 +755,9 @@ where
             Err(Verdict::CommitRefused) => return Verdict::CommitRefused,
             Err(_) => return Verdict::Dropped,
         }
-        if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
-            if completed {
-                let target = self.session.as_ref().and_then(|session| {
-                    let id = session.shown_target(
-                        &self.view.numbers,
-                        record.node,
-                        record.node_generation,
-                    )?;
-                    session.handler(id, Scrollend).map(|_| id)
-                });
-                if let Some(id) = target {
-                    return self.deliver_action(id, Scrollend, None, writes);
-                }
+        if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } && completed {
+            if let Some(id) = self.scrollend_target(record.node, record.node_generation, false) {
+                return self.deliver_action(id, Scrollend, None, writes);
             }
         }
         Verdict::Accepted
@@ -867,7 +852,7 @@ pub(crate) fn placement_row<const SELECT: u32>(
     node: u32,
     kind: Kind,
     core: &exact_core_plan::paint::Reader<'_>,
-    id: exact_core::SlotId,
+    id: SlotId,
 ) {
     use exact_core_plan::PlacementPayload;
     use exact_scene::ScrollPlacement;
