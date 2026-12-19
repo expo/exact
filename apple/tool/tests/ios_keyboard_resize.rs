@@ -792,6 +792,27 @@ struct KeyboardResizeMain {
       "offscreen keyboard frame must restore full-bleed 844; got \(session.lastResize)"
     )
 
+    // An immediate dismissal must cancel any remaining motion from the opening animation.
+    let clock = window.layer
+    CATransaction.flush()
+    clock.timeOffset = clock.convertTime(CACurrentMediaTime(), from: nil)
+    clock.speed = 0
+    // UIKit can send the notification from inside its own animation.
+    UIView.animate(withDuration: 1) {
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect, duration: 1)
+    }
+    CATransaction.flush()
+    clock.timeOffset += 0.5
+    CATransaction.flush()
+    let halfway = session.layer.presentation()?.bounds.height ?? 0
+    check(halfway > 508 && halfway < 844, "the keyboard must still be opening")
+    postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+    CATransaction.flush()
+    check(session.layer.presentation()?.bounds.height == 844, "interrupted resize overshot the screen")
+    clock.speed = 1
+    clock.timeOffset = 0
+    session.animatedHeights.removeAll()
+
     // Reverse before completion, with a docked overlap shallower than the safe band.
     let shallow = CGRect(x: 0, y: 824, width: 390, height: 20)
     for _ in 0..<2 {
@@ -1107,6 +1128,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "unfinished_resize",
+            "resize.stopAnimation(true)",
+            "_ = resize",
+            "interrupted resize overshot the screen",
+        ),
         (
             "guide_stretched",
             "guard guide.width < root.bounds.width else { return }",

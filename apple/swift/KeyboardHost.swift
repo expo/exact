@@ -14,6 +14,7 @@ final class KeyboardHost: NSObject {
   private var undockedFrame: CGRect?
   private var laidOutMinY: CGFloat?
   private var fitting = false
+  private weak var resize: UIViewPropertyAnimator?
 
   private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
 
@@ -32,7 +33,6 @@ final class KeyboardHost: NSObject {
     attached(to: controller)?.laidOutMinY = minY
   }
 
-  // The guide follows a drag even when notifications repeat a stale frame or a line.
   @objc private func guideChanged(_ note: NSNotification) {
     guard let reported = observedFrame, reported != .zero,
       let root = controller?.viewIfLoaded, let window = root.window,
@@ -108,7 +108,6 @@ final class KeyboardHost: NSObject {
         return
       }
 
-      // Only the innermost scroll view with room to clear the floating keyboard should move.
       guard let rect = host.undockedFrame ?? host.observedFrame, !rect.isEmpty,
         let end = input.selectedTextRange?.end
       else { return }
@@ -270,15 +269,15 @@ final class KeyboardHost: NSObject {
     if minY != laidOutMinY {
       root.setNeedsLayout()
       guard root.window != nil else { return }
+      // A zero-duration dismissal would add the unfinished motion to the restored frame.
+      if let resize, resize.state == .active { resize.stopAnimation(true) }
       if let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
         duration.isFinite, duration > 0
       {
-        let curve = info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
-        UIView.animate(
-          withDuration: duration, delay: 0,
-          options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)]
-        ) {
-          // Direct resize applies the scene during layout. Queued samples apply it just after.
+        let raw = info?[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? 0
+        let curve = UIView.AnimationCurve(rawValue: raw) ?? .easeInOut
+        // The convenience method cannot interrupt an animator nested in UIKit’s notification.
+        let animator = UIViewPropertyAnimator(duration: duration, curve: curve) {
           let previous = self.fitting
           self.fitting = true
           defer { self.fitting = previous }
@@ -287,6 +286,8 @@ final class KeyboardHost: NSObject {
             for view in controller.sessions { view.publishPendingViewport(forKeyboard: true) }
           #endif
         }
+        resize = animator
+        animator.startAnimation()
       } else {
         root.layoutIfNeeded()
       }
