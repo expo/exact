@@ -493,8 +493,17 @@ where
                     (old, handler)
                 });
                 let session = engine.session.as_mut().unwrap();
-                let by = (at - session.now()).max(0.);
-                let target_now = live_start.unwrap_or(at);
+                // On a seek, only the next app deadline or the destination can
+                // observe the presentation. Keep the nominal deadline for replay.
+                let sample_at = if !live && matches!(due, Due::LiveTime) {
+                    session
+                        .task_due(false)
+                        .map_or(*through, |(next, _)| next.min(*through))
+                } else {
+                    at
+                };
+                let by = (sample_at - session.now()).max(0.);
+                let target_now = live_start.unwrap_or(sample_at);
                 let advance_by = (target_now - session.now()).max(0.);
                 session
                     .advance(advance_by)
@@ -535,7 +544,7 @@ where
                 ))]
                 if let Some((old, handler)) = details {
                     engine.describe_last_turn(None, handler, old, false);
-                    refresh_frames = engine.inspect.dev.as_ref().is_some_and(|d| d.authored);
+                    refresh_frames = engine.authored_test();
                 }
                 if verdict != Verdict::Accepted && result == Verdict::Accepted {
                     result = verdict;

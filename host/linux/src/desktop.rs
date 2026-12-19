@@ -384,13 +384,13 @@ impl WindowState {
         self.transfers.reset(frame.receipt.id);
         let ordering = !frame.parts.is_empty();
         let mut parts = frame.parts;
-        let mut old = std::mem::take(&mut self.widgets);
+        let mut old = native::refill(&mut self.widgets, frame.controls.len());
         let focused = old
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
         let mut autofocus = None;
-        let mut siblings = HashMap::<Fixed, Vec<Widget>>::new();
+        let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
         let mut covered = std::collections::HashSet::new();
@@ -416,7 +416,9 @@ impl WindowState {
             controls
         };
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some());
-        for mut c in controls {
+        let mut pending: Option<scroll::NewRow> = None;
+        let mut controls = controls.into_iter();
+        while let Some(mut c) = controls.next() {
             if let Some(handle) = &mut c.handle {
                 handle.deliveries = frame.receipt.deliveries;
             }
@@ -425,6 +427,7 @@ impl WindowState {
                 covered.insert(c.target);
                 continue;
             }
+            let ready = pending.take();
             let target = c.target;
             let popup = c.meta.popover.as_ref().is_some_and(|p| p.target.is_none());
             let reuse = old.get(&target).is_some_and(|w| w.reusable(&c));
@@ -455,8 +458,10 @@ impl WindowState {
                 }
                 if popup {
                     self.layers.root.add_overlay(&new.widget);
-                } else {
-                    self.container(c.parent, c.modal).put(&new.widget, 0., 0.);
+                } else if ready.is_none() {
+                    let parent = self.container(c.parent, c.modal);
+                    let next = controls.as_slice().first();
+                    pending = scroll::NewRow::put(parent, &new.widget, &c, next, &old);
                 }
                 new
             };
@@ -508,17 +513,16 @@ impl WindowState {
                 });
             }
             let container = self.container(c.parent, c.modal);
-            siblings
-                .entry(container.clone())
-                .or_default()
-                .push(native.widget.clone());
-            if let Some(rest) = &native.pose {
+            if let Some(row) = ready {
+                row.show(container, &native.widget, c.rect);
+            } else if let Some(rest) = &native.pose {
                 let pose = photo::Pose::from_control(&c)?;
                 rest.set(pose);
                 pose.apply(container, &native.widget);
-            } else {
+            } else if pending.is_none() {
                 place(container, &native.widget, c.rect);
             }
+            native::record(&mut siblings, container, &native.widget);
             if let Some(sticky) = c.sticky {
                 if let Some(port) = self
                     .widgets
@@ -688,6 +692,8 @@ mod origin;
 
 #[cfg(feature = "origin")]
 pub use origin::run_product as run_origin;
+#[cfg(all(feature = "origin", feature = "script"))]
+pub use origin::run_script_product as run_origin_script;
 
 #[cfg(feature = "sends")]
 pub fn run_sends() -> Result<(), String> {

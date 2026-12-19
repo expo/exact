@@ -1289,7 +1289,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         .unwrap()
         .0;
     let probe = include_str!("navigation/HeaderSearchOrigin.swift");
-    let strips = include_str!("navigation/InsetStrips.swift");
+    let strips = fold_seeds::STRIPS;
     let reports = include_str!("../../swift/Reports.swift");
     let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
         ..reports
@@ -1382,7 +1382,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let lost_bin = viewport_seed("clamped_strip", "port.stripPosition(sides, &returning)", "");
     let compact_bin = viewport_seed(
         "compact_strip",
-        "guard moved else { return }",
+        "guard moved || previous != nil else { return }",
         "_ = moved\n          return",
     );
     let replay_bin = viewport_seed(
