@@ -256,7 +256,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
     }
-    tbc.view.layoutIfNeeded()
     #if NAVIGATION
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
@@ -273,7 +272,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
-          nav.view.layoutIfNeeded()
         }
       }
     #endif

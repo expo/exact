@@ -1373,7 +1373,7 @@ grow = [
   [41, "Follow UIKit overflow selection and expose one Back control at the active stack depth (LLP 1172.007 E7)."],
   [16, "Keep the outgoing tab visible during a native crossfade of the shared navigation stack (LLP 1172.007 E7)."],
   [53, "Pin requested scroll identities and prior clip readings to the displayed AppKit worker frame (LLP 1263.000 D5)."],
-  [58, "Observe requested UIKit guides, keep size reads still during scrolling and carry them through the Apple bridge (LLP 1263.000 D5)."],
+  [56, "Observe requested UIKit guides, keep size reads still during scrolling and carry them through the Apple bridge (LLP 1263.000 D5)."],
   [79, "Read the preferred vertical bar edge with its UIKit owner and omit the hierarchy walk for edge-only readers (LLP 1263.000 D5)."],
   [40, "Read sidebar availability on request and coalesce changes with the mounted UIKit page report (LLP 1263.000 D5)."],
   [131, "Read requested margin regions and guide frames from mounted UIKit views (LLP 1263.000 D5)."],
