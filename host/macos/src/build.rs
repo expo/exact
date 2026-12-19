@@ -405,7 +405,7 @@ fn compile_presented_app(
             refusals,
         })));
     }
-    let (plan_bytes, plan_digest) = delivery::macos_plan(&plan, envelope.as_deref());
+    let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         resources: crate::resources::plan(app_dir).map_err(BuildError::Admission)?,
         packages: local::macos(&plan, app_dir).map_err(BuildError::Admission)?,
@@ -699,7 +699,7 @@ fn build_compiled(
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
     let ws = root();
-    let framed = plan_bytes.starts_with(delivery::MACOS_FRAME);
+    let framed = plan_bytes.starts_with(crate::bundle_plan::MAGIC);
     let (mut links_h, mut links_swift) =
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
     links_h.push_str(&delivery_header);
@@ -1069,7 +1069,6 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     }
     crate::links::hash_shared_images(&mut hash);
     hash.update(crate::links_desktop::PICKER_VALUE);
-    hash.update(delivery::MACOS_PLAN_READER);
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
@@ -1201,7 +1200,7 @@ pub fn build_dev_generation_observing(
         stamped_cfg.name = "ExactDevHost".to_owned();
         let has_bundled_fonts =
             exact_core_link::plan_uses_custom_fonts(plan) && assets_dst.join("fonts").is_dir();
-        let framed = compiled.plan_bytes.starts_with(delivery::MACOS_FRAME);
+        let framed = compiled.plan_bytes.starts_with(crate::bundle_plan::MAGIC);
         let stamped_plist = render_plan_plist(
             &stamped_cfg,
             has_bundled_fonts,

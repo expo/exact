@@ -153,7 +153,7 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
     );
     let plan = contract::compile(&source).unwrap();
     let raw = plan.encode();
-    let (frame, digest) = super::delivery::macos_plan(&plan, None);
+    let (frame, digest) = crate::bundle_plan::encode(&plan, None);
     assert_eq!(digest, format!("{:x}", Sha256::digest(&raw)));
     assert!(raw.len() - frame.len() >= 32 * 1024);
     assert_eq!(&frame[..8], b"EXACTZ1\0");
@@ -172,7 +172,7 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
 
     let envelope = b"origin";
     assert_eq!(
-        super::delivery::macos_plan(&plan, Some(envelope)),
+        crate::bundle_plan::encode(&plan, Some(envelope)),
         (Vec::new(), format!("{:x}", Sha256::digest(envelope)))
     );
 }
@@ -199,11 +199,11 @@ fn seeded_swift_bundle_plan_decoder() {
         &dedicated,
         false,
         false,
-        frame.starts_with(super::delivery::MACOS_FRAME),
+        frame.starts_with(crate::bundle_plan::MAGIC),
     );
     let (_, reusable) = super::emit_links(&dynamic_dev_selection(&config.minimum_os));
     for links in [fixed, reusable] {
-        assert_eq!(links.matches(super::delivery::MACOS_PLAN_READER).count(), 1);
+        assert_eq!(links.matches(crate::bundle_plan::READER).count(), 1);
     }
     fs::write(dir.path().join("plain"), &raw).unwrap();
     fs::write(dir.path().join("plan.bin"), frame).unwrap();
@@ -211,7 +211,7 @@ fn seeded_swift_bundle_plan_decoder() {
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
             "swiftc",
-            "../../apple/delivery/swift/BundlePlan.swift",
+            "swift/BundlePlan.swift",
             "tests/BundlePlanTests.swift",
             "-o"
         ])
@@ -251,7 +251,7 @@ fn seeded_swift_bundle_plan_decoder() {
 #[test]
 fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
     let plan = contract::compile("component Hello:\n  view:\n    text \"Hello world\"\n").unwrap();
-    let (bytes, _) = super::delivery::macos_plan(&plan, None);
+    let (bytes, _) = crate::bundle_plan::encode(&plan, None);
     assert_eq!(bytes, plan.encode());
     let selected =
         super::select_for_plan(&plan, &super::MacosAppConfig::defaults_for("hello"), true);
@@ -262,7 +262,7 @@ fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
 
     // The header and savings allowance leave only one byte for LZFSE.
     let tight = vec![0x41; 32 * 1024 + 17];
-    assert_eq!(super::delivery::bundle_plan(tight.clone()), tight);
+    assert_eq!(crate::bundle_plan::compress(tight.clone()), tight);
 }
 
 #[test]

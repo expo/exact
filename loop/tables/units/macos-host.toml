@@ -18,7 +18,6 @@ paths = [
     "apps/web-fixture/data",
     "apple/src/mac_calls.rs",
     "apple/tool/src/build/delivery.rs",
-    "apple/delivery/swift/BundlePlan.swift",
     "apple/tool/tests/native_views/fixture.rs",
     "apple/tool/src/selection.rs",
     "apple/kinds.rs",
