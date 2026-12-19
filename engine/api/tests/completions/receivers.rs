@@ -153,6 +153,24 @@ fn scene_kinds(key: &str, ty: &str, native: bool) -> BTreeSet<String> {
         .collect()
 }
 
+#[cfg(exact_native)]
+#[test]
+fn wheel_and_history_follow_the_existing_native_events() {
+    use exact_scene::NativeEvent;
+
+    assert_eq!(NativeEvent::ScrollDragStart as u32, 40);
+    assert_eq!(NativeEvent::Toggle as u32, 41);
+    #[cfg(exact_geometry_observers)]
+    {
+        assert_eq!(NativeEvent::Resize as u32, 42);
+        assert_eq!(NativeEvent::Intersect as u32, 43);
+    }
+    assert_eq!(NativeEvent::SelectionChange as u32, 44);
+    assert_eq!(NativeEvent::RangeReplacement as u32, 45);
+    assert_eq!(NativeEvent::Wheel as u32, 46);
+    assert_eq!(NativeEvent::HistorySwipe as u32, 47);
+}
+
 pub fn current() -> BTreeSet<String> {
     let mut found = enum_names::names::<exact_engine_api::Event>("exact_engine_api::Event");
     found.extend(enum_names::names::<exact_engine_api::Reply>(
