@@ -160,6 +160,7 @@ extension FoldHostProbeMain {
       strip.horizontalMoves == [90 - left],
       "the reported right edge disturbed the leading origin: \(strip.horizontalMoves)")
     paidStrip(parent, controller: controller, left: left, right: band)
+    compactStrip()
   }
 
   static func paidStrip(
