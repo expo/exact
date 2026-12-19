@@ -160,6 +160,7 @@ selection_flags! {
         radio_strips: true,
         choice_states: true,
         vectors: true,
+        vector_metrics: true,
         transport: true,
         clock: true,
         frame_timers: true,
@@ -748,6 +749,15 @@ pub(crate) fn select_with_modules(
             ],
         ),
         vectors,
+        vector_metrics: vectors
+            && plan.bindings.iter().any(|b| {
+                b.kind == exact_plan::BindingKind::Style
+                    && matches!(
+                        StyleId::from_bit(b.id.into()),
+                        Some(StyleId::R | StyleId::StrokeWidth | StyleId::StrokeOpacity)
+                    )
+                    && exact_core_plan::literal_value(plan, &b).is_none()
+            }),
         transport,
         clock,
         frame_timers: plan.timers.iter().any(|t| t.frame),
