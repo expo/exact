@@ -500,3 +500,40 @@ fn seeded_native_labels_see_the_scaled_backdrop_and_dark_role_colours() {
     assert_eq!(result.frame.pixel(15, 10), Some(0xffff_ffff));
     assert_eq!(result.frame.pixel(25, 10), Some(0xff12_3456));
 }
+
+#[test]
+fn seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop() {
+    use exact_linux::paint::{paint_native, Surface};
+
+    let host = support::boot(
+        r##"component App:
+  view:
+    column width=16 height=20 testId="material":
+      column position="relative" width=16 height=10:
+        box width=8 height=10 background-color="#ff0000" tabindex=0
+        box position="absolute" inset=0 z-index=2 background-color="light-dark(#0000ff,#0000ff80)"
+      column position="relative" width=16 height=10 color-scheme="light":
+        box width=8 height=10 background-color="#ff0000" tabindex=0
+        box position="absolute" inset=0 z-index=2 background-color="light-dark(#0000ff,#0000ff80)"
+"##,
+        (16, 20),
+    );
+    let draw = |dark| {
+        let surface = Surface {
+            backdrop: host.find("material"),
+            dark,
+        };
+        paint_native(&host.view(), surface, &mut |_, _, _| false)
+    };
+    let light = draw(false);
+    assert_eq!(light.frame.pixel(4, 4), Some(0xff00_00ff));
+    assert!(light.controls.is_empty());
+    let dark = draw(true);
+    assert_eq!(dark.frame.pixel(12, 4), Some(0x8000_0080));
+    assert_eq!(dark.frame.pixel(4, 14), Some(0xff00_00ff));
+    assert_eq!(
+        (dark.frame.pixel(4, 4), dark.controls.len()),
+        (Some(0xff7f_0080), 1)
+    );
+    assert_eq!(dark.controls[0].rect.y, 0);
+}

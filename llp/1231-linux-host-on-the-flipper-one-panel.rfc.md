@@ -97,7 +97,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
   - A CPU presenter can select the dark values of authored colours and neutral
-    roles. For a compositor backdrop, it names a box in the current revision.
+    roles. Check a covering panel's opacity in its active colour scheme.
+    A translucent panel keeps the pixels and input targets beneath it
+    (`seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop`).
+    For a compositor backdrop, the presenter names a box in the current revision.
     Clear only the visible pixels of that box in paint order. Its children
     and later siblings blend over transparent black. Store premultiplied
     channels and preserve coverage through focus inversion and scaling.

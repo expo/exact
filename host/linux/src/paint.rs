@@ -236,11 +236,11 @@ pub fn paint_native(view: &View<'_>, surface: Surface, native: &mut impl Native)
 }
 
 fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Native) -> Painted {
-    let nav = Navigation::read(view.snapshot, view.companion, None);
     let palette = Palette {
         dark: surface.is_some_and(|s| s.dark),
         ..Palette::default()
     };
+    let nav = Navigation::read(view.snapshot, view.companion, None, palette);
     let effect = |_| Effect::default();
     let pixels = Vec::new();
     paint_with::<false>(
@@ -501,7 +501,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             )
         };
         let from = Inherited {
-            palette: palette.ancestors(view, id),
+            palette: palette.at(view.snapshot, view.companion, view.snapshot.parent(id)),
             origin: (x - record.x, y - record.y),
             ..whole
         };
@@ -758,19 +758,19 @@ impl Palette {
         self.role(exact_scene::ColourRole::CanvasText).unwrap()
     }
 
-    fn ancestors(mut self, view: &View<'_>, id: u32) -> Self {
-        if !view.companion.scopes.is_empty() {
-            let mut parents = Vec::new();
-            let mut at = view.snapshot.parent(id);
-            while let Some(node) = at {
-                parents.push(node);
-                at = view.snapshot.parent(node);
-            }
-            for node in parents.into_iter().rev() {
-                self = self.enter(view.companion, node);
-            }
+    pub(crate) fn at(
+        self,
+        scene: &Snapshot,
+        companion: &TerminalCompanion,
+        node: Option<u32>,
+    ) -> Self {
+        if companion.scopes.is_empty() {
+            return self;
         }
-        self
+        let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
+        path.into_iter()
+            .rev()
+            .fold(self, |p, id| p.enter(companion, id))
     }
 
     pub(crate) fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
