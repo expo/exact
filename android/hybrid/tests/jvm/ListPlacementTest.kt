@@ -62,14 +62,35 @@ object ListPlacementTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        with(Trace()) {
+            publish(1)
+            reports.clear()
+            val drag = Any()
+            begin(drag)
+            rest(drag)
+            check(reports.none { it.completed }) { "pulling against the end fired scrollend" }
+            check(reports.single { it.sequence == null }.offset == 600f)
+            begin(drag)
+            for (y in listOf(590f, 600f)) {
+                node.scrollY = y
+                check(scene.placements.move(scene, node, false))
+            }
+            rest(drag)
+            check(reports.single { it.completed }.offset == 600f)
+        }
+
         for (renewed in listOf(false, true)) with(Trace()) {
             publish()
             val drag = Any()
             begin(drag)
+            node.scrollY = 15f
+            check(scene.placements.move(scene, node, false))
             scene.resetOnDecodeFailure()
             rest(drag)
             publish(1, 1, 40f, renewed = renewed)
-            check(node.scrollY == 40f) { "recovery left the finished drag holding a correction" }
+            check(node.scrollY == if (renewed) 40f else 55f) {
+                "recovery left the finished drag holding a correction"
+            }
             check(answers().single().epoch == if (renewed) 0 else 1)
             check(reports.count { it.completed } == if (renewed) 0 else 1)
         }
@@ -223,6 +244,7 @@ object ListPlacementTest {
             rest(first)
             check(writes == listOf(600f))
             node.scrollY = 500f
+            check(scene.placements.move(scene, node, false))
             rest(second)
             check(writes == listOf(600f, 535f))
             val last = reports.takeLast(4)

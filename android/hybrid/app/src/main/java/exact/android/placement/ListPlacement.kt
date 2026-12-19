@@ -52,6 +52,7 @@ internal class ListPlacement {
         var latest = 0
         var epoch = 0
         var gesture: Any? = null
+        var scrolled = false
         var run = 0
         var applied = 0f
         var deferredFrom: Float? = null
@@ -165,16 +166,19 @@ internal class ListPlacement {
         val state = mounts[id]?.takeIf { it.generation == node.generation } ?: return
         state.liveReport = null
         state.gesture = gesture
+        state.scrolled = false
         state.epoch++
         send(report(scene, node).copy(sequence = 0, epoch = state.epoch))
     }
 
     fun move(scene: SceneState, node: SceneNode, force: Boolean): Boolean {
         val state = mounts[node.id]?.takeIf { it.generation == node.generation } ?: return false
+        // Accessibility and reorder steps are discrete user scrolls.
+        val discrete = state.gesture == null
+        if (discrete) begin(scene, node.id, node)
+        if (state.offset != node.scrollY) state.scrolled = true
         state.offset = node.scrollY
-        if (state.gesture == null) {
-            // Accessibility and reorder steps are discrete user scrolls.
-            begin(scene, node.id, node)
+        if (discrete) {
             rest(scene, node.id, node)
         } else if (state.liveReport == null &&
             ExactCanvasView.shouldWakeForScroll(node.scrollY, node.quietLo, node.quietHi, force)
@@ -211,9 +215,9 @@ internal class ListPlacement {
         if (node.generation != state.generation) return
         state.gesture = null
         state.liveReport = null
-        // Even a drag entirely inside the quiet band must reach the planner.
+        // A stationary drag still settles the planner, but has no scrollend.
         val last = report(scene, node)
-        send(last.copy(completed = true))
+        send(last.copy(completed = state.scrolled))
         send(last.copy(sequence = 0, epoch = state.epoch))
         settle(scene, node, state)
     }
