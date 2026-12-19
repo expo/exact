@@ -12,10 +12,6 @@ pub(super) type LiveMap =
 #[cfg(exact_core_no_std)]
 pub(super) type LiveMap = BTreeMap<SlotId, u32>;
 
-pub(super) fn slot_key(id: SlotId) -> u64 {
-    u64::from(id.slot) << 32 | u64::from(id.generation)
-}
-
 #[derive(Clone, Default)]
 pub(in crate::state) struct Mounts {
     retired: Vec<u32>,
@@ -96,6 +92,11 @@ impl Mounts {
             self.take(id);
         }
         self.retire(retired);
+        // A later scroll copies this table, including its spare buckets.
+        #[cfg(not(exact_core_no_std))]
+        if self.live.capacity() > 64 && self.live.len() * 4 < self.live.capacity() {
+            self.live.shrink_to(16);
+        }
         if self.retired.capacity() > 64 && self.retired.len() * 4 < self.retired.capacity() {
             self.retired.shrink_to(self.retired.len().max(16));
         }
