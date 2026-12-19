@@ -163,6 +163,13 @@ final class TestWindow: UIWindow {
 // This probe runs without UIApplication to dispatch target actions.
 private final class ReplyField: UITextField {
   var forwardEdits = false
+  var onFocus: (() -> Void)?
+
+  override func becomeFirstResponder() -> Bool {
+    guard super.becomeFirstResponder() else { return false }
+    onFocus?()
+    return true
+  }
 
   // UIKit can deliver a pending key while the host clears the selection.
   var pendingKey: String?
@@ -816,7 +823,10 @@ struct TextAreaProbeMain {
       let field = host.views[id] as! any TextInputView
       field.textInputText = "a🌊z"
       func range(_ a: UInt32, _ b: UInt32) -> [(UInt32, UInt32)] {
-        [(67, id), (68, s.nodes[id]!.generation), (69, 4), (70, 1), (71, a), (72, b), (73, 0)]
+        let low = UInt32(truncatingIfNeeded: s.header.revision)
+        return [
+          (67, id), (68, s.nodes[id]!.generation), (69, low), (70, 1), (71, a), (72, b), (73, 0),
+        ]
       }
       func send(_ words: [(UInt32, UInt32)]) {
         _ = apply(words, acknowledged: id == 2)
@@ -826,6 +836,14 @@ struct TextAreaProbeMain {
         return NSRange(
           location: field.offset(from: field.beginningOfDocument, to: r.start),
           length: field.offset(from: r.start, to: r.end))
+      }
+      if id == 1 {
+        single.onFocus = { s.header.revision += 1 }
+        send([(2, id)] + range(1, 3))
+        single.onFocus = nil
+        check(
+          s.header.revision == 0x1_0000_0005 && current().length == 0,
+          "selection followed focus into a newer scene")
       }
       let valid = range(1, 3)
       send([(2, id)] + valid)

@@ -6,7 +6,7 @@ extension SessionView {
   @inline(__always) private func applyWindowScheme<T>(_ argument: T) {}
   @inline(__always) private func replaceTextCommand<T>(_ batch: T) -> Bool { false }
   @inline(__always) private func openURLCommand<T>(_ batch: T) {}
-  @inline(__always) private func selectRange<T>(_: T, _: UInt64?) {}
+  @inline(__always) private func selectRange<T>(_: T) {}
   @inline(__always) private func revealElement<T>(_ batch: T) {}
 
   @discardableResult
@@ -24,7 +24,6 @@ extension SessionView {
       if var ack { return acknowledgeFieldCommands(owner, &ack, buffer, receive) }
       return takeFieldCommands(owner, buffer, receive)
     }
-    let revision = snapshot?.header.revision
     var sharing = shareCommands(self)
     var explicit = false
     var start = commands.startIndex
@@ -39,7 +38,7 @@ extension SessionView {
         revealElement(commands[start...index])
       case 65:
         if replaceTextCommand(commands[start...index]) { explicit = true }
-      case 73: selectRange(commands[start...index].suffix(7), revision)
+      case 73: selectRange(commands[start...index].suffix(7))
       case 48...52, 54, 55, 57, 58, 61...64, 67...72: continue
       case 59: openURLCommand(commands[start...index])
       default: sharing.apply(self, kind, argument)

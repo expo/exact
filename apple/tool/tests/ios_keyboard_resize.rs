@@ -142,7 +142,6 @@ struct ExactSceneNode {
   var generation: UInt32 = 1
 }
 struct FocusScene {
-  let header = ExactSceneAcknowledgement(revision: 9)
   var generation: UInt32 = 1
   var flags = 0
   var blocked = false

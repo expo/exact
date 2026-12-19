@@ -69,9 +69,9 @@ fn seeded_sources(
     seed(
         "stale-range",
         "FieldRangeUIKit.swift",
-        "guard revision == (",
-        "guard $active || revision == (",
-        "stale or directed selection",
+        "guard snapshot?.header.revision == (",
+        "guard $active || snapshot?.header.revision == (",
+        "selection followed focus into a newer scene",
     );
     seed(
         "skip-acknowledgement",
