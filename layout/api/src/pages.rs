@@ -806,19 +806,16 @@ impl PageIndex {
                 let n = self.dense_len as u128;
                 let entry = if n == number {
                     slot
-                } else if let Some(s) = self.sparse.as_deref_mut() {
-                    match s.get(n) {
-                        Some(v) => {
-                            s.remove(n);
-                            if s.root == ABSENT {
-                                self.sparse = None;
-                            }
-                            v as u32
-                        }
-                        None => ABSENT,
-                    }
                 } else {
-                    ABSENT
+                    let v = self.sparse.as_deref_mut().and_then(|s| {
+                        s.get(n).inspect(|_| {
+                            s.remove(n);
+                        })
+                    });
+                    if self.sparse.as_deref().is_some_and(|s| s.root == ABSENT) {
+                        self.sparse = None;
+                    }
+                    v.map_or(ABSENT, |v| v as u32)
                 };
                 let chunk = self.dense.last_mut().unwrap();
                 chunk.slots.push(entry);
