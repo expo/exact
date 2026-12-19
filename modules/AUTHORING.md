@@ -135,10 +135,15 @@ the same platform. Keep nested executable code out of the bundle.
 The simulator and macOS builders sign the embedded code before the app.
 An iOS device build still needs provisioning and distribution signing.
 
-The Android builder compiles library resources with `aapt2`. Check
-resource names for conflicts across packages. A library that adds
-manifest components, native shared objects, embedded assets, consumer
-shrinker files or a higher minimum SDK is outside this build path.
+An Android AAR can supply compiled classes, resources and permissions
+you approve in `app.json` under `android.permissions`. The builder compiles
+resources with `aapt2`. Check resource names for conflicts across packages.
+
+Choose a library with a minimum SDK of 29 or lower and no manifest
+components, `uses-feature` declarations, native shared objects, embedded
+assets, consumer shrinker rules or Prefab files. The builder reports
+unsupported contributions and missing approvals together. Each entry
+names the package, the path inside the archive and how to resolve it.
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with

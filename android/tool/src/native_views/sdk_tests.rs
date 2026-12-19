@@ -197,7 +197,7 @@ fn seeded_gradle_verifies_transitives_and_reuses_unchanged_library_builds() {
     assert!(!dir.join("bad").exists());
 }
 
-fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
+pub(super) fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
     let (tmp, plan) = app();
     for slug in ["one", "two"] {
         fs::remove_file(
@@ -209,7 +209,7 @@ fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
     (tmp, plan)
 }
 
-fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra: &str) {
+pub(super) fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra: &str) {
     run(
         &root.join(format!("modules/{owner}/android")),
         "python3",
@@ -220,7 +220,7 @@ fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra
 import sys,zipfile
 namespace, path, value, extra = sys.argv[1:]
 with zipfile.ZipFile("widgets.aar","w") as z:
-    z.writestr("AndroidManifest.xml",'<manifest package="'+namespace+'">'+extra+'</manifest>')
+    z.writestr("AndroidManifest.xml",'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="'+namespace+'">'+extra+'</manifest>')
     z.writestr(path, value)
 "#,
             namespace,
