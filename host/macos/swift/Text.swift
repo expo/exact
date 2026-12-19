@@ -423,9 +423,7 @@ func macTruncationEnd(_ lines: [CTLine], from first: Int, width: CGFloat, text: 
 private func macLineMetrics(_ line: CTLine, _ lineHeight: CGFloat?)
   -> (width: CGFloat, height: CGFloat, baseline: CGFloat)
 {
-  var asc: CGFloat = 0
-  var desc: CGFloat = 0
-  var lead: CGFloat = 0
+  var (asc, desc, lead): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   let width = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
   let height = lineHeight ?? ceil(asc + desc + lead)
   return (width, height, asc + (lineHeight.map { ($0 - asc - desc) / 2 } ?? 0))
@@ -495,9 +493,7 @@ private func measureMacLines(
   let lines = CTFrameGetLines(frame) as! [CTLine]
   guard !lines.isEmpty else { return emptyMacMetrics(font, lineHeight) }
   let count = clamp > 0 ? min(clamp, lines.count) : lines.count
-  var maxLineW: CGFloat = 0
-  var totalH: CGFloat = 0
-  var firstBaseline: CGFloat = 0
+  var (maxLineW, totalH, firstBaseline): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
   for i in 0..<count {
     let metrics = macLineMetrics(lines[i], lineHeight)
     maxLineW = max(maxLineW, metrics.width)
@@ -860,9 +856,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       // AppKit positions the baseline using every font before the first
       // hard break, even those it later replaces with the ellipsis.
       let first = (tail.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
-      var ascent: CGFloat = 0
-      var descent: CGFloat = 0
-      var leading: CGFloat = 0
+      var (ascent, descent, leading): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
       tail.enumerateAttributes(in: first) { attrs, _, _ in
         if attrs[.kern] != nil { paragraph.allowsDefaultTighteningForTruncation = false }
         guard let font = attrs[.font] as? NSFont else { return }
