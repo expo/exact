@@ -8,7 +8,10 @@ use recipes::{recipe, recipe_with_options};
 fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
     use publication::{identifier, manifest_id};
     let sim = Options::release(true);
-    let action = BuildAction::LinkSimulatorApp;
+    let action = BuildAction::LinkPath {
+        core: true,
+        require_id: false,
+    };
     assert!(Selected::of(&action).is_core());
     let core = BuildAction::LinkOwn(Own::Core);
     let manifest = |id: &str| contract::Manifest {
@@ -20,6 +23,12 @@ fn seeded_manifest_id_survives_directory_changes_and_rejects_invalid_names() {
         assert!(manifest_id(&action, &manifest(id), sim).is_err(), "{id}");
     }
     let mut app = manifest("org.example.notes");
+    let empty = contract::Manifest::default();
+    assert_eq!(manifest_id(&action, &empty, sim).unwrap(), None);
+    let mut dev = sim;
+    dev.development = true;
+    let id = manifest_id(&action, &app, dev).unwrap();
+    assert_eq!(id.as_ref(), Some(&app.id));
     for directory in ["checkout", "copy"] {
         let recipe = (directory, "-core", "release");
         let id = manifest_id(&action, &app, sim).unwrap();
