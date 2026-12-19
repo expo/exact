@@ -86,9 +86,7 @@ final class MacBoxShadowHost {
       retire(id)
       return
     }
-    let wire = stringBytes {
-      exact_snapshot_side_text(snapshot.raw, SceneTable.boxshadow.rawValue, UInt64(id), $0)
-    }
+    let wire = snapshot.sideText(id, .boxshadow)
     guard let parsed = ShadowWire.decode(wire), !parsed.isEmpty else {
       retire(id)
       return
