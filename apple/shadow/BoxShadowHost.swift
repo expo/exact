@@ -8,12 +8,12 @@ final class BoxShadowHost {
   private struct Carriers {
     var outer: [CALayer] = []
     var inset: [CALayer] = []
-    var wire = ""
+    var wire: String?
     var outerSpecs: [ShadowLayer] = []
     var insetSpecs: [ShadowLayer] = []
     var size = CGSize(width: -1, height: -1)
     var baseCorner: CGFloat = -1
-    var dark = false, painted = false, insetPainted = false
+    var dark = false, insetPainted = false
   }
 
   private var entries: [UInt32: Carriers] = [:]
@@ -39,10 +39,8 @@ final class BoxShadowHost {
     objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
-  func sync(_ id: UInt32, on session: SessionView, verified: Bool = false) {
-    guard let snapshot = session.snapshot, let node = snapshot.node(id),
-      verified || (snapshot.row(id, .boxshadow) as ExactSceneBoxShadow? != nil)
-    else {
+  fileprivate func sync(_ id: UInt32, on session: SessionView, snapshot: Snapshot) {
+    guard let node = snapshot.node(id) else {
       retire(id)
       return
     }
@@ -50,7 +48,7 @@ final class BoxShadowHost {
       exact_snapshot_side_text(snapshot.raw, SceneTable.boxshadow.rawValue, UInt64(id), $0)
     }
     var entry = entries[id] ?? Carriers()
-    let wireChanged = !entry.painted || entry.wire != wire
+    let wireChanged = entry.wire != wire
     if wireChanged {
       guard let parsed = ShadowWire.decode(wire), !parsed.isEmpty else {
         retire(id)
@@ -184,7 +182,7 @@ final class BoxShadowHost {
       entry.insetPainted = false
     }
 
-    (entry.size, entry.baseCorner, entry.dark, entry.painted) = (frame.size, baseCorner, dark, true)
+    (entry.size, entry.baseCorner, entry.dark) = (frame.size, baseCorner, dark)
     entries[id] = entry
   }
 
@@ -199,7 +197,7 @@ final class BoxShadowHost {
   }
   func refreshAppearance(on session: SessionView) {
     guard !entries.isEmpty else { return }
-    for id in Array(entries.keys) { sync(id, on: session) }
+    for id in Array(entries.keys) { session.syncBoxShadow(id) }
   }
   private static func opaqueColor(_ rgba: UInt32) -> CGColor {
     CGColor(
@@ -214,7 +212,7 @@ final class BoxShadowHost {
 extension SessionView {
   func syncBoxShadow(_ id: UInt32) {
     if let snapshot, snapshot.row(id, .boxshadow) as ExactSceneBoxShadow? != nil {
-      BoxShadowHost.ensure(on: self).sync(id, on: self, verified: true)
+      BoxShadowHost.ensure(on: self).sync(id, on: self, snapshot: snapshot)
     } else {
       BoxShadowHost.attached(to: self)?.retire(id)
     }
