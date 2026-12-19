@@ -49,7 +49,7 @@ component App:
     }
   });
   for (const dev of [false,true]) {
-    test(`changing zoom in a stale tab preserves another tab's draft (dev=${dev})`, async () => {
+    test(`changing zoom in a stale tab preserves another tab's draft and skips oversize strings (dev=${dev})`, async () => {
       const source = `component App:
   state draft = "" persist
   state large = false persist
@@ -62,9 +62,10 @@ component App:
       input value=draft input=edit aria-label="Draft" font-size=(large ? 20 : 16)
       button (large ? "Shrink" : "Enlarge") press=zoom
 `;
-      for (const web_settings of [undefined, { version: 1, slots: { large: {} } }]) {
+      for (const [name, slots] of [['plain'], ['mixed', { large: {} }], ['named', { draft: {} }]]) {
+        const web_settings = slots && { version: 1, slots };
         const manifest = { app: { id: 'dev.exact.notes', name: 'Notes' }, web_settings };
-        const { result, out } = build(`draft-${dev}-${web_settings ? 'mixed' : 'plain'}`, source, dev, {
+        const { result, out } = build(`draft-${dev}-${name}`, source, dev, {
           'app.json': JSON.stringify(manifest),
         });
         expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -82,6 +83,26 @@ component App:
           await page.reload();
           expect(await draft.inputValue()).toBe('New revision');
           expect(await page.getByRole('button', { name: 'Shrink' }).count()).toBe(1);
+
+          const fits = 'a'.repeat((slots?.draft ? 16384 : 65536) - 2);
+          await draft.fill(fits);
+          await draft.fill(fits + 'b');
+          const encodings = await draft.evaluate(field => {
+            const stringify = JSON.stringify;
+            let calls = 0;
+            JSON.stringify = (value, ...args) => {
+              if (value === field.value) calls++;
+              return stringify(value, ...args);
+            };
+            try { document.querySelector('button').click(); }
+            finally { JSON.stringify = stringify; }
+            return calls;
+          });
+          expect(encodings).toBe(0);
+          await draft.fill('"' + fits.slice(1));
+          await page.reload();
+          expect(await draft.inputValue()).toBe(fits);
+          expect(await page.getByRole('button', { name: 'Enlarge' }).count()).toBe(1);
         });
       }
     });
