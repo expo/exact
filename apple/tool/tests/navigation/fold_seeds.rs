@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub const CLOCK: &str = include_str!("FoldClock.swift");
 pub const STRIPS: &str = concat!(
     include_str!("../../../swift/ScrollPositionAxes.swift"),
     include_str!("../../../swift/ScrollPosition.swift"),
@@ -11,8 +12,14 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 52] {
+) -> [(PathBuf, &'static str, bool); 57] {
     [
+        (
+            "result_title",
+            "shift.y = position.leading.y - after.top",
+            "shift.y = position.leading.y - before.top",
+            "the expanded result title covered the reader",
+        ),
         (
             "window_adjustment",
             "scroll.contentInsetAdjustmentBehavior != .never",
@@ -167,7 +174,31 @@ pub fn viewport_seeds(
             "near_strip_end",
             "guard moved || previous != nil else { return }",
             "guard moved else { return }",
-            "sidebar resize expected 21.0 at 21.",
+            "inset exchange requested the fractional end",
+        ),
+        (
+            "strip_before_resize",
+            "inset.left - expected) > halfPixel",
+            "inset.left - expected) > 0.5",
+            "compact gallery at width 350.0 expected 282.",
+        ),
+        (
+            "strip_after_resize",
+            "saved.expected) <= halfPixel",
+            "saved.expected) <= 0.5",
+            "a new scroll lost to an earlier position",
+        ),
+        (
+            "strip_pixel_edge",
+            "let tolerance = scroll.halfPixel",
+            "let tolerance: CGFloat = 0.5",
+            "sidebar resize expected 21.0 at 22.0",
+        ),
+        (
+            "strip_new_extent",
+            "guard abs(contentOffset.x + inset.left - expected)",
+            "guard saved.size == contentSize, abs(contentOffset.x + inset.left - expected)",
+            "inset exchange requested the fractional end",
         ),
         (
             "idle_strip",
@@ -349,8 +380,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_horiz",
-            "if let ys = ySplit, ys.start > 0, ys.end < h {",
-            "if false, let ys = ySplit, ys.start > 0, ys.end < h {",
+            "ySplit = (relY, relY + f.height)",
+            "ySplit = nil",
             "tabletop",
             false,
         ),
@@ -398,8 +429,8 @@ pub fn compile_seeds(
         ),
         (
             "s1_fold_host_seed_visible_ancestor",
-            "cur = v.superview",
-            "cur = nil",
+            r"sequence(first: view, next: \.superview)",
+            "[view]",
             "hidden ancestor wrapper ran a fold spring",
             true,
         ),
@@ -582,6 +613,8 @@ pub fn compile_applier_probe(
             "-import-objc-header".to_owned(),
             tmp.join("ProbeBridge.h").to_str().unwrap().to_owned(),
         ];
+        let clock = probe_path.with_file_name("FoldClock.swift");
+        args.push(clock.to_str().unwrap().to_owned());
         for file in files {
             args.push(file.to_str().unwrap().to_owned());
         }
