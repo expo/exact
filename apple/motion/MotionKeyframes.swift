@@ -139,12 +139,12 @@ extension MotionHost: AppleKeyframeTracks {
   static func channelMask(of spec: MotionAnimSpec) -> UInt8 {
     var mask: UInt8 = 0
     for stop in spec.stops {
-      if stop.opacity != nil { mask |= 1 }
-      if stop.translate != nil { mask |= 2 }
-      if stop.scale != nil { mask |= 4 }
-      if stop.rotate != nil { mask |= 8 }
-      if stop.background != nil { mask |= 16 }
-      if mask == 31 { break }
+      if stop.opacity != nil { mask |= MotionWire.propOpacity }
+      if stop.translate != nil { mask |= MotionWire.propTranslate }
+      if stop.scale != nil { mask |= MotionWire.propScale }
+      if stop.rotate != nil { mask |= MotionWire.propRotate }
+      if stop.background != nil { mask |= MotionWire.propBackground }
+      if mask == MotionWire.propValidMask { break }
     }
     return mask
   }
@@ -152,14 +152,14 @@ extension MotionHost: AppleKeyframeTracks {
   static func animatedKeyPaths(of spec: MotionAnimSpec) -> Set<String> {
     let mask = channelMask(of: spec)
     var paths = Set<String>()
-    if mask & 1 != 0 { paths.insert("opacity") }
-    if mask & 2 != 0 {
+    if mask & MotionWire.propOpacity != 0 { paths.insert("opacity") }
+    if mask & MotionWire.propTranslate != 0 {
       paths.insert("transform.translation.x")
       paths.insert("transform.translation.y")
     }
-    if mask & 4 != 0 { paths.insert("transform.scale") }
-    if mask & 8 != 0 { paths.insert("transform.rotation.z") }
-    if mask & 16 != 0 { paths.insert("backgroundColor") }
+    if mask & MotionWire.propScale != 0 { paths.insert("transform.scale") }
+    if mask & MotionWire.propRotate != 0 { paths.insert("transform.rotation.z") }
+    if mask & MotionWire.propBackground != 0 { paths.insert("backgroundColor") }
     return paths
   }
 
@@ -375,14 +375,14 @@ extension MotionHost: AppleKeyframeTracks {
     var pose = MotionPose()
     let mask = Self.channelMask(of: spec)
     guard mask != 0 else { return pose }
-    if mask & 1 != 0,
+    if mask & MotionWire.propOpacity != 0,
       let op = sampleTrack(
         spec: spec, progress: p, resting: Float(basis.alpha), extract: { $0.opacity },
         lerp: { a, b, t in Float(Double(a) + (Double(b) - Double(a)) * t) })
     {
       pose.opacity = min(max(op, 0), 1)
     }
-    if mask & 2 != 0,
+    if mask & MotionWire.propTranslate != 0,
       let pt = sampleTrack(
         spec: spec, progress: p, resting: basis.transform.offset,
         extract: { $0.translation(in: basis.size) },
@@ -392,21 +392,21 @@ extension MotionHost: AppleKeyframeTracks {
     {
       pose.translate = (pt, basis.transform.depth)
     }
-    if mask & 4 != 0,
+    if mask & MotionWire.propScale != 0,
       let sc = sampleTrack(
         spec: spec, progress: p, resting: basis.transform.scale,
         extract: { $0.scale.map(CGFloat.init) }, lerp: { a, b, t in a + (b - a) * CGFloat(t) })
     {
       pose.scale = sc
     }
-    if mask & 8 != 0,
+    if mask & MotionWire.propRotate != 0,
       let deg = sampleTrack(
         spec: spec, progress: p, resting: basis.transform.zDegrees,
         extract: { $0.rotate.map(CGFloat.init) }, lerp: { a, b, t in a + (b - a) * CGFloat(t) })
     {
       pose.rotateDeg = deg
     }
-    if mask & 16 != 0,
+    if mask & MotionWire.propBackground != 0,
       let bg = sampleTrack(
         spec: spec, progress: p, resting: basis.background ?? (0, 0), extract: { $0.background },
         lerp: { a, b, t in (Self.lerpPackedRGBA(a.0, b.0, t), Self.lerpPackedRGBA(a.1, b.1, t)) })
@@ -565,13 +565,13 @@ extension MotionHost: AppleKeyframeTracks {
       if !targets.isEmpty { addedKeys.append(key) }
     }
 
-    if mask & 1 != 0,
+    if mask & MotionWire.propOpacity != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: Float(basis.alpha), extract: \.opacity)
     {
       attach("opacity", times: tr.times, values: tr.values, timings: tr.timings)
     }
-    if mask & 2 != 0,
+    if mask & MotionWire.propTranslate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.offset,
         extract: { $0.translation(in: basis.size) })
@@ -589,21 +589,21 @@ extension MotionHost: AppleKeyframeTracks {
           timings: tr.timings)
       }
     }
-    if mask & 4 != 0,
+    if mask & MotionWire.propScale != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.scale,
         extract: { $0.scale.map(CGFloat.init) })
     {
       attach("transform.scale", times: tr.times, values: tr.values, timings: tr.timings)
     }
-    if mask & 8 != 0,
+    if mask & MotionWire.propRotate != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: basis.transform.zDegrees * .pi / 180,
         extract: { $0.rotate.map { CGFloat($0) * .pi / 180 } })
     {
       attach("transform.rotation.z", times: tr.times, values: tr.values, timings: tr.timings)
     }
-    if mask & 16 != 0,
+    if mask & MotionWire.propBackground != 0,
       let tr = buildTrack(
         spec: spec, reverse: rev, resting: restingBg ?? UIColor.clear.cgColor,
         extract: { $0.background.map { packedCGColor(isDark ? $0.1 : $0.0) } })

@@ -84,7 +84,7 @@ public struct RowRasterSnapshot: Sendable {
   }
 }
 
-/// Session-owned, thread-safe CoreText font, color, attribute & paragraph cache (`P12`: zero global mutable state).
+/// Immutable Core Text attributes shared by a session’s raster workers.
 public final class RowRasterRenderCache: @unchecked Sendable {
   fileprivate struct FontKey: Hashable {
     let sizeBits: UInt
@@ -120,13 +120,12 @@ public final class RowRasterRenderCache: @unchecked Sendable {
 
   fileprivate struct FontEntry {
     let font: CTFont
-    let ascent, descent, leading, naturalLineH: CGFloat
+    let ascent, descent, naturalLineH: CGFloat
     init(_ font: CTFont) {
       self.font = font
       ascent = CTFontGetAscent(font)
       descent = CTFontGetDescent(font)
-      leading = CTFontGetLeading(font)
-      naturalLineH = ceil(ascent + descent + leading)
+      naturalLineH = ceil(ascent + descent + CTFontGetLeading(font))
     }
   }
 
@@ -135,9 +134,8 @@ public final class RowRasterRenderCache: @unchecked Sendable {
   private struct CacheState {
     var fonts: [FontKey: FontEntry] = [:]
     var colors: [RowRasterRGBA: CGColor] = [:]
-    var singleAttrs: [SingleLineKey: CFDictionary] = [:]
+    var singleLines: [SingleLineKey: SingleLineResolved] = [:]
     var multiAttrs: [MultiLineKey: CFDictionary] = [:]
-    var ellipsisTokens: [SingleLineKey: CTLine] = [:]
     var paragraphs: [ParagraphKey: CTParagraphStyle] = [:]
   }
 
@@ -178,23 +176,12 @@ public final class RowRasterRenderCache: @unchecked Sendable {
   fileprivate func singleLine(
     key sk: SingleLineKey, size: CGFloat, style: RowRasterTextStyle
   ) -> SingleLineResolved? {
-    if let fast: SingleLineResolved = state.withLock({ s in
-      guard let fe = s.fonts[sk.font], let attrs = s.singleAttrs[sk] else { return nil }
-      return (fe, s.colors[sk.color], attrs)
-    }) {
-      return fast
-    }
-    guard let fe = fontEntry(size: size, style: style) else { return nil }
-    let cg = cgColor(for: sk.color)
-    let attrs = cached(\.singleAttrs, key: sk, limit: 256) {
-      RowRasterPainter.makeAttributes(font: fe.font, color: cg, paragraph: nil)
-    }!
-    return (fe, cg, attrs)
-  }
-
-  fileprivate func ellipsisToken(for key: SingleLineKey, attrs: CFDictionary) -> CTLine? {
-    cached(\.ellipsisTokens, key: key, limit: 128) {
-      RowRasterPainter.makeEllipsisToken(attrs: attrs)
+    // A paragraph can reuse this color after the independent fill cache evicts it.
+    cached(\.singleLines, key: sk, limit: 256) {
+      guard let entry = fontEntry(size: size, style: style) else { return nil }
+      let color = cgColor(for: sk.color)
+      let attrs = RowRasterPainter.makeAttributes(font: entry.font, color: color, paragraph: nil)
+      return (entry, color, attrs)
     }
   }
 
@@ -223,44 +210,20 @@ public enum RowRasterPainter {
     var lastCGColor: CGColor?
     var lastSingleKey: RowRasterRenderCache.SingleLineKey?
     var lastSingleResolved: RowRasterRenderCache.SingleLineResolved?
+    var ellipsis: CTLine?
   }
 
   fileprivate static func makeCGColor(_ c: RowRasterRGBA, colorSpace: CGColorSpace) -> CGColor? {
-    var comps: (CGFloat, CGFloat, CGFloat, CGFloat) = (c.r, c.g, c.b, c.a)
-    return withUnsafePointer(to: &comps) { ptr in
-      ptr.withMemoryRebound(to: CGFloat.self, capacity: 4) {
-        CGColor(colorSpace: colorSpace, components: $0)
-      }
-    }
+    CGColor(colorSpace: colorSpace, components: [c.r, c.g, c.b, c.a])
   }
 
   fileprivate static func makeAttributes(
     font: CTFont, color: CGColor?, paragraph: CTParagraphStyle?
   ) -> CFDictionary {
-    @inline(__always) func ptr(_ o: AnyObject) -> UnsafeRawPointer? {
-      UnsafeRawPointer(Unmanaged.passUnretained(o).toOpaque())
-    }
-    var keys: [UnsafeRawPointer?] = [ptr(kCTFontAttributeName as AnyObject)]
-    var vals: [UnsafeRawPointer?] = [ptr(font)]
-    if let color {
-      keys.append(ptr(kCTForegroundColorAttributeName as AnyObject))
-      vals.append(ptr(color))
-    }
-    if let paragraph {
-      keys.append(ptr(kCTParagraphStyleAttributeName as AnyObject))
-      vals.append(ptr(paragraph))
-    }
-    var (kcb, vcb) = (kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks)
-    return CFDictionaryCreate(kCFAllocatorDefault, &keys, &vals, keys.count, &kcb, &vcb)!
-  }
-
-  fileprivate static func makeEllipsisToken(attrs: CFDictionary) -> CTLine? {
-    guard
-      let truncAttr = CFAttributedStringCreate(kCFAllocatorDefault, "…" as CFString, attrs)
-    else { return nil }
-    let token = CTLineCreateWithAttributedString(truncAttr)
-    _ = CTLineGetTypographicBounds(token, nil, nil, nil)
-    return token
+    var attrs: [CFString: Any] = [kCTFontAttributeName: font]
+    if let color { attrs[kCTForegroundColorAttributeName] = color }
+    if let paragraph { attrs[kCTParagraphStyleAttributeName] = paragraph }
+    return attrs as CFDictionary
   }
 
   private static func resolveColor(
@@ -399,56 +362,37 @@ public enum RowRasterPainter {
     if uniform {
       if let bc = top.color, bc.a > 0, top.width > 0 {
         let bw = min(top.width, min(rect.width, rect.height) * 0.5)
-        if r == 0 {
-          // Sharp uniform rectangle border: 4 non-overlapping fill strips avoid CoreGraphics's
-          // vector path stroker + scanline edge buffer allocation (~113 KiB/box).
-          setFill(bc, in: context, colorSpace: colorSpace, cache: cache, scratch: &scratch)
-          context.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: bw))
-          context.fill(CGRect(x: rect.minX, y: rect.maxY - bw, width: rect.width, height: bw))
-          let innerH = rect.height - bw * 2
-          if innerH > 0 {
-            context.fill(CGRect(x: rect.minX, y: rect.minY + bw, width: bw, height: innerH))
-            context.fill(CGRect(x: rect.maxX - bw, y: rect.minY + bw, width: bw, height: innerH))
-          }
+        // Stroke the outline once so adjacent sides share fractional corner coverage.
+        let inset = rect.insetBy(dx: bw * 0.5, dy: bw * 0.5)
+        let ir = max(0, r - bw * 0.5)
+        if let cg = resolveColor(bc, colorSpace: colorSpace, cache: cache, scratch: &scratch) {
+          context.setStrokeColor(cg)
         } else {
-          let inset = rect.insetBy(dx: bw * 0.5, dy: bw * 0.5)
-          let ir = max(0, r - bw * 0.5)
-          if let cg = resolveColor(bc, colorSpace: colorSpace, cache: cache, scratch: &scratch) {
-            context.setStrokeColor(cg)
-          } else {
-            context.setStrokeColor(red: bc.r, green: bc.g, blue: bc.b, alpha: bc.a)
-          }
-          context.setLineWidth(bw)
-          if ir > 0 {
-            context.addPath(
-              CGPath(roundedRect: inset, cornerWidth: ir, cornerHeight: ir, transform: nil))
-            context.strokePath()
-          } else {
-            context.stroke(inset)
-          }
+          context.setStrokeColor(red: bc.r, green: bc.g, blue: bc.b, alpha: bc.a)
         }
+        context.setLineWidth(bw)
+        if ir > 0 {
+          context.addPath(
+            CGPath(roundedRect: inset, cornerWidth: ir, cornerHeight: ir, transform: nil))
+        } else {
+          context.addRect(inset)
+        }
+        context.strokePath()
       }
       return
     }
-    // Non-uniform per-side borders: pre-clip to each strip before rounded-rect clipping so
-    // CoreGraphics allocates an alpha clip mask only for the narrow strip instead of the full box.
-    let clipPath =
-      r > 0
-      ? (roundedPath ?? CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
-      : nil
+    // Apply one rounded mask to every side. Clipping each strip separately
+    // changes corner coverage where the clip intersects the curve.
+    if r > 0 {
+      context.saveGState()
+      context.addPath(
+        roundedPath ?? CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+      context.clip()
+    }
     func drawStrip(_ side: RowRasterBorderSide, _ strip: CGRect) {
       guard let bc = side.color, bc.a > 0, side.width > 0 else { return }
       setFill(bc, in: context, colorSpace: colorSpace, cache: cache, scratch: &scratch)
-      if let clipPath {
-        context.saveGState()
-        context.clip(to: strip)
-        context.addPath(clipPath)
-        context.clip()
-        context.fill(strip)
-        context.restoreGState()
-      } else {
-        context.fill(strip)
-      }
+      context.fill(strip)
     }
     drawStrip(top, CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: top.width))
     drawStrip(
@@ -458,6 +402,7 @@ public enum RowRasterPainter {
     drawStrip(
       right,
       CGRect(x: rect.maxX - right.width, y: rect.minY, width: right.width, height: rect.height))
+    if r > 0 { context.restoreGState() }
   }
 
   private static let weightStops: [CGFloat] = [-0.8, -0.6, -0.4, 0.0, 0.23, 0.3, 0.4, 0.56, 0.62]
@@ -632,25 +577,29 @@ public enum RowRasterPainter {
     let resolved: RowRasterRenderCache.SingleLineResolved
     if scratch.lastSingleKey == singleKey, let hit = scratch.lastSingleResolved {
       resolved = hit
-    } else if let hit = cache?.singleLine(key: singleKey, size: fontSize, style: style) {
-      resolved = hit
-      scratch.lastSingleKey = singleKey
-      scratch.lastSingleResolved = hit
     } else {
-      guard let builtFont = buildCTFont(size: fontSize, style: style) else { return }
-      let cg = makeCGColor(color, colorSpace: colorSpace)
-      let attrs = makeAttributes(font: builtFont, color: cg, paragraph: nil)
-      resolved = (RowRasterRenderCache.FontEntry(builtFont), cg, attrs)
+      if let hit = cache?.singleLine(key: singleKey, size: fontSize, style: style) {
+        resolved = hit
+      } else {
+        guard let font = buildCTFont(size: fontSize, style: style) else { return }
+        let cg = makeCGColor(color, colorSpace: colorSpace)
+        let attrs = makeAttributes(font: font, color: cg, paragraph: nil)
+        resolved = (RowRasterRenderCache.FontEntry(font), cg, attrs)
+      }
       scratch.lastSingleKey = singleKey
       scratch.lastSingleResolved = resolved
+      scratch.ellipsis = nil
     }
 
     func truncate(_ line: CTLine) -> CTLine? {
-      guard
-        let token = cache?.ellipsisToken(for: singleKey, attrs: resolved.attrs)
-          ?? makeEllipsisToken(attrs: resolved.attrs)
-      else { return nil }
-      return CTLineCreateTruncatedLine(line, Double(rect.width), .end, token)
+      // Keep layout objects local to the render even when workers share the same attributes.
+      if scratch.ellipsis == nil {
+        guard let token = CFAttributedStringCreate(nil, "…" as CFString, resolved.attrs) else {
+          return nil
+        }
+        scratch.ellipsis = CTLineCreateWithAttributedString(token)
+      }
+      return CTLineCreateTruncatedLine(line, Double(rect.width), .end, scratch.ellipsis)
     }
 
     let font = resolved.font.font
@@ -682,15 +631,11 @@ public enum RowRasterPainter {
         lineWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
       }
       let baselineY = rect.minY + ascent + extraLeading
-      let needsClip =
-        style.italic || lineWidth > rect.width - 1.0 || extraLeading < 0
-        || ascent + descent > rect.height
-      if needsClip {
-        context.saveGState()
-        context.clip(to: rect)
-      }
+      // Typographic bounds omit glyph overhang and the offset from positive leading.
+      context.saveGState()
+      context.clip(to: rect)
       drawLine(line, width: lineWidth, baselineY: baselineY)
-      if needsClip { context.restoreGState() }
+      context.restoreGState()
       return
     }
 

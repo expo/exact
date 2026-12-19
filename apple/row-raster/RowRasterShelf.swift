@@ -130,7 +130,8 @@ public final class RowRasterShelf {
   private var lruTail: Int = -1
   private var inFlight: [UInt64: InFlightEntry] = [:]
   private var activeInFlightKeys: [RowRasterKey: UInt64] = [:]
-  private var pinnedKeys: [RowRasterKey: Int] = [:]
+  // A row can mount before its tile reaches the shelf. Transfer these pins on insertion.
+  private var pendingPins: [RowRasterKey: Int] = [:]
 
   public init(sessionId: UInt64, maxBytes: Int = 16 * 1024 * 1024) {
     self.sessionId = sessionId
@@ -148,20 +149,23 @@ public final class RowRasterShelf {
   }
 
   public func pin(_ key: RowRasterKey) {
-    let next = (pinnedKeys[key] ?? 0) + 1
-    pinnedKeys[key] = next
-    if let idx = keyToSlot[key] { slots[idx].pinCount = next }
+    if let idx = keyToSlot[key] {
+      slots[idx].pinCount += 1
+    } else {
+      pendingPins[key, default: 0] += 1
+    }
   }
 
   public func unpin(_ key: RowRasterKey) {
-    guard let count = pinnedKeys[key] else { return }
-    let next = count - 1
-    if next <= 0 {
-      pinnedKeys.removeValue(forKey: key)
-    } else {
-      pinnedKeys[key] = next
+    if let idx = keyToSlot[key] {
+      if slots[idx].pinCount > 0 { slots[idx].pinCount -= 1 }
+    } else if let count = pendingPins[key] {
+      if count == 1 {
+        pendingPins.removeValue(forKey: key)
+      } else {
+        pendingPins[key] = count - 1
+      }
     }
-    if let idx = keyToSlot[key] { slots[idx].pinCount = max(0, next) }
   }
 
   public func advanceEnvironmentEpoch() {
@@ -232,7 +236,13 @@ public final class RowRasterShelf {
     else {
       return false
     }
-    insertResident(key: stamp.key, image: image, bytes: entry.bytes)
+    // The visible row may have rendered synchronously while this worker ran.
+    if let existing = keyToSlot[stamp.key] {
+      slots[existing].image = image
+      moveToTail(existing)
+    } else {
+      insertResident(key: stamp.key, image: image, bytes: entry.bytes)
+    }
     return true
   }
 
@@ -290,7 +300,7 @@ public final class RowRasterShelf {
     ownerEpoch &+= 1
     cancelAllInFlight()
     clearResident()
-    pinnedKeys.removeAll(keepingCapacity: false)
+    pendingPins.removeAll()
   }
 
   private func cancelAllInFlight() {
@@ -314,8 +324,6 @@ public final class RowRasterShelf {
     let n = slots[idx].next
     if p != -1 { slots[p].next = n } else { lruHead = n }
     if n != -1 { slots[n].prev = p } else { lruTail = p }
-    slots[idx].prev = -1
-    slots[idx].next = -1
   }
 
   private func appendToTail(_ idx: Int) {
@@ -332,15 +340,7 @@ public final class RowRasterShelf {
   }
 
   private func insertResident(key: RowRasterKey, image: CGImage, bytes: Int) {
-    if let existing = keyToSlot[key] {
-      residentBytes -= slots[existing].bytes
-      slots[existing].image = image
-      slots[existing].bytes = bytes
-      residentBytes += bytes
-      moveToTail(existing)
-      return
-    }
-    let pins = pinnedKeys[key] ?? 0
+    let pins = pendingPins.removeValue(forKey: key) ?? 0
     let entry = Slot(key: key, image: image, bytes: bytes, prev: -1, next: -1, pinCount: pins)
     let idx: Int
     if let reused = freeSlots.popLast() {
