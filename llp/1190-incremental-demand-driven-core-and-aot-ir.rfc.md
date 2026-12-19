@@ -421,6 +421,12 @@ driver value together
 (`a_changed_box_keeps_one_computed_style_across_rollback`,
 `retaining_a_driver_copy_requires_the_complete_style`).
 
+When looking up a shared solver style, reject differing widths first.
+For absolute boxes also reject a differing top inset before comparing
+the complete style. Vertical lists often differ only there. A matching
+width and top still require checking every other field
+(`absolute_offset_misses_reject_vertical_origins_first`).
+
 For an absolute container whose only changes replace pixel offsets,
 the layout driver can copy its current solver style and change those
 edges. Compare every other computed field before reusing it. Keep
