@@ -57,7 +57,7 @@ function instantiateAuth({
     'BroadcastChannel',
     'addEventListener',
     'crypto',
-    `const read=()=>[],restore=()=>{},navigator={locks:{request:()=>new Promise(()=>{})}};
+    `const read=()=>[],restore=()=>{},release=()=>{},navigator={locks:{request:()=>new Promise(()=>{})}};
      ${src}
      return {
        getHold: () => accountHold,

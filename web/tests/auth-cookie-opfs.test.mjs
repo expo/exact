@@ -327,11 +327,19 @@ const hold = (tab, prototype, method, flag, skip = 0) => tab.evaluate(([prototyp
 }, [prototype, method, flag, skip]);
 const release = (tab, flag) => tab.evaluate(flag => window['release' + flag](), flag);
 const waiting = (tab, flag) => tab.waitForFunction(flag => window[flag] === true, flag, {timeout: patience});
-// Resolves once `count` more session reads of `tab` have ended. Another document's first
-// confirmation makes a tab read once for each account reader, and the answer that confirms
-// retires a read still in flight, so a read ends answered or failed.
-function sessionReads(tab, count) {
-  const last = request => new URL(request.url()).pathname === '/auth/session' && --count === 0;
+// Records in `window.reads` the path of each request the page's script makes.
+const recordFetches = page => page.addInitScript(() => {
+  const send = window.fetch;
+  window.reads = [];
+  window.fetch = (url, options) => {
+    window.reads.push(new URL(url, location).pathname);
+    return send(url, options);
+  };
+});
+// Resolves once `count` more requests of `tab` to `path` have ended, answered or failed. A tab
+// that verifies reads the session once for each reader, and the confirming answer retires the rest.
+function ended(tab, path, count) {
+  const last = request => new URL(request.url()).pathname === path && --count === 0;
   const ends = ['requestfinished', 'requestfailed'].map(kind => tab.waitForEvent(kind, {predicate: last, timeout: patience}));
   return Promise.race(ends.map(end => end.catch(error => { if (count > 0) throw error; })));
 }
@@ -476,7 +484,7 @@ const switching = async (context, violations) => {
   await tab.unroute('**/auth/session');
   await tab.reload();
   await opened(tab, partitionOf('alice'));
-  const verified = sessionReads(tab, 2);
+  const verified = ended(tab, '/auth/session', 2);
   const other = await openTab(context, violations);
   await until(other, 'alice', 'subject');
   await verified;
@@ -523,7 +531,7 @@ const leaving = async (context, violations) => {
   await signInAs(tab, 'alice');
   await until(tab, 'alice', 'greeting');
   await until(tab, 'alice', 'profile');
-  const verified = sessionReads(tab, 2);
+  const verified = ended(tab, '/auth/session', 2);
   const peer = await openTab(context, violations);
   await verified;
   await until(peer, 'alice', 'greeting');
@@ -795,16 +803,9 @@ const routed = async (context, violations) => {
   // A direct entry waits for the session, then sends both reads with its cookie.
   const mark = backend.asked.length;
   let session = held();
-  const verified = sessionReads(tab, 1);
+  const verified = ended(tab, '/auth/session', 1);
   const peer = await openTab(context, violations, '/profile', async page => {
-    await page.addInitScript(() => {
-      const send = window.fetch;
-      window.reads = [];
-      window.fetch = (url, options) => {
-        if (options.method === 'GET') window.reads.push(new URL(url, location).pathname);
-        return send(url, options);
-      };
-    });
+    await recordFetches(page);
     await page.route('**/auth/session', async route => { await session.promise; await route.continue(); });
   });
   await until(peer, 'profile', 'route');
@@ -1188,7 +1189,7 @@ async function arriving(context, violations) {
   const write = backend.write = {...held(), started: held()};
   await pressed(tab, 'save');
   await write.started.promise;
-  const verified = sessionReads(tab, 1);
+  const verified = ended(tab, '/auth/session', 1);
   const same = await openTab(context, violations);
   await until(same, 'first', 'greeting');
   await verified;
@@ -1224,14 +1225,7 @@ async function restored(context, violations) {
   await install(context, 'first');
   const tab = await openTab(context, violations, '/', async page => {
     await observe(page);
-    await page.addInitScript(() => {
-      const send = window.fetch;
-      window.reads = [];
-      window.fetch = (url, options) => {
-        window.reads.push(new URL(url, location).pathname);
-        return send(url, options);
-      };
-    });
+    await recordFetches(page);
   });
   await until(tab, 'first', 'greeting');
   await pressed(tab, 'open');
@@ -1261,6 +1255,35 @@ async function restored(context, violations) {
   assert.deepEqual(await privateFrames(tab), [], 'mixed accounts');
 }
 
+// A write in flight when a peer starts an account POST is retired at the fence: the answer
+// the backend gave under the login that held is not applied and `then` does not run. The
+// peer still confirms its POST after it hears another tab's notice.
+async function fencedWrite(context, violations) {
+  await install(context, 'first');
+  const tab = await openTab(context, violations, '/profile');
+  await until(tab, 'first', 'profile');
+  const peer = await openTab(context, violations);
+  await until(peer, 'first', 'greeting');
+  const write = backend.write = {...held(), started: held()}, session = held();
+  const answered = ended(tab, '/api/save', 1);
+  await pressed(tab, 'save');
+  await write.started.promise;
+  backend.signOutHold = held();
+  await pressed(peer, 'sign-out');
+  await until(tab, 'login-changed', 'save-failure');
+  write.release();
+  await answered;
+  await peer.route('**/auth/session', async route => { await session.promise; await route.continue().catch(() => {}); });
+  const asking = peer.waitForRequest('**/auth/session', {timeout: patience});
+  backend.signOutHold.release();
+  await asking;
+  await tab.evaluate(name => new BroadcastChannel(name).postMessage({tab: 'other', changed: true}), CHANNEL);
+  session.release();
+  await until(tab, 'anonymous', 'greeting');
+  assert.deepEqual(await Promise.all(['saved', 'save-failure', 'receipt'].map(id => text(tab, id))),
+    ['', 'login-changed', ''], 'applied a late answer');
+}
+
 // Without Web Locks a tab cannot place its session read after another tab's account POST: it
 // reports that and asks nothing.
 async function lockless(context, violations) {
@@ -1274,7 +1297,7 @@ async function lockless(context, violations) {
 
 const generationCases = {redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
   signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined,
-  arriving, restored, lockless};
+  arriving, restored, lockless, fencedWrite};
 
 test('login comparison precedes the handler and preserves application conflicts', async () => {
   const user = login('first');
@@ -1383,9 +1406,12 @@ for (const engine of Object.keys(engines)) {
     [arriving, edit('accountVerify=true;return accountAsk();', 'return;'), [], /Timeout/],
     [arriving, edit('if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}', ''), [], /Timeout/],
     [arriving, edit('if(!accountHold&&data.subject===accountSubject){', 'if(!accountHold){'), [], /Timeout/],
+    [fencedWrite, edit("if(entry.status==='Pending'&&!wanted.includes(entry))",
+      "if(entry.status==='Pending'&&!wanted.includes(entry)&&entry.mutation===undefined)"), [], /applied a late answer/],
+    [fencedWrite, edit('if(accountTell!==true)accountTell=false;', 'accountTell=false;'), [], /Timeout/],
     [lockless, edit('(locks?locks.request(', '(true?locks.request('), [], /Timeout/],
     [restored, edit(), bypass, /stale visit read/],
-    [restored, edit('else turn(()=>accountFence());', ''), [], /cached a private answer/],
+    [restored, edit('else accountFenceTurn();', ''), [], /cached a private answer/],
     [restored, edit('if(e.persisted){accountPaused=false;accountAsk();}', ''), [], /Timeout/],
   ];
   for (const [i, [body, page, weakened, named]] of generationSeeds.entries()) {
@@ -1402,7 +1428,7 @@ for (const engine of Object.keys(engines)) {
   const seeds = {
     'routed reads before confirmation': [routed, edit('accountHold=true,accountPart', 'accountHold=false,accountPart'),
       [], /read before confirmation/],
-    'routed history preserves a private answer': [routed, edit('else turn(()=>accountFence());', ''),
+    'routed history preserves a private answer': [routed, edit('else accountFenceTurn();', ''),
       [], /cached a private answer/],
     'routed sign-in keeps prior answers': [changing, edit('    accountFence();\n    request.change=true;', '    request.change=true;'), [], /prior answer at cookie change/],
     'routed sign-in commits its buffered draft': [changing, edit('if(!accountLeaving(true))', ''),
@@ -1439,8 +1465,7 @@ for (const engine of Object.keys(engines)) {
     // (d) A returning redirect sign-in told to no tab; a heard switch that waits on the session.
     'redirect unannounced': [changing, edit('if(accountTell)accountChannel.postMessage', 'if(accountTell===true)accountChannel.postMessage'),
       [], /Timeout/],
-    'heard switch unfenced': [changing, edit("if(turn(()=>accountFence())==='Accepted')accountRelease();",
-      "accountRelease();"), [], /prior answer at cookie change/],
+    'heard switch unfenced': [changing, edit('    accountFenceTurn();\n    accountRelease();', '    accountRelease();'), [], /prior answer at cookie change/],
     'sources asked during a sign-out': [leaving, edit('request.change=true;',
       'request.change=true;if(request.url.endsWith("/sign-out")){accountHold=false;accountLogin=request.login;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
     'one reader fenced': [variants, edit("for(const i of accountRows){",

@@ -29,7 +29,7 @@ function accountAcquire(){
   }):Promise.reject(Error('auth.web needs Web Locks'))).catch(error=>{
     if(reader!==accountLease)return;
     accountRelease();
-    turn(()=>accountFence(error.message));
+    accountFenceTurn(error.message);
   });
 }
 // A frozen document can miss a login change: it keeps no private answer and asks again.
@@ -39,7 +39,7 @@ addEventListener('pagehide',e=>{
   accountRelease();
   accountClearLeaves();
   if(!e.persisted)accountChannel.close();
-  else turn(()=>accountFence());
+  else accountFenceTurn();
 });
 addEventListener('pageshow',e=>{if(e.persisted){accountPaused=false;accountAsk();}});
 
@@ -89,7 +89,7 @@ async function accountFetch(request,options){
     if(gen===accountGen&&!options.signal.aborted){
       accountRejected=request.login;
       accountTell=false;
-      turn(()=>accountFence());
+      accountFenceTurn();
       accountChannel.postMessage({tab:accountTab,changed:true});
       accountAsk();
     }
@@ -138,6 +138,18 @@ function accountFence(error=''){
     Object.assign(m,{failure,active:[],waiting:[],due:Infinity,next:Infinity,stalled:null});
   });
 }
+// A fence holds even when its turn cannot commit: the state is fenced without a view, every
+// request of the login is retired and the account reports an error. The document keeps its
+// last frame until a turn commits.
+function accountFenceTurn(error=''){
+  const result=turn(()=>accountFence(error));
+  if(result!=='CommitRefused')return result;
+  accountHold=false;
+  accountFence(error||'the page could not show a login change');
+  release();
+  console.error('auth.web: a fence could not commit: '+turn.error?.message);
+  return turn(()=>{});
+}
 function accountAsk(){
   if(accountPaused||accountPendingLeaves.size||accountLeaving())return;
   if(!accountLease?.end)return accountAcquire();
@@ -161,7 +173,7 @@ function accountConfirm(request,raw,error){
     if(accountWait!==null&&raw.subject!==accountWait)throw Error('the session contradicts a login change that was just confirmed');
   }catch(e){
     console.error('auth.web: '+e.message);
-    return turn(()=>accountFence(e.message));
+    return accountFenceTurn(e.message);
   }
   const result=accountCommit(turn(()=>accountSeen(raw,login)));
   if(result==='Accepted')land();
@@ -184,7 +196,7 @@ function accountCommit(result){
   accountSeenNow=null;
   clearTimeout(accountRetryTimer);
   if(result==='CommitRefused'){
-    turn(()=>accountFence());
+    accountFenceTurn();
     if(accountRefusals<3)accountRetryTimer=setTimeout(accountAsk,250*2**accountRefusals++);
     return result;
   }
@@ -207,15 +219,17 @@ async function accountOpen(gen,key){
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
-// Another tab's notice, never repeated. `sure:false` precedes that tab's account POST.
+// Another tab's notice, never repeated: only a tab that changed the login itself still owes
+// its confirmation. `sure:false` precedes that tab's account POST.
 function accountHeard(data){
   if(!data||data.tab===accountTab||accountLeaving()||accountPaused)return;
-  accountTell=false;
+  if(accountTell!==true)accountTell=false;
   if(data.sure===false){
     clearTimeout(accountPendingLeaves.get(data.tab));
     const id=setTimeout(()=>{if(accountPendingLeaves.delete(data.tab))accountAsk();},15000);
     accountPendingLeaves.set(data.tab,id);
-    if(turn(()=>accountFence())==='Accepted')accountRelease();
+    accountFenceTurn();
+    accountRelease();
     return;
   }
   // A new document's first confirmation ends every wait: a provider returns in another
@@ -229,7 +243,7 @@ function accountHeard(data){
     if(!accountPendingLeaves.delete(data.tab)||accountPendingLeaves.size)return;
   }
   accountWait=data.changed?null:data.subject;
-  turn(()=>accountFence());
+  accountFenceTurn();
   accountAsk();
 }
 function accountReceive(entry,reply,apply){

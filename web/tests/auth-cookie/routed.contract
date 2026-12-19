@@ -22,7 +22,10 @@ source save(value: string) -> Profile:
 
 component Notebook:
   state draft = ""
-  mutation saved as shape Profile queue
+  state receipt = ""
+  mutation saved as shape Profile queue then received
+  action received:
+    receipt = "received"
   action copy:
     draft = hello.subject
   action submit:
@@ -42,6 +45,7 @@ component Notebook:
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
       text draft testId="draft"
+      text receipt testId="receipt"
       text (match failure(saved) { case some(f) => f.code, case none => "" }) testId="save-failure"
       text (match saved { case some(x) => x.subject, case none => "" }) testId="saved"
       button "Copy" press=copy testId="copy"
