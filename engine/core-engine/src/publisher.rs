@@ -283,51 +283,19 @@ impl Publisher {
         tables: &Tables,
     ) -> Result<Option<Revision>, String> {
         let held = held.filter(|_| self.based());
-        let Some(held) = held else {
-            return self
-                .publish(
-                    &tables.roots,
-                    tables.items.iter(),
-                    &tables.sides,
-                    Vec::new(),
-                    true,
-                )
-                .map(Some);
+        let header = self.header(held.is_none());
+        let revision = if let Some(last) = held {
+            Revision::compared(header, last, tables)?
+        } else {
+            Some(encode_iter(
+                header,
+                &tables.roots,
+                tables.items.iter(),
+                &tables.sides,
+                Vec::new(),
+            )?)
         };
-        if held == tables {
-            return Ok(None);
-        }
-        let change = compare(held, tables);
-        self.publish(
-            &tables.roots,
-            change.items.iter().copied(),
-            &change.rows,
-            change.removals,
-            false,
-        )
-        .map(Some)
-    }
-
-    /// The revision the comparison of `tables` with `held` builds under `header`, without
-    /// publishing it: what a revision built another way must equal byte for byte.
-    #[cfg(test)]
-    pub fn compared(
-        header: Header,
-        held: &Tables,
-        tables: &Tables,
-    ) -> Result<Option<Revision>, String> {
-        if held == tables {
-            return Ok(None);
-        }
-        let change = compare(held, tables);
-        encode_iter(
-            header,
-            &tables.roots,
-            change.items.iter().copied(),
-            &change.rows,
-            change.removals,
-        )
-        .map(Some)
+        revision.map(|r| self.publish(r)).transpose()
     }
 
     /// A change against the acknowledged revision; `None` when it carries nothing.
@@ -348,14 +316,14 @@ impl Publisher {
         if core::mem::take(&mut self.refuse) {
             return Err("seeded: the change is refused".into());
         }
-        self.publish(
+        let r = encode_iter(
+            self.header(false),
             roots,
             change.items.iter().copied(),
             &change.rows,
             change.removals,
-            false,
-        )
-        .map(Some)
+        )?;
+        self.publish(r).map(Some)
     }
 
     /// Publish an empty delta revision against the acknowledged base when
@@ -365,13 +333,14 @@ impl Publisher {
         if !self.based() {
             return Err("a change needs an acknowledged base; publish whole".into());
         }
-        self.publish(
+        let r = encode_iter(
+            self.header(false),
             roots,
             core::iter::empty(),
             &Sides::default(),
             Vec::new(),
-            false,
-        )
+        )?;
+        self.publish(r)
     }
 
     #[cfg(all(
@@ -406,46 +375,41 @@ impl Publisher {
         )
     }
 
-    fn publish<'a>(
-        &mut self,
-        roots: &[u32],
-        items: impl ExactSizeIterator<Item = &'a Item> + Clone,
-        rows: &Sides,
-        removals: Vec<Removal>,
-        whole: bool,
-    ) -> Result<Revision, String> {
+    fn header(&self, whole: bool) -> Header {
+        Header {
+            session: self.session,
+            base: if whole { 0 } else { self.acknowledged },
+            schema: exact_scene::SCHEMA,
+            generation: self.generation,
+            whole: u32::from(whole),
+            ..Header::default()
+        }
+    }
+
+    fn publish(&mut self, mut r: Revision) -> Result<Revision, String> {
+        r.header.revision = self
+            .revision
+            .checked_add(1)
+            .ok_or("revision sequence exhausted; restart the session")?;
         #[cfg(all(
             feature = "development",
             not(exact_core_no_std),
             not(exact_core_product)
         ))]
         self.input_stamp.set(true);
-        let revision = (self.revision.checked_add(1))
-            .ok_or("revision sequence exhausted; restart the session")?;
-        let base = if whole { 0 } else { self.acknowledged };
-        let header = Header {
-            session: self.session,
-            revision,
-            base,
-            schema: exact_scene::SCHEMA,
-            generation: self.generation,
-            whole: u32::from(whole),
-            ..Header::default()
-        };
-        let r = encode_iter(header, roots, items, rows, removals)?;
         {
             let mut shown = self.shown.borrow_mut();
             let (snapshot, behind) = &mut *shown;
             let part = shown_part(&r);
-            if whole || behind.parts.len() >= BEHIND {
+            if r.header.whole != 0 || behind.parts.len() >= BEHIND {
                 (self.settle)(behind, snapshot)?;
                 snapshot.apply(&part)?;
             } else {
                 behind.parts.push(part);
             }
         }
-        self.revision = revision;
-        self.flight = Some(revision);
+        self.revision = r.header.revision;
+        self.flight = Some(r.header.revision);
         Ok(r)
     }
 
@@ -519,118 +483,6 @@ fn shown_part(r: &Revision) -> Revision {
     }
     part.header.tables &= 1 << node | 1 << entry;
     part
-}
-
-/// What `tables` changes against `held`: the items that differ, in preorder; the side rows
-/// that differ; and the removals, nodes first, then by table and key.
-fn compare<'a>(held: &Tables, tables: &'a Tables) -> Change<'a> {
-    let (old, new) = (Placed::of(held), Placed::of(tables));
-    let mut removals = Vec::new();
-    let mut wiped = alloc::collections::BTreeSet::new();
-    for i in &held.items {
-        let gone = new
-            .get(i.node.node)
-            .is_none_or(|n| n.0.node.generation != i.node.generation);
-        if gone {
-            wiped.insert(i.node.node);
-            removals.push(Removal::new(i.node.key(), Table::Node as u32));
-        }
-    }
-    let items = tables
-        .items
-        .iter()
-        .filter(|i| old.get(i.node.node) != new.get(i.node.node))
-        .collect();
-    let mut diff = Diff {
-        old: &held.sides,
-        new: &tables.sides,
-        wiped: &wiped,
-        rows: Sides::default(),
-        removals: Vec::new(),
-    };
-    each_side(&mut diff);
-    removals.append(&mut diff.removals);
-    Change {
-        items,
-        rows: diff.rows,
-        removals,
-    }
-}
-
-/// Each node's record and parent, indexed densely when ids stay compact.
-enum Placed<'a> {
-    Dense(Vec<Option<(&'a Item, Option<u32>)>>),
-    Sparse(BTreeMap<u32, (&'a Item, Option<u32>)>),
-}
-
-impl<'a> Placed<'a> {
-    fn of(t: &'a Tables) -> Self {
-        let max_id = t
-            .items
-            .iter()
-            .map(|i| i.node.node as usize)
-            .max()
-            .unwrap_or(0);
-        if max_id <= t.items.len().saturating_mul(4).saturating_add(64) {
-            let mut slots = vec![None; max_id + 1];
-            for item in &t.items {
-                slots[item.node.node as usize] = Some((item, None));
-            }
-            for item in &t.items {
-                for &child in &item.children {
-                    if let Some(Some((_, parent))) = slots.get_mut(child as usize) {
-                        *parent = Some(item.node.node);
-                    }
-                }
-            }
-            return Self::Dense(slots);
-        }
-        let mut placed: BTreeMap<_, _> = t.items.iter().map(|i| (i.node.node, (i, None))).collect();
-        for item in &t.items {
-            for child in &item.children {
-                if let Some((_, parent)) = placed.get_mut(child) {
-                    *parent = Some(item.node.node);
-                }
-            }
-        }
-        Self::Sparse(placed)
-    }
-
-    #[inline]
-    fn get(&self, id: u32) -> Option<(&'a Item, Option<u32>)> {
-        match self {
-            Self::Dense(slots) => slots.get(id as usize).copied().flatten(),
-            Self::Sparse(map) => map.get(&id).copied(),
-        }
-    }
-}
-
-struct Diff<'a> {
-    old: &'a Sides,
-    new: &'a Sides,
-    wiped: &'a alloc::collections::BTreeSet<u32>,
-    rows: Sides,
-    removals: Vec<Removal>,
-}
-impl Visit for Diff<'_> {
-    fn side<R: Side>(&mut self) {
-        let (old, new) = (R::of(self.old), R::of(self.new));
-        if old.is_empty() && new.is_empty() {
-            return;
-        }
-        let has_wiped = R::BY_NODE && !self.wiped.is_empty();
-        let wiped = |k: &u64| has_wiped && self.wiped.contains(&(*k as u32));
-        for (k, row) in new
-            .iter()
-            .filter(|(k, row)| wiped(k) || old.get(k) != Some(row))
-        {
-            R::of_mut(&mut self.rows).insert(*k, row.clone());
-        }
-        let gone = old.keys().filter(|k| !new.contains_key(k) && !wiped(k));
-        let table = R::TABLE as u32;
-        self.removals
-            .extend(gone.map(|&key| Removal::new(key, table)));
-    }
 }
 
 struct Count<'a>(&'a Sides, &'a mut usize);

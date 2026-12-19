@@ -20,8 +20,12 @@ fn a_parent_change_resends_the_unchanged_child_in_preorder() {
         items: vec![root, item(2, 1, &[4]), child, item(3, 1, &[])],
         ..Tables::default()
     };
-    let change = compare(&old, &new);
-    assert_eq!(change.items, new.items[1..].iter().collect::<Vec<_>>());
+    let change = Revision::compared(Header::default(), &old, &new)
+        .unwrap()
+        .unwrap();
+    let nodes: Vec<_> = change.nodes.iter().map(|n| n.node).collect();
+    assert_eq!(nodes, [2, 4, 3]);
+    assert_eq!(change.children, [1, 4]);
     assert!(change.removals.is_empty());
 }
 
@@ -233,7 +237,7 @@ fn compare_matches_between_dense_and_sparse_node_ids() {
     };
     for id_base in [1u32, 1_000_000u32] {
         let (old, new, c) = build(id_base);
-        let rev = Publisher::compared(Header::default(), &old, &new)
+        let rev = Revision::compared(Header::default(), &old, &new)
             .unwrap()
             .expect("diff revision");
         assert_eq!(rev.removals.len(), 1);
