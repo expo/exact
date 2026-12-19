@@ -1167,6 +1167,11 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
             false,
             false,
         ),
+        (
+            "component App\n  view\n    column\n      audio \"demo.mp3\" controls=true\n      video \"demo.mp4\" controls=false width=160 height=90\n",
+            true,
+            false,
+        ),
     ];
     let dir =
         std::env::temp_dir().join(format!("exact-core-video-controls-{}", std::process::id()));
