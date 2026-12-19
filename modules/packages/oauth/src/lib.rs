@@ -408,14 +408,38 @@ impl OAuthClient {
         Ok((code, pending))
     }
 
-    /// Accepts a fresh token set, validating any ID token against explicit `now_unix_secs`
-    /// and advancing the rotation epoch for rotating refresh tokens.
+    /// A new sign-in replaces all credentials, even when it omits an optional token.
     pub fn store_tokens(
         &mut self,
-        mut tokens: TokenSet,
+        tokens: TokenSet,
         expected_nonce: Option<&str>,
         now_unix_secs: i64,
     ) -> Result<&TokenSet, OAuthError> {
+        let tokens = self.validated_tokens(tokens, expected_nonce, now_unix_secs)?;
+        self.revoked_before_logout = false;
+        Ok(self.tokens.insert(tokens))
+    }
+
+    /// Validate only the response. A retained ID token may have expired but still
+    /// serve as a logout hint (OpenID Connect RP-Initiated Logout 1.0 §2).
+    fn store_refreshed_tokens(
+        &mut self,
+        tokens: TokenSet,
+        now_unix_secs: i64,
+    ) -> Result<&TokenSet, OAuthError> {
+        let mut tokens = self.validated_tokens(tokens, None, now_unix_secs)?;
+        let previous = self.tokens.take().ok_or(OAuthError::NoRefreshToken)?;
+        tokens.refresh_token = tokens.refresh_token.or(previous.refresh_token);
+        tokens.id_token = tokens.id_token.or(previous.id_token);
+        Ok(self.tokens.insert(tokens))
+    }
+
+    fn validated_tokens(
+        &self,
+        mut tokens: TokenSet,
+        expected_nonce: Option<&str>,
+        now_unix_secs: i64,
+    ) -> Result<TokenSet, OAuthError> {
         if let Some(id_token) = tokens.id_token.as_deref() {
             validate_id_token_claims(
                 id_token,
@@ -426,11 +450,8 @@ impl OAuthClient {
                 60,
             )?;
         }
-        let prev_epoch = self.tokens.as_ref().map_or(0, |t| t.rotation_epoch);
-        tokens.rotation_epoch = prev_epoch + 1;
-        self.revoked_before_logout = false;
-        self.tokens = Some(tokens);
-        Ok(self.tokens.as_ref().unwrap())
+        tokens.rotation_epoch = self.tokens.as_ref().map_or(1, |t| t.rotation_epoch + 1);
+        Ok(tokens)
     }
 
     /// Prepares a rotating refresh request from stored tokens (explicit `provider.refresh(store)`).
