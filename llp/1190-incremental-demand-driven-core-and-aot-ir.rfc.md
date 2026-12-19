@@ -802,7 +802,9 @@ The following link cuts precede device byte qualification:
 Router/URL, HTTP/JSON, keyed and windowed collections, motion, timers, dialogs, native inputs, canvas/images and development provenance each require a **plan-selected link root**. Core crates have zero Cargo features. The compiler emits the selected registry and exactly one engine link root. A used scene table adds at most 2 KB of Rust beyond its domain logic under LLP 1185.000 D1. An unused one adds zero linked bytes, registrations or launch allocations under LLP 1172.006 E12.
 
 The router link supplies guard redirects, reset checks, window URL validation
-and split layout. Guard expressions use the data links selected for the
+and split layout. On a development reload, it converts retained visits into
+a router value. The launch checks validate that value before guards and
+tasks run. Guard expressions use the data links selected for the
 plan. A keyed region alone selects none of the router operations. Only a
 virtual list selects the window renderer through the row and whole-region
 hooks.
