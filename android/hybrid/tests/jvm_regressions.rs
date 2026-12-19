@@ -416,9 +416,21 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
+    fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
+        let host = classes.join("exact/android");
+        assert_eq!(host.join("OpenUrlNative.class").exists(), selected);
+        // Source maps name the inline stub even when no instruction calls it.
+        let activity = run_checked(
+            Command::new("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("ExactActivity.class")),
+            "javap ExactActivity",
+        );
+        assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
+        assert!(!activity.contains("OpenUrlStubKt."));
         let app = fs::read(classes.join("exact/android/ExactApplication.class")).unwrap();
         for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
             let present = app.windows(name.len()).any(|part| part == name.as_bytes());

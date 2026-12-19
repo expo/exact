@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import java.io.File
 import java.nio.ByteBuffer
@@ -8,13 +9,15 @@ import java.nio.ByteOrder
 class ExactActivity {
     val packageName = "org.exact.settings"
     val isDestroyed = false
-    val isFinishing = false
+    var isFinishing = false
+    var onLaunch: (Intent) -> Unit = {}
     val launched = mutableListOf<Pair<String, String>>()
     var posted: MutableList<Runnable>? = null
     fun postOwnerResult(action: Runnable) {
         posted?.add(action) ?: action.run()
     }
     fun startActivity(intent: Intent) {
+        onLaunch(intent)
         launched.add(intent.action to intent.data.text)
     }
 }
@@ -57,19 +60,24 @@ object OpenUrlTest {
             check(openUrlScheme(scheme.uppercase() + "://example.com") == scheme)
         }
         check(openUrlScheme("app-settings:") == "app-settings")
-        for (scheme in prohibited + "unknown") {
-            check(openUrlScheme(scheme.uppercase() + ":payload") == null) { scheme }
-        }
-        for (invalid in listOf("/relative", "APP-SETTINGS:", "app-settings://other", "1bad:x", "https://%zz")) {
-            check(openUrlScheme(invalid) == null) { invalid }
-        }
+        check(openUrlScheme("https://例え.test:8443/🚀") == "https")
+        check(openUrlScheme("http://[::1]:80/") == "http")
+        check(openUrlScheme("tel:+123") == "tel")
+        val invalid = listOf(
+            "/relative", "APP-SETTINGS:", "app-settings://other", "1bad:x", "https://%zz",
+            "https:example.com", "http:/missing", "https://:443", "https://example.com:bad",
+            "https://example.com:65536", "http://example.com:-1", "http://example.com:+80",
+            "https://例え.test:bad", "tel:%20",
+        ) + (prohibited + "unknown").map { it.uppercase() + ":payload" }
+        val accepted = invalid.filter { openUrlScheme(it) != null }
+        check(accepted.isEmpty()) { "Unexpectedly accepted $accepted" }
         System.load(args[0])
         val waker = object : AuthFenceWaker {
             override fun onAuthFenceWake() {}
         }
         val signedOut = setOf("sign-out", "sign-out-queued")
         val ids = args.drop(2).map { it.toInt() }
-        for (mode in listOf("command", "ack", "refuse") + signedOut) {
+        for (mode in listOf("command", "ack", "refuse", "pause", "finish", "errors") + signedOut) {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
             val app = urlApp(plan, null)
             check(app != 0L && urlApp(plan, app) == app && Native.appAuthEpoch(app) == 0L)
@@ -77,7 +85,14 @@ object OpenUrlTest {
             try {
                 check(h != 0L)
                 val activity = ExactActivity()
-                fun drain() = activity.drainOpenUrls(h, app) { true }
+                var active = true
+                fun drain() = activity.drainOpenUrls(h, app) { active }
+                if (mode == "finish") activity.onLaunch = { activity.isFinishing = true }
+                if (mode == "errors") activity.onLaunch = { intent ->
+                    val data = intent.data.text
+                    if (data.startsWith("package:")) throw ActivityNotFoundException(data)
+                    if (data.startsWith("https:")) throw SecurityException(data)
+                }
                 fun delta() = ByteBuffer.wrap(checkNotNull(Native.takeDelta(h))).order(ByteOrder.LITTLE_ENDIAN)
                 fun signOut(rev: Long) {
                     check(Native.press(h, rev, ids[2], ids[3], 20))
@@ -104,15 +119,15 @@ object OpenUrlTest {
                         check(Native.refuseDelta(h, seq, revision, generation))
                     }
                     if (mode == "sign-out") signOut(revision)
-                    if (mode == "sign-out-queued") {
-                        // Sign out after the drain posts the launch to the UI.
+                    if (mode == "sign-out-queued" || mode == "pause") {
                         val queued = mutableListOf<Runnable>()
                         activity.posted = queued
                         drain()
                         activity.posted = null
                         check(queued.size == 1) { "drain queued ${queued.size}" }
-                        signOut(revision)
+                        if (mode == "pause") active = false else signOut(revision)
                         queued.forEach(Runnable::run)
+                        active = true
                     }
                 }
                 drain()
@@ -122,9 +137,13 @@ object OpenUrlTest {
                     "android.intent.action.VIEW" to "https://example.com",
                     "android.intent.action.VIEW" to "editor://item/🚀",
                 )
-                check(activity.launched == if (mode == "refuse" || mode in signedOut) emptyList() else expected) {
-                    "$mode delivered ${activity.launched}"
+                val delivered = when (mode) {
+                    "refuse", "pause", in signedOut -> emptyList()
+                    "finish" -> expected.take(1)
+                    "errors" -> expected.takeLast(1)
+                    else -> expected
                 }
+                check(activity.launched == delivered) { "$mode delivered ${activity.launched}" }
             } finally {
                 Native.destroy(h)
                 Native.appDestroy(app)

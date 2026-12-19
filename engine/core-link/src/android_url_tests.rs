@@ -2,14 +2,28 @@ use super::android_open_url;
 use std::path::Path;
 
 #[test]
-fn origins_cannot_request_the_hybrid_url_bridge() {
-    let plan = contract::compile(
-        "component App:\n  action go:\n    openURL(\"app-settings:\")\n  view:\n    button press=go:\n      text \"Settings\"\n",
-    ).unwrap();
+fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
+    let source = r#"component App:
+  action go:
+    openURL("app-settings:")
+  view:
+    column:
+      button press=go:
+        text "Settings"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let canvas = contract::compile(&format!(
+        "{source}      canvas surface=rectangle(20) width=40 height=32\n"
+    ))
+    .unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello");
     assert_eq!(android_open_url(&plan, &app, false).unwrap(), Some(vec![]));
     assert_eq!(
         android_open_url(&plan, &app, true).unwrap_err().0,
+        "command.openURL"
+    );
+    assert_eq!(
+        android_open_url(&canvas, &app, false).unwrap_err().0,
         "command.openURL"
     );
 }

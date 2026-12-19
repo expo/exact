@@ -1029,7 +1029,9 @@ class ExactActivity : WakeActivity() {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
-        if (EXACT_OPEN_URL) drainOpenUrls(h, appHandle) { !activityDestroyed && sessionHandle == h }
+        if (EXACT_OPEN_URL) drainOpenUrls(h, appHandle) {
+            activityResumed && !activityDestroyed && sessionHandle == h
+        }
         worldPostQueue.drainOnOwner(h, worldHost) {
             postOwnerResult {
                 if (activityDestroyed || !::canvasView.isInitialized) {

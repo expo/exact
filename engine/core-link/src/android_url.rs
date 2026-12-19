@@ -18,13 +18,8 @@ pub fn android_open_url(
         return Ok(None);
     }
     let refuse = |reason: &str| ("command.openURL", reason.to_owned());
-    let invalid_manifest =
-        |e: &dyn std::fmt::Display| ("command.openURL", format!("app.json: {e}"));
-    let manifest: Value = match std::fs::read(app.join("app.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| invalid_manifest(&e))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
-        Err(e) => return Err(invalid_manifest(&e)),
-    };
+    let manifest =
+        super::native::app_manifest(&app.join("app.json")).map_err(|e| ("command.openURL", e))?;
     let canvas = NodeType::Canvas as u8;
     let worlds = manifest["worlds"]
         .as_object()
