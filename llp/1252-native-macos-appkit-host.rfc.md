@@ -746,6 +746,11 @@ loop that would wait for physical input on a Mac with a graphical login.
 
 #### Wheel handlers and history swipes
 
+Wheel, history swipe and `navigationHistory` require the native scene
+catalogue. Omit their admission checks from products without native rows.
+Select text views with a wheel target and a current-event check only for
+plans with a wheel listener.
+
 Use the active window hit to find wheel handlers. Publish an unconditional
 `preventDefault()` with the target and refuse a conditional veto at admission.
 Resolve action props at each use, including props forwarded by a wrapper.

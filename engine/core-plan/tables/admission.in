@@ -464,10 +464,7 @@ admission! {
     }
 }
 
-const APPKIT_EVENTS: &[&str] = &[
-    "handlers.event.pointerdown",
-    "handlers.event.pointermove",
-    "handlers.event.pointerup",
+const APPKIT_WHEEL_EVENTS: &[&str] = &[
     "handlers.event.wheel",
     "handlers.event.historyswipe",
 ];

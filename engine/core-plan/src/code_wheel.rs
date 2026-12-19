@@ -36,7 +36,8 @@ pub(crate) fn refuses_command(
     key: &str,
 ) -> bool {
     (apple && key == "command.stopPropagation" && super::non_key_stop(plan))
-        || (host == crate::AdmissionHost::AppKit
+        || (crate::support::WHEEL_ROWS
+            && host == crate::AdmissionHost::AppKit
             && key == "command.preventDefault"
             && plan.handlers.iter().any(|h| {
                 h.event == exact_plan::EventKind::Wheel
