@@ -360,7 +360,7 @@ impl Planner {
                 let viewport = self.has(F_HAS_GEOM).then_some(self.geom[1]).unwrap_or(0.);
                 if self.has(F_HAS_RUN | F_STAGED) && (report.offset - self.run[2]).abs() > viewport
                 {
-                    // The deferred anchor left the window with the reader.
+                    // Leave an issued End for the pin check below when follow is paused.
                     self.flags &= !(F_HAS_RUN | F_STAGED | F_PENDING_DELTA);
                 }
             }

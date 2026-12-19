@@ -1026,6 +1026,34 @@ fn an_empty_following_list_is_pinned_at_its_first_fill() {
 }
 
 #[test]
+fn leaving_a_prepend_before_publication_after_follow_is_paused() {
+    let mut trace = Trace::new(policy(Start::Start, true), Mutant::None);
+    assert!(trace.edit(50, 2000., true, 0.).is_none());
+    let report = Report {
+        epoch: 0,
+        offset: 1400.,
+        maximum: 1400.,
+        live: false,
+        origin: Origin::User,
+    };
+    trace.core.report(report);
+    let end = trace.edit(51, 2040., true, 0.).unwrap();
+    assert_eq!(end.payload, Payload::End);
+    trace.core.set_follow_end(false, None);
+    trace.core.stage(80.);
+    assert_eq!(trace.core.pending(), Some(end));
+    assert!(trace.core.staged());
+    trace.core.report(Report {
+        offset: report.offset - BOUNDS - 1.,
+        live: true,
+        ..report
+    });
+    assert_eq!(trace.core.pending(), None);
+    assert!(!trace.core.staged());
+    assert_eq!(trace.core.unapplied(), 0.);
+}
+
+#[test]
 fn first_fill_opens_at_the_measured_end() {
     first_fill(Mutant::None).unwrap();
 }
