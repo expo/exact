@@ -485,6 +485,11 @@ fn diff_items<'a>(last: &Tables, tables: &'a Tables) -> ItemDiff<'a> {
     const CHILD_DIFF: u32 = 1 << 31;
     const INDEX_MASK: u32 = !CHILD_DIFF;
 
+    // The top bit marks a changed child list. Leave the all-ones value for missing nodes.
+    if last.items.len() > INDEX_MASK as usize || tables.items.len() > MISSING as usize {
+        return diff_items_placed(last, tables);
+    }
+
     let mut old_idx = IdMap::<u32, u32>::default();
     #[cfg(not(exact_core_no_std))]
     old_idx.reserve(last.items.len());

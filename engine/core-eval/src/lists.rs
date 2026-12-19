@@ -35,8 +35,14 @@ pub fn join_into(
             Value::Bool(b) => 5 - usize::from(*b),
             _ => 0,
         };
-        let est = items.len().saturating_mul(sample + separator.len());
-        out.reserve(est.min(limit.saturating_sub(out.len()).saturating_add(16)));
+        // Only the separator cost is certain. A long first item can precede empty strings.
+        let separators = (items.len() - 1).saturating_mul(separator.len());
+        let estimate = items.len().saturating_mul(sample).min(16 * 1024);
+        out.reserve(
+            separators
+                .saturating_add(estimate)
+                .min(limit.saturating_sub(out.len())),
+        );
     }
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
@@ -74,12 +80,10 @@ pub fn slice(xs: &[Value], start: f64, end: f64) -> &[Value] {
 #[inline]
 fn find_eq<const NAN_EQ: bool>(xs: &[Value], x: &Value) -> Option<usize> {
     match x {
-        Value::Number(b) if b.is_nan() => NAN_EQ
-            .then(|| {
-                xs.iter()
-                    .position(|item| matches!(item, Value::Number(a) if a.is_nan()))
-            })
-            .flatten(),
+        Value::Number(b) if b.is_nan() && !NAN_EQ => None,
+        Value::Number(b) if b.is_nan() => xs
+            .iter()
+            .position(|item| matches!(item, Value::Number(a) if a.is_nan())),
         Value::Number(b) => xs
             .iter()
             .position(|item| matches!(item, Value::Number(a) if a == b)),
@@ -147,35 +151,21 @@ fn sort_pairs<'a, T: Copy>(
     get: impl Fn(&'a Value) -> Option<T>,
     cmp: impl Fn(T, T) -> core::cmp::Ordering,
 ) -> Option<Vec<Value>> {
+    let order = |a, b| if descending { cmp(b, a) } else { cmp(a, b) };
     let mut prev = get(&keys[0])?;
-    let mut sorted = true;
-    for k in &keys[1..] {
-        let cur = get(k)?;
-        if sorted
-            && (if descending {
-                cmp(prev, cur)
-            } else {
-                cmp(cur, prev)
-            })
-            .is_lt()
-        {
-            sorted = false;
+    for key in &keys[1..] {
+        let cur = get(key)?;
+        if order(prev, cur).is_gt() {
+            let mut pairs = Vec::with_capacity(keys.len());
+            for (i, k) in keys.iter().enumerate() {
+                pairs.push((get(k)?, i));
+            }
+            pairs.sort_by(|&(a, _), &(b, _)| order(a, b));
+            return Some(pairs.into_iter().map(|(_, i)| xs[i].clone()).collect());
         }
         prev = cur;
     }
-    if sorted {
-        return Some(xs.to_vec());
-    }
-    let mut pairs = Vec::with_capacity(keys.len());
-    for (i, k) in keys.iter().enumerate() {
-        pairs.push((get(k)?, i));
-    }
-    if descending {
-        pairs.sort_by(|&(a, _), &(b, _)| cmp(b, a));
-    } else {
-        pairs.sort_by(|&(a, _), &(b, _)| cmp(a, b));
-    }
-    Some(pairs.into_iter().map(|(_, i)| xs[i].clone()).collect())
+    Some(xs.to_vec())
 }
 
 /// @ref LLP 1116.016 §5 — `sortBy(xs, x => key, direction)` once its keys

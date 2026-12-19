@@ -88,6 +88,21 @@ fn sort_by_matches_reference_stable_order_across_edge_cases() {
 }
 
 #[test]
+fn join_does_not_reserve_the_first_string_for_every_item() {
+    let mut items = vec![Value::str(""); 4096];
+    let first = "x".repeat(16 * 1024);
+    items[0] = Value::str(&first);
+    let mut out = String::from("prefix");
+    lists::join_into(&items, ",", exact_plan::strings::MAX_STRING, &mut out).unwrap();
+    assert_eq!(out, format!("prefix{first}{}", ",".repeat(items.len() - 1)));
+    assert!(
+        out.capacity() <= 2 * out.len(),
+        "reserved {} bytes",
+        out.capacity()
+    );
+}
+
+#[test]
 fn join_into_and_position_preserve_exact_semantics_and_limits() {
     let items = vec![
         Value::str("alpha"),
@@ -111,6 +126,7 @@ fn join_into_and_position_preserve_exact_semantics_and_limits() {
         lists::join_into(&many, ",", 15, &mut small),
         Err(JoinError::TooLong)
     );
+    assert!(small.capacity() < 64);
 
     // Type mismatch refused.
     let mut bad = String::new();
