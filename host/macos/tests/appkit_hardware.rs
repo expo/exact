@@ -81,26 +81,46 @@ fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
     run_with_probe_and_script(exec, probe_path, None)
 }
 
-fn process_memory(pid: libc::pid_t) -> Option<(u64, u64)> {
+fn process_usage(pid: libc::pid_t) -> Option<libc::rusage_info_v4> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
     // SAFETY: the buffer matches the requested version and is read only after success.
     unsafe {
         if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, usage.as_mut_ptr().cast()) != 0 {
             return None;
         }
-        let usage = usage.assume_init();
-        Some((usage.ri_resident_size, usage.ri_phys_footprint))
+        Some(usage.assume_init())
+    }
+}
+
+fn memory_report(sample: Option<libc::rusage_info_v4>, secs: u64) -> String {
+    match sample {
+        Some(usage) => format!(
+            "rss@{secs}s={} KiB, footprint@{secs}s={:.1} MiB",
+            usage.ri_resident_size / 1024,
+            usage.ri_phys_footprint as f64 / 1_048_576.0
+        ),
+        None => format!("rss@{secs}s=unavailable, footprint@{secs}s=unavailable"),
     }
 }
 
 #[test]
-fn macos_memory_requires_a_live_process() {
-    let (resident, footprint) = process_memory(std::process::id() as libc::pid_t).unwrap();
-    assert!(resident > 0 && footprint > 0);
-    assert_eq!(process_memory(-1), None);
+fn macos_memory_report_keeps_rss_and_footprint_separate() {
+    let mut usage = process_usage(std::process::id() as libc::pid_t).unwrap();
+    assert!(usage.ri_resident_size > 0 && usage.ri_phys_footprint > 0);
+
+    usage.ri_resident_size = 8192 * 1024;
+    usage.ri_phys_footprint = 2560 * 1024;
+    assert_eq!(
+        memory_report(Some(usage), 3),
+        "rss@3s=8192 KiB, footprint@3s=2.5 MiB"
+    );
+    assert_eq!(
+        memory_report(process_usage(-1), 3),
+        "rss@3s=unavailable, footprint@3s=unavailable"
+    );
 }
 
-fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (String, String) {
+fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> String {
     let _ = fs::remove_file(probe_path);
     let mut child = Command::new(exec)
         .args([
@@ -120,16 +140,10 @@ fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (
         exec.display()
     );
     std::thread::sleep(Duration::from_secs(settle_secs));
-    let sample = process_memory(child.id() as libc::pid_t);
+    let sample = process_usage(child.id() as libc::pid_t);
     let _ = child.kill();
     let _ = child.wait();
-    match sample {
-        Some((rss, footprint)) => (
-            format!("{} KiB", rss / 1024),
-            format!("{:.1} MiB", footprint as f64 / 1048576.0),
-        ),
-        None => ("unavailable".into(), "unavailable".into()),
-    }
+    memory_report(sample, settle_secs)
 }
 
 fn build_floor_app(out_dir: &Path) -> (PathBuf, PathBuf) {
@@ -287,8 +301,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
     let floor_zip_bytes = zip_bytes(&floor_bundle, &out_root.join("Floor.zip"));
     let floor_cold = run_with_probe(&floor_exec, &out_root.join("floor-cold.json"));
     let floor_warm = run_with_probe(&floor_exec, &out_root.join("floor-warm.json"));
-    let (floor_rss_3s, floor_fp_3s) =
-        measure_memory_at_rest(&floor_exec, &out_root.join("floor-mem.json"), 3);
+    let floor_memory = measure_memory_at_rest(&floor_exec, &out_root.join("floor-mem.json"), 3);
 
     // 2. Build & verify release `no_std` `apps/hello`.
     let hello = build_app(
@@ -364,7 +377,7 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
         texts.iter().any(|t| t.contains("Hello world")),
         "apps/hello did not present Hello world: {texts:?}"
     );
-    let (hello_rss_3s, hello_fp_3s) =
+    let hello_memory =
         measure_memory_at_rest(&hello.executable, &out_root.join("hello-mem3.json"), 3);
 
     // 3. Build & verify interactive `apps/apple-appearance` (buttons, opacity, pointer-events, scroll).
@@ -391,17 +404,15 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
 
     eprintln!(
         "\n=== LLP 1252 Slice 1a macOS Hardware Measurements ===\n\
-         AppKit Floor: exec={floor_exec_bytes} B, zip={floor_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={}, footprint@3s={floor_fp_3s}\n\
-         apps/hello  : exec={} B, zip={hello_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={}, footprint@3s={hello_fp_3s} (no_std={}, piece={}, tracking_areas={}, key_loop_rebuilds={})\n\
+         AppKit Floor: exec={floor_exec_bytes} B, zip={floor_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, {floor_memory}\n\
+         apps/hello  : exec={} B, zip={hello_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, {hello_memory} (no_std={}, piece={}, tracking_areas={}, key_loop_rebuilds={})\n\
          apple-appear: exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms (piece={}, cat={})\n\
          apple-text  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms (piece={}, cat={})\n",
         floor_cold["launch_ms"].as_f64().unwrap_or(-1.0),
         floor_warm["launch_ms"].as_f64().unwrap_or(-1.0),
-        floor_rss_3s,
         hello.executable_bytes,
         hello_cold["launch_ms"].as_f64().unwrap_or(-1.0),
         hello_warm["launch_ms"].as_f64().unwrap_or(-1.0),
-        hello_rss_3s,
         hello.no_std,
         hello.piece,
         hello_warm["tracking_areas"],
