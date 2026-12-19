@@ -723,9 +723,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
-  override func updateLayer() {
-    updateLayer(allowDefer: true)
-  }
+  override func updateLayer() { updateLayer(allowDefer: true) }
 
   func updateLayer(allowDefer: Bool) {
     guard let layer else { return }
@@ -768,8 +766,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibili
       return
     }
     if allowDefer, let scroll = enclosingScrollView, deferMacScrollText(self, in: scroll) {
-      layer.contents = nil
-      cachedImage = nil
+      (layer.contents, cachedImage) = (nil, nil)
       return
     }
     let ink =

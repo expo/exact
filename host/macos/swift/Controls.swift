@@ -472,23 +472,20 @@ final class MacButtonFace: NSView {
       cached = nil
       return
     }
-    let drawing = macViewAppearance(self)
+    let ap = macViewAppearance(self)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-    if cached?.size == bounds.size, cached?.scale == scale, cached?.appearance === drawing,
-      layer.contents != nil
-    {
-      return
-    }
-    let w = max(1, Int(ceil(bounds.width * scale)))
-    let h = max(1, Int(ceil(bounds.height * scale)))
-    guard let ctx = macBitmapContext(w, h, scale) else { return }
+    let same = cached.map { $0.size == bounds.size && $0.scale == scale && $0.appearance === ap }
+    if same == true, layer.contents != nil { return }
+    guard
+      let ctx = macBitmapContext(
+        max(1, Int(ceil(bounds.width * scale))), max(1, Int(ceil(bounds.height * scale))), scale)
+    else { return }
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-    drawing.performAsCurrentDrawingAppearance { cell.draw(withFrame: bounds, in: self) }
-    cached = (bounds.size, scale, drawing)
-    layer.contentsScale = scale
-    layer.contents = ctx.makeImage()
+    ap.performAsCurrentDrawingAppearance { cell.draw(withFrame: bounds, in: self) }
+    cached = (bounds.size, scale, ap)
+    (layer.contentsScale, layer.contents) = (scale, ctx.makeImage())
   }
 
   override func draw(_ dirtyRect: NSRect) { cell.draw(withFrame: bounds, in: self) }
@@ -549,8 +546,7 @@ class SceneControlView: MacChoiceBox {
     }
     let view = face ?? MacButtonFace(frame: bounds)
     if face == nil {
-      view.wantsLayer = true
-      view.layerContentsRedrawPolicy = .onSetNeedsDisplay
+      (view.wantsLayer, view.layerContentsRedrawPolicy) = (true, .onSetNeedsDisplay)
       view.autoresizingMask = [.width, .height]
       addSubview(view)
       face = view
