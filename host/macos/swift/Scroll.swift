@@ -765,8 +765,7 @@ final class SceneScrollView: NSScrollView {
       guard host?.views[nodeId] === self else { return }
     }
     revealTimer?.invalidate()
-    isLiveScrolling = true
-    beginPlacementGesture()
+    beginScrollGesture()
     let event = NSApp.currentEvent
     knob = event?.type == .leftMouseDown ? KnobPosition(self, event: event) : nil
   }
@@ -829,7 +828,7 @@ final class SceneScrollView: NSScrollView {
         // A wheel or key moves the clip without a live scroll. Its report is the reader's.
         inspectorReader = MacInspectorReader()
         if !quietReveal && !movementNoticed {
-          movementNoticed = beginPlacementGesture(live: false)
+          movementNoticed = beginScrollGesture(live: false)
         }
       } else if let end = placement?.end, end != .none {
         placement?.end = leavesMeasuredEnd(at: contentView.scrollPosition.y) ? .left : .held
@@ -1027,7 +1026,8 @@ final class SceneScrollView: NSScrollView {
 
   /// A gesture begins a new input epoch for its list, which core stamps on later requests.
   /// A movement without a live scroll ends with its report instead of a rest notice.
-  @discardableResult private func beginPlacementGesture(live: Bool = true) -> Bool {
+  @discardableResult func beginScrollGesture(live: Bool = true) -> Bool {
+    if live { isLiveScrolling = true }
     guard listAnchor != nil, let generation = nodeGeneration else { return false }
     var state = placementFor(generation)
     state.epoch &+= 1
@@ -1036,12 +1036,6 @@ final class SceneScrollView: NSScrollView {
     placement = state
     answerPlacement(state)
     return true
-  }
-
-  func beginScriptedScroll() {
-    guard !isLiveScrolling else { return }
-    isLiveScrolling = true
-    beginPlacementGesture()
   }
 
   /// Answer after acceptance of the revision, before reporting the clip it moved.

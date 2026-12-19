@@ -119,7 +119,7 @@ extension ExactMacAppDelegate {
       "a start at the end followed an append \(list("history").mainAxis())")
     // A visible target needs no clip movement. Its reveal must still cancel
     // a pending end, with the append in either the same or the preceding turn.
-    chat.beginScriptedScroll()
+    chat.beginScrollGesture()
     settle()
     press("both")
     expect("counts", "33:41")
@@ -129,7 +129,7 @@ extension ExactMacAppDelegate {
     check(chat.mainAxis().offset == 1080, "the append overrode its reveal \(chat.mainAxis())")
     move("chat", 1120)
     settle()
-    chat.beginScriptedScroll()
+    chat.beginScrollGesture()
     settle()
     press("add")
     expect("counts", "36:41")
