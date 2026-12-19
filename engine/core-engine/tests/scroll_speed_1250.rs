@@ -866,16 +866,19 @@ fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
         report(&mut engine, list, "23/3084", Completed),
         Verdict::Accepted
     );
+    // The three inserted rows shift the reported position by 120 points.
+    // The reading row and its offset stay fixed.
+    let shifted = 23 + 3 * 40;
     let writes = engine.turns(0).pop().unwrap().writes;
+    let expected = format!("{shifted}:r0:23:3404");
     assert!(
-        writes.iter().any(|w| w.value.contains("143:r0:23:3404")),
+        writes.iter().any(|w| w.value.contains(&expected)),
         "{writes:?}"
     );
     let rows = engine.list_rows(list.node).unwrap();
-    let shift = engine.list_shift(list.node).unwrap();
-    assert_eq!((rows.count, shift, rows.end_slack), (83, 120., 0.));
+    assert_eq!((rows.count, rows.end_slack), (83, 0.));
     assert_eq!(
-        report(&mut engine, list, "143/3204", Completed),
+        report(&mut engine, list, &format!("{shifted}/3204"), Completed),
         Verdict::Accepted
     );
     assert!(engine.turns(0).pop().unwrap().writes.is_empty());

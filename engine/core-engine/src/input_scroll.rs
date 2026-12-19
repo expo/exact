@@ -62,16 +62,6 @@ where
         session.list_rows(id)
     }
 
-    /// The reading row's cumulative displacement across keyed edits and measurements.
-    pub fn list_shift(&self, node: u32) -> Option<f64> {
-        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
-            return None;
-        }
-        let session = self.session.as_ref()?;
-        let id = self.view.numbers.resolve(&session.reader(), node)?;
-        session.list_shift(id)
-    }
-
     /// Mark whether subsequent scroll reports come from active user interaction.
     pub fn set_scroll_interactive(&mut self, _active: bool) {
         #[cfg(exact_native)]
@@ -143,10 +133,9 @@ where
     /// `sequence epoch run applied offset cancelled` (LLP 1172.002.001 D2).
     #[cfg(exact_native)]
     fn placed(&mut self, record: Observation, text: &str) -> Verdict {
-        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
-            return Verdict::Dropped;
-        }
-        if self.view.places_lists.is_none() {
+        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 }
+            || self.view.places_lists.is_none()
+        {
             return Verdict::Dropped;
         }
         let mut fields = text.split(' ');
