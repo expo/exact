@@ -92,6 +92,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Remove the `#[cfg(exact_core_product)] { false }` stub in `apple/inputs/captured.rs:525-529` (which exports `exact_clock_shown_scroll_quiet` on the `inputs` archive selected for scrolling/list apps, matching iOS `swift_link.rs:381-391`) and `apple/inputs/entries.rs:59-63`, forwarding directly to `e.engine.scroll_quiet_interval(node)` (`engine/core-engine/src/input.rs:984-999`). Quiet-band queries on macOS are strictly routed through captured `inputs` recipes (never expected on plain `session`/`transport` archives).
 4. **Shared UIKit-free Darwin Swift:**
    - Reuse compilation of unchanged Swift host inputs across per-app builds and relink each generation with its selected archives (LLP 1258.002 D2, D3).
+   - Both Mac builders use the shared Apple build tool to compile `Clock.c`. Keep `-O2` for macOS and `-Oz` for iOS. Only the link step consumes `Clock.o`.
    - Reuse verbatim (declared in `loop/tables/units/macos-host.toml` `paths`): generated `Scene.h`, `Scene.swift`, `ExglWire.swift`, `apple/include/Session.h`, `apple/include/Clock.h`, `apple/swift/Clock.c`, and (in Slice 1c) `apple/transport/Carrier.h` + `apple/transport/Carrier.swift`.
    - Do **not** compile `SceneAccessibility.swift` (which hardcodes `import UIKit`, `scene/build.rs:406`) into `host/macos/`.
    - Do **not** string-slice `apple/image-pipeline/{ImageDecodeScheduler,ImageDiskCache}.swift`; in Slice 1c, extract their pure CoreGraphics/ImageIO core cleanly so both iOS and macOS share one tested implementation without breaking `apple/tests/source_contract.rs`.
@@ -158,9 +159,10 @@ Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless
 LZFSE saves at least 32 KiB including the 16-byte header. This reserves two
 arm64 pages for the decoder and signed metadata. In a signed release of
 `apps/hello`, compressing 257 bytes to 201 added 20,400 executable bytes.
-Keeping the raw plan and omitting the decoder leaves the bundle at 1,254,153
-bytes on the same host. A reusable development host and an app accepting
-signed updates always include the reader because the next plan can differ.
+In paired signed builds, keeping the raw plan and omitting the decoder
+left Hello unchanged at 1,254,105 bytes. Reusable development hosts and
+apps accepting signed updates always include the reader because the next
+plan can differ.
 
 The header is `EXACTZ1\0` followed by the original byte count as an unsigned
 little-endian 64-bit integer. Reject empty output, lengths above 512 MiB,
