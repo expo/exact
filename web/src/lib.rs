@@ -570,10 +570,15 @@ fn prepare_inner(
         });
     }
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    let mut warnings = Vec::new();
+    let head = standalone
+        .then(|| assets::Head::read(&plan, manifest, &mut warnings))
+        .transpose()
+        .map_err(|why| refusal(INPUT, why, "Correct the web settings in app.json"))?;
     let collected = assets::collect(
         &plan,
         &app,
-        standalone.then_some(manifest),
+        head,
         census.asset_cache.as_deref(),
         !census.edit_only,
         resolve,
@@ -1436,10 +1441,9 @@ fn prepare_inner(
         census.finish(&plan, base_live || census.live_style)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
-    let mut warnings: Vec<_> = readonly_sites
-        .into_iter()
-        .map(|site| control::readonly_diagnostic(ranges.range(site, &app).ok()))
-        .collect();
+    for site in readonly_sites {
+        warnings.push(control::readonly_diagnostic(ranges.range(site, &app).ok()));
+    }
     warnings.extend(type_warning);
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, &app));

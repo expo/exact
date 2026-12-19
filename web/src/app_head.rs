@@ -1,6 +1,8 @@
 //! Local head entries use the same asset checks, fingerprints and cache as images.
 use super::{hashed_path, Collected};
-use serde_json::Value;
+use crate::plan::Plan;
+use exact_diag::Diagnostic;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 enum Tag {
@@ -10,15 +12,73 @@ enum Tag {
 }
 
 #[derive(Default)]
-pub(super) struct Head {
+pub(crate) struct Head {
     entries: Vec<(String, Tag)>,
     install: Value,
 }
 
+fn same_origin_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+}
+
+fn share_target(
+    plan: &Plan,
+    target: &Value,
+    warnings: &mut Vec<Diagnostic>,
+) -> Result<Value, String> {
+    let action = target["action"]
+        .as_str()
+        .filter(|path| same_origin_path(path))
+        .ok_or("share_target.action needs a same-origin path")?;
+    // Only the compiled table knows which paths pages= publishes.
+    if plan.route_pattern(action).is_none() {
+        return Err(format!(
+            "Set share_target.action to a published route. No page matches {action:?}"
+        ));
+    }
+    let mut params = Map::new();
+    for key in ["title", "text", "url"] {
+        if let Some(name) = target["params"][key].as_str() {
+            if params.values().any(|value| value == name) {
+                return Err("Use distinct names for the fields in share_target.params".into());
+            }
+            params.insert(key.into(), name.into());
+        }
+    }
+    if params.is_empty() {
+        return Err(
+            "For a web share, name a title, text or url field in share_target.params".into(),
+        );
+    }
+    if target["method"] == "POST"
+        || target["params"].get("files").is_some()
+        || target["enctype"] == "multipart/form-data"
+    {
+        let mut warning = Diagnostic::new(
+            crate::diagnostic::SHARE_TARGET,
+            "The static site receives share_target text fields as GET query parameters. It cannot receive POST requests or files.",
+        );
+        warning.doc = "web/README.md#refusals".into();
+        warnings.push(warning);
+    }
+    Ok(json!({
+        "action": action,
+        "method": "GET",
+        "enctype": "application/x-www-form-urlencoded",
+        "params": params,
+    }))
+}
+
 impl Head {
-    pub(super) fn read(manifest: Option<&Value>) -> Result<Self, String> {
+    pub(crate) fn read(
+        plan: &Plan,
+        m: &Value,
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<Self, String> {
         let mut head = Self::default();
-        let Some(m) = manifest else { return Ok(head) };
         let rows: &[Value] = match m.pointer("/host/web/head") {
             None => &[],
             Some(Value::Array(rows)) => rows,
@@ -42,10 +102,20 @@ impl Head {
                 return Err("host.web.head needs one tag per entry".into());
             }
         }
-        let Some(icons) = m["icons"].as_array().filter(|a| !a.is_empty()) else {
+        let icons = m["icons"].as_array().filter(|a| !a.is_empty());
+        let mut public = Map::new();
+        if let Some(target) = m.get("share_target") {
+            if icons.is_none() || !m["start_url"].is_string() {
+                return Err(
+                    "To publish share_target, set start_url and list at least one icon in icons"
+                        .into(),
+                );
+            }
+            public.insert("share_target".into(), share_target(plan, target, warnings)?);
+        }
+        let Some(icons) = icons else {
             return Ok(head);
         };
-        let mut public = serde_json::Map::new();
         for key in [
             "id",
             "name",
@@ -56,12 +126,7 @@ impl Head {
             "background_color",
         ] {
             if let Some(value) = m[key].as_str() {
-                if key == "start_url"
-                    && (!value.starts_with('/')
-                        || value.starts_with("//")
-                        || value.contains('\\')
-                        || value.chars().any(char::is_control))
-                {
+                if key == "start_url" && !same_origin_path(value) {
                     return Err("start_url needs a same-origin path".into());
                 }
                 public.insert(key.into(), value.into());
@@ -71,10 +136,7 @@ impl Head {
             .pointer("/launch_handler/client_mode")
             .and_then(Value::as_str)
         {
-            public.insert(
-                "launch_handler".into(),
-                serde_json::json!({"client_mode":mode}),
-            );
+            public.insert("launch_handler".into(), json!({"client_mode":mode}));
         }
         let mut projected = Vec::new();
         for (i, icon) in icons.iter().enumerate() {
@@ -83,7 +145,7 @@ impl Head {
                 &[".png", ".svg", ".ico", ".webp"],
                 Tag::Icon(i),
             )?;
-            let mut item = serde_json::Map::new();
+            let mut item = Map::new();
             for key in ["sizes", "type", "purpose"] {
                 if let Some(value) = icon[key].as_str() {
                     item.insert(key.into(), value.into());

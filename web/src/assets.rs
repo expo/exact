@@ -15,6 +15,7 @@ use std::{
 
 #[path = "app_head.rs"]
 mod head;
+pub(crate) use head::Head;
 
 pub(crate) type FileKey = (u64, u64, i64, i64);
 
@@ -1128,13 +1129,13 @@ fn dynamic_asset_sources(plan: &Plan, seeds: &[(Code, Option<ArmsId>)]) -> Vec<S
 pub(crate) fn collect(
     plan: &Plan,
     app: &Path,
-    manifest: Option<&serde_json::Value>,
+    head: Option<Head>,
     installed: Option<&Cache>,
     emit: bool,
     resolve: &mut crate::ResolveInput,
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
-    let head = head::Head::read(manifest)?;
+    let head = head.unwrap_or_default();
     let mut sources = head.sources();
     let mut dynamic_seeds: Vec<(Code, Option<ArmsId>)> = Vec::new();
     for (site, node) in plan.view_nodes() {
