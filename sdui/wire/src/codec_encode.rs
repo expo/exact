@@ -5,8 +5,8 @@ use crate::cells::{
     MAX_EXPR_DEPTH, MAX_SERIES, MAX_STRING_BYTES, MAX_TABLES, MAX_TABLE_ROWS_TOTAL,
 };
 use crate::codec::{
-    put_u16, Frame, NodeAction, NodeAttr, Profile, WireError, WireNode, MAX_EVENT_PAYLOAD_BYTES,
-    MAX_SLOT_DELTA_PATCHES, SANDBOXED_MAX_STYLE_BYTES, WIRE_VERSION,
+    estimated_frame_bytes, put_u16, Frame, NodeAction, NodeAttr, Profile, WireError, WireNode,
+    MAX_EVENT_PAYLOAD_BYTES, MAX_SLOT_DELTA_PATCHES, SANDBOXED_MAX_STYLE_BYTES, WIRE_VERSION,
 };
 use crate::format::canonical_f64;
 use alloc::vec::Vec;
@@ -31,7 +31,7 @@ pub fn try_seal_widget_skeleton(frame: &Frame) -> Result<(Vec<u8>, u64), WireErr
 }
 
 fn encode_checked(profile: Profile, frame: &Frame) -> Result<(Vec<u8>, Option<usize>), WireError> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(estimated_frame_bytes(profile, frame));
     let mut skeleton_id_position = None;
     out.extend_from_slice(&profile.magic());
     out.push(WIRE_VERSION);
@@ -91,7 +91,7 @@ fn encode_checked(profile: Profile, frame: &Frame) -> Result<(Vec<u8>, Option<us
             try_put_u16(&mut out, tables.len())?;
             let mut total_rows = 0usize;
             for t in tables {
-                if t.cols.len() > 8 {
+                if t.cols.len() > crate::codec::MAX_TABLE_COLUMNS {
                     return Err(WireError::BudgetExceeded);
                 }
                 total_rows = total_rows.saturating_add(t.rows.len());
@@ -178,12 +178,7 @@ fn encode_checked(profile: Profile, frame: &Frame) -> Result<(Vec<u8>, Option<us
             out.extend_from_slice(&skeleton_id.to_le_bytes());
         }
     }
-    let max_frame = if profile == Profile::Sandboxed {
-        crate::stream::MAX_SANDBOXED_FRAME_BYTES
-    } else {
-        crate::stream::MAX_FIRST_PARTY_FRAME_BYTES
-    };
-    if out.len() > max_frame {
+    if out.len() > profile.max_frame_bytes() {
         return Err(WireError::BudgetExceeded);
     }
     Ok((out, skeleton_id_position))
@@ -431,12 +426,8 @@ fn try_put_node(out: &mut Vec<u8>, profile: Profile, node: &WireNode) -> Result<
             }
             out.push(1);
             out.push(assignments.len() as u8);
-            let mut seen = Vec::with_capacity(assignments.len());
-            for op in assignments {
-                if seen.contains(&op.target_cell) {
-                    return Err(WireError::DuplicateAssignTarget);
-                }
-                seen.push(op.target_cell);
+            for (i, op) in assignments.iter().enumerate() {
+                op.check_target(&assignments[..i])?;
                 put_u16(out, op.target_cell);
                 try_put_expr(out, &op.expr, 0)?;
             }
