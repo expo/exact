@@ -1,7 +1,7 @@
 pub use crate::model_names::display_name;
 use crate::{
     ahem::{Ahem, Font, GlyphMetric, DEFAULT_SERIF},
-    document::{default_display, metadata, Child, Document},
+    document::{default_display, metadata, AhemLoad, Child, Document},
     input::Files,
     model_names::{
         align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
@@ -52,7 +52,7 @@ struct FontStyle {
 
 impl FontStyle {
     fn ready(self, doc: &Document<'_>) -> bool {
-        self.family == Family::Ahem && self.weight == 400 && doc.loads_ahem
+        self.family == Family::Ahem && self.weight == 400 && doc.ahem != AhemLoad::Unavailable
     }
 
     fn monospace(self) -> bool {
@@ -276,7 +276,7 @@ fn compute(
         let units = Units {
             em: (!native_font).then_some(size),
             rem: if index == 0 { size } else { initial_rem },
-            ahem: family == Family::Ahem && weight == 400 && doc.loads_ahem,
+            ahem: family == Family::Ahem && weight == 400 && doc.ahem != AhemLoad::Unavailable,
         };
         let line_height = get("line-height")
             .map(|v| LineHeight::compute(v, units))
@@ -546,7 +546,7 @@ fn compute(
                     }
                     continue;
                 }
-                "grid-template-rows" | "grid-template-columns" if subgrid.is_some() => {
+                "grid-template-rows" | "grid-template-columns" if value == "subgrid" => {
                     reading_extras.push_str(&format!("{name}:{value};"));
                     continue;
                 }

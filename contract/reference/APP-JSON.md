@@ -32,7 +32,7 @@ Keep `app.id` stable. It identifies the app in the compiled plan and gives `web_
 - `host.ios.bundleId` sets the bundle identifier for iOS builds and signing. It defaults to `app.id`. Use at least two nonempty parts separated by dots, with ASCII letters, digits or hyphens in each part.
 - `host.android.applicationId` sets the package name for APKs and Play. It defaults to `app.id` with each hyphen replaced by an underscore. An explicit value needs at least two dot-separated parts. Start each with an ASCII letter and use only ASCII letters, digits and underscores.
 
-To publish a web app manifest with a static site, set `start_url` to a path such as `/` and list at least one icon in `icons`. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode` and `icons` when supplied.
+To publish a web app manifest with a static site, set `start_url` to a path such as `/` and list at least one icon in `icons`. The build includes `id`, `name`, `short_name`, `display`, `start_url`, `theme_color`, `background_color`, `launch_handler.client_mode`, `share_target` and `icons` when supplied.
 
 Use the optional `host.web.head` array for extra tags. Omitting it has the same effect as supplying an empty array.
 
@@ -66,7 +66,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types the app can open and the action to run for each. |
-| `share_target` | `{ action, params, method, enctype }` | The `action` path names the receiving route and `params` names the shared fields. Omit this key for iOS. Exact does not build an iOS share extension. |
+| `share_target` | `{ action, params, method, enctype }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. Omit this key for iOS. Exact does not build an iOS share extension. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
@@ -78,6 +78,8 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `background_tasks` | list of `{ id, kind, handler, constraints }` | Background sync tasks. `kind` is `refresh` or `processing`. `handler` names an app source that takes no arguments. `constraints` sets network requirements (`any`, `connected`, `unmetered`) and power flags (`ios.requiresExternalPower`, `android.charging`). iOS derives `UIBackgroundModes` and `BGTaskSchedulerPermittedIdentifiers` from this list and registers the tasks before the first scene connects. See [`@exact/background`](../../modules/PACKAGES.md#exactbackground). |
 
 On iOS, background tasks require a standalone app. Handlers run only bundled bytecode, so the build refuses tasks in an app with `delivery.json`. Declare each handler in Contract with a return type of `unit`, `bool` or `string` and export it from `app.ts`. Return `null`, `true` or `"done"`, respectively, to complete the task. Returning `false` or any other string requests a retry.
+
+An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
 
 ### Tool metadata on iOS
 
@@ -281,7 +283,7 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 
 | Key | Value | What it does |
 |---|---|---|
-| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME`. The trusted web source build checks for undeclared and unused names and takes each value from the environment, then `.env.local`, then `.env` beside `app.json`. The values ship with the app. Keep secrets out of them. |
+| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. The process environment takes precedence over `.env.local`, then `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. The trusted web source build checks undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
 | `rust` | `true`, `false`, a mode or an object | On the web, `module.package` names the Rust logic crate. Rebuild and relaunch after editing app Rust code. The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |

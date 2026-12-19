@@ -267,7 +267,43 @@ refuse lost matches by name, and the ordinary replay names new matches.
   wins. Without a definite opposite line a named span covers one track.
   [CSS Grid 2 §7.2.3](https://www.w3.org/TR/css-grid-2/#repeat-notation)
   and [§8.3.1](https://www.w3.org/TR/css-grid-2/#grid-placement-errors)
-- **Subgrids.** A grid item can share both axes with its parent. The grid
+- **Subgrids.** In a horizontal inline grid with automatic sizes and zero
+  gaps, one subgrid and any peer words can span all the automatic columns.
+  Only the subgrid’s descendants use the interior lines. Keep the
+  inherited column count and the subgrid’s own row alignment. A subgrid
+  with one column can contain a single word. Three letters in 15 px Ahem
+  and one in 30 px Ahem occupy 75 px together. Baseline alignment puts
+  the smaller word 12 px below the larger one.
+
+  A sole child sharing both axes can carry these columns through a
+  complete row template. With no margin, border or padding, it has the
+  same row lines as its parent. Resolve row names where the rows were
+  defined. Require automatic, min-content or fixed pixel rows and
+  refuse placements outside the template.
+
+  Row subgrids in separate columns share a baseline group. A 30 px
+  word moves a 20 px word in another subgrid down by 8 px. Keep the
+  stretched subgrid box and count its outer edges in the row. An
+  automatic column can hold several automatic columns. Fixed inner
+  columns must fill the outer column exactly. A row subgrid with a
+  definite width can hold one word in an implicit column without box
+  edges. A 60 px word overflows a 40 px box and the next column starts
+  40 px across. Refuse vertical edges on a span with an empty last row
+  and non-stretching automatic widths.
+
+  Use unbreakable words with one em per line. Equal font sizes share
+  the same rounding of the ascent. With different sizes, require
+  whole-pixel ascents. A one-word column subgrid needs an automatic
+  row without vertical margins, borders or padding.
+
+  A word above each column can share its boundaries with the row
+  subgrids below. Place the words across their groups of standalone
+  columns and size the tracks together. The intervening grids must
+  have no box edges and just one occupied row among content-sized
+  rows. Keep each wrapper over the full span of the innermost rows,
+  including any implicit rows.
+
+  A grid item can share both axes with its parent. The grid
   solver places the item first, then places its children using the inherited
   track counts. The children share track sizing and first or last baselines
   with items outside the subgrid. An outer edge adds the subgrid’s margin,
@@ -486,7 +522,14 @@ refuse lost matches by name, and the ordinary replay names new matches.
   keep the text and run the original measurement and checker call.
 - **Fonts.** Only the pinned regular Ahem face supplies glyph advances.
   Measuring text requires the Ahem sheet and a checker called after
-  `document.fonts.ready`. Once ready, `ch` uses the pinned face’s zero advance
+  `document.fonts.ready`, with one additional way to verify a static
+  single-axis subgrid. A page load handler can run before the font set
+  is ready. At the start of every checker call, require the sole
+  [font face](https://www.w3.org/TR/css-font-loading-3/#dom-fontface-status)
+  to be Ahem with status `loaded` in both the source and its reading.
+  Observe the face without requesting it or delaying the check.
+
+  Once ready, `ch` uses the pinned face’s zero advance
   (1 em) and `ex` its x-height (0.8 em). A font-size declaration reads its
   parent’s metrics. A non-replaced in-flow inline box requires Ahem even when empty.
   [CSS Values 4 §6.1.1](https://www.w3.org/TR/css-values-4/#font-relative-lengths) ·

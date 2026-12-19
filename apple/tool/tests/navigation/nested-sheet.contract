@@ -4,9 +4,9 @@ type ChainEntry = { number: number?, relation: string?, kinds: string[], frame: 
 type Chain = { available: bool, generation: number, entries: ChainEntry[]? }
 fn entryTop(e: ChainEntry) -> number = match e.insets { case some(i) => i.top, case none => -1 }
 fn entries(c: Chain) -> ChainEntry[] = match c.entries { case some(es) => es, case none => [] }
-fn presenting(e: ChainEntry) -> bool = match e.relation { case some(r) => r == "presenter", case none => false }
+fn related(e: ChainEntry, name: string) -> bool = match e.relation { case some(r) => r == name, case none => false }
 fn ownerTop(c: Chain) -> number = match entries(c).at(0) { case some(e) => entryTop(e), case none => -1 }
-fn presenterTop(c: Chain) -> number = match entries(c).filter(e => presenting(e)).at(0) { case some(e) => entryTop(e), case none => -1 }
+fn relatedTop(c: Chain, name: string) -> number = match entries(c).filter(e => related(e, name)).at(0) { case some(e) => entryTop(e), case none => -1 }
 routes nav:
   home "/":
     form "/form" modal detents="large":
@@ -33,6 +33,6 @@ component App:
         if e.name == "options":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
             column id="nested-probe" width=270 height=100:
-              text `Presenter ${round(presenterTop(chain))}, child ${round(ownerTop(chain))}`
+              text `Presenter ${round(relatedTop(chain, "presenter"))}, child ${round(ownerTop(chain))}, root ${round(relatedTop(chain, "root"))}`
               button press=close:
                 text "Done"
