@@ -1,8 +1,6 @@
 //! Admission helpers for per-node binding checks and repeated box-style summaries.
 use super::*;
-use exact_core::layout_seam::eligibility::{BoxKind, BoxStyle, BoxSummary};
-
-pub(super) const PAGE: usize = 65536;
+use exact_core::layout_seam::eligibility::{BoxKind, BoxSummary};
 
 #[derive(Default, PartialEq)]
 pub(super) struct CheckedBinding {
@@ -29,7 +27,7 @@ const BOX_SLOTS: usize = 512;
 
 pub(super) struct BoxCache {
     slots: [u16; BOX_SLOTS],
-    entries: Vec<(u8, Vec<u32>, BoxStyle, Vec<String>)>,
+    entries: Vec<(u8, Vec<u32>, BoxSummary, Vec<String>)>,
 }
 
 impl BoxCache {
@@ -40,17 +38,18 @@ impl BoxCache {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn inspect_or_cached(
         &mut self,
         cacheable: bool,
         kind: BoxKind,
         direct_child: bool,
         sig: &[u32],
-        zero_minima: bool,
         mut record_gap: impl FnMut(&str),
-        build: impl FnOnce(BoxKind, &mut dyn FnMut(String)) -> BoxStyle,
+        build: impl FnOnce(BoxKind, &mut dyn FnMut(String)) -> BoxSummary,
     ) -> BoxSummary {
+        if !cacheable {
+            return build(kind, &mut |key| record_gap(&key));
+        }
         let kind_bits = u8::from(kind.text)
             | (u8::from(kind.button) << 1)
             | (u8::from(kind.button_box) << 2)
@@ -59,33 +58,29 @@ impl BoxCache {
             | (u8::from(kind.image) << 5)
             | (u8::from(kind.metadata) << 6)
             | (u8::from(kind.image && direct_child) << 7);
-        let mut pos = 0;
-        if cacheable {
-            let h = sig.iter().fold(u64::from(kind_bits), |h, &id| {
-                (h ^ u64::from(id)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
-            });
-            pos = ((h ^ (h >> 31)) as usize) & (BOX_SLOTS - 1);
-            while self.slots[pos] != 0 {
-                let entry = &self.entries[self.slots[pos] as usize - 1];
-                if entry.0 == kind_bits && entry.1 == sig {
-                    entry.3.iter().for_each(|key| record_gap(key));
-                    return entry.2.summary(zero_minima);
-                }
-                pos = (pos + 1) & (BOX_SLOTS - 1);
+        let h = sig.iter().fold(u64::from(kind_bits), |h, &id| {
+            (h ^ u64::from(id)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        });
+        let mut pos = ((h ^ (h >> 31)) as usize) & (BOX_SLOTS - 1);
+        while self.slots[pos] != 0 {
+            let entry = &self.entries[self.slots[pos] as usize - 1];
+            if entry.0 == kind_bits && entry.1 == sig {
+                entry.3.iter().for_each(|key| record_gap(key));
+                return entry.2;
             }
+            pos = (pos + 1) & (BOX_SLOTS - 1);
         }
-        let store = cacheable && self.entries.len() < BOX_SLOTS / 2;
+        let store = self.entries.len() < BOX_SLOTS / 2;
         let mut gaps = Vec::new();
-        let style = build(kind, &mut |key| {
+        let summary = build(kind, &mut |key| {
             record_gap(&key);
             if store {
                 gaps.push(key);
             }
         });
-        let summary = style.summary(zero_minima);
         if store {
             self.slots[pos] = self.entries.len() as u16 + 1;
-            self.entries.push((kind_bits, sig.to_vec(), style, gaps));
+            self.entries.push((kind_bits, sig.to_vec(), summary, gaps));
         }
         summary
     }
