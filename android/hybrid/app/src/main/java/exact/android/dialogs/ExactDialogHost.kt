@@ -1349,7 +1349,7 @@ internal class ExactDialogHost(
                 card.syncGrabber(
                     visible = detentState.grabberVisible,
                     pillArgb = grabberPillArgb(themeState.onSurfaceArgb(darkMode)),
-                    canCycle = detentState.canDragDetents,
+                    canCycle = detentState.canCycle(node.height, availH, density),
                 )
             } else {
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)

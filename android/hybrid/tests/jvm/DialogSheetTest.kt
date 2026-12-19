@@ -84,7 +84,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(true, state.grabberVisible, "auto grabber on 2 stops")
     requireHybridEquals(400, state.currentHeightPx(120f, 800, 2f), "initial medium height")
 
-    requireHybridEquals(true, state.cycleNext(), "cycle to large")
+    requireHybridEquals(true, state.cycleNext(intArrayOf(400, 800)), "cycle to large")
     requireHybridEquals(1, state.selectedIndex, "selected large")
     requireHybridEquals(800, state.currentHeightPx(120f, 800, 2f), "large height")
 
@@ -102,7 +102,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, state.selectedIndex, "reset to index 0 when prior detent disappears")
     requireHybridEquals(480, state.currentHeightPx(120f, 800, 2f), "240dp @ 2x height")
     requireHybridEquals(true, state.grabberVisible, "visible grabber shown on single stop")
-    requireHybridEquals(false, state.cycleNext(), "single-stop cycleNext is no-op")
+    requireHybridEquals(false, state.cycleNext(intArrayOf(480)), "single-stop cycleNext is no-op")
 
     // 5. Drag clamping and release settlement (nearest stop, fling up/down, dismiss gating).
     state.sync("medium large", GRABBER_AUTO)
@@ -123,6 +123,28 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(10, smallHeight, "small viewport keeps a valid drag range")
     requireHybridEquals(-1, state.settleDrag(smallHeight, smallStops, 0f, 2f, true), "short sheet can still dismiss")
     requireHybridEquals(10, clampDragHeightPx(10, intArrayOf(24, 800), true, 800, 2f), "dragging down cannot enlarge a short sheet")
+
+    // A keyboard or a rotation can make fit-content and large coincide.
+    val capped = SheetDetentState().apply { sync("fit-content large", GRABBER_AUTO) }
+    capped.selectIndex(1)
+    val stopsAtCap = capped.resolveStopsPx(400f, 800, 2f)
+    requireHybridEquals(listOf(800, 800), stopsAtCap.toList(), "fit-content reaches large")
+    requireHybridEquals(false, capped.canCycle(400f, 800, 2f), "no handle action for a single height")
+    requireHybridEquals(false, capped.cycleNext(stopsAtCap), "tap keeps the selected stop")
+    for (velocity in listOf(0f, -2400f, 2400f)) {
+        requireHybridEquals(1, capped.settleDrag(790, stopsAtCap, velocity, 2f, true), "release at $velocity keeps large")
+    }
+    requireHybridEquals(-1, capped.settleDrag(400, stopsAtCap, 0f, 2f, true), "dismissal still works")
+    requireHybridEquals(2000, capped.currentHeightPx(400f, 2000, 2f), "large regains full height")
+    requireHybridEquals(true, capped.canCycle(400f, 2000, 2f), "handle action returns with space")
+    requireHybridEquals(true, capped.cycleNext(capped.resolveStopsPx(400f, 2000, 2f)), "wrap to fit-content")
+    requireHybridEquals(0, capped.selectedIndex, "fit-content selected")
+
+    capped.sync("100 400 large", GRABBER_AUTO)
+    capped.selectIndex(1)
+    val partial = capped.resolveStopsPx(400f, 800, 2f)
+    requireHybridEquals(true, capped.cycleNext(partial), "skip equal heights")
+    requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
     fun encodeExdg(grabber: Int, title: String, detents: String): ByteBuffer {

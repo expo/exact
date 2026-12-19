@@ -383,10 +383,19 @@ internal class SheetDetentState {
         return true
     }
 
-    fun cycleNext(): Boolean {
-        if (detents.size <= 1) return false
-        selectedIndex = (selectedIndex + 1) % detents.size
-        return true
+    fun canCycle(contentHeightDp: Float, availHeightPx: Int, density: Float): Boolean {
+        // Detents are ordered. Capping or rounding can make several resolve to one height.
+        fun height(stop: SheetDetent) = resolveDetentHeightPx(stop, contentHeightDp, availHeightPx, density, implicitDefault)
+        return detents.size > 1 && height(detents.first()) != height(detents.last())
+    }
+
+    fun cycleNext(stopsPx: IntArray): Boolean {
+        val current = stopsPx.getOrNull(selectedIndex) ?: return false
+        for (step in 1 until stopsPx.size) {
+            val next = (selectedIndex + step) % stopsPx.size
+            if (stopsPx[next] != current) return selectIndex(next)
+        }
+        return false
     }
 
     /**
@@ -440,6 +449,7 @@ internal class SheetDetentState {
                 bestIdx
             }
         }
+        if (stopsPx.getOrNull(selectedIndex) == stopsPx[targetIndex]) return selectedIndex
         selectedIndex = targetIndex
         return targetIndex
     }
@@ -483,7 +493,7 @@ internal class SheetCardLayout(
             },
         )
         setOnClickListener {
-            if (detentState?.cycleNext() == true) {
+            if (detentState?.cycleNext(resolveStopsPx()) == true) {
                 animateToSelectedDetent()
             }
         }
