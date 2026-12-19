@@ -164,7 +164,7 @@ impl PlatformText {
             alignment: size.alignment,
             field: size.field(),
             single_line_field: size.flags & 32 != 0,
-            markdown: size.flags & 64 != 0,
+            markdown: size.is_markdown(),
             white_space: size.white_space(),
             text_overflow: size.text_overflow(),
             leading: size.leading(),
@@ -310,16 +310,6 @@ impl GridLines {
             height: mul(usize_i32(lines)?, self.font_size)?,
             baseline: self.font_size - self.font_size / 4,
         })
-    }
-}
-
-impl FontSize {
-    pub fn is_no_wrap(self, typography: Option<&crate::style_ir::TypographyRows>) -> bool {
-        match typography.map_or(0, |t| t.whitespace) {
-            2 | 4 => true,
-            0 => matches!(self.white_space(), 1 | 2),
-            _ => false,
-        }
     }
 }
 

@@ -25,7 +25,8 @@ impl CoreLeaf {
         let invariant = if measurer.uses_default_grid() {
             typo.is_some_and(|t| matches!(t.whitespace, 2 | 4))
         } else {
-            self.font.is_no_wrap(typo) && (self.font.white_space() == 1 || cfg!(exact_host_appkit))
+            let ws = self.font.white_space();
+            ws == 1 || (cfg!(exact_host_appkit) && ws == 2)
         };
         if invariant {
             return Some(LayoutUnit::ZERO);
@@ -52,12 +53,9 @@ impl CoreLeaf {
                 return Some(m);
             }
         }
-        floor.and_then(|_| {
-            self.intrinsic
-                .get()
-                .filter(|(n, _)| w.raw() >= n.width)
-                .map(|(n, _)| n)
-        })
+        floor?;
+        let (natural, _) = self.intrinsic.get()?;
+        (w.raw() >= natural.width).then_some(natural)
     }
 }
 

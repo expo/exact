@@ -178,8 +178,9 @@ where
             && !self.view.sites.navigation
             && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
         if direct && !structural {
-            if let (Some(change), Some(last)) = (change.as_ref(), &self.view.last) {
-                if let Some(mut staged) = self.view.sites.update_in_place(
+            if let (Some(change), Some(last)) = (change.as_ref(), &mut self.view.last) {
+                let sites = &self.view.sites;
+                if let Some(mut staged) = sites.update_in_place(
                     core,
                     &self.view.numbers,
                     last,
@@ -187,7 +188,6 @@ where
                     EDITS,
                     self.view.scene.snapshot(),
                 )? {
-                    let last = self.view.last.as_mut().expect("the last projection");
                     let stacking_updates = core::mem::take(&mut staged.stacking_updates);
                     let next = self.view.scene.publish_projected_delta(
                         last,
@@ -206,9 +206,7 @@ where
                         },
                     )?;
                     // A display change can leave the scene identical and skip installation.
-                    self.view
-                        .sites
-                        .update_stacking_inputs(last, &[], stacking_updates);
+                    sites.update_stacking_inputs(last, &[], stacking_updates);
                     return self.finish_native_delta(next);
                 }
             }
@@ -326,25 +324,15 @@ where
             }
             (Some(change), Some(last), _) if !structural => {
                 numbers = self.view.numbers.clone();
-                let kept = self.view.sites.check_stacking_updates(
-                    core,
-                    Some(&numbers),
-                    last,
-                    &change.updated,
-                );
-                let mut next = self.view.sites.update(
-                    core,
-                    &mut numbers,
-                    last,
-                    change.updated,
-                    &self.view.entries,
-                )?;
+                let sites = &self.view.sites;
+                let kept =
+                    sites.check_stacking_updates(core, Some(&numbers), last, &change.updated);
+                let mut next =
+                    sites.update(core, &mut numbers, last, change.updated, &self.view.entries)?;
                 if let Some(changed) = kept {
-                    self.view
-                        .sites
-                        .update_stacking_inputs(&mut next, &[], changed);
+                    sites.update_stacking_inputs(&mut next, &[], changed);
                 } else {
-                    self.view.sites.restack(core, &numbers, &mut next)?;
+                    sites.restack(core, &numbers, &mut next)?;
                 }
                 next
             }
