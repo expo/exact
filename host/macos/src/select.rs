@@ -73,11 +73,7 @@ macro_rules! selection_flags {
                     mac_store, mac_store_package, mac_store_sources, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
-                let mut add = |name, enabled| {
-                    if enabled {
-                        flags.insert(name);
-                    }
-                };
+                let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("image_load", self.image_events.load);
@@ -114,6 +110,7 @@ selection_flags! {
         worker_haptics: false,
         wakelock: false,
         orientationlock: false,
+        audio: false,
         clipboard_writer: false,
         bar_menus: false,
         arrangement: false,
@@ -123,7 +120,7 @@ selection_flags! {
         date_picker: true,
         select_control: false,
         switch_control: false,
-        wall_clock: false,
+        wall_clock: true,
         button_metrics: false,
         root_settings: false,
     }
@@ -487,8 +484,10 @@ pub(crate) fn select_with_modules(
         app_module_views: local_views,
         wakelock: exact_core_plan::wakelock_required(plan),
         orientationlock: false,
+        audio: false,
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         date_picker: selection::date_picker(plan, false, false),
+        wall_clock: selection::reads_wall_clock(plan),
         root_settings: plan.root_settings_required(),
         mac_store: config.store.then(|| "store.rs".into()),
         mac_store_sources: if config.store && config.store_sources.is_empty() {
