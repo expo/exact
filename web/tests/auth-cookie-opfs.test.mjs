@@ -1362,6 +1362,8 @@ for (const engine of Object.keys(engines)) {
     [redirectDuringCheck, edit(), bypass, /applied stale work/],
     [plainRedirect, edit(), bypass, /applied stale work/],
     [lateCheck, edit(), bypass, /applied stale work/],
+    [lateCheck, edit('if(gen===accountGen&&!options.signal.aborted){', 'if(false){'), [], /Timeout/],
+    [redirectDuringCheck, edit('active:[],waiting:[],due:Infinity,next:Infinity,', 'active:[],'), [], /replayed write/],
     [repeatLogin, edit(), bypass, /stale action/],
     [staleSignOut, edit(), bypass, /stale action/],
     [plainSignOut, edit(), bypass, /stale action/],
