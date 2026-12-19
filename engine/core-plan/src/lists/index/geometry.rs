@@ -440,6 +440,22 @@ impl SizeIndex {
         Ok(true)
     }
 
+    /// Overscan includes both outermost positive rows, even when empty rows
+    /// split its interior into several mounted segments.
+    pub(crate) fn window_band(
+        &self,
+        offset: f64,
+        viewport: f64,
+        lead: [f64; 2],
+    ) -> Result<Range<usize>, IndexError> {
+        let offset = self.clamp_offset(offset, viewport)?;
+        let end = (offset + viewport).min(self.total_height());
+        Ok(self.band(
+            (offset - lead[0]).max(0.0),
+            (end + lead[1]).min(self.total_height()),
+        ))
+    }
+
     /// Clamp overscroll and extend the viewport by the requested lead on each side.
     /// A zero-height port can still have pins. Ignore missing pin keys.
     pub fn window_led(
@@ -449,12 +465,7 @@ impl SizeIndex {
         lead: [f64; 2],
         pins: [Option<&str>; 2],
     ) -> Result<Window, IndexError> {
-        let offset = self.clamp_offset(offset, viewport)?;
-        let end = (offset + viewport).min(self.total_height());
-        let overscan = self.band(
-            (offset - lead[0]).max(0.0),
-            (end + lead[1]).min(self.total_height()),
-        );
+        let overscan = self.window_band(offset, viewport, lead)?;
         let extra = usize::from(pins[0].is_some()) + usize::from(pins[1].is_some());
         let mut segments = self.tree.positive_ranges(&overscan, extra);
         if extra != 0 {
@@ -471,11 +482,7 @@ impl SizeIndex {
     /// A host offset includes the leading inset. Allow a viewport of travel
     /// on each side before another report reaches core.
     pub(crate) fn host_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
-        let at = self.clamp_offset(offset - self.leading(), viewport)?;
-        Ok(self.band(
-            (at - viewport).max(0.),
-            (at + 2. * viewport).min(self.total_height()),
-        ))
+        self.window_band(offset - self.leading(), viewport, [viewport; 2])
     }
 
     /// Keep the host and destination bands separate. A large insertion

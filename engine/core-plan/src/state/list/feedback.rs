@@ -1421,37 +1421,19 @@ impl List {
             .into_iter()
             .all(|band| band.is_empty() || index.range_measured(band));
         // Preparation can rearm a consumed edge even when it cannot fire one.
-        let (within_start, within_end) =
-            if handles_start || handles_end || !self.start_armed || !self.edge_armed {
-                let range = index
-                    .window_led(
-                        self.offset,
-                        height,
-                        self.options.margin.resolve(height),
-                        [None, None],
-                    )
-                    .map_err(|_| CoreFault::InvalidPlan)?;
-                let includes = |i| range.segments.iter().any(|r| r.contains(&i));
-                (
-                    includes(0),
-                    index.len().checked_sub(1).is_some_and(includes),
-                )
-            } else {
-                (false, false)
-            };
-        if measured && !within_start {
-            self.start_armed = true;
-        }
-        if measured && !within_end {
-            self.edge_armed = true;
-        }
-        let start_edge = handles_start && self.start_armed && within_start;
-        let end_edge = !start_edge && handles_end && self.edge_armed && within_end;
-        if start_edge {
-            self.start_armed = false;
-        }
-        if end_edge {
-            self.edge_armed = false;
+        let mut reached_start = false;
+        let mut reached = false;
+        if handles_start || handles_end || !self.start_armed || !self.edge_armed {
+            let margin = self.options.margin.resolve(height);
+            let rows = index
+                .window_band(self.offset, height, margin)
+                .map_err(|_| CoreFault::InvalidPlan)?;
+            let start = rows.contains(&0);
+            let end = !rows.is_empty() && rows.end == index.len();
+            reached_start = handles_start && self.start_armed && start;
+            reached = !reached_start && handles_end && self.edge_armed && end;
+            self.start_armed = (self.start_armed || measured && !start) && !reached_start;
+            self.edge_armed = (self.edge_armed || measured && !end) && !reached;
         }
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
@@ -1460,8 +1442,8 @@ impl List {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
             measured: measured && extent == before,
-            reached_start: start_edge,
-            reached: end_edge,
+            reached_start,
+            reached,
         })
     }
 }
