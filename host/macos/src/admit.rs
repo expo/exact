@@ -64,9 +64,7 @@ fn presentation_refusals(plan: &Plan, is_origin: bool) -> (Vec<MacosAdmissionRef
     );
     if is_origin {
         report(
-            exact_core_link::video_control_bindings(plan)
-                .map(AdmissionSite::Binding)
-                .collect(),
+            exact_core_link::video_control_sites(plan).collect(),
             "video-controls",
             "macOS Origin products do not yet present native video playback controls (`controls`)",
             "set `controls=false` or remove `controls` in a macOS Origin app",

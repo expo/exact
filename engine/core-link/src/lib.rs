@@ -48,7 +48,7 @@ pub use predicates::{
     plan_uses_images, plan_uses_material, plan_uses_native_tab_bar, plan_uses_native_views,
     plan_uses_open_window, plan_uses_paragraphs, plan_uses_refresh, plan_uses_scroll_edge,
     plan_uses_set_scheme, plan_uses_standalone_translate, plan_uses_vectors, plan_uses_video,
-    plan_uses_video_controls, plan_uses_window_commands, refresh_sites, video_control_bindings,
+    plan_uses_video_controls, plan_uses_window_commands, refresh_sites, video_control_sites,
 };
 pub use style::paint_values::{
     animation_bindings, plan_uses_animations, plan_uses_box_shadow, plan_uses_foreground_blur,
@@ -182,13 +182,7 @@ pub const DYNAMIC: Links = Links {
     )),
     theme: Some(development::dynamic_theme(exact_core_plan::THEME)),
     columns: Some(&exact_core_plan::TAB_COLUMNS),
-    native: Some(
-        const {
-            &NativeTables::select::<{ u8::MAX }>()
-                .with_selection(true, true)
-                .with_sheet_headers()
-        },
-    ),
+    native: Some(&NativeTables::DYNAMIC),
 };
 
 /// Dynamic links rejecting platform colour roles for literal-colour product admission
