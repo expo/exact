@@ -5891,6 +5891,10 @@
     [
       "scroll-drag-start",
       40
+    ],
+    [
+      "toggle",
+      41
     ]
   ],
   "native_field_events": [],
