@@ -122,8 +122,13 @@ final class FieldChecks {
     if let draft = host.views.values.compactMap({ $0 as? UITextField }).first(where: {
       $0.accessibilityLabel == "Draft"
     }) {
+      draft.semanticContentAttribute = direction
+      draft.layoutIfNeeded()
       if stage == 0 { draft.text = "local edit" }
-      comparisons += 3
+      comparisons += 4
+      if draft.effectiveUserInterfaceLayoutDirection != (rtl ? .rightToLeft : .leftToRight) {
+        failures.append("stage \(stage) wrong draft direction")
+      }
       if (draft is UISearchTextField) != (stage == 1) {
         failures.append("stage \(stage) wrong editor class")
       }
