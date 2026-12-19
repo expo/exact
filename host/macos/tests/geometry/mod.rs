@@ -13,6 +13,7 @@ fn callbacks_reach_the_displayed_window() {
   state visibility = ""
   state hidden = ""
   action measure(w: number, h: number):
+    setPageZoom(1.25)
     size = `${w}x${h}`
   action see(e: IntersectionObserverEntry):
     visibility = e.isIntersecting ? `inside ${e.intersectionRatio}` : "outside"

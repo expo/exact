@@ -21,7 +21,7 @@ macro_rules! selection_flags {
         swift { $($flag:ident: $enabled:literal $(=> $name:literal)?,)* }
     ) => {
         /// Resolved single-archive build selection for a macOS Core product (`P11`).
-        #[derive(Clone, Debug)]
+        #[derive(Clone, Debug, Default)]
         pub struct SelectedPlan {
             pub archive_plan: CoreArchivePlan,
             pub worker_font_weights: Vec<u32>,
@@ -206,6 +206,7 @@ selection_flags! {
         open_url: true,
         reveal: true,
         window_commands: true,
+        page_zoom: true,
         nav_chrome: true => "macosHasNavChrome",
         navigation_scroll: true,
         header_search: true,
@@ -297,6 +298,10 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
     )
 }
 
+pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == exact_core_plan::PAGE_ZOOM_COMMAND)
+}
+
 pub(crate) fn select_with_modules(
     plan: &Plan,
     config: &MacosAppConfig,
@@ -304,27 +309,29 @@ pub(crate) fn select_with_modules(
     local_views: bool,
     app_modules: bool,
 ) -> SelectedPlan {
-    let vectors = selection::native(plan, "Svg");
-    let images = selection::native(plan, "Image") || vectors;
-    let custom_fonts = exact_core_link::plan_uses_custom_fonts(plan);
-    let typography =
-        selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
-    let reveal = exact_core_link::plan_uses_element_scroll(plan);
-    let share = exact_core_plan::any_command(plan, |name, _| name == "share");
-    let open_url = exact_core_plan::open_url_required(plan);
-    let host_commands =
-        exact_core_link::plan_uses_host_commands(plan) || reveal || share || open_url;
-    let multi_window = exact_core_link::plan_uses_open_window(plan)
+    let mut s = SelectedPlan {
+        vectors: selection::native(plan, "Svg"),
+        custom_fonts: exact_core_link::plan_uses_custom_fonts(plan),
+        typography: selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan),
+        ..Default::default()
+    };
+    let images = selection::native(plan, "Image") || s.vectors;
+    s.reveal = exact_core_link::plan_uses_element_scroll(plan);
+    s.share = exact_core_plan::any_command(plan, |name, _| name == "share");
+    s.open_url = exact_core_plan::open_url_required(plan);
+    s.host_commands =
+        exact_core_link::plan_uses_host_commands(plan) || s.reveal || s.share || s.open_url;
+    s.multi_window = exact_core_link::plan_uses_open_window(plan)
         || !plan.route_windows.is_empty()
         || plan_uses_window_links(plan);
-    let scene_admission = selection::native(plan, "Head")
+    s.scene_admission = selection::native(plan, "Head")
         || selection::landmarks(plan)
         || selection::colour_scopes(plan)
         || exact_core_link::plan_uses_set_scheme(plan);
-    let appearance = selection::appearance(plan);
-    let visual_effects = selection::visual_effects(plan);
-    let snap = selection::snap(plan);
-    let dialog_commands = exact_core_link::dialog_commands_required(plan);
+    s.appearance = selection::appearance(plan);
+    s.visual_effects = selection::visual_effects(plan);
+    s.snap = selection::snap(plan);
+    s.dialog_commands = exact_core_link::dialog_commands_required(plan);
     use PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
     let has_props = |props: &[PropId]| selection::native_property(plan, props);
     let has_prop = |prop| has_props(&[prop]);
@@ -332,123 +339,140 @@ pub(crate) fn select_with_modules(
     use exact_plan::EventKind::*;
     let handles =
         |events: &[exact_plan::EventKind]| plan.handlers.iter().any(|h| events.contains(&h.event));
-    let toggle_events = handles(&[Toggle]);
-    let context_menus = context_popover || handles(&[Contextmenu]);
-    let tooltips = has_prop(PropId::Title);
-    let tab_indices = has_prop(PropId::TabIndex);
-    let return_presses = has_prop(PropId::ReturnPresses);
-    let retain_focus = has_prop(PropId::RetainFocus);
-    let shortcuts = has_prop(PropId::AccessibilityKeyShortcuts);
-    let menus =
-        shortcuts || has_props(&[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys]);
-    let dialogs = selection::alerts(plan) || dialog_commands || toggle_events || context_popover;
-    let form_controls = plan_uses_form_controls(plan);
-    let nav_chrome = selection::navigation_chrome(plan);
-    let hrefs = selection::hrefs(plan);
-    let material = exact_core_link::plan_uses_material(plan);
-    let box_shadow = exact_core_link::plan_uses_box_shadow(plan);
-    let fades = exact_core_link::plan_uses_animations(plan);
-    let (layout_transitions, transitions, transform) = selection::appkit::motion(plan);
-    let native_views = local_views || exact_core_link::plan_uses_native_views(plan);
-    let webview = crate::reader::selected(plan);
-    let reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
-    let video = exact_core_link::plan_uses_video(plan);
-    let video_controls = video && exact_core_link::plan_uses_video_controls(plan);
-    let (window_content_insets, screen_insets) = selection::appkit_window_insets(plan);
-    let system_scheme = selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]);
-    let viewport =
-        system_scheme || window_content_insets || screen_insets || selection::appkit_viewport(plan);
-    let mouse_press = plan.takes_mouse_record();
+    s.toggle_events = handles(&[Toggle]);
+    s.context_menus = context_popover || handles(&[Contextmenu]);
+    s.tooltips = has_prop(PropId::Title);
+    s.tab_indices = has_prop(PropId::TabIndex);
+    s.return_presses = has_prop(PropId::ReturnPresses);
+    s.retain_focus = has_prop(PropId::RetainFocus);
+    s.shortcuts = has_prop(PropId::AccessibilityKeyShortcuts);
+    s.menus =
+        s.shortcuts || has_props(&[PropId::MenuPlacement, PropId::MenuRemove, PropId::MenuKeys]);
+    s.dialogs = selection::alerts(plan) || s.dialog_commands || s.toggle_events || context_popover;
+    s.form_controls = plan_uses_form_controls(plan);
+    s.nav_chrome = selection::navigation_chrome(plan);
+    s.hrefs = selection::hrefs(plan);
+    s.material = exact_core_link::plan_uses_material(plan);
+    s.box_shadow = exact_core_link::plan_uses_box_shadow(plan);
+    s.fades = exact_core_link::plan_uses_animations(plan);
+    (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
+    s.native_views = local_views || exact_core_link::plan_uses_native_views(plan);
+    s.webview = crate::reader::selected(plan);
+    s.reader_loads = crate::reader::listeners(plan, exact_plan::EventKind::Load);
+    s.video = exact_core_link::plan_uses_video(plan);
+    s.page_zoom = uses_page_zoom(plan);
+    s.video_controls = s.video && exact_core_link::plan_uses_video_controls(plan);
+    (s.window_content_insets, s.screen_insets) = selection::appkit_window_insets(plan);
+    s.system_scheme = selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"]);
+    s.viewport = s.page_zoom
+        || s.system_scheme
+        || s.window_content_insets
+        || s.screen_insets
+        || selection::appkit_viewport(plan);
+    s.mouse_press = plan.takes_mouse_record();
     let has_style = |id: StyleId| {
         plan.bindings
             .iter()
             .any(|b| b.kind == exact_plan::BindingKind::Style && b.id == id as u16)
     };
-    let pointer =
-        handles(&[Pan, Pointerdown, Pointermove, Pointerup]) || has_style(StyleId::Cursor);
-    let hover = handles(&[Hover]);
-    let key_capture = handles(&[Keycapture]);
-    let field_keys = key_capture || handles(&[Key, Focus, Blur, Focusin, Focusout]);
+    s.pointer = handles(&[Pan, Pointerdown, Pointermove, Pointerup]) || has_style(StyleId::Cursor);
+    s.hover = handles(&[Hover]);
+    s.key_capture = handles(&[Keycapture]);
+    s.field_keys = s.key_capture || handles(&[Key, Focus, Blur, Focusin, Focusout]);
     let text_input_has = |prop| node_has(plan, NodeType::TextInput, prop);
     let markdown_reader = node_has(plan, NodeType::Text, PropId::Markup);
-    let markdown_editor = text_input_has(PropId::Markup);
-    let focus_ring_override = config.store || exact_core_plan::uses_focus_ring_override(plan);
-    let growing_textarea = selection::growing_textarea(plan);
-    let image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
+    s.markdown_editor = text_input_has(PropId::Markup);
+    s.focus_ring_override = config.store || exact_core_plan::uses_focus_ring_override(plan);
+    s.growing_textarea = selection::growing_textarea(plan);
+    s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
     let geometry_observers = handles(&[Resize, Intersect]);
-    let native_input = hover || pointer || mouse_press || field_keys || geometry_observers;
-    let scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
-    let scroll_geometry = selection::geometry_scroll(plan);
-    let shown = native_views || dialogs || form_controls || context_menus || native_input || hrefs;
-    let native_hints = shown
+    let native_input = s.hover || s.pointer || s.mouse_press || s.field_keys || geometry_observers;
+    s.scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
+    s.scroll_geometry = selection::geometry_scroll(plan);
+    let shown = s.native_views
+        || s.dialogs
+        || s.form_controls
+        || s.context_menus
+        || native_input
+        || s.hrefs;
+    s.native_hints = shown
         || !plan.route_inspectors.is_empty()
-        || scroll_geometry
-        || scroll_policy
-        || image_events.any()
-        || growing_textarea
-        || focus_ring_override
+        || s.scroll_geometry
+        || s.scroll_policy
+        || s.image_events.any()
+        || s.growing_textarea
+        || s.focus_ring_override
         || markdown_reader
-        || markdown_editor
+        || s.markdown_editor
         || selection::native_hints(plan)
         || text_input_has(PropId::Type)
-        || menus
-        || tooltips
-        || tab_indices
-        || return_presses
-        || retain_focus
-        || scene_admission
-        || host_commands
-        || visual_effects
-        || snap
-        || nav_chrome
-        || material
-        || box_shadow
-        || fades
-        || transform
-        || webview
-        || video
-        || viewport;
-    let scroll = selection::native(plan, "Scroll");
-    let field = selection::native(plan, "Field");
-    let textarea = selection::textarea(plan);
-    let tier2 = selection::needs_tier2_text(plan);
-    let test_identifiers = selection::test_identifiers(plan);
-    let router = plan.router.is_some();
-    let clock = selection::clock(plan);
-    let captured = CapturedInputs::for_plan(plan, clock || dialog_commands, scroll, false, shown);
-    let transport = !plan.fetches.is_empty();
-    let piece = match captured {
-        Some(c) if c.clock || scroll || native_input || dialog_commands => "inputs",
+        || s.menus
+        || s.tooltips
+        || s.tab_indices
+        || s.return_presses
+        || s.retain_focus
+        || s.scene_admission
+        || s.host_commands
+        || s.visual_effects
+        || s.snap
+        || s.nav_chrome
+        || s.material
+        || s.box_shadow
+        || s.fades
+        || s.transform
+        || s.webview
+        || s.video
+        || s.viewport;
+
+    s.scroll = selection::native(plan, "Scroll");
+    s.field = selection::native(plan, "Field");
+    s.textarea = selection::textarea(plan);
+    s.tier2 = selection::needs_tier2_text(plan);
+    s.test_identifiers = selection::test_identifiers(plan);
+    s.router = plan.router.is_some();
+    s.clock = selection::clock(plan);
+    s.captured =
+        CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);
+    s.transport = !plan.fetches.is_empty();
+    let piece = match s.captured {
+        Some(c) if c.clock || s.scroll || native_input || s.dialog_commands => "inputs",
         Some(_) => "shown",
-        None if transport => "transport",
+        None if s.transport => "transport",
         None => "session",
     };
-    let catalogue = scene_catalogue(vectors, scene_admission, native_hints, typography, images);
+    let catalogue = scene_catalogue(
+        s.vectors,
+        s.scene_admission,
+        s.native_hints,
+        s.typography,
+        images,
+    );
     let development = !release;
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
-    let bound_path = vectors
+    let bound_path = s.vectors
         && (0..plan.nodes.len() as u32).any(|i| exact_vector::lower::has_bound_path(plan, i));
-    let mut archive_plan = CoreArchivePlan {
+
+    s.archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
         development,
         catalogue,
         piece: piece.to_owned(),
         images,
-        tier2,
+        tier2: s.tier2,
         literal_colours: true,
         debug_info: release,
         appkit_host: true,
         mac_markdown: markdown_reader,
         geometry_observers,
-        host_requires_std: webview
+        host_requires_std: s.webview
             || markdown_reader
-            || markdown_editor
-            || custom_fonts
-            || multi_window
-            || host_commands
-            || test_identifiers,
+            || s.markdown_editor
+            || s.custom_fonts
+            || s.multi_window
+            || s.host_commands
+            || s.test_identifiers,
         ibex_carrier,
         app_modules,
         app_module_views: local_views,
@@ -468,169 +492,98 @@ pub(crate) fn select_with_modules(
         },
         ..Default::default()
     };
-    let no_std = archive_plan.uses_no_std();
+
+    s.no_std = s.archive_plan.uses_no_std();
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
-    let virtual_lists = scroll && exact_core_plan::lists::uses_window(plan);
-    let worker_engine = config.worker_engine
+    s.virtual_lists = s.scroll && exact_core_plan::lists::uses_window(plan);
+    s.worker_engine = config.worker_engine
         && release
-        && scroll
-        && !no_std
-        && (virtual_lists || config.workspace.is_some());
+        && s.scroll
+        && !s.no_std
+        && (s.virtual_lists || config.workspace.is_some());
     let keys = exact_core_plan::native_tables::key_listeners(plan);
-    let keyboard = key_capture || shortcuts || keys.any;
-    let editor_keys = field && key_capture || keys.editor;
-    let select_text =
-        host_commands && exact_core_plan::any_command(plan, |name, _| name == "selectText");
-    let replace_text =
-        field && exact_core_plan::any_command(plan, |name, _| name == "setRangeText");
-    let can_focus = select_text
-        || replace_text
+    let keyboard = s.key_capture || s.shortcuts || keys.any;
+    s.editor_keys = s.field && s.key_capture || keys.editor;
+    s.select_text =
+        s.host_commands && exact_core_plan::any_command(plan, |name, _| name == "selectText");
+    s.replace_text =
+        s.field && exact_core_plan::any_command(plan, |name, _| name == "setRangeText");
+    let can_focus = s.select_text
+        || s.replace_text
         || selection::autofocus(plan)
-        || (host_commands
+        || (s.host_commands
             && exact_core_plan::any_command(plan, |name, argc| name == "focus" && argc != 0));
-    let keyboard_focus = keyboard && can_focus;
-    let prepare_editor = keyboard_focus && field && uses_shared_editor(plan);
+    s.prepare_editor = keyboard && can_focus && s.field && uses_shared_editor(plan);
     // A handler can remove its editor or change the first eligible listener
     // without issuing a focus command.
-    let ordered_keys = worker_engine
+    s.ordered_keys = s.worker_engine
         && keyboard
         && (can_focus
-            || editor_keys
-            || (shortcuts && (field || keys.any))
+            || s.editor_keys
+            || (s.shortcuts && (s.field || keys.any))
             || keys.multiple
-            || (host_commands
+            || (s.host_commands
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
-    archive_plan.mac_reader = worker_engine && webview;
-    SelectedPlan {
-        worker_engine,
-        archive_plan,
-        typography,
-        custom_fonts,
-        worker_font_weights: worker_font_weights(plan),
-        font_families: custom_fonts || markdown_reader || has_style(StyleId::FontFamily),
-        native_hints,
-        scene_admission,
-        caret_color: field && has_style(StyleId::CaretColor),
-        appearance,
-        visual_effects,
-        snap,
-        scroll_indicators: selection::scroll_indicators(plan),
-        scroll_policy,
-        scroll_positions: has_props(&[PropId::ScrollLeft, PropId::ScrollTop]),
-        scroll_geometry,
-        pinned_headers: scroll && selection::pinned_headers(plan),
-        grouped_rows: plan
-            .bindings
-            .iter()
-            .any(|b| exact_core_plan::presentation::grouped_row(&b)),
-        scroll,
-        virtual_lists,
-        viewport,
-        system_scheme,
-        window_content_insets,
-        screen_insets,
-        native_chain: selection::native_chain(plan),
-        opening_cover: worker_engine
-            && viewport
-            && exact_core_plan::native_tables::opening_viewport_cover(plan),
-        keep_running: config.window.keep_running,
-        accessory: config.accessory,
-        window_name: selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
-        window_page: plan
-            .resources
-            .iter()
-            .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
-        symbol_paint: has_style(StyleId::SymbolRendering),
-        image_events,
-        image_edges: has_prop(PropId::SafeAreaExtend),
-        field,
-        recipient_fields: text_input_has(PropId::Multiple),
-        markdown_editor,
-        textarea,
-        growing_textarea,
-        form_controls,
-        tab_strips: plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected),
-        radio_strips: plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked),
-        choice_states: has_props(&[
-            AccessibilityChecked,
-            AccessibilityPressed,
-            AccessibilitySelected,
-        ]),
-        vectors,
-        vector_metrics: vectors && exact_core_plan::native_tables::bound_vector_metrics(plan),
-        transport,
-        clock,
-        frame_timers: plan.timers.iter().any(|t| t.frame),
-        heading: selection::heading(plan),
-        test_identifiers,
-        router,
-        route_inspectors: !plan.route_inspectors.is_empty(),
-        route_sheets: router && selection::route_sheets(plan),
-        menus,
-        dock: menus && plan_uses_menu_placement(plan, "dock"),
-        status_items: menus && plan_uses_menu_placement(plan, "status"),
-        tooltips,
-        tab_indices,
-        return_presses,
-        retain_focus,
-        dialogs,
-        dialog_commands,
-        toggle_events,
-        shortcuts,
-        opening_keys: worker_engine && (keyboard || can_focus),
-        ordered_keys,
-        prepare_editor,
-        select_text,
-        replace_text,
-        context_menus,
-        multi_window,
-        host_commands,
-        share,
-        open_url,
-        reveal,
-        window_commands: exact_core_link::plan_uses_window_commands(plan),
-        nav_chrome,
-        navigation_scroll: nav_chrome && scroll && (viewport || has_prop(PropId::NavigationScroll)),
-        header_search: nav_chrome && field && selection::header_search(plan),
-        hrefs,
-        drag_links: selection::drag_links(plan),
-        local_drops: selection::local_drops(plan),
-        spring_links: has_prop(PropId::Springload),
-        material,
-        box_shadow,
-        gradient: exact_core_link::plan_uses_gradient(plan),
-        text_selection: exact_core_plan::uses_text_selection(plan),
-        inline_paragraphs: markdown_reader || selection::inline_paragraphs(plan),
-        transform,
-        fades,
-        transitions,
-        layout_transitions,
-        hover,
-        pointer,
-        mouse_press,
-        field_keys,
-        key_capture,
-        editor_keys,
-        focus_ring_override,
-        video,
-        video_controls,
-        webview,
-        prewarm_reader: webview && config.prewarm_reader,
-        reader_loads,
-        reader_messages: crate::reader::listeners(plan, exact_plan::EventKind::Message),
-        reader_closes: crate::reader::listeners(plan, exact_plan::EventKind::Close),
-        native_views,
-        launch: config.launch.clone(),
-        world_selector: exact_apple_tool::build::world_surface_selector(plan, "world"),
-        worlds: false,
-        origin: false,
-        workspace: config.workspace.is_some(),
-        captured,
-        styled_measure: !no_std,
-        no_std,
-        tier2,
-    }
+    s.archive_plan.mac_reader = s.worker_engine && s.webview;
+
+    s.worker_font_weights = worker_font_weights(plan);
+    s.font_families = s.custom_fonts || markdown_reader || has_style(StyleId::FontFamily);
+    s.caret_color = s.field && has_style(StyleId::CaretColor);
+    s.scroll_indicators = selection::scroll_indicators(plan);
+    s.scroll_positions = has_props(&[PropId::ScrollLeft, PropId::ScrollTop]);
+    s.pinned_headers = s.scroll && selection::pinned_headers(plan);
+    s.grouped_rows = plan
+        .bindings
+        .iter()
+        .any(|b| exact_core_plan::presentation::grouped_row(&b));
+    s.native_chain = selection::native_chain(plan);
+    s.opening_cover = s.worker_engine
+        && s.viewport
+        && exact_core_plan::native_tables::opening_viewport_cover(plan);
+    s.keep_running = config.window.keep_running;
+    s.accessory = config.accessory;
+    s.window_name = selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]);
+    s.window_page = plan
+        .resources
+        .iter()
+        .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None));
+    s.symbol_paint = has_style(StyleId::SymbolRendering);
+    s.image_edges = has_prop(PropId::SafeAreaExtend);
+    s.recipient_fields = text_input_has(PropId::Multiple);
+    s.tab_strips = plan_uses_segments(plan, "tablist", "tab", AccessibilitySelected);
+    s.radio_strips = plan_uses_segments(plan, "radiogroup", "radio", AccessibilityChecked);
+    s.choice_states = has_props(&[
+        AccessibilityChecked,
+        AccessibilityPressed,
+        AccessibilitySelected,
+    ]);
+    s.vector_metrics = s.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan);
+    s.frame_timers = plan.timers.iter().any(|t| t.frame);
+    s.heading = selection::heading(plan);
+    s.route_inspectors = !plan.route_inspectors.is_empty();
+    s.route_sheets = s.router && selection::route_sheets(plan);
+    s.dock = s.menus && plan_uses_menu_placement(plan, "dock");
+    s.status_items = s.menus && plan_uses_menu_placement(plan, "status");
+    s.opening_keys = s.worker_engine && (keyboard || can_focus);
+    s.window_commands = exact_core_link::plan_uses_window_commands(plan);
+    s.navigation_scroll =
+        s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
+    s.header_search = s.nav_chrome && s.field && selection::header_search(plan);
+    s.drag_links = selection::drag_links(plan);
+    s.local_drops = selection::local_drops(plan);
+    s.spring_links = has_prop(PropId::Springload);
+    s.gradient = exact_core_link::plan_uses_gradient(plan);
+    s.text_selection = exact_core_plan::uses_text_selection(plan);
+    s.inline_paragraphs = markdown_reader || selection::inline_paragraphs(plan);
+    s.prewarm_reader = s.webview && config.prewarm_reader;
+    s.reader_messages = crate::reader::listeners(plan, exact_plan::EventKind::Message);
+    s.reader_closes = crate::reader::listeners(plan, exact_plan::EventKind::Close);
+    s.launch = config.launch.clone();
+    s.world_selector = exact_apple_tool::build::world_surface_selector(plan, "world");
+    s.workspace = config.workspace.is_some();
+    s.styled_measure = !s.no_std;
+    s
 }

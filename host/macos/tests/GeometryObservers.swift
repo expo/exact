@@ -280,6 +280,11 @@ final class SessionView: SessionViewBase {
   host.expect([])
   host.frame.size = CGSize(width: 100, height: 350)
   host.expect(["0,0.0"])
+  // Page zoom changes the logical viewport without changing the window frame.
+  host.setBoundsSize(CGSize(width: 150, height: 525))
+  host.expect(["1,1.0"])
+  host.setBoundsSize(host.frame.size)
+  host.expect(["0,0.0"])
   precondition(host.scene.header.revision == 1)
 }
 
