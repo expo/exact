@@ -582,7 +582,7 @@ fn missing_native_features_prevent_reuse() {
     let host = dynamic_dev_selection("14.0");
     assert!(host.video);
     assert!(host.dialog_commands);
-    assert!(host.textarea_selection);
+    assert!(host.field_selection);
     assert!(!host.archive_plan.delivery_check);
     assert!(host.archive_plan.appkit_host);
     assert!(host.capabilities().contains("core.bound_path"));

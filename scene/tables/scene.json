@@ -5922,8 +5922,12 @@
       41
     ],
     [
-      "field-selection",
+      "selection-change",
       44
+    ],
+    [
+      "range-replacement",
+      45
     ]
   ],
   "geometry_events": [

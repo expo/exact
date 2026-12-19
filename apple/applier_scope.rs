@@ -24,7 +24,6 @@ const NON_APPLIER: &[&str] = &[
     "ScrollButton.swift",
     "DeleteDismissal.swift",
     // Input callbacks read the current scene. TextArea.swift applies the field revision.
-    "FieldSelection.swift",
     "TextAreaSelection.swift",
     "LinkOffer.swift",
     "WindowHost.swift",

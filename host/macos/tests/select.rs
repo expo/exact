@@ -484,7 +484,7 @@ fn textarea_selection_links_only_for_an_observed_editor() {
         .unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
         let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.textarea_selection, observed);
+        assert_eq!(selected.field_selection, observed);
         if observed {
             assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         }

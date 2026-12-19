@@ -488,7 +488,6 @@ impl super::swift_hooks::SwiftHooks {
             (keyboard, "KeyboardHost"),
             (self.textarea, "TextArea"),
             (self.growing_textarea, "GrowingTextArea"),
-            (self.textarea_selection, "FieldSelection"),
             (self.textarea_selection, "TextAreaSelection"),
             (self.padded_fields, "InsetTextField"),
             (self.search_field, "SearchField"),

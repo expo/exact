@@ -187,7 +187,6 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.video_controls, "VideoControls"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
-        (s.textarea_selection, "TextAreaSelection"),
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
         (s.archive_plan.images, "Images"),
@@ -205,7 +204,6 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
-        (s.textarea_selection, "apple/swift/FieldSelection.swift"),
         (
             s.webview,
             "modules/packages/webview/swift/ExactWebView.swift",
@@ -1003,7 +1001,6 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     let apple = root().join("apple");
     for source in [
         "swift/Clock.c",
-        "swift/FieldSelection.swift",
         "include/Clock.h",
         "include/Session.h",
         "transport/Carrier.h",

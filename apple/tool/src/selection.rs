@@ -597,8 +597,7 @@ pub(crate) use fields::{
     DatePickers,
 };
 
-/// Selects the observer and field hints on both Apple hosts.
-pub fn textarea_selection(plan: &exact_plan::Plan) -> bool {
+pub(crate) fn textarea_selection(plan: &exact_plan::Plan) -> bool {
     field_handles(plan, exact_plan::EventKind::Selectionchange)
 }
 

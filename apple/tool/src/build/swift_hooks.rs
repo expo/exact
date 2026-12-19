@@ -92,9 +92,8 @@ const uint8_t *exact_session_stress_reflow(void *, float, float, float, uint32_t
 #[path = "gesture_hooks.rs"]
 mod gesture_hooks;
 pub(super) use exact_apple_stamp::gesture::needs_gesture_bridge;
-pub(super) use gesture_hooks::{
-    is_gesture_commit, plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER,
-};
+pub(crate) use gesture_hooks::is_gesture_commit;
+pub(super) use gesture_hooks::{plan_uses_gesture_commits, GESTURE_BRIDGE_C_HEADER};
 
 impl SwiftHooks {
     pub(super) fn configure_window_hosts(
@@ -1012,6 +1011,9 @@ impl SwiftHooks {
                 "@inline(__always) func drawsItsOwnText(_ view: UIView) -> Bool {{ {} }}",
                 owners.join(" || ")
             );
+        }
+        if self.field && !self.textarea_selection {
+            out.push_str("struct TextAreaSelections { @inline(__always) func observe(_ area: UITextView) {} }\n");
         }
         if self.field && self.textarea {
             out.push_str(

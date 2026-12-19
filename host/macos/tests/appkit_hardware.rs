@@ -273,6 +273,8 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         &source[start..end],
         include_str!("../../../apple/selection/TextReplacement.swift"),
         include_str!("../swift/ReplaceText.swift"),
+        include_str!("../swift/PlainReplacement.swift"),
+        include_str!("FieldSelectionStub.swift"),
         include_str!("Replacement.swift"),
         include_str!("../swift/MarkdownImages.swift"),
         include_str!("ImageReplacement.swift"),
@@ -1363,7 +1365,6 @@ fn build_window_fixture(
         (menus, "Menus"),
         (selected.field, "DragDrop"),
         (selected.field, "Field"),
-        (selected.textarea_selection, "TextAreaSelection"),
         (selected.recipient_fields, "Recipients"),
         (selected.workspace, "Workspace"),
         (selected.workspace, "Documents"),
@@ -1389,9 +1390,6 @@ fn build_window_fixture(
     }
     if selected.box_shadow && selected.native_hints {
         compile.args([host.join("BoxShadow.swift"), work.join("ShadowWire.swift")]);
-    }
-    if selected.textarea_selection {
-        compile.arg(ws.join("apple/swift/FieldSelection.swift"));
     }
     if selected.tier2 {
         compile.arg(ws.join("apple/selection/GlyphLayout.swift"));

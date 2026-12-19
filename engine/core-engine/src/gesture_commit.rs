@@ -1,4 +1,3 @@
-use exact_core_plan::input_record;
 use exact_plan::Value;
 
 /// Recheck the mounted branch at action delivery. A queued release can outlive an id or style change.
@@ -52,21 +51,6 @@ pub(super) fn mouse(value: &str) -> Option<Value> {
         return None;
     }
     Some(exact_core_plan::mouse_record(flags as u8, x, y, detail))
-}
-
-/// The high and low words hold UTF-16 offsets into the observed text.
-/// A selection change reports the source without writing to the field.
-pub(super) fn field_selection(request: u64, value: &str) -> Option<Value> {
-    let (start, end) = ((request >> 32) as u32, request as u32);
-    let mut chars = value.chars();
-    // Walk the prefix and range once. A cut through a surrogate pair underflows.
-    for mut units in [start, end.checked_sub(start)?] {
-        while units > 0 {
-            units = units.checked_sub(chars.next()?.len_utf16() as u32)?;
-        }
-    }
-    let range = start as usize..end as usize;
-    Some(input_record(&Value::str(value), false, range, "", None))
 }
 
 pub(super) fn parse_core_gesture_commit(

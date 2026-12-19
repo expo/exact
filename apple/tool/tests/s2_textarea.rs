@@ -81,7 +81,7 @@ import Foundation
 import UIKit
 
 enum SceneTable: UInt32 { case fieldhints = 1, textcolour = 2, fieldinsets = 3 }
-enum SceneNativeEvent: UInt32 { case focus = 4, blur = 5, fieldselection = 44 }
+enum SceneNativeEvent: UInt32 { case focus = 4, blur = 5, selectionchange = 44 }
 enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
   static let editable: UInt32 = 1 << 1
@@ -210,6 +210,7 @@ final class SessionView: UIView {
   var changeDrafts: [UInt32: FieldChangeDraft] = [:]
   var composingFields: [UInt32: FieldComposition] = [:]
   var postedRuns = 0
+  let textAreaSelections = TextAreaSelections()
   var selections: [(UInt32, UInt64, String)] = []
   var acknowledgement: CFRunLoopObserver?
 
@@ -241,7 +242,7 @@ final class SessionView: UIView {
     _ = deliverText(shown, delivered, capture: capture)
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent, request: UInt64, value: String) {
-    if kind == .fieldselection { selections.append((target.target.node, request, value)) }
+    if kind == .selectionchange { selections.append((target.target.node, request, value)) }
   }
   func nativeInput(_ target: NativeTarget, _ kind: SceneNativeEvent) {
     g_posted_focus.append((target.target.node, kind))
@@ -645,8 +646,14 @@ struct TextAreaProbeMain {
     check(host.selections.isEmpty, "a recycled editor posted its old selection")
     host.textViewDidChangeSelection(area)
     settleSelection()
-    check(host.selections.last?.0 == 2 && host.selections.last?.1 == 0x100000003
-      && host.selections.last?.2 == "B🌊c", "textarea selection must carry UTF-16 offsets and source")
+    let first = host.selections.last
+    check(host.selections.count == 1 && first?.0 == 2 && (first?.1 ?? 0) > 0
+      && first?.2 == "1 3 none change\nB🌊c", "textarea selection must carry UTF-16 offsets and source")
+    area.selectedRange = NSRange(location: 3, length: 0)
+    host.textViewDidChangeSelection(area)
+    settleSelection()
+    check(host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
+      && host.selections[1].2 == "3 3 none change\nB🌊c", "caret must advance the selection revision")
     area.text = s.texts[2]
     area.selectedRange = NSRange(location: area.text.utf16.count, length: 0)
     settleSelection()
@@ -884,10 +891,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     let field_src = format!("{without_events}\n{events}");
     let insets = fs::read_to_string(root.join("apple/swift/InsetTextField.swift")).unwrap();
     let growing = fs::read_to_string(root.join("apple/swift/GrowingTextArea.swift")).unwrap();
-    let selection = fs::read_to_string(root.join("apple/swift/FieldSelection.swift")).unwrap();
     let observer = fs::read_to_string(root.join("apple/swift/TextAreaSelection.swift")).unwrap();
     let area_src = format!(
-        "{}\n{insets}\n{growing}\n{selection}\n{observer}",
+        "{}\n{insets}\n{growing}\n{observer}",
         fs::read_to_string(root.join("apple/swift/TextArea.swift")).unwrap()
     );
 

@@ -79,16 +79,3 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         );
     }
 }
-
-#[test]
-fn field_selection_requires_ordered_utf16_boundaries() {
-    let selection = |a: u32, b: u32| field_selection((u64::from(a) << 32) | u64::from(b), "A🌊Z");
-    for (a, b) in [(0, 0), (1, 3), (3, 4), (0, 4), (4, 4)] {
-        assert!(selection(a, b).is_some(), "{a}..{b}");
-    }
-    for (a, b) in [(0, 2), (2, 2), (2, 4), (3, 1), (0, 5), (4, u32::MAX)] {
-        assert!(selection(a, b).is_none(), "{a}..{b}");
-    }
-    assert!(field_selection(0, "").is_some());
-    assert!(field_selection(1, "").is_none());
-}
