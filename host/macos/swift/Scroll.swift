@@ -192,6 +192,9 @@ final class SceneScrollView: NSScrollView {
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
+      if macCoreOffMain, oldValue != isLiveScrolling, let session = host?.session {
+        setAppScrollInteractive(session, isLiveScrolling)
+      }
       rowImages?.active = isLiveScrolling
       if isLiveScrolling {
         inspectorReader = MacInspectorReader()
@@ -595,6 +598,7 @@ final class SceneScrollView: NSScrollView {
     // position only when the document already participates in clearance.
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
+    if window == nil && isLiveScrolling { isLiveScrolling = false }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
     if let host { host.scrollGeometry.schedule(host, node: nodeId) }
@@ -1471,7 +1475,7 @@ extension SessionView {
         maximum = axis.maximum
         across = axis.across
       }
-      setAppScrollInteractive(session, report.interactive)
+      if !macCoreOffMain { setAppScrollInteractive(session, report.interactive) }
       if postAppScrolled(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed && !revised)
@@ -1488,7 +1492,7 @@ extension SessionView {
         scrollReports.needsFlushAfterDrain = true
       }
     }
-    setAppScrollInteractive(session, false)
+    if !macCoreOffMain { setAppScrollInteractive(session, false) }
     if sent { take() }
   }
 }

@@ -4,6 +4,18 @@ extension Snapshot {
   func childCount(_ id: UInt32) -> Int { children(id).count }
 }
 
+func queryAppScrollQuiet(
+  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
+) -> Bool {
+  if id == 5 { return false }
+  lo = -.infinity
+  hi = .infinity
+  return true
+}
+func setAppScrollInteractive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {
+  Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().scrollActivity.append(active)
+}
+
 class RecordingScrollView: NSScrollView {
   var insetWrites = 0
   override var contentInsets: NSEdgeInsets { didSet { insetWrites += 1 } }

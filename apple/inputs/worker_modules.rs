@@ -119,7 +119,7 @@ impl WorkerCore {
         };
         self.loaded.settle(self.loaded.now());
         self.loaded.forget_turns(self.loaded.next_turn_index());
-        self.refresh_meta();
+        self.refresh_meta(verdict != Verdict::Dropped);
         verdict
     }
 }

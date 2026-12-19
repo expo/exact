@@ -1716,6 +1716,18 @@ capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
+Each macOS worker schedules one allocator pass after three seconds of
+quiet following startup, a revision, a delivery, a route open or a resize.
+Input and acknowledgements postpone a pending pass. Live scrolling
+suspends relief even when a quiet interval suppresses scroll reports.
+The last gesture to settle starts a fresh interval. The utility queue
+holds a weak reference to the session and releases the metadata lock
+before asking malloc to return empty pages. Relief applies to the process.
+Where the accounting trap identifies the four-argument deferred reclamation
+flush, the worker also flushes the task's buffer using the borrowed task
+port. The worker tests advance the deadline and check that eight passes
+leave the task's send-right count unchanged.
+
 The host keeps one immutable mapping of the bundled plan for the process
 lifetime, using the verified expansion for a framed resource (D1). When
 the base address and length both match, the worker can borrow that mapping
@@ -2351,6 +2363,14 @@ bypass storage. Charge each image its actual row stride times its height,
 including padding. Each scroll view retains at most 128 images. Images
 up to 64 KiB share a 2 MiB allowance. Recycling the scroll view releases
 the cache.
+
+Live scrolling cancels eviction. After settlement or any cache hit or
+insertion at rest, one timer drops the shared images after 2.5 seconds
+of quiet. That gives their pages half a second to become available
+before the worker's allocator pass when both timers start together.
+A mounted label keeps its image in the layer. Detaching the view clears
+the layer. The row drawing check evicts the cache, verifies reuse on
+screen and compares pixels before detachment and after reattachment.
 
 A mounted list can extend well beyond the clip. During a live scroll,
 cache prepared labels on the same terms as visible ones so a reversal

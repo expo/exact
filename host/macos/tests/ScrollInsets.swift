@@ -59,14 +59,6 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { Int(id) }
   func inert(_ id: UInt32) -> Bool { false }
 }
-func queryAppScrollQuiet(
-  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
-) -> Bool {
-  if id == 5 { return false }
-  lo = -.infinity
-  hi = .infinity
-  return true
-}
 func appListPlacement(
   _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ shift: UnsafeMutablePointer<Double>?,
   _ endSlack: UnsafeMutablePointer<Double>?
@@ -76,7 +68,6 @@ func appListPlacement(
   endSlack?.pointee = host.endSlack
   return host.rowCount
 }
-func setAppScrollInteractive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {}
 func postAppNativeEvent(
   _ raw: UnsafeMutableRawPointer, _ target: ExactSceneTarget,
   _ kind: UInt32, _ value: String, _ snapshot: Snapshot
@@ -97,6 +88,7 @@ struct AppEditorIdle {
   mutating func activity() { inputs += 1 }
 }
 final class SessionView {
+  var scrollActivity: [Bool] = []
   var full = false
   var rowCount = 0
   var endSlack = 0.0
@@ -1296,14 +1288,20 @@ MainActor.assumeIsolated {
   precondition(
     scroll.mainAxis().offset == still && host.ends.isEmpty, "a stationary gesture cannot snap")
   scroll.snapAxis = 0
+  host.scrollActivity.removeAll()
+  scroll.rowImages = MacRowImages()
   nc.post(name: start, object: scroll)
   let posted = host.scrollReports.postedCount
   scroll.contentView.scrollToPosition(CGPoint(x: 0, y: 230))
   host.flushMacScrollReports()
   precondition(host.scrollReports.postedCount == posted, "a quiet listener woke the engine")
   precondition(host.ends.isEmpty, "the list is still scrolling")
+  precondition(scroll.rowImages?.active == true)
+  precondition(host.scrollActivity == [true], "quiet scrolling must suspend idle relief")
   nc.post(name: end, object: scroll)
   nc.post(name: end, object: scroll)
+  precondition(scroll.rowImages?.active == false)
+  precondition(host.scrollActivity == [true, false], "settlement must resume relief once")
   precondition(host.ends == [230], "one end for motion inside a quiet interval")
   scroll.snapAxis = 2
   nc.post(name: start, object: scroll)

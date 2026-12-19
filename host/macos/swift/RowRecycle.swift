@@ -175,34 +175,33 @@ extension SessionView {
   private(set) var bytes = 0
   private var smallBytes = 0, next = 0, oldest = 0
   private var recent: [Int] = []
-  private var trimWork: DispatchWorkItem?
-  private var trimDue = DispatchTime.distantFuture
-  var idleDelay = 2.5
+  private var trim: Timer?
   var active: Bool {
     didSet {
-      guard active else { return scheduleTrim() }
-      trimWork?.cancel()
-      trimWork = nil
+      if !active { return scheduleTrim() }
+      trim?.invalidate()
+      trim = nil
     }
   }
 
   init(active: Bool = false) { self.active = active }
-  deinit { trimWork?.cancel() }
+  deinit { trim?.invalidate() }
 
-  private func scheduleTrim(at due: DispatchTime? = nil) {
+  private func scheduleTrim() {
     guard !active, bytes > 0 else { return }
-    trimDue = due ?? (.now() + idleDelay)
-    guard trimWork == nil else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self else { return }
-      self.trimWork = nil
-      guard !self.active, self.bytes > 0 else { return }
-      if self.trimDue > .now() { return self.scheduleTrim(at: self.trimDue) }
-      (self.indices, self.slots, self.vacant, self.recent) = ([:], [], [], [])
-      (self.bytes, self.smallBytes, self.next, self.oldest) = (0, 0, 0, 0)
+    let delay = 2.5
+    if let trim {
+      trim.fireDate = Date(timeIntervalSinceNow: delay)
+      return
     }
-    trimWork = work
-    DispatchQueue.main.asyncAfter(deadline: trimDue, execute: work)
+    trim = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.trim = nil
+        (self.indices, self.slots, self.vacant, self.recent) = ([:], [], [], [])
+        (self.bytes, self.smallBytes, self.next, self.oldest) = (0, 0, 0, 0)
+      }
+    }
   }
 
   // Remember one-off previews without retaining their text or pixels.

@@ -588,8 +588,6 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
     if appearance != nil { appearance = nil }
     boxPaint = nil
     invalidateImage()
-    cachedSize = .zero
-    cachedScale = 0
     layer?.contents = nil
     clearBoxPaint()
   }
@@ -686,9 +684,13 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
     invalidateImage()
   }
 
+  private var rasterScale: CGFloat {
+    macRasterScale(self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+  }
+
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    let scale = macRasterScale(self, window?.backingScaleFactor ?? 2.0)
+    let scale = rasterScale
     if scale != cachedScale { layer?.contentsScale = scale }
     if macCoreOffMain || scale != cachedScale { invalidateImage() }
   }
@@ -706,11 +708,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
       edgeLayers?.layout(self)
       return
     }
-    let scale = macRasterScale(
-      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
-    if cachedAppearance == nil || layer?.contents == nil || cachedSize != bounds.size
-      || cachedScale != scale
-    {
+    if layer?.contents == nil || cachedSize != bounds.size || cachedScale != rasterScale {
       needsDisplay = true
     }
   }
@@ -734,8 +732,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
       if let reader, let label { MacParagraph.display(reader, readerText(label, dark: dark)) }
       return
     }
-    let scale = macRasterScale(
-      self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
+    let scale = rasterScale
     // Let Core Text convert the ink once, before rasterization. Otherwise
     // the layer commit converts every pixel of every new list label.
     let space: CGColorSpace
@@ -756,11 +753,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
     let ink =
       hasAuthoredInk ? packedNSColor(dark ? darkInk : lightInk).cgColor : macLabelInk(drawing)
     let draw = { self.drawText(label, ink, scale, space) }
-    guard let img = boxPaint == nil ? appRowImage(self, label, ink, scale, space, draw) : draw()
-    else {
-      layer.contents = nil
-      return
-    }
+    let img = boxPaint == nil ? appRowImage(self, label, ink, scale, space, draw) : draw()
     cachedSize = bounds.size
     cachedAppearance = drawing
     cachedScale = scale

@@ -62,15 +62,24 @@ fn vector_sources(full_text: bool) -> String {
 fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     let recycle = include_str!("../swift/RowRecycle.swift");
     let cache = &recycle[recycle.find("@MainActor final class MacRowImages").unwrap()..];
-    run_appkit(&[
+    let plan = contract::compile(include_str!("mail/positions.contract")).unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("rows"), true);
+    assert!(selected.worker_engine);
+    let (_, links) = emit_links(&selected);
+    let row = &links[links.find("@MainActor func appRowImage(").unwrap()..];
+    let source = [
         &vector_sources(true),
         cache,
+        &row[..row.find("\n}").unwrap() + 2],
         exact_scene::EXGL_SWIFT,
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
-    ]);
+    ]
+    .join("\n");
+    let (header, _) = exact_apple_tool::build::scene_headers(false, true, true, true, false, true);
+    run_swift(&source, Some(header));
 }
 
 #[cfg(target_os = "macos")]
