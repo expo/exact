@@ -179,6 +179,24 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// A one-segment pattern matches every root file name; the file must win.
+#[test]
+fn dev_server_serves_root_files_before_a_parameter_route() {
+    let dir = temp_dir("root-param");
+    let app = "routes nav:\n  home \"/\" render=build\n  item \"/:id\"\n  notfound render=build\n\ncomponent Example:\n  view:\n    main:\n      if top(nav).name == \"item\":\n        text \"Item detail\"\n      else:\n        text \"Home screen\"\n";
+    fs::write(dir.join("app.contract"), app).unwrap();
+    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let built = server.rebuild();
+    assert!(built.passed, "{}", built.summary);
+    let (status, headers, body) = http_get(server.port(), "/routes.json");
+    assert_eq!((status, body.starts_with('[')), (200, true), "{headers}");
+    let (status, _, item_html) = http_get(server.port(), "/42");
+    assert_eq!((status, item_html.contains("Item detail")), (200, true));
+    server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");

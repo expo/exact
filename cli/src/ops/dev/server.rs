@@ -672,7 +672,14 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolve
             body,
         })
     };
-    if let Some(row) = match_route(routes, raw_path) {
+    let path = raw_path.trim_start_matches('/');
+    let rel = if path.is_empty() { "index.html" } else { path };
+    // As published: a non-HTML file answers before a pattern such as `/:name`.
+    let exact = routes.iter().find(|r| r.pattern == raw_path);
+    if let Some(response) = file(rel, 200).filter(|_| exact.is_none() && !rel.ends_with(".html")) {
+        return response;
+    }
+    if let Some(row) = exact.or_else(|| match_route(routes, raw_path)) {
         if let Some(target) = &row.redirect {
             if let Some(location) = row.location(raw_target, target) {
                 return Resolved::Redirect {
@@ -688,8 +695,6 @@ fn resolve_request(dir: &Path, routes: &[RouteRow], raw_target: &str) -> Resolve
             return response;
         }
     }
-    let path = raw_path.trim_start_matches('/');
-    let rel = if path.is_empty() { "index.html" } else { path };
     file(rel, 200)
         .or_else(|| file(&format!("{}/index.html", rel.trim_end_matches('/')), 200))
         .or_else(|| file("404.html", 404))
@@ -724,10 +729,6 @@ impl RouteRow {
 }
 
 pub fn match_route<'a>(routes: &'a [RouteRow], path: &str) -> Option<&'a RouteRow> {
-    // Exact pattern match before parametric match.
-    if let Some(exact) = routes.iter().find(|r| r.pattern == path) {
-        return Some(exact);
-    }
     fn parts(path: &str) -> impl Iterator<Item = &str> {
         path.split('/').filter(|s| !s.is_empty())
     }
