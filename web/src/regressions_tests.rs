@@ -32,20 +32,15 @@ fn refused(request: &Build, feature: &str) -> Diagnostic {
 
 #[test]
 fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
-    let picker = r#"use pickMedia, PhotoAsset from "@exact/photos"
-component App:
-  mutation photos as shape PhotoAsset[]
-  action load:
-    send photos = pickMedia()
-  view:
-    button "Load" press=load
-"#;
+    let picker = include_str!("../../contract/cli/tests/fixtures/standard_modules/photos.contract");
     let (_temp, request) = fixture(picker);
     let entry = request.app.join("app.contract");
+    let plan = contract::compile_path(&entry).unwrap();
+    let packages: Vec<_> = plan.package_extensions().into_values().collect();
     let manifest = |grants: &[&str]| {
         let value = json!({
             "app": {"id": "dev.exact.test", "name": "Test"},
-            "packages": ["@exact/photos"],
+            "packages": packages,
             "grants": grants
         });
         std::fs::write(request.app.join("app.json"), value.to_string()).unwrap();
