@@ -25,6 +25,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let (styles, clips) = (links.styles, links.clips);
     let uikit = native_tables::uikit_scene(host, links.style_column);
+    let apple_commands = SELECT & HOST_COMMANDS != 0 && (uikit || host == AdmissionHost::AppKit);
     let mut a = Admission::default();
     if links.property_mask & TEXT_ROOT != 0 && !plain_text_root(p) {
         a.count_str("layout.text-root", 1, false);
@@ -138,16 +139,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 let dormant_copy = copy && !writer;
                 let name = if copy && writer { "copyText" } else { name };
                 if !dormant_copy && (!controls() || name == support::ROOT_FONT_COMMAND) {
-                    // The native openers cannot yet send `opened`
-                    // or `failed` back to a named element.
-                    if SELECT & HOST_COMMANDS != 0
-                        && name == "openURL"
-                        && i.second == 2
-                        && (host == AdmissionHost::AppKit || uikit || android_opener(host))
-                    {
-                        record("command.openURL.reply", count);
-                    } else {
-                        record(&format!("command.{name}"), count);
+                    // Native openers cannot report a reply. Apple selection has no direction argument.
+                    match (name, i.second) {
+                        ("openURL", 2)
+                            if apple_commands
+                                || (SELECT & HOST_COMMANDS != 0 && android_opener(host)) =>
+                        {
+                            record("command.openURL.reply", count)
+                        }
+                        ("setSelectionRange", 4) if apple_commands => {
+                            record("command.setSelectionRange.direction", count)
+                        }
+                        _ => record(&format!("command.{name}"), count),
                     }
                 }
             }

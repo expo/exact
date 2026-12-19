@@ -25,8 +25,10 @@ struct AppWindowUpdates {
     var reveal = MacReveal()
     var url = MacURLCommand()
     var replacement = MacTextReplacement()
+    var ranges = FieldRangeCommands()
     for update in updates {
       if !replacement.consume(host, update.kind, update.arg)
+        && !ranges.consume(host, update.kind, update.arg)
         && !url.consume(host, update.kind, update.arg)
       {
         if update.kind == 0 {

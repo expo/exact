@@ -40,9 +40,7 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
             None,
             Commands {
                 field_drain,
-                replace_text: super::uses_replace_text(plan),
-                select_text: super::uses_select_text(plan),
-                ..Default::default()
+                ..super::editor_commands(plan, false)
             },
             &mut sources,
             &mut String::new(),
@@ -96,6 +94,40 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
             &["TextReplacement.swift", "ReplaceText.swift"],
         );
     }
+}
+
+fn selection(direction: &str) -> Plan {
+    contract::compile(&format!(
+        r#"component App:
+  action move:
+    setSelectionRange("query", 1, 3{direction})
+  view:
+    column:
+      textarea id="query" value="Blue" aria-label="Colors"
+      button press=move:
+        text "Move"
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn apple_editors_admit_the_undirected_range_only() {
+    let simple = selection("");
+    let backward = selection(", \"backward\"");
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &backward, |_, _| {})
+            .unwrap();
+        assert!(report
+            .missing
+            .contains_key("command.setSelectionRange.direction"));
+    }
+    check_editor(
+        &simple,
+        "command.setSelectionRange",
+        &["FieldRangeUIKit.swift"],
+    );
 }
 
 #[test]

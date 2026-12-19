@@ -3,6 +3,7 @@ import UIKit
 extension SessionView {
   // Concrete overloads are linked only for the commands the plan uses.
   @inline(__always) private func applyEditorCommand<T>(_: T, _: UInt32) {}
+  @inline(__always) private func selectRange<T>(_: T, _: UInt32, _: UInt32) {}
   @inline(__always) private func applyWindowScheme<T>(_ argument: T) {}
   @inline(__always) private func replaceTextCommand<T>(_ batch: T) -> Bool { false }
   @inline(__always) private func openURLCommand<T>(_ batch: T) {}
@@ -40,7 +41,11 @@ extension SessionView {
         revealElement(commands[start...index])
       case 65:
         if replaceTextCommand(commands[start...index]) { explicit = true }
-      case 48...52, 54, 55, 57, 58, 61...64:
+      case 68:
+        if index == start + 2, commands[start].0 == 66, commands[start + 1].0 == 67 {
+          selectRange(commands[start].1, commands[start + 1].1, argument)
+        }
+      case 48...52, 54, 55, 57, 58, 61...64, 66, 67:
         continue
       case 59:
         openURLCommand(commands[start...index])

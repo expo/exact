@@ -67,6 +67,7 @@ pub enum HostCommand<Id = u32, Target = u32> {
     Focus(Id),
     SelectText(Id),
     ReplaceText(Id, Box<TextReplacement>),
+    SelectionRange(Id, [u32; 2]),
     Blur,
     FocusWindow,
     HideWindow,

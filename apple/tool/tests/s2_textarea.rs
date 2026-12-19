@@ -15,6 +15,7 @@
 //!    - Bypassing the `markedTextRange != nil` IME composition guard in `Field.swift` MUST fail the IME test.
 //!    - Bypassing `isEditable` readonly gating in `TextArea.swift` MUST fail the readonly gate test.
 
+use exact_apple_tool::simulator::{simctl_output, Simulator};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -45,28 +46,21 @@ fn sim_target() -> String {
 
 fn compile_swift(files: &[&Path], defines: &[&str], out_bin: &Path) {
     let sdk = sim_sdk();
-    let triple = sim_target();
-    let mut args = vec![
-        "swiftc".to_owned(),
-        "-parse-as-library".to_owned(),
-        "-sdk".to_owned(),
-        sdk,
-        "-target".to_owned(),
-        triple,
-        "-swift-version".to_owned(),
-        "5".to_owned(),
-    ];
-    for def in defines {
-        args.push("-D".to_owned());
-        args.push((*def).to_owned());
+    let target = sim_target();
+    let mut flags = vec!["-sdk", &sdk, "-target", &target];
+    for define in defines {
+        flags.extend(["-D", *define]);
     }
-    for file in files {
-        args.push(file.to_str().unwrap().to_owned());
-    }
-    args.push("-o".to_owned());
-    args.push(out_bin.to_str().unwrap().to_owned());
+    invoke_swiftc(files, &flags, out_bin);
+}
+
+fn invoke_swiftc(files: &[&Path], flags: &[&str], out_bin: &Path) {
     let out = Command::new("xcrun")
-        .args(&args)
+        .args(["swiftc", "-parse-as-library", "-swift-version", "5"])
+        .args(flags)
+        .args(files)
+        .arg("-o")
+        .arg(out_bin)
         .output()
         .expect("run swiftc");
     assert!(
@@ -1010,7 +1004,6 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         failures.push((binary, reason));
     }
 
-    use exact_apple_tool::simulator::{simctl_output, Simulator};
     let mut sim = Simulator::named(&format!("textarea-{}", std::process::id())).unwrap();
     for direction in ["--ltr", "--rtl"] {
         for binary in [&bin, &core_bin] {
@@ -1074,4 +1067,82 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         "unexpected W1 readonly seed stderr: {ro_err}"
     );
     sim.delete().unwrap();
+}
+
+#[test]
+fn selection_range_in_focused_apple_editors() {
+    let root = repo_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = root.join("apple/tool/tests/ranges/Editors.swift");
+    let decoder = root.join("host/macos/swift/FieldRangeAppKit.swift");
+    let source = fs::read_to_string(&decoder).unwrap();
+    let seed = tmp.path().join("MissingSelection.swift");
+    let missing = source.replace("words[i].0 == 68", "words[i].0 == 69");
+    assert_ne!(source, missing);
+    fs::write(&seed, missing).unwrap();
+    let command = root.join("apple/swift/FieldCommands.swift");
+    let missing = tmp.path().join("MissingCommand.swift");
+    let normal = fs::read_to_string(&command).unwrap();
+    let omitted = normal.replace("case 68:", "case 69:");
+    assert_ne!(normal, omitted);
+    fs::write(&missing, omitted).unwrap();
+    let fields = fs::read_to_string(root.join("host/macos/swift/Field.swift")).unwrap();
+    let area = tmp.path().join("Area.swift");
+    let start = fields.find("class SceneTextAreaView:").unwrap();
+    let end = fields.find("final class SceneTextAreaScroll:").unwrap();
+    let images = fs::read_to_string(root.join("host/macos/swift/MarkdownImages.swift")).unwrap();
+    fs::write(
+        &area,
+        format!("import AppKit\n{}\n{images}", &fields[start..end]),
+    )
+    .unwrap();
+    let mut sim = Simulator::named(&format!("range-{}", std::process::id())).unwrap();
+    for (file, expect) in [(&decoder, true), (&seed, false)] {
+        let bin = tmp.path().join("Selection");
+        invoke_swiftc(
+            &[
+                file,
+                &harness,
+                &area,
+                &root.join("apple/tool/tests/ranges/InlineSelection.swift"),
+            ],
+            &[],
+            &bin,
+        );
+        let mac = Command::new(&bin).output().unwrap();
+        check_selection(&mac, expect);
+        if expect {
+            assert!(String::from_utf8_lossy(&mac.stdout).contains("INLINE_RANGE_PASSED"));
+        }
+        compile_swift(
+            &[
+                &harness,
+                if expect { &command } else { &missing },
+                &root.join("apple/swift/FieldFocus.swift"),
+                &root.join("apple/swift/FieldRangeUIKit.swift"),
+            ],
+            &[],
+            &bin,
+        );
+        check_selection(&sim.run_probe(&bin).unwrap(), expect);
+    }
+    sim.delete().unwrap();
+}
+
+fn check_selection(result: &std::process::Output, expect: bool) {
+    let out = String::from_utf8_lossy(&result.stdout);
+    let err = String::from_utf8_lossy(&result.stderr);
+    if expect {
+        assert!(
+            result.status.success()
+                && out.contains("EDITOR_RANGE_PASSED 1")
+                && out.contains("EDITOR_RANGE_PASSED 2"),
+            "{out}\n{err}"
+        );
+    } else {
+        assert!(
+            !result.status.success() && err.contains("UTF16 selection"),
+            "{out}\n{err}"
+        );
+    }
 }

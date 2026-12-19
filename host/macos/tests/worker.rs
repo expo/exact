@@ -212,9 +212,11 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
     let config = MacosAppConfig::defaults_for("Keys");
     let focus = r#"focus("query")"#;
     let select = r#"selectText("query")"#;
+    let range = r#"setSelectionRange("query", 0, 1)"#;
     let replace = r#"setRangeText("query", "lake")"#;
     for (tag, extra, command, shortcut, expect) in [
         ("input", "", focus, true, true),
+        ("textarea", "", range, false, false),
         ("input", "", select, true, true),
         ("textarea", "", select, false, false),
         ("input", "", focus, false, false),
@@ -248,6 +250,7 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
             ("class MacEditorWait", expect),
             ("fieldEditor(true, for: nil)", expect),
             ("editor.selectAll(nil)", command == select),
+            ("func applyEditorRange", command == range),
             ("struct TextReplacement {", command == replace),
         ] {
             assert_eq!(swift.contains(symbol), linked, "{symbol} in {source}");

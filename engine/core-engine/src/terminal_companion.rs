@@ -559,57 +559,38 @@ where
         let mut out = Vec::new();
         #[cfg(not(exact_core_no_std))]
         if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
+            use crate::state::HostCommand::*;
+            use exact_plan::Value;
+
             for cmd in core::mem::take(&mut self.window.pending_host_commands) {
-                match cmd {
+                let (name, args) = match cmd {
                     // The terminal collects its own scroll commands.
-                    crate::state::PendingHostCommand::Share(_)
-                    | crate::state::PendingHostCommand::SetPageZoom(_)
-                    | crate::state::PendingHostCommand::RevealInsets(..)
-                    | crate::state::PendingHostCommand::ScrollBy(..)
-                    | crate::state::PendingHostCommand::Reveal(..) => continue,
-                    crate::state::PendingHostCommand::FocusWindow => {
-                        out.push(("focus".into(), Vec::new()));
+                    Share(_) | SetPageZoom(_) | RevealInsets(..) | ScrollBy(..)
+                    | SelectionRange(..) | Reveal(..) => continue,
+                    FocusWindow => ("focus", Vec::new()),
+                    HideWindow => ("hideWindow", Vec::new()),
+                    ExitFullscreen => ("exitFullscreen", Vec::new()),
+                    SetWindowOpacity(bits) => {
+                        let value = Value::Number(f32::from_bits(bits).into());
+                        ("setWindowOpacity", alloc::vec![value])
                     }
-                    crate::state::PendingHostCommand::HideWindow => {
-                        out.push(("hideWindow".into(), Vec::new()));
-                    }
-                    crate::state::PendingHostCommand::ExitFullscreen => {
-                        out.push(("exitFullscreen".into(), Vec::new()));
-                    }
-                    crate::state::PendingHostCommand::SetWindowOpacity(bits) => {
-                        let value = exact_plan::Value::Number(f32::from_bits(bits).into());
-                        out.push(("setWindowOpacity".into(), alloc::vec![value]));
-                    }
-                    crate::state::PendingHostCommand::Focus(id) => {
-                        out.push(("focus".into(), alloc::vec![exact_plan::Value::str(&id)]));
-                    }
-                    crate::state::PendingHostCommand::ReplaceText(..) => {
+                    Focus(id) => ("focus", alloc::vec![Value::str(&id)]),
+                    ReplaceText(..) => {
                         unreachable!("range replacement is only drained on Apple hosts")
                     }
-                    crate::state::PendingHostCommand::SelectText(id) => {
-                        out.push((
-                            "selectText".into(),
-                            alloc::vec![exact_plan::Value::str(&id)],
-                        ));
-                    }
-                    crate::state::PendingHostCommand::Blur => {
-                        out.push(("blur".into(), Vec::new()));
-                    }
-                    crate::state::PendingHostCommand::OpenUrl(url) => {
-                        out.push(("openURL".into(), alloc::vec![exact_plan::Value::str(&url)]));
-                    }
-                    crate::state::PendingHostCommand::SetScheme(scheme) => {
+                    SelectText(id) => ("selectText", alloc::vec![Value::str(&id)]),
+                    Blur => ("blur", Vec::new()),
+                    OpenUrl(url) => ("openURL", alloc::vec![Value::str(&url)]),
+                    SetScheme(scheme) => {
                         let name = match scheme {
                             1 => "light",
                             2 => "dark",
                             _ => "system",
                         };
-                        out.push((
-                            "setScheme".into(),
-                            alloc::vec![exact_plan::Value::str(name)],
-                        ));
+                        ("setScheme", alloc::vec![Value::str(name)])
                     }
-                }
+                };
+                out.push((name.into(), args));
             }
         }
         if let Some(s) = self.session.as_mut() {

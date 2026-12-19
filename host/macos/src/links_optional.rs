@@ -762,6 +762,9 @@ extension SessionView {
     } else {
         swift.push_str("struct AppExternalLinks {}\n");
     }
+    if selected.selection_range {
+        swift.push_str(include_str!("../swift/FieldRangeAppKit.swift"));
+    }
     swift.push_str(if selected.open_url {
         include_str!("../swift/OpenURL.swift")
     } else {

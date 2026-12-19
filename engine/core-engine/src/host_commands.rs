@@ -57,6 +57,9 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         ("focus", _) => Some(Focus(id)),
         ("selectText", []) => Some(SelectText(id)),
         ("setRangeText", args) => Some(ReplaceText(id, replacement(args)?)),
+        ("setSelectionRange", [Value::Number(start), Value::Number(end)]) => {
+            Some(SelectionRange(id, [*start as u32, *end as u32]))
+        }
         ("scrollBy", [Value::Number(x), Value::Number(y)]) => {
             let delta = [*x as f32, *y as f32];
             delta
@@ -227,6 +230,7 @@ where
                 || (NATIVE_SHARE && name == "share")
                 || (apple
                     && (matches!(name, "selectText" | "setRangeText")
+                        || (name == "setSelectionRange" && n == 3)
                         || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)))
                 || ((apple || exact_core_plan::ANDROID_URL_BRIDGE) && name == "openURL" && n == 1)
                 || (Self::HOST_REVEALS && name == "scrollIntoView")
@@ -384,6 +388,7 @@ where
                 Focus(id) => node(&id).map(Focus),
                 SelectText(id) => node(&id).map(SelectText),
                 ReplaceText(id, edit) => node(&id).map(|n| ReplaceText(n, edit)),
+                SelectionRange(id, range) => node(&id).map(|n| SelectionRange(n, range)),
                 ScrollBy(id, delta) => node(&id).map(|n| ScrollBy(n, delta)),
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
