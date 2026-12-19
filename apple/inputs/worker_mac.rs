@@ -184,7 +184,6 @@ pub(super) fn apply_window(
     #[cfg(exact_native)]
     if matches!(event, WindowEvent::Owner(_, None)) {
         core.requests.clears += 1;
-        core.requests.cleared = true;
     }
     let result = match event {
         #[cfg(exact_native)]
@@ -326,7 +325,6 @@ impl WindowRequests {
 #[cfg(all(exact_native, exact_host_appkit))]
 #[derive(Default)]
 pub(super) struct WindowRequests {
-    cleared: bool,
     clears: u64,
     resized: bool,
     last_close: u64,
@@ -335,7 +333,7 @@ pub(super) struct WindowRequests {
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<u64>,
     in_flight: bool,
-    pub(super) last_frame: Option<Arc<Frame>>,
+    last_frame: Option<Arc<Frame>>,
     #[cfg(any(exact_mac_selection, exact_mac_replacements))]
     pub(super) input_through: Option<u64>,
 }
@@ -415,7 +413,6 @@ impl WorkerCore {
             if let Some(request) = self.requests.shortcut.take() {
                 self.requests.projected_shortcut = Some(request);
             }
-            self.requests.cleared = false;
             self.requests.in_flight = true;
             return;
         }
@@ -431,10 +428,7 @@ impl WorkerCore {
         // No older frame is holding up publication. A resize without
         // a visual delta must not suppress the next authored transition.
         self.requests.resized = false;
-        if std::mem::take(&mut self.requests.cleared) {
-            inspector::finish_clears(self);
-        }
-        self.refresh_scroll_clearance();
+        self.refresh_displayed_frame();
         let host = self.loaded.engine.take_host_commands();
         if !host.is_empty() {
             let effects = host
@@ -461,36 +455,34 @@ impl WorkerCore {
         }
     }
 
-    // A change in padding source can leave every scene row intact. Recheck only
-    // the displayed primary scrolls, outside the UI lock and after acknowledgement.
-    fn refresh_scroll_clearance(&mut self) {
-        let Some((revision, clearances)) = (!self.live_scroll_nodes.is_empty())
-            .then_some(self.requests.last_frame.as_ref())
-            .flatten()
-            .and_then(|f| Some((f.revision, f.clearance.as_deref()?)))
-        else {
+    // After acknowledgement, clearing an inspector or changing a padding source
+    // can change the window's readings without publishing a scene.
+    fn refresh_displayed_frame(&mut self) {
+        let Some(last) = &mut self.requests.last_frame else {
             return;
         };
-        let mut changed: Option<Vec<_>> = None;
-        for (index, &(node, previous)) in clearances.iter().enumerate() {
-            let Some(next) = self.loaded.engine.navigation_clearance(revision, node) else {
-                return;
+        let mut changed = None;
+        for (index, &(node, previous)) in last.clearance.iter().enumerate() {
+            let Some(next) = self.loaded.engine.navigation_clearance(last.revision, node) else {
+                // An incomplete set cannot replace the displayed readings.
+                changed = None;
+                break;
             };
             if next != previous {
-                changed.get_or_insert_with(|| clearances.to_vec())[index].1 = next;
+                changed.get_or_insert_with(|| last.clearance.to_vec())[index].1 = next;
             }
         }
-        let Some(next) = changed else { return };
-        let last = self.requests.last_frame.as_mut().unwrap();
-        Arc::make_mut(last).clearance = Some(next.into());
-        let updated = last.clone();
+        if changed.is_none() && last.clears == self.requests.clears {
+            return;
+        }
+        let frame = Arc::make_mut(last);
+        frame.clears = self.requests.clears;
+        if let Some(rows) = changed {
+            frame.clearance = rows.into();
+        }
         let (wake, prev) = {
             let mut meta = self.meta.0.lock().unwrap();
-            let Some(visible) = meta.appkit.visible.as_mut() else {
-                return;
-            };
-            let prev = std::mem::replace(visible, updated);
-            (meta.wake.clone(), prev)
+            (meta.wake.clone(), meta.appkit.visible.replace(last.clone()))
         };
         drop(prev);
         if let Some(wake) = wake {
@@ -506,11 +498,11 @@ impl WorkerCore {
         }
         let wake = {
             let mut meta = self.meta.0.lock().unwrap();
-            let empty = meta.appkit.updates.is_empty();
-            meta.appkit.updates.extend(batch);
-            if !empty {
+            if !meta.appkit.updates.is_empty() {
+                meta.appkit.updates.extend(batch);
                 return;
             }
+            meta.appkit.updates = batch;
             meta.wake.clone()
         };
         if let Some(wake) = wake {
@@ -873,7 +865,6 @@ impl KeyCompletion {
     }
 }
 
-#[cfg(any(exact_native, test))]
 type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
 
 #[derive(Default)]
@@ -910,18 +901,19 @@ pub(super) struct Frame {
     #[cfg(all(exact_host_appkit, exact_native))]
     column: exact_apple_session::ColumnRectC,
     #[cfg(all(exact_host_appkit, exact_native))]
-    scroll_targets: Option<Arc<[(ContentOwnerId, u8, Option<ScrollMeasurement>)]>>,
+    scroll_targets: Arc<[(ContentOwnerId, u8, Option<ScrollMeasurement>)]>,
     #[cfg(exact_host_appkit)]
-    list_rows: Option<Arc<[(u32, exact_apple_session::ListRows)]>>,
+    pub(super) list_rows: Arc<[(u32, exact_apple_session::ListRows)]>,
     #[cfg(all(exact_core_product, exact_tier2_text))]
     fonts: exact_apple_session::tier2_text::appkit::DrawFonts,
-    quiet: Quiet,
+    has_lists: bool,
+    pub(super) quiet: Arc<[(u32, (f64, f64))]>,
     #[cfg(exact_native)]
     revision: u64,
     #[cfg(exact_native)]
     cover: bool,
     #[cfg(exact_native)]
-    clearance: Option<Arc<[(u32, exact_apple_session::NavigationClearance)]>>,
+    clearance: Arc<[(u32, exact_apple_session::NavigationClearance)]>,
     pub(super) shown: Option<ShownIdentity>,
     #[cfg(exact_mac_reader)]
     readers: Readers,
@@ -933,28 +925,38 @@ pub(super) struct Frame {
     rows: Option<Arc<IdentifierRows>>,
 }
 
-type Intervals = BTreeMap<u32, (f64, f64)>;
-
-#[derive(Clone)]
-enum Quiet {
-    Plain(Arc<Intervals>),
-    Lists(Arc<Intervals>),
+// The ordered set of live scroll nodes supplies both the list and quiet rows.
+pub(super) fn lookup<T>(rows: &[(u32, T)], node: u32) -> Option<&T> {
+    let index = rows.binary_search_by_key(&node, |r| r.0).ok()?;
+    Some(&rows[index].1)
 }
 
-impl Default for Quiet {
-    fn default() -> Self {
-        Self::Lists(Arc::default())
+// Read each row once. Copy the matching prefix only on the first difference.
+pub(super) fn project<T: Copy + PartialEq>(
+    prior: Option<&Arc<[T]>>,
+    mut rows: impl Iterator<Item = T>,
+) -> Arc<[T]> {
+    let old = prior.map_or(&[][..], |p| p.as_ref());
+    let mut matched = 0;
+    for row in rows.by_ref() {
+        if old.get(matched) != Some(&row) {
+            return old[..matched]
+                .iter()
+                .copied()
+                .chain([row])
+                .chain(rows)
+                .collect();
+        }
+        matched += 1;
+    }
+    match prior {
+        Some(prev) if matched == prev.len() => prev.clone(),
+        _ if matched == 0 => Arc::default(),
+        _ => old[..matched].into(),
     }
 }
 
 impl Frame {
-    pub(super) fn quiet(&self) -> &Intervals {
-        match &self.quiet {
-            Quiet::Plain(table) => table,
-            Quiet::Lists(table) => table,
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn shares_identifiers(&self, other: &Self) -> bool {
         self.stamp == other.stamp
@@ -981,12 +983,13 @@ impl Projection {
         self.edits.retain(|_, (_, sequence)| *sequence > through);
     }
 
-    pub(super) fn take(&mut self) {
-        self.visible = self.pending.take();
+    pub(super) fn take(&mut self) -> (Option<Arc<Frame>>, Option<FrameReveals>) {
+        let old = std::mem::replace(&mut self.visible, self.pending.take());
         #[cfg(any(exact_native, test))]
-        {
-            self.shown_reveals = self.pending_reveals.take();
-        }
+        let reveals = std::mem::replace(&mut self.shown_reveals, self.pending_reveals.take());
+        #[cfg(not(any(exact_native, test)))]
+        let reveals = None;
+        (old, reveals)
     }
 
     #[cfg(any(exact_native, test))]
@@ -1011,32 +1014,6 @@ impl Projection {
 }
 
 impl WorkerCore {
-    fn project_list_quiet(&self, prior: Option<&Frame>) -> Quiet {
-        let Some(frame) = prior else {
-            return Quiet::Lists(Arc::new(self.quiet_intervals()));
-        };
-        let prev = frame.quiet();
-        let (mut matched, mut changed) = (0usize, None);
-        for &node in &self.live_scroll_nodes {
-            let cur = self.loaded.engine.scroll_quiet_interval(node);
-            if cur == prev.get(&node).copied() {
-                matched += usize::from(cur.is_some());
-                continue;
-            }
-            let table = changed.get_or_insert_with(|| prev.clone());
-            match cur {
-                Some(interval) => table.insert(node, interval),
-                None => table.remove(&node),
-            };
-        }
-        if changed.is_none() && matched == prev.len() {
-            return frame.quiet.clone();
-        }
-        let mut table = changed.unwrap_or_else(|| prev.clone());
-        table.retain(|node, _| self.live_scroll_nodes.contains(node));
-        Quiet::Lists(Arc::new(table))
-    }
-
     // The one-in-flight rule keeps this table pinned until the presenter
     // finishes applying and acknowledges or refuses the revision.
     pub(super) fn prepare_frame(&mut self, revision: &Revision, scrolls_changed: bool) {
@@ -1055,16 +1032,21 @@ impl WorkerCore {
             .filter(|frame| revision.header.whole == 0 && frame.shown == shown);
         let has_lists = prior.map_or_else(
             || exact_apple_session::plan_has_list(self.loaded.engine.plan()),
-            |frame| matches!(frame.quiet, Quiet::Lists(_)),
+            |frame| frame.has_lists,
         );
         // A list can remeasure rows without changing its scroll node. Ordinary
         // scrolls depend only on the mounted site and its scroll handler.
-        let quiet = if has_lists {
-            self.project_list_quiet(prior)
-        } else if let Some(frame) = prior.filter(|_| !scrolls_changed) {
+        let engine = &self.loaded.engine;
+        let nodes = self.live_scroll_nodes.iter().copied();
+        let quiet = if let Some(frame) = prior.filter(|_| !has_lists && !scrolls_changed) {
             frame.quiet.clone()
         } else {
-            Quiet::Plain(Arc::new(self.quiet_intervals()))
+            project(
+                prior.map(|f| &f.quiet),
+                nodes
+                    .clone()
+                    .filter_map(|id| Some((id, engine.scroll_quiet_interval(id)?))),
+            )
         };
         let mut names = Frame {
             #[cfg(all(exact_host_appkit, exact_native))]
@@ -1074,35 +1056,32 @@ impl WorkerCore {
             #[cfg(all(exact_host_appkit, exact_native))]
             column: inspector::project(&self.loaded.engine),
             #[cfg(all(exact_host_appkit, exact_native))]
-            scroll_targets: list_placement::project_scroll_targets(
-                &self.loaded.engine,
-                prior.and_then(|f| f.scroll_targets.as_ref()),
-            ),
+            scroll_targets: {
+                let mut cursor = 0;
+                project(
+                    prior.map(|f| &f.scroll_targets),
+                    std::iter::from_fn(|| engine.next_projected_scroll_geometry(&mut cursor)),
+                )
+            },
             shown,
+            has_lists,
             quiet,
             #[cfg(exact_host_appkit)]
-            list_rows: if has_lists {
-                list_placement::project_list_rows(
-                    &self.loaded.engine,
-                    &self.live_scroll_nodes,
-                    prior.and_then(|f| f.list_rows.as_ref()),
-                )
-            } else {
-                None
-            },
+            list_rows: project(
+                prior.map(|f| &f.list_rows),
+                nodes
+                    .take_while(|_| has_lists)
+                    .filter_map(|id| Some((id, engine.list_rows(id)?))),
+            ),
             #[cfg(exact_native)]
             revision: revision.header.revision,
             #[cfg(exact_native)]
-            cover: self.loaded.engine.viewport_cover(),
+            cover: engine.viewport_cover(),
             #[cfg(exact_native)]
-            clearance: {
-                let cur = self.loaded.engine.navigation_scroll_clearances();
-                let prev = prior.and_then(|f| f.clearance.as_ref());
-                (!cur.is_empty()).then(|| match prev.filter(|p| p.as_ref() == cur.as_slice()) {
-                    Some(same) => same.clone(),
-                    None => cur.into(),
-                })
-            },
+            clearance: project(
+                prior.map(|f| &f.clearance),
+                engine.navigation_scroll_clearances().into_iter(),
+            ),
             ..Frame::default()
         };
         #[cfg(all(exact_core_product, exact_tier2_text))]
@@ -1399,11 +1378,7 @@ pub unsafe extern "C" fn exact_worker_navigation_clearance(
         if frame.revision != revision {
             return false;
         }
-        let Some((_, value)) = frame
-            .clearance
-            .as_deref()
-            .and_then(|rows| rows.iter().find(|(id, _)| *id == node))
-        else {
+        let Some((_, value)) = frame.clearance.iter().find(|(id, _)| *id == node) else {
             return false;
         };
         *out = *value;
@@ -1462,12 +1437,8 @@ pub unsafe extern "C" fn exact_worker_next_scroll_geometry(
     prior: *mut ScrollMeasurement,
 ) -> i32 {
     let session = &*raw.cast::<WorkerSession>();
-    let Some((id, mask, sample)) = session.frame_value(|f| {
-        f.scroll_targets
-            .as_deref()
-            .and_then(|rows| rows.get(*cursor))
-            .copied()
-    }) else {
+    let Some((id, mask, sample)) = session.frame_value(|f| f.scroll_targets.get(*cursor).copied())
+    else {
         return 0;
     };
     *cursor += 1;

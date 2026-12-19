@@ -239,6 +239,7 @@ impl WorkerCore {
         self.recovery.resume();
     }
 
+    #[cfg(not(exact_host_appkit))]
     fn update_quiet(&self, quiet: &mut BTreeMap<u32, (f64, f64)>) {
         quiet.retain(|node, _| self.live_scroll_nodes.contains(node));
         for &node in &self.live_scroll_nodes {
@@ -248,13 +249,6 @@ impl WorkerCore {
                 quiet.remove(&node);
             }
         }
-    }
-
-    #[cfg(any(exact_host_appkit, test))]
-    fn quiet_intervals(&self) -> BTreeMap<u32, (f64, f64)> {
-        let mut quiet = BTreeMap::new();
-        self.update_quiet(&mut quiet);
-        quiet
     }
 
     fn refresh_meta(&mut self) {
@@ -870,7 +864,9 @@ impl WorkerSession {
                     {
                         let mut meta = self.meta.0.lock().unwrap();
                         meta.appkit.settle_edits(self.drained.revision_through);
-                        meta.appkit.take();
+                        let previous = meta.appkit.take();
+                        drop(meta);
+                        drop(previous);
                     }
                 }
                 rev
@@ -1142,7 +1138,7 @@ pub unsafe extern "C" fn exact_worker_scroll_quiet(
         .appkit
         .visible
         .as_ref()
-        .and_then(|frame| frame.quiet().get(&node));
+        .and_then(|frame| mac::lookup(&frame.quiet, node));
     #[cfg(not(exact_host_appkit))]
     let interval = m.quiet.get(&node);
     let Some(&(lo, hi)) = interval else {

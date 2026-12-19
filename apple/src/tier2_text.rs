@@ -207,7 +207,7 @@ pub mod appkit {
                 }
                 exact_scene::exgl::visit_run_fonts_base64(wire, |face_index, size_bits| {
                     let key = (face_index, size_bits);
-                    if self.0.binary_search_by_key(&key, |&(k, _)| k).is_err() {
+                    if let Err(pos) = self.0.binary_search_by_key(&key, |&(k, _)| k) {
                         let shaper = shaper.get_or_insert_with(|| {
                             engine
                                 .tier2_host_handle()
@@ -218,10 +218,7 @@ pub mod appkit {
                         });
                         let id = FontId(key.0).at_size(f32::from_bits(key.1));
                         let font = shaper.fonts.font(id).clone();
-                        let entries = Arc::make_mut(&mut self.0);
-                        if let Err(pos) = entries.binary_search_by_key(&key, |&(k, _)| k) {
-                            entries.insert(pos, (key, DrawFont(font)));
-                        }
+                        Arc::make_mut(&mut self.0).insert(pos, (key, DrawFont(font)));
                     }
                 })
                 .expect("published glyph lines");
