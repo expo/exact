@@ -47,7 +47,7 @@ MainActor.assumeIsolated {
   scroll.additionalSafeAreaInsets.top = 3
   for factor in [2.0, 0.5, 1.0] {
     zoom(factor)
-    let expected = macWindowInsets(host).top / factor - 8 + 3
+    let expected = host.windowInsets.top / factor - 8 + 3
     precondition(scroll.contentView.contentInsets.top == expected)
   }
   scroll.additionalSafeAreaInsets.top = 0
@@ -62,7 +62,7 @@ MainActor.assumeIsolated {
   host.layoutSubtreeIfNeeded()
   let clip = scroll.contentView
   let edges = clip.contentInsets
-  let top = macWindowInsets(host).top / 2 - 6
+  let top = host.windowInsets.top / 2 - 6
   precondition(edges.top == top && edges.left == 12 && edges.bottom == 9 && edges.right == 8)
   let credit = NSEdgeInsets(top: 4, left: 5, bottom: 6, right: 7)
   scroll.setNavigationInsets(primary: true, creditLimit: credit, padding: credit)
@@ -114,7 +114,7 @@ MainActor.assumeIsolated {
   scroll.frame = column.bounds.insetBy(dx: -24, dy: -14)
   host.layoutSubtreeIfNeeded()
   precondition(
-    NSEdgeInsetsEqual(clip.contentInsets, host.pageZoom.insets(macWindowInsets(host))),
+    NSEdgeInsetsEqual(clip.contentInsets, host.pageZoom.insets(host.windowInsets)),
     "overhang \(clip.contentInsets)")
 
   // The two scrolls occupy the same rectangle in page points. Only one
@@ -136,7 +136,7 @@ MainActor.assumeIsolated {
   for factor in [2.0, 0.5, 1.25, 1.0] {
     zoom(factor)
     reference.setContentSize(host.bounds.size)
-    root.additionalSafeAreaInsets = host.pageZoom.insets(macWindowInsets(host))
+    root.additionalSafeAreaInsets = host.pageZoom.insets(host.windowInsets)
     direct.frame = root.bounds
     for gap: CGFloat in [12, 48, 0] {
       column.frame = host.bounds.insetBy(dx: gap, dy: gap)
@@ -168,7 +168,7 @@ MainActor.assumeIsolated {
   scroll.frame = NSMakeRect(0, 0, 300, 200)
   column.frame.size = scroll.frame.size
   host.layoutSubtreeIfNeeded()
-  let nativeTop = macWindowInsets(host).top
+  let nativeTop = host.windowInsets.top
   for y in [nativeTop + 5, nativeTop + 20, nativeTop + 5] {
     column.frame.origin.y = y
     host.layoutSubtreeIfNeeded()

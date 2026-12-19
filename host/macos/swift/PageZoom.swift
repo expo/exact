@@ -21,11 +21,11 @@ extension SessionView {
   // Give AppKit one boundary between window points and page points.
   // Native children then inherit through their actual containers.
   override dynamic var safeAreaInsets: NSEdgeInsets { pageZoom.insets(super.safeAreaInsets) }
-  fileprivate var windowInsets: NSEdgeInsets { super.safeAreaInsets }
+  var windowInsets: NSEdgeInsets { super.safeAreaInsets }
 }
 
-@MainActor func macWindowInsets(_ view: NSView) -> NSEdgeInsets {
-  (view as? SessionView)?.windowInsets ?? view.safeAreaInsets
+@MainActor func macSessionInsets(_ view: NSView) -> NSEdgeInsets? {
+  (view as? SessionView)?.windowInsets
 }
 
 @MainActor func applyMacPageZoom(_ host: SessionView, _ kind: UInt32, _ word: UInt32) {
