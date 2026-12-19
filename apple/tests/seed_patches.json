@@ -822,8 +822,8 @@
         "holds-dialog-ack"
       ],
       "infrastructure": false,
-      "find": "    captureViewportFrame(revision.header.revision)\n    // The acknowledgement is after this turn's layout and before another input turn.\n",
-      "replace": "    captureViewportFrame(revision.header.revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let holdDialogAck =\n        (seeded(\"holds-dialog-ack\") || seeded(\"dispatches-before-dialog-ack\"))\n          && revision.header.whole == 0\n        ? CACurrentMediaTime() + 0.4 : 0\n      if holdDialogAck != 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {} }\n    #endif\n    // The acknowledgement is after this turn's layout and before another input turn.\n"
+      "find": "    captureViewportFrame(revision.header.revision)\n",
+      "replace": "    captureViewportFrame(revision.header.revision)\n    #if DIALOG_COMMANDS && DEVELOPMENT\n      let holdDialogAck =\n        (seeded(\"holds-dialog-ack\") || seeded(\"dispatches-before-dialog-ack\"))\n          && revision.header.whole == 0\n        ? CACurrentMediaTime() + 0.4 : 0\n      if holdDialogAck != 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {} }\n    #endif\n"
     },
     {
       "file": "ApplierTake.swift",
