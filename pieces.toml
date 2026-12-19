@@ -3418,6 +3418,7 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
+  [151, "Publish measured list ranges and placement requests and return gesture epochs, scroll reports and answers through JNI (LLP 1172.002.001)."],
   [-3, "Consolidate Android window entry points for app-owned previews and products (LLP 1172.008.003 D4)."],
   [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
   [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
