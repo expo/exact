@@ -156,7 +156,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     controller.open(location)
   }
   #if DEVELOPMENT
-    // Opening our own URL exercises scene(_:openURLContexts:) without a confirmation prompt.
+    // The system routes an app's open of its own URL to scene(_:openURLContexts:) without the
+    // confirmation it asks of a person for an open from another process; checks qualify the entry so.
     var ownURL = argument("--open-own-url")
     func sceneDidBecomeActive(_ scene: UIScene) {
       guard let text = ownURL else { return }
@@ -188,7 +189,8 @@ func argument(_ name: String) -> String? {
   else { return nil }
   return CommandLine.arguments[index + 1]
 }
-/// Filter the resting safe band only for guide samples. A reported keyboard can be shorter.
+/// A reported docked rectangle can be smaller than the bottom safe area.
+/// Only the unobserved guide needs its resting safe-area band filtered out.
 @MainActor
 func dockedKeyboardFrame(in host: UIView) -> CGRect? {
   guard #available(iOS 15.0, *) else { return nil }
@@ -197,7 +199,8 @@ func dockedKeyboardFrame(in host: UIView) -> CGRect? {
   }
   let kb = host.keyboardLayoutGuide.layoutFrame
   let safeBottom = max(0, host.safeAreaInsets.bottom)
-  // After rotation a resting guide can reach the bottom before UIKit corrects its size.
+  // During rotation UIKit can move the resting portrait guide to the new
+  // bottom before updating its size. Only a docked guide occludes the window.
   let safe = host.safeAreaLayoutGuide.layoutFrame
   let safeMaxY = safe.maxY
   guard !safe.isEmpty, kb.height.isFinite, kb.minY.isFinite, safeMaxY.isFinite,
@@ -422,7 +425,8 @@ class ScreenController: LaunchScreen {
         if !navigation.isEmpty, let snapshot {
           let controllers =
             mountOrder(snapshot.all).compactMap { navigation[$0] } + splitColumnNavs()
-          // Publish the page alone even when UIKit places controls on the enclosing split.
+          // UIKit can place controls next to the page, including on the
+          // enclosing split. The session publishes the page itself.
           var bars: [Any] = []
           var visitedSplitParents = Set<ObjectIdentifier>()
           func visible(_ view: UIView) -> Bool {
@@ -453,7 +457,8 @@ class ScreenController: LaunchScreen {
                 bars.append(child)
               }
             }
-            // Include split-owned detail buttons without publishing sibling columns.
+            // A split can own the detail's buttons. Follow its column up to
+            // the split root, leaving sibling columns to their own publishers.
             guard let split = controller.parent as? UISplitViewController,
               let container = split.viewIfLoaded, root.isDescendant(of: container)
             else { continue }
@@ -574,7 +579,8 @@ class ScreenController: LaunchScreen {
           let generation = host.snapshot?.node(root.node)?.generation
         else { return }
 
-        // A covered sheet keeps its presenter. A detached one can miss dismissal callbacks.
+        // UIKit can detach a sheet without reporting dismissal. A covered sheet also
+        // leaves the window, but keeps its presenter after the transition.
         let owner = host.modals.dismissalOwners[group] ?? (root.visit, root.node, generation)
         DispatchQueue.main.async { [weak host, weak nav] in
           guard let host, let nav, host.modals.navigation[group] === nav,

@@ -699,6 +699,9 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if hooks.hrefs && (hooks.drag_links || hooks.spring_links) {
         out.push_str(include_str!("../../../swift/LinkHit.swift"));
     }
+    if hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) {
+        out.push_str(include_str!("../../../swift/LinkPreview.swift"));
+    }
     if hooks.hrefs && hooks.drag_links {
         out.push_str(include_str!("../../../swift/LinkOffer.swift"));
         out.push_str(include_str!("../../../swift/DragLinks.swift"));
@@ -720,6 +723,10 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     }
     let arranged = hooks.owner.arrangement && hooks.window_host && hooks.scroll;
     let route_bar = hooks.owner.route_bar && hooks.window_host;
+    let detail = hooks.header_search && hooks.owner.search_detail;
+    if arranged || detail {
+        out.push_str(include_str!("../../../swift/ContentPane.swift"));
+    }
     if arranged || route_bar {
         out.push_str(include_str!("../../../swift/ArrangementBar.swift"));
     }
@@ -730,7 +737,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str(include_str!("../../../swift/ArrangementHost.swift"));
     }
     let owner = hooks.owner.enabled;
-    if !(hooks.header_search && hooks.owner.search_detail) {
+    if !detail {
         out.push_str(r#"@MainActor @inline(__always) func bindSearchPanes(_ host: SessionView, _ scene: Snapshot, _ geometry: inout [UInt32]) {}
 @MainActor @inline(__always) func resultParent(_ host: SessionView, _ id: UInt32) -> UIView? { nil }
 @MainActor @inline(__always) func replacedSearchRoot(_ host: SessionView, _ scene: Snapshot) -> Bool { false }

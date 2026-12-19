@@ -1,12 +1,11 @@
 import ObjectiveC
 import UIKit
 
-private final class FoldHostAssocKey {
-  static let token = FoldHostAssocKey()
-}
-
-/// Only plans reading fold posture, segments or split regions link this sampler.
-/// Associate it with the session so other plans need no storage (LLP 1245.000 S1).
+/// Opt-in session-owned foldable posture and layout-region sampler (`LLP 1245.000` S1; `P9`, `P12`).
+///
+/// Linked only into plans that read `exactViewport` fold/segments, `env(viewport-segment-*)`,
+/// `env(-exact-*)`, or `route_splits`. Attached to `SessionView` via associated object so
+/// non-fold apps carry zero stored properties and zero `#if` guards.
 @MainActor
 final class FoldHost {
   private weak var view: SessionView?
@@ -68,26 +67,24 @@ final class FoldHost {
     }
   }
 
-  private static func assocKey() -> UnsafeRawPointer {
-    UnsafeRawPointer(Unmanaged.passUnretained(FoldHostAssocKey.token).toOpaque())
-  }
+  private static let key = unsafeBitCast(FoldHost.self, to: UnsafeRawPointer.self)
 
   static func attached(to view: SessionView) -> FoldHost? {
-    objc_getAssociatedObject(view, assocKey()) as? FoldHost
+    objc_getAssociatedObject(view, key) as? FoldHost
   }
 
   @discardableResult
   static func ensure(on view: SessionView) -> FoldHost {
     if let existing = attached(to: view) { return existing }
     let host = FoldHost(view: view)
-    objc_setAssociatedObject(view, assocKey(), host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(view, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return host
   }
 
   static func detach(from view: SessionView) {
     guard let host = attached(to: view) else { return }
     host.teardown()
-    objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(view, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   private init(view: SessionView) {
@@ -154,7 +151,8 @@ final class FoldHost {
     return out
   }
 
-  /// Divide view-local bounds at the hinges in row-major order (LLP 1245.000 S1).
+  /// Divide `bounds` against vertical/horizontal division hinge rects in view coordinates into a
+  /// canonical row-major `ExactViewportFold` (`LLP 1245.000` S1).
   static func computeFold(
     bounds: CGRect,
     divisions: [(frame: CGRect, active: Bool)],
@@ -173,7 +171,8 @@ final class FoldHost {
         f.size.width >= 0, f.size.height >= 0, f.width > 0 || f.height > 0
       else { continue }
       folded = true
-      // Test band overlap separately so a zero-width crease can still split a child viewport.
+      // The hinge can miss a child viewport. Test overlap along the band
+      // separately so a zero-width crease can still cut across the view.
       let relX = f.minX - bounds.minX
       let relY = f.minY - bounds.minY
       if f.height >= f.width {
@@ -188,41 +187,35 @@ final class FoldHost {
         ySplit = (relY, relY + f.height)
       }
     }
-    var xSpans: [(CGFloat, CGFloat)] = [(0, w)]
-    var ySpans: [(CGFloat, CGFloat)] = [(0, h)]
     var fold = continuousFold()
-    if let xs = xSplit, xs.start > 0, xs.end < w {
-      xSpans = [(0, xs.start), (xs.end, w - xs.end)]
-      fold.hinge_x = Float(xs.start)
-      fold.hinge_w = Float(max(0, xs.end - xs.start))
-    }
-    if let ys = ySplit, ys.start > 0, ys.end < h {
-      ySpans = [(0, ys.start), (ys.end, h - ys.end)]
-      fold.hinge_y = Float(ys.start)
-      fold.hinge_h = Float(max(0, ys.end - ys.start))
-    }
-    let total = xSpans.count * ySpans.count
-    fold.cols = UInt8(xSpans.count)
-    fold.rows = UInt8(ySpans.count)
-    fold.separating = total > 1
     fold.posture = folded ? 1 : 0
-    if total > 1 {
-      fold.segment_count = UInt8(total)
-      var idx = 0
-      for (ry, rh) in ySpans {
-        for (rx, rw) in xSpans {
-          let seg = ExactSegmentRect(
-            x: Float(rx), y: Float(ry), width: Float(rw), height: Float(rh))
-          switch idx {
-          case 0: fold.segments.0 = seg
-          case 1: fold.segments.1 = seg
-          case 2: fold.segments.2 = seg
-          case 3: fold.segments.3 = seg
-          default: break
-          }
-          idx += 1
-        }
+    guard xSplit != nil || ySplit != nil else { return fold }
+    fold.separating = true
+    if let xSplit {
+      fold.cols = 2
+      fold.hinge_x = Float(xSplit.start)
+      fold.hinge_w = Float(xSplit.end - xSplit.start)
+    }
+    if let ySplit {
+      fold.rows = 2
+      fold.hinge_y = Float(ySplit.start)
+      fold.hinge_h = Float(ySplit.end - ySplit.start)
+    }
+    fold.segment_count = fold.cols * fold.rows
+    func segment(_ x: CGFloat, _ y: CGFloat) -> ExactSegmentRect {
+      let width = x == 0 ? xSplit?.start ?? w : w - x
+      let height = y == 0 ? ySplit?.start ?? h : h - y
+      return ExactSegmentRect(x: Float(x), y: Float(y), width: Float(width), height: Float(height))
+    }
+    fold.segments.0 = segment(0, 0)
+    if let xSplit {
+      fold.segments.1 = segment(xSplit.end, 0)
+      if let ySplit {
+        fold.segments.2 = segment(0, ySplit.end)
+        fold.segments.3 = segment(xSplit.end, ySplit.end)
       }
+    } else if let ySplit {
+      fold.segments.1 = segment(0, ySplit.end)
     }
     return fold
   }
@@ -349,7 +342,9 @@ final class FoldHost {
       || previous.fold.posture != sample.fold.posture
   }
 
-  // Compare distinct layouts at one display size. UIKit owns rotation and display changes.
+  // Compare presented fold layouts on the same display size so coalesced updates
+  // and repeated hinge samples cannot restart an animation, while display and
+  // orientation transitions stay owned by UIKit.
   func present(_ sample: ExactViewportSample) -> Bool {
     let fold = sample.fold
     defer {
@@ -361,13 +356,10 @@ final class FoldHost {
   }
 
   private static func isVisibleInWindow(_ view: UIView) -> Bool {
-    guard view.window != nil else { return false }
-    var cur: UIView? = view
-    while let v = cur {
-      if v.isHidden || v.alpha <= 0 { return false }
-      cur = v.superview
-    }
-    return true
+    view.window != nil
+      && !sequence(first: view, next: \.superview).contains {
+        $0.isHidden || $0.alpha <= 0
+      }
   }
 
   private func eligibleDuration(_ view: SessionView, enabled: Bool) -> TimeInterval? {
@@ -598,7 +590,9 @@ final class FoldHost {
     activeTargets = next
   }
 
-  // Capture model geometry before mutation. Only a live spring needs presentation values.
+  // Capture pre-mutation layer geometry before update(id) overwrites model values.
+  // Sample presentation() only while interrupting an active fold spring so the first
+  // transition animates from the old model value even before a render-server commit.
   func capturePaint(
     for view: SessionView, enabled: Bool, views: [UInt32: UIView] = [:],
     layers: [UInt32: CALayer], sample: ExactViewportSample? = nil
@@ -814,7 +808,8 @@ private func documentBands<T: UIView>(_ view: T, matching previous: [ExactNative
 private func animateFoldLayout(
   duration: TimeInterval, _ layout: () -> Void, paint: () -> Void = {}
 ) {
-  // One spring keeps control contents aligned with their bounds through reversals.
+  // Assign frames inside one interruptible UIKit spring so configured controls
+  // animate their titles, images and backgrounds together with their bounds.
   let previous = UIView.areAnimationsEnabled
   UIView.setAnimationsEnabled(true)
   defer { UIView.setAnimationsEnabled(previous) }

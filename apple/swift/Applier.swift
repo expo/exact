@@ -49,7 +49,8 @@ func measureText(
     width: Float(ceil(m.width)), height: h, baseline: clampBaseline(font.ascender, height: h))
 }
 #if NAVIGATION || ALERTS
-  /// Delay retries when a transition has no coordinator so the main queue can idle.
+  /// How long a presentation or dismissal blocked by a transition with no coordinator waits before
+  /// it is tried again, so the wait does not spin the main queue.
   let modalRetryDelay: TimeInterval = 0.05
   /// Maximum deferred retry attempts before forcing dismissal cleanup.
   let modalRetryLimit = 40
@@ -621,7 +622,8 @@ final class SessionView: UIView {
       #if ROUTED_PAINT
         if changed { navigationAncestors.removeAll() }
       #endif
-      // UIKit insets covered routes. Layouts reading those edges still need a viewport update.
+      // Covered routes use the full bounds. UIKit adjusts their scroll insets, and
+      // scheduleViewportUpdate still updates any layout that reads the changed edges.
       if !navigation.isEmpty {
         layoutEntries(containersOnly: !changed && isFixedCoverViewport(self))
       }
@@ -928,7 +930,8 @@ final class SessionView: UIView {
         }
         var size = snapshot.scrollExtent(id)
         if let width = fitScrollWidth(scroll, id, size.width, snapshot) { size.width = width }
-        // With no vertical travel, full-height cards share the strip’s pixel-aligned edge.
+        // With no declared vertical travel, full-height cards and their
+        // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
           snapshot.node(id)?.frame.height == size.height
