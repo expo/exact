@@ -56,9 +56,8 @@ pub(super) fn mouse(value: &str) -> Option<Value> {
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
-) -> Option<(exact_plan::EventKind, Vec<Value>)> {
+) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
-    let event = super::native_kind(kind)?;
     let pixel = |v: f64| (v as f32).is_finite();
     let args = match kind {
         #[cfg(exact_host_appkit)]
@@ -127,7 +126,7 @@ pub(super) fn parse_core_gesture_commit(
             nums.into_iter().map(Value::Number).collect()
         }
     };
-    Some((event, args))
+    Some(args)
 }
 
 #[cfg(test)]
