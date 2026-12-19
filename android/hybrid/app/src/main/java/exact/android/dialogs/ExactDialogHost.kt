@@ -1046,9 +1046,6 @@ internal class ExactDialogHost(
         return availW to availH
     }
 
-    private fun resolveSheetAvailHeight(backdrop: FrameLayout?, insetsApplied: Boolean): Int =
-        resolveSheetAvailSize(backdrop, insetsApplied).second
-
     private fun applySheetCardHeight(record: PresentedDialog, hPx: Int) {
         val card = record.sheetCard ?: return
         val clamped = hPx.coerceAtLeast(1)
@@ -1071,6 +1068,8 @@ internal class ExactDialogHost(
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null
         var recordRef: PresentedDialog? = null
+        // Layout and inset changes update this height before the next drag sample.
+        val availableHeight = { recordRef?.lastAvailH ?: 1 }
         val card = SheetCardLayout(
             context = activity,
             detentState = detentState,
@@ -1087,10 +1086,9 @@ internal class ExactDialogHost(
             isBlockedByPredictiveBack = { recordRef?.predictiveBack?.isActive == true },
             resolveStopsPx = {
                 val n = scene.nodes[spec.node]
-                val availH = resolveSheetAvailHeight(backdrop, recordRef?.backdropInsetsApplied == true)
-                detentState?.resolveStopsPx(n?.height ?: 0f, availH, density) ?: IntArray(0)
+                detentState?.resolveStopsPx(n?.height ?: 0f, availableHeight(), density) ?: IntArray(0)
             },
-            availableHeightPx = { resolveSheetAvailHeight(backdrop, recordRef?.backdropInsetsApplied == true) },
+            availableHeightPx = availableHeight,
             onApplyHeightPx = { hPx -> recordRef?.let { applySheetCardHeight(it, hPx) } },
             onDragDismiss = {
                 val r = recordRef
@@ -1138,7 +1136,7 @@ internal class ExactDialogHost(
             }
             isAnnouncementSurfaceActive = isOwnSurfaceActive
         }
-        sheetFields = onCreateSheetFieldHost(card, sheetCanvas, isOwnSurfaceActive)
+        sheetFields = onCreateSheetFieldHost(card.content, sheetCanvas, isOwnSurfaceActive)
 
         val restore = resolveRestoreTarget(preserved)
         val record = PresentedDialog(
@@ -1189,7 +1187,7 @@ internal class ExactDialogHost(
             }
         }
         card.isClickable = true
-        card.addView(
+        card.content.addView(
             sheetCanvas,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1253,13 +1251,12 @@ internal class ExactDialogHost(
         }
         try {
             if (EXACT_NATIVE_VIEWS_ENABLED) {
-                sheetNativeViews = onCreateSheetNativeViewHost?.invoke(card, sheetCanvas)
+                sheetNativeViews = onCreateSheetNativeViewHost?.invoke(card.content, sheetCanvas)
                 record.sheetNativeViewHost = sheetNativeViews
                 if (sheetNativeViews != null) {
                     sheetCanvas.setNativeViewTransformListener { sheetNativeViews?.syncNativeViewHost() }
                 }
             }
-            card.attachGrabber()
             if (recreatedSameSheet && detentState != null) {
                 detentState.sync(spec.detents, spec.grabber)
                 detentState.selectIndex(preserved!!.ownSelectedDetentIndex)

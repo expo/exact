@@ -18,7 +18,7 @@ use exact_engine_api::{DialogAction, DialogCommand};
 use exact_scene::{
     Dialog, DialogPart, Invocation, Kind, NativeEvent, Revision, Snapshot, Table, Text,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// 4-byte magic (`"EXDG"`, little-endian) identifying the trailing dialog table in a delta frame.
 pub const DIALOG_TAIL_MAGIC: u32 = 0x4558_4447;
@@ -410,18 +410,9 @@ fn build_dialog_tail(
             actions,
         });
     }
-    let open_map: BTreeMap<u32, usize> = state
-        .open
-        .iter()
-        .enumerate()
-        .map(|(i, &(id, _))| (id, i))
-        .collect();
-    let mut open_stack: Vec<u32> = rows
-        .iter()
-        .filter(|r| open_map.contains_key(&r.node))
-        .map(|r| r.node)
-        .collect();
-    open_stack.sort_by_key(|id| open_map[id]);
+    // The session keeps stack order. Rows follow the node order of hidden_roots.
+    let mut open_stack = state.open_ids();
+    open_stack.retain(|id| rows.binary_search_by_key(id, |row| row.node).is_ok());
     DialogTail {
         dialogs: rows,
         open_stack,

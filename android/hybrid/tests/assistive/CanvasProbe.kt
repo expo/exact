@@ -168,18 +168,21 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     scene.nodes[3] = footer
     var dragged = 0
-    val root = if (sheet) {
+    var dismissals = 0
+    val card = if (sheet) {
         val detents = SheetDetentState()
         detents.sync("medium large", GRABBER_AUTO)
         SheetCardLayout(
-            context, detents, canDrag = { true }, canDismiss = { false },
+            context, detents, canDrag = { true }, canDismiss = { true },
             isBlockedByPredictiveBack = { false },
             resolveStopsPx = { intArrayOf(px(420), px(640)) },
             availableHeightPx = { px(640) },
             onApplyHeightPx = { dragged = it },
-            onDragDismiss = { error("unexpected dismissal") },
+            onDragDismiss = { dismissals++ },
         )
-    } else FieldScrollLayout(context)
+    } else null
+    val content = card?.content ?: FieldScrollLayout(context)
+    val root = card ?: content
     lateinit var fields: ExactFieldHost
     val canvas = ExactCanvasView(
         context, scene, TextMeasurer(density),
@@ -190,9 +193,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         onGestureCommit = { _, _, _, _, _ -> },
         onLocalScroll = { fields.sync(false) },
     )
-    root.addView(canvas)
+    content.addView(canvas)
     fields = ExactFieldHost(
-        context, context.packageName, root, scene, canvas,
+        context, context.packageName, content, scene, canvas,
         onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
         onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
@@ -204,9 +207,15 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     fields.sync(false)
     layout()
-    val edit = root.getChildAt(1) as EditText
+    val edit = content.getChildAt(1) as EditText
     check(edit.requestFocus())
-    fun drag(distance: Int, delay: Long = 0, across: Int = 0, firstPx: Int = px(distance / 2)): Int {
+    fun drag(
+        distance: Int,
+        delay: Long = 0,
+        across: Int = 0,
+        firstPx: Int = px(distance / 2),
+        holdBeforeRelease: Long? = null,
+    ): Int {
         val start = SystemClock.uptimeMillis()
         val y = (edit.top + edit.bottom) * 0.5f
         fun send(action: Int, t: Long, dy: Int, dx: Int = 0) {
@@ -223,8 +232,9 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         send(MotionEvent.ACTION_MOVE, delay + 20, firstPx, across / 2)
         send(MotionEvent.ACTION_MOVE, delay + 40, px(distance), across)
         val height = dragged
-        send(MotionEvent.ACTION_CANCEL, delay + 60, px(distance), across)
-        if (root is SheetCardLayout) root.cancelDetentAnimation()
+        val end = if (holdBeforeRelease == null) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+        send(end, delay + 60 + (holdBeforeRelease ?: 0), px(distance), across)
+        card?.cancelDetentAnimation()
         return height
     }
     if (sheet) {
@@ -237,6 +247,11 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
                 "First move $first px scrolled the form by ${port.scrollY} and sized the sheet to $height"
             }
         }
+        // A quick pull dismisses the sheet only if the finger lifts while still moving.
+        check(abs(drag(48, holdBeforeRelease = 500) - px(372)) <= 1)
+        check(dismissals == 0)
+        drag(48, holdBeforeRelease = 0)
+        check(dismissals == 1)
         scene.nodes[2]!!.y = 240f
         scene.revision++
         fields.sync(false)
@@ -255,7 +270,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     scene.revision++
     fields.sync(false)
     layout()
-    check(edit.parent === root && edit.isFocused && abs(edit.bottom - px(200)) <= 1) {
+    check(edit.parent === content && edit.isFocused && abs(edit.bottom - px(200)) <= 1) {
         "The footer covered the focused field at offset ${port.scrollY}"
     }
     drag(32)

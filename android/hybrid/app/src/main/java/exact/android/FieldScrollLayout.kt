@@ -48,7 +48,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
+internal class FieldScrollLayout(context: Context) : FrameLayout(context) {
     private class Contact(
         val edit: EditText,
         val scene: SceneState,
@@ -70,12 +70,11 @@ internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
     }
 
     private var contact: Contact? = null
-    protected open val reservesFieldDrag: Boolean get() = false
 
     fun watch(edit: EditText, id: Int, scene: SceneState, canvas: ExactCanvasView) {
         edit.setOnTouchListener { _, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
-                !reservesFieldDrag && scene.scrollableIds.isNotEmpty()
+                scene.scrollableIds.isNotEmpty()
             ) {
                 val field = scene.nodes[id] ?: return@setOnTouchListener false
                 val hit = CanvasHitResult()

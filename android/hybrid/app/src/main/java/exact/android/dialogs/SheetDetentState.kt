@@ -469,7 +469,9 @@ internal class SheetCardLayout(
     private val availableHeightPx: () -> Int,
     private val onApplyHeightPx: (Int) -> Unit,
     private val onDragDismiss: () -> Unit,
-) : FieldScrollLayout(context) {
+) : FrameLayout(context) {
+    // Intercept a header drag before a field can hand the same move to the canvas.
+    val content = FieldScrollLayout(context)
     private val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
@@ -499,16 +501,13 @@ internal class SheetCardLayout(
         }
     }
 
-    private var grabberAttached: Boolean = false
     private var lastGrabberVisible: Boolean = false
     private var lastGrabberArgb: Int = Int.MIN_VALUE
     private var lastGrabberCanCycle: Boolean = false
     private val settleAnim = SheetSettleAnimationController()
     private var heightAnimator: ValueAnimator? = null
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
-    // Interception sees the down before the field. Reserve the entire drag in the top band.
     private var trackingDrag: Boolean = false
-    override val reservesFieldDrag: Boolean get() = trackingDrag
     private var downX: Float = 0f
     private var downRawY: Float = 0f
     private var prevRawY: Float = 0f
@@ -520,9 +519,8 @@ internal class SheetCardLayout(
     var isDraggingDetent: Boolean = false
         private set
 
-    fun attachGrabber() {
-        if (grabberAttached) return
-        grabberAttached = true
+    init {
+        addView(content)
         addView(
             grabberContainer,
             LayoutParams(
@@ -534,7 +532,6 @@ internal class SheetCardLayout(
     }
 
     fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean) {
-        if (!grabberAttached) return
         if (visible) {
             if (pillArgb != lastGrabberArgb) {
                 grabberPillDrawable.setColor(pillArgb)
@@ -552,7 +549,6 @@ internal class SheetCardLayout(
             }
             if (!lastGrabberVisible) {
                 grabberContainer.visibility = View.VISIBLE
-                grabberContainer.bringToFront()
                 lastGrabberVisible = true
             }
         } else if (lastGrabberVisible) {
@@ -653,17 +649,19 @@ internal class SheetCardLayout(
         onApplyHeightPx(clamped)
     }
 
-    private fun finishDrag() {
+    private fun finishDrag(releaseTimeMs: Long) {
         val state = detentState
         isDraggingDetent = false
         trackingDrag = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         if (state == null) return
         val stops = resolveStopsPx()
+        // A stationary finger sends no moves. Discard the last fling after a pause.
+        val recent = releaseTimeMs - prevEventTimeMs < FLING_SAMPLE_MS
         val choice = state.settleDrag(
             currentHeightPx = currentDragHeightPx,
             stopsPx = stops,
-            velocityYPxPerSec = velocityYPxPerSec,
+            velocityYPxPerSec = if (recent) velocityYPxPerSec else 0f,
             density = density,
             canDismiss = canDismiss(),
         )
@@ -735,12 +733,12 @@ internal class SheetCardLayout(
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 if (ev.getPointerId(ev.actionIndex) == activePointerId) {
-                    finishDrag()
+                    finishDrag(ev.eventTime)
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                finishDrag()
+                finishDrag(ev.eventTime)
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
@@ -752,6 +750,7 @@ internal class SheetCardLayout(
     }
 
     private companion object {
+        const val FLING_SAMPLE_MS: Long = 100L
         const val SHEET_DETENT_SETTLE_MS: Long = 180L
     }
 }
