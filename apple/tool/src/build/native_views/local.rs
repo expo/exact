@@ -16,7 +16,7 @@ pub struct Packages {
     operations: Vec<super::calls::Operation>,
     commands: String,
     bindings: String,
-    pub(super) legacy: Vec<PathBuf>,
+    pub(in crate::build) legacy: Vec<PathBuf>,
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
     pub(super) routes: BTreeMap<String, String>,

@@ -743,6 +743,42 @@ pub(super) fn compile_and_link(
     link_and_finalize(ctx, &package_build, piece, &names, args, action)
 }
 
+/// Extra Swift object and final link options for a macOS release.
+pub fn macos_release_flags(
+    packages: &native_views::local::Packages,
+    has_launch_parts: bool,
+    unsigned: bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut compile = Vec::new();
+    for flag in [
+        "-internalize-at-link",
+        "-conditional-runtime-records",
+        "-mergeable-traps",
+    ] {
+        compile.extend(strings(&["-Xfrontend", flag]));
+    }
+    // Launch parts and modules/apple sources share this object and can use Mirror.
+    // Package providers compile separately with their own reflection metadata.
+    if !has_launch_parts && packages.legacy.is_empty() {
+        compile.extend(strings(&["-Xfrontend", "-disable-reflection-metadata"]));
+    }
+
+    let mut link = strings(&["-no-stdlib-rpath"]);
+    for flag in [
+        "-dead_strip_dylibs",
+        "-no_exported_symbols",
+        "-objc_stubs_small",
+        "-no_function_starts",
+    ] {
+        link.extend(strings(&["-Xlinker", flag]));
+    }
+    // An unsigned arm64 build still needs the linker's ad hoc signature to launch.
+    if !unsigned {
+        link.extend(strings(&["-Xlinker", "-no_adhoc_codesign"]));
+    }
+    (compile, link)
+}
+
 fn dsym_path(executable: &Path) -> PathBuf {
     let mut path = executable.as_os_str().to_os_string();
     path.push(".dSYM");

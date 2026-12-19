@@ -118,6 +118,7 @@ pub use swift_hooks::{
     emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,
     TIER2_TEXT_C_HEADER, WORKER_ENGINE_C_HEADER,
 };
+pub use swift_link::macos_release_flags;
 pub mod resident;
 pub mod seed_patches;
 mod vectors;

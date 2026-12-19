@@ -13,6 +13,55 @@ fn packages_with(views: bool, calls: bool) -> super::native_views::local::Packag
 }
 
 #[test]
+fn macos_release_keeps_reflection_for_swift_compiled_with_the_host() {
+    let mut packages = packages_with(false, false);
+    let trims_fields = |packages: &super::native_views::local::Packages, launch| {
+        let (compile, _) = super::macos_release_flags(packages, launch, false);
+        compile
+            .windows(2)
+            .any(|pair| pair == ["-Xfrontend", "-disable-reflection-metadata"])
+    };
+    assert!(trims_fields(&packages, false));
+    assert!(!trims_fields(&packages, true));
+    packages.legacy.push("Panel.swift".into());
+    assert!(!trims_fields(&packages, false));
+}
+
+#[test]
+fn macos_release_passes_options_to_the_right_driver_stage() {
+    for unsigned in [true, false] {
+        let (compile, link) =
+            super::macos_release_flags(&packages_with(false, false), false, unsigned);
+        for flag in [
+            "-internalize-at-link",
+            "-conditional-runtime-records",
+            "-mergeable-traps",
+        ] {
+            assert!(
+                compile.windows(2).any(|pair| pair == ["-Xfrontend", flag]),
+                "{compile:?}"
+            );
+        }
+        assert!(!compile.iter().any(|arg| arg == "-mergeable-symbols"));
+        assert!(link.iter().any(|arg| arg == "-no-stdlib-rpath"));
+        let passes = |flag: &str| link.windows(2).any(|pair| pair == ["-Xlinker", flag]);
+        for flag in [
+            "-dead_strip_dylibs",
+            "-no_exported_symbols",
+            "-objc_stubs_small",
+            "-no_function_starts",
+        ] {
+            assert!(passes(flag), "{link:?}");
+        }
+        assert_eq!(passes("-no_adhoc_codesign"), !unsigned);
+        // Preserve DWARF for dsymutil and the Rust thread-local zero-fill layout.
+        assert!(!link
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-S" | "-merge_zero_fill_sections")));
+    }
+}
+
+#[test]
 fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
     use super::native_views::calls::{HEADER, WORKER};
 

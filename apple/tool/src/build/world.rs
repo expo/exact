@@ -699,23 +699,18 @@ pub(super) fn build_archive(
     build_archive_with_options(root, app_dir, worlds, target, out_dir, false, false)
 }
 
-/// Cargo `--config` overrides for release world builds: preserve line tables for `dsymutil`
-/// and enable fat LTO on macOS release builds so `ld -r -force_load` drops dead crate code.
-pub(super) fn world_release_cargo_configs(
-    target: &str,
-    debug_info: bool,
-) -> &'static [&'static str] {
-    const CONFIGS: &[&str] = &[
-        "profile.release.debug=\"line-tables-only\"",
-        "profile.release.strip=false",
-        "profile.release.lto=\"fat\"",
-    ];
-    let len = match (debug_info, target.ends_with("-darwin")) {
-        (true, true) => 3,
-        (true, false) => 2,
-        (false, _) => 0,
-    };
-    &CONFIGS[..len]
+// macOS releases keep line tables for dsymutil. Run LTO before ld -r
+// force-loads the archive so unused crate code never reaches the prelink.
+fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'static str] {
+    const LINES: &str = "profile.release.debug=\"line-tables-only\"";
+    const KEEP_SYMBOLS: &str = "profile.release.strip=false";
+    if !debug_info {
+        &[]
+    } else if target.ends_with("-darwin") {
+        &[LINES, KEEP_SYMBOLS, "profile.release.lto=\"fat\""]
+    } else {
+        &[LINES, KEEP_SYMBOLS]
+    }
 }
 
 pub(super) fn build_archive_with_options(

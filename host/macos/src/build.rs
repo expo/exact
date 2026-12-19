@@ -20,7 +20,7 @@ use exact_apple_tool::{
     build::{
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
-        core_archive_recipe, delivery, link_swift_product,
+        core_archive_recipe, delivery, link_swift_product, macos_release_flags,
         native_views::{local, reuse, sign_frameworks},
         prebuilt::compile_clock_object,
         scene_headers,
@@ -287,48 +287,9 @@ fn development_flags() -> Vec<String> {
     strings(&["-Onone", "-D", "DEVELOPMENT"])
 }
 
-/// Swift release object flags: keep `-g` so `dsymutil` captures Swift DWARF before
-/// `strip -S -x`, while trimming reflection metadata and enabling dead-stripping of
-/// internalized Swift symbols, runtime records, and duplicate trap blocks.
-pub fn release_swift_flags() -> &'static [&'static str] {
-    &[
-        "-Osize",
-        "-g",
-        "-emit-object",
-        "-Xfrontend",
-        "-disable-reflection-metadata",
-        "-Xfrontend",
-        "-internalize-at-link",
-        "-Xfrontend",
-        "-conditional-runtime-records",
-        "-Xfrontend",
-        "-mergeable-traps",
-    ]
-}
-
-/// Release linker flags that shrink Mach-O `__TEXT`/`__LINKEDIT` and drop unused dylib
-/// loads while preserving `LC_UUID`, pre-strip `dsymutil` symbolication, and TLS layout.
-pub fn release_link_flags(unsigned: bool) -> Vec<String> {
-    let mut flags = strings(&[
-        "-no-stdlib-rpath",
-        "-Xlinker",
-        "-dead_strip_dylibs",
-        "-Xlinker",
-        "-no_exported_symbols",
-        "-Xlinker",
-        "-objc_stubs_small",
-        "-Xlinker",
-        "-no_function_starts",
-    ]);
-    if !unsigned {
-        flags.extend(strings(&["-Xlinker", "-no_adhoc_codesign"]));
-    }
-    flags
-}
-
 fn swift_job_flags(work: &Path, release: bool, help: &str) -> Vec<String> {
     let mut flags = if release {
-        strings(release_swift_flags())
+        strings(&["-Osize", "-g", "-emit-object"])
     } else {
         development_flags()
     };
@@ -834,6 +795,9 @@ fn build_compiled(
         swift_args.extend(swift_sources.iter().map(|src| src.display().to_string()));
     }
     if options.release {
+        let (compile, link) =
+            macos_release_flags(packages, !config.launch.is_empty(), options.unsigned);
+        swift_args.extend(compile);
         // The separate object build must resolve each provider's imported SDKs.
         swift_args.extend(
             package_links
@@ -852,13 +816,11 @@ fn build_compiled(
             .map_err(|e| format!("compile macOS Swift release object: {e:?}"))?;
         swift_args = driver;
         swift_args.extend(clipboard_args);
+        swift_args.extend(link);
         swift_args.push(swift_obj.display().to_string());
     }
     swift_args.extend(frameworks(&selected));
     swift_args.extend(strings(&["-Xlinker", "-dead_strip"]));
-    if options.release {
-        swift_args.extend(release_link_flags(options.unsigned));
-    }
     for (enabled, symbol) in [
         (selected.worlds, "_exact_snapshot_admits_canvas"),
         (selected.origin, "_exact_apple_origin_start"),
