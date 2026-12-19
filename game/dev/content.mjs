@@ -11,6 +11,19 @@ export const commandsFrom = cwd => async (args, env, includeReport = false) => {
   return text;
 };
 
+// On the stable pin, -Zchecksum-freshness admits the setting but defaults
+// to timestamps. The pinned proc-macro2 probes proc_macro_span under bootstrap.
+export const stablePage = {
+  flags: ['-Zallow-features=checksum-freshness,proc_macro_span', '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'],
+  env: { RUSTC_BOOTSTRAP: '1' },
+};
+
+export function pageExample(run, manifest, pkg, name, env) {
+  // Keep content fingerprints separate from the dev profile's timestamp cache.
+  return run(['cargo', 'run', ...stablePage.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page',
+    '--locked', '--manifest-path', manifest, '-p', pkg, '--example', name, '--quiet'], { ...env, ...stablePage.env });
+}
+
 async function hasAssetInput(dir) {
   const names = await readdir(dir).catch(error => {
     if (error.code === 'ENOENT') return [];

@@ -89,13 +89,13 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a backdated edit to a sound
   }, 1_200_000);
 
   test('stable Wasm changes and returns to the original bytes', () => {
-    assert(!edited.wasm.equals(original.wasm));
-    assert(restored.wasm.equals(original.wasm));
+    assert(!edited.wasm.equals(original.wasm), 'the delivered module still plays the original game');
+    assert(restored.wasm.equals(original.wasm), 'restoring the source must restore the module');
   });
   for (const [helper, oldName, newName] of [['schema', 'Ears', 'Hats'], ['sounds', 'bell', 'ring']]) {
     test(`the native ${helper} example publishes the current names`, () => {
       assert(original[helper].includes(oldName));
-      assert(edited[helper].includes(newName) && !edited[helper].includes(oldName));
+      assert(edited[helper].includes(newName) && !edited[helper].includes(oldName), `expected ${newName} in place of ${oldName}`);
       assert.deepEqual(restored[helper], original[helper]);
     });
   }
