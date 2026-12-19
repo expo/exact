@@ -1433,6 +1433,7 @@ grow = [
   [19, "Read the local list margin with the UIKit cell inset (LLP 1263.004 D6)."],
   [6, "Distinguish active bar motion from previous geometry during display changes (LLP 1245.000 S3)."],
   [11, "Order a pending page measurement after its window resize while preserving the mount (LLP 1245.000 S3)."],
+  [19, "Restore a fixed navigation outlet after a display resize publishes no new placement (LLP 1245.000 S3)."],
 ]
 
 [[piece]]

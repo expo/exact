@@ -671,6 +671,22 @@ UIKit had already resized the navigation view. Clipping the previous placement c
 
 Use the last reported viewport to recognize the full root until the window report catches up (LLP 1245.000 S3). Let a pending window resize run before the asynchronous page report. Each switch then delivered one changed sample at the destination size with 84 points of trailing clearance and one unchanged sample. The counts measure reports and revisions. They do not measure CPU time or physical display latency.
 
+### R90. Does removing the intermediate page save CPU time?
+
+Compare the R88 and R89 uninstrumented release builds on the iOS 27.1 Duo simulator. Both ran identical plan bytes. Measure user plus system CPU time for the app process with `proc_pid_rusage`. Convert Mach ticks with the host timebase. A 180 ms CPU clock interval on this host measured 4.32 million ticks. Start before the hinge command and stop 1.6 seconds after it returns. The next 280 ms used at most 0.30 ms of CPU time.
+
+Run the two builds in ABBA then BAAB order, with A for R88 and B for R89. Discard the first round trip after each launch. Retain three round trips per launch, 12 per build. The median CPU time for unfolding and refolding together was 94.6 ms for A and 84.6 ms for B. Median physical footprint after a display change was 18.5 and 18.6 MiB respectively.
+
+Pair adjacent launches. The differences between launch medians, B minus A, were −14.1, +10.9, +0.4 and −16.6 ms. A separate build ran during the first block. In the second block each build won one pair. The work counts in R89 are reproducible. The timings do not establish a speedup or a result on hardware.
+
+### R91. Does a fixed outlet inherit the width of the next display?
+
+Set the pushed list’s root to 466 by 678 points with `viewport-fit="cover"`. It exactly fills the folded display. Unfold to 951 by 669. The fixed page should be 466 points wide and clipped to 669 high. Its trailing edge now lies inside the safe area. This is the size R89 rejects for a root that actually grows with the window.
+
+The card looked correct when the screen lit up. In two traces UIKit had already resized the controller and the window update returned no scene changes. The page first reported the entire 951-point width with 84 points of trailing clearance. The resulting scene restored the fixed outlet, triggering a second changed report at 466 points with zero clearance.
+
+If the window size changes without a pending scene, check whether the root placement still equals the previous window and apply it before measuring the controller (LLP 1245.000 S3). On three subsequent round trips the first reported width was 466 in both directions. The trailing inset was zero open and 84 folded. Each unfold took one scene revision. The session keeps no additional copy of the placement.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
