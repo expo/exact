@@ -80,6 +80,8 @@ final class ExactWindow: NSWindow {
   flushBootLog()
 }
 
+func loadBundledPlan(_ data: NSData) -> NSData? { data }
+
 @MainActor func loadMacLaunchPlan(_ app: ExactMacAppDelegate, embedded: Data) -> Data {
   bootEvents.append("plan.load")
   return embedded
@@ -114,6 +116,8 @@ private func resolvedLuminance(_ color: NSColor, under appearance: NSAppearance)
 
 final class SessionView: NSView {
   let viewport = AppViewport()
+  let pageZoom = MacPageZoom()
+  func updateWindowTextScale() {}
   var routeSheets: SessionView { self }
   func fitChanged() {}
   private var booted = false

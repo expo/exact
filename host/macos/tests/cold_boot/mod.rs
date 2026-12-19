@@ -45,6 +45,7 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
             "5",
         ])
         .arg(host.join("App.swift"))
+        .arg(host.join("ActualSize.swift"))
         .arg(host.join("Viewport.swift"))
         .arg(host.join("WindowInsets.swift"))
         .arg(host.join("SystemScheme.swift"))
@@ -102,7 +103,7 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
     let (missing, missing_events) = run(&[], "missing-plan");
     let missing_err = String::from_utf8_lossy(&missing.stderr);
     assert!(
-        missing_err.contains("missing Resources/plan.bin"),
+        missing_err.contains("cannot read Resources/plan.bin"),
         "{missing_err}"
     );
     assert_eq!(

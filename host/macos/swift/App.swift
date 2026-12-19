@@ -5,7 +5,8 @@ import Foundation
 // buffer borrowed through withUnsafeBytes alone ends with the closure.
 private let bundledPlan: NSData? = {
   guard let planURL = Bundle.main.url(forResource: "plan", withExtension: "bin") else { return nil }
-  return try? NSData(contentsOf: planURL, options: .mappedIfSafe)
+  guard let raw = try? NSData(contentsOf: planURL, options: .mappedIfSafe) else { return nil }
+  return loadBundledPlan(raw)
 }()
 
 @_cdecl("exact_mac_bundled_plan")
@@ -88,7 +89,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     if !macosUsesOrigin {
       guard let bundledPlan else {
         launchParts.stop()
-        fputs("exact-macos: missing Resources/plan.bin\n", stderr)
+        fputs("exact-macos: cannot read Resources/plan.bin. Rebuild the app.\n", stderr)
         NSApp.terminate(nil)
         return
       }
@@ -132,7 +133,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
     let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
-    if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
+    if let explicitAppearance = win.appearance {
+      view.appearance = explicitAppearance
+    }
     win.contentView = view
     win.sessionView = view
     win.initialFirstResponder = view
@@ -194,7 +197,9 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private func installSigtermHandler() {
     signal(SIGTERM, SIG_IGN)
     let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    src.setEventHandler { NSApp.terminate(nil) }
+    src.setEventHandler {
+      NSApp.terminate(nil)
+    }
     src.resume()
     sigtermSource = src
   }
