@@ -23,7 +23,7 @@ import QuartzCore
 /// Flipped document view inside `SceneScrollView`.
 final class FlippedDocumentView: NSView {
   weak var scrollOwner: SceneScrollView?
-  fileprivate var pendingOrder: [NSView]?
+  var pendingOrder: [NSView]?
   override var isFlipped: Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1282,17 +1282,6 @@ final class SceneScrollView: NSScrollView {
     setNavigationInsets(primary: false, creditLimit: NSEdgeInsets())
     moveClip(to: .zero)
     applyRoundedClip(radius: 0, border: NSEdgeInsets())
-  }
-}
-
-extension MacScrollReports {
-  // Recheck the new geometry on every revision, even if only a label changed.
-  @MainActor func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {
-    for (key, doc) in deferredDocuments {
-      doc.pendingOrder = nil
-      parents[key] = doc
-    }
-    deferredDocuments.removeAll(keepingCapacity: true)
   }
 }
 

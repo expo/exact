@@ -619,6 +619,7 @@ struct MacScrollReports {
   func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {}
 }
 extension SessionView {
+  var scrollReports: MacScrollReports { MacScrollReports() }
   @inline(__always) func prepareMacRowRecycle(_ snapshot: Snapshot, _ revision: Revision, _ removed: [UInt32]) -> Int { 0 }
   @inline(__always) func detachMacRecycledViews(_ plan: Int) -> Int { 0 }
   @inline(__always) func adoptMacRecycledViews(_ detached: Int) {}

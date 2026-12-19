@@ -30,8 +30,7 @@ final class SessionView: NSView {
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let pointerInput = MacPointerInput()
-  let scrollReports = MacScrollReports()
-  var fieldStorage, transportStorage, callsStorage: AnyObject?
+  var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
   var wakeStorage, imageLoaderStorage, vectorStoreStorage, fontRegistryStorage: AnyObject?
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?

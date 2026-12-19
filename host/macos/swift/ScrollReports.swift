@@ -62,6 +62,15 @@ final class MacScrollReports {
   var settle = Set<UInt32>()
   var quietHitCount = 0, postedCount = 0
 
+  // Recheck the new geometry on every revision, even if only a label changed.
+  @MainActor func revisitOrder(_ parents: inout [ObjectIdentifier: NSView]) {
+    for (key, doc) in deferredDocuments {
+      doc.pendingOrder = nil
+      parents[key] = doc
+    }
+    deferredDocuments.removeAll(keepingCapacity: true)
+  }
+
   func cancel() {
     if let obs = observer { CFRunLoopObserverInvalidate(obs) }
     observer = nil
@@ -72,7 +81,7 @@ final class MacScrollReports {
 
 @discardableResult
 func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Bool {
-  let reports = host.scrollReports
+  guard let reports = host.scrollReportsStorage as? MacScrollReports else { return true }
   guard !reports.flushingAfterDrain else { return false }
   let needsFlush = beforeDrop ? !reports.pending.isEmpty : reports.needsFlushAfterDrain
   guard needsFlush || !reports.answers.isEmpty else { return true }
@@ -96,8 +105,15 @@ struct MacAppliedPlacement {
 }
 
 extension SessionView {
+  var scrollReports: MacScrollReports {
+    if let existing = scrollReportsStorage as? MacScrollReports { return existing }
+    let created = MacScrollReports()
+    scrollReportsStorage = created
+    return created
+  }
+
   func clearMacScrollReports(for id: UInt32) {
-    let reports = scrollReports
+    guard let reports = scrollReportsStorage as? MacScrollReports else { return }
     reports.pending.removeValue(forKey: id)
     reports.answers.removeAll { $0.node == id }
     reports.quiet.removeValue(forKey: id)

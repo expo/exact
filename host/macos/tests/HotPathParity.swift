@@ -533,7 +533,7 @@ final class SessionView: NSView {
   var keyViewLoopDirty = false
   var isWindowKey = false
   var buttonBezels = MacButtonBezels()
-  let scrollReports = MacScrollReports()
+  var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
   var retiredViews = MacRetiredViews()
   var editorIdle = MacEditorIdle()
