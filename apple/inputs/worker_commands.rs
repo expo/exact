@@ -66,8 +66,8 @@ impl WorkerCore {
 #[cfg(feature = "clipboard-writer")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_take_clipboard(
-    raw: *mut std::ffi::c_void,
-    context: *mut std::ffi::c_void,
+    raw: *mut c_void,
+    context: *mut c_void,
     emit: exact_apple_session::ClipboardEmit,
 ) {
     if let (Some(s), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) {
