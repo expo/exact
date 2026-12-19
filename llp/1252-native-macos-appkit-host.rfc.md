@@ -63,7 +63,8 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
     - `seeded = "cargo test -p exact-macos seeded_"`,
     - Initial Slice 1a `ceiling = 3500` (tracked `.rs` + `.swift` non-test source lines under `host/macos/`, grown explicitly via `grow` pairs per slice `W2`).
   - **Gate vs. hardware units (`loop/tables/units/`):**
-    - Blocking fast unit `loop/tables/units/macos-host.toml` (`gate = true`, runs on both macOS and Linux — gating `xcrun swift-format` checks under `#[cfg(target_os = "macos")]` just like `apple/tests/source_contract.rs:155`, and declaring every cross-package input path under `paths = [...]` per `loop/README.md:103-108`).
+    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Share the compiled plan and bytecode within the test binary. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
+    - `macos-host-full.toml` runs the full default suite hourly on macOS. It formats all host and benchmark sources and runs the native probes with their own Swift bindings. A new window probe enters this suite by default. Keep its selection and refusal cases in the gate (LLP 1172.025 B1).
     - Hourly/manual hardware qualification unit `loop/tables/units/macos-host-appkit.toml` (`gate = false`, `platform = "macos"`) compiling, signing, launching, and verifying real `.app` bundles outside the process (`P16`).
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
 - **Distribution & `P18` note:** Slice 1 (`exact build macos`) uses `HostBuildMode::LocalXcode` (`toolchain/api/src/release_matrix.rs:144-150`) to compile per-plan `exact-apple-session` staticlibs via local Rust/Xcode for in-tree development and hardware measurement. Author-machine checkout-free distribution (`P18`, no `rustc` required on author machines) enters via prebuilt stampable macOS host packs (`macos-dev-host` on `exact_core_dynamic`, mirroring `LLP 1242` D2) in Slice 2 / `exact dev macos` and prebuilt macOS release catalogues in Slice 3 (`LLP 1209.010` D3).
@@ -189,6 +190,10 @@ For each reachable node, check every possible explicit role against the AppKit s
    - Instead, Slice 1 maps `Host::Uikit` tiers directly onto layer-backed AppKit `NSView`s with `wantsUpdateLayer = true` (zero `draw(_:)` backing bitmaps on uniform painted boxes, `D3.4`) and measures real view/layer counts and latency on macOS hardware first. If hardware measurement in Slice 1b shows AppKit `NSView` count in list rows is still a bottleneck after invariants 1–3 and `RowRecycle`, Slice 2 adds `"appkit"` properly to `scene/tables/scene.json` (with `Paint -> Layer`, generated AppKit tiers + `NSAccessibility` table + product-selected `Host::Appkit` in `row_pairs.rs` and `snapshot.rs`).
 
 ### D3. Performance-First AppKit Architecture & AppKit-Correct Mechanics
+
+AppKit hides a view for `display: none`, zero scale, an inactive route or a closed dialog before attaching outer shadows. A hidden view has no outer shadow carriers. These siblings could draw independently and trigger a needless ordering pass on first mount. A layout-only box with children gets a view while hidden so its mounted descendants stay inside it.
+
+An entry change reconfigures each root whose visibility changed even if its node stayed the same. The session restores only views it hid, once all three display, scale and route conditions allow it. Retirement drops that record before reuse. The dialog host controls when a closed dialog opens.
 
 Every structural bottleneck observed in exact2's AppKit host is prevented by design while respecting AppKit's actual view, layer, responder, scrolling, and accessibility contracts:
 

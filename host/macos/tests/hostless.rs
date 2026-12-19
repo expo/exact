@@ -743,6 +743,7 @@ component Detail:
     // 2. Hit-testing, modality, DragDrop Y-flip, Tab loop, nowrap/whitespace, custom fonts, Dark Mode.
     assert!(glyph.contains("override var acceptsFirstResponder: Bool { false }"));
     assert!(glyph.contains("isInsidePressableControl"));
+    assert!(glyph.contains("if !sameGlyphs {"));
     assert!(
         !controls.contains("alphaValue > 0.001"),
         "SceneBoxView.hitTest must keep opacity: 0 nodes hittable"
@@ -1008,18 +1009,17 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
         .split("private func orderedDirectChildren")
         .nth(1)
         .unwrap();
-    assert!(order
-        .split("for id in snapshot.all")
-        .next()
-        .unwrap()
-        .contains("macScrollDocumentNode(parent)"));
+    let direct = order.split("for id in snapshot.all").next().unwrap();
+    assert!(direct.contains("macScrollDocumentNode(parent)"));
+    assert!(direct.contains("revision.children.prefix(Int(revision.header.roots))"));
+    assert!(applier.contains("v.subviews.isEmpty && claimed.insert(ObjectIdentifier(v)).inserted"));
     assert!(!read("swift/Dialogs.swift").contains("snapshot.all"));
     assert!(session.contains("\"last_apply_placements\": lastApplyPlacementCount"));
     assert!(session.contains("\"last_apply_reorder_parents\": lastApplyReorderParentCount"));
 
     // 2. Focus follows scene ancestry. Layout-only listeners participate in document order.
     let keys = read("src/links_optional.rs");
-    let tier_skip = applier.find("if tier == .nothing {").unwrap();
+    let tier_skip = applier.find("if tier == .nothing").unwrap();
     assert!(applier.find("syncMacKeyListeners(").unwrap() < tier_skip);
     assert!(keys.contains("for row in revision.nodes where row.flags & SceneFlag.fieldKey"));
     assert!(keys.contains("host.keyListeners.update("));
@@ -1058,8 +1058,10 @@ fn macos_1253_incremental_apply_and_o1_key_dispatch_hold() {
     assert!(embed.contains("allowsContentJavaScript: Bool = true"));
     assert!(webview_swift.contains("asyncPolicyDecider:"));
     assert!(webview_swift.contains("WKContentWorld.world(name: \"exact.webview.measure\")"));
+}
 
-    // 7. `Table::MenuCommand` selection, projection, and `P9` zero-cost isolation (`LLP 1253.001` D1).
+#[test]
+fn menus_project_only_authored_commands() {
     let menu_src = r#"component App:
   state n = 0
   action add:
@@ -1425,6 +1427,7 @@ fn llp_1258_000_macos_world_lifecycle_and_snapshot_links_hold() {
 fn llp_1258_003_frame_timer_display_link_selection_and_p9_hold() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let wake_swift = fs::read_to_string(manifest_dir.join("swift/Wake.swift")).unwrap();
+    assert!(wake_swift.contains("guard displayLink === link else { return }"));
     assert!(wake_swift.contains("host.displayLink("));
     assert!(wake_swift.contains("displayLink?.invalidate()"));
     assert!(wake_swift.contains("didChangeOcclusionStateNotification"));
