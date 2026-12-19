@@ -1,8 +1,6 @@
 import Foundation
 import UIKit
 
-typealias MarkdownTextAreaBase = GrowingTextArea
-
 func drawsItsOwnText(_ view: UIView) -> Bool { view is UITextField || view is UITextView }
 
 // The snapshot double keeps placeholder strings in Swift, outside the C byte buffer.
@@ -23,6 +21,8 @@ extension ExactSceneNode {
     self.flags = flags
   }
 }
+
+typealias MarkdownTextAreaBase = GrowingTextArea
 
 // The Rust bridge has a separate UTF-16 wire test. This double makes the
 // delegate boundary observable without linking an engine into the probe.
@@ -707,7 +707,7 @@ struct TextAreaProbeMain {
       area.isEditable == false && area.isUserInteractionEnabled == false,
       "disabled textarea must disable editing and interaction")
 
-    checkMarkdownMenu(host, s, area.frame)
+    checkMarkdownEditor(host, s, area.frame)
 
     let changeArea = SceneTextArea(frame: CGRect(x: 16, y: 220, width: 300, height: 100))
     changeArea.tag = 3
@@ -870,7 +870,7 @@ struct TextAreaProbeMain {
     s.hints[2]!.selection_change = 0
   }
 
-  private static func checkMarkdownMenu(_ host: SessionView, _ s: Snapshot, _ frame: CGRect) {
+  private static func checkMarkdownEditor(_ host: SessionView, _ s: Snapshot, _ frame: CGRect) {
     // Only the current, writable source editor adds formatting to the system menu.
     let sourceEditor = MarkdownTextArea(frame: frame)
     sourceEditor.tag = 4
@@ -899,9 +899,10 @@ struct TextAreaProbeMain {
       return host.textView(sourceEditor, editMenuForTextIn: range, suggestedActions: suggested)
     }
     check(menu() == nil, "plain textarea gained a format menu")
-    s.hints[4] = .init()
-    s.hints[4]!.node = 4
-    s.hints[4]!.markdown = 1
+    var hints = ExactSceneFieldHints()
+    hints.node = 4
+    hints.markdown = 1
+    s.hints[4] = hints
     let actions = menu()?.children ?? []
     check(actions.map { $0.title } == ["Cut", "Copy", "Format"], "system actions must survive")
     func bold(_ actions: [UIMenuElement]) -> UIAction {
@@ -920,6 +921,9 @@ struct TextAreaProbeMain {
     check(command.state == .off, "unformatted text marked bold")
     let sender = UIControl()
     let beforeFormat = host.posts.count
+    func shiftReturn() -> UIKeyCommand? {
+      sourceEditor.keyCommands?.first { $0.input == "\r" && $0.modifierFlags == .shift }
+    }
     if #available(iOS 26.0, *) {
       let split = [NSRange(2..<3), NSRange(4..<5)]
       sourceEditor.selectedRanges = split
@@ -928,10 +932,7 @@ struct TextAreaProbeMain {
         "selection did not split")
       check(menu() == nil, "multiple selections gained a format menu")
       s.hints[4]!.markdown = 2
-      check(
-        sourceEditor.keyCommands?.contains { $0.input == "\r" && $0.modifierFlags == .shift }
-          != true,
-        "a split selection claimed Shift-Return")
+      check(shiftReturn() == nil, "a split selection claimed Shift-Return")
       s.hints[4]!.markdown = 1
       sender.sendAction(command)
       check(sourceEditor.text == originalSource, "stale command formatted an unselected gap")
@@ -987,39 +988,45 @@ struct TextAreaProbeMain {
     check(menu() == nil, "read-only source editor permitted a command")
     sourceEditor.isEditable = true
     check(sourceEditor.becomeFirstResponder(), "Markdown editor did not focus")
-    for (mode, soft): (UInt32, Bool) in [(1, false), (2, false), (2, true), (0, false)] {
-      sourceEditor.text = "🎵 note"
-      sourceEditor.selectedRange = NSRange(location: 7, length: 0)
-      s.hints[4]!.markdown = mode
+
+    func pressReturn(_ expected: String, caret: Int, shift: Bool = false) {
       let before = host.posts.count
-      if soft {
-        let shift = sourceEditor.keyCommands?.first {
-          $0.input == "\r" && $0.modifierFlags == .shift
+      if shift {
+        let key = shiftReturn()
+        guard let action = key?.action, key?.wantsPriorityOverSystemBehavior == true,
+          sourceEditor.target(forAction: action, withSender: key) as? UIView === sourceEditor
+        else {
+          check(false, "Shift-Return did not reach the editor")
+          return
         }
-        guard let action = shift?.action, shift?.wantsPriorityOverSystemBehavior == true,
-          sourceEditor.target(forAction: action, withSender: shift) as? UIView === sourceEditor
-        else { fatalError("Shift-Return did not reach the editor") }
-        // simctl spawn runs without a UIApplication. Invoke the command UIKit chose.
+        // Without UIApplication, invoke the action UIKit chose.
         _ = sourceEditor.perform(action)
       } else {
         sourceEditor.insertText("\n")
       }
-      let expected = mode == 2 && !soft ? "🎵 note\n\n" : "🎵 note\n"
-      check(sourceEditor.text == expected, "the live field mode must decide Return")
-      check(sourceEditor.selectedRange.location == expected.utf16.count, "lost caret after Return")
-      check(host.posts.count == before + 1, "Return must be one native edit")
+      check(
+        sourceEditor.text == expected,
+        "Return expected \(expected.debugDescription), got \(sourceEditor.text.debugDescription)")
+      check(
+        sourceEditor.selectedRange == NSRange(location: caret, length: 0), "Return lost its caret")
+      check(
+        host.posts.count == before + 1 && host.posts.last?.0.node == 4
+          && host.posts.last?.1 == expected, "Return must deliver one complete edit")
+    }
+    for (mode, shift): (UInt32, Bool) in [(1, false), (2, false), (2, true), (0, false)] {
+      sourceEditor.text = "🎵 note"
+      sourceEditor.selectedRange = NSRange(location: 7, length: 0)
+      s.hints[4]!.markdown = mode
+      let expected = mode == 2 && !shift ? "🎵 note\n\n" : "🎵 note\n"
+      pressReturn(expected, caret: expected.utf16.count, shift: shift)
       host.settleFields()
     }
 
     s.hints[4]!.markdown = 1
     sourceEditor.text = "A **🌊** B"
-    sourceEditor.selectedRange = NSRange(location: 4, length: 2)
+    sourceEditor.selectedRange = NSRange(4..<6)
     sourceEditor.undoManager?.removeAllActions()
-    let beforeReturn = host.posts.count
-    sourceEditor.insertText("\n")
-    check(sourceEditor.text == "A \n B", "Return left literal delimiters")
-    check(sourceEditor.selectedRange == NSRange(location: 3, length: 0), "Return lost its caret")
-    check(host.posts.count == beforeReturn + 1, "Return must be one native edit")
+    pressReturn("A \n B", caret: 3)
     sourceEditor.undoManager?.undo()
     check(sourceEditor.text == "A **🌊** B", "Undo must restore both delimiters")
     sourceEditor.undoManager?.redo()
