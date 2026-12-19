@@ -322,17 +322,20 @@ pub(super) struct SwiftHooks {
     pub tier2_stress_lab: bool,
 }
 
-/// The Swift function a host calls to create its session. A session keeps its turn
-/// records when `keepTurnRecords` says so; a resident's constructor does that itself.
-pub(super) fn create_app_session(create: &str, measure: &str, resident: bool) -> String {
-    let (links, keep) = if resident {
+// A resident session keeps its turn records inside the constructor.
+fn session_links(resident: bool) -> (&'static str, &'static str) {
+    if resident {
         ("appLinks()", "")
     } else {
         (
             "appLinks(openAtCreation)",
             "if let made { keepTurnRecords(made) }; ",
         )
-    };
+    }
+}
+
+pub(super) fn create_app_session(create: &str, measure: &str, resident: bool) -> String {
+    let (links, keep) = session_links(resident);
     format!(
         "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {{ let made = {create}(b,n,id,w,h,font,{measure},{links}); {keep}return made }}\n"
     )
@@ -682,16 +685,7 @@ impl SwiftHooks {
             out.push_str("  @inline(__always) func presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil) {}\n");
             out.push_str("  @inline(__always) func announceModal() {}\n");
         }
-        window_hooks::emit_session_hooks(
-            out,
-            self.window_host,
-            self.in_app_abi,
-            self.in_app_styled,
-            self.resident,
-            self.route_split,
-            &self.route_splits,
-            &self.route_detents,
-        );
+        window_hooks::emit_session_hooks(out, self);
         let shape_flags = if self.hover {
             "SceneFlag.pressable | SceneFlag.scrolls | SceneFlag.nativeHover | SceneFlag.fieldMultiline"
         } else {

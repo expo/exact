@@ -271,8 +271,17 @@ component Huge
     assert_eq!(specs[1].0, 3);
     assert_eq!(specs[1].1, ["240", "60%", "fit-content", "large"]);
     assert_eq!(specs[2], (4, vec!["1e70".into()]));
-    let mut out = String::new();
-    emit_session_hooks(&mut out, true, false, false, false, false, &[], &specs);
+    let session_hooks = |route_detents| {
+        let hooks = super::super::SwiftHooks {
+            window_host: true,
+            route_detents,
+            ..Default::default()
+        };
+        let mut out = String::new();
+        emit_session_hooks(&mut out, &hooks);
+        out
+    };
+    let out = session_hooks(specs);
     assert!(
         out.contains("case 2: return [.medium(), .large()]"),
         "{out}"
@@ -288,18 +297,8 @@ component Huge
         "{out}"
     );
     // Zero-cost inline stub when no route declares valid detents (P9).
-    for empty_specs in [&[][..], &[(9, vec!["bogus".into()])][..]] {
-        let mut plain = String::new();
-        emit_session_hooks(
-            &mut plain,
-            true,
-            false,
-            false,
-            false,
-            false,
-            &[],
-            empty_specs,
-        );
+    for empty_specs in [vec![], vec![(9, vec!["bogus".into()])]] {
+        let plain = session_hooks(empty_specs);
         assert!(
             plain.contains("@inline(__always) func declaredRouteDetents"),
             "{plain}"
@@ -321,17 +320,7 @@ component Huge
         (9, vec!["20%".into(), "500".into()]),
         (10, vec!["240".into(), "fit-content".into()]),
     ];
-    let mut sorted_out = String::new();
-    emit_session_hooks(
-        &mut sorted_out,
-        true,
-        false,
-        false,
-        false,
-        false,
-        &[],
-        &descending,
-    );
+    let sorted_out = session_hooks(descending.clone());
     assert!(
         sorted_out.contains("case 1: return [.medium(), .large()]"),
         "{sorted_out}"

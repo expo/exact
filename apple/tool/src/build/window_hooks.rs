@@ -264,19 +264,10 @@ pub(crate) fn attach_development_sources(
 
 /// Emit `SessionView` extension methods for `WindowHost`, `SplitHost`, and `ExactApp` session
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn emit_session_hooks(
-    out: &mut String,
-    window_host: bool,
-    in_app_abi: bool,
-    in_app_styled: bool,
-    resident: bool,
-    route_split: bool,
-    route_splits: &[(u32, u32, u32, u32)],
-    route_detents: &[(u32, Vec<String>)],
-) {
-    if window_host {
-        let cases: Vec<String> = route_detents
+pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
+    if hooks.window_host {
+        let cases: Vec<String> = hooks
+            .route_detents
             .iter()
             .filter_map(|(route, words)| {
                 let (exprs, _) = ordered_route_detents(*route, words)?;
@@ -310,9 +301,9 @@ pub(super) fn emit_session_hooks(
         out.push_str("  @inline(__always) func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }\n");
         out.push_str("  @inline(__always) func isWindowAtURL(_ url: String) -> Bool { false }\n");
     }
-    if window_host && route_split {
+    if hooks.window_host && hooks.route_split {
         let mut entries = String::new();
-        for (route, w, min_p, max_p) in route_splits {
+        for (route, w, min_p, max_p) in &hooks.route_splits {
             if !entries.is_empty() {
                 entries.push_str(", ");
             }
@@ -351,27 +342,13 @@ pub(super) fn emit_session_hooks(
         out.push_str("  @inline(__always) func teardownSplitColumns(_ outlet: UInt32) {}\n");
         out.push_str("  @inline(__always) func disposeSplitHost() {}\n");
     }
-    if window_host && in_app_abi {
-        let create_in_app = if in_app_styled {
-            "exact_session_create_styled_in_app"
+    if hooks.window_host && hooks.in_app_abi {
+        let (create_in_app, measure) = if hooks.in_app_styled {
+            ("exact_session_create_styled_in_app", "measureStyledText")
         } else {
-            "exact_session_create_in_app"
+            ("exact_session_create_in_app", "measureText")
         };
-        let measure = if in_app_styled {
-            "measureStyledText"
-        } else {
-            "measureText"
-        };
-        let links = if resident {
-            "appLinks()"
-        } else {
-            "appLinks(openAtCreation)"
-        };
-        let keep = if resident {
-            ""
-        } else {
-            "if let made { keepTurnRecords(made) }; "
-        };
+        let (links, keep) = super::session_links(hooks.resident);
         let _ = writeln!(
             out,
             "  func createSessionInApp(_ app: UnsafeMutableRawPointer, _ id: UInt64, _ primary: Bool, _ rooted: Bool, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool) -> UnsafeMutableRawPointer? {{\n    let box = Unmanaged.passRetained(WeakSessionBox(self)).toOpaque()\n    let made = {create_in_app}(app, id, primary, rooted, w, h, font, {measure}, {links}, nil, 0, box, exactWakeSessionBox, exactDropSessionBox)\n    {keep}return made\n  }}"

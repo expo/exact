@@ -151,11 +151,10 @@ pub(super) fn separator_role(kind: exact_scene::Kind, properties: &Properties) -
 pub(super) fn publish_media(
     sides: &mut exact_scene::Sides,
     node: u32,
-    properties: &exact_core::scene_delta::Properties,
+    properties: &Properties,
     fit: u32,
 ) -> Result<(), exact_core::CoreFault> {
-    use exact_core::scene_delta::{columns::Value, StringProperty};
-    use exact_core_plan::vocab::PropId;
+    use exact_core::scene_delta::StringProperty;
     let Some(set) = properties.carried() else {
         return Ok(());
     };
@@ -189,9 +188,7 @@ pub(super) fn publish_media(
 }
 
 #[cfg(any(test, exact_native))]
-fn video_flags(set: &dyn exact_core::scene_delta::columns::Set, src: &str) -> u32 {
-    use exact_core::scene_delta::columns::Value;
-    use exact_core_plan::vocab::PropId;
+fn video_flags(set: &dyn Set, src: &str) -> u32 {
     let has_scheme = src.split_once(':').is_some_and(|(scheme, _)| {
         !scheme.is_empty()
             && scheme
@@ -293,19 +290,15 @@ pub(super) fn native_view_payload(
 #[cfg(all(exact_native, exact_hatches))]
 pub(super) fn hatch_payload(
     kind: exact_scene::Kind,
-    properties: &exact_core::scene_delta::Properties,
+    properties: &Properties,
     plan: &exact_plan::Plan,
     uikit: bool,
 ) -> Option<String> {
-    use exact_core::scene_delta::columns::Value;
-    use exact_core_plan::vocab::PropId;
     if !uikit || kind == exact_scene::Kind::NativeView {
         return None;
     }
     let set = properties.carried()?;
-    let Some(Value::Str(hatch)) = set.get(PropId::Hatch as u16) else {
-        return None;
-    };
+    let hatch = column_text(set.as_ref(), PropId::Hatch)?;
     if *hatch == "arranged-panes" {
         return None;
     }
@@ -397,23 +390,13 @@ pub(super) fn material_row(
 ) -> Option<exact_scene::Material> {
     use exact_core::style_ir::{Display, FlexDirection, StyleValue};
     let set = properties.carried();
-    let material = set
-        .as_ref()
-        .and_then(|s| s.get(PropId::BackgroundMaterial as u16))
-        .and_then(|v| match v {
-            Value::Str(w) => w.with_str(|name| {
-                if name.is_empty() || name == "none" {
-                    None
-                } else {
-                    exact_schema::MATERIALS
-                        .iter()
-                        .position(|&m| m == name)
-                        .map(|i| (i + 1) as u32)
-                }
-            }),
-            _ => None,
-        })
-        .unwrap_or(0);
+    let style_index = |key, names: &[&str]| {
+        set.as_ref()
+            .and_then(|s| column_text(s.as_ref(), key))
+            .and_then(|text| text.with_str(|name| names.iter().position(|&s| s == name)))
+            .map_or(0, |index| (index + 1) as u32)
+    };
+    let material = style_index(PropId::BackgroundMaterial, exact_schema::MATERIALS);
     let resolve_auto_gap = || -> f32 {
         let Some(style) = computed_style else {
             return 0.0;
@@ -463,18 +446,7 @@ pub(super) fn material_row(
         _ => (0u32, 0.0f32),
     };
     let button_style = if kind == exact_scene::Kind::Button {
-        set.as_ref()
-            .and_then(|s| s.get(PropId::ButtonStyle as u16))
-            .and_then(|v| match v {
-                Value::Str(w) => w.with_str(|name| {
-                    exact_schema::BUTTON_STYLES
-                        .iter()
-                        .position(|&s| s == name)
-                        .map(|i| (i + 1) as u32)
-                }),
-                _ => None,
-            })
-            .unwrap_or(0)
+        style_index(PropId::ButtonStyle, exact_schema::BUTTON_STYLES)
     } else {
         0
     };
