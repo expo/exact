@@ -289,8 +289,6 @@ class SceneNode(var id: Int) {
     }
 }
 
-internal interface VideoControlsOverlay
-
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
     fun hitsBar(fromBottomDp: Float): Boolean

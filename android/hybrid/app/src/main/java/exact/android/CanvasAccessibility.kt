@@ -19,6 +19,8 @@ import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_X
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_Y
 import kotlin.math.roundToInt
 
+internal interface VideoControlsOverlay
+
 /**
  * The canvas's virtual accessibility tree: one node per element on screen now, outside every
  * inert route and every later opaque sibling, at the bounds the canvas draws it (a clip, a
