@@ -1140,6 +1140,7 @@ fn check_screen_column(prop: crate::vocab::PropId, available: bool) {
     );
 }
 
+#[cfg(any(not(exact_core_product), exact_vectors))]
 #[test]
 fn android_bakes_only_literal_transforms_inside_an_svg() {
     let plan = contract::compile(
