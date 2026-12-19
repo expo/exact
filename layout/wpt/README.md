@@ -78,6 +78,30 @@ refuse lost matches by name, and the ordinary replay names new matches.
   encoding declaration. Non-ASCII bytes require UTF-8 with a BOM or a
   `meta charset` of `utf-8` or `utf8` in the head within the first 1,024 bytes. Other declarations and
   response headers are refused. The DOM is depth-checked before conversion.
+- **Flex percentages in quirks mode.** With a missing doctype or
+  `<!doctype quirks>`, require that adding the standard doctype in its place
+  removes the only parse error and preserves every other node. Keep quirks
+  mode and the browser’s default paragraph margins in the replay. Require
+  lowercase IDs, classes and selectors because quirks mode folds ASCII
+  case. Exclude attribute selectors, later-sibling dependencies, generated
+  boxes and mutations. For direct items, one checker call may measure the
+  border-box sizes of static horizontal flex containers and their empty or
+  replaced items. Only the items can use percentage heights and bounds.
+  An automatic-height flex container stops the
+  [percentage height search](https://quirks.spec.whatwg.org/#the-percentage-height-calculation-quirk)
+  before it reaches the root and body, whose sizes can depend on the viewport.
+  For an image or canvas in a row, the pinned browser uses the container
+  for the preferred percentage height and the final line for percentage
+  height limits. A 50% maximum on an 80 px item in an automatic-height
+  row reduces it to 40 px while the line stays 80 px tall. In a 156 px
+  wrapping row, an 85 px line gives the same item a 42.5 px limit.
+
+  Inside a single stretched row item, automatic blocks can pass the item’s
+  final height down to top-aligned inline blocks. Require unstyled wrappers
+  and check only the inline blocks’ border-box heights. A fixed-height peer
+  must cover the default line strut. The fixed widths must fit in one row
+  even with one em for every gap. Body labels and spaces can then move the
+  boxes without changing their heights. Both browser pages keep all text.
 - **Elements.** The [HTML rendering rules](https://html.spec.whatwg.org/multipage/rendering.html#non-replaced-elements)
   supply block display for `html body div p section article main header footer aside nav hgroup search figure figcaption form`,
   headings `h1` through `h6`, `pre`, `hr`, `fieldset` and `legend`,
@@ -136,7 +160,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   literal and An+B nth positions, and comma lists.
   [Selectors 4 §§6, 13, 15](https://www.w3.org/TR/selectors-4/#structural-pseudos)
   CSS whitespace is space, tab, LF, CR, or form feed. A rule supplies declarations
-  only when its selector matches an element. Unmodelled selectors, applicable
+  only when its selector matches an element. A lone semicolon at the end of
+  a sheet cannot form a rule ([CSS Syntax §5.4.3](https://www.w3.org/TR/css-syntax-3/#consume-qualified-rule)).
+  Refuse one before another selector because it can invalidate the next rule.
+  Unmodelled selectors, applicable
   declarations and inline declarations are refused by name. Before ranking
   declarations, the converter discards a literal `left` or `right` on
   `align-self` or its `-webkit-` alias. These keywords are valid on
@@ -176,6 +203,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   For example, `width: max-width` leaves an earlier valid width in force.
   It maps `-webkit-fill-available` to `stretch`. Scripted assignments still
   require the standard value.
+  On the same static properties, `calc-size(keyword, size)` uses the
+  keyword throughout layout. The calculation returns its used size, so
+  intrinsic sizing and percentage resolution follow the ordinary rules
+  for that keyword. Accept `auto` where the property allows it, along with
+  `min-content`, `max-content`, `fit-content` and `stretch`. Refuse other
+  bases, other calculations and scripted `calc-size()` assignments.
+  [CSS Sizing 4 §7](https://drafts.csswg.org/css-sizing-4/#calc-size)
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
@@ -562,6 +596,33 @@ refuse lost matches by name, and the ordinary replay names new matches.
   available, enough for 49 characters at this bound. Count a flex row's
   labels together and each implicit grid row separately. The bound limits
   admission only. The solvers use the line height without a glyph advance.
+
+  In a single-line flex column, apply the same bound separately to each
+  text item. The column must be a block directly under an unstyled body.
+  It fills the available width or has a fixed content width. Each item
+  stretches across that width. Subtract the item's borders before testing
+  the fit. Exclude margins, padding, width limits, preferred ratios and
+  generated content. Check only the column and item border-box and client
+  heights. An unstyled paragraph with text and plain inline `code` can
+  move the column without changing these heights. Exclude any measurement
+  of the paragraph or its contents.
+  Keep the text in both browser documents. The flex solver uses the line's
+  block size for the [automatic minimum](https://www.w3.org/TR/css-flexbox-1/#min-size-auto)
+  and the content basis. In a column capped at zero height, an item with
+  a 13 px line can shrink to zero with a percentage minimum. An automatic
+  minimum keeps it at 13 px. In an auto-height column, a `stretch` minimum
+  lets an item with a zero basis keep a zero client height even when its
+  content needs an 18 px line.
+
+  In an auto-sized inline flex row, a single vertical item can supply
+  the row's width from its line height. Require automatic sizes, no size
+  limits or borders, and mixed text orientation. The run must fit the
+  [fallback inline size](https://www.w3.org/TR/css-writing-modes-4/#orthogonal-flows)
+  of 600 px. Use a positive whole-pixel line height. For example, one
+  22 px line gives the row a width of 22 px. A height limit could wrap
+  the text and double the width. Adjacent rows can contain an empty
+  vertical item of fixed dimensions. Check only widths. The browser
+  replay also compares heights, so shortening the run must fail replay.
 
   A literal `.style.fontSize` assignment can resize verified Ahem text between
   checks. The browser reading preserves inherited sizes and unitless line

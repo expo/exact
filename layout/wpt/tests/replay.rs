@@ -150,6 +150,16 @@ mod seeds {
             </div>"#
         );
         let lines = simple("", crate::findings::first_line::GRID);
+        let vertical = simple(
+            "",
+            r#"<div id="t" style="display:inline-flex" data-expected-width="22">
+                <span style="writing-mode:vertical-rl;line-height:22px">Some text</span>
+            </div>"#,
+        );
+        let quirks = |body| simple("", body).replacen("<!DOCTYPE html>", "", 1);
+        let ratio = quirks(crate::findings::flex_percentages::RATIO);
+        let limits = quirks(crate::findings::flex_percentages::LIMITS);
+        let wrappers = quirks(crate::findings::flex_percentages::WRAPPERS);
         let graphic = simple(
             "",
             r#"<div style="width:240px"><svg id="t" viewBox="0 0 6 1"
@@ -245,7 +255,28 @@ mod seeds {
                     "reading-differs",
                 )
             },
+            same("quirks-flex", ratio.clone(), "pass"),
+            Seed {
+                edit: Some(("<p style=\"", "<p style=\"margin-top:16px;")),
+                ..same("quirks-author-margin", ratio, "reading-differs")
+            },
+            same("quirks-limits", limits.clone(), "pass"),
+            Seed {
+                edit: Some(("<html ", "<!doctype html><html ")),
+                ..same("lost-quirks-limits", limits, "reading-differs")
+            },
+            same("quirks-wrappers", wrappers.clone(), "pass"),
+            Seed {
+                edit: Some(("<html ", "<!doctype html><html ")),
+                ..same("lost-quirks-mode", wrappers, "reading-differs")
+            },
             same("first-line-grid", lines.clone(), "pass"),
+            same("vertical-flex-line", vertical.clone(), "pass"),
+            Seed {
+                // The width still passes, but the browser must catch the shorter line.
+                edit: Some(("Some text", "X")),
+                ..same("shortened-vertical-line", vertical, "reading-differs")
+            },
             Seed {
                 edit: Some(("::first-line{line-height:8px}", "::first-line{line-height:35px}")),
                 ..same("taller-first-line", lines.clone(), "reading-differs")

@@ -25,6 +25,7 @@ mod controls;
 mod definite;
 mod fieldset;
 mod first_line;
+mod flex_percentages;
 mod flow;
 mod grid_labels;
 mod grid_tracks;
@@ -112,6 +113,7 @@ mod trim;
 
 pub struct Case {
     tree: SimpleTree,
+    quirks_percentage_heights: bool,
     buttons: BTreeMap<NodeKey, bool>,
     pub unverified_rows: Vec<usize>,
     pub nodes: Vec<NodeKey>,
@@ -410,22 +412,7 @@ fn compute(
                 _ => unreachable!(),
             },
         );
-        if matches!(name, "body" | "p" | "figure" | "pre") || heading.is_some() {
-            for (index, side) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
-                let key = format!("margin-{side}");
-                if !rules.contains_key(&key) {
-                    let value = match name {
-                        "body" => "8px".into(),
-                        "figure" if index % 2 == 1 => "40px".into(),
-                        _ if index % 2 == 0 => {
-                            format!("{}px", size * heading.map_or(1., |(_, margin)| margin))
-                        }
-                        _ => "0px".into(),
-                    };
-                    emit(&key, &value);
-                }
-            }
-        }
+        flow::default_margins(name, doc.quirks, size, &rules, &mut emit);
         if name == "pre" && get("white-space").is_none() {
             emit("white-space", "pre");
         }
@@ -1006,9 +993,12 @@ pub fn convert_with_overrides(
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated)?;
     let mut independent_text = controls::prepare(doc, &styles, &mut computed, generated)?;
+    flex_percentages::prepare(doc, &styles, &computed, &mut independent_text)?;
     independent_text.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
     if formatted.lines.is_empty() {
         independent_text.extend(flow::labels(doc, &styles, &computed, generated)?);
+    } else {
+        independent_text.extend(formatted.labels);
     }
     let mut nodes = vec![NodeKey::default(); styles.len()];
     let mut glyphs = BTreeMap::new();
@@ -1071,6 +1061,7 @@ pub fn convert_with_overrides(
     });
     Ok(Case {
         tree,
+        quirks_percentage_heights: doc.quirks,
         buttons,
         unverified_rows,
         nodes,
@@ -1174,10 +1165,11 @@ impl Build<'_, '_, '_> {
         let local_scroll =
             node.name == "body" && !maintained_space && self.local_scroll_checks(index);
         let mut independent_labels = self.independent_text.contains(&index);
-        // An in-flow inline box takes part in its line with its own font's
-        // metrics, even when it is empty. Replaced inline elements are atomic inlines.
+        // Even an empty inline contributes its font's metrics. An unmeasured
+        // paragraph must cover both the parent line and every inline in it.
         if !style.hidden
             && !verified_font
+            && !independent_labels
             && style.display == Display::Inline
             && style.replaced.is_none()
             && node.name != "br"
@@ -1190,7 +1182,7 @@ impl Build<'_, '_, '_> {
                 LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
             );
             let mut has_inline_atom = false;
-            let mut has_inline_box = false;
+            let mut needs_inline_font = false;
             let mut atom_dominates = true;
             for child in &node.children {
                 if let Child::Element(id) = child {
@@ -1203,7 +1195,8 @@ impl Build<'_, '_, '_> {
                         && !is_br
                     {
                         if cs.display == Display::Inline && cs.replaced.is_none() {
-                            has_inline_box = true;
+                            needs_inline_font |=
+                                !independent_labels || !self.independent_text.contains(id);
                         } else {
                             has_inline_atom = true;
                             if !(cs.font.ready(self.doc) && cs.font.size >= style.font.size) {
@@ -1215,7 +1208,7 @@ impl Build<'_, '_, '_> {
             }
             // Even an empty atom shares a line with its parent's strut.
             // Floats and wrapping can turn its height into a horizontal shift.
-            if has_inline_box || (has_inline_atom && self.checks_sticky_offset) {
+            if needs_inline_font || (has_inline_atom && self.checks_sticky_offset) {
                 return Err("font".into());
             }
             if has_inline_atom && !self.independent_text.is_empty() {
@@ -1422,6 +1415,9 @@ impl Case {
         registry.register_measured_leaves();
         exact_layout_columns::register_columns(&mut registry);
         exact_layout_flex::register_flex(&mut registry);
+        if self.quirks_percentage_heights {
+            registry.flex = exact_layout_flex::quirks_flex_factory;
+        }
         exact_layout_grid::register_grid(&mut registry);
         registry.table = registry.grid;
         let (flex, grid) = (registry.flex, registry.grid);
@@ -1430,6 +1426,7 @@ impl Case {
             Solver::Block => Some(Ok(Box::new(
                 exact_layout_block::BlockFrame::new(&question.kind)
                     .with_block_alignment()
+                    .with_quirks_percentage_heights(self.quirks_percentage_heights)
                     .with_font_services(Box::new(metrics.clone())),
             ))),
             Solver::Flex => controls::frame(&self.buttons, question, flex),

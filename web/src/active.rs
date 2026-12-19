@@ -7,7 +7,7 @@ use crate::projection::props::{disposition, Disposition};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{
     bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Operand,
-    TypeKind, TypesId,
+    Stdlib, TypeKind, TypesId,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -903,6 +903,43 @@ impl Active {
     }
 }
 
+pub(crate) fn reads_request_state(op: Opcode) -> bool {
+    matches!(
+        op,
+        Opcode::PendingMutation
+            | Opcode::FailedMutation
+            | Opcode::FailureMutation
+            | Opcode::LoadResource
+            | Opcode::PendingResource
+            | Opcode::FailedResource
+            | Opcode::FailureResource
+            | Opcode::CurrentResource
+            | Opcode::HasMoreResource
+            | Opcode::CappedResource
+            | Opcode::PendingMoreResource
+            | Opcode::FailedMoreResource
+            | Opcode::FailureMoreResource
+    )
+}
+
+pub(crate) fn reads_host(f: Stdlib) -> bool {
+    matches!(
+        f,
+        Stdlib::PerformanceNow
+            | Stdlib::SharedFiles
+            | Stdlib::Frame
+            | Stdlib::Measure
+            | Stdlib::RangeFrame
+            | Stdlib::ElementFromPoint
+            | Stdlib::ElementsFromPoint
+            | Stdlib::QuerySelectorAll
+    )
+}
+
+pub(crate) fn reads_host_or_url(f: Stdlib) -> bool {
+    reads_host(f) || matches!(f, Stdlib::SearchParam | Stdlib::Fragment)
+}
+
 pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
     let mut result = vec![];
     visit(plan, pending, |ops, _| result.extend_from_slice(ops));
@@ -1023,11 +1060,7 @@ pub(crate) fn reached(plan: &Plan) -> Vec<u32> {
             .iter()
             .flat_map(|t| access(plan, plan.action(t.action).body, Opcode::StoreSlot)),
     );
-    codes.extend(
-        plan.timers
-            .iter()
-            .flat_map(|t| [t.gate, t.key, plan.action(t.action).body]),
-    );
+    codes.extend(plan.all_timer_codes());
     codes.extend(plan.route_guards.iter().map(|g| g.predicate));
     // Follow initializers only for reached slots. A slot already seeded by a
     // write, mutation or component frame still needs its initializer visited.
