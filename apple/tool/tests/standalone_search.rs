@@ -192,8 +192,6 @@ final class Snapshot {
   }
 }
 
-final class PromptTextField: UITextField {}
-
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var postedTexts: [(UInt32, String)] = []
@@ -533,7 +531,9 @@ struct Runner {
     snap.nodes[5] = makeNode(5, flags: baseFlags)
     snap.hints[5] = makeHints(5, keyboard: 7, returnkey: 4, search: 1)
     host.adoptedPromptFields.insert(5)
-    for prompt in [PromptTextField(), UITextField()] {
+    let alert = UIAlertController(title: nil, message: nil, preferredStyle: .alert)
+    alert.addTextField()
+    for prompt in [alert.textFields!.first!, UITextField()] {
       host.views[5] = prompt
       check(updateEditor(5) === prompt, "a prompt must retain its adopted editor")
     }
