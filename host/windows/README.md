@@ -27,6 +27,10 @@ A dot before the file name means a save is pending. Closing another
 window lets you reopen the same file. The empty `.exact-lock` file
 can stay beside the note.
 
+Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
+Right-click for inline code and strikethrough. Markdown markers stay
+visible. Ctrl+Z undoes the formatting in one step.
+
 If another program changes your file, copy the draft before closing.
 The editor retries on close and asks before discarding unsaved text.
 An interruption can lose changes since the last save. The document

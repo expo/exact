@@ -384,7 +384,7 @@ enum Trial<'a> {
     ReadOnly,
     Contrast,
     #[cfg(feature = "markdown")]
-    Markdown,
+    Markdown(unsafe fn(&Window) -> Result<()>),
     #[cfg(feature = "gpu-fields")]
     Recovery,
     TextSize,
@@ -465,7 +465,7 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         Trial::TextSize => return reflow::check_text_size(&window),
         Trial::Contrast => return reflow::check_contrast(&window, form.stage().unwrap()),
         #[cfg(feature = "markdown")]
-        Trial::Markdown => return reflow::check_markdown(&window),
+        Trial::Markdown(check) => return check(&window),
         Trial::ReadOnly => return reflow::check_read_only(&window, &events),
         Trial::Reflow => return reflow::check(&window, &mut form, events),
         Trial::Services(scopes) => scopes,
