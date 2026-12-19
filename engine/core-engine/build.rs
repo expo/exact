@@ -6,18 +6,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_markdown)");
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
-    let no_std = env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_some();
+    let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let no_std = enabled("CORE_NO_STD");
     // The general AppKit engine accepts every plan. Release archives select their handlers.
-    if !no_std
-        && env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
-        && env::var_os("CARGO_CFG_EXACT_HOST_APPKIT").is_some()
-        && env::var_os("CARGO_CFG_EXACT_NATIVE").is_some()
-    {
+    if !no_std && !enabled("CORE_PRODUCT") && enabled("HOST_APPKIT") && enabled("NATIVE") {
         println!("cargo:rustc-cfg=exact_mac_selection");
     }
-    let explicit = env::var_os("CARGO_CFG_EXACT_BACK_FENCE").is_some()
-        || env::var_os("CARGO_CFG_EXACT_DIALOGS").is_some();
-    if !no_std && explicit {
+    if !no_std && (enabled("BACK_FENCE") || enabled("DIALOGS")) {
         println!("cargo:rustc-cfg=exact_back_fence_active");
     }
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));

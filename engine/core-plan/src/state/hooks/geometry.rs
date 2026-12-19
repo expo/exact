@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::Stdlib;
 
 type Rect = [f64; 4];
+#[cfg(any(exact_mac_selection, not(exact_core_product)))]
+type RangeBox = (String, [u32; 2], Rect);
 
 #[derive(Default)]
 pub(in crate::state) struct Geometry {
@@ -11,23 +13,18 @@ pub(in crate::state) struct Geometry {
     #[cfg(any(exact_mac_selection, not(exact_core_product)))]
     editor_revision: u64,
     #[cfg(any(exact_mac_selection, not(exact_core_product)))]
-    selection: Option<Box<(u32, String, [u32; 2], Rect)>>,
+    selection: Option<Box<(u32, RangeBox)>>,
 }
 
 impl Geometry {
     #[cfg(any(exact_mac_selection, not(exact_core_product)))]
-    fn observe(
-        &mut self,
-        revision: u64,
-        node: u32,
-        range: Option<(String, [u32; 2], Rect)>,
-    ) -> bool {
+    fn observe(&mut self, revision: u64, node: u32, frame: Option<RangeBox>) -> bool {
         if revision <= self.editor_revision {
             return false;
         }
         self.editor_revision = revision;
-        if let Some((id, offsets, rect)) = range {
-            self.selection = Some(Box::new((node, id, offsets, rect)));
+        if let Some(frame) = frame {
+            self.selection = Some(Box::new((node, frame)));
         } else if self.selection.as_ref().is_some_and(|frame| frame.0 == node) {
             self.selection = None;
         }
@@ -54,7 +51,7 @@ impl Geometry {
             (Stdlib::RangeFrame, [id, Value::Number(a), Value::Number(b)]) => self
                 .selection
                 .as_deref()
-                .and_then(|(_, owner, [start, end], rect)| {
+                .and_then(|(_, (owner, [start, end], rect))| {
                     (id.as_str()? == owner
                         && *a >= 0.
                         && *b >= 0.
@@ -76,15 +73,10 @@ pub fn geometry_record(rect: Option<Rect>) -> Value {
 
 #[cfg(any(exact_mac_selection, not(exact_core_product)))]
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    pub fn observe_selection(
-        &mut self,
-        revision: u64,
-        node: u32,
-        range: Option<(String, [u32; 2], Rect)>,
-    ) -> bool {
+    pub fn observe_selection(&mut self, revision: u64, node: u32, frame: Option<RangeBox>) -> bool {
         self.state
             .as_mut()
-            .is_some_and(|state| state.geometry_frames.observe(revision, node, range))
+            .is_some_and(|state| state.geometry_frames.observe(revision, node, frame))
     }
 
     pub fn forget_selection_frame(&mut self) {
