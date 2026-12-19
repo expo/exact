@@ -180,7 +180,7 @@ pub fn current() -> BTreeSet<String> {
             kinds, selected,
             "the compiled native product accepts the complete declaration table"
         );
-        // The inventory lists core configurations; the native matrix also exercises optional events.
+        // The native matrix also checks optional events outside the core configurations.
         found.extend(core);
     }
     for (file, namespace) in [
