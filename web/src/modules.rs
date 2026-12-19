@@ -95,7 +95,7 @@ impl Modules {
         {
             return Ok(());
         }
-        let modules = Self::read(manifest, plan, map, app, assets, copy_text, resolve).map_err(|why| {
+        let modules = Self::read(manifest, plan, map, app, assets, copy_text, resolve, &mut census.app_bundle).map_err(|why| {
             crate::diagnostic::refusal(
                 crate::diagnostic::INPUT,
                 why,
@@ -115,6 +115,7 @@ impl Modules {
         assets: &mut BTreeMap<String, Vec<u8>>,
         copy_text: bool,
         resolve: &mut ResolveInput,
+        app_bundle: &mut Option<AppBundle>,
     ) -> Result<Self, String> {
         let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
@@ -210,23 +211,39 @@ impl Modules {
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
             if file_picker || !names.is_empty() {
-                let files = exact_js_ts_build::bundle_app_sources(
-                    app,
-                    &map.web_settings()?,
-                    map.api_bases(),
-                    &text,
-                    &names,
-                    file_picker,
-                    crate::commands::reaches_command(plan, "saveFile"),
-                    |path| {
-                        let _ = resolve(path);
-                    },
-                )
-                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
-                for (name, bytes) in files {
+                let settings = map.web_settings()?;
+                let save_file = crate::commands::reaches_command(plan, "saveFile");
+                let key = format!(
+                    "{settings:?}{:?}{text}{names:?}{file_picker}{save_file}",
+                    map.api_bases()
+                );
+                let reused = app_bundle.take().filter(|b| b.key == key && b.fresh());
+                let bundle = match reused {
+                    Some(bundle) => bundle,
+                    None => {
+                        let mut inputs = Vec::new();
+                        let files = exact_js_ts_build::bundle_app_sources(
+                            app,
+                            &settings,
+                            map.api_bases(),
+                            &text,
+                            &names,
+                            file_picker,
+                            save_file,
+                            |path| inputs.push((path.to_owned(), stamp(path))),
+                        )
+                        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+                        AppBundle { key, inputs, files }
+                    }
+                };
+                for (path, _) in &bundle.inputs {
+                    let _ = resolve(path);
+                }
+                for (name, bytes) in bundle.files.clone() {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
                 loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
+                *app_bundle = Some(bundle);
             }
         }
 
@@ -524,6 +541,25 @@ pub(crate) fn app_sources(manifest: &Value) -> bool {
     manifest["modules"]
         .as_array()
         .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
+}
+
+/// The last `app.ts` browser bundle of a development session, reused while its
+/// inputs and every path the build probed keep their length and modification time.
+pub(crate) struct AppBundle {
+    key: String,
+    inputs: Vec<(PathBuf, Option<(u64, std::time::SystemTime)>)>,
+    files: BTreeMap<String, Vec<u8>>,
+}
+
+impl AppBundle {
+    fn fresh(&self) -> bool {
+        self.inputs.iter().all(|(path, at)| stamp(path) == *at)
+    }
+}
+
+fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {

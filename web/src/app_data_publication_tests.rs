@@ -566,13 +566,34 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
     )
     .unwrap();
     let out = temp.path().join("out");
-    let (result, paths) = crate::DevSession::default().build_observed(&Build {
-        app: app.clone(),
-        out: out.clone(),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let mut session = crate::DevSession::default();
+    let mut rebuild = |out: &Path| {
+        let options = Build {
+            app: app.clone(),
+            out: out.to_owned(),
+            development: true,
+            fragment: None,
+        };
+        let (result, paths) = session.build_observed(&options);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let index = fs::read_to_string(out.join("exact-app-modules/index.mjs")).unwrap();
+        (paths, index)
+    };
+    let (paths, first) = rebuild(&out);
+    // An edit that keeps an input's length and modification time reuses the
+    // session's bundle; a new modification time bundles the edit.
+    let count = app.join("count.ts");
+    let stamp = fs::metadata(&count).unwrap().modified().unwrap();
+    let edited = fs::read_to_string(&count).unwrap().replace("- 1", "- 2");
+    fs::write(&count, edited).unwrap();
+    let file = fs::File::options().write(true).open(&count).unwrap();
+    file.set_modified(stamp).unwrap();
+    let (again, reused) = rebuild(&temp.path().join("again"));
+    assert_eq!((&again, &reused), (&paths, &first));
+    file.set_modified(stamp + std::time::Duration::from_secs(1))
+        .unwrap();
+    let (_, changed) = rebuild(&temp.path().join("edited"));
+    assert!(first.contains("-1") && changed.contains("-2"), "{changed}");
     let app = app.canonicalize().unwrap();
     for input in ["app.ts", "count.ts", "letter.ts", ".env", ".env.local"] {
         assert!(

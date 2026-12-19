@@ -32,13 +32,15 @@ pub fn build_unmeasured(options: &Build) -> Envelope {
 pub struct DevSession {
     compiler: contract::CompileSession,
     assets: std::sync::Arc<crate::assets::Cache>,
+    app_bundle: Option<crate::modules::AppBundle>,
 }
 
 impl DevSession {
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
+        let bundle = &mut self.app_bundle;
         self.compiler.observe_source_paths(|session| {
-            build_cached(options, session, Measure::RawOnly, &mut self.assets)
+            build_cached(options, session, Measure::RawOnly, &mut self.assets, bundle)
         })
     }
 }
@@ -49,6 +51,7 @@ pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
         &mut dev.compiler,
         Measure::RawOnly,
         &mut dev.assets,
+        &mut dev.app_bundle,
     )
 }
 
@@ -59,7 +62,13 @@ pub fn build_in_session(
     session: &mut contract::CompileSession,
     measure: Measure,
 ) -> Envelope {
-    build_cached(options, session, measure, &mut Default::default())
+    build_cached(
+        options,
+        session,
+        measure,
+        &mut Default::default(),
+        &mut None,
+    )
 }
 
 fn build_cached(
@@ -67,9 +76,11 @@ fn build_cached(
     session: &mut contract::CompileSession,
     measure: Measure,
     assets: &mut std::sync::Arc<crate::assets::Cache>,
+    app_bundle: &mut Option<crate::modules::AppBundle>,
 ) -> Envelope {
     let mut census = census::Census::default();
     census.asset_cache = Some(std::mem::take(assets));
+    census.app_bundle = app_bundle.take();
     let compiled;
     let checked = match options.app.canonicalize() {
         Ok(app)
@@ -109,6 +120,7 @@ fn build_cached(
     );
     if result.exit_code == 0 {
         *assets = census.asset_cache.unwrap_or_default();
+        *app_bundle = census.app_bundle;
     }
     result
 }
