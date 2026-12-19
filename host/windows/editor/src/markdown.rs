@@ -164,8 +164,17 @@ impl Index {
 fn independent(source: &str) -> bool {
     let mut markers = 0;
     let mut brackets = 0;
-    for byte in source.bytes() {
+    // Between letters or digits an underscore cannot open or close
+    // emphasis. A star between spaces has neither flank. A single
+    // tilde cannot pair with a strikethrough delimiter.
+    for (i, byte) in source.bytes().enumerate() {
+        // Slice only at the ASCII markers below, on UTF-8 boundaries.
+        let before = || source[..i].chars().next_back().unwrap_or(' ');
+        let after = || source[i + 1..].chars().next().unwrap_or(' ');
         match byte {
+            b'_' if before().is_alphanumeric() && after().is_alphanumeric() => (),
+            b'*' if before().is_whitespace() && after().is_whitespace() => (),
+            b'~' if before() != '~' && after() != '~' => (),
             b'[' | b']' => brackets += 1,
             b'\\' | b'<' | b'>' => return false,
             b'`' | b'*' | b'_' | b'~' => markers += 1,
@@ -180,12 +189,8 @@ fn independent(source: &str) -> bool {
     }
     let parsed = style(source);
     // A URL on a line by itself can become an embed only after a split.
-    if brackets != 2 * parsed.links.len()
-        || parsed
-            .paragraphs
-            .iter()
-            .any(|p| p.kind == md::ParagraphKind::Embed)
-    {
+    let embed = |p: &md::Paragraph| p.kind == md::ParagraphKind::Embed;
+    if brackets != 2 * parsed.links.len() || parsed.paragraphs.iter().any(embed) {
         return false;
     }
     // Code delimiters include padding spaces. Counting those spaces as
@@ -193,15 +198,11 @@ fn independent(source: &str) -> bool {
     let units: Vec<_> = source.encode_utf16().collect();
     let paired = parsed
         .delimiters
-        .iter()
+        .into_iter()
         .flat_map(|(open, close)| [open, close])
-        .map(|range| {
-            units[range.start as usize..range.end as usize]
-                .iter()
-                .filter(|&&unit| unit != u16::from(b' '))
-                .count()
-        })
-        .sum::<usize>();
+        .flat_map(|r| &units[r.start as usize..r.end as usize])
+        .filter(|&&unit| unit != u16::from(b' '))
+        .count();
     markers == paired
 }
 
@@ -315,17 +316,19 @@ impl Markdown {
         style: fn(&Decoration) -> bool,
     ) -> Option<Range<usize>> {
         fn step<I: DoubleEndedIterator>(iter: &mut I, backward: bool) -> Option<I::Item> {
-            if backward {
-                iter.next_back()
-            } else {
-                iter.next()
-            }
+            let next = if backward { I::next_back } else { I::next };
+            next(iter)
         }
 
         let row = |p| self.text.char_to_line(self.text.utf16_cu_to_char(p));
         let caret = at.is_empty();
         let mut rows = row(at.start)..=row(at.clone().last().unwrap_or(at.start));
         while let Some(n) = step(&mut rows, backward) {
+            // All markup is visible, so even a heading has a marker
+            // span. A parsed group without spans has no style runs.
+            if !caret && self.lines.contains(&n) && self.styled.spans.is_empty() {
+                continue;
+            }
             let mut marks = self.line(n);
             marks.retain(style);
             let base = self.text.char_to_utf16_cu(self.text.line_to_char(n));
