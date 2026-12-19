@@ -661,7 +661,8 @@ impl Links {
                     .entry(alloc::format!("opcode.{name}"))
                     .or_default() += 1;
             }
-            if let Some(f) = i.function {
+            if i.op == Opcode::Call {
+                let f = Stdlib::from_wire(i.args[0] as u8).unwrap();
                 let key = alloc::format!("stdlib.{}", f.name());
                 if lookup(&key).is_none() {
                     *admission.missing.entry(key).or_default() += 1;

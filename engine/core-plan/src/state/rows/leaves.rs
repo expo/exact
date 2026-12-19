@@ -413,10 +413,11 @@ fn constant_list(p: &Plan, subject: exact_plan::Code) -> bool {
 
 fn observes_geometry(p: &Plan) -> bool {
     crate::code::any_instruction(p, |ins| {
-        matches!(
-            ins.function,
-            Some(Stdlib::Frame | Stdlib::Measure | Stdlib::RangeFrame)
-        )
+        ins.op == Opcode::Call
+            && matches!(
+                Stdlib::from_wire(ins.args[0] as u8),
+                Some(Stdlib::Frame | Stdlib::Measure | Stdlib::RangeFrame)
+            )
     })
 }
 

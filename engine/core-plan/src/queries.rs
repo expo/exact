@@ -1,17 +1,19 @@
 use crate::code::{any_instruction, Scan};
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
-use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib};
+use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib, StrId};
 use exact_schema::{PropId, StyleId};
 
 /// Inspect the command name and argument count, including compiled action bodies.
 pub fn any_command(plan: &Plan, mut pred: impl FnMut(&str, u64) -> bool) -> bool {
     any_instruction(plan, |ins| {
-        ins.op == Opcode::Command && pred(ins.string.map_or("", |id| plan.str(id)), ins.second)
+        ins.op == Opcode::Command && pred(plan.str(StrId(ins.args[0] as u32)), ins.args[1])
     })
 }
 
 pub fn uses_range_frame(plan: &Plan) -> bool {
-    any_instruction(plan, |ins| ins.function == Some(Stdlib::RangeFrame))
+    any_instruction(plan, |ins| {
+        ins.op == Opcode::Call && ins.args[0] == Stdlib::RangeFrame as u64
+    })
 }
 
 pub fn open_url_required(plan: &Plan) -> bool {
@@ -131,7 +133,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
     let actions_quiet = plan.actions.iter().all(|row| {
         Scan::instructions(&plan.code_at(row.body))
             .filter(|ins| ins.op == Opcode::Send)
-            .map(|ins| ins.string.map_or("", |id| plan.str(id)))
+            .map(|ins| plan.str(StrId(ins.args[1] as u32)))
             .all(|name| fetched(name) || activity(name))
     });
     plan.timers.is_empty()
@@ -177,7 +179,7 @@ pub fn surface_resource_reads(plan: &Plan, codes: impl Iterator<Item = Code>) ->
     while let Some(code) = bodies.pop() {
         let (bytes, _) = plan.read_code_at(code);
         for ins in Scan::instructions(&bytes) {
-            let at = ins.operand as usize;
+            let at = ins.args[0] as usize;
             match ins.op {
                 Opcode::LoadDerive if derives.insert(at) => {
                     if let Some(row) = plan.derives.get(at) {

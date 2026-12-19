@@ -1,17 +1,8 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::vocab::no_std_prelude::*;
-use exact_plan::{bytes::Reader, BindingsRow, Opcode, Plan, Stdlib, StrId};
+use exact_plan::{bytecode::Instruction, bytes::Reader, BindingsRow, Opcode, Plan, Stdlib, StrId};
 
-pub(crate) struct Instruction {
-    pub op: Opcode,
-    pub operand: u64,
-    #[cfg_attr(exact_core_no_std, allow(dead_code))]
-    pub second: u64,
-    pub third: u64,
-    pub string: Option<StrId>,
-    pub function: Option<Stdlib>,
-}
 #[derive(Default)]
 pub(crate) struct Scan {
     #[cfg(test)]
@@ -36,7 +27,7 @@ fn action_command(
     matches: impl Fn(&str) -> bool,
 ) -> bool {
     Scan::instructions(&plan.read_code_at(plan.action(id).body).0)
-        .any(|ins| ins.op == Opcode::Command && ins.string.is_some_and(|id| matches(plan.str(id))))
+        .any(|ins| ins.op == Opcode::Command && matches(plan.str(StrId(ins.args[0] as u32))))
 }
 
 pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
@@ -196,26 +187,7 @@ impl Scan {
 
     pub(crate) fn instructions(bytes: &[u8]) -> impl Iterator<Item = Instruction> + '_ {
         // Called only on a row range accepted by Plan::validate.
-        let mut r = Reader::new(bytes);
-        core::iter::from_fn(move || {
-            (!r.is_empty()).then(|| {
-                let (op, args) =
-                    exact_core_eval::instruction(&mut r).expect("validated instruction");
-                Instruction {
-                    op,
-                    operand: args[0],
-                    second: args[1],
-                    third: args[2],
-                    string: op
-                        .operands()
-                        .iter()
-                        .position(|o| matches!(o, exact_plan::Operand::Str))
-                        .map(|at| StrId(args[at] as u32)),
-                    function: (op == Opcode::Call)
-                        .then(|| Stdlib::from_wire(args[0] as u8).unwrap()),
-                }
-            })
-        })
+        exact_plan::bytecode::instructions(bytes).map(|step| step.expect("validated instruction"))
     }
 
     pub fn walk(&mut self, bytes: &[u8], mut f: impl FnMut(Instruction)) {
@@ -235,9 +207,9 @@ impl Scan {
             count += 1;
             returned = i.op == Opcode::Return;
             match i.op {
-                Opcode::Bool => value = Some(Value::Bool(i.operand != 0)),
-                Opcode::Str => value = i.string.map(Value::Str),
-                Opcode::Number => value = Some(Value::Number(f64::from_bits(i.operand))),
+                Opcode::Bool => value = Some(Value::Bool(i.args[0] != 0)),
+                Opcode::Str => value = Some(Value::Str(StrId(i.args[0] as u32))),
+                Opcode::Number => value = Some(Value::Number(i.number)),
                 Opcode::Return => {}
                 op => error = ExpressionError::Opcode(op),
             }
@@ -268,12 +240,12 @@ fn settlement_order<const DATA: bool, const SELECT: u32>(
         let mut reads_producer = false;
         Scan::default().walk(&p.code_at(body), |s| {
             let source = match s.op {
-                Opcode::LoadDerive => s.operand as usize,
+                Opcode::LoadDerive => s.args[0] as usize,
                 Opcode::LoadResource
                 | Opcode::CurrentResource
                 | Opcode::FailedResource
                 | Opcode::FailureResource
-                    if DATA && deferred(s.operand as usize) =>
+                    if DATA && deferred(s.args[0] as usize) =>
                 {
                     return
                 }
@@ -289,7 +261,7 @@ fn settlement_order<const DATA: bool, const SELECT: u32>(
                 | Opcode::FailureMoreResource
                     if DATA =>
                 {
-                    n + s.operand as usize
+                    n + s.args[0] as usize
                 }
                 _ => return,
             };
