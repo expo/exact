@@ -1432,6 +1432,7 @@ grow = [
   [880, "Add opt-in UIKit element hatches (HatchHost.swift, ExactHatchProvider.swift, Hatch table selection, retained editor/prompt restoration, and TestIdentifiers cursor lifetime fix; LLP 1075.003.000)."],
   [19, "Read the local list margin with the UIKit cell inset (LLP 1263.004 D6)."],
   [6, "Distinguish active bar motion from previous geometry during display changes (LLP 1245.000 S3)."],
+  [11, "Order a pending page measurement after its window resize while preserving the mount (LLP 1245.000 S3)."],
 ]
 
 [[piece]]

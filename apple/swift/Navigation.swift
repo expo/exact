@@ -1020,10 +1020,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           #else
             let cover = viewportCover
           #endif
-          // The root placement still describes the previous viewport during
-          // rotation. Clamping it against the new bounds would report a
-          // page with the smaller dimension of each orientation.
-          if parent === self, frame.origin == .zero, frame.size == rotatingFrom,
+          // UIKit resizes the window before the scene gets its new placement.
+          // Clipping the old full-size root would mix the two displays' axes.
+          let prior = rotatingFrom ?? (usesOwnerViewport(self) ? viewport : nil)
+          if parent === self, frame.origin == .zero, frame.size == prior,
             frame.size != bounds.size
           {
             frame = bounds

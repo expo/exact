@@ -656,6 +656,21 @@ On two unfolds the card stayed about 426 points wide for 343 and 377 millisecond
 
 Let the next layout proceed in that case (LLP 1245.000 S3). Keep UIKit in charge of the navigation frame. Record three returns to each display per build. All 314 measurable release frames and 327 development frames matched the native card edges, including the first measurable frame on every return. The folded and open widths were 346 and 831 points. The heading and row stayed in place. This comparison covers visible geometry on the simulator. It cannot measure layout work while the display is dark.
 
+### R89. Which page sizes reach the engine during a display switch?
+
+Repeat R88 with the same pushed page and three round trips in each release build. Trace navigation frames, controller samples and nonempty scene takes from the first window transition through the last settled layout. This includes work that video cannot show. A positive controller result requests a new scene.
+
+| Six display changes on Duo, iOS 27.1 simulator | Clip the previous placement | Follow the window and sample it first |
+|---|---:|---:|
+| Changes reporting a 466 by 669 page | 6 | 0 |
+| Controller samples | 23 | 12 |
+| Positive controller results | 10 | 6 |
+| Nonempty scene takes | 16 | 12 |
+
+UIKit had already resized the navigation view. Clipping the previous placement combined the folded width with the open height. On every unfold the first page sample also lost the 84-point trailing inset. Resizing the navigation view alone still allowed a page report to run before the pending window sample.
+
+Use the last reported viewport to recognize the full root until the window report catches up (LLP 1245.000 S3). Let a pending window resize run before the asynchronous page report. Each switch then delivered one changed sample at the destination size with 84 points of trailing clearance and one unchanged sample. The counts measure reports and revisions. They do not measure CPU time or physical display latency.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
