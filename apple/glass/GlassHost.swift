@@ -36,6 +36,26 @@ private final class GlassRoom: CALayer {}
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
   private weak var room: GlassRoom?
+  weak var target: SceneControl?
+
+  // UIKit animates glass only for touches in its subtree. Keep authored children
+  // in front and let the original control own the action and accessibility.
+  func install(on view: UIView, behindChildrenIn content: UIView) {
+    cancelsTouchesInView = false
+    delaysTouchesEnded = false
+    view.addGestureRecognizer(self)
+    guard let control = view as? SceneControl else { return }
+    let button = SceneControl(frame: content.bounds)
+    button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    button.isAccessibilityElement = false
+    button.addAction(
+      UIAction { [weak control] _ in
+        guard let control, control.isEnabled else { return }
+        control.sendActions(for: .touchUpInside)
+      }, for: .touchUpInside)
+    content.insertSubview(button, at: 0)
+    target = button
+  }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesBegan(touches, with: event)
@@ -113,6 +133,7 @@ final class GlassHost {
     @MainActor func removePress() {
       guard let press else { return }
       press.releaseRoom()
+      press.target?.removeFromSuperview()
       press.view?.removeGestureRecognizer(press)
       self.press = nil
     }
@@ -201,8 +222,8 @@ final class GlassHost {
       if !effect.isUserInteractionEnabled { effect.isUserInteractionEnabled = true }
     } else {
       if let old = entries.removeValue(forKey: id) {
-        reparentChildren(from: old.effectView.contentView, to: hostView)
         old.removePress()
+        reparentChildren(from: old.effectView.contentView, to: hostView)
         old.effectView.removeFromSuperview()
       }
       let ev = GlassEffectView(effect: nil)
@@ -231,9 +252,7 @@ final class GlassHost {
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if entry.press == nil {
           let press = GlassPress(target: nil, action: nil)
-          press.cancelsTouchesInView = false
-          press.delaysTouchesEnded = false
-          hostView.addGestureRecognizer(press)
+          press.install(on: hostView, behindChildrenIn: entry.effectView.contentView)
           entry.press = press
         }
       } else {

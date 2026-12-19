@@ -335,20 +335,13 @@ extension SessionView {
       || p.bottom_right_x > 0 || p.bottom_right_y > 0 || p.bottom_left_x > 0
       || p.bottom_left_y > 0
   }
-  private func clipBoxCorners(_ id: UInt32, _ layer: CALayer?, fallbackRadius: CGFloat = 0) {
+  private func clipBoxCorners(_ id: UInt32, fallbackRadius: CGFloat = 0) {
     guard let view = views[id], view is SceneBox || view is SceneScroll else { return }
-    guard let r: ExactSceneClipRect = snapshot?.row(id, .cliprect) else {
-      if view.layer.cornerRadius != fallbackRadius { view.layer.cornerRadius = fallbackRadius }
-      return
+    if snapshot?.row(id, .cliprect) as ExactSceneClipRect? != nil {
+      clip(id, view)
+    } else if view.layer.cornerRadius != fallbackRadius {
+      view.layer.cornerRadius = fallbackRadius
     }
-    if let scroll = view as? SceneScroll, scroll.clipsToBounds, let layer,
-      r.x == 0 && r.y == 0 && CGFloat(r.width) == view.bounds.width
-        && CGFloat(r.height) == view.bounds.height,
-      applyNativeCornerClip(scroll, layer)
-    {
-      return
-    }
-    clip(id, view)
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
@@ -493,7 +486,7 @@ extension SessionView {
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       directBackground(packedColour(p.background_light, p.background_dark).cgColor, r)
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
-      clipBoxCorners(id, nil, fallbackRadius: r)
+      clipBoxCorners(id, fallbackRadius: r)
       return
     }
     directBackground(nil)
@@ -530,7 +523,7 @@ extension SessionView {
     clipVideoCornersHook(self, id, layer)
     clipNativeViewCornersHook(self, id, layer)
     clipMaterialCornersHook(self, id, layer)
-    clipBoxCorners(id, layer)
+    clipBoxCorners(id)
   }
   func mountOrder(_ roots: [UInt32]) -> [UInt32] {
     guard let snapshot = snapshot else { return [] }

@@ -129,6 +129,7 @@ fn clearing_styled_button_drops_update_handler_before_nil_configuration() -> Res
 enum SceneTable: UInt32 { case material = 1, effect = 2, textcolour = 3, slop = 4 }
 enum SceneFlag { static let pressable: UInt32 = 1; static let disabled: UInt32 = 2 }
 typealias SceneButtonBase = UIButton
+typealias SceneControl = UIControl
 struct ExactSceneNode { var node: UInt32; var flags: UInt32 = 0 }
 struct ExactSceneMaterial {
   var node: UInt32; var material: UInt32 = 0; var group: UInt32 = 0; var interactive: UInt32 = 0

@@ -54,6 +54,7 @@ struct ExactSceneTextColour {
   var dark: UInt32
 }
 
+typealias SceneControl = UIControl
 final class SceneBox: UIView { weak var host: SessionView? }
 final class SceneScroll: UIScrollView { weak var host: SessionView? }
 

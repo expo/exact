@@ -364,8 +364,8 @@ fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
     compile_swift(&[&style_path, &harness_path], &bin, false);
 
     let seeded_style = style_src.replacen(
-        "clipBoxCorners(id, nil, fallbackRadius: r)",
-        "clipBoxCorners(id, nil)",
+        "clipBoxCorners(id, fallbackRadius: r)",
+        "clipBoxCorners(id)",
         1,
     );
     assert_ne!(

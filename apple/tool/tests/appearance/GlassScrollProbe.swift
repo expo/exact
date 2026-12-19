@@ -51,6 +51,19 @@ struct GlassScrollProbe {
     }
     precondition(scroll.clipsToBounds && scroll.layer.mask == nil, "idle glass enlarged the clip")
     precondition(chip.gestureRecognizers?.count == 1, "reapplying glass duplicated the observer")
+    let center = CGPoint(x: 18, y: 12)
+    let content = host.materialMountTarget(for: chip)
+    guard let target = chip.hitTest(center, with: nil) as? UIControl,
+      target.isDescendant(of: content), !target.isAccessibilityElement
+    else { fatalError("the touch bypassed interactive glass") }
+    var taps = 0
+    chip.addAction(UIAction { _ in taps += 1 }, for: .touchUpInside)
+    target.sendActions(for: .touchUpInside)
+    precondition(taps == 1, "the glass did not deliver one press")
+    let child = UIControl(frame: chip.bounds)
+    content.addSubview(child)
+    precondition(chip.hitTest(center, with: nil) === child, "glass intercepted its child")
+    child.removeFromSuperview()
 
     // Stand in for the animated pixels and a clipped sibling. Both extend beyond the port.
     let ink = SceneControl(frame: CGRect(x: -14, y: -14, width: 128, height: 68))
@@ -105,6 +118,7 @@ struct GlassScrollProbe {
     host.syncMaterialFace(2)
     restored()
     precondition(chip.gestureRecognizers?.isEmpty ?? true, "disabled glass still observes presses")
+    precondition(target.superview == nil, "disabled glass kept its touch target")
     scene.nodes[2]?.flags = SceneFlag.pressable
     for (kind, group, interactive): (UInt32, UInt32, UInt32) in [(21, 0, 1), (21, 1, 2), (1, 0, 2)]
     {
