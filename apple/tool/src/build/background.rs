@@ -9,7 +9,9 @@
 
 use super::super::{clipboard, root, Result};
 use super::{DeliveryHooks, SwiftHooks};
-use exact_apple_stamp::plist::{background_tasks_from_manifest, BackgroundTaskSpec};
+use exact_apple_stamp::plist::{
+    background_tasks_from_manifest, physical_slot_suffix, BackgroundTaskSpec,
+};
 use exact_plan::TypeKind;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -137,6 +139,22 @@ pub(in crate::build) fn attach(
     )
 }
 
+/// Format the Swift tuple entries for `exactDeclaredBackgroundTasks`.
+pub(super) fn format_task_entries(tasks: &[BackgroundTaskSpec]) -> String {
+    tasks
+        .iter()
+        .map(|t| {
+            let suffix =
+                physical_slot_suffix(t.processing, t.requires_network, t.requires_external_power);
+            format!(
+                "(id: {:?}, handler: {:?}, slotSuffix: {:?}, processing: {}, requiresNetwork: {}, requiresExternalPower: {})",
+                t.id, t.handler, suffix, t.processing, t.requires_network, t.requires_external_power
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Emit an opt-in `AppDelegate` `didFinishLaunchingWithOptions` extension attaching the
 /// app-owned `ExactBackgroundCoordinator`, registering every installed physical slot via
 /// `BGTaskScheduler.shared.register`, and wiring bundled JS handler dispatch.
@@ -145,26 +163,12 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec]) {
     if tasks.is_empty() {
         return;
     }
-    let task_entries = tasks
-        .iter()
-        .map(|t| {
-            format!(
-                "(id: {:?}, handler: {:?}, slotIdentifier: {:?}, processing: {}, requiresNetwork: {}, requiresExternalPower: {})",
-                t.id,
-                t.handler,
-                t.slot_identifier,
-                t.processing,
-                t.requires_network,
-                t.requires_external_power
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
+    let task_entries = format_task_entries(tasks);
     let _ = write!(
         out,
         "import BackgroundTasks\n\
          import ExactBackgroundAdapter\n\
-         let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotIdentifier: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n\
+         let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n\
          private func exactInvokeBundledBackgroundHandler(\n\
          \x20 _ handlerName: String\n\
          ) -> ExactBackgroundHandlerOutcome {{\n\
