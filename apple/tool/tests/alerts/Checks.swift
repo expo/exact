@@ -3,6 +3,7 @@ import UIKit
 final class AlertChecks {
   weak var host: SessionView?
   private var sheetStep = 0
+  private var awaitingAction = false
   var stage = 0, comparisons = 0, failures: [String] = [], ticks = 0
   init(_ host: SessionView) {
     self.host = host
@@ -59,7 +60,15 @@ final class AlertChecks {
       check(false, "action target \(label)")
       return
     }
-    do { check(try host.dialogues.press(id), "platform action \(label)") } catch {
+    do {
+      awaitingAction = try host.dialogues.press(
+        id,
+        finished: { [weak self] in
+          // Dismissal posts Close after activation. Let it enqueue its input turn.
+          DispatchQueue.main.async { self?.awaitingAction = false }
+        })
+      check(awaitingAction, "platform action \(label)")
+    } catch {
       check(false, "platform action \(label): \(error)")
       if let owner = host.snapshot?.all.first(where: { host.dialogues.text($0) == "Remove item?" })
       {
@@ -130,7 +139,9 @@ final class AlertChecks {
   }
   func next() {
     guard let host = host else { return }
-    if host.snapshot == nil || host.acknowledgement != nil || host.dialogues.moving {
+    if awaitingAction || host.postedRuns > 0 || host.snapshot == nil
+      || host.acknowledgement != nil || host.dialogues.moving
+    {
       ticks += 1
       if ticks > 100 {
         check(false, "presentation did not settle")
