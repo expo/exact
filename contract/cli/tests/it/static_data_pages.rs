@@ -1026,7 +1026,7 @@ component App:
 }
 
 #[test]
-fn check_refuses_a_tabbed_shadowed_path_only_with_reserved_literals() {
+fn tabbed_routes_check_reserved_destinations_before_lowering() {
     let app = TempApp::new("tabbed-reserved");
     let source = r#"routes nav:
   tab home "/"
@@ -1056,7 +1056,6 @@ component App:
     app.write("app.json", &manifest(true));
     assert!(contract::check_path(&path).ok);
     publish().unwrap();
-    // A `path()` that names the reserved literal through the capture is refused before lowering.
     app.write(
         "app.contract",
         &source.replace("\"figures\"", "\"bookmarks\""),
@@ -1066,10 +1065,9 @@ component App:
     assert_eq!(publish().unwrap_err()[0].id, "route-unknown");
 }
 
-// `exact check web` accepted reserved literals beside a redirect, which the web build refuses.
 #[test]
-fn check_refuses_reserved_literals_beside_a_redirect_as_the_build_does() {
-    let app = TempApp::new("reserved-redirect");
+fn reserved_literals_refuse_redirects_typed_parameters_and_static_pages() {
+    let app = TempApp::new("reserved-options");
     app.write(
         "app.json",
         &serde_json::json!({
@@ -1078,12 +1076,31 @@ fn check_refuses_reserved_literals_beside_a_redirect_as_the_build_does() {
         })
         .to_string(),
     );
-    let path = app.write(
-        "app.contract",
-        "routes nav:\n  home \"/\"\n  create \"/items/new\"\n  item \"/items/:id\"\n  redirect \"/old/:id\" -> item\ncomponent App:\n  view:\n    text top(nav).name\n",
-    );
-    let report = contract::check_path(&path);
-    let error = &report.diagnostics[0].error;
-    assert_eq!(error.id, "route-pattern", "{error:?}");
-    assert!(error.message.contains("redirects"), "{error:?}");
+    for row in [
+        r#"redirect "/old/:id" -> item"#,
+        r#"order "/orders/:number: uint""#,
+        r#"guide "/guide/:slug" render=build pages=[]"#,
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  create "/items/new"
+  item "/items/:id"
+  {row}
+component App:
+  view:
+    text top(nav).name
+"#
+        );
+        let path = app.write("app.contract", &source);
+        let report = contract::check_path(&path);
+        let error = report.diagnostics.into_iter().next().expect(row).error;
+        assert_eq!(error.id, "route-pattern", "{row}: {error:?}");
+        assert!(
+            error.message.contains("reserved_literals"),
+            "{row}: {error:?}"
+        );
+        let published = contract::compile_path_mapped_with_omissions(&path, false).map(drop);
+        assert_eq!(published, Err(vec![error]), "{row}");
+    }
 }

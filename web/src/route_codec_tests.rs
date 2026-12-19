@@ -1048,6 +1048,22 @@ component App:
     .unwrap();
     let mut plan = Plan::new(&compiled);
     read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
+    let literal = "/shop/bookmarks";
+    let capture = "/shop/figures";
+    let other_tab = "/shop/figures?_context=%2F";
+    let links = [literal, capture, other_tab];
+    for url in links {
+        assert_eq!(crate::routes::href(&plan, url).unwrap(), url);
+    }
+    assert_eq!(
+        crate::routes::hint_routes(&plan, links.map(String::from).into()),
+        Ok(["bookmarks".to_owned(), "category".to_owned()].into())
+    );
+    assert_eq!(
+        crate::routes::href(&plan, "/shop/figures?_context=%2Fshop").unwrap(),
+        capture
+    );
+    assert!(crate::routes::href(&plan, "/shop/figures?_context=%2Fshop%2Fbookmarks").is_err());
     let mut js = emit_for_plan(&plan);
     js.push_str(
         r#"
