@@ -150,6 +150,7 @@ struct Prefix {
 
 fn prefix(source: &str, line: &B) -> Prefix {
     let text = &source[line.clone()];
+    let text = text.strip_suffix('\r').unwrap_or(text);
     let (quote, _, offset) = block::quote_prefix(text);
     let rest = &text[offset..];
     let base = line.start + offset;
