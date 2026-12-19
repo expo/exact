@@ -1182,12 +1182,17 @@ style cascade. Commit the new charges, cached fields and subscriptions
 together. A refused update leaves all three intact
 (`a_refused_translation_keeps_the_old_charge_and_can_retry`).
 
-During one such refresh, the evaluator can use the same operand and
-local buffers for successive expressions. Each expression starts with
-empty stacks, fresh execution limits and its own scope. Return only
+A region render or refresh owns the operand and local buffers for its
+bindings. Nested derives and list callbacks share the execution limits
+and use only the operands above their own stack base. A derive sees only
+its own locals. A callback also sees its enclosing locals. Each binding
+starts with empty stacks, fresh execution limits and its own scope. Return only
 empty buffers to the group. Discard a failed frame in full. After
 warm-up, another numeric load, bind and return at the same depth makes
 zero stack allocations (`repeated_evaluation_reuses_capacity_only`).
+For 32 text rows that each read a derive and uppercase a short ASCII
+label, the render allocates at most one more time than the same rows
+with literal labels (`one_render_shares_the_stack_across_bindings_and_their_derives`).
 
 A presenter can keep a clipped group of passive boxes at their initial
 solver positions. Require one immutable collection with stable keys,
