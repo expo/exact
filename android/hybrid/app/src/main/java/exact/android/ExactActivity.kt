@@ -412,6 +412,8 @@ class ExactActivity : WakeActivity() {
                 canvasView.videoVisibleCheck = videoHost::isVideoVisible
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
+            }
+            if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) {
                 canvasView.setVideoTransformListener { videoHost.sync() }
             }
         }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.ColorFilter
-import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -18,15 +17,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -318,20 +314,12 @@ internal class VideoControlsController {
     }
 }
 
-/**
- * Opt-in native Android playback controls overlay for `<video controls=true>` (`LLP 1042`, `P9`, `P12`).
- *
- * Mounts a lightweight playback bar (play/pause, scrubber, time readout, mute, tap-to-toggle,
- * and auto-hide) scoped strictly to the video's bounds and clip above `ExactCanvasView`, while
- * forwarding non-tap drags on the video body back to `ExactCanvasView` so scroll containers stay
- * responsive. Linked only into APKs whose plan can enable `controls` on `<video>`.
- */
+/** The canvas paints authored content over the video and its controls in one pass. */
 internal class ExactVideoControls(
     context: Context,
     private val rootLayout: FrameLayout,
     private val scene: SceneState,
     private val nodeId: Int,
-    private val canvasView: ExactCanvasView,
     private val onTogglePlayPause: () -> Unit,
     private val onSeekTo: (Int) -> Unit,
     private val onToggleMute: () -> Unit,
@@ -340,7 +328,7 @@ internal class ExactVideoControls(
     private val readCompleted: () -> Boolean,
     private val readPositionMs: () -> Int,
     private val readDurationMs: () -> Int,
-) {
+) : VideoTouch {
     private val density = context.resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
     private val controller = VideoControlsController()
@@ -358,18 +346,8 @@ internal class ExactVideoControls(
 
     private var accessible = false
     private var lifecyclePaused = false
-    private var leftPx = Int.MIN_VALUE
-    private var topPx = Int.MIN_VALUE
-    private var widthPx = -1
-    private var heightPx = -1
-    private var radiusPx = -1f
-    private var alphaVal = 1f
-    private var scaleVal = 1f
-    private var rotationVal = 0f
     private var clipRect: Rect? = null
-    private var hiddenReorderRowId: Int = 0
-    private var lastCompactTimeHidden = false
-    private val scratchCutouts = ArrayList<VideoOverlayCutout>(4)
+    private val barHeightPx = dp(44f)
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -389,7 +367,6 @@ internal class ExactVideoControls(
     }
 
     init {
-        val barHeightPx = dp(44f)
         val scrimHeightPx = dp(60f)
         val buttonSizePx = dp(36f)
         val padH = dp(6f)
@@ -400,8 +377,7 @@ internal class ExactVideoControls(
         overlay = ControlsOverlayView(context).apply {
             clipChildren = true
             clipToPadding = true
-            z = 0f
-            setOnClickListener { handleVideoTap() }
+            setOnClickListener { tap() }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
@@ -548,8 +524,7 @@ internal class ExactVideoControls(
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, barHeightPx, Gravity.BOTTOM),
         )
 
-        val insertAt = (rootLayout.indexOfChild(canvasView) + 1).coerceIn(0, rootLayout.childCount)
-        rootLayout.addView(overlay, insertAt, FrameLayout.LayoutParams(1, 1))
+        rootLayout.addView(overlay, FrameLayout.LayoutParams(1, 1))
         syncState()
     }
 
@@ -564,96 +539,28 @@ internal class ExactVideoControls(
             durationMs = readDurationMs(),
         )
 
-    fun syncGeometry(
-        leftPx: Int,
-        topPx: Int,
-        widthPx: Int,
-        heightPx: Int,
-        clipRect: Rect?,
-        radiusPx: Float,
-        alpha: Float,
-        scale: Float,
-        rotation: Float,
-        visLeftDp: Float,
-        visTopDp: Float,
-        visRightDp: Float,
-        visBottomDp: Float,
-        hiddenReorderRowId: Int,
-    ) {
-        if (controller.detached) return
-        this.hiddenReorderRowId = hiddenReorderRowId
-        if (this.leftPx != leftPx || this.topPx != topPx || this.widthPx != widthPx || this.heightPx != heightPx) {
-            this.leftPx = leftPx
-            this.topPx = topPx
-            this.widthPx = widthPx
-            this.heightPx = heightPx
-            val lp = FrameLayout.LayoutParams(widthPx, heightPx)
-            lp.leftMargin = leftPx
-            lp.topMargin = topPx
-            overlay.layoutParams = lp
-            val hideTime = widthPx < dp(180f)
-            if (lastCompactTimeHidden != hideTime) {
-                lastCompactTimeHidden = hideTime
-                timeView.visibility = if (hideTime) View.GONE else View.VISIBLE
-            }
-        }
+    override fun hitsBar(fromBottomDp: Float): Boolean =
+        controller.barVisible && fromBottomDp * density <= barHeightPx
 
-        if (clipRect != null) {
-            val prev = this.clipRect
-            if (prev == null || prev.left != clipRect.left || prev.top != clipRect.top ||
-                prev.right != clipRect.right || prev.bottom != clipRect.bottom
-            ) {
-                val copy = Rect(clipRect)
-                this.clipRect = copy
-                overlay.clipBounds = copy
-            }
-        } else if (this.clipRect != null) {
-            this.clipRect = null
-            overlay.clipBounds = null
+    fun syncGeometry(video: View, clip: Rect?) {
+        val params = video.layoutParams
+        if (overlay.layoutParams !== params) {
+            overlay.layoutParams = params
+            timeView.visibility = if (params.width < dp(180f)) View.GONE else View.VISIBLE
         }
-
-        if (this.radiusPx != radiusPx) {
-            this.radiusPx = radiusPx
-            if (radiusPx > 0.5f) {
-                overlay.outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
-                    }
-                }
-                overlay.clipToOutline = true
-            } else {
-                overlay.clipToOutline = false
-                overlay.outlineProvider = ViewOutlineProvider.BACKGROUND
-            }
+        if (clip != clipRect) {
+            clipRect = clip
+            overlay.clipBounds = clip
         }
-
-        if (this.alphaVal != alpha) {
-            this.alphaVal = alpha
-            overlay.alpha = alpha
+        if (overlay.outlineProvider !== video.outlineProvider) {
+            overlay.outlineProvider = video.outlineProvider
+            overlay.clipToOutline = video.clipToOutline
         }
-        if (this.scaleVal != scale) {
-            this.scaleVal = scale
-            overlay.scaleX = scale
-            overlay.scaleY = scale
-        }
-        if (this.rotationVal != rotation) {
-            this.rotationVal = rotation
-            overlay.rotation = rotation
-        }
-        scratchCutouts.clear()
-        collectLaterVideoOverlayCutouts(
-            scene = scene,
-            videoId = nodeId,
-            visLeftDp = visLeftDp,
-            visTopDp = visTopDp,
-            visRightDp = visRightDp,
-            visBottomDp = visBottomDp,
-            density = density,
-            hiddenReorderRowId = hiddenReorderRowId,
-            transformFor = canvasView::gestureTransform,
-            out = scratchCutouts,
-        )
-        overlay.updateCutouts(scratchCutouts)
+        overlay.alpha = video.alpha
+        overlay.scaleX = video.scaleX
+        overlay.scaleY = video.scaleY
+        overlay.rotation = video.rotation
+        overlay.z = stackZ(video.z)
     }
 
     fun syncState() {
@@ -665,9 +572,10 @@ internal class ExactVideoControls(
 
     fun setInteractive(interactive: Boolean) {
         if (controller.detached) return
+        val expose = exposesControls(scene, nodeId, interactive)
+        if (controller.interactive == interactive && accessible == expose) return
         if (!interactive) overlay.cancelTouch()
-        overlay.interactive = interactive
-        accessible = exposesControls(scene, nodeId, interactive)
+        accessible = expose
         controller.setInteractive(interactive, SystemClock.uptimeMillis())
         applyUi()
         scheduleTimers()
@@ -705,8 +613,9 @@ internal class ExactVideoControls(
         rootLayout.removeView(overlay)
     }
 
-    private fun handleVideoTap() {
-        if (controller.detached) return
+    override fun tap() {
+        if (controller.detached || lifecyclePaused || !controller.interactive) return
+        if (!controller.barVisible) controller.syncFromPlayer(readSnapshot(), SystemClock.uptimeMillis())
         controller.onTapVideo(SystemClock.uptimeMillis())
         applyUi()
         scheduleTimers()
@@ -791,111 +700,7 @@ internal class ExactVideoControls(
     }
 
     private inner class ControlsOverlayView(context: Context) : FrameLayout(context) {
-        var interactive: Boolean = true
-        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-        private val touchSlopSq = touchSlop * touchSlop
-        private val canvasScreenLoc = IntArray(2)
-        private val overlayCutouts = ArrayList<VideoOverlayCutout>(4)
-        private val cutoutPath = Path()
-        private val cutoutRadii = FloatArray(8)
-        private var tapCandidate = false
-        private var forwardingToCanvas = false
-        private var downX = 0f
-        private var downY = 0f
-        private var downRawX = 0f
-        private var downRawY = 0f
         private var downTime = -1L
-
-        fun updateCutouts(next: List<VideoOverlayCutout>) {
-            if (overlayCutouts.size == next.size) {
-                var same = true
-                for (i in 0 until next.size) {
-                    if (overlayCutouts[i] != next[i]) {
-                        same = false
-                        break
-                    }
-                }
-                if (same) return
-            }
-            overlayCutouts.clear()
-            overlayCutouts.addAll(next)
-            invalidate()
-        }
-
-        override fun dispatchDraw(canvas: Canvas) {
-            if (overlayCutouts.isEmpty()) {
-                super.dispatchDraw(canvas)
-                return
-            }
-            val save = canvas.save()
-            for (i in 0 until overlayCutouts.size) {
-                val c = overlayCutouts[i]
-                val quad = c.quadPx
-                if (quad != null) {
-                    cutoutPath.reset()
-                    cutoutPath.moveTo(quad[0], quad[1])
-                    cutoutPath.lineTo(quad[2], quad[3])
-                    cutoutPath.lineTo(quad[4], quad[5])
-                    cutoutPath.lineTo(quad[6], quad[7])
-                    cutoutPath.close()
-                    canvas.clipOutPath(cutoutPath)
-                } else if (max(max(c.rTLPx, c.rTRPx), max(c.rBRPx, c.rBLPx)) > 0.5f) {
-                    cutoutRadii[0] = c.rTLPx
-                    cutoutRadii[1] = c.rTLPx
-                    cutoutRadii[2] = c.rTRPx
-                    cutoutRadii[3] = c.rTRPx
-                    cutoutRadii[4] = c.rBRPx
-                    cutoutRadii[5] = c.rBRPx
-                    cutoutRadii[6] = c.rBLPx
-                    cutoutRadii[7] = c.rBLPx
-                    cutoutPath.reset()
-                    cutoutPath.addRoundRect(
-                        c.leftPx,
-                        c.topPx,
-                        c.rightPx,
-                        c.bottomPx,
-                        cutoutRadii,
-                        Path.Direction.CW,
-                    )
-                    canvas.clipOutPath(cutoutPath)
-                } else {
-                    canvas.clipOutRect(c.leftPx, c.topPx, c.rightPx, c.bottomPx)
-                }
-            }
-            super.dispatchDraw(canvas)
-            canvas.restoreToCount(save)
-        }
-
-        private fun dispatchConvertedToCanvas(source: MotionEvent) {
-            canvasView.getLocationOnScreen(canvasScreenLoc)
-            val copy = MotionEvent.obtain(source)
-            try {
-                copy.setLocation(source.rawX - canvasScreenLoc[0], source.rawY - canvasScreenLoc[1])
-                canvasView.dispatchTouchEvent(copy)
-            } finally {
-                copy.recycle()
-            }
-        }
-
-        private fun startForwardingToCanvas(current: MotionEvent) {
-            tapCandidate = false
-            forwardingToCanvas = true
-            canvasView.getLocationOnScreen(canvasScreenLoc)
-            val down = MotionEvent.obtain(
-                downTime,
-                downTime,
-                MotionEvent.ACTION_DOWN,
-                downRawX - canvasScreenLoc[0],
-                downRawY - canvasScreenLoc[1],
-                0,
-            )
-            try {
-                canvasView.dispatchTouchEvent(down)
-            } finally {
-                down.recycle()
-            }
-            dispatchConvertedToCanvas(current)
-        }
 
         fun cancelTouch() {
             if (downTime < 0L) return
@@ -909,101 +714,15 @@ internal class ExactVideoControls(
         }
 
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (!interactive) return false
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                val clip = clipRect
-                if (clip != null && (ev.x < clip.left || ev.x > clip.right || ev.y < clip.top || ev.y > clip.bottom)) {
-                    return false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!controller.interactive || !controller.barVisible || ev.y < height - barHeightPx) return false
+                    if (clipRect?.contains(ev.x.toInt(), ev.y.toInt()) == false) return false
+                    downTime = ev.downTime
                 }
-                if (radiusPx > 0.5f && width > 0 && height > 0 &&
-                    pointOutsideClosedRoundedCorners(
-                        ev.x,
-                        ev.y,
-                        width.toFloat(),
-                        height.toFloat(),
-                        radiusPx,
-                        radiusPx,
-                        radiusPx,
-                        radiusPx,
-                    )
-                ) {
-                    return false
-                }
-                canvasView.getLocationOnScreen(canvasScreenLoc)
-                val xDp = (ev.rawX - canvasScreenLoc[0]) / density
-                val yDp = (ev.rawY - canvasScreenLoc[1]) / density
-                if (isPointCoveredByLaterVideoOverlay(
-                        scene = scene,
-                        videoId = nodeId,
-                        xDp = xDp,
-                        yDp = yDp,
-                        hiddenReorderRowId = hiddenReorderRowId,
-                        transformFor = canvasView::gestureTransform,
-                    )
-                ) {
-                    return false
-                }
-                downTime = ev.downTime
-            } else if (ev.actionMasked == MotionEvent.ACTION_CANCEL || ev.actionMasked == MotionEvent.ACTION_UP) {
-                downTime = -1L
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> downTime = -1L
             }
             return super.dispatchTouchEvent(ev)
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (!interactive) return false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    tapCandidate = true
-                    forwardingToCanvas = false
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (forwardingToCanvas) {
-                        dispatchConvertedToCanvas(event)
-                        return true
-                    }
-                    if (tapCandidate) {
-                        val dx = event.x - downX
-                        val dy = event.y - downY
-                        if (dx * dx + dy * dy > touchSlopSq) {
-                            startForwardingToCanvas(event)
-                        }
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (forwardingToCanvas) {
-                        dispatchConvertedToCanvas(event)
-                        forwardingToCanvas = false
-                        tapCandidate = false
-                        return true
-                    }
-                    val wasTap = tapCandidate
-                    tapCandidate = false
-                    if (wasTap) performClick()
-                    return true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    if (forwardingToCanvas) {
-                        dispatchConvertedToCanvas(event)
-                        forwardingToCanvas = false
-                    }
-                    tapCandidate = false
-                    return true
-                }
-                else -> {
-                    if (forwardingToCanvas) {
-                        dispatchConvertedToCanvas(event)
-                        return true
-                    }
-                    return false
-                }
-            }
         }
     }
 
@@ -1129,6 +848,9 @@ internal class ExactVideoControls(
 
     internal companion object {
         const val ENABLED: Boolean = true
+
+        // Underlays occupy consecutive negative integers. The canvas is at zero.
+        fun stackZ(videoZ: Float): Float = videoZ + 0.5f
 
         fun exposesControls(scene: SceneState, nodeId: Int, interactive: Boolean): Boolean =
             interactive && !scene.isEffectivelyAxHidden(nodeId)

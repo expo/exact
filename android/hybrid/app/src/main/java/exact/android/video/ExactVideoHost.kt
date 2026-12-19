@@ -21,6 +21,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+internal const val EXACT_VIDEO_CONTROLS_ENABLED = ExactVideoControls.ENABLED
+
 /**
  * Native Android `<video>` host (`TextureView` + `MediaPlayer`) placed behind a hardware-layered
  * transparent-punch-hole `ExactCanvasView` so overlays, scrims, and HUD controls composite cleanly
@@ -77,11 +79,6 @@ internal class ExactVideoHost(
         var scale: Float = 1f
         var rotation: Float = 0f
         var clipRect: Rect? = null
-        var visLeftDp: Float = 0f
-        var visTopDp: Float = 0f
-        var visRightDp: Float = 0f
-        var visBottomDp: Float = 0f
-        var hiddenReorderRowId: Int = 0
         var surfaceReady: Boolean = false
     }
 
@@ -94,6 +91,12 @@ internal class ExactVideoHost(
     private var pausedByLifecycle = false
     private var destroyed = false
     private var hardwareLayerInstalled = false
+
+    init {
+        if (EXACT_VIDEO_CONTROLS_ENABLED) {
+            scene.videoControls = { id -> bindings[id]?.controls }
+        }
+    }
 
     fun clear() {
         val hadSpecs = specs.isNotEmpty()
@@ -202,7 +205,7 @@ internal class ExactVideoHost(
             val nextSpec = VideoSpec(flags, fit, String(raw, StandardCharsets.UTF_8))
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
-            savedPositions.reconcileSpec(
+            if (EXACT_VIDEO_CONTROLS_ENABLED) savedPositions.reconcileSpec(
                 nodeId = nodeId,
                 src = nextSpec.src,
                 bundled = nextSpec.bundled,
@@ -296,10 +299,9 @@ internal class ExactVideoHost(
                 projection = projection,
                 node = node,
                 density = density,
-                hiddenReorderRowId = hiddenReorderRowId,
             )
             syncPlayback(binding, spec, forceRebuild = isNew)
-            binding.controls?.setInteractive(isControlsInteractive(node))
+            if (EXACT_VIDEO_CONTROLS_ENABLED) binding.controls?.setInteractive(isControlsInteractive(node))
         }
 
         val it = bindings.entries.iterator()
@@ -368,11 +370,13 @@ internal class ExactVideoHost(
             computeVideoStackZ(desiredOrder)
         }
         for (id in desiredOrder) {
-            val view = bindings[id]?.view ?: continue
+            val binding = bindings[id] ?: continue
+            val view = binding.view
             val z = zPlan[id] ?: continue
             if (view.z != z) {
                 view.z = z
             }
+            if (EXACT_VIDEO_CONTROLS_ENABLED) binding.controls?.syncGeometry(view, binding.clipRect)
         }
     }
 
@@ -401,6 +405,7 @@ internal class ExactVideoHost(
 
     fun onDestroy() {
         destroyed = true
+        if (EXACT_VIDEO_CONTROLS_ENABLED) scene.videoControls = null
         for (b in bindings.values) {
             retireBinding(b, savePosition = false)
         }
@@ -483,7 +488,6 @@ internal class ExactVideoHost(
         projection: VideoProjection,
         node: SceneNode,
         density: Float,
-        hiddenReorderRowId: Int,
     ) {
         val lPx = (projection.leftDp * density).roundToInt()
         val tPx = (projection.topDp * density).roundToInt()
@@ -561,33 +565,6 @@ internal class ExactVideoHost(
             binding.rotation = projection.rotationDeg
             binding.view.rotation = projection.rotationDeg
         }
-        binding.visLeftDp = projection.visLeft
-        binding.visTopDp = projection.visTop
-        binding.visRightDp = projection.visRight
-        binding.visBottomDp = projection.visBottom
-        binding.hiddenReorderRowId = hiddenReorderRowId
-        syncControlsGeometry(binding)
-    }
-
-    private fun syncControlsGeometry(binding: VideoBinding) {
-        val ctrl = binding.controls ?: return
-        if (binding.widthPx <= 0 || binding.heightPx <= 0) return
-        ctrl.syncGeometry(
-            leftPx = binding.leftPx,
-            topPx = binding.topPx,
-            widthPx = binding.widthPx,
-            heightPx = binding.heightPx,
-            clipRect = binding.clipRect,
-            radiusPx = binding.radiusPx,
-            alpha = binding.alpha,
-            scale = binding.scale,
-            rotation = binding.rotation,
-            visLeftDp = binding.visLeftDp,
-            visTopDp = binding.visTopDp,
-            visRightDp = binding.visRightDp,
-            visBottomDp = binding.visBottomDp,
-            hiddenReorderRowId = binding.hiddenReorderRowId,
-        )
     }
 
     private fun effectivePaused(binding: VideoBinding): Boolean =
@@ -624,7 +601,6 @@ internal class ExactVideoHost(
             }
         } catch (_: Throwable) {
         }
-        binding.controls?.syncState()
     }
 
     private fun handleControlSeekTo(binding: VideoBinding, targetMs: Int) {
@@ -635,7 +611,6 @@ internal class ExactVideoHost(
             if (dur > 0 && clamped < dur) binding.completed = false
             mp.seekTo(clamped)
         }
-        binding.controls?.syncState()
     }
 
     private fun handleControlToggleMute(binding: VideoBinding) {
@@ -646,18 +621,16 @@ internal class ExactVideoHost(
             val vol = if (nextMuted) 0f else 1f
             mp.setVolume(vol, vol)
         }
-        binding.controls?.syncState()
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
-        if (ExactVideoControls.ENABLED && spec.controls) {
+        if (spec.controls) {
             if (binding.controls == null) {
                 binding.controls = ExactVideoControls(
                     context = context,
                     rootLayout = rootLayout,
                     scene = scene,
                     nodeId = binding.nodeId,
-                    canvasView = canvasView,
                     onTogglePlayPause = { handleControlTogglePlayPause(binding) },
                     onSeekTo = { targetMs -> handleControlSeekTo(binding, targetMs) },
                     onToggleMute = { handleControlToggleMute(binding) },
@@ -667,71 +640,47 @@ internal class ExactVideoHost(
                     readPositionMs = { withPreparedPlayer(binding, 0) { it.currentPosition.coerceAtLeast(0) } },
                     readDurationMs = { withPreparedPlayer(binding, 0) { it.duration.coerceAtLeast(0) } },
                 )
-                syncControlsGeometry(binding)
             }
-            binding.controls?.syncState()
         } else if (binding.controls != null) {
             binding.controls?.detach()
             binding.controls = null
             val hadUserOverride = binding.userPausedOverride != null || binding.userMutedOverride != null
             binding.userPausedOverride = null
             binding.userMutedOverride = null
-            savedPositions.reconcileSpec(
-                nodeId = binding.nodeId,
-                src = spec.src,
-                bundled = spec.bundled,
-                controls = false,
-                authoredPaused = spec.paused,
-                authoredMuted = spec.muted,
-            )
             if (hadUserOverride) binding.hasAppliedPlayback = false
         }
     }
 
     private fun syncPlayback(binding: VideoBinding, spec: VideoSpec, forceRebuild: Boolean) {
         val prev = binding.spec
-        val isActualSrcChange = !forceRebuild && (prev.src != spec.src || prev.bundled != spec.bundled)
-        val fitChanged = !forceRebuild && prev.fit != spec.fit
-        val explicitResume = !forceRebuild && prev.paused && !spec.paused
+        // A new binding has an empty source even when the same video is returning from offscreen.
+        val srcChanged = !forceRebuild && (prev.src != spec.src || prev.bundled != spec.bundled)
+        val explicitResume = prev.paused && !spec.paused
         binding.spec = spec
-        if (isActualSrcChange) {
-            savedPositions.remove(binding.nodeId)
-            binding.userPausedOverride = null
-            binding.userMutedOverride = null
-        } else if (forceRebuild) {
-            savedPositions.reconcileSpec(
-                nodeId = binding.nodeId,
-                src = spec.src,
-                bundled = spec.bundled,
-                controls = spec.controls,
-                authoredPaused = spec.paused,
-                authoredMuted = spec.muted,
-            )
-            val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
-            if (saved != null && spec.controls) {
-                binding.userPausedOverride = saved.userPausedOverride
-                binding.userMutedOverride = saved.userMutedOverride
-                binding.completed = saved.completed && !spec.loop
+        if (srcChanged) savedPositions.remove(binding.nodeId)
+        if (EXACT_VIDEO_CONTROLS_ENABLED && prev !== spec) {
+            if (forceRebuild && spec.controls) {
+                val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
+                binding.userPausedOverride = saved?.userPausedOverride
+                binding.userMutedOverride = saved?.userMutedOverride
             } else {
-                binding.userPausedOverride = null
-                binding.userMutedOverride = null
+                if (srcChanged || prev.paused != spec.paused) binding.userPausedOverride = null
+                if (srcChanged || prev.muted != spec.muted) binding.userMutedOverride = null
             }
-        } else {
-            if (prev.paused != spec.paused) binding.userPausedOverride = null
-            if (prev.muted != spec.muted) binding.userMutedOverride = null
+            syncControlsAttachment(binding, spec)
         }
-        if (fitChanged) {
-            updateTransform(binding)
-        }
-        syncControlsAttachment(binding, spec)
-        if (forceRebuild || isActualSrcChange) {
+        if (prev.fit != spec.fit) updateTransform(binding)
+        if (forceRebuild || srcChanged) {
             if (binding.surfaceReady) {
                 rebuildPlayer(binding)
             }
             return
         }
         // Do not call MediaPlayer setters while prepareAsync() is in flight (illegal in Preparing).
-        if (!binding.prepared) return
+        if (!binding.prepared) {
+            if (EXACT_VIDEO_CONTROLS_ENABLED && prev.muted != spec.muted) binding.controls?.syncState()
+            return
+        }
         val mp = binding.player ?: return
         val loopChanged = !binding.hasAppliedPlayback || binding.appliedLoop != spec.loop
         val mutedChanged = !binding.hasAppliedPlayback || binding.appliedMuted != spec.muted
@@ -777,28 +726,35 @@ internal class ExactVideoHost(
             }
         } catch (_: Throwable) {
         }
-        binding.controls?.syncState()
     }
 
     private fun capturePlaybackPosition(binding: VideoBinding) {
         val spec = binding.spec
         if (spec.src.isEmpty()) return
         val mp = binding.player
-        val existing = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
         val posMs: Int
         val completed: Boolean
         if (mp != null && binding.prepared) {
             posMs = try {
-                val rawPos = mp.currentPosition.coerceAtLeast(0)
-                if (binding.completed && rawPos == 0) mp.duration.coerceAtLeast(0) else rawPos
+                val position = mp.currentPosition.coerceAtLeast(0)
+                if (EXACT_VIDEO_CONTROLS_ENABLED && binding.completed && position == 0) {
+                    mp.duration.coerceAtLeast(0)
+                } else {
+                    position
+                }
             } catch (_: Throwable) {
-                existing?.positionMs ?: 0
+                return
             }
             completed = binding.completed
-        } else if (existing != null || binding.userPausedOverride != null || binding.userMutedOverride != null) {
+        } else if (EXACT_VIDEO_CONTROLS_ENABLED && (binding.userPausedOverride != null || binding.userMutedOverride != null)) {
+            val existing = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
             posMs = existing?.positionMs ?: 0
             completed = existing?.completed ?: binding.completed
         } else {
+            return
+        }
+        if (!EXACT_VIDEO_CONTROLS_ENABLED) {
+            savedPositions.save(binding.nodeId, binding.generation, spec.src, spec.bundled, posMs, completed)
             return
         }
         savedPositions.save(
@@ -1016,17 +972,16 @@ internal class ExactVideoHost(
         val completed: Boolean,
     )
 
-    internal data class SavedPlaybackPosition(
+    internal class SavedPlaybackPosition(
         val generation: Int,
         val src: String,
         val bundled: Boolean,
         val positionMs: Int,
         val completed: Boolean,
-        val controls: Boolean = false,
-        val userPausedOverride: Boolean? = null,
-        val userMutedOverride: Boolean? = null,
-        val authoredPaused: Boolean = true,
-        val authoredMuted: Boolean = false,
+        var userPausedOverride: Boolean? = null,
+        var userMutedOverride: Boolean? = null,
+        var authoredPaused: Boolean = true,
+        var authoredMuted: Boolean = false,
     )
 
     internal class VideoPositionStore {
@@ -1058,7 +1013,6 @@ internal class ExactVideoHost(
                 bundled = bundled,
                 positionMs = positionMs.coerceAtLeast(0),
                 completed = completed,
-                controls = current?.controls ?: controls,
                 userPausedOverride = if (keep && paused == authoredPaused) userPausedOverride else null,
                 userMutedOverride = if (keep && muted == authoredMuted) userMutedOverride else null,
                 authoredPaused = paused,
@@ -1088,23 +1042,10 @@ internal class ExactVideoHost(
                 positions.remove(nodeId)
                 return
             }
-            val nextPausedOverride = if (!controls || saved.authoredPaused != authoredPaused) {
-                null
-            } else {
-                saved.userPausedOverride
-            }
-            val nextMutedOverride = if (!controls || saved.authoredMuted != authoredMuted) {
-                null
-            } else {
-                saved.userMutedOverride
-            }
-            positions[nodeId] = saved.copy(
-                controls = controls,
-                userPausedOverride = nextPausedOverride,
-                userMutedOverride = nextMutedOverride,
-                authoredPaused = authoredPaused,
-                authoredMuted = authoredMuted,
-            )
+            if (!controls || saved.authoredPaused != authoredPaused) saved.userPausedOverride = null
+            if (!controls || saved.authoredMuted != authoredMuted) saved.userMutedOverride = null
+            saved.authoredPaused = authoredPaused
+            saved.authoredMuted = authoredMuted
         }
 
         fun consume(nodeId: Int, generation: Int, src: String, bundled: Boolean): SavedPlaybackPosition? {
@@ -1135,8 +1076,6 @@ internal class ExactVideoHost(
     internal companion object {
         const val VIDEO_TAIL_MAGIC: Int = 0x45585644
         const val FLAG_CONTROLS: Int = 1 shl 5
-
-        fun hasControlsFlag(flags: Int): Boolean = (flags and FLAG_CONTROLS) != 0
 
         fun isControlsInteractive(node: SceneNode): Boolean =
             !node.inert && !node.isDisabled && !node.isPointerNone

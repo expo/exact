@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-internal data class VideoProjection(
+internal class VideoProjection(
     val leftDp: Float,
     val topDp: Float,
     val widthDp: Float,
@@ -33,15 +33,6 @@ internal class VideoAffine2D {
     var d: Float = 1f
     var tx: Float = 0f
     var ty: Float = 0f
-
-    fun setFrom(other: VideoAffine2D) {
-        a = other.a
-        b = other.b
-        c = other.c
-        d = other.d
-        tx = other.tx
-        ty = other.ty
-    }
 
     fun preTranslate(dx: Float, dy: Float) {
         tx += a * dx + c * dy
@@ -94,8 +85,6 @@ internal class VideoAffine2D {
         out.ty = (b * tx - a * ty) * invDet
         return true
     }
-
-    fun isAxisAligned(): Boolean = abs(b) < 1e-4f && abs(c) < 1e-4f
 }
 
 /**

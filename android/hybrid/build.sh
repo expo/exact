@@ -809,7 +809,6 @@ if [ "$has_video" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
     if [ "$has_video_controls" = "1" ]; then
-        set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/VideoControlsOverlayMath.kt"
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControls.kt"
     else
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"

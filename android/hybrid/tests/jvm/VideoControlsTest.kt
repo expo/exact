@@ -56,17 +56,6 @@ private class FakeVideoTransport(
     }
 }
 
-/**
- * Deterministic JVM regression suite for opt-in Android `<video controls=true>` playback controls:
- * 1. Time readout formatting and scrubber progress math (including zero/negative/long durations).
- * 2. Play/Pause toggle and replay from 0 ms after completion.
- * 3. Seek/Scrubber drag isolation (live preview without player-tick overwrite) and commit.
- * 4. Mute/Unmute toggle and auto-hide timer refresh.
- * 5. Tap-to-toggle bar visibility and 3 s auto-hide only while actively playing.
- * 6. Playback completion reveals controls and disarms auto-hide.
- * 7. Lifecycle pause/resume and detach teardown stop polling and auto-hide cleanly.
- * 8. Wire bit-5 controls flag decoding and enabled link-unit marker.
- */
 object VideoControlsTest {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -79,7 +68,7 @@ object VideoControlsTest {
         testLifecyclePauseResumeAndDetachTeardown()
         testControlsFlagBitAndEnabledMarker()
         testInertDisabledAndPointerNoneSuppressInteractivity()
-        testLaterAuthoredOverlaysPassThroughTouchAndClipDraw()
+        testCanvasCompositionAndInput()
         testOffscreenRetirementPreservesAndReconcilesUserOverrides()
         testCompletedReadoutStaysPinnedAcrossSubsequentSyncs()
         testScrubbingResetsOnCancelDisableZeroDurationAndDetach()
@@ -257,12 +246,13 @@ object VideoControlsTest {
     }
 
     private fun testControlsFlagBitAndEnabledMarker() {
+        fun controls(flags: Int) = ExactVideoHost.VideoSpec(flags, 0, "clip.mp4").controls
         requireTrue(ExactVideoControls.ENABLED) { "full build compiles real ExactVideoControls with ENABLED=true" }
         requireEquals(1 shl 5, ExactVideoHost.FLAG_CONTROLS, "controls flag is bit 5")
-        requireTrue(!ExactVideoHost.hasControlsFlag(0)) { "0 has controls=false" }
-        requireTrue(!ExactVideoHost.hasControlsFlag(1 or 2 or 4 or 8 or 16)) { "bits 0..4 have controls=false" }
-        requireTrue(ExactVideoHost.hasControlsFlag(1 shl 5)) { "bit 5 sets controls=true" }
-        requireTrue(ExactVideoHost.hasControlsFlag(1 or 4 or 16 or (1 shl 5))) { "combined flags preserve bit 5" }
+        requireTrue(!controls(0)) { "0 has controls=false" }
+        requireTrue(!controls(1 or 2 or 4 or 8 or 16)) { "bits 0..4 have controls=false" }
+        requireTrue(controls(1 shl 5)) { "bit 5 sets controls=true" }
+        requireTrue(controls(1 or 4 or 16 or (1 shl 5))) { "combined flags preserve bit 5" }
     }
 
     private fun testInertDisabledAndPointerNoneSuppressInteractivity() {
@@ -331,7 +321,7 @@ object VideoControlsTest {
         requireEquals(1, transport.muteToggleCount, "mute works again once interactive")
     }
 
-    private fun testLaterAuthoredOverlaysPassThroughTouchAndClipDraw() {
+    private fun testCanvasCompositionAndInput() {
         val scene = SceneState()
         // Root (400x400) -> [earlierBg (10), video (2), hudWrapper (3, transparent, pointer-events:none) -> [
         //   overlayBtn (4, pointer-events:auto, rounded, over bottom-right of video),
@@ -372,42 +362,43 @@ object VideoControlsTest {
         }
         scene.roots = intArrayOf(1)
 
-        // Tap inside authored button over video (root 260, 270 -> hud 240, 170) MUST pass through.
-        requireTrue(isPointCoveredByLaterVideoOverlay(scene, 2, 260f, 270f)) {
-            "authored button painted after video must receive taps"
+        val touch = object : VideoTouch {
+            override fun hitsBar(fromBottomDp: Float) = fromBottomDp < 44f
+            override fun tap() = Unit
         }
-        // Uncovered video body (root 140, 200) inside transparent pointer-events:none wrapper stays with controls.
-        requireTrue(!isPointCoveredByLaterVideoOverlay(scene, 2, 140f, 200f)) {
-            "uncovered video area under transparent wrapper must stay with controls"
-        }
-        // Decorative pointer-events:none badge does NOT block video taps.
-        requireTrue(!isPointCoveredByLaterVideoOverlay(scene, 2, 50f, 120f)) {
-            "pointer-events:none badge must not block video controls taps"
-        }
-        // Inert painted card does NOT block video taps.
-        requireTrue(!isPointCoveredByLaterVideoOverlay(scene, 2, 250f, 120f)) {
-            "inert card must not block video controls taps"
-        }
-
-        // Visual cutouts clip out button, badge, and inert card (not transparent wrapper or earlier sibling).
-        val cutouts = ArrayList<VideoOverlayCutout>()
-        collectLaterVideoOverlayCutouts(
-            scene = scene,
-            videoId = 2,
-            visLeftDp = 20f,
-            visTopDp = 100f,
-            visRightDp = 320f,
-            visBottomDp = 300f,
-            density = 2f,
-            out = cutouts,
+        scene.videoControls = { id -> touch.takeIf { id == video.id } }
+        fun hit(x: Float, y: Float) = hitTestScene(scene, 0, { null }, x, y)
+        requireEquals(4, hit(260f, 270f).pressableId, "later button takes the tap")
+        requireEquals(2, hit(140f, 270f).nativeViewId, "uncovered bar takes the tap")
+        val bodyHit = hit(140f, 200f)
+        requireEquals(touch, bodyHit.videoTap, "video body toggles the bar")
+        fun canTap() = ExactCanvasView.shouldFirePressOnUp(
+            false, bodyHit.pressableId, bodyHit.pressableGen, scene, 140f, 200f, 140f, 200f, 2f,
         )
-        requireEquals(3, cutouts.size, "three painted overlays produce cutouts (transparent wrapper and earlier bg skipped)")
-        val btnCut = cutouts[0]
-        requireEquals(400f, btnCut.leftPx, "button cutout leftPx = 200dp * 2")
-        requireEquals(300f, btnCut.topPx, "button cutout topPx = 150dp * 2")
-        requireEquals(580f, btnCut.rightPx, "button cutout rightPx = 290dp * 2")
-        requireEquals(380f, btnCut.bottomPx, "button cutout bottomPx = 190dp * 2")
-        requireEquals(16f, btnCut.rTLPx, "button cutout radiusPx = 8dp * 2")
+        requireTrue(canTap()) { "body tap without an authored press handler" }
+        video.generation++
+        requireTrue(!canTap()) { "a replacement video must ignore the old contact" }
+        video.generation--
+        requireEquals(touch, hit(50f, 120f).videoTap, "pointer-events none preserves taps")
+        requireEquals(touch, hit(250f, 120f).videoTap, "inert badge preserves taps")
+
+        // A border on a transparent wrapper must leave the controls visible through its center.
+        hudWrapper.borderTop = 1f
+        hudWrapper.borderColorTop = 0xff000000.toInt()
+        val z = ExactVideoHost.computeVideoStackZ(listOf(10, 2))
+        val videoZ = z.getValue(2)
+        val controlsZ = ExactVideoControls.stackZ(videoZ)
+        requireTrue(videoZ < controlsZ && controlsZ < 0f) { "bar between video and canvas" }
+        requireTrue(ExactVideoControls.stackZ(z.getValue(10)) < videoZ) { "later video covers earlier bar" }
+        requireEquals(2, hit(44f, 278f).nativeViewId, "Play under a transparent wrapper with a top border")
+        video.flags = FLAG_DISABLED
+        requireEquals(0, hit(44f, 278f).nativeViewId, "disabled video")
+        video.flags = 0
+        video.radiusBL = 40f
+        requireEquals(0, hit(21f, 299f).nativeViewId, "outside a rounded video corner")
+        scene.videoControls = null
+        requireTrue(!canTap()) { "removing the controls cancels a body tap" }
+        requireEquals(0, hit(44f, 278f).nativeViewId, "unmounted controls")
 
         // Scrolled video passing behind a fixed-position later sibling button tracks scroll offset.
         val scrollScene = SceneState()
@@ -425,17 +416,14 @@ object VideoControlsTest {
         }
         for (n in listOf(sRoot, scroller, sVideo, fixedFab)) scrollScene.nodes[n.id] = n
         scrollScene.roots = intArrayOf(1)
-        // Video is at root y = 100 - 50 = 50..250; FAB at y = 200..240 -> video-local y = 150..190.
-        requireTrue(isPointCoveredByLaterVideoOverlay(scrollScene, 3, 240f, 220f)) {
-            "fixed FAB later sibling outside scroller must intercept tap"
-        }
-        val scrollCutouts = ArrayList<VideoOverlayCutout>()
-        collectLaterVideoOverlayCutouts(scrollScene, 3, 0f, 50f, 300f, 250f, density = 1f, out = scrollCutouts)
-        requireEquals(1, scrollCutouts.size, "fixed FAB cutout count")
-        requireEquals(220f, scrollCutouts[0].leftPx, "FAB cutout left")
-        requireEquals(150f, scrollCutouts[0].topPx, "FAB cutout top tracks scrollY=50")
-        requireEquals(280f, scrollCutouts[0].rightPx, "FAB cutout right")
-        requireEquals(190f, scrollCutouts[0].bottomPx, "FAB cutout bottom tracks scrollY=50")
+        scrollScene.videoControls = { id -> touch.takeIf { id == sVideo.id } }
+        fun scrolledHit(x: Float, y: Float) = hitTestScene(scrollScene, 0, { null }, x, y)
+        requireEquals(4, scrolledHit(240f, 220f).pressableId, "fixed button over scrolled bar")
+        requireEquals(3, scrolledHit(40f, 220f).nativeViewId, "scrolled bar")
+        val body = scrolledHit(40f, 150f)
+        requireEquals(touch, body.videoTap, "scrolled video")
+        requireEquals(2, body.scrollId, "video drag starts on canvas with its scroller")
+        requireEquals(null, scrolledHit(40f, 260f).videoTap, "outside scrolled video")
     }
 
     private fun testOffscreenRetirementPreservesAndReconcilesUserOverrides() {

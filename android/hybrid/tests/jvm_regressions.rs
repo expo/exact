@@ -249,7 +249,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             stub_kt.extend(sub.into_iter().filter(|f| {
                 f.file_name()
                     .and_then(|s| s.to_str())
-                    .is_some_and(|n| n.ends_with("Stub.kt"))
+                    .is_some_and(|n| n.ends_with("Stub.kt") && n != "ExactVideoControlsStub.kt")
             }));
         }
     }
@@ -457,6 +457,9 @@ object PlainStubParityTest {
         .filter(|p| p.file_name().and_then(|s| s.to_str()) != Some("ExactVideoHostStub.kt"))
         .cloned()
         .collect();
+    stub_video_kt.push(
+        root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"),
+    );
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt

@@ -289,6 +289,11 @@ class SceneNode(var id: Int) {
     }
 }
 
+internal interface VideoTouch {
+    fun hitsBar(fromBottomDp: Float): Boolean
+    fun tap()
+}
+
 class SceneState : ScrollSnapHost() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
@@ -332,6 +337,7 @@ class SceneState : ScrollSnapHost() {
     var gesturesChanged: Boolean = true
     var gesturesVersion: Int = 0
     var entriesChanged: Boolean = true
+    internal var videoControls: ((Int) -> VideoTouch?)? = null
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null

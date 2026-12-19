@@ -1139,7 +1139,7 @@ class ExactCanvasView(
                 val hitX = event.x / density
                 val hitY = event.y / density
                 val hits = fieldHit ?: hitTest(hitX, hitY)
-                if (nativeViewsEnabled && !handlingNativeHandoff && hits.nativeViewId != 0) {
+                if ((nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && !handlingNativeHandoff && hits.nativeViewId != 0) {
                     downTargetId = 0
                     downTargetGen = 0
                     activeScrollId = 0
@@ -1160,7 +1160,9 @@ class ExactCanvasView(
                     gestures.onTouchEvent(event, hits.gestureChain(), hits.scrollId)
                 }
                 val pressed = scene.nodes[downTargetId]
-                if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f) {
+                if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
+                    (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null)
+                ) {
                     rippleNodeId = downTargetId
                     rippleNodeGen = downTargetGen
                     rippleCorners[0] = pressed.radiusTL * density
@@ -1303,8 +1305,13 @@ class ExactCanvasView(
                         touchSlopPx = touchSlop.toFloat(),
                     )
                 ) {
-                    ripple.release()
-                    onPress(downTargetRev, downTargetId, downTargetGen)
+                    val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
+                    if (video != null) {
+                        video.tap()
+                    } else {
+                        ripple.release()
+                        onPress(downTargetRev, downTargetId, downTargetGen)
+                    }
                 } else if (downTargetId != 0 && rippleNodeId == downTargetId) {
                     clearPressRipple()
                 }
@@ -1444,7 +1451,9 @@ class ExactCanvasView(
             // The down point passed the transformed hit test. Motion within slop stays a tap.
             if (exceededTouchSlop(abs(upX - downX), abs(upY - downY), touchSlopPx)) return false
             val live = scene.nodes[downTargetId] ?: return false
-            return !live.inert && !live.isDisabled && !live.isPointerNone && live.isPressable && live.generation == downTargetGen
+            return !live.inert && !live.isDisabled && !live.isPointerNone &&
+                (live.isPressable || (EXACT_VIDEO_CONTROLS_ENABLED && live.kind == KIND_VIDEO &&
+                    scene.videoControls?.invoke(live.id) != null)) && live.generation == downTargetGen
         }
 
         fun pickScrollAxisLock(

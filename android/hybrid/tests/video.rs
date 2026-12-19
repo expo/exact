@@ -551,15 +551,10 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"),
     )
     .unwrap();
-    let controls_math = std::fs::read_to_string(
-        root.join("app/src/main/java/exact/android/video/VideoControlsOverlayMath.kt"),
-    )
-    .unwrap();
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
         ("VideoGeometry.kt", &video_geom),
         ("ExactVideoHost.kt", &real),
-        ("VideoControlsOverlayMath.kt", &controls_math),
         ("ExactVideoControls.kt", &controls_real),
         ("ExactVideoControlsStub.kt", &controls_stub),
         ("Scene.kt", &scene_kt),
