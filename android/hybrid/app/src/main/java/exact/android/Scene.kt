@@ -632,7 +632,7 @@ class SceneState : PlacementOwner() {
                 val nextGeneration = buf.int
                 if (isNew || node.generation != nextGeneration) node.mountedAt = revision
                 if (node.generation != nextGeneration && id in gestureNodeIds) gesturesChanged = true
-                if (LIST_PLACEMENT && node.generation != nextGeneration) node.scrollY = 0f
+                if (LIST_PLACEMENT && node.generation != nextGeneration && placements.owns(node)) node.scrollY = 0f
                 node.generation = nextGeneration
                 node.kind = buf.get().toInt() and 0xFF
                 node.role = buf.get().toInt() and 0xFF
