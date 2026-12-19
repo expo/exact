@@ -247,6 +247,7 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
             *edge as u8,
             fallback.map(f32::from_bits),
         )),
+        Node::Env(EnvTerm::Bar(end)) => Some(Op::Bar(*end)),
         Node::Env(EnvTerm::KeyboardBottom) => Some(Op::KeyboardBottom),
         Node::Env(EnvTerm::TitleBar(var)) => Some(Op::TitleBar(*var as u8, None)),
         Node::Env(EnvTerm::TitleBarOr(var, p, px)) => {
@@ -338,6 +339,7 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
             op,
             MathOp::Env(..)
                 | MathOp::EnvInset(_)
+                | MathOp::Bar(_)
                 | MathOp::KeyboardBottom
                 | MathOp::LocalInset(_)
                 | MathOp::WindowInset(..)
@@ -376,6 +378,7 @@ pub(crate) fn format_op(op: MathOp) -> String {
         Op::PercentF64(v) => format!("Op::PercentF64({})", f64_lit(v)),
         Op::Container(a, v) => format!("Op::Container({}, {})", axis(a), f64_lit(v)),
         Op::ViewportF64(a, v) => format!("Op::ViewportF64({}, {})", axis(a), f64_lit(v)),
+        Op::Bar(end) => format!("Op::Bar({end})"),
         Op::KeyboardBottom => "Op::KeyboardBottom".into(),
         Op::LocalInset(e) => format!("Op::LocalInset({e})"),
         Op::WindowInset(screen, edge, fallback) => {
