@@ -207,6 +207,13 @@ A frame or membership query checks the slot generation and borrows
 the reader row without retaining its text or properties
 (`resolving_a_reused_slot_leaves_the_text_pool_alone`).
 
+Rows keep the full measurement epoch. The size tree stores four-byte
+differences from a common base. Zero marks a stale measurement and
+the largest difference marks an unused leaf. Before an invalidation
+would reach that sentinel, advance the base and mark all rows stale.
+A refused turn restores the previous base and minima with the tree
+(`compact_row_height_and_epoch_rebase_preserve_measurement_and_rollback`).
+
 The reader stores membership in a non-root child order as one bit per
 slot. Each page covers 4,096 slots. A snapshot shares the directory.
 The first edit copies the shared directory and the affected page.
@@ -427,6 +434,12 @@ wrapper's. Assign spacers after the rows. Retire the departed slots
 in the same order used to drop their instances, after assigning all
 new mounts. A scroll through nested rows must preserve the order of a
 recursive walk without allocating a separate stack per row.
+
+A scroll shares the list site, unchanged read sets and surviving rows'
+render facts with the committed window. Look up mount generations by
+slot and generation. The traversal alone determines retirement order.
+Trim the live table after a large contraction so the next edit copies
+only the capacity needed for the smaller window.
 
 Retained wrappers keep their slots across moves and updates. Each new
 wrapper takes the next slot from the insertion receipt because the list
@@ -685,7 +698,7 @@ A numeric or pixel box length between layout units keeps its binary32 point valu
 
 A painted border keeps its authored binary32 width on each side. A literal, a choice between fixed widths and a width computed at runtime enter layout when the width rounds to a nonnegative signed layout unit. A product with a runtime edge expression links the scalar parser and records the result on the host row, including inside a conditional region. The solver rounds each side to the nearest 1/64 px, with ties up. A 0.333 px side takes 21 units and still paints at 0.333 px. A change to 0.334 px changes the host row even when the box stays put. An edge beyond the coordinate range remains refused.
 
-Native single-line fields and text areas retain each edge of the content box, including border and padding, through layout and publication. A restyle can move text inside fixed bounds. Publish the changed `FieldInsets` or remove the row when all four edges return to zero. The AppKit field appearance is independent of the presence of either insets or paint (LLP 1172.023.000 R3).
+Text labels, native single-line fields and text areas retain each edge of the content box, including border and padding, through layout and publication. A restyle can move text inside fixed bounds. Publish the changed `FieldInsets` or remove the row when all four edges return to zero. The compact display carries label insets in its companion for the same revision. The AppKit field appearance is independent of the presence of either insets or paint (LLP 1172.023.000 R3).
 
 A native flex container passes all four directions to the layout solver
 (LLP 1186.000 S5). `row-reverse` and `column-reverse` reverse the main axis
@@ -1012,6 +1025,12 @@ shared through an option. The row allocation test loads ten and then
 100 records with 100 numbers apiece. Each extra row costs at most six
 allocations on average, with the row count and last cell checked after
 each load.
+
+One value decode can share present options after 64 eligible payloads.
+Each of 4,096 slots holds one wrapper. Reuse requires matching scalar
+bits, inline text or shared storage. A collision replaces the slot.
+The decoder charges every occurrence and keeps enclosing records and
+lists separate (`repeated_option_some_values_share_one_allocation`).
 
 A native button can own a conditional caption, including the only region on a page. The button keeps its identity and press target as the branch changes. A symbol occupies its declared position beside the title and has no independent layout box. Removing it drops its size. A late measurement from an earlier mount cannot resize a replacement. Contract still checks the possible captions and refuses repeated children. Check `cargo test -p exact-core-engine --test layout_env_1245 a_native_button_owns_its_only_conditional_region`.
 
