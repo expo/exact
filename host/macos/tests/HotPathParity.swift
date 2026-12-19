@@ -218,8 +218,7 @@ final class Revision {
   var paintorders: [UInt32: ExactScenePaintOrder] = [:]
   var presented: [UInt32] = []
   var raising: [UInt32] = []
-  struct Transform { let node: UInt32 }
-  var transforms: [Transform] = []
+  var macTransformNodes: [UInt32] = []
   var roles: [ExactSceneAuthored] = []
 }
 
@@ -1327,7 +1326,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
 
   try! host.apply(
     makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
-      rev.transforms = [.init(node: 2)]
+      rev.macTransformNodes = [2]
       rev.raising = [2]
     })
   precondition(host.lastApplyPlacementCount == 1 && horizontal.configurations == 1)
