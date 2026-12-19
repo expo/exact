@@ -447,6 +447,7 @@ func prepareMacVideoSnapshot(_ view: NSView) {
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     if selected.form_controls && selected.native_hints {
         let picker = selected.archive_plan.date_picker;
+        let date = |text: &'static str| if picker { text } else { "" };
         if picker {
             swift.push_str(PICKER_VALUE);
             swift.push_str(include_str!("../swift/MacDatePicker.swift"));
@@ -463,20 +464,16 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
     || kind == SceneKind.range.rawValue
 "#,
         );
-        if picker {
-            swift.push_str(
-                "    || kind == SceneKind.date.rawValue || kind == SceneKind.time.rawValue\n",
-            );
-        }
+        swift.push_str(date(
+            "    || kind == SceneKind.date.rawValue || kind == SceneKind.time.rawValue\n",
+        ));
         swift.push_str(
             r#"}
 @MainActor func makeMacFormControlView(_ id: UInt32, kind: UInt32, host: SessionView) -> NSView {
   switch kind {
 "#,
         );
-        if picker {
-            swift.push_str("  case SceneKind.date.rawValue, SceneKind.time.rawValue: return MacDatePicker(frame: .zero)\n");
-        }
+        swift.push_str(date("  case SceneKind.date.rawValue, SceneKind.time.rawValue: return MacDatePicker(frame: .zero)\n"));
         swift.push_str(
             r#"  case SceneKind.select.rawValue:
     let v = SceneSelectView(nodeId: id, frame: .zero)
@@ -506,9 +503,7 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   case SceneKind.range.rawValue: return view is SceneRangeView
 "#,
         );
-        if picker {
-            swift.push_str("  case SceneKind.date.rawValue, SceneKind.time.rawValue: return view is MacDatePicker\n");
-        }
+        swift.push_str(date("  case SceneKind.date.rawValue, SceneKind.time.rawValue: return view is MacDatePicker\n"));
         swift.push_str(
             r#"  default: return false
   }
@@ -523,9 +518,9 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   if let v = view as? SceneRangeView { return v.nodeId }
 "#,
         );
-        if picker {
-            swift.push_str("  if let v = view as? MacDatePicker { return v.nodeId }\n");
-        }
+        swift.push_str(date(
+            "  if let v = view as? MacDatePicker { return v.nodeId }\n",
+        ));
         swift.push_str(
             r#"  return nil
 }
@@ -543,11 +538,9 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   else if let v = view as? SceneRangeView { v.resetForRecycle(newId: newId) }
 "#,
         );
-        if picker {
-            swift.push_str(
-                "  else if let v = view as? MacDatePicker { v.resetForRecycle(newId: newId) }\n",
-            );
-        }
+        swift.push_str(date(
+            "  else if let v = view as? MacDatePicker { v.resetForRecycle(newId: newId) }\n",
+        ));
         swift.push_str(
             r#"}
 @MainActor func scriptMacSelectControl(_ view: NSView, _ value: String) -> Bool {
@@ -573,15 +566,13 @@ fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
   let label = snapshot.name(id)
 "#,
         );
-        if picker {
-            swift.push_str(
-                r#"  if let picker = view as? MacDatePicker {
+        swift.push_str(date(
+            r#"  if let picker = view as? MacDatePicker {
     picker.configure(host, id, snapshot, off, label, testId)
     return true
   }
 "#,
-            );
-        }
+        ));
         swift.push_str(
             r#"
   let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
