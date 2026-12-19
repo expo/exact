@@ -2064,10 +2064,13 @@ ordinary fields may acquire hardware. Paint on software while an
 or the [form is minimized](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-isiconic).
 Release the shared hardware target on hide or minimize. Let Windows
 send size and move messages through the [default window procedure](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-windowposchanged).
-The next visible field that needs hardware creates a target with
-[the factory of its software target](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1resource-getfactory).
-This avoids starting a second factory on each restore. A failed first
-draw still leaves the form on software across a hide and a restore.
+Keep only [the target’s factory](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1resource-getfactory)
+for the next visible hardware draw. Share it across the form.
+Creating another factory on every restore delays the first frame.
+In Letter on Windows 11 x64, using each field’s software factory
+raised median private memory after hiding from 43 to 70 MiB.
+Discard the idle factory on display and connection changes. A failed
+first draw leaves the form on software across a hide and a restore.
 
 [Paint both fields](../host/windows/form/tests/desktop/services.rs)
 before showing Letter and again while hidden and minimized. Require
@@ -2075,8 +2078,10 @@ zero live field targets before and after each hidden paint. On each
 restore, require hardware, the same selection and matching pixels.
 Undo the edit after both cycles. For timing, alternate hide and
 minimize. Measure from restore through the field update and GDI
-flush. Discard two cycles per process and keep ten. Check the
-selected pixels after each sample. Releasing a field target does
+flush. Read [private bytes](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)
+after each hide. Discard two cycles per process and keep ten.
+Run four build pairs, reversing the middle two. Check the selected
+pixels after each sample. Releasing a field target does
 not establish that the driver released a device. D4 still requires
 process memory and reveal measurements on the utility shell.
 

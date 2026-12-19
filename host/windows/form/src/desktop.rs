@@ -677,10 +677,9 @@ impl Window {
         #[cfg(feature = "gpu-fields")]
         if msg == WM_WINDOWPOSCHANGED
             && (!IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool())
-            && self.device.active()
         {
             // Let DefWindowProc deliver WM_MOVE and WM_SIZE below.
-            self.device.display_changed();
+            self.device.hidden();
         }
         match msg {
             READY => self.install()?,
