@@ -376,17 +376,13 @@ fn prepare_inner(
         .into());
     }
     admission::authored_account(manifest)?;
-    census.edit_scheme = match manifest
-        .get("userInterfaceStyle")
-        .and_then(|style| style.as_str())
-    {
+    census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",
         Some("dark") => "dark",
         _ => "light dark",
     };
-    let title = manifest
-        .get("name")
-        .and_then(|v| v.as_str())
+    let title = manifest["name"]
+        .as_str()
         .filter(|v| !v.is_empty())
         .unwrap_or(&admitted.name);
     let lang = match manifest.get("lang") {
@@ -570,15 +566,10 @@ fn prepare_inner(
         });
     }
     let standalone = options.fragment.is_none() && census.embed.is_none();
-    let mut warnings = Vec::new();
-    let head = standalone
-        .then(|| assets::Head::read(&plan, manifest, &mut warnings))
-        .transpose()
-        .map_err(|why| refusal(INPUT, why, "Correct the web settings in app.json"))?;
     let collected = assets::collect(
         &plan,
         &app,
-        head,
+        standalone.then_some(manifest),
         census.asset_cache.as_deref(),
         !census.edit_only,
         resolve,
@@ -587,7 +578,7 @@ fn prepare_inner(
         refusal(
             INPUT,
             why,
-            "Restore the referenced asset inside the app directory",
+            "Check the web settings in app.json and the referenced files under assets/",
         )
     })?;
     #[cfg(test)]
@@ -1441,6 +1432,7 @@ fn prepare_inner(
         census.finish(&plan, base_live || census.live_style)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
+    let mut warnings = collected.warnings;
     for site in readonly_sites {
         warnings.push(control::readonly_diagnostic(ranges.range(site, &app).ok()));
     }

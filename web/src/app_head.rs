@@ -5,23 +5,17 @@ use exact_diag::Diagnostic;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-enum Tag {
-    Script,
-    Style,
-    Icon(usize),
-}
-
-#[derive(Default)]
-pub(crate) struct Head {
-    entries: Vec<(String, Tag)>,
-    install: Value,
-}
-
 fn same_origin_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.starts_with("//")
         && !path.contains('\\')
         && !path.chars().any(char::is_control)
+}
+
+fn strings(input: &Value, keys: &[&str]) -> Map<String, Value> {
+    keys.iter()
+        .filter_map(|&key| Some((key.into(), input[key].as_str()?.into())))
+        .collect()
 }
 
 fn share_target(
@@ -39,19 +33,14 @@ fn share_target(
             "Set share_target.action to a published route. No page matches {action:?}"
         ));
     }
-    let mut params = Map::new();
-    for key in ["title", "text", "url"] {
-        if let Some(name) = target["params"][key].as_str() {
-            if params.values().any(|value| value == name) {
-                return Err("Use distinct names for the fields in share_target.params".into());
-            }
-            params.insert(key.into(), name.into());
-        }
-    }
+    let params = strings(&target["params"], &["title", "text", "url"]);
     if params.is_empty() {
-        return Err(
-            "For a web share, name a title, text or url field in share_target.params".into(),
-        );
+        return Err("Name a title, text or url field in share_target.params".into());
+    }
+    for (i, name) in params.values().enumerate() {
+        if params.values().take(i).any(|other| name == other) {
+            return Err("Use distinct names for the fields in share_target.params".into());
+        }
     }
     if target["method"] == "POST"
         || target["params"].get("files").is_some()
@@ -72,93 +61,13 @@ fn share_target(
     }))
 }
 
-impl Head {
-    pub(crate) fn read(
-        plan: &Plan,
-        m: &Value,
-        warnings: &mut Vec<Diagnostic>,
-    ) -> Result<Self, String> {
-        let mut head = Self::default();
-        let rows: &[Value] = match m.pointer("/host/web/head") {
-            None => &[],
-            Some(Value::Array(rows)) => rows,
-            Some(_) => return Err("host.web.head needs an array".into()),
-        };
-        for row in rows {
-            if let Some(script) = row.get("script") {
-                if script["defer"] != true || script.as_object().is_none_or(|s| s.len() != 2) {
-                    return Err("host.web.head script needs src and defer=true".into());
-                }
-                head.add(&script["src"], &[".js"], Tag::Script)?;
-            } else if let Some(link) = row.get("link") {
-                if link["rel"] != "stylesheet" || link.as_object().is_none_or(|s| s.len() != 2) {
-                    return Err("host.web.head link needs href and rel=stylesheet".into());
-                }
-                head.add(&link["href"], &[".css"], Tag::Style)?;
-            } else {
-                return Err("host.web.head supports stylesheet links and deferred scripts".into());
-            }
-            if row.as_object().is_none_or(|r| r.len() != 1) {
-                return Err("host.web.head needs one tag per entry".into());
-            }
-        }
-        let icons = m["icons"].as_array().filter(|a| !a.is_empty());
-        let mut public = Map::new();
-        if let Some(target) = m.get("share_target") {
-            if icons.is_none() || !m["start_url"].is_string() {
-                return Err(
-                    "To publish share_target, set start_url and list at least one icon in icons"
-                        .into(),
-                );
-            }
-            public.insert("share_target".into(), share_target(plan, target, warnings)?);
-        }
-        let Some(icons) = icons else {
-            return Ok(head);
-        };
-        for key in [
-            "id",
-            "name",
-            "short_name",
-            "display",
-            "start_url",
-            "theme_color",
-            "background_color",
-        ] {
-            if let Some(value) = m[key].as_str() {
-                if key == "start_url" && !same_origin_path(value) {
-                    return Err("start_url needs a same-origin path".into());
-                }
-                public.insert(key.into(), value.into());
-            }
-        }
-        if let Some(mode) = m
-            .pointer("/launch_handler/client_mode")
-            .and_then(Value::as_str)
-        {
-            public.insert("launch_handler".into(), json!({"client_mode":mode}));
-        }
-        let mut projected = Vec::new();
-        for (i, icon) in icons.iter().enumerate() {
-            head.add(
-                &icon["src"],
-                &[".png", ".svg", ".ico", ".webp"],
-                Tag::Icon(i),
-            )?;
-            let mut item = Map::new();
-            for key in ["sizes", "type", "purpose"] {
-                if let Some(value) = icon[key].as_str() {
-                    item.insert(key.into(), value.into());
-                }
-            }
-            projected.push(Value::Object(item));
-        }
-        public.insert("icons".into(), projected.into());
-        head.install = Value::Object(public);
-        Ok(head)
-    }
-
-    fn add(&mut self, value: &Value, suffixes: &[&str], tag: Tag) -> Result<(), String> {
+pub(super) fn emit(
+    plan: &Plan,
+    m: &Value,
+    site: &mut Collected,
+    mut add: impl FnMut(&mut Collected, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut url = |value: &Value, suffixes: &[&str]| {
         let path = value.as_str().unwrap_or_default();
         let path = path.strip_prefix('/').unwrap_or(path);
         if !path.starts_with("assets/")
@@ -172,42 +81,81 @@ impl Head {
                 suffixes.join(", ")
             ));
         }
-        self.entries.push((path.into(), tag));
-        Ok(())
-    }
-
-    pub(super) fn sources(&self) -> Vec<String> {
-        self.entries.iter().map(|(path, _)| path.clone()).collect()
-    }
-
-    pub(super) fn emit(mut self, into: &mut Collected) {
-        for (path, tag) in self.entries {
-            let url = format!("/{}", into.fingerprints[&path].published_path);
-            match tag {
-                Tag::Script => into
-                    .head
-                    .push_str(&format!(r#"<script defer src="{url}"></script>"#)),
-                Tag::Style => into
-                    .head
-                    .push_str(&format!(r#"<link rel="stylesheet" href="{url}">"#)),
-                Tag::Icon(i) => {
-                    if i == 0 {
-                        into.head
-                            .push_str(&format!(r#"<link rel="icon" href="{url}">"#));
-                    }
-                    self.install["icons"][i]["src"] = url.into();
-                }
+        add(site, path)?;
+        Ok(format!("/{}", site.fingerprints[path].published_path))
+    };
+    let mut html = String::new();
+    let rows: &[Value] = match m.pointer("/host/web/head") {
+        None => &[],
+        Some(Value::Array(rows)) => rows,
+        Some(_) => return Err("host.web.head needs an array".into()),
+    };
+    for row in rows {
+        if let Some(script) = row.get("script") {
+            if script["defer"] != true || script.as_object().is_none_or(|s| s.len() != 2) {
+                return Err("host.web.head script needs src and defer=true".into());
             }
+            let src = url(&script["src"], &[".js"])?;
+            html.push_str(&format!(r#"<script defer src="{src}"></script>"#));
+        } else if let Some(link) = row.get("link") {
+            if link["rel"] != "stylesheet" || link.as_object().is_none_or(|s| s.len() != 2) {
+                return Err("host.web.head link needs href and rel=stylesheet".into());
+            }
+            let href = url(&link["href"], &[".css"])?;
+            html.push_str(&format!(r#"<link rel="stylesheet" href="{href}">"#));
+        } else {
+            return Err("host.web.head supports stylesheet links and deferred scripts".into());
         }
-        if self.install["start_url"].is_string() {
-            let bytes = self.install.to_string().into_bytes();
-            let path = hashed_path(
-                "assets/app.webmanifest",
-                &format!("{:x}", Sha256::digest(&bytes)),
-            );
-            into.head
-                .push_str(&format!(r#"<link rel="manifest" href="/{path}">"#));
-            into.files.insert(path, bytes);
+        if row.as_object().is_none_or(|r| r.len() != 1) {
+            return Err("host.web.head needs one tag per entry".into());
         }
     }
+    let mut icons = Vec::new();
+    for icon in m["icons"].as_array().into_iter().flatten() {
+        let src = url(&icon["src"], &[".png", ".svg", ".ico", ".webp"])?;
+        if icons.is_empty() {
+            html.push_str(&format!(r#"<link rel="icon" href="{src}">"#));
+        }
+        let mut item = strings(icon, &["sizes", "type", "purpose"]);
+        item.insert("src".into(), src.into());
+        icons.push(Value::Object(item));
+    }
+    site.head = html;
+    let target = m.get("share_target");
+    let Some(start) = m["start_url"].as_str().filter(|_| !icons.is_empty()) else {
+        return match target {
+            Some(_) => Err("To publish share_target, set start_url and supply icons".into()),
+            None => Ok(()),
+        };
+    };
+    if !same_origin_path(start) {
+        return Err("start_url needs a same-origin path".into());
+    }
+    let mut public = strings(
+        m,
+        &[
+            "id",
+            "name",
+            "short_name",
+            "display",
+            "start_url",
+            "theme_color",
+            "background_color",
+        ],
+    );
+    public.insert("icons".into(), icons.into());
+    if let Some(mode) = m["launch_handler"]["client_mode"].as_str() {
+        public.insert("launch_handler".into(), json!({"client_mode":mode}));
+    }
+    if let Some(target) = target {
+        let share = share_target(plan, target, &mut site.warnings)?;
+        public.insert("share_target".into(), share);
+    }
+    let bytes = serde_json::to_vec(&public).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let path = hashed_path("assets/app.webmanifest", &digest);
+    site.head
+        .push_str(&format!(r#"<link rel="manifest" href="/{path}">"#));
+    site.files.insert(path, bytes);
+    Ok(())
 }
