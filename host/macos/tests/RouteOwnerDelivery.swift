@@ -28,12 +28,12 @@ final class DeliverySheet: NSWindow {
 let macCoreOffMain = false
 
 @MainActor func refreshNavigationInsets(_ view: SessionView, route: UInt32) {
-  view.refreshed = route
+  view.refreshed.append(route)
 }
 
 final class SessionView: NSView {
   var routeOwners = AppRouteOwners()
-  var refreshed: UInt32?
+  var refreshed: [UInt32] = []
   var takes = 0
   func take() { takes += 1 }
   let pageZoom = MacPageZoom()
@@ -90,7 +90,8 @@ func exact_session_update_owner(
     host.full = false
     host.routeOwners.retry(host)
   }
-  precondition(host.reportRoute(owner, content: pane) && host.takes == 1 && host.refreshed == nil)
+  precondition(host.reportRoute(owner, content: pane))
+  precondition(host.takes == 1 && host.refreshed.isEmpty)
   host.full = true
   precondition(update(410) == -2 && update(420) == -2)
   retry()
@@ -107,17 +108,28 @@ func exact_session_update_owner(
   snapshot.generation += 1
   host.routeOwners.retainMounted(snapshot)
   retry()
-  precondition(update(nil) == nil)
+  precondition(update(nil) == nil && update(420) == nil)
   owner = snapshot.node(7)!
   host.routeOwners.mounts[owner.node] = .init(generation: owner.generation, pane: pane)
   precondition(update(420) == 1)
   precondition(host.received == [400, 420, nil, 420, 420])
-  // An idle answer can change scroll clearance without changing the scene.
+
+  host.received.removeAll()
+  sheet.setContentSize(CGSize(width: 460, height: 300))
+  host.result = -1
+  host.reportRoute(owner, content: pane)
+  precondition(host.received == [460] && host.takes == 1 && host.refreshed.isEmpty)
+
+  // An idle measurement or withdrawal can change clearance without a new scene.
   host.result = 0
-  precondition(update(460) == 0 && update(460) == nil)
-  precondition(host.reportRoute(owner, content: nil) && host.refreshed == owner.node)
-  precondition(!host.reportRoute(owner, content: nil) && host.takes == 1)
-  precondition(host.received == [400, 420, nil, 420, 420, 460, nil])
+  for content in [pane, nil] {
+    precondition(host.reportRoute(owner, content: content))
+    precondition(host.refreshed == [owner.node])
+    host.refreshed.removeAll()
+    precondition(!host.reportRoute(owner, content: content))
+    precondition(host.takes == 1 && host.refreshed.isEmpty)
+  }
+  precondition(host.received == [460, 460, nil])
 
   // AppKit can change the pane between a rejected report and the next layout callback.
   refuse(475)
