@@ -35,6 +35,17 @@ fn named_lines_span_binary_search_matches_linear_scan_exhaustively() {
 }
 
 #[test]
+fn backward_named_span_checks_the_distance_between_representable_lines() {
+    let lines = GridLineNames::default();
+    let span = "span 2147483647 x";
+    assert_eq!(
+        lines.resolve_pair([span, "1"], 0, true),
+        Ok([GridLine::Span(i32::MAX as u32), GridLine::Line(1)])
+    );
+    assert_eq!(lines.resolve_pair([span, "2"], 0, true), Err("grid-line"));
+}
+
+#[test]
 fn long_identifiers_and_all_resolve_pair_forms_stay_exact() {
     let long_name = "a".repeat(140);
     let template = format!("[{long_name}-start] 10px 20px [{long_name}-end]");
