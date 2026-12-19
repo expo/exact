@@ -311,7 +311,7 @@ pub(crate) fn select_with_modules(
         selection::typography(plan) || exact_core_link::plan_uses_font_typography(plan);
     let reveal = exact_core_link::plan_uses_element_scroll(plan);
     let share = exact_core_plan::any_command(plan, |name, _| name == "share");
-    let open_url = exact_core_plan::any_command(plan, |name, n| name == "openURL" && n == 1);
+    let open_url = exact_core_plan::open_url_required(plan);
     let host_commands =
         exact_core_link::plan_uses_host_commands(plan) || reveal || share || open_url;
     let multi_window = exact_core_link::plan_uses_open_window(plan)
@@ -325,7 +325,6 @@ pub(crate) fn select_with_modules(
     let visual_effects = selection::visual_effects(plan);
     let snap = selection::snap(plan);
     let dialog_commands = exact_core_link::dialog_commands_required(plan);
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     use PropId::{AccessibilityChecked, AccessibilityPressed, AccessibilitySelected};
     let has_props = |props: &[PropId]| selection::native_property(plan, props);
     let has_prop = |prop| has_props(&[prop]);
@@ -561,15 +560,7 @@ pub(crate) fn select_with_modules(
             AccessibilitySelected,
         ]),
         vectors,
-        vector_metrics: vectors
-            && plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Style
-                    && matches!(
-                        StyleId::from_bit(b.id.into()),
-                        Some(StyleId::R | StyleId::StrokeWidth | StyleId::StrokeOpacity)
-                    )
-                    && exact_core_plan::literal_value(plan, &b).is_none()
-            }),
+        vector_metrics: vectors && exact_core_plan::native_tables::bound_vector_metrics(plan),
         transport,
         clock,
         frame_timers: plan.timers.iter().any(|t| t.frame),
@@ -577,11 +568,7 @@ pub(crate) fn select_with_modules(
         test_identifiers,
         router,
         route_inspectors: !plan.route_inspectors.is_empty(),
-        route_sheets: router
-            && plan
-                .routes
-                .iter()
-                .any(|row| matches!(row.presentation, Sheet | ModalOnCompact)),
+        route_sheets: router && selection::route_sheets(plan),
         menus,
         dock: menus && plan_uses_menu_placement(plan, "dock"),
         status_items: menus && plan_uses_menu_placement(plan, "status"),

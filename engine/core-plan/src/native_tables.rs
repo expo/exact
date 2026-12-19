@@ -152,6 +152,17 @@ pub fn key_listeners(plan: &Plan) -> KeyListeners {
     keys
 }
 
+pub fn bound_vector_metrics(plan: &Plan) -> bool {
+    use crate::paint_field::{field, PaintField};
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Style
+            && exact_schema::StyleId::from_bit(b.id.into()).is_some_and(|id| {
+                matches!(field::<true>(id.name()), Some(PaintField::VectorMetric(_)))
+            })
+            && crate::literal_value(plan, &b).is_none()
+    })
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8
