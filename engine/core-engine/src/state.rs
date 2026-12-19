@@ -273,6 +273,7 @@ pub(super) struct HostConfig {
     #[cfg(exact_switch_control)]
     pub(super) switch_size: Option<[i32; 2]>,
     pub(super) native_button_sizing: bool,
+    pub(super) grouped_card_floor: Option<i32>,
     pub(super) border_grid: Option<exact_core::style_ir::BorderGrid>,
 }
 
@@ -297,6 +298,7 @@ impl HostConfig {
             #[cfg(exact_switch_control)]
             switch_size: None,
             native_button_sizing: false,
+            grouped_card_floor: None,
             border_grid: None,
         }
     }
@@ -314,6 +316,7 @@ impl HostConfig {
             #[cfg(exact_switch_control)]
             switch_size: self.switch_size,
             native_button_sizing: self.native_button_sizing,
+            grouped_card_floor: self.grouped_card_floor,
             border_grid: self.border_grid,
             ..host
         }
@@ -442,11 +445,7 @@ pub(super) type WallClock =
 /// Live clock source, boot timestamp, and armed timer deadline state.
 #[derive(Default)]
 pub(super) struct ClockState {
-    #[cfg(all(
-        feature = "development",
-        not(exact_core_no_std),
-        not(exact_core_product)
-    ))]
+    #[cfg(exact_engine_development)]
     pub(super) seek: Option<(f64, usize)>,
     pub(super) clock: Option<Box<dyn FnMut() -> f64>>,
     pub(super) boot_clock: f64,
@@ -469,13 +468,9 @@ impl ClockState {
     }
 
     pub(super) fn authored_seek(&self) -> Option<(f64, usize)> {
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
+        #[cfg(exact_engine_development)]
         return self.seek;
-        #[cfg(any(not(feature = "development"), exact_core_no_std, exact_core_product))]
+        #[cfg(not(exact_engine_development))]
         None
     }
 }
@@ -737,7 +732,7 @@ impl CallMetrics {
 #[derive(Default)]
 pub(super) struct InspectionState {
     pub(super) sites: Option<sites::DevelopmentSites>,
-    #[cfg(all(feature = "development", not(exact_core_product)))]
+    #[cfg(exact_engine_development)]
     pub(super) dev: Option<Box<development::DevState>>,
 }
 

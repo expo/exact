@@ -515,7 +515,7 @@ pub(super) unsafe fn check_contrast(window: &Window, page: Page) -> Result<()> {
 fn seeded_markdown_repaints_unchanged_text_after_a_fence_edit() -> Result<()> {
     let source = include_str!("../../letter.contract")
         .replace("textarea value", r#"textarea markup="markdown" value"#)
-        .replace("A walk by the river?", r"``\n\n*future*");
+        .replace("A walk by the river?", r"``\n\n*future* ~~past~~ **now**");
     run(&source, Trial::Markdown)
 }
 
@@ -525,17 +525,17 @@ pub(super) unsafe fn check_markdown(window: &Window) -> Result<()> {
     window.activate(1);
     let store = note.store();
     let text = actions::text_provider(note)?;
-    let word = text
-        .DocumentRange()?
-        .FindText(&"future".into(), false, false)?;
+    let full = text.DocumentRange()?;
+    let find = |s: &str| full.FindText(&s.into(), false, false);
+    let words = [find("future")?, find("past")?, find("now")?];
     let row = |ticks: &str| -> Result<_> {
         InvalidateRect(Some(note.hwnd), None, false).ok()?;
         UpdateWindow(note.hwnd).ok()?;
-        let expected = format!("{ticks}\n\n*future*");
+        let expected = format!("{ticks}\n\n*future* ~~past~~ **now**");
         assert_eq!(store.value()?, expected);
-        actions::check_italics(&text, &word, &expected)?;
+        actions::check_styles(&text, &words, &expected)?;
         let offset = ticks.len() + 2;
-        let rows = store.span_rects(offset..offset + 8)?;
+        let rows = store.span_rects(offset..expected.len())?;
         assert_eq!(rows.len(), 1);
         let mut area = RECT::default();
         GetClientRect(note.hwnd, &mut area)?;
@@ -778,6 +778,7 @@ pub(super) unsafe fn check(
     let note = &window.children().fields[1];
     let hwnd = note.hwnd;
     assert_eq!(GetFocus(), hwnd);
+    let painted = || note.store().painted_selection().unwrap().0;
     let press = |key, ctrl, count| press_key(window, note, key, ctrl, false, count);
     let edits = || {
         events.try_iter().filter_map(|event| match event {
@@ -825,8 +826,7 @@ pub(super) unsafe fn check(
     );
     assert_eq!(note.store().value()?, format!("{long}WX"));
 
-    // Leave room for both the pre-edit layout and the last paragraph.
-    // Ctrl+End should restore the edited caret before another paint.
+    // Leave room for Ctrl+End to restore the edited caret alongside Undo.
     note.store().invalidate_layout();
     let draft = "Latin עברית كتب ".repeat(512);
     let first = format!("A{draft}\n{}", "row\n".repeat(40));
@@ -851,10 +851,7 @@ pub(super) unsafe fn check(
             "return waited, submitted={submit}"
         );
         assert_eq!(caret(hwnd)?, edited);
-        assert_eq!(
-            note.store().painted_selection().unwrap().0,
-            end + 1..end + 1
-        );
+        assert_eq!(painted(), end + 1..end + 1);
         assert!(drain(form, None).is_empty());
     }
     // A jump to a different cold paragraph must request its own paint.
@@ -869,7 +866,7 @@ pub(super) unsafe fn check(
     let middle = first.encode_utf16().count();
     assert_eq!(note.store().selection(), middle..middle);
     settle(hwnd)?;
-    assert_eq!(note.store().painted_selection().unwrap().0, middle..middle);
+    assert_eq!(painted(), middle..middle);
     press(VK_END, true, 1)?;
     assert!(!note.store().preparing());
     assert_eq!(caret(hwnd)?, edited);
@@ -913,19 +910,24 @@ pub(super) unsafe fn check(
     }
     assert!(late.is_empty(), "Left waited for layout before {late:?}");
 
+    let mut area = RECT::default();
+    GetClientRect(hwnd, &mut area)?;
+    let pixels = || readback::pixels_across(hwnd, area, area.right);
+    // Give each case distinct ink even at the end of the paragraph.
+    for key in [VK_LEFT, VK_RIGHT, VK_END, VK_DOWN] {
+        let text = format!("Stop {} ", key.0).repeat(4096);
+        let selected = held::shortcut(window, note, key, pixels, || paste(form, &text))?;
+        let changes = drain(form, None);
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[0], (selected, "X".into()));
+        assert_eq!(changes[0], changes[2]);
+    }
+
     // Compare both active ends before and after layout, across a hard
     // break and with one visible left-to-right endpoint on the same line.
-    for (i, (key, reverse)) in [
-        (VK_LEFT, false),
-        (VK_RIGHT, false),
-        (VK_LEFT, true),
-        (VK_RIGHT, true),
-    ]
-    .into_iter()
-    .cycle()
-    .take(8)
-    .enumerate()
-    {
+    for i in 0..8 {
+        let key = if i % 2 == 0 { VK_LEFT } else { VK_RIGHT };
+        let reverse = i % 4 >= 2;
         let body = "Latin עברית كتب ".repeat(256);
         let text = match i {
             0..4 => format!("אבג{i}{body}\n🦊{body}{i} كتب"),
@@ -968,7 +970,7 @@ pub(super) unsafe fn check(
         while note.store().preparing() {
             paint(hwnd)?;
         }
-        assert_eq!(note.store().painted_selection().unwrap().0, 0..end);
+        assert_eq!(painted(), 0..end);
         press(key, false, 1)?;
         note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
         assert_eq!(settle(hwnd)?, placed);
@@ -977,6 +979,10 @@ pub(super) unsafe fn check(
     // Select the first grapheme from its far edge. Repeat after Undo on painted rows.
     for (prefix, first, rest, step, back) in [
         ("", "d", "raft", VK_RIGHT, VK_LEFT),
+        ("", "서", "울", VK_RIGHT, VK_LEFT),
+        ("", "한", "국", VK_RIGHT, VK_LEFT),
+        ("", "कि", "ताब", VK_RIGHT, VK_LEFT),
+        ("", "বি", "কেল", VK_RIGHT, VK_LEFT),
         ("", "2", "048", VK_RIGHT, VK_LEFT),
         ("\u{2067}", "٢", "٠٤٨", VK_RIGHT, VK_LEFT),
         ("", "ש", "לום", VK_LEFT, VK_RIGHT),
@@ -1013,11 +1019,9 @@ pub(super) unsafe fn check(
         while note.store().preparing() {
             paint(hwnd)?;
         }
-        assert_eq!(note.store().painted_selection().unwrap().0, selected);
-        assert_eq!(
-            drain(form, None),
-            [(expected..expected + 1, first.to_owned())]
-        );
+        assert_eq!(painted(), selected);
+        let undo = (expected..expected + 1, first.to_owned());
+        assert_eq!(drain(form, None), [undo]);
         press(VK_END, true, 1)?;
         settle(hwnd)?;
         replace()?;
@@ -1048,11 +1052,7 @@ pub(super) unsafe fn check(
     .into_iter()
     .enumerate()
     {
-        let text = format!(
-            "{index} {}{}",
-            "Latin עברית كتب ".repeat(4096),
-            "alpha beta ".repeat(30)
-        );
+        let text = format!("{index} {long}{}", "alpha beta ".repeat(30));
         paste(form, &text)?;
         let mut reference = None;
         for queued in [true, false] {

@@ -749,12 +749,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     if owner && hooks.window_host {
         out.push_str("@MainActor func refreshMountedOwners(_ view: SessionView) {\n");
         if arranged {
-            out.push_str(
-                r#"  if #available(iOS 27.1, *), let state = Arrangements.installed(view) {
-    for pane in state.roots.values { pane.report() }
-  }
-"#,
-            );
+            out.push_str("  reportArrangedOwners(view)\n");
         }
         out.push_str(
             r#"  reportSearchOwners(view)
@@ -984,12 +979,8 @@ impl super::SwiftHooks {
     ) {
         self.pinned_headers =
             self.appearance && (dynamic || crate::selection::pinned_headers(plan));
-        self.grouped_rows = self.appearance
-            && (dynamic
-                || plan
-                    .bindings
-                    .iter()
-                    .any(|b| exact_core_plan::presentation::grouped_row(&b)));
+        self.grouped_rows =
+            self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
         if self.pinned_headers {
             sources.push(crate::root().join("apple/swift/SectionHeaders.swift"));
         }
@@ -1011,8 +1002,27 @@ impl super::SwiftHooks {
             return;
         }
         if self.grouped_rows {
-            let end = exact_core_plan::presentation::UIKIT_GROUPED_ROW_INSET;
-            let _ = writeln!(out, "let groupedSeparatorEnd: CGFloat = {end}");
+            out.push_str(
+                r#"
+nonisolated private let groupedInsets: (row: CGFloat, floor: CGFloat?) = MainActor.assumeIsolated {
+  let inset = UITableView(frame: .zero, style: .insetGrouped).separatorInset
+  let row = max(inset.left, inset.right)
+  // Starting in iOS 27 a collection list consumes the space outside its bounds.
+  if #available(iOS 27, *) { return (row, UIView().layoutMargins.left) }
+  return (row, nil)
+}
+nonisolated var groupedSeparatorEnd: CGFloat { groupedInsets.row }
+@_cdecl("exact_uikit_grouped_insets")
+public func exactUIKitGroupedInsets(
+  _ row: UnsafeMutablePointer<Float>, _ floor: UnsafeMutablePointer<Float>
+) -> Bool {
+  row.pointee = Float(groupedInsets.row)
+  guard let local = groupedInsets.floor else { return false }
+  floor.pointee = Float(local)
+  return true
+}
+"#,
+            );
             // Only a scene with image records can name a list symbol.
             out.push_str(if self.images {
                 include_str!("../../../image-pipeline/GroupedSymbol.swift")
