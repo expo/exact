@@ -23,6 +23,20 @@ fn resolving_a_reused_slot_leaves_the_text_pool_alone() {
         assert_eq!(held.resolve(old), Some(first));
         assert_eq!(current.resolve(old), None);
         assert_eq!(current.resolve(new), Some(next));
+        assert_eq!(held.with_resolved(old, |row| row.id), Some(first));
+        assert_eq!(
+            current.with_resolved(old, |_| panic!("retired mount")),
+            None::<()>
+        );
+        assert_eq!(current.with_resolved(0, |_| ()), None);
+        #[cfg(debug_assertions)]
+        let before = current.nodes.row_reads.get();
+        assert_eq!(
+            current.with_resolved(new, |row| (row.id, row.number)),
+            Some((next, new))
+        );
+        #[cfg(debug_assertions)]
+        assert_eq!(current.nodes.row_reads.get() - before, 1);
     });
 }
 
@@ -376,9 +390,9 @@ fn cursor_encoding_coalesced_splices_and_property_dedup_match_semantics() {
     // Mutating one deduplicated card leaves its peer intact; refusal rolls back cleanly.
     let _ = session.turn(|t| {
         t.set_style_choice(cards[2], 1, 9)?;
-        assert!(t.has_dialog_target("modal-1", 99));
+        assert!(t.has_dialog_target("modal-1", 99, crate::DialogTarget::Modal));
         t.remove(leaves[3].1)?;
-        assert!(!t.has_dialog_target("modal-1", 99));
+        assert!(!t.has_dialog_target("modal-1", 99, crate::DialogTarget::Modal));
         let sites = t.split_sites(98, 99);
         assert_eq!(sites.keyed, alloc::vec![(cards[0], 42)]);
         assert_eq!(sites.outlets, alloc::vec![cards[1]]);
@@ -448,4 +462,39 @@ fn cursor_encoding_coalesced_splices_and_property_dedup_match_semantics() {
         .iter()
         .any(|(e, _)| matches!(e, NodeEdit::Updated(n) if n.id == leaves[0].0)));
     assert!(!rev2.delta.encode().unwrap().is_empty());
+}
+
+#[test]
+fn dialog_targets_use_the_first_matching_id_before_testing_its_role() {
+    use crate::DialogTarget::{Anchor, Modal, Popover};
+    use columns::{link, Kind};
+    static LINK: columns::Link = link(|_, _| unreachable!());
+    let mut session = crate::CoreSession::new(73);
+    let first = session
+        .turn(|t| {
+            let first = t.create_text("first")?;
+            let second = t.create_text("second")?;
+            for id in [first, second] {
+                t.set_string_property(id, StringProperty::Id, "target")?;
+            }
+            t.set_string_property(second, StringProperty::SemanticTag, "dialog")?;
+            Ok(first)
+        })
+        .unwrap();
+    session
+        .turn(|t| {
+            assert!(!t.has_dialog_target("target", 99, Modal));
+            assert!(t.has_dialog_target("target", 99, Anchor));
+            t.set_column(&LINK, first, 99, Kind::Bool, Some(Operand::Bool(true)))?;
+            assert!(t.has_dialog_target("target", 99, Popover));
+            t.set_string_property(first, StringProperty::RoleTokens, "alertdialog")?;
+            assert!(!t.has_dialog_target("target", 99, Popover));
+            assert!(t.has_dialog_target("target", 99, Modal));
+            t.clear_string_property(first, StringProperty::RoleTokens)?;
+            t.set_string_property(first, StringProperty::Id, "")?;
+            assert!(!t.has_dialog_target("", 99, Anchor));
+            assert!(t.has_dialog_target("target", 99, Modal));
+            Ok(())
+        })
+        .unwrap();
 }

@@ -825,114 +825,86 @@ impl crate::Turn<'_> {
         }
     }
 
-    /// Whether any live, staged node carries `id` and is a `<dialog>` or alertdialog popover.
-    pub fn has_dialog_target(&self, target_id: &str, popover_prop: u16) -> bool {
-        use crate::{journal::Write, SlotId};
-        use alloc::collections::BTreeMap;
-        #[derive(Default, Clone, Copy)]
-        struct Staged {
-            removed: bool,
-            id: Option<bool>,
-            dialog: Option<bool>,
-            alert: Option<bool>,
-            popover: Option<bool>,
+    /// Resolve the first matching ID in document order before checking its role.
+    pub fn has_dialog_target(
+        &self,
+        target_id: &str,
+        popover_prop: u16,
+        kind: crate::DialogTarget,
+    ) -> bool {
+        use crate::{journal::Write, DialogTarget};
+        use alloc::collections::BTreeSet;
+        if target_id.is_empty() {
+            return false;
         }
-        let mut staged = BTreeMap::<SlotId, Staged>::new();
-        for write in &self.session.scratch.writes {
+        let reader = &self.session.scene.reader;
+        let writes = &self.session.scratch.writes;
+        let mut ids = BTreeSet::new();
+        reader.for_each_node(|node| {
+            if node.properties.string_eq(StringProperty::Id, target_id) {
+                ids.insert(node.id);
+            }
+            true
+        });
+        for write in writes {
             match write {
                 Write::Remove(slot) => {
-                    staged.insert(
-                        *slot,
-                        Staged {
-                            removed: true,
-                            ..Default::default()
-                        },
-                    );
+                    ids.remove(slot);
                 }
-                Write::Property(slot, PropertyWrite::String(StringProperty::Id, text)) => {
-                    let e = staged.entry(*slot).or_default();
-                    e.removed = false;
-                    e.id = Some(text.as_ref().is_some_and(|t| *t == target_id));
-                }
-                Write::Property(slot, PropertyWrite::String(StringProperty::SemanticTag, text)) => {
-                    let e = staged.entry(*slot).or_default();
-                    e.removed = false;
-                    e.dialog = Some(text.as_ref().is_some_and(|t| *t == "dialog"));
-                }
-                Write::Property(slot, PropertyWrite::String(StringProperty::RoleTokens, text)) => {
-                    let e = staged.entry(*slot).or_default();
-                    e.removed = false;
-                    e.alert = Some(text.as_ref().is_some_and(|t| *t == "alertdialog"));
-                }
-                Write::Property(slot, PropertyWrite::Section(change)) => {
-                    if let Some((col, value)) = change.column() {
-                        if col == popover_prop {
-                            let e = staged.entry(*slot).or_default();
-                            e.removed = false;
-                            e.popover = Some(value.is_some());
-                        }
+                Write::Property(slot, PropertyWrite::String(StringProperty::Id, value)) => {
+                    if value.as_ref().is_some_and(|s| *s == target_id) {
+                        ids.insert(*slot);
+                    } else {
+                        ids.remove(slot);
                     }
                 }
                 _ => {}
             }
         }
-        let reader = &self.session.scene.reader;
-        let matches_committed = |p: &Properties| {
-            p.string_eq(StringProperty::Id, target_id)
-                && (p.string_eq(StringProperty::SemanticTag, "dialog")
-                    || (p.string_eq(StringProperty::RoleTokens, "alertdialog")
-                        && p.carried()
-                            .is_some_and(|set| set.get(popover_prop).is_some())))
+        let Some(slot) = ids
+            .into_iter()
+            .min_by_key(|&id| self.document_order(id).ok())
+        else {
+            return false;
         };
-        for (&slot, ov) in &staged {
-            if ov.removed {
+        if matches!(kind, DialogTarget::Anchor) {
+            return true;
+        }
+        let props = reader.get(slot).map(|n| n.properties).unwrap_or_default();
+        let mut dialog = props.string_eq(StringProperty::SemanticTag, "dialog");
+        let mut alert = props.string_eq(StringProperty::RoleTokens, "alertdialog");
+        let mut popover = props
+            .carried()
+            .is_some_and(|set| set.get(popover_prop).is_some());
+        for write in writes {
+            let Write::Property(id, field) = write else {
+                continue;
+            };
+            if *id != slot {
                 continue;
             }
-            let base = reader.get(slot);
-            let id_ok = ov.id.unwrap_or_else(|| {
-                base.as_ref()
-                    .is_some_and(|n| n.properties.string_eq(StringProperty::Id, target_id))
-            });
-            if !id_ok {
-                continue;
-            }
-            let dlg = ov.dialog.unwrap_or_else(|| {
-                base.as_ref().is_some_and(|n| {
-                    n.properties
-                        .string_eq(StringProperty::SemanticTag, "dialog")
-                })
-            });
-            if dlg {
-                return true;
-            }
-            let alert = ov.alert.unwrap_or_else(|| {
-                base.as_ref().is_some_and(|n| {
-                    n.properties
-                        .string_eq(StringProperty::RoleTokens, "alertdialog")
-                })
-            });
-            if alert {
-                let pop = ov.popover.unwrap_or_else(|| {
-                    base.as_ref().is_some_and(|n| {
-                        n.properties
-                            .carried()
-                            .is_some_and(|set| set.get(popover_prop).is_some())
-                    })
-                });
-                if pop {
-                    return true;
+            match field {
+                PropertyWrite::String(StringProperty::SemanticTag, value) => {
+                    dialog = value.as_ref().is_some_and(|s| *s == "dialog");
                 }
+                PropertyWrite::String(StringProperty::RoleTokens, value) => {
+                    alert = value.as_ref().is_some_and(|s| *s == "alertdialog");
+                }
+                PropertyWrite::Section(change) => {
+                    if let Some((_, value)) =
+                        change.column().filter(|(col, _)| *col == popover_prop)
+                    {
+                        popover = value.is_some();
+                    }
+                }
+                _ => {}
             }
         }
-        let mut found = false;
-        reader.for_each_node(|node| {
-            if !staged.contains_key(&node.id) && matches_committed(&node.properties) {
-                found = true;
-                return false;
-            }
-            true
-        });
-        found
+        match kind {
+            DialogTarget::Modal => dialog || (popover && alert),
+            DialogTarget::Popover => popover && !alert,
+            DialogTarget::Anchor => true,
+        }
     }
 }
 
