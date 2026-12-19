@@ -15,6 +15,23 @@ func watchOwnerEdge(_ content: UIView, changed: @escaping @MainActor () -> Void)
 
 @inline(__always) private func refreshPresentedDialog<T: UIViewController>(_: T) {}
 
+@MainActor func refreshDocumentPresentation(_ host: SessionView) {
+  guard readsNativeHierarchy, let root = host.window?.rootViewController else { return }
+  refreshPresentation(host, root)
+}
+
+// UIKit can change a presenter’s safe area without laying out its sheet again.
+@MainActor private func refreshPresentation(_ host: SessionView, _ owner: UIViewController) {
+  guard let child = owner.presentedViewController, child.presentingViewController === owner,
+    !child.isBeingDismissed
+  else { return }
+  if let nav = child as? UINavigationController {
+    refreshPresentedRoute(host, nav)
+  } else {
+    refreshPresentedDialog(child)
+  }
+}
+
 // Snapshot the hierarchy with the allocation, without loading offscreen controllers.
 @MainActor
 func reportController(
@@ -34,16 +51,7 @@ func reportController(
   var current: UIViewController? = controller
   var tab: UITabBarController?
   while let owner = current {
-    // UIKit can present from an enclosing controller without laying out the sheet again.
-    if let child = owner.presentedViewController, child.presentingViewController === owner,
-      !child.isBeingDismissed
-    {
-      if let nav = child as? UINavigationController {
-        refreshPresentedRoute(host, nav)
-      } else {
-        refreshPresentedDialog(child)
-      }
-    }
+    refreshPresentation(host, owner)
     var kinds: UInt16 = 0
     if owner is UINavigationController { kinds |= 1 }
     if let tabs = owner as? UITabBarController {
