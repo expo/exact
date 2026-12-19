@@ -208,9 +208,8 @@ extension SessionView {
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
     captureViewportFrame(revision.header.revision)
-    // The acknowledgement is after this turn's layout and before another input turn.
-    // A push can receive data and field commands while its bar moves. Acknowledge Back
-    // once the outgoing bar items disappear, which can happen after didShow.
+    // Acknowledge after layout and before the next input turn. For Back, wait until
+    // the outgoing bar items disappear, which can be later than didShow.
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000
     ) { [weak self] observer, _ in

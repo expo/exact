@@ -104,8 +104,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           stripReader = nil
           return
         }
-        // As the sidebar returns in stages, a clamp can look like a trailing attachment.
-        // Keep the reader until the old card is reachable away from the end.
+        // A sidebar clamp can mimic end attachment. Hold the reader until its card clears the end.
         let nearEnd = !saved.end && saved.x >= limit - ViewportScrollInsets.Position.edgeTolerance
         if sides == .zero || limit < saved.x || nearEnd {
           let reachable = saved.end ? limit : min(saved.x, limit)
@@ -170,8 +169,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         guard let window, let owner = insetOwner, let id = UInt32(exactly: tag),
           owner.views[id] === self
         else { return super.accessibilityFrame }
-        // Indicators retain the full obstruction when padding clears the document.
-        // Exclude other indicator margins and refresh space.
+        // Count obstruction covered by padding, excluding refresh space and indicator margins.
         let extra = owner.scrollInsets.applied[id]?.indicators ?? .zero
         let safe = safeAreaInsets
         func edge(_ local: CGFloat, _ reported: CGFloat) -> CGFloat {
@@ -712,8 +710,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           top: min(safe.top, before.top - own.top), left: min(safe.left, before.left - own.left),
           bottom: min(safe.bottom, before.bottom - own.bottom),
           right: min(safe.right, before.right - own.right))
-        // Sibling lists can retain a previous bar’s safe area. With an explicit policy,
-        // remove excess safe area while preserving refresh space.
+        // Remove stale sibling bar insets under an explicit policy, preserving refresh space.
         var content = remainder(native, trimExcess: policy != nil)
         var deducted = UIEdgeInsets.zero
         if let measured {
@@ -795,8 +792,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         if position.bottom && scroll.contentSize.height > height {
           position.bottom = false
         }
-        // UIKit can move a reader with its bar after sampling. Only padding or a bar credit
-        // transfers the leading edge, even if the owner briefly reports a positive remainder.
+        // Only padding or bar credit transfers the leading edge when UIKit moves a sampled reader.
         func followsNative(_ prior: CGFloat, _ next: CGFloat, _ paid: CGFloat) -> Bool {
           prior == next || (paid == 0 && prior >= 0 && next >= 0)
         }
