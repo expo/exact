@@ -10,13 +10,14 @@ use exact_apple_tool::build::{
 
 /// Emit `Links.h` and `Links.swift` matching `selected`'s exact single archive and ABI prefix.
 pub fn emit_links(selected: &SelectedPlan) -> (String, String) {
-    emit_with_updates(selected, false, selected.archive_plan.ibex_carrier)
+    emit_with_updates(selected, false, selected.archive_plan.ibex_carrier, true)
 }
 
 pub(crate) fn emit_with_updates(
     selected: &SelectedPlan,
     delivery: bool,
     ibex: bool,
+    framed: bool,
 ) -> (String, String) {
     let mut header = String::from("#pragma once\n#include \"Session.h\"\n");
     let mut swift = String::from(
@@ -59,7 +60,7 @@ func workerTextFrame(
         header.push_str("int32_t exact_mac_text_scale(void *, float);\n");
         swift.push_str("exact_mac_text_scale\n");
     }
-    swift.push_str(&updates::hooks(delivery, ibex));
+    swift.push_str(&updates::hooks(delivery, ibex, framed));
     crate::launch::emit(&selected.launch, &mut swift);
     if selected.archive_plan.root_settings && !selected.origin {
         header.push_str("void exact_mac_prepare_probe_settings(void);\n");

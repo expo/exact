@@ -422,6 +422,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     let sel_f = select_for_plan(&field_plan, &cfg, true);
     assert!(sel_f.field);
     let (_, links_f) = emit_links(&sel_f);
+    assert!(links_f.contains("@MainActor func makeMacFieldView("));
     assert!(links_f.contains("SceneTextField(nodeId:"));
     assert!(links_f.contains("SceneSecureTextField(nodeId:"));
 
@@ -851,7 +852,9 @@ component Detail:
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
     assert!(select_rs.contains("video: true,"));
     assert!(build_rs.contains("let candidate_bundle = stage.path().join(&name)"));
-    assert!(build_rs.contains("candidate_bundle.join(\"Contents/Info.plist\")"));
+    assert!(build_rs.contains("let contents = candidate_bundle.join(\"Contents\")"));
+    assert!(build_rs.contains("compiled.stage(&app_dir, &contents,"));
+    assert!(build_rs.contains("fs::write(contents.join(\"Info.plist\"), plist)"));
     assert!(origin.contains("Int(min(ns, UInt64(Int.max)))"));
 }
 
@@ -1144,7 +1147,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     //    `exact_origin_begin`, and clears non-Origin `SelectedPlan` features when Origin is active.
     assert!(origin.contains("hostView.presentRefusal("));
     assert!(!origin.contains("createDirectory(atPath: dir, withIntermediateDirectories: true)"));
-    assert!(build_rs.contains("if origin_envelope.is_some() {"));
+    assert!(build_rs.contains("if origin.is_some() {\n        selected.origin = true;"));
 
     // 4. Horizontal scroll-snap (`SnapPort`/`SnapArea`), scroll extent clamp/resync, and
     //    stale hover-leave cleanup before scrolling or RowRecycle view reuse.
@@ -1315,8 +1318,7 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     let build_rs = fs::read_to_string(manifest_dir.join("src/build.rs")).unwrap();
     let package_rs = fs::read_to_string(manifest_dir.join("src/package.rs")).unwrap();
 
-    // Release builds pass explicit macOS-only `debug_info: release`, run `dsymutil` before
-    // checked `/usr/bin/strip -S -x`, and swap `.app` atomically via `.prev` backup.
+    // Preserve symbols until dsymutil has extracted the release archive.
     let hello = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let cfg = MacosAppConfig::defaults_for("hello");
     let (sel_rel, args_rel) = preview_recipe_args(&hello, &cfg, true).unwrap();
@@ -1329,14 +1331,15 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     assert!(!args_dev.iter().any(|a| a.contains("profile.release.debug")));
 
     let dsym_idx = build_rs.find("\"/usr/bin/dsymutil\"").unwrap();
-    let strip_idx = build_rs.find("args([\"-S\", \"-x\"").unwrap();
-    assert!(
-        dsym_idx < strip_idx,
-        "dsymutil must run strictly before strip -S -x"
-    );
+    let strip_idx = build_rs.find("Command::new(\"/usr/bin/strip\")").unwrap();
+    assert!(dsym_idx < strip_idx, "dsymutil must precede strip");
+    assert!(build_rs[..strip_idx]
+        .trim_end()
+        .ends_with("package::checked("));
+    let strip = build_rs[strip_idx..].split_once(';').unwrap().0;
+    assert!(strip.contains("args([\"-S\", \"-x\"]") && strip.ends_with(")?"));
     let select_rs =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/select.rs")).unwrap();
-    assert!(build_rs.contains("if !strip.status.success()"));
     assert!(select_rs.contains("dialog_commands: true,"));
     assert!(select_rs.contains("appkit_host: true,"));
     assert!(build_rs.contains("dev_host_cache_key("));
