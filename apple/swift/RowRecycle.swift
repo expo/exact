@@ -43,6 +43,7 @@ extension SessionView {
       if label.layer.cornerRadius != 0 { label.layer.cornerRadius = 0 }
       if label.layer.masksToBounds { label.layer.masksToBounds = false }
     }
+    resetInspectorCard(self, id, view)
     resetRecycledAccess(id, view)
     resetRecycledHover(view)
     resetRecycledColourScope(id, view)
@@ -66,7 +67,6 @@ extension SessionView {
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
-    resetInspectorCard(self, id, view)
     (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     view.removeFromSuperview()

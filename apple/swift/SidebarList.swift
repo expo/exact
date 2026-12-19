@@ -2,7 +2,7 @@ import UIKit
 
 @MainActor final class SidebarLists {
   fileprivate var inspectorScroll: UInt32 = 0
-  fileprivate var inspectorCards = Set<UInt32>()
+  fileprivate var inspectorCards: [UInt32: UIView] = [:]
   fileprivate var columns: [ObjectIdentifier: SidebarColumn] = [:]
 }
 
@@ -172,17 +172,25 @@ import UIKit
       }
     }
   }
-  let previous = lists.inspectorCards
   lists.inspectorScroll = scroll
-  lists.inspectorCards = cards
-  for id in previous.symmetricDifference(cards) {
-    if previous.contains(id) { host.views[id]?.backgroundColor = nil }
+  for id in cards.symmetricDifference(lists.inspectorCards.keys) {
+    if let plate = lists.inspectorCards.removeValue(forKey: id) {
+      plate.removeFromSuperview()
+    } else {
+      let plate = UIView()
+      plate.isUserInteractionEnabled = false
+      plate.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      plate.backgroundColor = .secondarySystemGroupedBackground
+      lists.inspectorCards[id] = plate
+    }
     host.style(id)
   }
 }
 
 @MainActor func resetInspectorCard(_ host: SessionView, _ id: UInt32, _ view: UIView) {
-  if host.groupedLines.sidebars.inspectorCards.contains(id) { view.backgroundColor = nil }
+  if let plate = host.groupedLines.sidebars.inspectorCards[id], plate.superview === view {
+    plate.removeFromSuperview()
+  }
 }
 
 @MainActor func updateSidebars(
@@ -210,13 +218,17 @@ import UIKit
 
 @MainActor func adjustSidebarPaint(
   _ host: SessionView, _ id: UInt32, _ paint: inout ExactScenePaint
-) -> UIColor? {
+) {
   let lists = host.groupedLines.sidebars
-  if lists.columns.values.contains(where: { $0.fills.contains(id) }) {
-    paint.background_light = 0
-    paint.background_dark = 0
-  } else if lists.inspectorCards.contains(id) {
-    return .secondarySystemGroupedBackground
+  if let plate = lists.inspectorCards[id], let card = host.views[id] {
+    if plate.superview !== card {
+      plate.frame = card.bounds
+      card.insertSubview(plate, at: 0)
+    }
+    plate.layer.cornerRadius = CGFloat(paint.top_left_x)
+  } else if !lists.columns.values.contains(where: { $0.fills.contains(id) }) {
+    return
   }
-  return nil
+  paint.background_light = 0
+  paint.background_dark = 0
 }

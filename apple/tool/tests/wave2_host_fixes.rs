@@ -1256,11 +1256,17 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("card", "if sidebarCard(host, card)", "if false"),
         (
             "inspector",
-            "return .secondarySystemGroupedBackground",
-            "return .white",
+            "plate.backgroundColor = .secondarySystemGroupedBackground",
+            "plate.backgroundColor = .white",
         ),
-        ("detach", "host.views[id]?.backgroundColor = nil", "_ = id"),
-        ("recycle", "view.backgroundColor = nil", "_ = view"),
+        ("detach", "plate.removeFromSuperview()", "_ = plate"),
+        ("recycle", "plate.superview === view", "false"),
+        ("radius", "CGFloat(paint.top_left_x)", "0"),
+        (
+            "resize",
+            "[.flexibleWidth, .flexibleHeight]\n      plate.backgroundColor = .secondary",
+            "[]\n      plate.backgroundColor = .secondary",
+        ),
         (
             "replace",
             "ancestors.contains(lists.inspectorScroll)",
