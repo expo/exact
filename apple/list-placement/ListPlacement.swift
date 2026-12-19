@@ -157,36 +157,30 @@ extension SessionView {
     let state = host.state(id, node.generation)
     state.epoch &+= 1
     state.gesture = true
-    answer(session, snapshot, scroll, state, epoch: state.epoch)
+    answer(session, snapshot, scroll, state)
   }
 
   /// Deliver rest after the last report. The same scroll view can start another drag
   /// or be recycled before the queued callback runs.
   func resumeListPlacements(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
-    guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
+    guard let snapshot, let host = ListPlacementHost.existing(on: snapshot),
+      let state = host.existingState(id)
     else { return }
     let epoch = state.epoch
-    DispatchQueue.main.async { [weak self, weak scroll, weak snapshot, weak state] in
-      guard let self, let scroll, let snapshot, self.snapshot === snapshot,
-        let state, state.epoch == epoch, self.views[id] === scroll,
-        snapshot.node(id)?.generation == state.generation,
-        !scroll.isDragging, !scroll.isDecelerating
-      else { return }
-      // The last motion can retire a correction while a previous revision
-      // still awaits acknowledgement. Keep deferring until take catches up.
-      if let report = self.reports.pending[id] {
+    DispatchQueue.main.async { [weak self, weak scroll, weak snapshot] in
+      guard let self, let scroll, let snapshot else { return }
+      @MainActor func atRest() -> Bool {
+        self.snapshot === snapshot && self.views[id] === scroll && host.existingState(id) === state
+          && state.epoch == epoch && snapshot.node(id)?.generation == state.generation
+          && !scroll.isDragging && !scroll.isDecelerating
+      }
+      // The last report can retire a correction or replace the scroll view.
+      if let report = self.reports.pending[id], atRest() {
         self.flushReports(finishedOnly: !report.interactive)
       }
-      guard let session = self.session, self.snapshot === snapshot, self.views[id] === scroll,
-        state.epoch == epoch, snapshot.node(id)?.generation == state.generation,
-        !scroll.isDragging, !scroll.isDecelerating,
-        let host = ListPlacementHost.existing(on: snapshot),
-        host.existingState(id) === state, host.resting.insert(id).inserted
-      else { return }
-      if state.gesture {
-        self.answer(session, snapshot, scroll, state, epoch: epoch)
-      }
+      guard atRest(), let session = self.session, host.resting.insert(id).inserted else { return }
+      if state.gesture { self.answer(session, snapshot, scroll, state) }
       self.take()
     }
   }
@@ -250,9 +244,7 @@ extension SessionView {
         }
       }
       state.sequence = row.sequence
-      answer(
-        session, snapshot, scroll, state, epoch: epoch, sequence: row.sequence, cancelled: cancelled
-      )
+      answer(session, snapshot, scroll, state, sequence: row.sequence, cancelled: cancelled)
       answered = true
     }
     if answered {
@@ -265,7 +257,7 @@ extension SessionView {
 
   private func answer(
     _ session: UnsafeMutableRawPointer, _ snapshot: Snapshot, _ scroll: UIScrollView,
-    _ state: AppliedPlacement, epoch: UInt32, sequence: UInt32 = 0, cancelled: Bool = false
+    _ state: AppliedPlacement, sequence: UInt32 = 0, cancelled: Bool = false
   ) {
     let h = snapshot.header
     var target = ExactSceneTarget(
@@ -274,7 +266,8 @@ extension SessionView {
     let axis = mainAxis(scroll)
     let offset = max(0, min(axis.maximum, axis.offset))
     if !exact_session_placed(
-      session, h.session, h.generation, &target, sequence, epoch, sequence == 0 ? 0 : state.run,
+      session, h.session, h.generation, &target, sequence, state.epoch,
+      sequence == 0 ? 0 : state.run,
       sequence == 0 ? 0 : state.total, offset, cancelled)
     {
       refuse(sessionError())
