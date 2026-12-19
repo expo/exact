@@ -1006,6 +1006,26 @@ fn a_one_port_prepend_preserves_the_next_live_step() {
 }
 
 #[test]
+fn a_collapsed_port_waits_to_publish_a_prepend_until_it_can_measure() {
+    let source = source("", 200).replace(
+        r#"testId="list" width="100%" height=200"#,
+        r#"testId="list" width=(before > 0 && count == 200 ? 0 : 320) height=200"#,
+    );
+    let mut lab = Lab::from_source(&source, Some(0.));
+    lab.drag_to(400., 7800.);
+    lab.press("page");
+    assert_eq!(lab.row(), None, "collapsed clip cannot apply a correction");
+    assert!(lab.take().is_none());
+    lab.press("add");
+    let row = lab.row().unwrap();
+    assert_eq!((row.sequence, row.total), (1, 3040.));
+    assert!(lab.mounted("item-10"));
+    assert!(lab.mounted("item-86"));
+    lab.answer(row, 3040., 3440.);
+    assert_eq!(lab.row(), None);
+}
+
+#[test]
 fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
     let mut lab = Lab::from_source(
         r#"component App

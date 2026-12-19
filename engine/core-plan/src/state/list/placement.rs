@@ -166,6 +166,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(f32::to_bits)
     }
 
+    fn placement_height(&self, id: SlotId) -> Option<f64> {
+        let port = self.core.scroll_port(id)?;
+        (port.width > 0. && port.height > 0.).then_some(f64::from(port.height))
+    }
+
     /// Which offset to measure before publication and how to follow its movement.
     /// Settling the destination measures the deferred host band in the same pass.
     pub fn list_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
@@ -180,11 +185,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if list.placement.writes_top(self.requested_top(id)) {
             return None;
         }
-        let port = self.core.scroll_port(id)?;
-        let height = f64::from(port.height);
-        if height <= 0. || port.width <= 0. {
-            return None;
-        }
+        let height = self.placement_height(id)?;
         let index = list.index.borrow();
         if list.placement.planner.from_end() {
             let end = index.max_offset(height);
@@ -228,14 +229,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
             return false;
         }
-        let port = self.core.scroll_port(id);
+        let height = self.placement_height(id);
         #[cfg(all(exact_android_canvas, exact_android_placement))]
         let top = self.requested_top(id);
         let Some(list) = self.placing_mut(id) else {
             return false;
         };
-        if let Some(port) = port {
-            let height = f64::from(port.height);
+        if let Some(height) = height {
             #[cfg(all(exact_android_canvas, exact_android_placement))]
             {
                 let placement = &mut list.placement;
@@ -278,9 +278,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.mounted_lists().any(|(id, list)| {
             let p = &list.placement;
             p.planner.pending() != p.published
-                || (p.revealed && self.core.scroll_port(id).is_some())
-                || (p.planner.staged() && !p.planner.from_end())
-                || (offer_end && p.planner.measured_end_wanted())
+                || ((p.revealed
+                    || (p.planner.staged() && !p.planner.from_end())
+                    || (offer_end && p.planner.measured_end_wanted()))
+                    && self.placement_height(id).is_some())
         })
     }
 
