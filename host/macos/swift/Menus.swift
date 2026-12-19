@@ -166,7 +166,7 @@ final class MacMainMenuController: NSObject {
     for name in [
       NSApplication.willHideNotification, NSApplication.willResignActiveNotification,
       NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification,
-      NSWindow.willCloseNotification,
+      NSWindow.didResignKeyNotification, NSWindow.willCloseNotification,
     ] {
       NotificationCenter.default.addObserver(
         self, selector: #selector(changed), name: name, object: nil)
@@ -175,6 +175,15 @@ final class MacMainMenuController: NSObject {
 
   @objc private func changed(_ note: Notification) {
     switch note.name {
+    case NSWindow.didResignKeyNotification:
+      guard !deactivating, let host = activeHost?.host, let window = host.window,
+        note.object as? NSWindow === window
+      else { return }
+      if let next = NSApp.keyWindow as? ExactWindow, next !== window { return }
+      let kept =
+        host.isPrimaryWindow && (NSApp.delegate as? ExactMacAppDelegate)?.keptWindow.active == true
+      if !NSApp.isActive && (window.isMiniaturized || kept) { return }
+      clear()
     case NSWindow.willCloseNotification:
       if note.object as? NSWindow === activeHost?.host?.window { clear() }
     case NSWindow.didBecomeKeyNotification:
@@ -202,17 +211,6 @@ final class MacMainMenuController: NSObject {
     menuHost.syncMountedProjection()
   }
 
-  func deactivate(_ menuHost: MacMenuHost) {
-    guard activeHost === menuHost, !deactivating else { return }
-    if let host = menuHost.host, let window = host.window {
-      if let next = NSApp.keyWindow as? ExactWindow, next !== window { return }
-      let kept =
-        host.isPrimaryWindow && (NSApp.delegate as? ExactMacAppDelegate)?.keptWindow.active == true
-      if !NSApp.isActive && (window.isMiniaturized || kept) { return }
-    }
-    clear()
-  }
-
   private func clear() {
     activeHost?.removeProjectedMenusFromMainMenu()
     activeHost = nil
@@ -226,15 +224,12 @@ private final class MacStandardMenus {
     (Bundle.main.object(forInfoDictionaryKey: "ExactMenuRemove") as? String ?? "")
     .split(whereSeparator: \.isWhitespace)
   private let removed = Set(omissions.flatMap { selectors[$0] ?? [] })
-  private let closeKey: String?
+  private let closeKey =
+    (Bundle.main.object(forInfoDictionaryKey: "ExactMenuKeys") as? String ?? "")
+    .split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("close-window=") }
+    .map { String($0.dropFirst("close-window=".count)) }
   private var originalKey: (NSMenuItem, String, NSEvent.ModifierFlags)?
   private var detached: [(NSMenu, Int, NSMenuItem)] = []
-
-  init() {
-    let keys = Bundle.main.object(forInfoDictionaryKey: "ExactMenuKeys") as? String ?? ""
-    closeKey = keys.split(whereSeparator: \.isWhitespace)
-      .first { $0.hasPrefix("close-window=") }.map { String($0.dropFirst("close-window=".count)) }
-  }
 
   // Match native actions before adding authored items. Titles can be localized
   // and an authored command can have exactly the same name.
@@ -299,7 +294,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   private(set) var shortcutIndex: [MacKeyChord: [UInt32]] = [:]
   private(set) var projectedItems: [MacProjectedMenuItem] = []
   // The first change while inactive saves the mounted state. Later changes only replace the target.
-  private var pendingBase: [MacProjectedMenuItem]?
+  private var mountedBeforeChanges: [MacProjectedMenuItem]?
   private var mounted: [UInt32: NSMenuItem] = [:]
   private var inserted: [NSMenuItem] = []
   private var documentCommands: [(NSMenu, NSMenuItem)] = []
@@ -319,14 +314,14 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor
   func setProjectedMenuItems(_ items: [MacProjectedMenuItem]) {
     guard items != projectedItems else { return }
-    if pendingBase == nil { pendingBase = projectedItems }
+    if mountedBeforeChanges == nil { mountedBeforeChanges = projectedItems }
     projectedItems = items
     if host?.isWindowKey == true { syncMountedProjection() }
   }
 
   @MainActor func syncMountedProjection() {
-    guard let previous = pendingBase else { return syncEditorKeys() }
-    defer { pendingBase = nil }
+    guard let previous = mountedBeforeChanges else { return syncEditorKeys() }
+    defer { mountedBeforeChanges = nil }
     let items = projectedItems
     // Keep AppKit's tracking and accessibility objects when only command state changes.
     guard previous.count == items.count, mounted.count == items.count,
@@ -464,7 +459,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
 
   @MainActor
   func removeProjectedMenusFromMainMenu() {
-    pendingBase = []
+    mountedBeforeChanges = []
     syncEditorKeys(restoring: true)
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
@@ -680,11 +675,16 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     return true
   }
 
+  var popovers: [NSPopover] { active.values.map(\.popover) }
+
   func resize(_ id: UInt32, to size: NSSize) {
-    guard let pop = active[id]?.popover, size.width > 0, size.height > 0,
-      pop.contentSize != size
+    guard let pop = active[id]?.popover, let view = pop.contentViewController?.view,
+      size.width > 0, size.height > 0
     else { return }
-    pop.contentSize = size
+    // A page-zoomed container keeps its bounds in session points.
+    let points = view.convert(NSRect(origin: .zero, size: size), to: nil).size
+    guard pop.contentSize != points else { return }
+    pop.contentSize = points
   }
 
   func close(_ id: UInt32) {
