@@ -54,19 +54,11 @@ fn extent(right: i32, bottom: i32) -> RECT {
     }
 }
 
-unsafe fn copy(source: HDC, dest: HDC, rect: RECT) -> Result<()> {
+unsafe fn copy(source: HDC, dest: HDC, rect: RECT, (sx, sy): (i32, i32)) -> Result<()> {
     let (x, y) = (rect.left, rect.top);
-    BitBlt(
-        dest,
-        x,
-        y,
-        rect.right - x,
-        rect.bottom - y,
-        Some(source),
-        x,
-        y,
-        SRCCOPY,
-    )
+    let width = rect.right - x;
+    let height = rect.bottom - y;
+    BitBlt(dest, x, y, width, height, Some(source), sx, sy, SRCCOPY)
 }
 
 struct Ink {
@@ -328,7 +320,7 @@ impl Line {
         let size = dc.GetSize()?;
         let field = extent(size.cx, size.cy);
         let copy_to = self.layer(field)?;
-        copy(dc.GetMemoryDC(), copy_to.GetMemoryDC(), field)?;
+        copy(dc.GetMemoryDC(), copy_to.GetMemoryDC(), field, (0, 0))?;
         if flush {
             GdiFlush().ok()?;
         }
@@ -540,7 +532,7 @@ impl Line {
             Some(Reuse::Layers {
                 normal: base,
                 highlight,
-            }) if copy(base.GetMemoryDC(), memory, field).is_ok() => {
+            }) if copy(base.GetMemoryDC(), memory, field, (0, 0)).is_ok() => {
                 normal = Some(base);
                 if frame.selected.as_ref().is_none_or(|s| {
                     s.foreground == highlight.foreground && s.background == highlight.background
@@ -588,7 +580,7 @@ impl Line {
                     result?;
                 }
                 for b in boxes {
-                    copy(source, memory, b)?;
+                    copy(source, memory, b, (b.left, b.top))?;
                 }
             }
         }
@@ -667,10 +659,7 @@ impl Line {
         require(
             rect.right > rect.left && rect.bottom > rect.top && dpi > 0 && !store.hwnd.is_invalid(),
         )?;
-        store.finish_appends()?;
-        if store.lock.get() != 0 {
-            return Err(TS_E_SYNCHRONOUS.into());
-        }
+        store.begin_host_action()?;
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         unsafe {
@@ -725,7 +714,8 @@ impl Line {
                     .filter(|_| doc.units() == 0 && mark.is_none());
                 (doc.selection(), mark, placeholder)
             };
-            if before_edit && view.caret(store.active_end(&selection))?.is_some() {
+            let (_, active) = store.anchor_and_caret(&selection);
+            if before_edit && view.caret(active)?.is_some() {
                 // Retain the full view for undo. The outstanding paint keeps
                 // pointer hits and text services from reading its coordinates.
                 self.keep_layout(store, &view, false);
@@ -735,7 +725,7 @@ impl Line {
             let pin = view.pin(store.reveal.get(), scroll != 0 || !turns.is_empty())?;
             let focused = GetFocus() == store.hwnd;
             let caret = if focused && selection.is_empty() {
-                view.caret(store.active_end(&selection))?
+                view.caret(active)?
             } else {
                 None
             };
@@ -852,17 +842,7 @@ impl Line {
                 // window has an empty clip. Keep the bitmap for first show.
                 let result = match GetClipBox(dc, &mut RECT::default()) {
                     NULLREGION => Ok(()),
-                    _ => BitBlt(
-                        dc,
-                        rect.left,
-                        rect.top,
-                        width,
-                        height,
-                        Some(self.bitmap.borrow().GetMemoryDC()),
-                        0,
-                        0,
-                        SRCCOPY,
-                    ),
+                    _ => copy(self.bitmap.borrow().GetMemoryDC(), dc, rect, (0, 0)),
                 }
                 .and_then(|_| GdiFlush().ok());
                 ReleaseDC(Some(store.hwnd), dc);
