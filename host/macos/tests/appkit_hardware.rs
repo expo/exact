@@ -81,7 +81,26 @@ fn run_with_probe(exec: &Path, probe_path: &Path) -> serde_json::Value {
     run_with_probe_and_script(exec, probe_path, None)
 }
 
-fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (u64, f64) {
+fn process_memory(pid: libc::pid_t) -> Option<(u64, u64)> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
+    // SAFETY: the buffer matches the requested version and is read only after success.
+    unsafe {
+        if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, usage.as_mut_ptr().cast()) != 0 {
+            return None;
+        }
+        let usage = usage.assume_init();
+        Some((usage.ri_resident_size, usage.ri_phys_footprint))
+    }
+}
+
+#[test]
+fn macos_memory_requires_a_live_process() {
+    let (resident, footprint) = process_memory(std::process::id() as libc::pid_t).unwrap();
+    assert!(resident > 0 && footprint > 0);
+    assert_eq!(process_memory(-1), None);
+}
+
+fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (String, String) {
     let _ = fs::remove_file(probe_path);
     let mut child = Command::new(exec)
         .args([
@@ -101,42 +120,16 @@ fn measure_memory_at_rest(exec: &Path, probe_path: &Path, settle_secs: u64) -> (
         exec.display()
     );
     std::thread::sleep(Duration::from_secs(settle_secs));
-    let pid = child.id().to_string();
-    let ps = Command::new("/bin/ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .unwrap();
-    let rss_kb: u64 = String::from_utf8_lossy(&ps.stdout)
-        .trim()
-        .parse()
-        .unwrap_or(0);
-    let foot = Command::new("/usr/bin/footprint")
-        .args(["-p", &pid])
-        .output()
-        .ok();
-    let mut footprint_mb = rss_kb as f64 / 1024.0;
-    if let Some(out) = foot.filter(|o| o.status.success()) {
-        let s = String::from_utf8_lossy(&out.stdout);
-        for line in s.lines() {
-            if let Some(idx) = line.find("phys_footprint:") {
-                let rest = line[idx + "phys_footprint:".len()..].trim();
-                let parts: Vec<_> = rest.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    if let Ok(val) = parts[0].parse::<f64>() {
-                        footprint_mb = match parts[1] {
-                            "KB" => val / 1024.0,
-                            "MB" => val,
-                            "GB" => val * 1024.0,
-                            _ => footprint_mb,
-                        };
-                    }
-                }
-            }
-        }
-    }
+    let sample = process_memory(child.id() as libc::pid_t);
     let _ = child.kill();
     let _ = child.wait();
-    (rss_kb, footprint_mb)
+    match sample {
+        Some((rss, footprint)) => (
+            format!("{} KiB", rss / 1024),
+            format!("{:.1} MiB", footprint as f64 / 1048576.0),
+        ),
+        None => ("unavailable".into(), "unavailable".into()),
+    }
 }
 
 fn build_floor_app(out_dir: &Path) -> (PathBuf, PathBuf) {
@@ -398,8 +391,8 @@ fn slice1a_builds_launches_and_measures_hello_appearance_and_text_against_appkit
 
     eprintln!(
         "\n=== LLP 1252 Slice 1a macOS Hardware Measurements ===\n\
-         AppKit Floor: exec={floor_exec_bytes} B, zip={floor_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={} KB, footprint@3s={floor_fp_3s:.1} MB\n\
-         apps/hello  : exec={} B, zip={hello_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={} KB, footprint@3s={hello_fp_3s:.1} MB (no_std={}, piece={}, tracking_areas={}, key_loop_rebuilds={})\n\
+         AppKit Floor: exec={floor_exec_bytes} B, zip={floor_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={}, footprint@3s={floor_fp_3s}\n\
+         apps/hello  : exec={} B, zip={hello_zip_bytes} B, cold={:.1} ms, warm={:.1} ms, rss@3s={}, footprint@3s={hello_fp_3s} (no_std={}, piece={}, tracking_areas={}, key_loop_rebuilds={})\n\
          apple-appear: exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms (piece={}, cat={})\n\
          apple-text  : exec={} B, views={}, tracking_areas={}, key_loop_rebuilds={}, warm={:.1} ms (piece={}, cat={})\n",
         floor_cold["launch_ms"].as_f64().unwrap_or(-1.0),
