@@ -56,10 +56,11 @@ describe.skipIf(process.env.GAME_COPIES !== 'ship')('a backdated edit to a sound
   let original, edited, restored;
   beforeAll(async () => {
     const dir = join(root.dir, 'chimes'), fixture = join(ENGINE, 'game/web/sounding');
-    mkdirSync(join(dir, 'examples'), { recursive: true });
+    cpSync(join(fixture, 'examples'), join(dir, 'examples'), { recursive: true });
+    cpSync(join(ENGINE, 'game/web/bytes-recorded.json'), join(dir, 'page-records.json'));
     symlinkSync(ENGINE, join(dir, 'engine'), 'dir');
     cpSync(join(ENGINE, 'rust-toolchain.toml'), join(dir, 'rust-toolchain.toml'));
-    const manifest = read(fixture, 'Cargo.toml').split('[dev-dependencies]')[0]
+    const manifest = read(fixture, 'Cargo.toml')
       .replace('exact-game-web-sounding', 'chimes').replaceAll('path = "..', 'path = "engine/game/web');
     writeFileSync(join(dir, 'Cargo.toml'), ownManifest(manifest, Bun.TOML.parse(read(ENGINE, 'game/Cargo.toml')), commit));
     writeFileSync(join(dir, 'page.mjs'), read(fixture, 'page.mjs').replace("package: 'exact-game-web-sounding'", "package: 'chimes', seed: 1"));
