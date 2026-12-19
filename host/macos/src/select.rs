@@ -110,6 +110,8 @@ selection_flags! {
         debug_info: false,
         appkit_host: true,
         mac_reader: false,
+        mac_selection: true,
+        mac_replacements: false,
         mac_markdown: true,
         geometry_observers: true,
         host_requires_std: true,
@@ -201,6 +203,9 @@ selection_flags! {
         ordered_keys: false,
         prepare_editor: false,
         select_text: true,
+        field_selection: true,
+        document_selection: true,
+        range_frame: true,
         replace_text: true,
         context_menus: true,
         multi_window: true => "macosHasMultiWindow",
@@ -400,11 +405,29 @@ pub(crate) fn select_with_modules(
     s.focus_ring_override = config.store || exact_core_plan::uses_focus_ring_override(plan);
     s.growing_textarea = selection::growing_textarea(plan);
     s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
+    let command = |wanted: &str| exact_core_plan::any_command(plan, |name, _| name == wanted);
+    let listens = |kind: NodeType| {
+        exact_core_plan::native_tables::listeners(plan, Selectionchange)
+            .any(|(_, node)| node.node_type == kind as u8)
+    };
+    s.field = selection::native(plan, "Field");
+    s.text_selection = exact_core_plan::uses_text_selection(plan);
+    s.range_frame = exact_core_plan::uses_range_frame(plan);
+    s.replace_text = s.field && command("setRangeText");
+    s.field_selection = s.field
+        && (s.range_frame
+            || command("setSelectionRange")
+            || listens(NodeType::TextInput)
+            || (s.replace_text && plan.takes_event_record(Input, 1)));
+    s.document_selection = s.text_selection
+        && (s.range_frame || command("removeAllRanges") || listens(NodeType::Text));
+    let selection_input = s.field_selection || s.document_selection;
     let geometry_observers = handles(&[Resize, Intersect]);
     let native_input = s.hover || s.pointer || s.mouse_press || s.field_keys || geometry_observers;
     s.scroll_policy = has_props(&exact_schema::safe_area::SCROLL_PROPERTIES);
     s.scroll_geometry = selection::geometry_scroll(plan);
-    let shown = s.native_views
+    let shown = selection_input
+        || s.native_views
         || s.dialogs
         || s.form_controls
         || s.context_menus
@@ -441,7 +464,6 @@ pub(crate) fn select_with_modules(
         || s.viewport;
 
     s.scroll = selection::native(plan, "Scroll");
-    s.field = selection::native(plan, "Field");
     s.textarea = selection::textarea(plan);
     s.tier2 = selection::needs_tier2_text(plan);
     s.test_identifiers = selection::test_identifiers(plan);
@@ -481,8 +503,10 @@ pub(crate) fn select_with_modules(
         debug_info: release,
         appkit_host: true,
         mac_markdown: markdown_reader,
+        mac_selection: selection_input,
         geometry_observers,
-        host_requires_std: s.webview
+        host_requires_std: selection_input
+            || s.webview
             || markdown_reader
             || s.markdown_editor
             || s.custom_fonts
@@ -521,10 +545,7 @@ pub(crate) fn select_with_modules(
     let keys = exact_core_plan::native_tables::key_listeners(plan);
     let keyboard = s.key_capture || s.shortcuts || keys.any;
     s.editor_keys = s.field && s.key_capture || keys.editor;
-    s.select_text =
-        s.host_commands && exact_core_plan::any_command(plan, |name, _| name == "selectText");
-    s.replace_text =
-        s.field && exact_core_plan::any_command(plan, |name, _| name == "setRangeText");
+    s.select_text = s.host_commands && command("selectText");
     let can_focus = s.select_text
         || s.replace_text
         || selection::autofocus(plan)
@@ -543,6 +564,7 @@ pub(crate) fn select_with_modules(
                 && exact_core_plan::any_command(plan, |name, _| {
                     matches!(name, "focus" | "blur" | "setRangeText")
                 })));
+    s.archive_plan.mac_replacements = s.worker_engine && s.replace_text;
     s.archive_plan.mac_reader = s.worker_engine && s.webview;
 
     s.worker_font_weights = worker_font_weights(plan);
@@ -593,7 +615,6 @@ pub(crate) fn select_with_modules(
     s.local_drops = selection::local_drops(plan);
     s.spring_links = has_prop(PropId::Springload);
     s.gradient = exact_core_link::plan_uses_gradient(plan);
-    s.text_selection = exact_core_plan::uses_text_selection(plan);
     s.inline_paragraphs = markdown_reader || selection::inline_paragraphs(plan);
     s.prewarm_reader = s.webview && config.prewarm_reader;
     s.reader_messages = crate::reader::listeners(plan, exact_plan::EventKind::Message);

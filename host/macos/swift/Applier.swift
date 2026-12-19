@@ -638,11 +638,7 @@ extension SessionView {
       let extentDirty = whole || dialogsChanged || scrollExtentDirty.contains(id)
       if macosHasDialogs && isExternallyHostedAppDialog(self, id) {
         if let pane = routeOwners.pane(id, node.generation) {
-          let (_, frame, origin, grid) = placement(id, in: snapshot)
-          // AppKit fills a detent even when the dialog's intrinsic content is shorter.
-          var bounds = frame
-          bounds.size.height = max(bounds.height, pane.safeAreaRect.height)
-          _ = placeMacView(view, grid.snapRect(bounds, origin: origin, in: pane), id, snapshot)
+          placeDialog(view, id, snapshot, pane)
         }
         if let box = view as? SceneBoxView { applyAppBoxShadow(box, id, snapshot, self) }
         updateAppScrollExtent(view, snapshot.scrollExtent(id), extentDirty: extentDirty)
@@ -1096,7 +1092,7 @@ extension SessionView {
         paint: snapshot.row(id, .paint), runs: runs)
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
-        MacParagraph.configure(textView, snapshot, id, !inert && !disabled, pointerNone)
+        MacParagraph.configure(self, textView, snapshot, id, !inert && !disabled, pointerNone)
         return z
       }
       configureBoxCommon(linkText, paint: nil)
@@ -1210,6 +1206,14 @@ extension SessionView {
       at = snapshot.parent(pid)
     }
     return (parent ?? self, frame, absOrigin, grid)
+  }
+
+  func placeDialog(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ pane: NSView) {
+    let (_, frame, origin, grid) = placement(id, in: snapshot)
+    // AppKit fills a detent even when the dialog's intrinsic content is shorter.
+    var bounds = frame
+    bounds.size.height = max(bounds.height, pane.safeAreaRect.height)
+    _ = placeMacView(view, grid.snapRect(bounds, origin: origin, in: pane), id, snapshot)
   }
 
   func resnapDescendants(_ id: UInt32, in snapshot: Snapshot) {

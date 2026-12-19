@@ -93,8 +93,10 @@ fn wheel_and_history_follow_the_existing_native_events() {
         assert_eq!(NativeEvent::Resize as u32, 42);
         assert_eq!(NativeEvent::Intersect as u32, 43);
     }
-    assert_eq!(NativeEvent::Wheel as u32, 44);
-    assert_eq!(NativeEvent::HistorySwipe as u32, 45);
+    assert_eq!(NativeEvent::SelectionChange as u32, 44);
+    assert_eq!(NativeEvent::RangeReplacement as u32, 45);
+    assert_eq!(NativeEvent::Wheel as u32, 46);
+    assert_eq!(NativeEvent::HistorySwipe as u32, 47);
 }
 
 #[test]
@@ -132,6 +134,8 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::PointerDown
             | NativeEvent::PointerMove
             | NativeEvent::PointerUp
+            | NativeEvent::SelectionChange
+            | NativeEvent::RangeReplacement
             | NativeEvent::Wheel
             | NativeEvent::HistorySwipe
             | NativeEvent::DragStart
