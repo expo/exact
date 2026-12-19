@@ -45,11 +45,9 @@ pub(super) fn first_word(rule: Lower, word: &str) -> bool {
         Lower::Property(Field::Role) => {
             word.trim().is_empty()
                 || word.split_ascii_whitespace().any(|token| {
-                    token.eq_ignore_ascii_case("img")
-                        || token.eq_ignore_ascii_case("image")
-                        || catalog::ROLES
-                            .iter()
-                            .any(|(name, _)| name.eq_ignore_ascii_case(token))
+                    catalog::ROLES
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case(token))
                 })
         }
         Lower::Property(Field::String(StringProperty::NavigationBar)) if cfg!(exact_native) => {
@@ -151,6 +149,8 @@ fn binding_in<const SELECT: u32>(
                     },
                     false,
                 )),
+                #[cfg(not(exact_core_no_std))]
+                crate::Declaration::Transition(_) => Some(Binding::NoLayout),
                 crate::Declaration::EmptyShadow
                 | crate::Declaration::EmptyAnim(_)
                 | crate::Declaration::Clear => Some(Binding::NoLayout),
@@ -220,18 +220,19 @@ fn binding_in<const SELECT: u32>(
             let original = resolve_theme_literal(plan, theme, crate::literal_value(plan, binding)?);
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
+            let grouped = !binding.written
+                && original.as_str().is_some_and(|s| {
+                    s.starts_with("-exact-grouped-row-inset")
+                        || matches!(
+                            s,
+                            "-exact-grouped-row-padding-end" | "-exact-grouped-label-inset"
+                        )
+                });
             let column = if !binding.written
                 && links.style_column == Some(crate::StyleColumn::Web)
                 && links.admission_host() == crate::AdmissionHost::UIKit
-                && (id == StylePropId::FONT_SIZE
-                    || matches!(
-                        original.as_str(),
-                        Some(
-                            "-exact-grouped-row-inset"
-                                | "-exact-grouped-row-padding-end"
-                                | "-exact-grouped-label-inset"
-                        )
-                    )) {
+                && (id == StylePropId::FONT_SIZE || grouped)
+            {
                 Some(crate::StyleColumn::Ios)
             } else {
                 links.style_column
@@ -240,6 +241,25 @@ fn binding_in<const SELECT: u32>(
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &original, column?))
                 .or_else(|| styles?(plan, binding, &original))?;
+            // Static products link the default length before a host exists. Replace only
+            // its row component, retaining any explicit cardInset in the linked sum.
+            let decl = match (decl, links.uikit_row_inset) {
+                (crate::Declaration::Set(value), Some(inner))
+                    if grouped && column == Some(crate::StyleColumn::Ios) =>
+                {
+                    crate::Declaration::Set(match value {
+                        StyleValue::ControllerPadding(outer, _) => {
+                            StyleValue::ControllerPadding(outer, inner)
+                        }
+                        _ => {
+                            let fixed = value.length(0).ok()??
+                                - crate::presentation::UIKIT_GROUPED_ROW_INSET * 64;
+                            StyleValue::Length(fixed.checked_add(inner)?)
+                        }
+                    })
+                }
+                (decl, _) => decl,
+            };
             match decl {
                 crate::Declaration::Set(v)
                     if links.styles?.missing_environment(id, v).is_some() =>
@@ -280,7 +300,7 @@ pub fn linked_declaration(
     let rule @ Lower::Style(_) = crate::rule_of(b, None)? else {
         return None;
     };
-    let v = code::Scan::scalar(p.code(b.expr))?;
+    let v = code::Scan::scalar(&p.code_at(b.expr))?;
     match binding::<{ crate::STYLED }>(p, b, rule, v, links)? {
         Binding::Linked(_, v) => Some(crate::Declaration::Set(v)),
         Binding::Clear(_) => Some(crate::Declaration::Clear),
@@ -296,7 +316,7 @@ pub fn names_text_style(p: &Plan, b: &exact_plan::BindingsRow, links: crate::Lin
         return false;
     }
     let rule = Lower::Style(StylePropId::FONT_SIZE);
-    match code::Scan::default().literal(p.code(b.expr)) {
+    match code::Scan::default().literal(&p.code_at(b.expr)) {
         Ok(v) => {
             // Every link is held here: this decides whether the product links the names.
             let names = Some(exact_core::style_ir::named::NAMED_STYLES);
@@ -348,7 +368,7 @@ pub(super) fn with_support(
     if links
         .styles
         .and_then(|s| (s.paint?.prepare)(p, s.parse, s.metric, links.style_column))
-        .is_some()
+        .is_some_and(|rows| rows.has_any_row(p))
     {
         return Err("host style rows require a Contract session; use boot".into());
     }
@@ -411,7 +431,7 @@ pub(super) fn scene<const SELECT: u32>(
                 continue;
             }
             let key = binding_name(&b);
-            let v = scan.literal(p.code(b.expr)).map_err(|e| match e {
+            let v = scan.literal(&p.code_at(b.expr)).map_err(|e| match e {
                 code::ExpressionError::Opcode(op) => format!("translation lacks opcode.{op:?}"),
                 code::ExpressionError::Shape => format!("invalid literal expression for {key}"),
             })?;
@@ -449,7 +469,13 @@ pub(super) fn scene<const SELECT: u32>(
             match kind {
                 LayoutKind::Text
                     if links.property_mask & crate::CONTROLS != 0
-                        && nodes.iter().any(|&other| p.node(other).parent == Some(id)) =>
+                        && nodes.iter().any(|&other| p.node(other).parent == Some(id))
+                        && !crate::sites::literal_prop(
+                            p,
+                            &n,
+                            crate::vocab::PropId::SemanticTag,
+                        )
+                        .is_some_and(|tag| p.str(tag) == "time") =>
                 {
                     LayoutKind::Container
                 }

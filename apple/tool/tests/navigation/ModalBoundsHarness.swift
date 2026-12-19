@@ -131,11 +131,17 @@ final class SessionView: UIView {
   { route == 5 ? [.medium(), .large()] : nil }
   func publishWindowActivity() {}
   func drainWindowIntents() {}
+  var split: SplitHost?
   func syncSplitColumns(
-    _ outlet: UInt32, _ entries: [ExactSceneEntry],
+    _ outlet: UInt32, _ entries: [ExactSceneEntry], animatePush: Bool,
     _ build: (ExactSceneEntry) -> UIViewController,
     _ makeNav: (UInt32) -> UINavigationController
-  ) -> Bool { false }
+  ) -> Bool {
+    split?.syncColumns(
+      self, outlet: outlet, entries: entries, animatePush: animatePush, buildController: build,
+      makeNavController: makeNav)
+      ?? false
+  }
   var columns = 1
   func splitColumnCount(_ outlet: UInt32) -> Int { columns }
   func layoutSplitColumns(_ outlet: UInt32) {}
@@ -521,6 +527,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       check(host.posts == 0 && host.refused == nil, "late push completion posted Back")
       let finished = await waitUntil { nav.transitionCoordinator == nil }
       check(finished && nav.viewControllers.count == 3, "push failed to settle")
+      host.checkColumnPush(home, check)
+      let settled = await waitUntil { host.secondary?.transitionCoordinator == nil }
+      check(settled && host.posts == 0, "split push did not settle cleanly")
+      host.checkColumnPop(check)
+      let returned = await waitUntil { host.secondary?.transitionCoordinator == nil }
+      check(returned && host.posts == 0 && host.refused == nil, "split pop posted another Back")
       writeReport(failures: failures)
       return
     }
@@ -771,8 +783,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           && host.interactiveDivergedNavs.isEmpty,
         "modal presented during interactive swipe failed (posts=\(host.posts), mainCount=\(nav.viewControllers.count), modalUp=\(host.modals.navigation[2]?.presentingViewController != nil), refused=\(host.refused ?? "nil"))"
       )
+      let retiring = host.modals.navigation[2]
       syncInstall([home, detail])
-      _ = await waitUntil(timeoutMs: 1000) { host.modals.navigation[2] == nil }
+      let detached = await waitUntil { retiring?.viewIfLoaded?.window == nil }
+      check(detached && host.modals.navigation[2] == nil, "sheet still attached before next swipe")
       await drainPendingMainTurns()
 
       // 6. Concurrent route removal at mid-swipe retains .from content through transition completion/cancellation.
@@ -971,30 +985,30 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         presentation: ScenePresentation.sheet.rawValue, route: 4, modal_group: 2, column: 0)
       host.snapshot = snap
       snap.all = [100, 10, 20, 40, 50, 60, 70, 80]
-      func applyStack(
+      @discardableResult func applyStack(
         _ stack: [ExactSceneEntry], removed: Set<UInt64> = [],
         replacing old: [ExactSceneEntry] = [],
         animate: Bool = true, retireCheck: (() -> Void)? = nil, beforeFinish: (() -> Void)? = nil
-      ) {
+      ) -> Bool {
         snap.entries = stack
         host.entryByNode = Dictionary(uniqueKeysWithValues: stack.map { ($0.node, $0) })
         host.retainDepartingLayers(
           removed, replacing: old, with: snap,
           animated: animate && !UIAccessibility.isReduceMotionEnabled)
         retireCheck?()
-        if animate {
-          UIView.performWithoutAnimation { try! host.presentEntries(animatePush: true) }
+        var retained = false
+        func finish() {
+          retained = !host.departingLayers.isEmpty
           beforeFinish?()
           host.departingLayers.removeAll()
           host.finishPendingPops()
-        } else {
-          UIView.performWithoutAnimation {
-            try! host.presentEntries(animatePush: false)
-            beforeFinish?()
-            host.departingLayers.removeAll()
-            host.finishPendingPops()
-          }
         }
+        UIView.performWithoutAnimation {
+          try! host.presentEntries(animatePush: animate)
+          if !animate { finish() }
+        }
+        if animate { finish() }
+        return retained
       }
 
       // Initial install stays synchronous and keeps interactivePopGestureRecognizer enabled.
@@ -1011,10 +1025,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       check(
         nav.transitionCoordinator == nil && nav.viewControllers.count == 3,
         "multi-route install animated")
-      var replacementRetained = true
-      applyStack([home, detail, other], removed: [next.visit]) {
-        replacementRetained = !host.departingLayers.isEmpty
-      }
+      let replacementRetained = applyStack([home, detail, other], removed: [next.visit])
       check(!replacementRetained, "replacement retained departingLayers unexpectedly")
       check(
         nav.transitionCoordinator == nil && nav.viewControllers.count == 3
@@ -1027,10 +1038,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       check(
         nav.transitionCoordinator == nil && nav.viewControllers.count == 4,
         "suppressed push animated")
-      var suppressedRetained = true
-      applyStack([home, detail, other], removed: [extra.visit], animate: false) {
-        suppressedRetained = !host.departingLayers.isEmpty
-      }
+      let suppressedRetained = applyStack(
+        [home, detail, other], removed: [extra.visit], animate: false)
       check(
         !suppressedRetained, "performWithoutAnimation pop retained departingLayers unexpectedly")
       check(
@@ -1040,10 +1049,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
       // Multi-route pop stays synchronous and does not retain layers.
       applyStack([home, detail, other, extra], animate: false)
-      var multiPopRetained = true
-      applyStack([home, detail], removed: [other.visit, extra.visit]) {
-        multiPopRetained = !host.departingLayers.isEmpty
-      }
+      let multiPopRetained = applyStack([home, detail], removed: [other.visit, extra.visit])
       check(!multiPopRetained, "multi-route pop retained departingLayers unexpectedly")
       check(
         nav.transitionCoordinator == nil && nav.viewControllers.count == 2,
@@ -1129,10 +1135,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           modalNav.transitionCoordinator == nil && modalNav.viewControllers.count == 2,
           "covered modal animated push behind presented controller (coord=\(modalNav.transitionCoordinator != nil), count=\(modalNav.viewControllers.count))"
         )
-        var coveredModalRetained = true
-        applyStack([home, sheet], removed: [sheetDetail.visit]) {
-          coveredModalRetained = !host.departingLayers.isEmpty
-        }
+        let coveredModalRetained = applyStack([home, sheet], removed: [sheetDetail.visit])
         check(
           !coveredModalRetained && modalNav.transitionCoordinator == nil
             && modalNav.viewControllers.count == 1,

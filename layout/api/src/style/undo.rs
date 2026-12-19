@@ -40,6 +40,7 @@ fn self_only_style_change(
         || old_s.leaf_sizing != new_s.leaf_sizing
         || old_s.position != new_s.position
         || old_s.hypothetical_inline != new_s.hypothetical_inline
+        || old_s.rendered_legend != new_s.rendered_legend
         || old_s.size != new_s.size
         || old_s.min_size != new_s.min_size
         || old_s.max_size != new_s.max_size
@@ -59,7 +60,7 @@ fn self_only_style_change(
         || old_s.aspect_ratio != new_s.aspect_ratio
         || old_s.aspect_ratio_content_box != new_s.aspect_ratio_content_box
         || old_s.grid_item != new_s.grid_item
-        || old_s.columns != new_s.columns
+        || old_s.block != new_s.block
         || old_s.absolute_clearance != new_s.absolute_clearance
         || old_s.inset_credit != new_s.inset_credit
         || old_s.resolved_deps != new_s.resolved_deps
@@ -258,11 +259,49 @@ impl SimpleTree {
         style: alloc::rc::Rc<BoxStyle>,
         crossed: &mut Vec<NodeKey>,
     ) -> NodeKey {
+        self.insert_box(parent, computed(style), Some(crossed))
+    }
+
+    pub(crate) fn clear_shared_dependencies(&mut self) {
+        self.shared_deps.clear();
+    }
+
+    // Only a scan that succeeded with an empty table can populate this cache.
+    // Every calculated length reads its entry, so adding entries cannot change a hit.
+    fn known_dimensions(&self, style: &alloc::rc::Rc<BoxStyle>) -> Option<SubtreeDeps> {
+        self.shared_deps
+            .iter()
+            .rev()
+            .find(|(key, _)| key.as_ptr() == alloc::rc::Rc::as_ptr(style))
+            .map(|(_, deps)| *deps)
+    }
+
+    fn dimensions(&mut self, style: &alloc::rc::Rc<BoxStyle>) -> SubtreeDeps {
+        use alloc::rc::Rc;
+        if Rc::strong_count(style) == 1 || !self.calc.expressions.is_empty() {
+            return style.dependencies(&self.calc);
+        }
+        if let Some(deps) = self.known_dimensions(style) {
+            return deps;
+        }
+        let deps = style.dependencies(&self.calc);
+        if self.shared_deps.len() == 8 {
+            self.shared_deps.remove(0);
+        }
+        self.shared_deps.push((Rc::downgrade(style), deps));
+        deps
+    }
+
+    pub(super) fn insert_box(
+        &mut self,
+        parent: Option<NodeKey>,
+        style: alloc::rc::Rc<BoxStyle>,
+        crossed: Option<&mut Vec<NodeKey>>,
+    ) -> NodeKey {
         if let Some(p) = parent {
             self.node(p);
         }
-        let style = computed(style);
-        let deps = style.dependencies(&self.calc);
+        let deps = self.dimensions(&style);
         let mut hints = Self::style_hints(&style, &self.calc, &deps);
         hints.node_flags = Self::compute_node_flags(&style, &self.plain_text, &self.calc, &deps);
         let refusal = style.admission(&self.plain_text, None);
@@ -305,15 +344,26 @@ impl SimpleTree {
                 KeywordUses::default(),
                 self.node(key).keyword_uses(),
             );
-            self.adjust_crossed(
-                Some(p),
-                SubtreeDeps::default(),
-                deps,
-                SubtreeHints::default(),
-                hints,
-                crossed,
-            );
-            self.touch_local(p);
+            if let Some(crossed) = crossed {
+                self.adjust_crossed(
+                    Some(p),
+                    SubtreeDeps::default(),
+                    deps,
+                    SubtreeHints::default(),
+                    hints,
+                    crossed,
+                );
+                self.touch_local(p);
+            } else {
+                self.adjust(
+                    Some(p),
+                    SubtreeDeps::default(),
+                    deps,
+                    SubtreeHints::default(),
+                    hints,
+                );
+                self.touch(p);
+            }
         }
         self.bump_natural_gen();
         key
@@ -336,7 +386,7 @@ impl SimpleTree {
     ) -> StyleChangeKind {
         let style = computed(style);
         let old = self.previous_box_deps(k);
-        let new = style.dependencies(&self.calc);
+        let new = self.dimensions(&style);
         if old == new {
             if let Some(p) = self.parent(k) {
                 let old_s = self.style(k);
@@ -448,6 +498,10 @@ impl SimpleTree {
         }
         let visible = self.unsupported_boxes(k);
         let n = self.node_mut(k);
+        // The fieldset reads this alignment even when the legend keeps its size.
+        if n.style.rendered_legend && n.text_style.text_align != style.text_align {
+            crossed.extend(n.parent);
+        }
         let (before, after) = n.replace_refusal(n.style.admission(&style, n.text_class()));
         n.unsupported_boxes = n.unsupported_boxes - before + after;
         n.text_style = alloc::rc::Rc::new(style);
@@ -713,6 +767,7 @@ impl SimpleTree {
                 && s.position != Position::Sticky
                 && s.writing.mode == WritingMode::HorizontalTb
                 && !s.establishes_columns()
+                && s.size_containment().is_none()
                 && matches!(
                     s.leaf_sizing,
                     crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
@@ -742,7 +797,8 @@ impl SimpleTree {
             deps.available_block -= u32::from(n.has_leaf);
             return deps;
         }
-        n.style.dependencies(&self.calc)
+        self.known_dimensions(&n.style)
+            .unwrap_or_else(|| n.style.dependencies(&self.calc))
     }
 
     pub(crate) fn refresh_node_flags(&mut self, k: NodeKey, known: Option<SubtreeDeps>) {
@@ -785,7 +841,7 @@ impl SimpleTree {
             && s.flex_item_keywords == FlexItemKeywords::default()
             && matches!(s.overflow[0], Overflow::Visible | Overflow::Clip)
             && matches!(s.overflow[1], Overflow::Visible | Overflow::Clip)
-            && s.columns.is_none()
+            && s.block.is_none()
             && deps.percentage[1] == 0
             && deps.calc[1] == 0
             && !s.gap[1].reads_basis(calc);
@@ -794,7 +850,7 @@ impl SimpleTree {
             intrinsic_depends_on_block: u32::from(
                 s.aspect_ratio.is_some()
                     || s.writing.mode != WritingMode::HorizontalTb
-                    || s.columns.is_some()
+                    || s.block.is_some()
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && matches!(
                             s.flex_direction,

@@ -14,7 +14,7 @@ fn plain_flow(s: &BoxStyle, space: &ConstraintSpace) -> bool {
     s.display == Display::Block
         && s.writing == Writing::default()
         && s.aspect_ratio.is_none()
-        && s.columns.is_none()
+        && s.block.is_none()
         && !content_alignment::Alignment::new(s).is_active()
         && plain_align(s.grid_container.justify_items)
         && space.fragmentainer.is_none()
@@ -66,11 +66,7 @@ pub(crate) fn scroll_container(
 pub(crate) fn child_style_ok(s: &BoxStyle) -> bool {
     matches!(s.display, Display::Block | Display::Flex | Display::Grid)
         && s.position == Position::Static
-        && s.float == FloatSide::None
-        && s.clear == ClearSide::None
-        && s.writing == Writing::default()
-        && s.margin.iter().all(|m| *m != LengthValue::Auto)
-        && plain_align(s.grid_item.justify_self)
+        && plain_placement(s)
 }
 
 #[inline]

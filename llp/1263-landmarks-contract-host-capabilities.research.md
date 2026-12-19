@@ -105,6 +105,10 @@ The Info picker only assigns a value. In an iOS trial the app supplied a native 
 
 AppKit exposes a single-choice row through a segmented cell. On macOS, overriding the control’s child lookup prevented identifier assignments to the native segments, even when the override simply forwarded to AppKit. Filtering hidden children at the cell preserved the per-button identifiers and keyboard focus (LLP 1252 D3).
 
+For Info, declare the row as `role="radiogroup"` and each button as `role="radio"`. Bind `aria-checked` to the same value that chooses the panel. The Map and Activities actions only assign that value. Keep their identifiers, 2 to 3 width ratio and 44 point minimum height. This selects the host’s segmented control on both Apple platforms without an app-specific view.
+
+On the iOS 27.2 Duo simulator the two targets still covered 248 points in the column and 342 in the sheet. The edge taps and end restoration in R82 passed. Choose Activities before folding, tap it again in the sheet and check that Activities stays visible. On macOS, narrow the window from 1100 to 390 points with Activities selected, choose Map in the sheet and widen it again. The column showed the map and its Location row. These observations cover a choice with one selected value. A tab whose second press performs an action still needs that press.
+
 ### R13. What belongs to a Mac grouped card?
 
 Measure a grouped form twice, once on the window and once in an attached sheet. Hide the scroll background and sample the centre of the card away from text, corners and separators. On macOS 27.2.1 a transparent capture of a 410 × 385 point form at 1× gave black at 8/255 opacity in light appearance and white at 8/255 in dark appearance in both windows.
@@ -360,7 +364,7 @@ In Favorites, begin at 900 by 700, scroll 91 points and repeat the resize. The h
 
 On a 375 by 667 point phone simulator, open the mountain detail from the gallery and rotate. Width alone admitted a 320 point sidebar, leaving 347 points for the detail and removing Back. With the session’s compact horizontal trait, the detail took all 667 points. Its title began at x 26 and measured 589 points wide, matching the reference. Rotating back restored a 297 point title at x 26. Back returned to the gallery after a selection and to the root after a direct launch.
 
-The last location row remained reachable in the sheet in both orientations. On the dual-screen simulator the open inspector’s 280 point scroll view transferred to a 374 point sheet scroll view when folded and returned to 280 on reopening. These checks cover navigation and geometry. Picker height still differs.
+The last location row remained reachable in the sheet in both orientations. On the dual-screen simulator the open inspector’s 280 point scroll view transferred to a 374 point sheet scroll view when folded and returned to 280 on reopening. These checks cover navigation and geometry. R82 measures the picker’s touch targets and the row on a second fold.
 
 ### R53. The name and footprint of Back
 
@@ -553,6 +557,79 @@ Replay the seven original cases that name macOS in separate AppKit windows. At 3
 Use the five transfer schedules from R80. Read the committed collection order both immediately after inserting 1018 and after the data settles. The same 1001, 1018, 1021 prefix appeared both times. Leaving Favorites closed its gap. Moving 1012 put it between 1001 and 1021. Collection 1003 cleared its highlight after receiving 1016, offered a JPEG file promise and refused a duplicate. Dropping on its page mounted the tile.
 
 All seven cases passed and each rejected one changed expectation at the intended line. The diagnostic build used the same resources as the standard build. It supplied items to the destination callbacks and read committed state. With no pasteboard server, the two text refusals used a local `NSPasteboardItem` at the host insertion boundary. Neither changed state. These checks leave system pasteboard delivery, gesture recognition and map imagery unmeasured.
+
+### R82. A shorter inspector can hide a chosen row
+
+On the iOS 27.2 Duo simulator, open `card-1016`, tap Info and leave Map selected. Fold the 951 by 669 point window to 466 by 678. Scroll to the end of the sheet, reopen the device and fold it again without touching the list. Measure the signed distance from the bottom of the Location row to the bottom of `info-map`. A negative value places the row’s lower edge outside the visible list. A hit test alone can report success there.
+
+| Distance in points | First sheet | After scrolling | Open inspector | Second sheet |
+|---|---:|---:|---:|---:|
+| Reference at `7fdeb616b` | −50.7 | 60.7 | 46.7 | −50.7 |
+| Port at `dd90767a4b` | −50.0 | 58.3 | 80.3 | 58.3 |
+
+The reference returned to the start. The port kept the reader at the end in both presentations. To distinguish restoration from following the end, repeat with a 69 point scroll. The inspector could show 33 points of travel. Folding restored all 69. Repeat once more and scroll back 26 points in the inspector. Both the sheet and inspector then showed 7 points of travel. A new choice supersedes the saved distance (LLP 1263.001 D1).
+
+The picker in the port measured 44 points high in both presentations, compared with 34.3 in the reference. Tap 21 points above and below the center of each segment before folding, in the sheet and after reopening. Each tap switched the visible list. These checks cover settled positions and touch targets on the simulator. They do not measure the transition on hardware.
+
+### R83. Does the list move with the sheet?
+
+Open `card-1016`, tap Info and keep Map selected. On the iPhone 17 Pro simulator (402 by 874 points, iOS 27.2), leave the list at the start. On the SE simulator (375 by 667, iOS 26.5), first drag the list up 36 points at 70 points per second and hold for half a second. Both builds scrolled 24.5 points.
+
+Start 29 points above the picker center. Drag down 132 points at 210 points per second, hold for 0.9 seconds, then release. After the sheet returns, repeat with 500 points on the larger phone and 410 on the SE to dismiss it. Compare the reference at `7fdeb616b` with the port at `d50600ddf8` using the radio group from R12.
+
+In the screen recording, find the top edge of the sheet across its flat center. Measure down to the top of the white card surrounding the map and to the top of the selected segment by its contrast with the adjacent segment. Count the recorded frames from the first downward movement through cancellation and the second drag while the sheet edge stays above y = 241 points. Distances in the last two columns are display pixels.
+
+| Simulator and build | Frames | Sheet top at rest and at the first hold (pt) | Card | Selection |
+|---|---:|---:|---:|---:|
+| 17 Pro reference, 3× | 184 | 62 → 184⅓ | 334–335 | 58–60 |
+| 17 Pro port, 3× | 151 | 62 → 184 | 333–334 | 58–59 |
+| SE reference, 2× | 136 | 30 → 152 | 174–175 | 38–40 |
+| SE port, 2× | 160 | 30 → 152 | 173–174 | 38–40 |
+
+Within each run the card moved at most one pixel relative to the sheet. After cancellation, the picker, list, map and Location frames returned to their starting rectangles, including the scrolled position. After dismissal, XCTest reported Info as hittable again. Recording samples establish relative motion only. They cannot count layout passes or establish a frame rate.
+
+### R84. The same text edge can hide different card margins
+
+Open the same Info sheet on both phones with both runtimes, leaving the list at the start. Compare the leading edge of Location with a separate UIKit sheet presenting an inset-grouped table in a navigation controller. Use a default header and a value cell with its default content configuration. Read the table's horizontal layout margin and the cell's content margin separately. All distances below are points in left-to-right layout at the default text size.
+
+| iOS | Width | Table margin | Cell inset | UIKit heading and label | Reference label | Port label |
+|---|---:|---:|---:|---:|---:|---:|
+| 26.5 | 375 | 16 | 16 | 32 | 32 | 36 |
+| 26.5 | 402 | 20 | 16 | 36 | 32 | 36 |
+| 27.2 | 375 | 16 | 20 | 36 | 36 | 36 |
+| 27.2 | 402 | 16 | 20 | 36 | 36 | 36 |
+
+The controller minimum was 16 in all four cases. On the wider phone, switching runtimes moved the card and its inner inset in opposite directions. The label stayed put. The map has its own 20-point padding and began at 36 in both builds throughout.
+
+The fixed 20-point row inset in LLP 1263.004 D5 misses the SE label by four points on iOS 26.5. Using 16 throughout iOS 26.5 would still leave the wider table's outer margin unresolved. A fresh inset-grouped `UITableView` reported the measured inner distance in `separatorInset.left` before attachment at widths 0, 375 and 402. Its unattached layout margins did not predict the card edge. Check the two distances independently when replacing the fixed inset. Preserve authored padding and measure the mounted table separately from the controller minimum.
+
+### R85. Measure the cell separately from the controller
+
+Repeat R84 with the inset-grouped table inside a child controller and then as a subview of an ordinary view. Both arrangements gave the same label origins as the table controller. The separator inset of a fresh table predicted the inner margin in each case.
+
+Read that metric on the host (LLP 1263.004 D5). In the R83 release case the SE assertion at 32 points failed at 36 with the fixed inset. With the host reading, Location began at 32 on both iOS 26.5 phones and 36 on the 402-point phone on iOS 27.2. The map kept its authored padding and began at 36 throughout. A cancelled dismissal preserved the label frame. All three label origins match the reference.
+
+On the 402-point phone on iOS 26.5 the separate UIKit table still places the label four points farther in. The table uses 20 for its outer margin. The contract follows the controller minimum of 16 (LLP 1263.004 D6). Changing the inner inset to compensate would misalign the cell with its own card.
+
+### R86. Which native list matches a full-width grouped section?
+
+In the pushed list check, push Detail and place a UIKit collection view with an inset-grouped list layout in the same controller at the same frame. Give a list cell its default text configuration. Compare the card width with the cell width, the text inset with the cell’s content margin and both the first label and its heading with the cell’s text edge. Check the opening scroll offset and navigation bar separately.
+
+In both the grouped list and plain scroll view, the content must fit in the window but overflow the space below the bar. Otherwise a misplaced initial scroll position can go undetected. Size the plain content from the viewport height. The list requires a finite set of row heights, so choose one by window height. Check both inequalities after layout.
+
+These measurements in points agreed within half a point in both release and development builds.
+
+| Simulator | iOS | Card width | Inner inset | Heading and row start |
+|---|---|---:|---:|---:|
+| SE | 26.5 | 343 | 16 | 32 |
+| 17 Pro | 26.5 | 370 | 16 | 32 |
+| 17 Pro | 27.2 | 370 | 20 | 36 |
+| Duo folded | 27.1 | 362 | 20 | 40 |
+| Duo open | 27.1 | 847 | 20 | 40 |
+
+On the 402-point phone on iOS 26.5 the collection list and the reference agree. The table in R84 has a different outer margin. Forcing `cardInset=20` in the pushed case narrowed the card to 362 points and moved both labels to 36. The check rejected all three changes and accepted the unchanged 16-point inner inset.
+
+Keep the controller minimum for the full-width case (LLP 1263.004 D6). A partially inset list needs a separate comparison. On the same phone on iOS 27.2, moving each edge of a native collection list inward by eight points kept its label at 36. Moving each edge inward by 16 points placed the label at 44. The two Duo measurements cover settled postures.
 
 ## Confidence and exit criteria
 

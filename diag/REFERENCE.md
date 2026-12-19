@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry.
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry. Contract compiler IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/README.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -292,6 +292,8 @@ No diagnostic has that id. usage, error; emitted by cli.
 ```text
 `exact explain <id>` takes an id from the diagnostic table. `exact explain`
 lists them. When the word is close to an id, the record suggests it.
+For examples of compiler ids in brackets, such as `[type-unknown-name]`,
+see contract/reference/DIAGNOSTICS.md.
 
 Failing input:
   $ exact explain cli.unknown-verbb
@@ -731,8 +733,10 @@ Contract compiler check reported an error. finding, error; emitted by cli.
 ```text
 `exact check` runs the full multi-file Contract compiler (`parse`, `types`,
 `analyze`, `assert`, `lower`) and reports every error with its authored range
-and structured fixes (LLP 1223.003 D2). Machine-applicable edits apply directly
-with `exact check app.contract --json | exact fix -`.
+and structured fixes (LLP 1223.003 D2). Look up the compiler id in brackets,
+such as `[type-unknown-name]`, in contract/reference/DIAGNOSTICS.md for
+examples. Machine-applicable edits apply directly with
+`exact check app.contract --json | exact fix -`.
 
 Failing input:
   --- app.contract
@@ -785,6 +789,7 @@ Failing input:
     view:
       text("Title", aria-level=2)
   $ exact check --strict app.contract
+exact build ios --release --plan --strict
 
 Its record:
   warning[check.warning] finding: Contract compiler check reported a warning
@@ -1216,6 +1221,11 @@ without writing them (LLP 1172.024 V4). A fact is false only with a
 counterexample a fresh session replayed to the state the walk reached: its
 inputs from launch, and the checkpoint they reach. Replay them in a session
 that has no other journal, and change the app so the fact holds there.
+
+For `exact test`, each finding names the test and the failed check. The
+first finding shows the test's recorded inputs and final checkpoint if
+any input ran. The test can continue after a failed check. Rerun it with
+the same fixtures and compare the app's state at that step.
 
 Failing input:
   --- app.contract
@@ -2134,9 +2144,10 @@ It has no machine-applicable fix: its fixes are steps to complete.
 Code signing is unavailable on this host. environment, error; emitted by cli.
 
 ```text
-Apple `/usr/bin/codesign` is available on macOS only (`LLP 1242` D3). Pass
-`--unsigned` on Linux or non-Mac hosts to emit a deterministic unsigned `.app`
-bundle and `entitlements.plist` for external signing.
+For a stamped iOS development bundle, macOS uses `/usr/bin/codesign`. On Linux
+set `EXACT_IOS_SIGNER` to the path of `rcodesign` or install it on `PATH`.
+Pass `--unsigned` to emit the `.app` and `entitlements.plist` for external
+signing (LLP 1242 D3).
 
 Failing input:
   --- signing-unavailable

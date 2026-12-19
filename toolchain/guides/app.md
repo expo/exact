@@ -37,7 +37,8 @@ Contract HUD, and `exact build web` adds the world only when `web_worlds` in
 to build the HUD and the world together. The `app-store` and `play` plans report
 `permits_native_code_ota: false`: a store release takes no compiled Rust
 through an update, so a change to a game's simulation ships as a new store
-build. The initial Android Play product has no world renderer.
+build. The [Play worker](store.md#prepare-on-a-trusted-checkout) packages
+the Android renderer when the app declares a world.
 
 ## Opt a build into signed updates
 
@@ -102,10 +103,21 @@ On iOS and macOS, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 
-Only Linux supplies release details through `exactDelivery()`. In live
-mode, a Linux app can offer an update when `staged` is true and switch
-to it with `deliveryActivate()`. On iOS, Android and macOS, `exact check`
-accepts both calls, but the fields keep their default values and the
-command has no effect. See
-[Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
-for the host table and an example.
+On iOS, the installed host checks the staged plan before opening it.
+If the host refuses the plan, it quarantines the release and tries the
+last good release on the same launch. If that release is unavailable or
+also fails the check, the app opens the embedded build.
+
+The iOS host skips this check for apps that declare an `origin`
+collection, use a Rust data crate (`data/Cargo.toml`) to draw a `canvas`
+or run the engine off the main thread.
+
+On iOS, a Check Now button can call `deliveryCheck()` with the same
+configuration. Read `checkStatus`, `staged` and the running `seq`
+through `exactDelivery()`.
+
+Linux also supplies the version and build number. In live mode, a Linux
+app can offer an update when `staged` is true and switch to it with
+`deliveryActivate()`. That command has no effect on iOS, Android or
+macOS. See [Read the app's release](../../modules/BUILTINS.md#read-the-apps-release)
+for iOS and Linux examples.

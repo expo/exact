@@ -8,7 +8,7 @@ use alloc::collections::BTreeSet;
 
 pub struct Styles<'a> {
     region: u32,
-    fields: Vec<(Field, BindingsId, Option<Rc<[Step]>>)>,
+    fields: Vec<(Field, BindingsId, Option<ExecBody>)>,
     dynamic: Vec<usize>,
     scratch: exact_core_eval::Scratch,
     _forest: core::marker::PhantomData<&'a Forest>,
@@ -62,12 +62,13 @@ impl Forest {
             || p.node(NodesId(id))
                 .bindings
                 .iter()
-                .any(|id| !Self::invariant(p.code(p.binding(id).expr)))
+                .any(|id| !Self::invariant(&p.code_at(p.binding(id).expr)))
         {
             return None;
         }
         // Only pure reads may be probed before the ordinary render.
-        let mut code = exact_plan::bytes::Reader::new(p.code(guard.subject));
+        let subject = p.code_at(guard.subject);
+        let mut code = exact_plan::bytes::Reader::new(&subject);
         while !code.is_empty() {
             use Opcode::*;
             match exact_core_eval::instruction(&mut code).ok()?.0 {
@@ -77,12 +78,13 @@ impl Forest {
                 _ => return Option::None,
             }
         }
-        let ExecBody::Steps(steps) = self.region_exec(p, branch).ok()?.subject else {
+        let subject = self.region_exec(p, branch).ok()?.subject;
+        if matches!(subject, ExecBody::Literal(_)) {
             return None;
-        };
+        }
         Some(EmptyGuard {
             region,
-            steps,
+            subject,
             scratch: Default::default(),
             reads: BTreeSet::new(),
         })
@@ -106,10 +108,10 @@ impl Forest {
             if !matches!(fe.field, Field::Style(..) | Field::HostStyle(_)) {
                 return None;
             }
-            let steps = if !Self::invariant(p.code(p.binding(fe.binding).expr)) {
+            let steps = if !Self::invariant(&p.code_at(p.binding(fe.binding).expr)) {
                 layout |= matches!(fe.field, Field::Style(..));
                 dynamic.push(i);
-                Some(self.bodies.borrow().steps(fe.body)?.clone())
+                Some(self.bodies.borrow().entry(fe.body)?.clone())
             } else {
                 None
             };
@@ -127,7 +129,7 @@ impl Forest {
 
 pub struct EmptyGuard {
     region: u32,
-    steps: Rc<[Step]>,
+    subject: ExecBody,
     scratch: exact_core_eval::Scratch,
     reads: BTreeSet<usize>,
 }
@@ -169,7 +171,7 @@ impl EmptyGuard {
         };
         core::mem::swap(outer, &mut self.reads);
         let mut frame = super::super::Item::row(scope, Some(self.region), item, index);
-        let value = self.scratch.run(&self.steps, p, &mut frame);
+        let value = self.subject.run_with(&mut self.scratch, p, &mut frame);
         core::mem::swap(scope.reads().unwrap(), &mut self.reads);
         let keep = matches!(value, Ok(Value::Bool(false))) && self.reads == *prior;
         self.reads.clear();
@@ -184,8 +186,10 @@ impl Styles<'_> {
             .iter()
             .filter_map(|&i| {
                 let (_, id, ref body) = self.fields[i];
-                let body = body.as_deref()?;
-                let number = exact_core_eval::row_number(p.code(p.binding(id).expr), body)?;
+                let ExecBody::Steps(body) = body.as_ref()? else {
+                    return None;
+                };
+                let number = exact_core_eval::row_number(&p.code_at(p.binding(id).expr), body)?;
                 Some((id, number))
             })
             .collect()
@@ -247,7 +251,10 @@ impl Styles<'_> {
             }
             let value = match numbers.iter().find(|(id, _)| *id == bid) {
                 Some((_, number)) => number(p, &mut frame, item),
-                None => self.scratch.run(body.as_deref().unwrap(), p, &mut frame),
+                None => body
+                    .as_ref()
+                    .unwrap()
+                    .run_with(&mut self.scratch, p, &mut frame),
             }
             .map_err(|e| e.at(ReadSite::Binding(bid)))?;
             let Value::Number(number) = exact_core_eval::one_nan(value) else {
@@ -281,7 +288,7 @@ pub struct LeafBindingPlan {
     pub stored_len: usize,
     pub primary_count: usize,
     pub bindings: Vec<LeafBinding>,
-    primary_bodies: Vec<(BindingsId, Rc<[Step]>)>,
+    primary_bodies: Vec<(BindingsId, ExecBody)>,
 }
 
 impl Forest {
@@ -292,8 +299,8 @@ impl Forest {
         declaration: u32,
         p: &Plan,
     ) -> Option<LeafBindingPlan> {
-        if self.stateful
-            || !p.theme.is_empty()
+        if !p.theme.is_empty()
+            || !p.node(NodesId(declaration)).handlers.is_empty()
             || !self.tree.children(Group::Node(declaration)).is_empty()
         {
             return None;
@@ -312,7 +319,7 @@ impl Forest {
                 Site::Node(id) if id == declaration => break,
                 Site::Branch(branch_region) => {
                     let r = &p.regions[branch_region as usize];
-                    if r.kind != RegionKind::When || code_reads_external(p.code(r.subject)) {
+                    if r.kind != RegionKind::When || code_reads_external(&p.code_at(r.subject)) {
                         return None;
                     }
                     let next = r
@@ -351,7 +358,7 @@ impl Forest {
             }
             if !reuses_previous {
                 primary_count += 1;
-                primary_bodies.push((fe.binding, self.bodies.borrow().steps(fe.body)?.clone()));
+                primary_bodies.push((fe.binding, self.bodies.borrow().entry(fe.body)?.clone()));
             }
             bindings.push(LeafBinding {
                 field_index,
@@ -389,7 +396,7 @@ impl Forest {
     ) -> Result<Option<usize>, Trap> {
         fn eval_nested_when(
             branches: &[u32],
-            primary_bodies: &[(BindingsId, Rc<[Step]>)],
+            primary_bodies: &[(BindingsId, ExecBody)],
             p: &Plan,
             scope: &mut dyn Scope,
             scratch: &mut exact_core_eval::Scratch,
@@ -401,10 +408,10 @@ impl Forest {
                 return eval_nested_when(rest, primary_bodies, p, &mut inner, scratch, budget, out);
             }
             for (bid, body) in primary_bodies {
-                let v = scratch
-                    .run(body, p, scope)
+                let v = body
+                    .run_with(scratch, p, scope)
                     .map_err(|e| e.at(ReadSite::Binding(*bid)))?;
-                if budget.charge(v.text_len(), body).is_err() {
+                if budget.charge_pc(v.text_len(), body.return_pc()).is_err() {
                     return Ok(false);
                 }
                 out.push(exact_core_eval::one_nan(v));
