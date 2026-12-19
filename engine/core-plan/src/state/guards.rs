@@ -218,7 +218,7 @@ pub(super) fn check_all_tabs<const DATA: bool>(
     let Some(routes) = state.routes.as_ref() else {
         return TabGuardVerdict::Allow;
     };
-    let mut saw_hold = false;
+    let mut verdict = TabGuardVerdict::Allow;
     for tab in &router.tabs {
         for entry in &tab.stack {
             let Some(ridx) = route_index(routes, &entry.name) else {
@@ -226,16 +226,12 @@ pub(super) fn check_all_tabs<const DATA: bool>(
             };
             match eval_route_rules::<DATA>(plan, state, changes, settled, ridx) {
                 SingleVerdict::Allow => {}
-                SingleVerdict::Hold => saw_hold = true,
+                SingleVerdict::Hold => verdict = TabGuardVerdict::Hold,
                 SingleVerdict::Redirect(_) => return TabGuardVerdict::Redirect,
             }
         }
     }
-    if saw_hold {
-        TabGuardVerdict::Hold
-    } else {
-        TabGuardVerdict::Allow
-    }
+    verdict
 }
 
 fn tab_root_name(table: &routes::Table, mut idx: usize) -> Option<&str> {
