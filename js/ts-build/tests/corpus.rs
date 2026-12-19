@@ -1016,3 +1016,55 @@ fn mounted_source_errors_name_the_authored_file() {
         },
     );
 }
+
+/// `contract build` runs this driver without a dependency root. A workspace that
+/// installs its packages beside the app's parent must still resolve them.
+#[test]
+fn driver_without_a_dependency_root_resolves_workspace_packages() {
+    use std::fs;
+    let Some(_) = resolve_tools_or_skip("driver_workspace_packages") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let workspace = tmp.path().canonicalize().unwrap();
+    let app = workspace.join("app");
+    let package = workspace.join("node_modules/shared-word");
+    fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export const word = \"workspace-word\";\n",
+    )
+    .unwrap();
+    with_source(
+        &app,
+        r#"
+import { word } from "shared-word";
+export function countLetters(text: string) { return text.length + word.length }
+"#,
+        |req| {
+            let mut driver = Command::new(env!("CARGO_BIN_EXE_exact-ts-build"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let request = serde_json::json!({
+                "app_dir": req.app_dir, "contract_dts": req.contract_dts,
+                "sources": req.expected_sources, "dep_root": null,
+                "dev": false, "skip_typecheck": false
+            });
+            driver
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(request.to_string().as_bytes())
+                .unwrap();
+            let response = driver.wait_with_output().unwrap();
+            assert!(response.status.success());
+            let files: Result<[String; 3], serde_json::Value> =
+                serde_json::from_slice(&response.stdout).unwrap();
+            let [module, _, _] = files.unwrap();
+            assert!(module.contains("workspace-word"));
+        },
+    );
+}
