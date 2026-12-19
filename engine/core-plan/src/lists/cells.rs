@@ -8,7 +8,7 @@ use crate::{RegionLinks, StyleColumn};
 use core::any::Any;
 use exact_core::keyed::tree::Node;
 use exact_core::scene_delta::Field;
-use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleRule, StyleValue};
+use exact_core::style_ir::{StylePropId as P, StyleRule, StyleValue};
 use exact_core_eval::Trap;
 
 // The same bits select the static rules and the fields of each rendered occurrence.
@@ -75,15 +75,15 @@ pub(crate) fn rules(p: &Plan, id: NodesId, host: &crate::Links, out: &mut Vec<St
             P::BOX_SIZING => StyleValue::Keyword(1),
             _ => StyleValue::Length((inset.unwrap_or(0.0) * 64.) as i32),
         };
-        out.push(StyleRule {
-            selector: Default::default(),
-            specificity: 0,
-            order: out.len() as u32,
-            property,
-            operand: StyleOperand::Implied(value),
-        });
+        crate::tags::implied(out, property, value);
     }
 }
+
+fn mask_for(fields: &[(u32, u8)], id: u32) -> Option<u8> {
+    let at = fields.binary_search_by_key(&id, |&(d, _)| d).ok()?;
+    Some(fields[at].1)
+}
+
 type Program = Box<dyn Any>;
 struct Cells {
     program: Program,
@@ -97,11 +97,8 @@ impl Cells {
     }
     fn apply(&self, nodes: &mut [Node<Value>]) {
         for node in nodes {
-            if let Ok(at) = self
-                .fields
-                .binary_search_by_key(&node.declaration, |&(d, _)| d)
-            {
-                for prop in properties(self.fields[at].1) {
+            if let Some(mask) = mask_for(&self.fields, node.declaration) {
+                for prop in properties(mask) {
                     let value = match prop {
                         P::SHRINK => Value::Number(0.0),
                         P::BOX_SIZING => Value::str("border-box"),
@@ -130,33 +127,28 @@ pub(crate) fn select(
     program: Program,
 ) -> (RegionLinks, Program) {
     let inset = host_inset(host);
-    let lists: Vec<(u32, u8)> = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.node_type == NodeType::List as u8)
-        .filter_map(|(i, _)| {
-            let f = parent_flags(p, NodesId(i as u32), host, inset.is_some());
-            (f != 0).then_some((i as u32, f))
-        })
-        .collect();
+    let mut lists = Vec::new();
+    for (i, node) in p.nodes.iter().enumerate() {
+        if node.node_type == NodeType::List as u8 {
+            let mask = parent_flags(p, NodesId(i as u32), host, inset.is_some());
+            if mask != 0 {
+                lists.push((i as u32, mask));
+            }
+        }
+    }
     if lists.is_empty() {
         return (links, program);
     }
     let parent = p.layout_parents();
-    let fields: Vec<(u32, u8)> = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.arm.is_some())
-        .filter_map(|(i, node)| {
-            let at = lists
-                .binary_search_by_key(&parent(&node)?.0, |&(id, _)| id)
-                .ok()?;
-            let m = node_mask(p, NodesId(i as u32), lists[at].1);
-            (m != 0).then_some((i as u32, m))
-        })
-        .collect();
+    let mut fields = Vec::new();
+    for (i, node) in p.nodes.iter().enumerate().filter(|(_, n)| n.arm.is_some()) {
+        if let Some(mask) = parent(&node).and_then(|id| mask_for(&lists, id.0)) {
+            let mask = node_mask(p, NodesId(i as u32), mask);
+            if mask != 0 {
+                fields.push((i as u32, mask));
+            }
+        }
+    }
     if fields.is_empty() {
         return (links, program);
     }
