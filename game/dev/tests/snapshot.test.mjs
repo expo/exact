@@ -16,9 +16,19 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildCacheKey, devCacheRoot, snapshotCargoEnv } from '../build-cache.mjs';
+import { fakeGame } from './games.mjs';
+import { loadPageShellOptions } from '../loop.mjs';
+import {
+  buildCacheKey,
+  compileNativeCandidate,
+  compileSchemaCandidate,
+  compileWasmCandidate,
+  devCacheRoot,
+  generateSchemaSource,
+  snapshotCargoEnv,
+} from '../build-cache.mjs';
 import { readGame, resolvedPackages } from '../line.mjs';
-import { captureSnapshot, copyGenerationArtifacts } from '../snapshot.mjs';
+import { captureSnapshot, copyGenerationArtifacts, ignoredPreview } from '../snapshot.mjs';
 
 const ENGINE = resolve(import.meta.dir, '../../..');
 const STARTER = join(ENGINE, 'game/starter/2d');
@@ -34,6 +44,50 @@ afterEach(() => {
 });
 
 describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', () => {
+  test('implicit HTML uses the frozen filesystem spelling without losing exact resource names', () => {
+    const game = fakeGame(makeTemp('preview-'));
+    const snap = makeTemp('preview-copy-');
+    mkdirSync(join(game.dir, 'web'));
+    writeFileSync(join(game.dir, 'web/Index.html'), 'course');
+    const options = { pageFiles: new Set(['web/Index.html']) };
+    const { page } = captureSnapshot(game, snap, options);
+    expect(page.get('web/Index.html').toString()).toBe('course');
+    if (existsSync(join(game.dir, 'web/index.html'))) expect(page.get('web/index.html')?.toString()).toBe('course');
+    else expect(page.has('web/index.html')).toBe(false);
+  });
+
+  test('preview checks the descriptor at its filesystem spelling', async () => {
+    const game = fakeGame(makeTemp('preview-'));
+    const launch = await loadPageShellOptions(game.dir);
+    const snap = makeTemp('preview-copy-');
+    writeFileSync(join(game.dir, 'Page.mjs'), 'export default { keys: { KeyT: "turn" } };');
+    const freeze = () => captureSnapshot(game, snap, launch);
+    if (existsSync(join(game.dir, 'page.mjs'))) expect(freeze).toThrow(/page.mjs.*restart/);
+    else expect(freeze).not.toThrow();
+    const source = 'export default { files: ["Page.mjs"] };';
+    writeFileSync(join(game.dir, 'Page.mjs'), source);
+    const { descriptor } = await loadPageShellOptions(game.dir);
+    const check = captureSnapshot(game, snap, { descriptor, pageFiles: new Set(['Page.mjs']) });
+    expect(check.page.get('Page.mjs').toString()).toBe(source);
+  });
+
+  test('the root Cargo output cannot silently swallow an ordinary file', () => {
+    const game = fakeGame(makeTemp('preview-'));
+    writeFileSync(join(game.dir, 'target'), 'data');
+    expect(() => captureSnapshot(game, makeTemp('preview-copy-'))).toThrow(/target.*directory/);
+  });
+
+  test('a linked descriptor cannot masquerade as an absent one', async () => {
+    const game = fakeGame(makeTemp('preview-'));
+    const launch = await loadPageShellOptions(game.dir);
+    const snap = makeTemp('preview-copy-');
+    captureSnapshot(game, snap, launch);
+    writeFileSync(join(game.dir, 'other.mjs'), 'export default { keys: { KeyT: "turn" } };');
+    symlinkSync('other.mjs', join(game.dir, 'page.mjs'));
+    expect(() => captureSnapshot(game, snap, launch)).toThrow(/page.mjs.*ordinary file/);
+    await expect(loadPageShellOptions(game.dir)).rejects.toThrow(/page.mjs.*ordinary file/);
+  });
+
   test('workspace-member snapshot synthesizes standalone Cargo.toml with engine symlink and preserves mtimes', async () => {
     const cache = makeTemp('exact-snap-');
     const snapDir = join(cache, 'snapshot');
@@ -79,18 +133,26 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
     writeFileSync(join(work, 'b.txt'), 'keep');
     const fakeGame = { dir: work, own: true, engine: ENGINE, name: 'demo' };
 
-    for (const name of ['engine', 'dist', 'target']) {
+    for (const name of ['engine', 'dist', 'dist-kept', 'target']) {
+      expect(ignoredPreview(`tests/${name}/main.rs`)).toBe(false);
       mkdirSync(join(work, 'tests', name), { recursive: true });
       writeFileSync(join(work, 'tests', name, 'main.rs'), '#[test] fn catches() { panic!() }');
     }
     for (const name of ['web/node_modules', 'web/target', 'web/.git', 'tests/fixture/target']) {
+      expect(ignoredPreview(`${name}/cached`)).toBe(true);
       mkdirSync(join(work, name), { recursive: true });
       writeFileSync(join(work, name, 'cached'), 'generated');
     }
+    mkdirSync(join(work, 'assets'));
+    for (const name of ['target', 'dist', 'backup.DS_Store']) {
+      writeFileSync(join(work, 'assets', name), 'page');
+      expect(ignoredPreview('assets/' + name)).toBe(false);
+    }
     const s1 = captureSnapshot(fakeGame, snapDir);
     expect(existsSync(join(snapDir, 'web'))).toBe(false);
+    expect(readFileSync(join(snapDir, 'assets/target'), 'utf8')).toBe('page');
     expect(existsSync(join(snapDir, 'tests/fixture/target'))).toBe(false);
-    for (const name of ['engine', 'dist', 'target']) {
+    for (const name of ['engine', 'dist', 'dist-kept', 'target']) {
       expect(readFileSync(join(snapDir, 'tests', name, 'main.rs'), 'utf8')).toContain('fn catches');
     }
     // Live edit + restore does not mutate the already-captured snapshot bytes until next capture.
@@ -313,6 +375,29 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
     expect(res.files).toEqual([join(gen1, 'fixture.wasm')]);
     rmSync(built);
     expect(readFileSync(join(gen1, 'fixture.wasm'))).toEqual(Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+  });
+
+  test('only the preview schema skips optimization, including the first run', async () => {
+    const snapshotDir = makeTemp('preview schema ');
+    const calls = [];
+    const inputs = {
+      game: { name: 'demo', dir: snapshotDir },
+      snapshotDir,
+      targetDir: join(snapshotDir, 'target'),
+      spawn(args) {
+        calls.push(args);
+        return { stdout: 'schema', stderr: '', exited: Promise.resolve(0) };
+      },
+    };
+    expect((await generateSchemaSource(inputs)).schemaSource).toBe('schema');
+    expect((await compileSchemaCandidate(inputs)).ok).toBe(true);
+    await compileWasmCandidate(inputs);
+    await compileNativeCandidate(inputs);
+    const schema = ['--manifest-path', join(snapshotDir, 'Cargo.toml'), '--example', 'schema', '--quiet', '--config', 'profile.dev.opt-level=0'];
+    expect(calls[0]).toEqual(['cargo', 'run', ...schema]);
+    expect(calls[1]).toEqual(['cargo', 'build', ...schema]);
+    expect(calls[2]).not.toContain('--config');
+    expect(calls[3]).not.toContain('--config');
   });
 
   test('buildCacheKey and devCacheRoot stay strictly outside game/ and preserve cargoEnv isolation', () => {
