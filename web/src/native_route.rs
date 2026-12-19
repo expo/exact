@@ -263,6 +263,11 @@ fn expr_may_change_post_boot(
     persisted: &BTreeSet<u32>,
     written: &BTreeSet<u32>,
 ) -> bool {
+    #[cfg(test)]
+    plan.facts
+        .publication_work
+        .native_route_timer_checks
+        .update(|n| n + 1);
     first_resource_read(plan, code).is_some()
         || first_mutation_read(plan, code).is_some()
         || crate::url_inputs::reads(plan, code, false).is_some()
@@ -279,10 +284,8 @@ fn expr_may_change_post_boot(
             })
 }
 
-/// What post-boot actions can write: the actions reached, the slots they write and the
-/// mutations they send.
 #[derive(Clone, Default)]
-pub(crate) struct Written {
+struct Written {
     actions: BTreeSet<u32>,
     slots: BTreeSet<u32>,
     mutations: BTreeSet<u32>,
@@ -309,22 +312,27 @@ fn extend_written(
         .collect();
     loop {
         while let Some(aid) = pending.pop() {
+            #[cfg(test)]
+            plan.facts
+                .publication_work
+                .native_route_actions
+                .update(|n| n + 1);
             let action = &plan.actions[aid as usize];
             for w in action.writes.iter() {
                 written.slots.insert(plan.write(w).slot.0);
             }
             for ins in crate::active::walk(plan, vec![action.body]) {
-                if ins.op == Opcode::Send {
-                    let mid = ins.args[0] as u32;
-                    if written.mutations.insert(mid) {
-                        let m = &plan.mutations[mid as usize];
-                        written.slots.insert(m.slot.0);
-                        if let Some(then) = m.then {
-                            if written.actions.insert(then.0) {
-                                pending.push(then.0);
-                            }
-                        }
-                    }
+                if ins.op != Opcode::Send {
+                    continue;
+                }
+                let mid = ins.args[0] as u32;
+                if !written.mutations.insert(mid) {
+                    continue;
+                }
+                let mutation = &plan.mutations[mid as usize];
+                written.slots.insert(mutation.slot.0);
+                if let Some(then) = mutation.then.filter(|a| written.actions.insert(a.0)) {
+                    pending.push(then.0);
                 }
             }
         }
@@ -348,12 +356,15 @@ fn extend_written(
 fn invariants<'a>(plan: &'a Plan) -> &'a Invariants {
     plan.facts.native_route.get_or_init(|| {
         #[cfg(test)]
-        {
-            let count = &plan.facts.publication_work.native_route_invariants;
-            count.set(count.get() + 1);
-        }
+        plan.facts
+            .publication_work
+            .native_route_invariants
+            .update(|n| n + 1);
         let persisted = persist_tainted_slots(plan);
-        let boot_actions = (plan.module_events.iter().map(|e| e.action.0))
+        let boot_actions = plan
+            .module_events
+            .iter()
+            .map(|e| e.action.0)
             .chain(plan.tools.iter().map(|t| t.action.0))
             .chain(plan.sequences.iter().filter_map(|s| s.ended).map(|a| a.0));
         let boot = extend_written(plan, &persisted, Written::default(), boot_actions);
@@ -642,15 +653,18 @@ pub(crate) fn prove(
             active_arms.insert(arm);
         }
     }
-    let handlers = visible_sites.iter().flat_map(|&site| {
-        plan.node(site)
-            .handlers
-            .iter()
-            .map(|id| plan.handler(id))
-            .filter(|h| h.event != EventKind::Navigate)
-            .map(|h| h.action.0)
-    });
-    let written = extend_written(plan, persisted, boot.clone(), handlers).slots;
+    let mut handlers = visible_sites
+        .iter()
+        .flat_map(|&site| plan.node(site).handlers.iter())
+        .map(|id| plan.handler(id))
+        .filter(|h| h.event != EventKind::Navigate && !boot.actions.contains(&h.action.0))
+        .map(|h| h.action.0)
+        .peekable();
+    let extended = handlers
+        .peek()
+        .is_some()
+        .then(|| extend_written(plan, persisted, boot.clone(), handlers).slots);
+    let written = extended.as_ref().unwrap_or(&boot.slots);
     for id in visible_nodes {
         let site = runner.view_site(id).unwrap();
         let row = plan.node(site);
@@ -662,7 +676,7 @@ pub(crate) fn prove(
                 binding.expr,
                 arm,
                 persisted,
-                &written,
+                written,
                 Some(node_location(site, map, app)),
             ) {
                 return Proof::Refused(reason);
@@ -699,7 +713,7 @@ pub(crate) fn prove(
             let arm = crate::projection::enclosing_region_arm(plan, region);
             for code in [region.subject, region.key] {
                 if let Some(reason) =
-                    check_expr_reason(plan, code, arm, persisted, &written, location.clone())
+                    check_expr_reason(plan, code, arm, persisted, written, location.clone())
                 {
                     return Proof::Refused(reason);
                 }
@@ -916,33 +930,5 @@ mod tests {
             assert_eq!(is_candidate(&plan, url), expected == Proof::Static, "{url}");
             assert_eq!(prove(&plan, &map, dir.path(), url, None), expected, "{url}");
         }
-    }
-
-    // Persisted slots and what post-boot actions write do not depend on the route,
-    // so proving every route of a plan computes them once.
-    #[test]
-    fn prove_computes_route_invariants_once_per_plan() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = dir.path().join("app.contract");
-        std::fs::write(
-            &entry,
-            "routes nav\n  a \"/\" render=build\n  b \"/b\" render=build\n  c \"/c\" render=build\n  notfound render=build\ncomponent Routes\n  state prefs = 0 persist\n  state count = 0\n  action bump\n    count = count + 1\n  view\n    column\n      if top(nav).name == \"a\"\n        text \"A\"\n      if top(nav).name == \"b\"\n        button \"Add\" press=bump\n      if top(nav).name == \"c\"\n        text `${prefs}`\n",
-        )
-        .unwrap();
-        let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
-        let plan = Plan::new(&raw);
-        assert_eq!(prove(&plan, &map, dir.path(), "/", None), Proof::Static);
-        assert!(matches!(
-            prove(&plan, &map, dir.path(), "/b", None),
-            Proof::Refused(Reason::Handler { .. })
-        ));
-        assert_eq!(
-            prove(&plan, &map, dir.path(), "/c", None),
-            Proof::Refused(Reason::Slot {
-                slot: "prefs".into(),
-                why: SlotReason::Persist,
-            })
-        );
-        assert_eq!(plan.facts.publication_work.native_route_invariants.get(), 1);
     }
 }

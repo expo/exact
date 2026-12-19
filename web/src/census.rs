@@ -39,6 +39,8 @@ pub(crate) struct PublicationWork {
     pub(crate) count_publication_handlers: bool,
     pub(crate) route_candidates: std::cell::Cell<usize>,
     pub(crate) native_route_invariants: std::cell::Cell<usize>,
+    pub(crate) native_route_actions: std::cell::Cell<usize>,
+    pub(crate) native_route_timer_checks: std::cell::Cell<usize>,
     pub(crate) inline_timer_tables: bool,
     pub(crate) name_guard_evaluations: std::cell::Cell<usize>,
     pub(crate) name_guard_selections: std::cell::Cell<usize>,
