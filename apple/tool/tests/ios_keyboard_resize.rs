@@ -1309,6 +1309,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "unchanged keyboard reclaimed a manual scroll",
         ),
         (
+            "keyboard_focused_selection",
+            "guard field !== prior,",
+            "guard false, field !== prior,",
+            "expanding search lost the selection",
+        ),
+        (
             "keyboard_selection",
             "field.selectedTextRange = range",
             "field.selectedTextRange = nil",
@@ -1328,8 +1334,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_steal",
-            "host.textInputPermitsEdit(field), KeyboardHost.firstResponder(in: window) == nil,",
-            "host.textInputPermitsEdit(field),",
+            "KeyboardHost.firstResponder(in: window) == nil, field.becomeFirstResponder()",
+            "field.becomeFirstResponder()",
             "sidebar took focus from another editor",
         ),
         (
