@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 
 /** Replay whole and incremental publications through the production decoder. */
 object ListPlacementTest {
-    private class Trace {
+    private class Trace(autoDrain: Boolean = true) {
         val scene = SceneState()
         val reports = mutableListOf<ListReport>()
         val writes = mutableListOf<Float>()
@@ -15,7 +15,10 @@ object ListPlacementTest {
         var viewport = 200f
 
         init {
-            scene.placements.attach({ reports.add(it) }) { writes.add(it.scrollY) }
+            scene.placements.attach({ report ->
+                reports.add(report)
+                if (autoDrain && report.resting) scene.placements.delivered(scene, report)
+            }) { writes.add(it.scrollY) }
         }
 
         fun publish(
@@ -62,6 +65,54 @@ object ListPlacementTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        // The owner can revoke a run after its scene reached the UI.
+        // Keep the clip still until that report and its publication have drained.
+        for (returning in listOf(false, true)) with(Trace(autoDrain = false)) {
+            extent = 8000f
+            publish()
+            val drag = Any()
+            node.scrollY = 1800f
+            begin(drag)
+            if (!returning) node.scrollY = 1950f
+            publish(1, 1, 3040f)
+            node.scrollY = if (returning) 2001f else 2050f
+            scene.placements.move(scene, node, force = true)
+            if (returning) {
+                node.scrollY = 1800f
+                scene.placements.move(scene, node, force = true)
+            }
+            val held = node.scrollY
+            scene.placements.rest(scene, 7, drag)
+            val finish = reports.last()
+            check(node.scrollY == held && answers().isEmpty()) { "stale displacement applied before owner drain" }
+            publish(requestsOnly = true)
+            scene.placements.delivered(scene, finish)
+            check(node.scrollY == held && answers().isEmpty() && writes.isEmpty())
+        }
+
+        // No publication is necessary when the run survives. A callback
+        // from a previous lift cannot apply it under the next finger.
+        with(Trace(autoDrain = false)) {
+            publish()
+            val first = Any()
+            begin(first)
+            publish(1, 1, 100f)
+            node.scrollY = 80f
+            scene.placements.rest(scene, 7, first)
+            val retired = reports.last()
+            val next = Any()
+            begin(next)
+            scene.placements.delivered(scene, retired)
+            check(node.scrollY == 80f && answers().isEmpty())
+            scene.placements.rest(scene, 7, next)
+            val finish = reports.last()
+            check(node.scrollY == 80f && answers().isEmpty())
+            scene.placements.delivered(scene, finish)
+            scene.placements.delivered(scene, finish)
+            check(node.scrollY == 180f && writes == listOf(180f))
+            check(answers().single().applied == 100f)
+        }
+
         with(Trace()) {
             publish(1)
             reports.clear()

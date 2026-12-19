@@ -305,8 +305,12 @@ class ExactActivity : PageActivity() {
                 if (h == 0L) return@post
                 if (report.sequence == null) scrollWakeCount += 1
                 report.send(h, nowMs())
-                drainOwner()
-                if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
+                if (report.resting) {
+                    drainOwnerAndNotifyUi { scene.placements.delivered(scene, report) }
+                } else {
+                    drainOwner()
+                    if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
+                }
             }
         }) { node ->
             val sheet = if (::dialogHost.isInitialized) dialogHost.sheetCanvasFor(node) else null
