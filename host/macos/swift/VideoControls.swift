@@ -7,12 +7,9 @@ func macVideoKeyView(_ view: NSView) -> NSView? {
 
 // AVKit can make an inline button the responder without asking its player view.
 func macVideoBlocksFocus(_ responder: NSResponder?) -> Bool {
-  var view = responder as? NSView
-  while let current = view {
-    if let video = current as? SceneVideoView {
-      return video.disabled || video.isHiddenOrHasHiddenAncestor
-    }
-    view = current.superview
+  guard let view = responder as? NSView else { return false }
+  for case let video as SceneVideoView in sequence(first: view, next: \.superview) {
+    return video.disabled || video.isHiddenOrHasHiddenAncestor
   }
   return false
 }
