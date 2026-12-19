@@ -122,6 +122,14 @@ refuse lost matches by name, and the ordinary replay names new matches.
   ratios use measured leaves. A matching `::before` rule stays in the browser
   reading and generates no layout child on a replaced element.
   [HTML §15.3.3–15.3.7](https://html.spec.whatwg.org/multipage/rendering.html#flow-content)
+
+  HTML elements named with two or more lowercase ASCII words joined by
+  hyphens start with inline display. The admitted scripts cannot register
+  custom elements. An in-flow flex item becomes block-level, while its
+  children can remain inline. In a 120 px flex column, two items with
+  equal growth and automatic bases of 40 and 20 px take 70 and 50 px.
+  [CSS Display §2.7](https://drafts.csswg.org/css-display/#transformations) ·
+  [CSS Flexbox §4](https://www.w3.org/TR/css-flexbox-1/#flex-items)
 - **Replaced elements.** [The dimension reader](tests/replaced.rs) supplies
   natural sizes and ratios for supported `img`, `canvas` and `svg` elements.
   An `img` with an empty `src` and no `alt`, `width` or `height` attributes
@@ -852,14 +860,20 @@ refuse lost matches by name, and the ordinary replay names new matches.
   documents retain the labels and must fit the viewport.
   [CSS Grid 2 §8.5](https://www.w3.org/TR/css-grid-2/#auto-placement-algo) ·
   [CSS Grid 2 §11](https://www.w3.org/TR/css-grid-2/#alignment)
-- **Anonymous blocks in the body.** Text directly in the body can move a
+- **Anonymous blocks in the body.** Text and plain `br` elements can move a
   block-level flex or grid container without changing its internal layout.
-  The solver can leave those lines unmeasured when the root and body are
-  unstyled and every visible child element of the body is a relatively
-  positioned block-level flex or grid container. Checks may observe border-box
-  sizes below the body and offsets from ancestors within these containers.
-  Floats, out-of-flow boxes, generated boxes and scripted mutations exclude
-  this case. Both browser documents retain the text and must fit the viewport.
+  Require an unstyled root and body. Every other visible child element of
+  the body must be a block-level flex or grid container.
+
+  Leave the lines unmeasured only for checks inside relatively positioned
+  boxes below the body. A check can read the box's own border-box size.
+  An offset requires a positioned ancestor, which can be the container
+  or an item inside it. For example, 25% left padding on a positioned
+  flex item in a 240 px row places its child 60 px from the item's left
+  padding edge, regardless of how many lines precede the row.
+  Exclude floats, out-of-flow boxes, generated boxes, scripted changes,
+  sticky offset checks, later-sibling selectors and an existing harness log.
+  Both browser documents retain the text and breaks and must fit the viewport.
   [CSS 2 §9.2.1.1](https://www.w3.org/TR/CSS22/visuren.html#anonymous-block-level)
 - **Vertical alignment.** Inline blocks, inline grids and inline flex containers
   accept `vertical-align: baseline`, `top` and `bottom`. The line solver aligns
