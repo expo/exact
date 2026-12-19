@@ -181,19 +181,6 @@ where
         self.view.places_lists = on.then_some(pixel);
     }
 
-    /// A host report of a list's position, in core's frame: the host has not yet
-    /// applied every displacement core published.
-    #[cfg(exact_native)]
-    fn report_list(&mut self, node: u32, offset: f64, maximum: Option<f64>) -> Option<f64> {
-        if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
-            return None;
-        }
-        let (pixel, max) = (self.view.places_lists?, maximum?);
-        let session = self.session.as_mut()?;
-        let id = self.view.numbers.resolve(&session.reader(), node)?;
-        Some(session.report_list(id, offset, max, self.view.scroll_live, pixel))
-    }
-
     /// A host's answer to a list's placement request, as
     /// `sequence epoch run applied offset cancelled` (LLP 1172.002.001 D2).
     #[cfg(exact_native)]
@@ -398,7 +385,6 @@ where
                 if let Some(position) = native {
                     at = position.offset;
                 }
-                let reaches = at > maximum && !matches!(motion, ScrollMotion::End);
                 // AppKit owns the clip while a gesture runs. A settled jump to
                 // the end can instead follow the final measurement, provided
                 // the landing cannot request another page.
@@ -418,8 +404,15 @@ where
                     _ => WindowTarget::Anchor,
                 };
                 let shift = native.and_then(|_| session.list_shift(id));
+                let session = self.session.as_mut().ok_or(Verdict::Ended)?;
+                // The listener sees the host clip. Only row selection includes
+                // the displacement the host has yet to apply.
+                #[cfg(exact_native)]
+                if let (Some(limit), Some(pixel)) = (native_maximum, self.view.places_lists) {
+                    at = session.report_list(id, at, limit, self.view.scroll_live, pixel);
+                }
                 let mut maximum = maximum;
-                if remeasures && reaches {
+                if remeasures && at > maximum && !matches!(motion, ScrollMotion::End) {
                     // Measure the current rows before clamping a jump to a stale extent.
                     let (window, _) = session.window_position(id).ok_or(Verdict::AppRefused)?;
                     self.scroll_window(id, WindowTarget::Anchor, window, writes)?;
@@ -428,7 +421,9 @@ where
                         .observed_window_position(id)
                         .ok_or(Verdict::AppRefused)?;
                     maximum = measured;
-                    at = native.map_or_else(|| apply(offset, maximum), |p| p.offset);
+                    if native_maximum.is_none() {
+                        at = apply(offset, maximum);
+                    }
                     if !at.is_finite() {
                         return Err(Verdict::AppRefused);
                     }
@@ -728,10 +723,6 @@ where
             return Verdict::Dropped;
         };
         let completed = record.phase == exact_scene::Phase::Completed as u32;
-        #[cfg(exact_native)]
-        let offset = self
-            .report_list(record.node, offset, maximum)
-            .unwrap_or(offset);
         let range = maximum.map(|limit| (limit, completed));
         match self.scroll(record.node, ScrollMotion::Offset(offset), range, writes) {
             Ok(Some(_)) => {}

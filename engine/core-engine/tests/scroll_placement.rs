@@ -1036,6 +1036,32 @@ fn a_pending_page_of_short_rows_reaches_the_bottom_of_the_live_port() {
 }
 
 #[test]
+fn a_listener_observes_the_native_clip_while_the_landing_uses_the_new_extent() {
+    let source = source("scroll=moved", 200)
+        .replace(
+            "  action jump",
+            "  state seen = 0\n  action moved(x: number, y: number)\n    seen = y\n  action jump",
+        )
+        .replace("text \"Jump\"", "text \"Jump\" testId=`seen-${seen}`");
+    let mut lab = Lab::from_source(&source, Some(0.));
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(7400., 7800.);
+    lab.run_press("page");
+    lab.scroll(7480., 7800.);
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 3040.);
+    assert!(lab.mounted("item-187"), "live clip");
+    assert!(lab.mounted("item-263"), "corrected clip");
+    assert!(lab.mounted("seen-7480"), "native scroll listener");
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(7480., 10840.);
+    lab.answer(row, 3040., 10520.);
+    lab.scroll(10520., 10840.);
+    assert!(lab.mounted("item-263"));
+    assert!(!lab.mounted("item-187"));
+}
+
+#[test]
 fn a_short_step_before_publication_preserves_the_anchor() {
     let mut lab = Lab::long("");
     lab.engine.set_scroll_interactive(true);
