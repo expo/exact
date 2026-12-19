@@ -22,7 +22,8 @@ async function fixture(body) {
     await writeFile(module, 'module');
     await script('arch', '[ "$*" = "-x86_64 /usr/bin/true" ] && [ "$FAULT" != unavailable ]\n');
     await script('cargo', `case "$*" in *--target*x86_64*) leg=${x86};; *) leg=${machine()};; esac
-      history=$(printf '%s\\n' "$*" | sed -n 's/.* -- \\([a-z]*\\) .*/\\1/p')
+      while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done
+      history=$2
       [ "$history" != write ] || exit 0
       echo "$leg $history" >> "$TRACE"
       if [ "$leg" = "${x86}" ]; then
@@ -64,11 +65,15 @@ test('architecture comparisons require agreement from executable x86 and both Wa
   check(await run('', []));
   const skipped = await run('', [], source => source.replace('if (ran)', 'if (false)'));
   assert.throws(() => check(skipped), /deep-equal/);
-  for (const fault of ['x86-missing', 'x86-empty', `${x86} run`, 'wasm32 run', 'wasm32-optimized run']) {
-    const bad = await run(fault, []);
-    assert.notEqual(bad.code, 0, `${fault} mutation was accepted`);
-    if (fault.startsWith('wasm32')) assert.match(bad.err, /hashes first differ at tick 0/);
-  }
+}));
+
+test.each(['x86-missing', 'x86-empty', `${x86} run`, 'wasm32 run', 'wasm32-optimized run'])('architecture comparison refuses %s', fault => fixture(async run => {
+  const bad = await run(fault, []);
+  assert.notEqual(bad.code, 0, `${fault} mutation was accepted`);
+  if (fault.startsWith('wasm32')) assert.match(bad.err, /hashes first differ at tick 0/);
+}));
+
+test('an unavailable x86 target fails only when required', () => fixture(async run => {
   const optional = await run('unavailable', []);
   assert.equal(optional.code, 0, optional.err);
   assert.match(optional.out, /did-not-run=x86_64-apple-darwin/);
@@ -83,13 +88,16 @@ test('each history on every architecture must match the uninterrupted pins', () 
     assert.equal(good.out, `0 0x1234 0x5678\narchitecture-status ran-and-agreed=${legs.join(',')} did-not-run=none\nhistory-status ran-and-agreed=uninterrupted,loaded,restarted on-each-of=${legs.join(',')}\n`);
   };
   check(await run());
-  for (const leg of legs) for (const history of ['loaded', 'restarted']) {
+  const one = await run('', ['--histories'], source => source.replace("['loaded', 'restarted']", '[]'));
+  assert.throws(() => check(one), /deep-equal/);
+}));
+
+test.each(legs)('changed pins in a loaded or restarted history fail on %s', leg => fixture(async run => {
+  for (const history of ['loaded', 'restarted']) {
     const bad = await run(`${leg} ${history}`);
     assert.notEqual(bad.code, 0, `${history} on ${leg} was accepted`);
     assert(bad.err.startsWith(`the ${history} history differs from the uninterrupted one on ${leg}\nuninterrupted:\n0 0x1234 0x5678\n${history}:\n0 0x9999 0x5678\n`), bad.err);
   }
-  const one = await run('', ['--histories'], source => source.replace("['loaded', 'restarted']", '[]'));
-  assert.throws(() => check(one), /deep-equal/);
 }));
 
 test('the architecture status self-check refuses helpers changed to accept everything', () => fixture(async run => {
