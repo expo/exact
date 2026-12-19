@@ -420,7 +420,7 @@ test('the complete root journey matches runner checkpoints and native cold heads
       }
     });}
     expect(data.frames.length).toBe(35);await compare();
-    for(const[name,from,to]of [['computed router top','l0.stack.at(-1)','routeTop()'],['email selection API','&&node.selectionEnd)node.setSelectionRange',')node.setSelectionRange'],['closed interval owner','if(k!==t.k)','if(k!==null&&k!==t.k)'],['scalar assignment','write(1,finite((s1+1)','write(1,finite((s1+2)'],['cold slot handoff','Object.hasOwn(regionState.slots,1)','false']]){const source=dataSources(site),seed=s=>s.replaceAll(from,to);expect(source.includes(from),name+' applies').toBe(true);await expect(compare(seed),name+' is refused').rejects.toThrow();console.info('root journey seed refused: '+name);}
+    for(const[name,from,to]of [['computed router top','l0.stack.at(-1)','routeTop()'],['email selection API','&&node.selectionEnd)node.selectionEnd=0',')node.selectionEnd=0'],['closed interval owner','if(k!==t.k)','if(k!==null&&k!==t.k)'],['scalar assignment','write(1,finite((s1+1)','write(1,finite((s1+2)'],['cold slot handoff','Object.hasOwn(regionState.slots,1)','false']]){const source=dataSources(site),seed=s=>s.replaceAll(from,to);expect(source.includes(from),name+' applies').toBe(true);await expect(compare(seed),name+' is refused').rejects.toThrow();console.info('root journey seed refused: '+name);}
     async function submitHandoff(change){mutate=seededPublication(site,change);await page(`(${countDoors.toString()})();`,async p=>{
       await p.call('Page.navigate',{url:new URL('/form',server.url).href});
       await fixtureReady(p,'cold form submit',"self.doors>0&&!!document.querySelector('[data-testid=reply-address]')?._submitRun");
