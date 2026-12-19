@@ -95,3 +95,91 @@ pub fn apple_access(
     }
     Ok(result)
 }
+
+pub struct AppleProvider {
+    pub schema: ModuleSchema,
+    pub access: AppleAccess,
+    pub temporary_files: bool,
+    pub directory: PathBuf,
+    pub sources: Vec<PathBuf>,
+}
+
+/// Select sources and grants from the same slice. The tool supplies the
+/// media schema because provider packages themselves depend on this crate.
+pub fn apple_provider(
+    app: &Path,
+    target: Target,
+    plan: &exact_plan::Plan,
+    id: &str,
+    root: &Path,
+    media_schema: fn() -> ModuleSchema,
+) -> Result<AppleProvider, String> {
+    let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
+    let (schema, folder, sources) = if recording {
+        let schema = recorder(plan, id, media_schema())?;
+        let folder = root.join("modules/packages/media/swift");
+        let sources = ["ExactMedia.swift", "RecordingProvider.swift"].map(|name| folder.join(name));
+        (schema, folder, sources.into())
+    } else {
+        let schema = load(app, id, target)?;
+        let folder = app.join("modules").join(slug(id)?);
+        let mut sources = Vec::new();
+        for item in &schema.slices[0].contributions {
+            if let BundleContribution::AdapterSources {
+                target: selected,
+                paths,
+            } = item
+            {
+                if *selected == target {
+                    sources.extend(paths.iter().map(|path| folder.join(path)));
+                }
+            }
+        }
+        (schema, folder, sources)
+    };
+    let access = apple_access(app, &schema.package_id, target, &schema.slices[0].grants)?;
+    let temporary_files = recording
+        || (target == Target::Ios
+            && access
+                .names
+                .iter()
+                .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
+    Ok(AppleProvider {
+        schema,
+        access,
+        temporary_files,
+        directory: folder.join(target.as_str()),
+        sources,
+    })
+}
+
+/// Only the linked audio operations share the Swift call carrier. Verify the
+/// declaration before generating the decoder for the recorded reply.
+fn recorder(
+    plan: &exact_plan::Plan,
+    id: &str,
+    mut schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    use media::{AUDIO, START, STOP};
+    use sha2::{Digest, Sha256};
+    let declaration = include_bytes!("../../../registry/declarations/media.json");
+    let request = format!("schema:{AUDIO}:{:x}", Sha256::digest(declaration));
+    for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
+        if !row.send
+            || row.live
+            || plan.str(row.request) != request
+            || !matches!(plan.str(row.declared), START | STOP)
+        {
+            return Err(
+                "Recompile the recording operations with the installed media schema".into(),
+            );
+        }
+    }
+    schema.slices.retain(|s| s.name == AUDIO);
+    schema
+        .operations
+        .retain(|op| matches!(op.name.as_str(), START | STOP));
+    schema.streams.clear();
+    schema.views.clear();
+    Ok(schema)
+}

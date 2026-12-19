@@ -1,6 +1,6 @@
 //! App-owned Swift packages (LLP 1172.008.003 D2–D5).
 use crate::{root, run_swift, strings};
-use exact_module_schema::{codegen, local, BundleContribution, Target};
+use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -136,33 +136,6 @@ pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages,
     resolve_packages(plan, app, target, result).map_err(general)
 }
 
-/// Only the linked audio operations share the Swift call carrier. Verify the
-/// declaration before generating the decoder for the recorded reply.
-fn recorder(plan: &Plan, id: &str) -> Result<exact_module_schema::ModuleSchema, String> {
-    use exact_pkg_media::{AUDIO, START, STOP};
-    let mut schema = exact_pkg_media::schema();
-    let declaration = include_bytes!("../../../../../modules/registry/declarations/media.json");
-    let request = format!("schema:{AUDIO}:{}", contract::plan_digest(declaration));
-    for row in plan.modules.iter().filter(|m| plan.str(m.package) == id) {
-        if !row.send
-            || row.live
-            || plan.str(row.request) != request
-            || !matches!(plan.str(row.declared), START | STOP)
-        {
-            return Err(
-                "Recompile the recording operations with the installed media schema".into(),
-            );
-        }
-    }
-    schema.slices.retain(|s| s.name == AUDIO);
-    schema
-        .operations
-        .retain(|op| matches!(op.name.as_str(), START | STOP));
-    schema.streams.clear();
-    schema.views.clear();
-    Ok(schema)
-}
-
 fn resolve_packages(
     plan: &Plan,
     app: &Path,
@@ -175,19 +148,15 @@ fn resolve_packages(
         .into_values()
         .filter(|id| id.starts_with("local/"))
     {
-        let recording =
-            target == Target::Ios && local::provider_interface(id) == exact_pkg_media::PACKAGE_ID;
-        let (schema, folder) = if recording {
-            (
-                recorder(plan, id)?,
-                root().join("modules/packages/media/swift"),
-            )
-        } else {
-            (
-                local::load(app, id, target)?,
-                app.join("modules").join(local::slug(id)?),
-            )
-        };
+        let mut provider =
+            local::apple_provider(app, target, plan, id, &root(), exact_pkg_media::schema)?;
+        let schema = provider.schema;
+        if cfg!(test)
+            && schema.package_id == local::media::PACKAGE_ID
+            && app == root().join("modules/packages/media/tests/ios")
+        {
+            provider.sources.push(app.join("AudioInput.swift"));
+        }
         let module = codegen::pascal_slug(&schema.package_id);
         let stem = module.strip_prefix("Local").unwrap_or(&module);
         if let Some(first) = seen.insert(module.clone(), id) {
@@ -195,14 +164,8 @@ fn resolve_packages(
                 "Swift target {module} belongs to both {first} and {id}"
             ));
         }
-        let access =
-            local::apple_access(app, &schema.package_id, target, &schema.slices[0].grants)?;
-        result.temporary_files |= recording
-            || (target == Target::Ios
-                && access
-                    .names
-                    .iter()
-                    .any(|g| matches!(g.as_str(), "fs.read" | "fs.write")));
+        let access = provider.access;
+        result.temporary_files |= provider.temporary_files;
         result.purposes.extend(access.purposes);
         result.callbacks.extend(access.schemes);
         let grants = access
@@ -211,26 +174,6 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut sources = Vec::new();
-        if recording {
-            sources.push(folder.join("ExactMedia.swift"));
-            sources.push(folder.join("RecordingProvider.swift"));
-            #[cfg(test)]
-            if app == root().join("modules/packages/media/tests/ios") {
-                sources.push(app.join("AudioInput.swift"));
-            }
-        }
-        for item in &schema.slices[0].contributions {
-            if let BundleContribution::AdapterSources {
-                target: selected,
-                paths,
-            } = item
-            {
-                if *selected == target {
-                    sources.extend(paths.iter().map(|path| folder.join(path)));
-                }
-            }
-        }
         let mut bindings =
             codegen::generate_swift6(&schema, &schema.slices[0].name, "ExactModules")?.content;
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
@@ -242,10 +185,6 @@ fn resolve_packages(
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
         result.views |= !schema.views.is_empty();
-        result.calls |= !schema.operations.is_empty()
-            || !schema.published_values.is_empty()
-            || !schema.streams.is_empty()
-            || schema.views.iter().any(|v| !v.commands.is_empty());
         for decl in &schema.views {
             let tag = local::view_tag(id, &decl.name);
             writeln!(
@@ -322,14 +261,15 @@ fn resolve_packages(
                 grants: grants.clone(),
             });
         }
-        result.graph.select(&folder.join(target.as_str()))?;
+        result.graph.select(&provider.directory)?;
         result.providers.push(Provider {
             module,
-            sources,
-            directory: folder.join(target.as_str()),
+            sources: provider.sources,
+            directory: provider.directory,
             bindings,
         });
     }
+    result.calls |= !result.operations.is_empty() || !result.commands.is_empty();
     result
         .routes
         .retain(|scheme, _| !result.callbacks.contains(scheme));

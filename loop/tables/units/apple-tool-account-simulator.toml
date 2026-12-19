@@ -25,7 +25,6 @@ paths = [
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
   "modules/apple-runtime/ExactAppModules.swift",
-  "modules/registry/declarations/media.json",
   "scene/tables/scene.json",
   "session/ios/src",
   "session/ios/tests/nested_paging/placements.contract",

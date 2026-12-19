@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 pub mod media;
 
 mod apple;
-pub use apple::{apple_access, bind_ios_calls, provider_interface, AppleAccess};
+pub use apple::{
+    apple_access, apple_provider, bind_ios_calls, provider_interface, AppleAccess, AppleProvider,
+};
 mod linux;
 pub use linux::{linux_access, LinuxAccess};
 mod parse;
