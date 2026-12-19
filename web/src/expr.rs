@@ -51,7 +51,6 @@ const ACTION: &str = "an action's parameter or effect, lowered into the page's t
 const GEOMETRY: &str = "an action's layout read; the page carries no layout reader";
 const INTL: &str =
     "the runner's format tables; the page's Intl output is not yet compared with them";
-const ROUTER: &str = "a router move the route shell does not lower yet";
 const NATIVE: &str = "a native host's command or attributes, with no web carrier";
 
 /// The disposition of operation `op`.
@@ -141,7 +140,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Map | F::Filter => Refused("never a call: the compiler writes the Map and Filter operations"),
         F::Push | F::Replace | F::Go | F::Open | F::Reset | F::Stack | F::Top | F::Depth | F::SearchParam | F::EncodeRouteSegment
         | F::Fragment | F::Back | F::Select => Elsewhere("a route function, lowered by routes::call where the page carries a router; compared by the routes check"),
-        F::Params => Refused(ROUTER),
+        F::Params => Refused("the route shell does not collect parameter values across visits"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),

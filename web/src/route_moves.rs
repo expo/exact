@@ -1,4 +1,10 @@
 use crate::plan::Plan;
+use exact_plan::Stdlib;
+
+fn shortens(f: Stdlib) -> bool {
+    use Stdlib::{Back, Go, Open, Reset, Select};
+    matches!(f, Back | Go | Open | Select | Reset)
+}
 
 #[derive(Default)]
 pub(crate) struct Operations {
@@ -9,31 +15,33 @@ pub(crate) struct Operations {
     pub(super) shorten: bool,
     pub(super) saved: bool,
     pub(super) store: bool,
+    pub(super) depth: bool,
+    pub(super) needs_stack: bool,
 }
 
 pub(crate) fn operations(plan: &Plan) -> Operations {
     use exact_plan::{
         Opcode,
-        Stdlib::{self, Back, Go, Open, Replace, Reset, Select},
+        Stdlib::{Back, Replace, Reset, Select},
     };
     let calls = plan.facts.route_ops.get_or_init(|| {
         let mut ops = Operations::default();
         let router = plan.router.map(|id| u64::from(id.0));
         plan.each_code(&mut |code| {
-            if ops.back && ops.replace && ops.select && ops.reset && ops.shorten && ops.saved {
-                return;
-            }
             let instructions = exact_plan::bytecode::instructions(plan.code(code))
                 .flatten()
                 .collect::<Vec<_>>();
             for op in &instructions {
                 if op.op == Opcode::Call {
                     let call = Stdlib::from_wire(op.args[0] as u8);
+                    ops.depth |= call == Some(Stdlib::Depth);
+                    ops.needs_stack |=
+                        call == Some(Stdlib::Stack) || crate::regions::changes_router(plan, op);
                     ops.back |= call == Some(Back);
                     ops.replace |= call == Some(Replace);
                     ops.select |= call == Some(Select);
                     ops.reset |= call == Some(Reset);
-                    ops.shorten |= matches!(call, Some(Back | Go | Open | Select | Reset));
+                    ops.shorten |= call.is_some_and(shortens);
                 }
             }
             if let Some(router) = router.filter(|router| {
@@ -88,7 +96,7 @@ pub(super) fn stores_live(
     allow_shrinking: bool,
 ) -> Option<()> {
     use RouterOperand::*;
-    use exact_plan::{Opcode as O, Stdlib};
+    use exact_plan::Opcode as O;
     let mut stack: Option<Vec<RouterOperand>> = Some(Vec::new());
     let mut destinations = std::collections::BTreeMap::<usize, Vec<RouterOperand>>::new();
     for inst in code {
@@ -112,15 +120,7 @@ pub(super) fn stores_live(
                 let first = values.len().checked_sub(f.arity())?;
                 let direct = values.get(first) == Some(&Live)
                     && (matches!(f, Stdlib::Push | Stdlib::Replace)
-                        || allow_shrinking
-                            && matches!(
-                                f,
-                                Stdlib::Back
-                                    | Stdlib::Go
-                                    | Stdlib::Open
-                                    | Stdlib::Select
-                                    | Stdlib::Reset
-                            ));
+                        || allow_shrinking && shortens(f));
                 (
                     f.arity() as u64,
                     Some(if direct { LiveMove } else { Other }),

@@ -1106,20 +1106,49 @@ component App:
     assert_ne!(build(&bad).verdict, Verdict::Pass);
 }
 
-// depth(nav) was refused as a router move the route shell does not lower.
 #[test]
 fn route_depth_reads_the_stack_length() {
-    let (_dir, req) = fixture(
-        r#"routes nav:
+    let source = r#"routes nav:
   home "/" render=build
 component App:
   view:
     text `${depth(nav)}` testId="depth"
+"#;
+    for development in [false, true] {
+        let (_dir, mut req) = fixture(source);
+        req.development = development;
+        let result = build(&req);
+        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+        let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+        assert!(html.contains(r#"data-testid="depth">1<"#), "{html}");
+        if development {
+            assert!(html.contains("String(nav.stack.length)"), "{html}");
+        } else {
+            assert!(!html.contains("<script"), "{html}");
+        }
+    }
+}
+
+#[test]
+fn route_depth_uses_the_result_of_a_move() {
+    let (_dir, mut req) = fixture(
+        r#"routes nav:
+  home "/" render=build:
+    item "/items/:id"
+component App:
+  view:
+    text `${depth(push(nav, "/items/1"))}` testId="depth"
 "#,
     );
+    req.development = false;
     let result = build(&req);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
-    assert!(html.contains(r#"data-testid="depth">1<"#), "{html}");
-    assert!(html.contains("nav.stack.length"), "{html}");
+    assert!(html.contains(r#"data-testid="depth">2<"#), "{html}");
+    let shell = std::fs::read_to_string(req.out.join("routes/1.html")).unwrap();
+    assert!(shell.contains("function routeMove("), "{shell}");
+    assert!(
+        shell.contains(r#"routeMove("push", nav, "/items/1").stack.length"#),
+        "{shell}"
+    );
 }
