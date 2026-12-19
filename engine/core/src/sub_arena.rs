@@ -633,55 +633,43 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
         self.arena
     }
 
-    fn check_replace_bytes(
+    fn replace_bytes(
         &mut self,
         id: SlotId,
         field_idx: usize,
-        new_len: usize,
-    ) -> Result<(u32, u32, usize), CoreFault> {
-        let usage = self.table.slot_usage.get(id).ok_or(CoreFault::StaleScope)?;
+        bytes: usize,
+        write: impl FnOnce(&mut Turn<'b>) -> Result<(), CoreFault>,
+    ) -> Result<(), CoreFault> {
+        let usage = self
+            .table
+            .slot_usage
+            .get_mut(id)
+            .ok_or(CoreFault::StaleScope)?;
         if usage.owner != self.arena {
             return Err(CoreFault::StaleScope);
         }
-        let new_u32 = u32::try_from(new_len).map_err(|_| CoreFault::BudgetExceeded)?;
-        let prev_u32 = usage.lengths[field_idx];
-        if prev_u32 == new_u32 {
-            return Ok((prev_u32, new_u32, 0));
+        let new_len = u32::try_from(bytes).map_err(|_| CoreFault::BudgetExceeded)?;
+        let prev_len = usage.lengths[field_idx];
+        if prev_len == new_len {
+            return write(self.turn);
         }
         let entry = self
             .table
             .arenas
-            .get(&self.arena)
+            .get_mut(&self.arena)
             .ok_or(CoreFault::StaleScope)?;
         let next = entry
             .bytes_used
-            .checked_sub(prev_u32 as usize)
-            .and_then(|v| v.checked_add(new_len))
+            .checked_sub(prev_len as usize)
+            .and_then(|v| v.checked_add(bytes))
             .ok_or(CoreFault::BudgetExceeded)?;
         if next > entry.quota.max_bytes {
             return Err(CoreFault::BudgetExceeded);
         }
         self.undo.try_reserve(1)?;
-        Ok((prev_u32, new_u32, next))
-    }
-
-    fn record_replace_bytes(
-        &mut self,
-        id: SlotId,
-        field_idx: usize,
-        prev_len: u32,
-        new_len: u32,
-        next_total: usize,
-    ) {
-        if prev_len == new_len {
-            return;
-        }
-        if let Some(usage) = self.table.slot_usage.get_mut(id) {
-            usage.lengths[field_idx] = new_len;
-        }
-        if let Some(entry) = self.table.arenas.get_mut(&self.arena) {
-            entry.bytes_used = next_total;
-        }
+        write(self.turn)?;
+        usage.lengths[field_idx] = new_len;
+        entry.bytes_used = next;
         self.undo.push(SubArenaUndo::BytesChanged {
             arena: self.arena,
             slot: id,
@@ -689,6 +677,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             prev_len,
             new_len,
         });
+        Ok(())
     }
 
     pub fn set_quota(&mut self, quota: SubArenaQuota) -> Result<(), CoreFault> {
@@ -764,10 +753,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
     }
 
     pub fn set_text(&mut self, id: SlotId, text: &str) -> Result<(), CoreFault> {
-        let (prev_len, new_len, next) = self.check_replace_bytes(id, 0, text.len())?;
-        self.turn.set_text(id, text)?;
-        self.record_replace_bytes(id, 0, prev_len, new_len, next);
-        Ok(())
+        self.replace_bytes(id, 0, text.len(), |turn| turn.set_text(id, text))
     }
 
     pub fn set_string_property(
@@ -776,11 +762,9 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
         kind: crate::scene_delta::StringProperty,
         value: &str,
     ) -> Result<(), CoreFault> {
-        let field_idx = 1 + (kind as usize);
-        let (prev_len, new_len, next) = self.check_replace_bytes(id, field_idx, value.len())?;
-        self.turn.set_string_property(id, kind, value)?;
-        self.record_replace_bytes(id, field_idx, prev_len, new_len, next);
-        Ok(())
+        self.replace_bytes(id, 1 + kind as usize, value.len(), |turn| {
+            turn.set_string_property(id, kind, value)
+        })
     }
 
     pub fn clear_string_property(
@@ -788,11 +772,9 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
         id: SlotId,
         kind: crate::scene_delta::StringProperty,
     ) -> Result<(), CoreFault> {
-        let field_idx = 1 + (kind as usize);
-        let (prev_len, new_len, next) = self.check_replace_bytes(id, field_idx, 0)?;
-        self.turn.clear_string_property(id, kind)?;
-        self.record_replace_bytes(id, field_idx, prev_len, new_len, next);
-        Ok(())
+        self.replace_bytes(id, 1 + kind as usize, 0, |turn| {
+            turn.clear_string_property(id, kind)
+        })
     }
 
     pub fn set_role(&mut self, id: SlotId, role: Option<u32>) -> Result<(), CoreFault> {
