@@ -7,7 +7,7 @@ final class FieldChecks {
     self.host = host
     DispatchQueue.main.async { self.next() }
   }
-  func next() {
+  @MainActor func next() {
     guard let host = host, host.acknowledgement == nil, let snapshot = host.snapshot,
       let field = host.views.values.compactMap({ $0 as? UITextField }).first(where: {
         $0.accessibilityLabel == "Name"
