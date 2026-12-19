@@ -204,10 +204,9 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       var offset: CGPoint
       let leading: CGPoint
       let size: CGSize
-      let height: CGFloat
+      let height, frameY: CGFloat
       let atBottom: Bool
-      var top, bottom: Bool
-      var left, right: Bool
+      var top, bottom, left, right: Bool
       let sameCardsAtEnd: Bool
       @MainActor init(_ scroll: UIScrollView, sameChildren: Bool = false) {
         offset = scroll.contentOffset
@@ -215,6 +214,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         leading = CGPoint(x: inset.left, y: inset.top)
         size = scroll.contentSize
         height = scroll.bounds.height
+        frameY = scroll.frame.minY
         top = offset.y <= -inset.top + Self.edgeTolerance
         atBottom = offset.y >= size.height + inset.bottom - height - Self.edgeTolerance
         bottom = !top && atBottom
@@ -763,13 +763,9 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         if position.right && scroll.contentSize.width > width && !resizedStrip {
           position.right = false
         }
-        if position.bottom && scroll.contentSize.height > height {
-          position.bottom = false
-        }
-        // UIKit may have moved the reader with a bar since the extent was sampled.
-        // An owner's positive remainder can briefly replace the missing native
-        // band during a move. Only a padding or bar credit changes which
-        // surface pays for the leading edge.
+        if position.bottom && scroll.contentSize.height > height { position.bottom = false }
+        // During a move the owner can briefly replace UIKit's share of a bar.
+        // Follow UIKit's offset unless padding or a bar credit pays for that edge.
         func followsNative(_ prior: CGFloat, _ next: CGFloat, _ paid: CGFloat) -> Bool {
           prior == next || (paid == 0 && prior >= 0 && next >= 0)
         }
@@ -777,11 +773,16 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           if shift.x == 0 && followsNative(old.content.left, content.left, padding.left) {
             shift.x = position.leading.x - before.left
           }
-          // UIKit can move the origin before a bar change switches adjustment
-          // off. Account for that move as padding enters or leaves the document.
+          // UIKit may have shifted the origin before we turn off inset adjustment.
           let followTop = shift.y != 0 || followsNative(old.content.top, content.top, padding.top)
           if followTop {
             shift.y += position.leading.y - before.top
+            // A list moving below a bar can trade its top inset for frame origin.
+            let released = old.content.top - content.top
+            if shift.y == 0, content.top >= 0, released > 0 {
+              let moved = scroll.frame.minY - position.frameY
+              if moved > 0, abs(released - moved) < 0.5 { shift.y = released }
+            }
           }
         }
         restoreScrollOrigin(
