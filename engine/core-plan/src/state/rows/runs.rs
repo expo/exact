@@ -119,12 +119,10 @@ impl Rows {
         }
 
         let ordered = all_runs.windows(2).all(|w| w[0].0 < w[1].0);
-        let mut sorted_old = if ordered {
-            Vec::new()
-        } else {
-            all_runs.clone()
-        };
-        sorted_old.sort_unstable_by_key(|&(o, _, _)| o);
+        let mut by_old = alloc::borrow::Cow::Borrowed(all_runs.as_slice());
+        if !ordered {
+            by_old.to_mut().sort_unstable_by_key(|&(o, _, _)| o);
+        }
         let (mut edits, mut placed) = (Vec::new(), Vec::new());
         let mut len = self.kept.len();
         let mut remove_old = |j: usize| {
@@ -141,7 +139,7 @@ impl Rows {
             patch.kept.push((k.identity.clone(), None));
         };
         let mut cursor = 0usize;
-        for &(o, _, l) in if ordered { &all_runs } else { &sorted_old } {
+        for &(o, _, l) in by_old.iter() {
             for j in cursor..o {
                 remove_old(j);
             }

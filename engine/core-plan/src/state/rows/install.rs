@@ -99,8 +99,7 @@ impl Rows {
                 self.get(id)
             };
             let new = new.as_ref();
-            if !matches!((old, new), (Some(o), Some(n)) if alloc::rc::Rc::ptr_eq(&o.reads, &n.reads))
-            {
+            if !matches!((old, new), (Some(o), Some(n)) if Rc::ptr_eq(&o.reads, &n.reads)) {
                 readers.change(
                     id,
                     old.map_or(&empty, |k| &k.reads),
@@ -158,7 +157,7 @@ impl Rows {
             Some(j) => Source::Patch(j),
             None => Source::Kept(position),
         };
-        let moved = |sources: Vec<Source>, room: usize| {
+        let moved = |sources: Vec<Source>| {
             let kept = sources
                 .iter()
                 .any(|s| matches!(s, Source::Kept(_)))
@@ -166,7 +165,7 @@ impl Rows {
                 .unwrap_or(0);
             Moves::Moved {
                 before: Vec::with_capacity(kept),
-                after: Vec::with_capacity(room.max(sources.len())),
+                after: Vec::with_capacity(sources.len()),
                 sources,
             }
         };
@@ -184,7 +183,7 @@ impl Rows {
             return Some(Order {
                 at,
                 duplicates: order.iter().any(|id| id.starts_with('d')),
-                moves: moved(sources, 0),
+                moves: moved(sources),
             });
         }
         let runs = patch.runs.as_ref()?;
@@ -202,14 +201,13 @@ impl Rows {
         };
         let moves = if runs.runs == [(0, 0, old)] {
             inserted(&mut at);
-            let mut fresh: Vec<_> = runs
-                .inserted
-                .iter()
-                .map(|(p, id)| (*p, find(id).unwrap()))
-                .collect();
-            fresh.sort_unstable_by_key(|&(p, _)| p);
+            let mut fresh = vec![0; new - old];
+            for (position, id) in &runs.inserted {
+                fresh[*position - old] = find(id).expect("an inserted occurrence");
+            }
+            // Double capacity on growth so repeated appends stay amortized constant time.
             let grow = (self.kept.capacity() < new).then(|| Vec::with_capacity(new.max(2 * old)));
-            Moves::Appended(fresh.into_iter().map(|(_, j)| j).collect(), grow)
+            Moves::Appended(fresh, grow)
         } else if runs.inserted.is_empty() && runs.runs == [(0, 0, new)] && new <= old {
             let compact =
                 compact_after_trim(self.kept.capacity(), new).then(|| Vec::with_capacity(new));
@@ -226,9 +224,9 @@ impl Rows {
             }
             inserted(&mut at);
             for (position, id) in &runs.inserted {
-                sources[*position] = Source::Patch(find(id).unwrap());
+                sources[*position] = Source::Patch(find(id).expect("an inserted occurrence"));
             }
-            moved(sources, 0)
+            moved(sources)
         };
         Some(Order {
             at,
