@@ -1136,7 +1136,7 @@ impl List {
                 side
             };
             let wider = window(shifted([reach; 2]))?;
-            let slots = self.contiguous_rows().map_or(0, |(a, b)| b + 1 - a);
+            let slots = self.jump_slots();
             let needed = wider.segments.iter().map(|r| r.len()).sum::<usize>();
             if matches!(jump, JumpBuffer::ShiftAtEdges { retain: true })
                 && (head == 0. || tail == 0.)
@@ -1215,9 +1215,21 @@ impl List {
         wider
     }
 
-    // A deferred placement can leave two windows mounted. The rows
-    // beside the host cannot supply spare slots or extend the buffer
-    // across the gap to the destination.
+    // A deferred placement can leave two bands separated by a spacer.
+    // Only one band can lend its slots. A zero-height row leaves no
+    // spacer, so its neighbors still count even when their indices skip.
+    fn jump_slots(&self) -> usize {
+        let mut bands = self
+            .mounted
+            .split(|m| matches!(m.child, Child::Space(..)))
+            .filter(|rows| !rows.is_empty());
+        match (bands.next(), bands.next()) {
+            (Some(rows), None) => rows.len(),
+            _ => 0,
+        }
+    }
+
+    // A gap between indices cannot extend the loaded scroll buffer.
     fn contiguous_rows(&self) -> Option<(usize, usize)> {
         let mut rows = self.mounted_row_indices();
         let first = rows.next()?;
