@@ -73,9 +73,18 @@ extension FoldHostProbeMain {
     check(side(last.offsetBy(dx: -1, dy: 0), right) == 1, "crossed the adjoining pixel")
     check(side(last, right.offsetBy(dx: 0, dy: 660)) == 1, "no vertical overlap")
     check(side(content, .null) == 1 && side(content, content) == 1, "covered or hidden bar")
-    check(sidebarReservation(offset: 80, inherited: 24, safe: 12, extra: 12) == 80, "shifted page")
-    check(sidebarReservation(offset: 0, inherited: 24, safe: 116, extra: 12) == 80, "inset page")
-    check(sidebarReservation(offset: 16, inherited: 24, safe: 84, extra: 12) == 80, "partial shift")
+    let bounds = CGRect(x: 0, y: 0, width: 760, height: 720)
+    for onLeft in [true, false] {
+      func inset(_ n: CGFloat) -> UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: onLeft ? n : 0, bottom: 0, right: onLeft ? 0 : n)
+      }
+      for (shift, safe): (CGFloat, CGFloat) in [(80, 12), (0, 116), (16, 84)] {
+        let split = sidebarSplit(
+          bounds, child: bounds.inset(by: inset(shift)),
+          inherited: inset(24), safe: inset(safe), extra: inset(12))
+        check(split.remainder == bounds.inset(by: inset(80)), "wrong sidebar edge or width")
+      }
+    }
   }
 
   static func verifyNativeChain(_ host: SessionView, _ content: UIView) {

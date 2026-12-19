@@ -29,10 +29,17 @@ func adjoiningSide(page: CGRect, content: CGRect, rail: CGRect, pixel: CGFloat) 
 
 // UIKit can shift the selected controller, reserve space inside it, or
 // combine both. Count only the extra reservation beyond the tab safe area.
-func sidebarReservation(offset: CGFloat, inherited: CGFloat, safe: CGFloat, extra: CGFloat)
-  -> CGFloat
-{
-  max(0, offset) + max(0, safe - extra - max(0, inherited - offset))
+func sidebarSplit(
+  _ bounds: CGRect, child: CGRect, inherited: UIEdgeInsets, safe: UIEdgeInsets, extra: UIEdgeInsets
+) -> (slice: CGRect, remainder: CGRect) {
+  func width(_ offset: CGFloat, _ edge: KeyPath<UIEdgeInsets, CGFloat>) -> CGFloat {
+    let added = safe[keyPath: edge] - extra[keyPath: edge]
+    return max(0, offset) + max(0, added - max(0, inherited[keyPath: edge] - offset))
+  }
+  // A local writing direction override need not move UIKit's sidebar.
+  let left = width(child.minX - bounds.minX, \.left)
+  let right = width(bounds.maxX - child.maxX, \.right)
+  return bounds.divided(atDistance: max(left, right), from: left > right ? .minXEdge : .maxXEdge)
 }
 
 @MainActor
@@ -50,15 +57,10 @@ func readAdjacentBar(_ owner: UIViewController, _ band: inout ExactNativeBand) {
   let content: CGRect
   let rail: CGRect
   if root.traitCollection.userInterfaceIdiom == .pad, tabs.mode != .tabBar, !tabs.sidebar.isHidden {
-    let left = root.effectiveUserInterfaceLayoutDirection == .leftToRight
-    let bounds = root.bounds
-    let frame = child.convert(child.bounds, to: root)
-    func edge(_ insets: UIEdgeInsets) -> CGFloat { left ? insets.left : insets.right }
-    let width = sidebarReservation(
-      offset: left ? frame.minX - bounds.minX : bounds.maxX - frame.maxX,
-      inherited: edge(root.safeAreaInsets), safe: edge(child.safeAreaInsets),
-      extra: edge(selected.additionalSafeAreaInsets))
-    let split = bounds.divided(atDistance: width, from: left ? .minXEdge : .maxXEdge)
+    let split = sidebarSplit(
+      root.bounds, child: child.convert(child.bounds, to: root),
+      inherited: root.safeAreaInsets, safe: child.safeAreaInsets,
+      extra: selected.additionalSafeAreaInsets)
     content = split.remainder
     rail = split.slice.intersection(visibleRect(root, in: root))
   } else if #available(iOS 27.1, *), root.traitCollection.userInterfaceIdiom == .phone,
