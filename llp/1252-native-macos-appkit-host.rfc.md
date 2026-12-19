@@ -2460,9 +2460,11 @@ Cap the list cache at 5 MiB. Larger images bypass storage.
 Scroll plans also share immutable label images across the window for
 painted labels, labels outside worker lists and main-thread rendering.
 Include centering in the key. Limit this cache to 192 images and 6 MiB.
-Skip labels over 256 UTF-8 bytes and images over 640 KiB. Above 64 KiB
-require a second use as for previews. Both caches give a reused image
-one extra pass before eviction and release idle images after 2.5 seconds.
+Skip labels over 256 UTF-8 bytes and images over 640 KiB. Require a
+second use for images larger than 32 KiB, the average space per slot.
+This keeps a run of unique labels from displacing several smaller images
+per draw. Both caches give a reused image one extra pass before eviction
+and release idle images after 2.5 seconds.
 
 Draw scroll-view labels without box paint or ellipsis in the window's
 RGB color space when it supports output in the standard range. This

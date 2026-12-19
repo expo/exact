@@ -231,7 +231,8 @@ extension SceneTextView {
     for (str, font, align, spacing, paint, dark) in cases {
       win.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
       func mount() -> SceneTextView {
-        let tv = SceneTextView(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        let width: CGFloat = paint == nil ? 220 : 144
+        let tv = SceneTextView(frame: NSRect(x: 0, y: 0, width: width, height: 24))
         host.addSubview(tv)
         tv.configure(
           text: str, font: font, lightInk: 0x0F17_2AFF, darkInk: 0xF8FA_FCFF, hasInk: true,
@@ -249,8 +250,11 @@ extension SceneTextView {
       let ref = referenceTextPixels(tv, tv.label!, ink, scale)
       precondition(
         ref.contains { $0 != 0 } && imageBytes(image) == ref, "text pixels for \(str) at \(scale)x")
-      // Large rasters enter on their second draw.
       let admitted = mount()
+      let shared = admitted.layer!.contents as AnyObject? === image
+      precondition(
+        shared == (image.bytesPerRow * image.height <= 32 << 10),
+        "only images that fit an average window slot should enter on their first draw")
       let second = mount()
       precondition(
         second.layer!.contents as AnyObject? === admitted.layer!.contents as AnyObject?,

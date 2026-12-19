@@ -184,7 +184,8 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   let reports = host.scrollReports
   let images =
     reports.textImages
-    ?? MacRowImages(entries: 192, bytes: 6 << 20, budget: 6 << 20, maxCost: 640 << 10)
+    ?? MacRowImages(
+      entries: 192, bytes: 6 << 20, small: 32 << 10, budget: 6 << 20, maxCost: 640 << 10)
   if reports.textImages == nil { reports.textImages = images }
   return images.image(for: key, draw)
 }
