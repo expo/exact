@@ -101,7 +101,12 @@ runs the named predecessor or tests recovery on hardware.
 
 On iOS and macOS, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
-launch without an app command.
+launch without an app command. On iOS, a build also checks a staged
+release's plan against the installed host before opening it, except for
+apps with a `canvas` drawn by `data/Cargo.toml`, apps with an origin
+collection or builds that run the engine off the main thread. If the
+host refuses the plan, the app quarantines that release and opens the
+last good release, or the embedded build, in the same launch.
 
 Only Linux supplies release details through `exactDelivery()`. In live
 mode, a Linux app can offer an update when `staged` is true and switch

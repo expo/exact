@@ -125,9 +125,14 @@ child on the home page. Release builds omit this file.
 
 Contract's grouped sheet supplies the section and action layout. Publication
 reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
-styles take precedence. Each document carries the sheet for the list sites
-it can render. The development session can open any declared route in place.
-A list-free development page may carry the grouped sheet needed for an in-place open.
+styles take precedence. On an `inset-grouped` list, `cardInset` takes a
+nonnegative number literal, such as `cardInset=8`, that sets both side margins
+of each card; default header and footer side padding is the row inset plus that
+value. Omit `cardInset` for automatic margins. The `grouped` style keeps its
+platform margins. Each document carries the sheet for the list sites it can
+render. The development session can open any declared route in place.
+A list-free development page may carry the grouped sheet needed for an
+in-place open.
 A row background draws the one-pixel separator from the
 leading content edge to the trailing padding edge. A shown unsized leading
 symbol moves the line to the title's edge using the row's fixed column gap.
