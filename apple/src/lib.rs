@@ -958,8 +958,8 @@ mod mac_markdown;
 mod native;
 mod viewport;
 pub use exact_engine_api::{
-    ContentOwnerId, LayoutRegions, NavigationClearance, OwnerSample, ScrollClearance, ScrollTerms,
-    ViewportSample,
+    ContentOwnerId, LayoutRegions, NavigationClearance, OwnerSample, ScrollClearance,
+    ScrollMeasurement, ScrollTerms, ViewportSample,
 };
 pub use viewport::*;
 
@@ -969,6 +969,8 @@ pub mod button_metrics;
 mod core_product;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
+#[cfg(all(target_os = "macos", not(exact_core_product)))]
+pub use core_product::clock_place::device as device_place;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
