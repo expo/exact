@@ -46,9 +46,8 @@ where
     }
 
     pub(super) fn select_declared_back_guards(&mut self) {
-        if !self.view.sites.back_guards {
-            self.view.sites.back_guards = exact_core_plan::back_guards_required(&self.plan);
-        }
+        self.view.sites.back_guards =
+            self.view.sites.back_guards || exact_core_plan::back_guards_required(&self.plan);
     }
 
     pub(super) fn sync_dialog_open(&mut self) {
@@ -123,10 +122,8 @@ where
         let mut open: Vec<_> = dialogs.presented.iter().map(|&id| (id, None)).collect();
         dialogs.pending.retain(|command| {
             let id = command.target;
-            if command
-                .popover
-                .is_some_and(|p| !live((id, p.generation)) || !p.source.is_none_or(live))
-            {
+            let dead = |p: PopoverTarget| !live((id, p.generation)) || !p.source.is_none_or(live);
+            if command.popover.is_some_and(dead) {
                 return false;
             }
             let source = command.popover.and_then(|p| p.source);
@@ -160,8 +157,10 @@ where
     }
 
     pub(super) fn bind_dialog_revision(&mut self, revision: Option<&Revision>) {
-        if let Some(rev) = revision.filter(|_| self.view.dialogs.selected) {
-            let h = rev.header;
+        if let Some(h) = revision
+            .filter(|_| self.view.dialogs.selected)
+            .map(|r| r.header)
+        {
             let ack = Acknowledgement::new(h.session, h.revision, h.generation);
             let commands = core::mem::take(&mut self.view.dialogs.pending);
             self.view.dialogs.in_flight = Some((ack, commands));

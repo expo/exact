@@ -654,14 +654,12 @@ where
                 if request != 0 || !value.is_empty() {
                     return Verdict::AppRefused;
                 }
-                let (slot, event) = match kind {
-                    NativeEvent::DragStart => {
-                        (self.live_native_slot(target, true), EventKind::Dragstart)
-                    }
-                    _ => (
-                        session.shown_target(&self.view.numbers, target.node, target.generation),
-                        EventKind::Dragend,
-                    ),
+                let (slot, event) = if kind == NativeEvent::DragStart {
+                    (self.live_native_slot(target, true), EventKind::Dragstart)
+                } else {
+                    let s =
+                        session.shown_target(&self.view.numbers, target.node, target.generation);
+                    (s, EventKind::Dragend)
                 };
                 let Some(id) = slot.filter(|&id| session.handler(id, event).is_some()) else {
                     return Verdict::Dropped;
@@ -693,13 +691,12 @@ where
                 };
                 // Field Return goes through submit_field. A native view
                 // supplies its own Submit. Only images can signal an image error.
-                let site = self.view.sites.site(session.core(), id);
-                let node = site.map(|(kind, _)| kind);
-                let bad_image = kind == NativeEvent::ImageError
-                    && !site.is_some_and(|(_, n)| {
-                        n.node_type == exact_core_plan::vocab::NodeType::Image as u8
-                    });
-                if bad_image
+                use exact_core_plan::vocab::NodeType;
+                let (node, image) = match self.view.sites.site(session.core(), id) {
+                    Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
+                    None => (None, false),
+                };
+                if (kind == NativeEvent::ImageError && !image)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
                 {
@@ -920,26 +917,23 @@ where
         if kind == NativeEvent::Toggle {
             return verdict;
         }
-        let allowed = if let Some(mut prior) = prior_commands {
+        let allowed = prior_commands.is_some_and(|mut prior| {
             #[cfg(not(exact_core_no_std))]
             let mut allowed = self.pending_dialog_command_count() == dialog_cmds_before;
             #[cfg(exact_core_no_std)]
             let mut allowed = true;
             let session = self.session.as_mut().expect("displayed document");
-            for command in session.drain_commands() {
-                if command.0 == "haptic" {
-                    prior.push(command);
-                } else {
-                    allowed = false;
+            for c in session.drain_commands() {
+                match c.0.as_str() {
+                    "haptic" => prior.push(c),
+                    _ => allowed = false,
                 }
             }
             if !prior.is_empty() {
                 session.restore_commands(prior);
             }
             allowed
-        } else {
-            false
-        };
+        });
         if verdict == Verdict::Accepted {
             let (node, generation) = (target.node, target.generation);
             self.view.native_decision =
