@@ -1791,21 +1791,21 @@ Compare the final caret and pixels after insertion. At 96 DPI try
 moving down into a missing paragraph. Retry at 192 DPI and compare
 with a fresh movement there.
 
-An arrow can also move through a letter when the caret is on its
+An arrow can cross a letter or digit when the caret is on its
 [leading or trailing edge](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/nf-dwrite-idwritetextlayout-hittesttextposition)
 while its paragraph is still wrapping. From its leading edge, move
-forward over the letter. From its trailing edge, move backward.
-Both edges belong to the same letter even where its neighbor wraps.
-Moving away from the letter can enter a different row or run.
+forward over the grapheme. From its trailing edge, move backward.
+Both edges belong to the same grapheme even where its neighbor
+wraps. Moving away can enter a different row or run.
 [While the next paragraph wraps](../host/windows/tests/multiline/reflow.rs),
 move Right over a Latin letter and require Down to wait for the rows.
 Replace the document before the measurement returns. Its late arrival
 must leave the replacement and its caret intact.
 
 Apply this rule in wrapped and single-line fields. Check the shared
-grapheme boundaries on both sides. Require one strong letter and
-limit the grapheme to 64 UTF-16 units. For Latin, Greek, Cyrillic,
-Han and kana letters of class L, Right enters from the leading
+grapheme boundaries on both sides. Require one strong letter or
+one digit. Limit the grapheme to 64 UTF-16 units. For Latin, Greek,
+Cyrillic, Han and kana letters of class L, Right enters from the leading
 edge. For Hebrew and Arabic letters of class R or AL,
 Left enters from that edge. [UAX #9 W3](https://www.unicode.org/reports/tr9/#W3)
 turns AL into R. Under [I1](https://www.unicode.org/reports/tr9/#I1)
@@ -1815,6 +1815,16 @@ level while preserving this parity. A directional override can
 change the letter's type. Wait for layout in that case. Preserve
 the new edge and the selection anchor. Keep screen geometry
 unavailable until paint.
+
+For a single ASCII, Arabic-Indic, extended Arabic-Indic or fullwidth
+digit, move Right from the leading edge and Left from the trailing
+edge. [W2](https://www.unicode.org/reports/tr9/#W2) and
+[W7](https://www.unicode.org/reports/tr9/#W7) can change the digit's
+type from EN to AN or L. All three types end at even levels under
+I1 and I2. The digits can still be surrounded by right-to-left
+text. Use the direction only to cross one digit from a known edge.
+It does not establish which end of a selection appears first. Wait
+for layout on directional overrides, marked digits and keycap emoji.
 
 [UAX #9 W1](https://www.unicode.org/reports/tr9/#W1) gives
 nonspacing marks the direction of the preceding letter. Accept
@@ -2035,6 +2045,20 @@ all 20 waited in both builds. All 100 paired caret rectangles
 matched. Both controls also ran about 10% faster, so the timings
 include variation between runs. They exclude physical input and
 display refresh.
+
+Replace the first digit of `2048`, `٢٠٤٨`, `۲۰۴۸` or `２０４８` after the
+same 4,096 copies. For Arabic-Indic digits open a right-to-left
+isolate before the mixed text. Press Ctrl+Left, Right and Shift+Left,
+then type X. Require Undo to restore the digit and its selection.
+
+All 80 edits reached the form before layout, up from zero. Median
+time from paste through GDI flush fell from 195.4 to 91.7 ms and
+p95 from 245.9 to 96.1 ms. Median key dispatch rose from 0.261 to
+0.336 ms. With `draft` all 20 edits went through early in both
+builds. With an override around earlier text and `2048` at the
+end, all 20 waited in both builds. Median times also fell by 12
+and 17 ms in those controls. All 120 paired caret rectangles
+matched. The long paragraph still exceeds 16 ms.
 
 In plain fields, apply edits directly until a movement needs missing
 geometry. Save that movement and subsequent keys in order. Include
