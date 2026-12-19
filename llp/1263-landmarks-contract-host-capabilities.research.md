@@ -750,7 +750,9 @@ Measure the scroll view separately from its accessibility frame (LLP 1263.002 D2
 
 In the open Duo simulator the list now occupied (0, 0, 951, 635) throughout the drag and second search. Content and indicator bottom insets went from 230 to zero and back to 230. The accessible rectangle ended at 405 with the keyboard up and 635 with it down. The reference exposed 635 in both states. Requiring identical accessibility rectangles would reject the matching bottom edge and hide whether the content and indicator cleared the keys.
 
-Repeat R36 with this layout and a four-second pause after each hinge change. Both apps kept the first result 40⅓ points below the list top on folding. The reference accepted the last letter after reopening. On iOS 27.2 the port retained `eu` but lost keyboard focus. The earlier layout also failed to accept the last letter. Keep this handoff open. A preserved query alone does not establish that editing continued.
+Repeat R36 on iOS 27.2 with a four-second pause after each hinge change. On reopening, removing the primary from its parent could reenter placement of the same columns. The split still named the primary, but the primary had no split parent. The field retained `eu` and could not accept the next letter.
+
+Record sidebar ownership before the first removal callback (LLP 1263.001 D1). The port and reference both accepted `eur` without another tap. The first result started 40⅓ points below the list top at all three stops. Its left edge moved from 340 to 20 and back to 340. Repeat with a drag that dismisses the keyboard and require it to stay down (LLP 1263.002 D1).
 
 ## Confidence and exit criteria
 
