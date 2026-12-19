@@ -43,6 +43,7 @@ impl Own {
 /// What a build holds of a product with a session archive of its own: which of the pair
 /// it is, if either, whether it reports the host's launch mark on a device, and the core
 /// links generated for its plan.
+#[derive(Default)]
 pub(super) struct Selected {
     pub(super) module_host: bool,
     pub(super) packages: super::native_views::local::Packages,
@@ -60,6 +61,7 @@ pub(super) struct Selected {
     /// the app links `Wakelock.swift`.
     pub(super) wakelock: bool,
     pub(super) orientationlock: bool,
+    pub(super) audio: bool,
     pub(super) bar_menus: bool,
     pub(super) arrangement: bool,
     pub(super) key_routes: bool,
@@ -203,30 +205,9 @@ impl Selected {
         Self {
             own,
             module_host: matches!(action, BuildAction::ModuleHost(_)),
-            packages: Default::default(),
-            development: false,
             observed,
             stress_lab: own == Some(Own::Tier2),
-            images: false,
-            worlds: false,
-            gestures: false,
-            ibex_carrier: false,
-            worker_haptics: false,
-            clipboard_writer: false,
-            wakelock: false,
-            orientationlock: false,
-            bar_menus: false,
-            arrangement: false,
-            key_routes: false,
-            file_picker: false,
-            bound_path: false,
-            date_picker: false,
-            select_control: false,
-            switch_control: false,
-            wall_clock: false,
-            button_metrics: false,
-            root_settings: false,
-            links: None,
+            ..Self::default()
         }
     }
 
@@ -248,6 +229,7 @@ impl Selected {
     ) -> std::result::Result<(), String> {
         self.button_metrics = super::button_metrics::sized(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
+        self.audio = crate::admit::audio(plan, manifest, per_app)?;
         if self.button_metrics && !per_app {
             return Err(super::button_metrics::UNSUPPORTED.into());
         }
@@ -270,7 +252,7 @@ impl Selected {
             self.orientationlock = true;
         }
         let screen = self.wakelock || self.orientationlock;
-        if !local && !self.clipboard_writer && !screen && !self.button_metrics {
+        if !self.audio && !local && !self.clipboard_writer && !screen && !self.button_metrics {
             return Ok(());
         }
         match self.own {
@@ -584,6 +566,7 @@ impl Selected {
             clipboard_writer: self.clipboard_writer,
             wakelock: self.wakelock,
             orientationlock: self.orientationlock,
+            audio: self.audio,
             bar_menus: self.bar_menus,
             arrangement: self.arrangement,
             key_routes: self.key_routes,
@@ -864,6 +847,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
             (plan.orientationlock, "exact_orientationlock"),
+            (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),
         ] {
@@ -1013,6 +997,7 @@ pub struct CoreArchivePlan {
     pub clipboard_writer: bool,
     pub wakelock: bool,
     pub orientationlock: bool,
+    pub audio: bool,
     pub bar_menus: bool,
     pub arrangement: bool,
     pub key_routes: bool,
@@ -1059,8 +1044,8 @@ pub fn core_archive_recipe(
     links_path: Option<&str>,
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
-    if links_path.is_none() && (plan.wakelock || plan.orientationlock) {
-        return Err("Generate per-app links for wakelock or orientationlock.".into());
+    if links_path.is_none() && (plan.audio || plan.wakelock || plan.orientationlock) {
+        return Err("Generate per-app links for audio, wakelock or orientationlock.".into());
     }
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -1218,3 +1203,7 @@ mod menu_hooks_tests;
 #[cfg(test)]
 #[path = "orientationlock_tests.rs"]
 mod orientationlock_tests;
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod audio_tests;

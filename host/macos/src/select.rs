@@ -69,11 +69,7 @@ macro_rules! selection_flags {
                     mac_store, mac_store_package, mac_store_sources, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
-                let mut add = |name, enabled| {
-                    if enabled {
-                        flags.insert(name);
-                    }
-                };
+                let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("image_load", self.image_events.load);
@@ -109,6 +105,7 @@ selection_flags! {
         worker_haptics: false,
         wakelock: false,
         orientationlock: false,
+        audio: false,
         clipboard_writer: false,
         bar_menus: false,
         arrangement: false,
@@ -616,6 +613,7 @@ pub(crate) fn select_with_modules(
         worker_haptics: false,
         wakelock: exact_core_plan::wakelock_required(plan),
         orientationlock: false,
+        audio: false,
         clipboard_writer: exact_core_plan::clipboard_writer_required(plan),
         bar_menus: false,
         arrangement: false,

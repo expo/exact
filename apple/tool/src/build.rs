@@ -653,6 +653,7 @@ fn build_at(
             sources.push(root().join("apple/swift/Separator.swift"));
         }
         let keys = field_keys || separator_keys;
+        let media = video || own.audio;
         let input_controls = slider || switch_control || file_picker || date_picker.any();
         let native_interactions =
             alerts || hrefs || keys || hover || gesture_commits || search || refresh;
@@ -680,7 +681,7 @@ fn build_at(
             || field_policy
             || hover
             || gestures
-            || video
+            || media
             || native_views
             || select_control
             || input_controls
@@ -804,7 +805,7 @@ fn build_at(
             && !alerts
             && !hrefs
             && !gestures
-            && !video
+            && !media
             && !own.packages.selected()
             && !own.wakelock
             && !own.orientationlock
@@ -1114,6 +1115,7 @@ fn build_at(
             image_edges: images && (reloadable || images::uses_edges(&plan)),
             symbol_paint: images && (reloadable || images::uses_symbol_paint(&plan)),
             image_events,
+            audio: own.audio,
             video,
             native_views,
             app_modules: own.packages.calls,
@@ -1282,7 +1284,7 @@ fn build_at(
             app_dir,
             images
                 || canvas
-                || video
+                || media
                 || !hosts.app_fonts.is_empty()
                 || crate::selection::drag_assets(&plan),
         )?;
@@ -1304,14 +1306,12 @@ fn build_at(
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) = scene_headers::scene_headers(
+        let (scene_h, scene_swift) = own.scene_headers(
             scene_admission,
             vectors,
             native_hints,
             typography,
-            // Vector companions publish the image catalogue even without an Image site.
             images || companion,
-            own.is_tier2(),
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
         fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
