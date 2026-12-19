@@ -161,7 +161,7 @@ pub fn viewport_seeds(
             "fitting_inspector",
             "let clamped = prior.atBottom",
             "let clamped = prior.bottom",
-            "an unrelated request lost the inspector row",
+            "a fitting inspector lost the reader",
         ),
         (
             "staged_inspector",
@@ -179,7 +179,7 @@ pub fn viewport_seeds(
             "changed_inspector",
             "scroll.contentSize.height == prior.size.height + growth",
             "growth.isFinite",
-            "an append kept the old inspector clamp",
+            "the returning list followed an append",
         ),
         (
             "inspector_frame",
