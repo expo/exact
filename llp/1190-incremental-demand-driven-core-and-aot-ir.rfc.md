@@ -1175,6 +1175,18 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
+A keyed item can also keep the children of a conditional container.
+The item owns no local slots and contains just one two-way conditional.
+Each arm has one fixed container and can own local slots. When the item
+needs work, evaluate the condition and the selected container again.
+A change of item value or arm discards the saved children. So does any
+local write during this replay, since an event handler can capture an
+enclosing local without reading it for display. A partially rendered
+item keeps its place in the loop and places its changed children inside
+the container. The hover case skips at least 13 nodes on a display
+change beside a conditional header and agrees with a full render after
+switching arms (`a_display_change_after_hover_reuses_clean_children`).
+
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
 A conditional with one container and an empty alternative can keep that

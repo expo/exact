@@ -680,11 +680,22 @@ fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsI
 }
 
 /// The keyed region that is a group's only child.
+fn only_site(tree: &Topology, group: Group) -> Option<Site> {
+    match tree.children(group) {
+        [only] => Some(only.unpack()),
+        _ => None,
+    }
+}
+
+fn single_node(forest: &Forest, group: Group) -> Option<u32> {
+    match only_site(&forest.tree, group)? {
+        Site::Node(id) => Some(id),
+        _ => None,
+    }
+}
+
 fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
-    let [site] = tree.children(group) else {
-        return None;
-    };
-    match site.unpack() {
+    match only_site(tree, group)? {
         Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
         _ => None,
     }
