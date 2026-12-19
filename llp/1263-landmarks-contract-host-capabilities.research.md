@@ -687,6 +687,14 @@ The card looked correct when the screen lit up. In two traces UIKit had already 
 
 If the window size changes without a pending scene, check whether the root placement still equals the previous window and apply it before measuring the controller (LLP 1245.000 S3). On three subsequent round trips the first reported width was 466 in both directions. The trailing inset was zero open and 84 folded. Each unfold took one scene revision. The session keeps no additional copy of the placement.
 
+### R92. Can a scroll view recover a safe edge its parent cleared?
+
+At 200% page zoom put a column 12 page points inside each edge of the window. Let the primary scroll view extend 12 points beyond the column on all four sides. Compare a separate AppKit window at actual size with the same logical dimensions and scaled root clearance. In top, left, bottom, right order, the direct child receives 21, 16, 15, 12 points. The nested scroll view receives 9, 4, 3, 0, even though both cover the same rectangle. Skipping the column gave the direct child’s values.
+
+On macOS 27.0.1 compare all four clip insets at 50%, 100%, 125% and 200%. Inset the parent by 12, 48 and zero points. Check a centered scroll and one displaced five points horizontally and three vertically. All 24 placements matched AppKit when each parent passed its remaining clearance to the next view (LLP 1252 D3). At 50% move just the parent. With four points of document padding and remaining top insets of 2, 0 and 10, the clip receives 0, 0 and 6 points.
+
+Measure the isolated calculation with an optimized build, alternating implementations on the same hierarchy. With four levels inset one point each and no local additions, median time per call moved from 272 to 279 ns. At 32 levels it moved from 1.74 to 2.11 µs. Adding two points of clearance at every third level changed the 32-level result from 4.81 to 2.35 µs. These measurements cover one Mac and exclude drawing and layout. The extra work on deep hierarchies without additions remains a cost of checking each boundary.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
