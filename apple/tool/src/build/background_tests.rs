@@ -1,4 +1,5 @@
 use super::*;
+use crate::build::native_views::calls::WORKER as LOCAL_WORKER_C_HEADER;
 use crate::build::swift_hooks::row_raster::IBEX_CARRIER_C_HEADER;
 use crate::build::swift_hooks::SwiftHooks;
 
@@ -100,9 +101,11 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(out.contains("import BackgroundTasks"));
     assert!(out.contains("import ExactBackgroundAdapter"));
     assert!(out.contains("exactStartBackgroundHost("));
-    assert!(out.contains("exact_ibex_carrier_call("));
-    assert!(out.contains("exact_ibex_carrier_error("));
+    assert!(out.contains(
+        "exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)"
+    ));
     assert!(out.contains("invokeHandler: { name, _ in exactInvokeBundledBackgroundHandler(name) }"));
+    assert!(!out.contains("exactInvokeBackgroundHandlerWithModules("));
     assert!(out.contains("extension AppDelegate {"));
     assert!(out.contains("didFinishLaunchingWithOptions"));
     assert!(out.contains("(id: \"vehicle\", handler: \"refreshVehicle\", slotSuffix: \"refresh\", processing: false, requiresNetwork: true, requiresExternalPower: false)"));
@@ -111,6 +114,38 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(out.contains("(id: \"power\", handler: \"drainOutbox\", slotSuffix: \"processing.power\", processing: true, requiresNetwork: false, requiresExternalPower: true)"));
     assert!(out.contains("(id: \"outbox\", handler: \"drainOutbox\", slotSuffix: \"processing.network-power\", processing: true, requiresNetwork: true, requiresExternalPower: true)"));
     assert!(!out.contains("com.example.dash"));
+
+    let mut out_stream_only = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        app_modules: true,
+        background_calls: false,
+        background_tasks: prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap(),
+        ..SwiftHooks::default()
+    }
+    .emit(&mut out_stream_only);
+    assert!(out_stream_only.contains("worker.pump(session)"));
+    assert!(out_stream_only.contains("view.pumpAppModules()"));
+    assert!(!out_stream_only.contains("pumpSession("));
+    assert!(out_stream_only.contains("invoke: exact_ibex_carrier_call"));
+    assert!(!out_stream_only.contains("exactInvokeBackgroundHandlerWithModules("));
+
+    let mut out_mod = String::new();
+    SwiftHooks {
+        ibex_carrier: true,
+        app_modules: true,
+        background_calls: true,
+        background_tasks: prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap(),
+        ..SwiftHooks::default()
+    }
+    .emit(&mut out_mod);
+    assert!(out_mod.contains(
+        "exactInvokeBackgroundHandlerWithModules(handlerName, context, plan: plan, ibc: ibc)"
+    ));
+    assert!(out_mod.contains(
+        "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
+    ));
+    assert!(!out_mod.contains("invoke: exact_ibex_carrier_call"));
 }
 
 #[cfg(target_os = "macos")]
@@ -169,55 +204,72 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         let _ = fs::remove_file(dir.join("ExactModules.swiftmodule"));
                     }
 
-                    let bridge = dir.join("Bridge.h");
-                    fs::write(
-                        &bridge,
-                        format!(
-                            "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}"
-                        ),
-                    )
-                    .unwrap();
-                    let mut swift = String::from(
-                        "import Foundation\nimport UIKit\n\
-                         final class AppDelegate: UIResponder, UIApplicationDelegate {}\n\
-                         func loadBundledPlan() throws -> Data { Data() }\n",
-                    );
-                    emit_hooks(&mut swift, tasks);
-                    let file = dir.join("Links.swift");
-                    fs::write(&file, &swift).unwrap();
-                    let mut cmd = std::process::Command::new("xcrun");
-                    cmd.args([
-                        "--sdk",
-                        "iphonesimulator",
-                        "swiftc",
-                        "-sdk",
-                        sdk,
-                        "-target",
-                        "arm64-apple-ios17.0-simulator",
-                        "-swift-version",
-                        "5",
-                        "-warnings-as-errors",
-                        "-typecheck",
-                        "-I",
-                    ])
-                    .arg(&dir);
-                    if separate {
-                        cmd.arg("-I")
-                            .arg(dir.join("HostSDK/ExactBackgroundAdapter"));
+                    for app_modules in [false, true] {
+                        let bridge = dir.join(format!("Bridge_{app_modules}.h"));
+                        let extra_c = if app_modules {
+                            LOCAL_WORKER_C_HEADER
+                        } else {
+                            ""
+                        };
+                        fs::write(
+                            &bridge,
+                            format!(
+                                "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}{extra_c}"
+                            ),
+                        )
+                        .unwrap();
+                        let mut swift = String::from(
+                            "import Foundation\nimport UIKit\n\
+                             final class AppDelegate: UIResponder, UIApplicationDelegate {}\n\
+                             func loadBundledPlan() throws -> Data { Data() }\n",
+                        );
+                        if app_modules {
+                            swift.push_str(
+                                "import ExactModules\n\
+                                 extension ExactSDKHost: ModuleServiceLifetime {}\n\
+                                 @MainActor func invokeAppModule(_ host: AppModuleHost, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = { _ in false }) async throws -> Data { Data() }\n",
+                            );
+                        }
+                        emit_hooks(&mut swift, tasks, app_modules);
+                        let file = dir.join(format!("Links_{app_modules}.swift"));
+                        fs::write(&file, &swift).unwrap();
+                        let mut cmd = std::process::Command::new("xcrun");
+                        cmd.args([
+                            "--sdk",
+                            "iphonesimulator",
+                            "swiftc",
+                            "-sdk",
+                            sdk,
+                            "-target",
+                            "arm64-apple-ios17.0-simulator",
+                            "-swift-version",
+                            "5",
+                            "-warnings-as-errors",
+                            "-typecheck",
+                            "-I",
+                        ])
+                        .arg(&dir);
+                        if separate {
+                            cmd.arg("-I")
+                                .arg(dir.join("HostSDK/ExactBackgroundAdapter"));
+                        }
+                        cmd.arg("-import-objc-header")
+                            .arg(&bridge)
+                            .arg(root().join("apple/background/BackgroundHost.swift"));
+                        if app_modules {
+                            cmd.arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
+                                .arg(root().join("modules/apple-runtime/ExactSDK.swift"))
+                                .arg(root().join("apple/native-views/NativeProviders.swift"))
+                                .arg(root().join("apple/background/BackgroundModules.swift"));
+                        }
+                        let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        assert!(
+                            out.status.success() && !stderr.contains("warning:"),
+                            "emitted background hook (separate={separate}, app_modules={app_modules}) failed iOS Simulator Swift typecheck:\n{stderr}"
+                        );
                     }
-                    let out = cmd
-                        .arg("-import-objc-header")
-                        .arg(&bridge)
-                        .arg(root().join("apple/background/BackgroundHost.swift"))
-                        .arg(&file)
-                        .output()
-                        .expect("invoke xcrun swiftc");
-                    let stderr = String::from_utf8_lossy(&out.stderr);
                     let _ = fs::remove_dir_all(&dir);
-                    assert!(
-                        out.status.success() && !stderr.contains("warning:"),
-                        "emitted background hook (separate={separate}) failed iOS Simulator Swift typecheck:\n{stderr}"
-                    );
                 })
             })
             .collect();
@@ -349,6 +401,9 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
   public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
 }
 public final class AppDelegate: NSObject {}
+func exact_ibex_carrier_create(_: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int) -> UnsafeMutableRawPointer? { nil }
+func exact_ibex_carrier_free(_: UnsafeMutableRawPointer?) {}
+func exact_ibex_carrier_error(_: UnsafeMutableRawPointer?, _ len: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>? { len.pointee = 0; return nil }
 "#;
     let probe = format!(
         r#"
@@ -505,6 +560,592 @@ import Foundation
     let resign_err = resign_res.expect_err("ignored-resign seed must be refused");
     assert!(resign_err.contains("bundle-id-only resign"), "{resign_err}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn background_modules_bridge_verifies_context_expiration_and_main_thread_guard() {
+    let dir = std::env::temp_dir().join(format!("exact-bg-mod-probe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let strip_imports = |path: &str| {
+        fs::read_to_string(root().join(path))
+            .unwrap()
+            .replace("import BackgroundTasks\n", "")
+            .replace("import ExactBackgroundAdapter\n", "")
+            .replace("import UIKit\n", "")
+    };
+    let host_src = strip_imports("apple/background/BackgroundHost.swift");
+    let mod_src = strip_imports("apple/background/BackgroundModules.swift");
+    let sdk_src = strip_imports("modules/apple-runtime/ExactSDK.swift");
+    let app_mod_src = strip_imports("modules/apple-runtime/ExactAppModules.swift");
+
+    let support = r#"
+import ExactModules
+import Foundation
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+
+public enum ExactBackgroundHandlerOutcome: Equatable, Sendable { case done, retry }
+public enum ExactBackgroundTaskKind: Equatable, Sendable { case refresh, processing }
+public enum ExactBackgroundNetworkConstraint: Equatable, Sendable { case any, connected }
+public struct ExactBackgroundConstraints: Equatable, Sendable {
+  public init(network: ExactBackgroundNetworkConstraint = .connected, charging: Bool = false, requiresProcessing: Bool = false) {}
+}
+public struct ExactBackgroundTaskDeclaration: Equatable, Sendable {
+  public let id: String
+  public let handler: String
+  public init(id: String, kind: ExactBackgroundTaskKind, handler: String, constraints: ExactBackgroundConstraints, slotIdentifier: String?) {
+    self.id = id; self.handler = handler
+  }
+}
+public final class ExactBackgroundFileRegistrationStore: Sendable {
+  public init(file: URL) {}
+  public static func canonicalApplicationSupport() -> ExactBackgroundFileRegistrationStore {
+    ExactBackgroundFileRegistrationStore(file: FileManager.default.temporaryDirectory)
+  }
+}
+public protocol ExactBackgroundTaskHandler: Sendable {
+  func run(context: ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome
+}
+public final class BGTask: @unchecked Sendable {}
+public final class BGTaskScheduler: @unchecked Sendable {
+  public static let shared = BGTaskScheduler()
+  public func register(forTaskWithIdentifier _: String, using _: DispatchQueue?, launchHandler _: @escaping (BGTask) -> Void) -> Bool { true }
+}
+public final class ExactBackgroundCoordinator: @unchecked Sendable {
+  public init(store: ExactBackgroundFileRegistrationStore, scheduler: BGTaskScheduler, bundleId: String, declarations: [ExactBackgroundTaskDeclaration], strictDeclarations: Bool? = nil) {}
+  public func registerDeclaredSlots(using _: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool { true }
+  public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
+}
+public final class AppDelegate: NSObject {}
+
+public final class ExactBackgroundWakeContext: @unchecked Sendable {
+  private let lock = NSLock()
+  private var expired = false
+  private var hooks: [@Sendable () -> Void] = []
+
+  public var isExpired: Bool { lock.withLock { expired } }
+  public var isAuthorized: Bool { lock.withLock { !expired } }
+
+  public func onExpire(_ fn: @escaping @Sendable () -> Void) {
+    let fire = lock.withLock { () -> Bool in
+      if expired { return true }
+      hooks.append(fn)
+      return false
+    }
+    if fire { fn() }
+  }
+
+  /// Flips `isExpired` without firing `onExpire` hooks yet, simulating the sign-out revocation window.
+  public func revokeWithoutHooks() {
+    lock.withLock { expired = true }
+  }
+
+  public func triggerExpire() {
+    let list = lock.withLock { () -> [@Sendable () -> Void] in
+      expired = true
+      let pending = hooks
+      hooks = []
+      return pending
+    }
+    for fn in list { fn() }
+  }
+}
+
+final class FakeCarrier: @unchecked Sendable {
+  let replyStorage: UnsafeMutableBufferPointer<UInt8>
+  init() {
+    replyStorage = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 2)
+    replyStorage[0] = 1
+    replyStorage[1] = 1
+  }
+  deinit { replyStorage.deallocate() }
+}
+
+final class FakeBridge: @unchecked Sendable {
+  let cond = NSCondition()
+  var cancelled = false
+  var done: (UInt64, Bool, Data)?
+}
+
+func exact_ibex_carrier_create(
+  _: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int
+) -> UnsafeMutableRawPointer? {
+  Unmanaged.passRetained(FakeCarrier()).toOpaque()
+}
+
+func exact_ibex_carrier_free(_ raw: UnsafeMutableRawPointer?) {
+  if let raw { Unmanaged<FakeCarrier>.fromOpaque(raw).release() }
+}
+
+func exact_ibex_carrier_error(
+  _: UnsafeMutableRawPointer?, _ len: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? {
+  len.pointee = 0
+  return nil
+}
+
+func exact_ibex_local_bridge_create() -> UnsafeMutableRawPointer? {
+  Unmanaged.passRetained(FakeBridge()).toOpaque()
+}
+
+func exact_ibex_local_bridge_free(_ raw: UnsafeMutableRawPointer?) {
+  if let raw { Unmanaged<FakeBridge>.fromOpaque(raw).release() }
+}
+
+func exact_ibex_local_bridge_cancel(_ raw: UnsafeMutableRawPointer?) {
+  guard let raw else { return }
+  let b = Unmanaged<FakeBridge>.fromOpaque(raw).takeUnretainedValue()
+  b.cond.lock()
+  b.cancelled = true
+  b.cond.broadcast()
+  b.cond.unlock()
+}
+
+func exact_ibex_local_bridge_complete(
+  _ raw: UnsafeMutableRawPointer?, _ id: UInt64, _ ok: Bool, _ ptr: UnsafePointer<UInt8>?, _ len: Int
+) {
+  guard let raw else { return }
+  let b = Unmanaged<FakeBridge>.fromOpaque(raw).takeUnretainedValue()
+  let data = (ptr != nil && len > 0) ? Data(bytes: ptr!, count: len) : Data()
+  b.cond.lock()
+  b.done = (id, ok, data)
+  b.cond.broadcast()
+  b.cond.unlock()
+}
+
+final class Box<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: T
+  init(_ value: T) { storage = value }
+  var value: T {
+    get { lock.withLock { storage } }
+    set { lock.withLock { storage = newValue } }
+  }
+}
+
+let lastReply = Box<(UInt64, Bool, String)?>(nil)
+let recordedContexts = Box<[CallContext]>([])
+let providerStarts = Box<Int>(0)
+let initRevokeMethodEntries = Box<Int>(0)
+let initRevokeDestroys = Box<Int>(0)
+let initRevokeDestroyedSem = DispatchSemaphore(value: 0)
+let initRevokeWake = Box<ExactBackgroundWakeContext?>(nil)
+let destroyedCount = Box<Int>(0)
+let liveTimerFired = Box<Int>(0)
+let revokedTimerFired = Box<Int>(0)
+let revokedLiveChecks = Box<Int>(0)
+let hangStarted = DispatchSemaphore(value: 0)
+let hangCancelEntered = DispatchSemaphore(value: 0)
+let hangCancelRelease = DispatchSemaphore(value: 0)
+let siblingStarted = DispatchSemaphore(value: 0)
+let siblingCancelEntered = DispatchSemaphore(value: 0)
+let siblingCancelRelease = DispatchSemaphore(value: 0)
+let revokeGate = DispatchSemaphore(value: 0)
+
+func exact_ibex_carrier_call_local(
+  _ carrierRaw: UnsafeMutableRawPointer?, _ bridgeRaw: UnsafeMutableRawPointer?,
+  _ src: UnsafePointer<UInt8>?, _ srcLen: Int, _: UnsafePointer<UInt8>?, _: Int,
+  _ swiftCtx: UnsafeMutableRawPointer?,
+  _ startCb: @convention(c) (UnsafeMutableRawPointer?, UInt64, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int) -> Void,
+  _ outPtr: UnsafeMutablePointer<UnsafePointer<UInt8>?>, _ outLen: UnsafeMutablePointer<Int>
+) -> Bool {
+  guard let carrierRaw, let bridgeRaw, let src else { return false }
+  let carrier = Unmanaged<FakeCarrier>.fromOpaque(carrierRaw).takeUnretainedValue()
+  let name = String(decoding: UnsafeBufferPointer(start: src, count: srcLen), as: UTF8.self)
+  let b = Unmanaged<FakeBridge>.fromOpaque(bridgeRaw).takeUnretainedValue()
+  let body = Data("{}".utf8)
+  if name == "sibling" {
+    var t2 = "local/probe.sibling_hang"
+    t2.withUTF8 { t in
+      body.withUnsafeBytes { a in
+        startCb(swiftCtx, 2, t.baseAddress, t.count, a.bindMemory(to: UInt8.self).baseAddress, a.count)
+      }
+    }
+    guard siblingStarted.wait(timeout: .now() + 5) == .success else { return false }
+    var t1 = "local/probe.ok"
+    t1.withUTF8 { t in
+      body.withUnsafeBytes { a in
+        startCb(swiftCtx, 1, t.baseAddress, t.count, a.bindMemory(to: UInt8.self).baseAddress, a.count)
+      }
+    }
+  } else {
+    var target = "local/probe.\(name)"
+    target.withUTF8 { t in
+      body.withUnsafeBytes { a in
+        startCb(swiftCtx, 1, t.baseAddress, t.count, a.bindMemory(to: UInt8.self).baseAddress, a.count)
+      }
+    }
+  }
+  let deadline = Date().addingTimeInterval(5)
+  b.cond.lock()
+  while !b.cancelled && b.done == nil {
+    if !b.cond.wait(until: deadline) {
+      b.cond.unlock()
+      fputs("FAIL: bridge wait timed out for \(name)\n", stderr)
+      exit(1)
+    }
+  }
+  let done = b.done
+  let ok = !b.cancelled && (done?.1 ?? false)
+  b.cond.unlock()
+  if let done {
+    lastReply.value = (done.0, done.1, String(decoding: done.2, as: UTF8.self))
+  } else {
+    lastReply.value = nil
+  }
+  guard ok else { return false }
+  outPtr.pointee = UnsafePointer(carrier.replyStorage.baseAddress)
+  outLen.pointee = carrier.replyStorage.count
+  return true
+}
+
+final class ProbeModule: ExactModule {
+  private var timerTicket: ExactTicket?
+  func armTimer(_ ms: Double = 50, onFire: @escaping @MainActor @Sendable () -> Void) {
+    timerTicket = context.after(ms, onFire)
+  }
+  override func destroy() {
+    destroyedCount.value += 1
+  }
+}
+
+final class RevokingInitModule: ExactModule {
+  required init(context: ExactModuleContext) {
+    super.init(context: context)
+    initRevokeWake.value?.revokeWithoutHooks()
+  }
+  override func destroy() {
+    initRevokeDestroys.value += 1
+    initRevokeDestroyedSem.signal()
+  }
+}
+
+@MainActor func invokeAppModule(
+  _ host: AppModuleHost, _ target: String, _ context: CallContext, _ bytes: Data,
+  _ publish: @MainActor (Data) -> Bool = { _ in false }
+) async throws -> Data {
+  if target == "local/probe.revoke_init" {
+    guard host.module(RevokingInitModule.self) != nil else {
+      throw ModuleCallError.cancelled(requestId: context.requestId)
+    }
+    initRevokeMethodEntries.value += 1
+    return Data("true".utf8)
+  }
+  providerStarts.value += 1
+  recordedContexts.value = recordedContexts.value + [context]
+  guard let provider = host.module(ProbeModule.self) as? ProbeModule else {
+    throw ModuleCallError.declaredRefusal(reason: "closed")
+  }
+  (host.services as? ExactSDKHost)?.bind(provider.context, context, grants: ["net.sync"])
+  switch target {
+  case "local/probe.ok":
+    let text: String = try await provider.context.withSDKResult(context, facility: "sdk") { reply in
+      Task { @MainActor in _ = reply.send("sdk-ok") }
+      return {}
+    }
+    return Data("\"\(text)\"".utf8)
+  case "local/probe.present":
+    let _: String = try await provider.context.present(context) { _, reply in
+      reply.send("bad")
+      return {}
+    }
+    return Data("true".utf8)
+  case "local/probe.grant":
+    _ = try provider.context.sdk(context, grant: "media.camera")
+    return Data("true".utf8)
+  case "local/probe.custom":
+    throw ModuleCallError.custom(code: "E_NET", message: "custom-boom")
+  case "local/probe.selfcancel_throw":
+    withUnsafeCurrentTask { $0?.cancel() }
+    try Task.checkCancellation()
+    return Data("true".utf8)
+  case "local/probe.selfcancel_return":
+    withUnsafeCurrentTask { $0?.cancel() }
+    return Data("true".utf8)
+  case "local/probe.sibling_hang":
+    siblingStarted.signal()
+    return try await withTaskCancellationHandler {
+      try await Task.sleep(nanoseconds: 5_000_000_000)
+      return Data("true".utf8)
+    } onCancel: {
+      siblingCancelEntered.signal()
+      check(siblingCancelRelease.wait(timeout: .now() + 5) == .success, "sibling onCancel timed out")
+    }
+  case "local/probe.hang":
+    hangStarted.signal()
+    return try await withTaskCancellationHandler {
+      try await Task.sleep(nanoseconds: 5_000_000_000)
+      return Data("true".utf8)
+    } onCancel: {
+      hangCancelEntered.signal()
+      check(hangCancelRelease.wait(timeout: .now() + 5) == .success, "hang onCancel timed out")
+    }
+  default:
+    return Data("true".utf8)
+  }
+}
+"#;
+    let probe = r#"
+import ExactModules
+import Foundation
+
+func check(_ cond: Bool, _ msg: String) {
+  if !cond {
+    fputs("FAIL: \(msg)\n", stderr)
+    exit(1)
+  }
+}
+
+func runOffMain(_ name: String, _ ctx: ExactBackgroundWakeContext) async -> ExactBackgroundHandlerOutcome {
+  await withCheckedContinuation { cont in
+    DispatchQueue.global(qos: .utility).async {
+      cont.resume(returning: exactInvokeBackgroundHandlerWithModules(name, ctx, plan: Data([1]), ibc: Data([1])))
+    }
+  }
+}
+
+@main struct Probe {
+  static func main() async {
+    // 1. Main thread invocation must fail closed without deadlocking or starting providers.
+    let mainOut = await MainActor.run {
+      exactInvokeBackgroundHandlerWithModules("ok", ExactBackgroundWakeContext(), plan: Data([1]), ibc: Data([1]))
+    }
+    check(mainOut == .retry && providerStarts.value == 0, "main thread call must fail closed")
+
+    // 2. Headless ExactSDKHost works, destroy() completes before return, timer stays inert, and wakes get distinct sessionIds.
+    let ok1 = await runOffMain("ok", ExactBackgroundWakeContext())
+    check(ok1 == .done, "headless withSDKResult call failed")
+    check(lastReply.value?.2 == "\"sdk-ok\"", "unexpected SDK reply: \(String(describing: lastReply.value))")
+    check(destroyedCount.value == 1, "destroy() must run before normal completion returns")
+    let ok2 = await runOffMain("ok", ExactBackgroundWakeContext())
+    check(ok2 == .done && destroyedCount.value == 2, "second wake failed")
+    let ctxs = recordedContexts.value
+    check(ctxs.count == 2, "expected two contexts")
+    check(ctxs[0].sessionId != 0 && ctxs[0].sessionId != ctxs[1].sessionId, "consecutive wakes must have distinct sessionIds")
+    check(ctxs[0].origin == .app && !ctxs[0].userActivation && !ctxs[0].foreground, "background CallContext mismatch")
+
+    // 3. Presentation refusal, grant denial, and ModuleCallError.custom propagate clear errors.
+    check(await runOffMain("present", ExactBackgroundWakeContext()) == .retry, "present must fail")
+    check(lastReply.value?.1 == false && (lastReply.value?.2.contains("foreground") ?? false), "present error mismatch: \(String(describing: lastReply.value))")
+    check(await runOffMain("grant", ExactBackgroundWakeContext()) == .retry, "missing grant must fail")
+    check(lastReply.value?.1 == false && (lastReply.value?.2.contains("media.camera") ?? false), "grant error mismatch: \(String(describing: lastReply.value))")
+    check(await runOffMain("custom", ExactBackgroundWakeContext()) == .retry, "custom error must fail")
+    check(lastReply.value?.1 == false && lastReply.value?.2 == "custom-boom", "custom error mismatch: \(String(describing: lastReply.value))")
+
+    // 4. Self-cancelled provider (throwing or returning) must reject to Rust instead of stranding.
+    check(await runOffMain("selfcancel_throw", ExactBackgroundWakeContext()) == .retry, "self-cancel throw must fail")
+    check(lastReply.value?.1 == false, "self-cancel throw must deliver rejection")
+    check(await runOffMain("selfcancel_return", ExactBackgroundWakeContext()) == .retry, "self-cancel return must fail")
+    check(lastReply.value?.1 == false && lastReply.value?.2 == "operation cancelled", "self-cancel return must deliver rejection")
+
+    // 5. Revocation (isExpired flipped before onExpire hooks run) prevents a queued MainActor call from starting.
+    let startsBeforeRevoke = providerStarts.value
+    let revCtx = ExactBackgroundWakeContext()
+    let revBridge = ExactBackgroundLocalBridge(wake: revCtx)!
+    let mainBlocked = DispatchSemaphore(value: 0)
+    let revCancelled = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+      DispatchQueue.main.async {
+        mainBlocked.signal()
+        check(revokeGate.wait(timeout: .now() + 5) == .success, "revokeGate timeout")
+      }
+      DispatchQueue.global(qos: .utility).async {
+        check(mainBlocked.wait(timeout: .now() + 5) == .success, "main actor did not block")
+        revBridge.start(id: 77, target: "local/probe.ok", args: Data("{}".utf8))
+        revCtx.revokeWithoutHooks()
+        revokeGate.signal()
+        let revFake = Unmanaged<FakeBridge>.fromOpaque(revBridge.raw).takeUnretainedValue()
+        let deadline = Date().addingTimeInterval(5)
+        revFake.cond.lock()
+        while !revFake.cancelled {
+          if !revFake.cond.wait(until: deadline) { break }
+        }
+        let saw = revFake.cancelled
+        revFake.cond.unlock()
+        cont.resume(returning: saw)
+      }
+    }
+    check(revCancelled, "queued call on revoked wake must cancel Rust bridge")
+    check(providerStarts.value == startsBeforeRevoke, "revoked wake started queued provider work")
+
+    // 5b. Revocation during provider init prevents method entry and still destroys the constructed provider once.
+    let initCtx = ExactBackgroundWakeContext()
+    initRevokeWake.value = initCtx
+    let initOut = await runOffMain("revoke_init", initCtx)
+    initRevokeWake.value = nil
+    check(initOut == .retry, "revoked init must fail closed to retry")
+    check(initRevokeMethodEntries.value == 0, "revoked init entered operation method")
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global(qos: .utility).async {
+        check(initRevokeDestroyedSem.wait(timeout: .now() + 5) == .success, "revoked init did not destroy provider")
+        cont.resume()
+      }
+    }
+    check(initRevokeDestroys.value == 1, "revoked init must destroy constructed provider once, got \(initRevokeDestroys.value)")
+
+    // 5c. A pending sibling with a blocked onCancel handler must not block wake completion or host detach.
+    let destroysBeforeSibling = destroyedCount.value
+    let siblingOutcome = await runOffMain("sibling", ExactBackgroundWakeContext())
+    check(siblingOutcome == .done, "sibling wake should complete before sibling onCancel finishes")
+    check(destroyedCount.value == destroysBeforeSibling + 1, "sibling wake host did not detach")
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global(qos: .utility).async {
+        check(siblingCancelEntered.wait(timeout: .now() + 5) == .success, "sibling onCancel did not run")
+        siblingCancelRelease.signal()
+        cont.resume()
+      }
+    }
+
+    // 6. Expiration signals Rust BEFORE a blocked Task onCancel handler completes.
+    let expCtx = ExactBackgroundWakeContext()
+    let expResult = await withCheckedContinuation { (cont: CheckedContinuation<(ExactBackgroundHandlerOutcome, Bool), Never>) in
+      let outcome = Box<ExactBackgroundHandlerOutcome>(.done)
+      let workerDone = DispatchSemaphore(value: 0)
+      DispatchQueue.global(qos: .utility).async {
+        outcome.value = exactInvokeBackgroundHandlerWithModules("hang", expCtx, plan: Data([1]), ibc: Data([1]))
+        workerDone.signal()
+      }
+      DispatchQueue.global(qos: .utility).async {
+        check(hangStarted.wait(timeout: .now() + 5) == .success, "hang call did not start")
+        DispatchQueue.global(qos: .userInitiated).async {
+          expCtx.triggerExpire()
+        }
+        check(hangCancelEntered.wait(timeout: .now() + 5) == .success, "onCancel did not run")
+        let wokeBeforeCancelDone = workerDone.wait(timeout: .now() + 5) == .success
+        hangCancelRelease.signal()
+        cont.resume(returning: (outcome.value, wokeBeforeCancelDone))
+      }
+    }
+    check(expResult.0 == .retry && expResult.1, "expiration did not wake Rust before onCancel finished")
+
+    // 7. Live timer fires (positive control), whereas revoked timer checks isLive and stays inert before detach.
+    let liveCtx = ExactBackgroundWakeContext()
+    let liveBridge = ExactBackgroundLocalBridge(wake: liveCtx)!
+    let liveFiredSem = DispatchSemaphore(value: 0)
+    await MainActor.run {
+      let host = AppModuleHost.owned(by: liveBridge)
+      host.contextLive = { [weak liveBridge] in !(liveBridge?.isRevoked ?? true) }
+      let mod = host.module(ProbeModule.self) as! ProbeModule
+      mod.armTimer(0) {
+        liveTimerFired.value += 1
+        liveFiredSem.signal()
+      }
+      let deadline = Date().addingTimeInterval(2)
+      while liveTimerFired.value == 0 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+      }
+    }
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global(qos: .utility).async {
+        check(liveFiredSem.wait(timeout: .now() + 5) == .success, "live timer positive control did not fire")
+        cont.resume()
+      }
+    }
+    await MainActor.run { AppModuleHost.detach(from: liveBridge) }
+    check(liveTimerFired.value == 1, "live timer positive control mismatch")
+
+    let revTimerCtx = ExactBackgroundWakeContext()
+    let revTimerBridge = ExactBackgroundLocalBridge(wake: revTimerCtx)!
+    let revCheckedSem = DispatchSemaphore(value: 0)
+    await MainActor.run {
+      let host = AppModuleHost.owned(by: revTimerBridge)
+      host.contextLive = { [weak revTimerBridge] in
+        let ok = !(revTimerBridge?.isRevoked ?? true)
+        if !ok {
+          revokedLiveChecks.value += 1
+          revCheckedSem.signal()
+        }
+        return ok
+      }
+      let mod = host.module(ProbeModule.self) as! ProbeModule
+      mod.armTimer(0) { revokedTimerFired.value += 1 }
+      revTimerCtx.revokeWithoutHooks()
+      let deadline = Date().addingTimeInterval(2)
+      while revokedLiveChecks.value == 0 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+      }
+    }
+    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global(qos: .utility).async {
+        check(revCheckedSem.wait(timeout: .now() + 5) == .success, "revoked timer did not consult isLive before detach")
+        cont.resume()
+      }
+    }
+    await MainActor.run { AppModuleHost.detach(from: revTimerBridge) }
+    check(revokedTimerFired.value == 0 && revokedLiveChecks.value > 0, "revoked timer fired or never consulted isLive")
+    print("BG_MOD_PROBE_OK")
+  }
+}
+"#;
+    let host_path = dir.join("BackgroundHost.swift");
+    let mod_path = dir.join("BackgroundModules.swift");
+    let sdk_path = dir.join("ExactSDK.swift");
+    let app_mod_path = dir.join("ExactAppModules.swift");
+    let sup_path = dir.join("Support.swift");
+    let prb_path = dir.join("Probe.swift");
+    let bin = dir.join("probe");
+    fs::write(&host_path, &host_src).unwrap();
+    fs::write(&mod_path, &mod_src).unwrap();
+    fs::write(&sdk_path, &sdk_src).unwrap();
+    fs::write(&app_mod_path, &app_mod_src).unwrap();
+    fs::write(&sup_path, support).unwrap();
+    fs::write(&prb_path, probe).unwrap();
+    let em_lib = dir.join("libExactModules.a");
+    let em_mod = dir.join("ExactModules.swiftmodule");
+    let build_em = std::process::Command::new("swiftc")
+        .args([
+            "-parse-as-library",
+            "-swift-version",
+            "6",
+            "-module-name",
+            "ExactModules",
+            "-emit-library",
+            "-static",
+            "-emit-module",
+            "-emit-module-path",
+        ])
+        .arg(&em_mod)
+        .arg(root().join("modules/apple-runtime/ExactModules.swift"))
+        .arg("-o")
+        .arg(&em_lib)
+        .output()
+        .unwrap();
+    assert!(
+        build_em.status.success(),
+        "compile ExactModules failed:\n{}",
+        String::from_utf8_lossy(&build_em.stderr)
+    );
+    let comp = std::process::Command::new("swiftc")
+        .args(["-swift-version", "5", "-warnings-as-errors", "-I"])
+        .arg(&dir)
+        .arg("-L")
+        .arg(&dir)
+        .arg("-lExactModules")
+        .arg("-o")
+        .arg(&bin)
+        .arg(&app_mod_path)
+        .arg(&sdk_path)
+        .arg(root().join("apple/native-views/NativeProviders.swift"))
+        .arg(&host_path)
+        .arg(&mod_path)
+        .arg(&sup_path)
+        .arg(&prb_path)
+        .output()
+        .unwrap();
+    assert!(
+        comp.status.success(),
+        "compile BackgroundModules probe failed:\n{}",
+        String::from_utf8_lossy(&comp.stderr)
+    );
+    let run = std::process::Command::new(&bin).output().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        run.status.success(),
+        "BackgroundModules probe failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 #[test]

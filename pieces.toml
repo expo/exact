@@ -1423,6 +1423,7 @@ grow = [
   [174, "Emit opt-in pre-scene AppDelegate BGTaskScheduler slot registration hooks and physical slot tables in exact-apple-tool while refusing prebuilt hosts (LLP 1266.003)."],
   [233, "Link ExactBackgroundAdapter and apple/background/BackgroundHost.swift, validate declared handlers and bundled app.ibc exports against compiled Contract app sources, and report refused BGTaskScheduler slot registration (LLP 1266.003)."],
   [15, "Resolve iOS background task slot prefixes against Info.plist BGTaskSchedulerPermittedIdentifiers at launch (LLP 1266.003)."],
+  [537, "Wire local/* async modules into iOS background tasks via wake-scoped LocalBridge FFI, BackgroundModules.swift, and P9 background_calls selection (LLP 1266.003)."],
 ]
 
 [[piece]]

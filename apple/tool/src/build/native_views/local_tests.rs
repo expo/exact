@@ -59,6 +59,53 @@ component App:
     let local = ios(&plan, root).unwrap();
     assert!(local.providers[0].bindings.contains("AsyncStream<String>"));
     assert!(local.calls);
+    assert!(!local.background_calls);
+}
+
+#[test]
+fn background_calls_selects_only_eligible_local_operations() {
+    let cases = [
+        (
+            "stream-only",
+            "module:\n  stream samples: string lossless(10)\n",
+            "use samples from \"local/pkg\"\ncomponent App:\n  resource latest = samples() as shape string\n  view:\n    text latest\n",
+            false,
+        ),
+        (
+            "async-op",
+            "module:\n  async fetch() -> string\n",
+            "use fetch from \"local/pkg\"\ncomponent App:\n  mutation out as shape string\n  action run:\n    send out = fetch()\n  view:\n    button \"Go\" press=run\n",
+            true,
+        ),
+        (
+            "present-op",
+            "module:\n  present scan() -> string\n",
+            "use scan from \"local/pkg\"\ncomponent App:\n  mutation out as shape string\n  action run:\n    send out = scan()\n  view:\n    button \"Go\" press=run\n",
+            true,
+        ),
+    ];
+    for (label, module_src, app_src, expect_bg) in cases {
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        let dir = root.join("modules/pkg");
+        fs::create_dir_all(dir.join("ios")).unwrap();
+        fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+        fs::write(dir.join("module.contract"), module_src).unwrap();
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"dev.exact.bg","name":"BG"},"packages":["local/pkg"]}"#,
+        )
+        .unwrap();
+        let entry = root.join("app.contract");
+        fs::write(&entry, app_src).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let pkg = ios(&plan, root).unwrap();
+        assert!(pkg.calls, "{label}: foreground calls should be enabled");
+        assert_eq!(
+            pkg.background_calls, expect_bg,
+            "{label}: unexpected background_calls selection"
+        );
+    }
 }
 
 #[test]

@@ -25,6 +25,7 @@ pub struct Packages {
     pub(super) resident: bool,
     pub views: bool,
     pub calls: bool,
+    pub background_calls: bool,
 }
 
 struct Provider {
@@ -192,6 +193,16 @@ fn resolve_packages(
             || !schema.published_values.is_empty()
             || !schema.streams.is_empty()
             || schema.views.iter().any(|v| !v.commands.is_empty());
+        result.background_calls |= plan.modules.iter().any(|m| {
+            plan.str(m.package) == id
+                && m.send
+                && !m.live
+                && !plan.str(m.declared).contains('.')
+                && schema
+                    .operations
+                    .iter()
+                    .any(|op| op.name == plan.str(m.declared))
+        });
         for decl in &schema.views {
             let tag = local::view_tag(id, &decl.name);
             writeln!(
