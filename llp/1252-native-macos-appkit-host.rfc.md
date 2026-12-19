@@ -203,7 +203,8 @@ immediately before and after each callback to suppress only that callback's own 
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).
-A viewport resize can cross a target without a scene change.
+A viewport resize can cross a target without a scene change. A target with
+`display: none` is outside even when it has no view of its own and its parent is visible.
 An accessibility exclusion leaves visual intersection unchanged. A clip move visits
 only its registered targets, even inside a quiet scroll interval. Reuse and detach
 invalidate the old mount. Each session owns its readings and pending delivery. Origin

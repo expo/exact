@@ -11,21 +11,25 @@ fn callbacks_reach_the_displayed_window() {
         r#"component Geometry:
   state size = ""
   state visibility = ""
+  state hidden = ""
   action measure(w: number, h: number):
     size = `${w}x${h}`
   action see(e: IntersectionObserverEntry):
     visibility = e.isIntersecting ? `inside ${e.intersectionRatio}` : "outside"
+  action checkHidden(e: IntersectionObserverEntry):
+    hidden = e.isIntersecting ? "inside" : `outside ${e.intersectionRatio}`
   view:
     column:
       view width=120 height=32 box-sizing="border-box" padding=4 resize=measure intersect=see
-      text `${size} ${visibility}`
+      view display="none" width=120 height=32 intersect=checkHidden
+      text `${size} ${visibility} ${hidden}`
 "#,
     )
     .unwrap();
     let options = release_in(workspace_root().join("target/macos-geometry"));
     let app = build_app(root, &options).unwrap();
     let probe = run_with_probe(&app.executable, &root.join("geometry.json"));
-    assert_eq!(probe_texts(&probe), ["112x24 inside 1"]);
+    assert_eq!(probe_texts(&probe), ["112x24 inside 1 outside 0"]);
 }
 
 #[test]

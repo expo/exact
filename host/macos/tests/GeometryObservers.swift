@@ -34,6 +34,7 @@ final class Snapshot {
   var mount: UInt32 = 1
   var present = true
   var hidden = false
+  var undisplayed: UInt32?
   var scroll = true
   var worker = true
   var refusals = 0
@@ -63,6 +64,7 @@ final class Snapshot {
     return extra.first { $0.node == id } as? T
   }
   func hiddenByAuthor(_ id: UInt32) -> Bool { hidden }
+  func displayNone(_ id: UInt32) -> Bool { id == undisplayed }
 }
 
 @MainActor func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.worker }
@@ -200,6 +202,12 @@ final class SessionView: SessionViewBase {
   a.scene.hidden = true
   a.apply()
   a.expect([])
+  a.scene.undisplayed = 2
+  a.apply()
+  a.expect(["0,0.0"])
+  a.scene.undisplayed = nil
+  a.apply()
+  a.expect(["1,0.0"])
   a.document.isHidden = true
   a.apply()
   a.expect(["0,0.0"])

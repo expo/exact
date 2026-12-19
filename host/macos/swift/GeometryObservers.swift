@@ -217,7 +217,10 @@ class SessionViewBase: NSView {
       root = Root(node: owner, generation: ancestor.generation)
       break
     }
-    guard !source.isHiddenOrHasHiddenAncestor else { return (root, false, 0) }
+    // A layout-only leaf borrows its parent's coordinates but has its own display state.
+    if source.isHiddenOrHasHiddenAncestor || (view == nil && scene.displayNone(id)) {
+      return (root, false, 0)
+    }
     // IntersectionObserver resolves all four percentage margins against the root width.
     func margin(_ value: Float, _ bit: UInt32) -> CGFloat {
       CGFloat(value) * (site.margin_percent & bit == 0 ? 1 : port.width / 100)
