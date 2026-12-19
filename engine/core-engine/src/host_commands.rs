@@ -195,8 +195,7 @@ where
         };
         let hostless_lists = Self::HOST_REVEALS && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| {
-            // The authored list settles keyed reveals after measuring its rows.
-            if hostless_lists && n == 7 && name == "scrollIntoView" {
+            if name == "scrollIntoView" && (authored || (hostless_lists && n == 7)) {
                 return false;
             }
             matches!(name, "setScheme" | "focus" | "blur")
@@ -205,7 +204,7 @@ where
                     && (matches!(name, "selectText" | "setRangeText")
                         || (name == "openURL" && n == 1)))
                 || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)
-                || (Self::HOST_REVEALS && !authored && name == "scrollIntoView")
+                || (Self::HOST_REVEALS && name == "scrollIntoView")
                 || (cfg!(exact_host_appkit) && exact_core_plan::appkit_command(name))
         });
         let session_id = self.view.scene.session();
