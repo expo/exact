@@ -117,6 +117,20 @@ fn hello_and_fixed_textarea_pay_zero_field_sizing_and_stub_remains_inline_only()
         "field-sizing=\"content\" must select growing textarea support"
     );
 
+    if exact_plan::code_pool::PAGING_AVAILABLE {
+        use exact_plan::{table_id, Opcode, Plan};
+        for (mut plan, selected) in [(fixed, false), (growing, true)] {
+            plan.code_mut().resize(65_537, Opcode::Return as u8);
+            let paged = Plan::decode_admitted::<{ table_id::ALL_MASK }>(&plan.encode()).unwrap();
+            assert!(paged.is_code_paged());
+            assert_eq!(
+                exact_core_link::plan_uses_growing_textarea(&paged),
+                selected
+            );
+            assert!(!paged.is_code_materialized());
+        }
+    }
+
     // P9 source contracts: GrowingFieldStub.kt contains only inline functions and const false;
     // build.sh gates --cfg exact_field_sizing, swaps GrowingField.kt, and deletes GrowingFieldStubKt.class.
     let stub = fs::read_to_string(

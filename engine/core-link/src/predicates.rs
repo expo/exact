@@ -27,7 +27,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
             let b = p.binding(id);
             b.kind == BindingKind::Prop
                 && b.id == PropId::AccessibilityRole as u16
-                && match exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str) {
+                && match exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str) {
                     Some(s) => p.str(exact_plan::StrId(s)) == expected,
                     None => true,
                 }
@@ -38,7 +38,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
             let b = p.binding(id);
             b.kind == BindingKind::Style
                 && b.id == StyleId::Appearance as u16
-                && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
+                && exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str)
                     .is_some_and(|s| p.str(exact_plan::StrId(s)) == "none")
         })
     };
@@ -61,7 +61,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
                     let b = p.binding(id);
                     b.kind == BindingKind::Prop
                         && b.id == PropId::ImageSource as u16
-                        && match exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str) {
+                        && match exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str) {
                             Some(s) => {
                                 let src = p.str(exact_plan::StrId(s));
                                 src.starts_with("symbol:")
@@ -206,7 +206,7 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
 
 fn each_expanded(p: &Plan, b: &BindingsRow, value: &Value, check: impl Fn(&Value) -> bool) -> bool {
     use exact_kernel_style::style::metrics;
-    if !b.written && value.as_str().and_then(metrics::named).is_some() {
+    if !b.written && value.as_str().and_then(metrics::sheet).is_some() {
         return crate::METRIC_COLUMNS.iter().all(|&column| {
             crate::style::in_column(p, b, value, column)
                 .as_ref()
@@ -552,7 +552,7 @@ pub fn plan_uses_video(p: &Plan) -> bool {
             let b = p.binding(id);
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == semantic_tag
-                && exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
+                && exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str)
                     .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
         });
         !is_audio
@@ -561,13 +561,11 @@ pub fn plan_uses_video(p: &Plan) -> bool {
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
 pub fn plan_uses_growing_textarea(p: &Plan) -> bool {
-    use exact_kernel_style::StyleId;
-    use exact_plan::{BindingKind, Opcode, StrId};
     p.bindings.iter().any(|b| {
         b.kind == BindingKind::Style
             && b.id == StyleId::FieldSizing as u16
-            && exact_core_plan::direct(p.code(b.expr), Opcode::Str)
-                .is_some_and(|s| p.str(StrId(s)) == "content")
+            && exact_core_plan::direct(&p.code_at(b.expr), Opcode::Str)
+                .is_some_and(|s| p.str(exact_plan::StrId(s)) == "content")
     })
 }
 
@@ -615,7 +613,7 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.
 pub fn literal_gesture<'a>(p: &'a Plan, b: &exact_plan::BindingsRow) -> Option<&'a str> {
-    let mut ops = exact_plan::bytecode::instructions(p.read_code(p.code(b.expr)).0);
+    let mut ops = exact_plan::bytecode::instructions_of(p.read_code_at(b.expr).0);
     let key = ops.next()?.ok()?;
     let value = ops.next()?.ok()?;
     let build = ops.next()?.ok()?;

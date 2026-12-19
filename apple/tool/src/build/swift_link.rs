@@ -9,21 +9,24 @@ impl swift_hooks::SwiftHooks {
         } else {
             "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n"
         });
-        if self.scroll && self.native_hints {
-            out.push_str(include_str!("../../../swift/ScrollPosition.swift"));
+        if self.owner.scroll_drag_start {
             out.push_str(
-                "extension ScrollPositionWrites {
-  init(_ revision: Revision, _ snapshot: Snapshot, replacing ids: [UInt32]) {
-    self.init(revision.scroll_positions, replacing: ids) { snapshot.row($0, .scrollposition) }
-  }
+                r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
+  guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
+    row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
+  view.nativeInput(target, .scrolldragstart)
 }
-",
+"#,
             );
+        }
+        if self.scroll && self.native_hints {
+            out.push_str(include_str!("../../../swift/ScrollPositionAxes.swift"));
+            out.push_str(include_str!("../../../swift/ScrollPosition.swift"));
         } else {
             out.push_str(
                 "struct ScrollPositionWrites {
   @inline(__always) init(_ revision: Revision, _ snapshot: Snapshot, replacing ids: [UInt32]) {}
-  @inline(__always) func apply(to views: [UInt32: UIView]) {}
+  @inline(__always) func apply(to host: SessionView) {}
 }
 ",
             );
@@ -649,7 +652,10 @@ pub(super) fn compile_and_link(
             (ctx.hrefs, "HREFS"),
             (ctx.viewport, "VIEWPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.
-            (ctx.document_head || ctx.own.wakelock, "DOCUMENT_HEAD"),
+            (
+                ctx.document_head || ctx.own.wakelock || ctx.own.orientationlock,
+                "DOCUMENT_HEAD",
+            ),
             (ctx.landmarks, "LANDMARKS"),
             (ctx.status_announcements, "STATUS_ANNOUNCEMENTS"),
             (ctx.authored_inert, "AUTHORED_INERT"),
@@ -857,6 +863,7 @@ fn link_and_finalize(
                 &catalogue,
                 piece,
                 (ctx.probe.is_some(), origin, ctx.clock),
+                ctx.delivery_json.is_some(),
             )?;
             origin_product::link(&mut args, (ctx.bundle, ctx.identifier, simulator), origin)?;
             archive
