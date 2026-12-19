@@ -1759,7 +1759,9 @@ prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
 Each macOS worker schedules one allocator pass after three seconds of
-quiet following startup, a revision, a delivery, a route open or a resize.
+quiet following startup, a revision, a batch of replies, a route open
+or a resize. A batch arms relief once if any reply survives delivery,
+even when the last reply is dropped and no frame is taken.
 Input and acknowledgements postpone a pending pass. Live scrolling
 suspends relief even when a quiet interval suppresses scroll reports.
 Count gesture starts and ends separately from the interactive flag on

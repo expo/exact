@@ -1,5 +1,11 @@
 use super::*;
 
+impl IdleRelief {
+    pub(crate) fn armed(&self) -> bool {
+        self.deadline.is_some()
+    }
+}
+
 #[test]
 fn quiet_idle_relief_debounces_bursts_and_rearms() {
     let session = Arc::<Session>::default();
