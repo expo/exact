@@ -1465,29 +1465,4 @@ mod select;
 #[path = "buttons/mod.rs"]
 mod buttons;
 
-#[test]
-#[ignore = "builds and launches a release AppKit observer window"]
-fn geometry_callbacks_reach_the_displayed_window() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::write(
-        root.join("app.contract"),
-        r#"component Geometry:
-  state size = ""
-  state visibility = ""
-  action measure(w: number, h: number):
-    size = `${w}x${h}`
-  action see(e: IntersectionObserverEntry):
-    visibility = e.isIntersecting ? `inside ${e.intersectionRatio}` : "outside"
-  view:
-    column:
-      view width=120 height=32 box-sizing="border-box" padding=4 resize=measure intersect=see
-      text `${size} ${visibility}`
-"#,
-    )
-    .unwrap();
-    let options = release_in(workspace_root().join("target/macos-geometry"));
-    let app = build_app(root, &options).unwrap();
-    let probe = run_with_probe(&app.executable, &root.join("geometry.json"));
-    assert_eq!(probe_texts(&probe), ["112x24 inside 1"]);
-}
+mod geometry;

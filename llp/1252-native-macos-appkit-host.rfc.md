@@ -209,8 +209,11 @@ even if another input failed. Report a failed callback once for that reading and
 continue with later listeners. Coalesce pending resizes. After sixteen readings, resume
 at the first unposted listener on the next main queue turn. Revisit a moving clip after
 the batch finishes. If the worker cannot accept a reading, retry after 8 ms or as soon
-as the next revision is acknowledged.
+as the next revision is acknowledged. Before capturing a window with mounted listeners,
+wait for both the main queue deliveries and the worker replies.
 `cargo test -p exact-macos --test geometry_observers` checks selection and native delivery.
+`cargo test -p exact-macos --test appkit_hardware geometry:: -- --ignored` checks a
+release window and a virtualized list on the worker.
 
 1. **Lazy `nextKeyView` Tab-loop rebuild (hooked at AppKit's actual traversal entry points):**
    - Set `window.autorecalculatesKeyViewLoop = false` and set `window.initialFirstResponder = sessionView` at attach time so AppKit never builds an implicit loop on first key.

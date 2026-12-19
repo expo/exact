@@ -150,6 +150,7 @@ func workerTextFrame(
 typealias SessionViewBase = NSView
 extension SessionView {
   @inline(__always) var geometryObservers: SessionView { self }
+  @inline(__always) var hasListeners: Bool { false }
   @inline(__always) var scheduled: Bool { false }
   @inline(__always) func applied(_ host: SessionView, _ revision: Revision, _ accepted: Bool) {}
   @inline(__always) func moved(_ host: SessionView, _ root: UInt32) {}

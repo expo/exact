@@ -33,6 +33,7 @@ class SessionViewBase: NSView {
   private var pending: ArraySlice<UInt32> = []
   private var layout = false
   private var scheduledDelay: Double?
+  var hasListeners: Bool { !order.isEmpty }
   var scheduled: Bool { scheduledDelay != nil }
 
   func applied(_ host: SessionView, _ change: Revision, _ accepted: Bool) {
