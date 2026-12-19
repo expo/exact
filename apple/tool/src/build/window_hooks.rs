@@ -1124,7 +1124,9 @@ impl super::SwiftHooks {
                 "@MainActor @inline(__always) func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?) { KeyboardHost.recordLayout(on: screen, base: base, minY: minY)\n",
             );
             if self.owner.keyboard_tracking {
-                out.push_str("  if KeyboardEdges.update(screen.view) { keyboardGuideMoved(screen) }\n");
+                out.push_str(
+                    "  if KeyboardEdges.update(screen.view) { keyboardGuideMoved(screen) }\n",
+                );
             }
             out.push_str(
                 "}\n\
