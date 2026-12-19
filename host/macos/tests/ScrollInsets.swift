@@ -1327,8 +1327,10 @@ MainActor.assumeIsolated {
   precondition(host.changes == [110], "other scroller posted \(host.changes)")
   precondition(host.reportModes.last == true, "the worker lost the live sample")
   precondition(!host.reportInteractive, "the live flag leaked past the batch")
+  // A script can settle a view that AppKit has already released.
+  scroll.finishScrollSettle()
   precondition(
-    host.scrollActivity == [true, true, false], "reports changed the live gesture count")
+    host.scrollActivity == [true, true, false], "a second settlement ended the other gesture")
   nc.post(name: end, object: other)
   precondition(host.reportModes.last == false && host.scrollActivity == [true, true, false, false])
   let second = SceneScrollView(nodeId: 6, frame: root.bounds)
