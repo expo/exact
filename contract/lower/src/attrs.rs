@@ -527,18 +527,7 @@ impl Lowerer<'_> {
                     if self.family_token(a, scope, locals, bindings)? {
                         return Ok(());
                     }
-                    let stacks = self.family_stacks(&a.value)?;
-                    let (code, ty) = self.typed_code(&stacks, scope, locals)?;
-                    // A literal tree contains only validated families and clears.
-                    // Stack ids and missing arms can have different wire types.
-                    let literal =
-                        !matches!(a.value, Expr::None(_)) && Self::literal_family_arms(&a.value);
-                    if !literal
-                        && ty != Ty::String
-                        && !matches!(ty, Ty::Option(ref inner) if **inner == Ty::String)
-                    {
-                        return err("lower-attr-type", "`font-family` needs a string", a.span);
-                    }
+                    let code = self.family_code(a, scope, locals)?;
                     bindings.push(style_row(StyleId::FontFamily, code, a.written));
                     return Ok(());
                 }
@@ -591,7 +580,7 @@ impl Lowerer<'_> {
                         Some(fallback) if self.shared_expression(&a.value, scope)?.is_none() => {
                             fallback
                         }
-                        _ => &a.value,
+                        _ => values::style_binding(&a.value),
                     };
                     let (code, ty) =
                         self.typed_value(value, scope, locals, syntax == StyleSyntax::Motion)?;
@@ -671,7 +660,7 @@ impl Lowerer<'_> {
                 }
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel_style::PropId::MidiInputs
-                    && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if matches!(**t, Ty::String | Ty::Unknown))
+                    && matches!(&ty, Ty::List(t) | Ty::BoundedList(t, _) if t.is_string() || **t == Ty::Unknown)
                 {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);
