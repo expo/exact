@@ -309,7 +309,8 @@ MainActor.assumeIsolated {
 
 MainActor.assumeIsolated {
   enum Outcome: CaseIterable {
-    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled, slowWorker
+    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
+    case slowWorker, unreadRetired, unreadRetained
   }
   for outcome in Outcome.allCases {
     let host = SessionView()
@@ -331,8 +332,18 @@ MainActor.assumeIsolated {
     list.beginScrollGesture()
     if outcome == .finalStep { move(1950) }
     host.flushMacScrollReports()
-    host.anchorShift = 3040
-    list.updateExtent(size)
+    func deliver() {
+      host.anchorShift = 3040
+      list.updateExtent(size)
+    }
+    if outcome == .unreadRetired || outcome == .unreadRetained {
+      host.onTake = {
+        host.onTake = nil
+        deliver()
+      }
+    } else {
+      deliver()
+    }
     switch outcome {
     case .returned:
       move(2001)
@@ -364,7 +375,7 @@ MainActor.assumeIsolated {
     }
     precondition(host.changes.last == reader && host.reportModes.last == true)
     switch outcome {
-    case .returned: retire()
+    case .returned, .unreadRetired: retire()
     case .lateStep:
       move(2050)
       host.onTake = { if host.changes.last == 2050 { retire() } }
@@ -392,7 +403,7 @@ MainActor.assumeIsolated {
     } else if outcome == .recycled {
       precondition(!list.isLiveScrolling && host.placed.allSatisfy { $0.sequence == 0 })
     } else {
-      let cancelled = outcome == .returned || outcome == .lateStep
+      let cancelled = outcome == .returned || outcome == .lateStep || outcome == .unreadRetired
       let expected = outcome == .lateStep ? 2050 : (cancelled ? reader : reader + 3040)
       precondition(
         !list.isLiveScrolling && offset() == expected, "\(outcome) rested at \(offset())")

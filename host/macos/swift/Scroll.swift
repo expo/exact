@@ -920,6 +920,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   func finishScrollSettle(scripted: Bool = true) {
     if isLiveScrolling, let host, let state = placement,
       state.deferred != nil || pendingRest != nil
+        || (state.gesture && !macEditsSettled(host, includingModules: false))
     {
       let generation = pendingRest?.generation ?? state.generation
       let reports = host.scrollReports
