@@ -723,6 +723,7 @@ pub const KEYBOARD_BOTTOM: &str = "--exact-keyboard-inset-bottom";
 /// Navigation next to a controller, in the reading box's inline direction.
 pub const BAR_INSETS: [&str; 2] = ["--exact-bar-inset-start", "--exact-bar-inset-end"];
 
+/// Whether an authored value refers to either logical navigation width.
 pub fn reads_bar_inset(text: &str) -> bool {
     BAR_INSETS.iter().any(|name| text.contains(name))
 }
