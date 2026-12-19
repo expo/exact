@@ -21,7 +21,8 @@ use exact_apple_tool::{
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
         core_archive_recipe, delivery, link_swift_product,
-        native_views::{local, reuse},
+        native_views::{local, reuse, sign_frameworks},
+        prebuilt::compile_clock_object,
         scene_headers,
     },
     root, run_swift, sdk_tool, selection, strings,
@@ -113,36 +114,11 @@ fn compile_clock(
     minimum_os: &str,
     reuse_host: bool,
 ) -> Result<(String, String, PathBuf), String> {
-    let ws = root();
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))
         .map_err(|e| format!("locate macOS SDK: {e:?}"))?;
     let swift_triple = swift_target_triple(minimum_os);
-    let clock = strings(&[
-        "--sdk",
-        "macosx",
-        "clang",
-        "-target",
-        &swift_triple,
-        "-isysroot",
-        &sdk,
-        "-O2",
-        "-I",
-        ws.join("apple/include").to_str().unwrap(),
-        "-c",
-        ws.join("apple/swift/Clock.c").to_str().unwrap(),
-    ]);
-    let clock_o = if reuse_host {
-        reuse::clock_object(work_dir, &clock)
-            .map_err(|e| format!("compile macOS Clock.c: {e:?}"))?
-    } else {
-        let path = work_dir.join("Clock.o");
-        package::checked(
-            Command::new("xcrun").args(&clock).arg("-o").arg(&path),
-            "compiling Clock.c failed",
-        )?;
-        path
-    };
-
+    let clock_o = compile_clock_object("macosx", &swift_triple, &sdk, work_dir, reuse_host)
+        .map_err(|e| format!("compile macOS Clock.c: {e:?}"))?;
     Ok((sdk, swift_triple, clock_o))
 }
 
@@ -631,6 +607,10 @@ fn build_compiled(
     if !ordinary_core || use_pack || generation.is_some() {
         selected.worker_engine = false;
     }
+    let framed = compiled.framed();
+    let (mut links_h, mut links_swift) =
+        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
+    links_h.push_str(&delivery_header);
 
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release && ordinary_core;
@@ -648,8 +628,8 @@ fn build_compiled(
         Shared { core: PathBuf, links: String },
     }
     let mut layers = None;
-    let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = origin {
-        let (arc, rh, rs) = build_target_origin_archive_with_options(
+    let archive = if let Some(envelope) = origin {
+        let (archive, header, swift) = build_target_origin_archive_with_options(
             &work_dir,
             macos_target_triple(),
             Some(&config.minimum_os),
@@ -663,7 +643,10 @@ fn build_compiled(
             selected.native_hints,
         )
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
-        (Archive::Built(arc), Some(rh), Some(rs))
+        links_h.push_str(&header);
+        links_swift.push_str("\n// Origin link registry\n");
+        links_swift.push_str(&swift.replace("import AppKit\n", ""));
+        Archive::Built(archive)
     } else {
         let emit = if reuse_host || share {
             exact_core_link::emit_appkit_development
@@ -694,7 +677,7 @@ fn build_compiled(
                 .as_ref()
                 .and_then(|(output, _)| publish::native_workspace(&root(), output, &links_source));
         }
-        let archive = if let Some((core, _, _)) = &layers {
+        if let Some((core, _, _)) = &layers {
             if let Some(package) = &mut selected.archive_plan.mac_store_package {
                 package.local_target(&work_dir);
             }
@@ -710,8 +693,7 @@ fn build_compiled(
                 &links_source,
                 release,
             )?)
-        };
-        (archive, None, None)
+        }
     };
 
     let local_work = work_dir;
@@ -730,22 +712,11 @@ fn build_compiled(
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
     let ws = root();
-    let framed = compiled.framed();
-    let (mut links_h, mut links_swift) =
-        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
-    links_h.push_str(&delivery_header);
     let update_archive = delivery_json
         .as_ref()
         .map(|_| delivery::target_archive(macos_target_triple()))
         .transpose()
         .map_err(|e| format!("build Mac update archive: {e:?}"))?;
-    if let Some(rh) = origin_reg_h {
-        links_h.push_str(&rh);
-    }
-    if let Some(rs) = origin_reg_swift {
-        links_swift.push_str("\n// Origin link registry\n");
-        links_swift.push_str(&rs.replace("import AppKit\n", ""));
-    }
     write_host_headers(&work_dir, &selected, (links_h, links_swift), false)?;
 
     // 3. Compile Clock.c and link the Swift AppKit presenter against the single Rust archive.
@@ -898,19 +869,12 @@ fn build_compiled(
                 .arg(&zip_path),
             "ditto dSYM archive failed",
         )?;
-        // Strip both DWARF debugging symbols (`-S`) and local symbols (`-x`) after `dsymutil`
-        // extracts the sidecar bundle, checking exit status (`P13`, `LLP 1258.002` D3).
-        let strip = Command::new("/usr/bin/strip")
-            .args(["-S", "-x", stage_exec.to_str().unwrap()])
-            .output()
-            .map_err(|e| format!("invoke strip: {e}"))?;
-        if !strip.status.success() {
-            return Err(format!(
-                "strip -S -x failed ({}): {}",
-                strip.status,
-                String::from_utf8_lossy(&strip.stderr).trim()
-            ));
-        }
+        package::checked(
+            Command::new("/usr/bin/strip")
+                .args(["-S", "-x"])
+                .arg(&stage_exec),
+            "strip -S -x failed",
+        )?;
         Some(zip_path)
     } else {
         None
@@ -938,11 +902,7 @@ fn build_compiled(
     let hardened_runtime = signed && identity.is_some();
     if signed {
         let identity = identity.unwrap_or("-");
-        exact_apple_tool::build::native_views::sign_frameworks(
-            &contents_dir,
-            identity,
-            hardened_runtime,
-        )?;
+        sign_frameworks(&contents_dir, identity, hardened_runtime)?;
         let mut sign_cmd = Command::new("/usr/bin/codesign");
         sign_cmd.args(["--force", "--sign", identity]);
         if hardened_runtime {

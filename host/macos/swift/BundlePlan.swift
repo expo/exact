@@ -48,11 +48,9 @@ private func mapVerifiedPlan(at url: URL, length: Int, digest: String) -> NSData
 
 private func writeReadOnlyPlan(_ decoded: NSData, to cacheURL: URL) -> Bool {
   let dir = cacheURL.deletingLastPathComponent()
-  guard
-    (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil
-  else { return false }
   let tmp = dir.appendingPathComponent(UUID().uuidString)
   do {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     try decoded.write(to: tmp, options: .withoutOverwriting)
   } catch {
     return false

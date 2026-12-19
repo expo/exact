@@ -1,21 +1,7 @@
 //! `Info.plist` generation for native macOS `.app` bundles (`LLP 1252` D1/D3).
 
 use crate::MacosAppConfig;
-
-fn xml_escape(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            c => out.push(c),
-        }
-    }
-    out
-}
+use exact_apple_tool::build::xml_escape;
 
 /// Render a well-formed Apple XML `Info.plist` for `config`.
 pub fn render_info_plist(config: &MacosAppConfig) -> Result<String, String> {
