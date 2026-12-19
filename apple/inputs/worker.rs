@@ -558,7 +558,7 @@ impl WorkerSession {
         })
     }
 
-    fn failed(error: String) -> Self {
+    fn unstarted(viewport_height: f64) -> Self {
         Self {
             worker: None,
             meta: Arc::new((Mutex::new(PublishedMeta::default()), Condvar::new())),
@@ -568,7 +568,7 @@ impl WorkerSession {
             pending_shown: Arc::new(Mutex::new(VecDeque::new())),
             pending_kept_seed: Arc::new(Mutex::new(None)),
             output: String::new(),
-            error,
+            error: String::new(),
             work_queue: VecDeque::new(),
             cancelled_queue: VecDeque::new(),
             pending_replies: VecDeque::new(),
@@ -578,7 +578,7 @@ impl WorkerSession {
             last_scroll_offset: BTreeMap::new(),
             #[cfg(exact_host_appkit)]
             scroll_interactive: false,
-            viewport_height: 844.0,
+            viewport_height,
         }
     }
 
@@ -587,22 +587,15 @@ impl WorkerSession {
         open_at_creation: bool,
         viewport_height: f64,
     ) -> Self {
-        let meta = Arc::new((Mutex::new(PublishedMeta::default()), Condvar::new()));
-        let fixtures_rx: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
-        let clock = Arc::new(Mutex::new(SharedClock::new()));
-        let pending_signals: Arc<Mutex<VecDeque<WorkerSignal>>> =
-            Arc::new(Mutex::new(VecDeque::new()));
-        let pending_shown: Arc<Mutex<VecDeque<ShownIdentity>>> =
-            Arc::new(Mutex::new(VecDeque::new()));
-        let pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
-        let meta_construct = meta.clone();
-        let fixtures_construct = fixtures_rx.clone();
-        let clock_construct = clock.clone();
-        let clock_core = clock.clone();
-        let signals_construct = pending_signals.clone();
-        let shown_construct = pending_shown.clone();
-        let kept_construct = pending_kept_seed.clone();
-        let meta_wake = meta.clone();
+        let mut session = Self::unstarted(viewport_height);
+        let meta_construct = session.meta.clone();
+        let fixtures_construct = session.fixtures_rx.clone();
+        let clock_construct = session.clock.clone();
+        let clock_core = session.clock.clone();
+        let signals_construct = session.pending_signals.clone();
+        let shown_construct = session.pending_shown.clone();
+        let kept_construct = session.pending_kept_seed.clone();
+        let meta_wake = session.meta.clone();
 
         let started = Worker::start_with_host(
             WORKER_QUEUE_CAPACITY,
@@ -701,29 +694,10 @@ impl WorkerSession {
         );
 
         match started {
-            Ok(worker) => Self {
-                worker: Some(worker),
-                meta,
-                fixtures_rx,
-                clock,
-                pending_signals,
-                pending_shown,
-                pending_kept_seed,
-                output: String::new(),
-                error: String::new(),
-                work_queue: VecDeque::new(),
-                cancelled_queue: VecDeque::new(),
-                pending_replies: VecDeque::new(),
-                wait_next_take_ms: 0,
-                #[cfg(any(exact_host_appkit, test))]
-                edits: BTreeMap::new(),
-                last_scroll_offset: BTreeMap::new(),
-                #[cfg(exact_host_appkit)]
-                scroll_interactive: false,
-                viewport_height,
-            },
-            Err(e) => Self::failed(format!("start Apple worker thread: {e}")),
+            Ok(worker) => session.worker = Some(worker),
+            Err(e) => session.error = format!("start Apple worker thread: {e}"),
         }
+        session
     }
 
     fn set_wake(
@@ -908,7 +882,9 @@ pub unsafe extern "C" fn exact_worker_create_styled_ctx_inputs(
 }
 
 fn failed_worker(msg: &str) -> *mut c_void {
-    Box::into_raw(Box::new(WorkerSession::failed(msg.into()))).cast()
+    let mut session = WorkerSession::unstarted(844.0);
+    session.error = msg.into();
+    Box::into_raw(Box::new(session)).cast()
 }
 
 unsafe fn start_styled(
