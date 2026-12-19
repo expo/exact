@@ -365,8 +365,11 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       if axes & 1 != 0, let strip = scroll as? ViewportScroll, strip.stripReader != nil {
         strip.rememberStripReader(.init(strip))
       }
-      if axes & 2 != 0, scrollInsets.inspectorReader?.id == id {
-        scrollInsets.inspectorReader = nil
+      if axes & 2 != 0 {
+        if scrollInsets.inspectorReader?.id == id { scrollInsets.inspectorReader = nil }
+        // A new bottom request can coincide with UIKit’s clamp before the keyboard arrives.
+        scrollInsets.floatingSearch[id] = nil
+        _ = takeSearchOrigin(self, id, scroll)
       }
     }
 

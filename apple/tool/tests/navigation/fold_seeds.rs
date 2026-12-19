@@ -11,7 +11,7 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 49] {
+) -> [(PathBuf, &'static str, bool); 52] {
     [
         (
             "window_adjustment",
@@ -48,6 +48,24 @@ pub fn viewport_seeds(
             "top = y.top",
             "top = false",
             "window padding lost the first row",
+        ),
+        (
+            "search_new_bottom",
+            "scrollInsets.floatingSearch[id] = nil\n        _ = takeSearchOrigin(self, id, scroll)",
+            "scrollInsets.floatingSearch[id] = nil",
+            "header overrode a new bottom request",
+        ),
+        (
+            "find_new_bottom",
+            "scrollInsets.floatingSearch[id] = nil",
+            "",
+            "find overrode a new bottom request",
+        ),
+        (
+            "search_horizontal",
+            "if axes & 2 != 0 {",
+            "if axes & 1 != 0 { _ = takeSearchOrigin(self, id, scroll) }\n      if axes & 2 != 0 {",
+            "header lost its reader on a horizontal request",
         ),
         (
             "unchanged_outlet",
