@@ -95,6 +95,7 @@ extension Snapshot {
 final class MacDialogOpening {
   let node, generation, kind: UInt32
   weak var surface: NSView?
+  var hiding = false
   var detach: (() -> Void)?
   var height: MacSheetHeight = .automatic(0)
 
@@ -178,14 +179,9 @@ final class MacDialogHost {
           let row: ExactSceneDialog = snapshot.row(id, .dialog), row.kind == 3, row.commanded != 0
         else { continue }
       }
-      switch command.action {
-      case 1, 4:
-        let source = command.action == 4 && command.source != 0 ? command.source : nil
-        if let source, snapshot.node(source)?.generation != command.sourceGeneration { continue }
-        showDialog(id, invoker: source, explicit: true)
-      case 2, 5: dismissDialog(id, notifyClose: true)
-      default: break
-      }
+      let source = command.action == 4 && command.source != 0 ? command.source : nil
+      if let source, snapshot.node(source)?.generation != command.sourceGeneration { continue }
+      runCommand(command.action, id, source, explicit: true)
     }
   }
 
@@ -303,7 +299,7 @@ final class MacDialogHost {
       guard let opening, stack.contains(where: { $0 === opening }) else { return true }
       // A sheet button can edit the open dialog. Only an explicit command closes it.
       if opening.kind != 1 {
-        dismissDialog(owner, notifyClose: true)
+        runCommand(opening.kind == 3 ? 5 : 2, owner, buttonId, explicit: false)
         return true
       }
     }
@@ -313,22 +309,33 @@ final class MacDialogHost {
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
     if cmd == 6 { cmd = openDialogIds.contains(tgt) ? 5 : 4 }
+    runCommand(cmd, tgt, buttonId, explicit: false)
+    return true
+  }
+
+  private func runCommand(_ cmd: UInt32, _ id: UInt32, _ source: UInt32?, explicit: Bool) {
+    guard let host else { return }
     switch cmd {
     case 1, 4:  // show-modal / show-popover
-      showDialog(tgt, invoker: buttonId)
-    case 5 where host.window?.isVisible == false && stack.last?.node == tgt:
-      afterClipboardWrites(host) { [weak self, panel = stack.last] in
-        guard let self, self.stack.last === panel else { return }
-        self.dismissDialog(tgt, notifyClose: true)
+      // A hide followed by a show replaces the opening even while a copy is pending.
+      if stack.contains(where: { $0.node == id && $0.hiding }) {
+        dismissDialog(id, notifyClose: true)
+      }
+      showDialog(id, invoker: source, explicit: explicit)
+    case 5 where host.window?.isVisible == false && stack.last?.node == id:
+      guard let panel = stack.last, !panel.hiding else { return }
+      panel.hiding = true
+      afterClipboardWrites(host) { [weak self] in
+        guard let self, self.stack.contains(where: { $0 === panel }) else { return }
+        self.dismissDialog(id, notifyClose: true)
       }
     case 2, 5:  // close / hide-popover
-      dismissDialog(tgt, notifyClose: true)
-    case 3:  // request-close (checks `cancel` / `preventDefault()`)
-      requestCloseDialog(tgt)
+      dismissDialog(id, notifyClose: true)
+    case 3 where !explicit:  // request-close (checks `cancel` / `preventDefault()`)
+      requestCloseDialog(id)
     default:
       break
     }
-    return true
   }
 
   func ownsAlert(_ presentation: MacAlertPresentation) -> Bool {
@@ -453,10 +460,7 @@ final class MacDialogHost {
           [weak self] id in
           self?.popoverClosedByPlatform(id)
         }
-        guard shown else {
-          dismissDialog(dialogId, notifyClose: false)
-          return
-        }
+        guard shown else { return dismissDialog(dialogId, notifyClose: false) }
       }
       host.resnapDescendants(dialogId, in: snapshot)
       present(opening)

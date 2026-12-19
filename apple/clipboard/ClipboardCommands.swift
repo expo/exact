@@ -53,12 +53,7 @@ func drainClipboardWrites(_ view: SessionView) {
     }
     objc_setAssociatedObject(view, writerKey, writer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  let batch = DispatchGroup()
-  writer.pending = batch
-  for text in writes {
-    batch.enter()
-    writer.input.yield((text, batch))
-  }
+  for text in writes { writer.input.yield(.write(text)) }
 }
 
 #if !canImport(UIKit)
@@ -68,22 +63,23 @@ func drainClipboardWrites(_ view: SessionView) {
   }
 
   // Keep the presenting window visible through the adapter's foreground recheck.
-  func afterClipboardWrites(_ view: SessionView, _ close: @escaping () -> Void) {
+  func afterClipboardWrites(_ view: SessionView, _ close: @escaping @MainActor @Sendable () -> Void)
+  {
     let deadline = DispatchTime.now() + .seconds(5)
     @MainActor func finish() {
       guard !view.retired, view.session != nil else { return }
-      if macCoreOffMain {
-        // A worker can publish the write after the press returns, even without a new scene.
-        if !macEditsSettled(view, includingModules: false), DispatchTime.now() < deadline {
-          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { finish() }
-          return
-        }
-        drainClipboardWrites(view)
+      // A worker can publish the write after the press returns, even without a new scene.
+      if macCoreOffMain, !macEditsSettled(view, includingModules: false),
+        DispatchTime.now() < deadline
+      {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { finish() }
+        return
       }
-      guard let writer = objc_getAssociatedObject(view, writerKey) as? ClipboardWriter,
-        writer.pending.wait(timeout: .now()) == .timedOut
+      // A hidePopover action runs during acknowledgement, before the usual drain.
+      drainClipboardWrites(view)
+      guard let writer = objc_getAssociatedObject(view, writerKey) as? ClipboardWriter
       else { return close() }
-      writer.pending.notify(queue: .main, execute: close)
+      writer.input.yield(.close(close))
     }
     MainActor.assumeIsolated { finish() }
   }
@@ -93,22 +89,36 @@ func drainClipboardWrites(_ view: SessionView) {
 private final class ClipboardWriter {
   let session: UInt64
   let generation: UInt64
-  var pending = DispatchGroup()
-  let input: AsyncStream<(String, DispatchGroup)>.Continuation
+  enum Input: Sendable {
+    case write(String)
+    #if !canImport(UIKit)
+      case close(@MainActor @Sendable () -> Void)
+    #endif
+  }
+  let input: AsyncStream<Input>.Continuation
   private let runner: Task<Void, Never>
 
   init(session: UInt64, generation: UInt64, isCurrent: @escaping @MainActor @Sendable () -> Bool) {
     self.session = session
     self.generation = generation
-    let (stream, input) = AsyncStream<(String, DispatchGroup)>.makeStream()
+    let (stream, input) = AsyncStream<Input>.makeStream()
     self.input = input
     runner = Task.detached {
       let door = exact_clipboard_writer_open(session, generation, true)
       defer { if let door { exact_clipboard_writer_close(door) } }
       let adapter = ExactClipboardSession(sessionId: session, canWriteText: isCurrent)
-      for await (var text, batch) in stream {
-        defer { batch.leave() }
-        guard let door, !Task.isCancelled else { continue }
+      for await operation in stream {
+        guard !Task.isCancelled else { break }
+        var text: String
+        switch operation {
+        case .write(let value): text = value
+        #if !canImport(UIKit)
+          case .close(let close):
+            await close()
+            continue
+        #endif
+        }
+        guard let door else { continue }
         let foreground = await isCurrent()
         var request: UInt64 = 0
         let admitted = text.withUTF8 { bytes in

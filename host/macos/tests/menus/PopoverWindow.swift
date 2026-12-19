@@ -110,6 +110,18 @@ extension ExactMacAppDelegate {
     guard host.performAccessiblePress(find("resize")) else { fatalError("resize press refused") }
     until("copy in replacement popover") { board.string(forType: .string) == "Collapsed" }
     guard anchored(to: button) else { fatalError("old close dismissed the new popover") }
+    guard host.performAccessiblePress(find("dismiss")) else { fatalError("dismiss press refused") }
+    until("copy with hidePopover") {
+      board.string(forType: .string) == "Dismissed" && content.window === window && content.isHidden
+    }
+    button.performClick(nil)
+    until("reopened after hidePopover") { anchored(to: button) }
+    let beforeCycle = dialogs.presentedCount
+    guard host.performAccessiblePress(find("reopen")) else { fatalError("reopen press refused") }
+    until("copy and reopen in one action") {
+      board.string(forType: .string) == "Reopened" && dialogs.presentedCount == beforeCycle + 1
+        && anchored(to: button)
+    }
     let version = board.changeCount
     fixtureAppActive = false
     guard host.performAccessiblePress(find("close")) else { fatalError("inactive close refused") }
@@ -119,6 +131,10 @@ extension ExactMacAppDelegate {
     showMacWindow(window)
     until("visible primary window") { window.isVisible }
     fixtureActivationRequested = false
+    button.performClick(nil)
+    until("status popover with a visible main window") { anchored(to: button) }
+    guard !fixtureActivationRequested else { fatalError("visible app requested activation") }
+    dialogs.dismissDialog(find("panel"), notifyClose: true)
     let ordinary = find("ordinary")
     guard host.performAccessiblePress(ordinary) else { fatalError("ordinary press refused") }
     guard let view = host.views[ordinary] else { fatalError("missing ordinary anchor") }
