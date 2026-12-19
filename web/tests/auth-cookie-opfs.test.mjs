@@ -1441,7 +1441,7 @@ for (const engine of Object.keys(engines)) {
     'heard switch unfenced': [changing, edit("if(turn(()=>accountFence())==='Accepted')accountRelease();",
       "accountRelease();"), [], /prior answer at cookie change/],
     'sources asked during a sign-out': [leaving, edit('request.change=true;',
-      'request.change=true;if(request.url.endsWith("/sign-out")){accountHold=false;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
+      'request.change=true;if(request.url.endsWith("/sign-out")){accountHold=false;accountLogin=request.login;for(const i of accountScoped)forced.add(i);}'), [], /greeting|alice|api/],
     'one reader fenced': [variants, edit("for(const i of accountRows){",
       "for(const i of raw.state==='signed-out'?accountRows.slice(0,1):accountRows){"), [], /alice/],
     'sign-out unannounced': [variants, edit("accountChannel.postMessage({tab:accountTab,subject:'',sure:false});",
