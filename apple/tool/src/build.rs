@@ -1083,6 +1083,7 @@ fn build_at(
             image_events,
             audio: own.audio,
             app_modules: own.packages.calls,
+            background_calls: own.packages.background_calls,
             hover,
             visual_effects,
             snap,
