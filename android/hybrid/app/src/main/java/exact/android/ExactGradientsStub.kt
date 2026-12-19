@@ -12,12 +12,12 @@ internal class ExactGradients {
     inline fun removeNode(id: Int) {}
     inline fun applyTail(buf: ByteBuffer, scene: SceneState, whole: Boolean): Boolean = false
     inline fun hasGradient(id: Int): Boolean = false
-    inline fun backdrop(id: Int): BackdropGradient? = null
     inline fun isOpaque(id: Int): Boolean = false
     inline fun isPainted(id: Int): Boolean = false
     inline fun paintFor(id: Int, wPx: Float, hPx: Float): Paint? = null
 }
 
 internal typealias BackdropGradient = Unit
+internal inline fun ExactGradients.backdrop(id: Int): BackdropGradient? = null
 internal inline val BackdropGradient.isOpaque: Boolean get() = false
 internal inline fun BackdropGradient.withPaint(paint: Paint, w: Float, h: Float, draw: () -> Unit) {}

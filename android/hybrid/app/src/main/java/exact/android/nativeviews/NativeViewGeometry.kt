@@ -3,6 +3,7 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Path
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
@@ -58,6 +59,17 @@ internal class NativeViewProjection(
         val clipOut: List<BackdropLayer> = emptyList(),
         val gradient: BackdropGradient? = null,
     ) {
+        inline fun drawFills(paint: Paint, density: Float, draw: () -> Unit) {
+            if ((color ushr 24) != 0 && (!EXACT_GRADIENTS_ENABLED || gradient?.isOpaque != true)) {
+                paint.color = color
+                draw()
+            }
+            // The matrix maps the original gradient box from (0, 0) into the container.
+            if (EXACT_GRADIENTS_ENABLED && gradient != null) {
+                gradient.withPaint(paint, rightDp * density, bottomDp * density, draw)
+            }
+        }
+
         fun withClipOut(extra: List<BackdropLayer>): BackdropLayer = BackdropLayer(
             alpha = alpha,
             color = color,

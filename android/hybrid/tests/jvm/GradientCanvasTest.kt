@@ -3,6 +3,7 @@ package exact.android
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -344,6 +345,7 @@ object GradientCanvasTest {
         }
         val cached = OcclusionSyncCache()
         fun backdrop(): NativeViewProjection.BackdropLayer {
+            cached.clear()
             val layers = resolveNativeBackdropPlan(scene, 2).layers
             requireEquals(1, layers.size, "gradient behind native view, ancestor=$ancestor")
             val layer = layers.single()
@@ -357,16 +359,57 @@ object GradientCanvasTest {
             return layer
         }
         val first = backdrop()
+        val paint = Paint()
+        fun checkFills(layer: NativeViewProjection.BackdropLayer, expected: Int) {
+            val bitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val matrix = requireNotNull(layer.relMatrix)
+            canvas.translate(matrix[2] * 2f, matrix[5] * 2f)
+            var fills = 0
+            layer.drawFills(paint, 2f) {
+                if (paint.shader != null) requireEquals(-1, paint.color, "gradient uses its own alpha")
+                canvas.drawRect(0f, 0f, layer.rightDp * 2f, layer.bottomDp * 2f, paint)
+                fills++
+            }
+            requireEquals(expected, fills, "backdrop fill count")
+            requireEquals(null, paint.shader, "the next solid fill must not inherit a shader")
+            val reference = Bitmap.createBitmap(400, 240, Bitmap.Config.ARGB_8888)
+            primitives.drawBackground(Canvas(reference), scene, scene.nodes.getValue(1), 400f, 240f, false)
+            requireEquals(reference.getPixel(120, 60), bitmap.getPixel(40, 20), "offset backdrop at 2x")
+        }
+        checkFills(first, 1)
         val seq = scene.nativeViewLayoutSeq
         val changed = encodeExgrTail(whole = false, upserts = listOf(ramp(0x8000FF00.toInt())))
         scene.applyDelta(buildDeltaFrame(2L, false, roots, emptyList(), tail = changed))
         requireTrue(scene.nativeViewLayoutSeq != seq && !first.sameAs(backdrop())) {
             "a stop change without a coverage change must repaint the native backdrop"
         }
+        val second = backdrop()
+        val updated = scene.nativeViewLayoutSeq
+        scene.applyDelta(buildDeltaFrame(3L, false, roots, emptyList(), tail = changed))
+        requireEquals(updated, scene.nativeViewLayoutSeq, "identical stops need no layout")
+        requireTrue(second.sameAs(backdrop())) { "identical stops reuse the backdrop" }
         val removed = encodeExgrTail(whole = false, removals = intArrayOf(1))
-        scene.applyDelta(buildDeltaFrame(3L, false, roots, emptyList(), tail = removed))
+        scene.applyDelta(buildDeltaFrame(4L, false, roots, emptyList(), tail = removed))
+        cached.clear()
         requireTrue(resolveNativeBackdropPlan(scene, 2, cache = cached).layers.isEmpty()) {
             "removing the gradient must clear the backdrop"
+        }
+        val cleared = scene.nativeViewLayoutSeq
+        scene.applyDelta(buildDeltaFrame(5L, false, roots, emptyList(), tail = removed))
+        requireEquals(cleared, scene.nativeViewLayoutSeq, "repeated removal needs no layout")
+        scene.applyDelta(buildDeltaFrame(6L, false, roots, emptyList(), tail = changed))
+        scene.nodes.getValue(1).bgColor = 0x60332211
+        checkFills(backdrop(), 2)
+        val opaque = TestGradientRow(1, 0f, 0f, 1f, 0f, listOf(0f to -1, 1f to 0xFF0000FF.toInt()))
+        val solid = encodeExgrTail(whole = false, upserts = listOf(opaque))
+        scene.applyDelta(buildDeltaFrame(7L, false, roots, emptyList(), tail = solid))
+        checkFills(backdrop(), 1)
+        if (!ancestor) {
+            scene.nodes.getValue(1).opacity = 0.5f
+            val group = resolveNativeBackdropPlan(scene, 2).layers.single()
+            requireEquals(0.5f, group.alpha, "sibling opacity applies to the whole gradient")
+            checkFills(group.groupChildren.single(), 1)
         }
     }
 
