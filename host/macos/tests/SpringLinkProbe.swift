@@ -515,22 +515,28 @@ MainActor.assumeIsolated {
         return true
       }
     }
+    // The curve must cut into the red image beyond the 12-point margin.
+    // Otherwise a clear plate has transparent corners even without clipping.
+    scene.offer?.lift_radius = 50
     for ground: UInt32 in [4, 1] {
       scene.offer?.lift_ground = ground
       let (_, plate) = drag().source(at: exposed)!.preview(red(visible), in: visible, on: link)
       let bitmap = NSBitmapImageRep(data: plate.tiffRepresentation!)!
       func alpha(_ x: Int, _ y: Int) -> CGFloat { bitmap.colorAt(x: x, y: y)!.alphaComponent }
       let center = bitmap.pixelsHigh / 2
+      let scale = CGFloat(bitmap.pixelsWide) / plate.size.width
       link.effectiveAppearance.performAsCurrentDrawingAppearance {
         let margin = ground == 4 ? NSColor.underPageBackgroundColor.alphaComponent : 0
-        precondition(abs(alpha(3, center) - margin) < 1.0 / 255, "wrong margin opacity")
+        precondition(
+          abs(alpha(Int(6 * scale), center) - margin) < 1.0 / 255, "wrong margin opacity")
       }
-      precondition(min(alpha(1, 1), alpha(1, bitmap.pixelsHigh - 2)) < 0.05, "square corners")
+      let edge = Int(13 * scale)
+      let opposite = bitmap.pixelsHigh - 1 - edge
+      precondition(min(alpha(edge, edge), alpha(edge, opposite)) < 0.05, "square corners")
       precondition(alpha(bitmap.pixelsWide / 2, center) == 1)
     }
 
     // Nested scrollers may expose only the corner outside a rounded mask.
-    scene.offer?.lift_radius = 50
     scene.offer?.lift_inset = 0
     let card = NSView(frame: NSRect(x: 50, y: 50, width: 100, height: 100))
     host.addSubview(card)
