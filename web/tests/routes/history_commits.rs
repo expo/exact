@@ -20,6 +20,7 @@ fn publish_history_commit_matrix() {
               text "Long label" min-height=700"#;
     let closed = ready
         .replace("dialog id", "dialog overflow=\"auto\" id")
+        .replace("        input focus=dialogFocus", "        if edits == 0:\n          scroll height=40 overflow=\"auto\" testId=\"optional-list\":\n            text \"Pick\" min-height=200\n        input focus=dialogFocus")
         .replace(scroller, &format!("{disabled}\n            {scroller}"));
     let window = ready.replace(scroller, "column width=320 height=150");
     let window_many = window.replace(small, "range(192)");

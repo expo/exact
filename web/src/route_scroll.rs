@@ -269,7 +269,7 @@ pub(crate) fn scroll_session(
     let split = crate::routes::split::selected(plan);
     let columns = !plan.route_splits.is_empty();
     const SAVE: &str = "/*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/";
-    const SCROLL: &str = "(fields??={}).scroll={visit:routeTop()[0],window:[scrollX,scrollY],nodes:/*direct-scroll{*/routeScrollers().map(/*}else{*/Array.from(routeScrollers(),/*}direct-scroll*/n=>/*control.capture-node*/)};";
+    const SCROLL: &str = "(fields??={}).scroll={visit:routeTop()[0],window:[scrollX,scrollY],nodes:/*overlay-scroll{*/Array.from(routeScrollers()).filter(n=>n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')).map(/*}else{*//*direct-scroll{*/routeScrollers().map(/*}else{*/Array.from(routeScrollers(),/*}direct-scroll*//*}overlay-scroll*/n=>/*control.capture-node*/)};";
     const NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
     let node = if keep_rows {
         format!(
