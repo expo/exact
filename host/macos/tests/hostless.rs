@@ -1146,7 +1146,7 @@ fn macos_wave5_dogfood_regressions_hold() {
 
     // 4. Horizontal scroll-snap (`SnapPort`/`SnapArea`), scroll extent clamp/resync, and
     //    stale hover-leave cleanup before scrolling or RowRecycle view reuse.
-    assert!(scroll.contains("func finishScrollSettle()"));
+    assert!(scroll.contains("func finishScrollSettle(scripted: Bool = true)"));
     assert!(scroll.contains("let snapped = snapMacScrollTarget(host, nodeId, self, cur)"));
     assert!(
         scroll.contains("let clamped = contentView.constrainBoundsRect(contentView.bounds).origin")

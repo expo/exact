@@ -486,6 +486,7 @@ final class SceneScrollView: NSScrollView {
   private struct ClipPosition {
     var origin: CGPoint
     var offsetY: CGFloat
+    var readerY: CGFloat?
     let visibleTop: CGFloat
     let left: Bool
     var top, right, bottom: Bool
@@ -687,8 +688,8 @@ final class SceneScrollView: NSScrollView {
     if !NSEdgeInsetsEqual(scrollerInsets, tracks) { scrollerInsets = tracks }
     if policy { automaticallyAdjustsContentInsets = automatic }
     if update {
-      if primary, beforeResize == nil, inset.bottom < clip.bottom {
-        inspectorReader.beforeInsetChange(self, bottom: inset.bottom)
+      if primary, beforeResize == nil {
+        inspectorReader.beforeInsetChange(self, to: inset)
       }
       contentInsets = inset
     }
@@ -717,8 +718,10 @@ final class SceneScrollView: NSScrollView {
     let y =
       (replacingPolicy && top == 0) || (listAnchor != nil && saved.visibleTop <= previous.top)
       ? range.minY + saved.offsetY : saved.origin.y + top
-    // Resolve a clamped inspector before scrolling past its saved row.
-    let reader = saved.bottom && !keepListY ? inspectorReader.recover(self) : nil
+    // A new top inset can move the origin before we resolve the saved row.
+    // Check for a reader move using the distance before the inset changed.
+    let reader =
+      keepListY ? nil : inspectorReader.recover(self, from: saved.readerY ?? saved.offsetY)
     let point = CGPoint(
       x: resolve(
         saved.origin.x
@@ -911,11 +914,7 @@ final class SceneScrollView: NSScrollView {
   }
 
   /// A scripted settlement can request alignment even without a live gesture.
-  func finishScrollSettle() {
-    finishScrollSettle(scripted: true)
-  }
-
-  private func finishScrollSettle(scripted: Bool) {
+  func finishScrollSettle(scripted: Bool = true) {
     // Rest releases what the gesture deferred, combined with the padding it saw.
     let placed = settlePlacement()
     pendingShift += placed.shift
@@ -1211,7 +1210,9 @@ final class SceneScrollView: NSScrollView {
     }
     if resized { beforeResize?.paneResized = true }
     if resized || placed.shift != 0 {
-      inspectorReader.afterResize(contentView, shift: placed.shift)
+      // Measure further movement from the position AppKit allowed after the resize.
+      let readerY = inspectorReader.afterResize(contentView, shift: placed.shift)
+      beforeResize?.readerY = readerY
     }
     if prev != target || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()

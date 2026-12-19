@@ -255,7 +255,7 @@ struct InspectorEntry {
 // A taller pane temporarily takes 220 points of the inspector's travel.
 // An end replaces the held position. A prepend shifts it by the same amount as the rows.
 MainActor.assumeIsolated {
-  enum Change: CaseIterable { case prepend, end, endOnResize, wheel, pending, key }
+  enum Change: CaseIterable { case prepend, end, endOnResize, wheel, pending, key, prependOnResize }
   for width: CGFloat in [240, 320] {
     var offsets: [Double] = []
     for change in Change.allCases {
@@ -267,16 +267,25 @@ MainActor.assumeIsolated {
       host.rowCount = 30
       func resize(_ width: CGFloat, _ height: CGFloat) {
         let pane = CGSize(width: width, height: height)
-        let document = CGSize(width: width, height: CGFloat(host.rowCount * 20))
+        let bottom: CGFloat = change == .prependOnResize && height == 500 ? 10 : 0
+        let document = CGSize(width: width, height: CGFloat(host.rowCount * 20) + bottom)
         list.updateExtent(document, paneSize: pane) { list.setFrameSize(pane) }
         // A named inspector list gets its final range with the navigation insets.
-        list.setNavigationInsets(primary: true, creditLimit: NSEdgeInsets())
+        list.setNavigationInsets(
+          primary: true, creditLimit: NSEdgeInsets(),
+          padding: NSEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0),
+          readsInset: change == .prependOnResize)
       }
       resize(width, 200)
       list.contentView.scrollToPosition(CGPoint(x: 0, y: 320))
       if change != .pending { host.flushMacScrollReports() }
+      if change == .prependOnResize {
+        host.rowCount += 1
+        host.anchorShift = 20
+      }
       resize(240, 500)
-      precondition(list.mainAxis().offset == 100, "inspector did not clamp \(list.mainAxis())")
+      let limit: Double = change == .prependOnResize ? 130 : 100
+      precondition(list.mainAxis().offset == limit, "inspector did not clamp \(list.mainAxis())")
       switch change {
       case .end, .endOnResize:
         host.publish(8, kind: 0)
@@ -284,6 +293,7 @@ MainActor.assumeIsolated {
         if change == .endOnResize {
           precondition(list.mainAxis().offset == 180, "the end did not follow the new range")
         }
+      case .prependOnResize: break
       case .prepend:
         host.rowCount += 1
         host.anchorShift = 20
@@ -303,12 +313,13 @@ MainActor.assumeIsolated {
       resize(width, 200)
       host.flushMacScrollReports()
       offsets.append(list.mainAxis().offset)
-      if change == .prepend || change == .end || change == .endOnResize {
+      if [.prepend, .prependOnResize, .end, .endOnResize].contains(change) {
         precondition(host.placed.last?.sequence == host.sequence)
       }
     }
     precondition(
-      offsets == [340, 100, 180, 100, 100, 100], "inspector offsets from width \(width): \(offsets)"
+      offsets == [340, 100, 180, 100, 100, 100, 340],
+      "inspector offsets from width \(width): \(offsets)"
     )
   }
 }

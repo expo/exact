@@ -163,13 +163,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         || (list.port.is_some() && end_measured(&index, height)),
                 }
             };
-            let displacement = core::mem::take(&mut list.displacement);
-            let reveal = core::mem::take(&mut list.placement.revealed);
             list.placement.planner.set_pixel(pixel);
             list.placement.planner.turn(Turn {
                 geometry,
-                displacement,
-                reveal,
+                displacement: core::mem::take(&mut list.displacement),
+                reveal: core::mem::take(&mut list.placement.revealed),
             });
             if offer_end {
                 list.placement.planner.publish_end(true);
