@@ -17,17 +17,18 @@ private final class MacOuterShadowView: SceneIdentifiedView {
       return macDrawBitmap(size, scale, space) { ctx in
         ctx.translateBy(x: 0, y: CGFloat(ctx.height) / scale)
         ctx.scaleBy(x: 1, y: -1)
+        let width = CGFloat(ctx.width)
         ctx.setShadow(
-          offset: CGSize(width: offset.width * scale, height: offset.height * scale),
+          offset: CGSize(width: offset.width * scale + width, height: offset.height * scale),
           blur: blur * scale, color: packedCGColor(color))
         let path = CGPath(
           roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
         ctx.addRect(bounds)
         ctx.addPath(path)
         ctx.clip(using: .evenOdd)
-        // An opaque caster applies the authored alpha exactly once.
+        // Move the opaque fill off the bitmap so it cannot leak through the antialiased clip.
+        ctx.translateBy(x: -width / scale, y: 0)
         ctx.addPath(path)
-        ctx.setFillColor(packedCGColor(color | 255))
         ctx.fillPath()
       }
     }
@@ -55,9 +56,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
       let cap = ceil(key.inset + key.corner + key.blur * 2 + 4 + abs(offset))
       guard length > 2 * cap + 2, key.scale.rounded() == key.scale,
         (length * key.scale).rounded() == length * key.scale
-      else {
-        return (0, 1)
-      }
+      else { return (0, 1) }
       length = 2 * cap + 2
       return (cap / length, 2 / length)
     }
