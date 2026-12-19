@@ -30,16 +30,24 @@ pub(super) fn select(
     let limited = canvas || origin;
     let captured = reloadable && !limited;
     let [mut select_text, mut replace_text, mut range] = [captured; 3];
+    let mut directed = false;
     let unsupported_reply = exact_core_plan::any_command(plan, |name, n| {
         select_text |= name == "selectText";
         replace_text |= name == "setRangeText";
         range |= name == "setSelectionRange" && n == 3;
+        directed |= name == "setSelectionRange" && n == 4;
         name == "openURL" && n == 2
     });
     if unsupported_reply {
         return Err((
             "command.openURL.reply",
             "UIKit cannot report whether openURL(url, id) opened; call openURL(url)",
+        ));
+    }
+    if directed {
+        return Err((
+            "command.setSelectionRange.direction",
+            "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
         ));
     }
     let share = captured || uses_share(plan);

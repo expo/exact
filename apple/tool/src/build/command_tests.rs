@@ -160,8 +160,8 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
     }
 }
 
-fn selection(direction: &str) -> Plan {
-    contract::compile(&format!(
+fn selection_source(direction: &str) -> String {
+    format!(
         r#"component App:
   action move:
     setSelectionRange("query", 1, 3{direction})
@@ -171,14 +171,30 @@ fn selection(direction: &str) -> Plan {
       button press=move:
         text "Move"
 "#
-    ))
-    .unwrap()
+    )
+}
+
+#[test]
+fn resident_editors_refuse_direction_before_stamping() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        crate::root().join("apps/hello/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    let preflight = |direction| {
+        std::fs::write(app.path().join("app.contract"), selection_source(direction)).unwrap();
+        super::super::resident::Resident::preflight("range", app.path())
+    };
+    preflight("").unwrap();
+    let error = preflight(r#", "backward""#).unwrap_err().to_string();
+    assert!(error.contains("setSelectionRange"), "{error}");
 }
 
 #[test]
 fn uikit_accepts_only_the_undirected_range() {
-    let simple = selection("");
-    let backward = selection(", \"backward\"");
+    let simple = contract::compile(&selection_source("")).unwrap();
+    let backward = contract::compile(&selection_source(r#", "backward""#)).unwrap();
     for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
         let report = exact_core_link::DYNAMIC
             .admit_on(host, &backward, |_, _| {})
