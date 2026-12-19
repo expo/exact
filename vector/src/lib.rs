@@ -6,6 +6,7 @@ pub mod record;
 pub enum Catalogue {
     Desktop,
     Android,
+    Appkit,
     Uikit,
 }
 
@@ -19,7 +20,11 @@ pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
 
-/// UIKit and AppKit also read bound names and update retained shape layers from the scene.
+/// AppKit shares UIKit's bound shapes but cannot present clips.
+pub fn bake_appkit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
+    bake_catalogue(plan, Catalogue::Appkit)
+}
+
 pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Uikit)
 }
@@ -44,7 +49,8 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         for row in &mut r.record.rows {
             row.site -= r.site;
         }
-        let record = record::try_encode(&r.record).map_err(|error| format!("svg plan node {}: {error}", r.site))?;
+        let record = record::encode_catalogue(&r.record, &r.clips)
+            .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend(r.site.to_le_bytes());
         if let Some(site) = shared.get(&record) {
             bytes.extend(0u32.to_le_bytes());

@@ -1,0 +1,95 @@
+use exact_apple_tool::root;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_plan::{native_tables::NativeTables, StyleColumn};
+use exact_engine_api::{Engine, Viewport};
+
+const DRAWING: &str = include_str!("../../../../vector/tests/clips/app.contract");
+
+#[test]
+fn a_press_changes_only_the_clipped_fill() {
+    // Isolate paint admission from transform admission. The layer check bakes all four transforms.
+    let source = DRAWING
+        .replace(" transform=\"translate(2 2)\"", "")
+        .replace(" transform=\"scale(2)\"", "")
+        .replace(" transform=\"translate(2 0)\"", "");
+    let plan = contract::compile(&source).unwrap();
+    exact_apple_tool::admit_ios_plan(&plan, &root().join("vector/tests/clips"), false).unwrap();
+    let (records, errors) = exact_vector::lower::lower_plan(&plan, None);
+    assert!(errors.is_empty());
+    let site = records[0].record.rows[0].site;
+    let inputs = HostInputs {
+        viewport: Viewport {
+            width: 320.,
+            height: 640.,
+            font: 17.,
+        },
+        platform: Box::new(super::arguments::Text),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic_images(inputs.column);
+    links.native = Some(&NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut before = engine.image_and_vector_rows().unwrap().1;
+    let fill = &mut before.iter_mut().find(|v| v.site == site).unwrap().fill;
+    let initial = fill.1;
+    engine
+        .dispatch_test_id_event("change", exact_plan::EventKind::Press, None)
+        .unwrap();
+    let after = engine.image_and_vector_rows().unwrap().1;
+    let changed = after.iter().find(|v| v.site == site).unwrap().fill.1;
+    assert_eq!((initial, changed), (0x0000ffff, 0xff0000ff));
+    fill.1 = changed;
+    fill.2 = changed;
+    assert_eq!(before, after);
+    #[cfg(target_os = "macos")]
+    compare_layers(initial, changed);
+}
+
+#[cfg(target_os = "macos")]
+fn compare_layers(initial: u32, changed: u32) {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let seeds = [
+        ("", ""),
+        ("evenodd", "nonzero"),
+        ("translate(2 0)", "translate(0 0)"),
+        ("path transform=\"scale(2)\"", "path"),
+        ("g transform=\"scale(2)\"", "g"),
+        ("translate(2 2)", "translate(0 0)"),
+    ];
+    for (i, (from, to)) in seeds.iter().enumerate() {
+        let source = DRAWING.replace(from, to);
+        let plan = contract::compile(&source).unwrap();
+        let bytes = exact_vector::bake_uikit(&plan).unwrap();
+        fs::write(path.join(i.to_string()), &bytes[12..]).unwrap();
+    }
+
+    // Exercise the view's layer construction on macOS without a UIKit window.
+    let view = include_str!("../../../../apple/vectors/swift/VectorView.swift");
+    let start = view.find("  private func buildSublayers").unwrap();
+    let end = view.find("  private func updateAccessibility").unwrap();
+    let swift = include_str!("Clips.swift").replace("// GEOMETRY", &view[start..end]);
+    fs::write(path.join("main.swift"), swift).unwrap();
+    fs::copy(
+        root().join("vector/tests/clips/pixels.txt"),
+        path.join("pixels"),
+    )
+    .unwrap();
+    assert!(Command::new("xcrun")
+        .args(["swiftc", "-D", "VECTOR_CLIPS", "-Osize"])
+        .arg(root().join("apple/vectors/swift/VectorRecord.swift"))
+        .args(["main.swift", "-o", "draw"])
+        .current_dir(path)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(path.join("draw"))
+        .arg(seeds.len().to_string())
+        .args([initial.to_string(), changed.to_string()])
+        .current_dir(path)
+        .status()
+        .unwrap()
+        .success());
+}

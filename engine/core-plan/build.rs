@@ -68,6 +68,8 @@ macro_rules! admission {
             }
             let vectors = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_VECTORS").is_some();
+            let clips = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_VECTOR_CLIPS").is_some();
             let field = if vectors {
                 paint_field::field::<true>
             } else {
@@ -93,6 +95,7 @@ macro_rules! admission {
             $(if (geometry || !matches!($key, "handlers.event.resize" | "handlers.event.intersect"))
                 && (image_nodes || $key != "node.Image")
                 && (vectors || $key != "style.transform")
+                && (clips || !matches!($key, "style.clip_path" | "node.SvgDefs" | "node.SvgClipPath"))
                 && ($key != "style.control_size" || env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                     || env::var_os("CARGO_CFG_EXACT_BUTTON_METRICS").is_some()) {
                 emit($key, stringify!($lower));
@@ -192,6 +195,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
+    println!("cargo:rustc-check-cfg=cfg(exact_vector_clips)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

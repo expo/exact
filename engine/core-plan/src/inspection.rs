@@ -1120,8 +1120,18 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 mark(location, "value.style.control_size", true);
             }
+            #[cfg(any(not(exact_core_product), exact_vector_clips))]
+            if is_style(StyleId::ClipPath) && (checked.literal.is_none() || !sites::svg_part(&n)) {
+                mark(location, "value.style.clip_path", true);
+            }
+            let clip = cfg!(any(not(exact_core_product), exact_vector_clips))
+                && n.node_type == vocab::NodeType::SvgClipPath as u8;
             if is_style(StyleId::ClipRule) {
-                let svg = n.node_type == vocab::NodeType::Svg as u8 || sites::svg_part(&n);
+                let svg = n.node_type == vocab::NodeType::Svg as u8
+                    || sites::svg_part(&n)
+                    || clip
+                    || (cfg!(any(not(exact_core_product), exact_vector_clips))
+                        && n.node_type == vocab::NodeType::SvgDefs as u8);
                 let valid = literal_value(p, &b)
                     .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")));
                 if !svg || !valid {
@@ -1129,7 +1139,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 }
             }
             #[cfg(any(not(exact_core_product), exact_vectors))]
-            if is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n)) {
+            if is_style(StyleId::Transform)
+                && (checked.literal.is_none() || (!sites::svg_part(&n) && !clip))
+            {
                 mark(location, "value.style.transform", true);
             }
             if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))

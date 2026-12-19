@@ -203,12 +203,22 @@ impl Geometry {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Outline {
+    pub transform: [f32; 6],
+    pub even_odd: bool,
+    pub geometry: Geometry,
+}
+
+pub type Clips = std::collections::BTreeMap<u16, Vec<Outline>>;
+
 /// The binary form a host reads: little-endian, no padding.
 ///
 /// ```text
 /// record  := flags:u8 align:u8 nodes:u16 rows:u16 [viewBox:4f32] [label:u16 len, utf8]
-///            node* row*
-/// flags   := 1 viewBox | 2 slice | 4 label
+///            node* row* [clipCount:u16 clip*]
+/// clip    := target:u16 count:u16 (kind:u8 evenOdd:u8 transform:6f32 geometry)*
+/// flags   := 1 viewBox | 2 slice | 4 label | 8 static clips (UIKit catalogue only)
 /// align   := 0 none | 1 + x + 3y (x, y in 0..3)
 /// node    := parent:u16 (0xffff none) kind:u8 (0 group 1 path 2 ellipse 3 rect)
 ///            bits:u8 [transform:6f32] [opacity:f32] shape?
@@ -269,12 +279,7 @@ pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
         }
         o.extend(n.parent.unwrap_or(u16::MAX).to_le_bytes());
         let s = n.shape.as_ref();
-        o.push(match s.map(|s| &s.geometry) {
-            None => 0,
-            Some(Geometry::Path(_)) => 1,
-            Some(Geometry::Ellipse { .. }) => 2,
-            Some(Geometry::Rect { .. }) => 3,
-        });
+        o.push(s.map_or(0, |s| s.geometry.tag()));
         let stroke = s.is_some_and(|s| s.stroke != Paint::None);
         let bits = n.transform.is_some() as u8
             | ((n.opacity != 1.0) as u8) << 1
@@ -317,7 +322,54 @@ pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
                 f(&mut o, s.stroke_opacity);
             }
         }
-        match &s.geometry {
+        s.geometry.write(&mut o)?;
+    }
+    for row in &r.rows {
+        o.extend(row.site.to_le_bytes());
+        o.push(row.what.tag());
+        if let Dynamic::Path(node) | Dynamic::Radius(node) | Dynamic::StrokeWidth(node) | Dynamic::StrokeOpacity(node) =
+            row.what
+        {
+            if r.nodes.get(node as usize).is_none_or(|n| n.shape.is_none()) {
+                return Err("invalid path row target".into());
+            }
+            o.extend(node.to_le_bytes());
+        }
+    }
+    Ok(o)
+}
+
+pub(crate) fn encode_catalogue(r: &Record, clips: &Clips) -> Result<Vec<u8>, String> {
+    let mut o = try_encode(r)?;
+    if !clips.is_empty() {
+        o[0] |= 8;
+        o.extend(u16::try_from(clips.len()).map_err(|_| "too many clips")?.to_le_bytes());
+        for (&target, shapes) in clips {
+            o.extend(target.to_le_bytes());
+            o.extend(u16::try_from(shapes.len()).map_err(|_| "too many clip shapes")?.to_le_bytes());
+            for shape in shapes {
+                o.push(shape.geometry.tag());
+                o.push(shape.even_odd as u8);
+                o.extend(shape.transform.into_iter().flat_map(f32::to_le_bytes));
+                shape.geometry.write(&mut o)?;
+            }
+        }
+    }
+    Ok(o)
+}
+
+impl Geometry {
+    fn tag(&self) -> u8 {
+        match self {
+            Self::Path(_) => 1,
+            Self::Ellipse { .. } => 2,
+            Self::Rect { .. } => 3,
+        }
+    }
+
+    fn write(&self, o: &mut Vec<u8>) -> Result<(), String> {
+        let f = |o: &mut Vec<u8>, v: f32| o.extend(v.to_le_bytes());
+        match self {
             Geometry::Path(segs) => {
                 let seg_count = u16::try_from(segs.len()).map_err(|_| {
                     format!(
@@ -337,29 +389,17 @@ pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
                 }
                 for seg in segs {
                     match *seg {
-                        Seg::Move(x, y) | Seg::Line(x, y) => [x, y].iter().for_each(|v| f(&mut o, *v)),
-                        Seg::Cubic(a, b, c, d, e, g) => [a, b, c, d, e, g].iter().for_each(|v| f(&mut o, *v)),
+                        Seg::Move(x, y) | Seg::Line(x, y) => [x, y].iter().for_each(|v| f(o, *v)),
+                        Seg::Cubic(a, b, c, d, e, g) => [a, b, c, d, e, g].iter().for_each(|v| f(o, *v)),
                         Seg::Close => {}
                     }
                 }
             }
-            Geometry::Ellipse { cx, cy, rx, ry } => [cx, cy, rx, ry].iter().for_each(|v| f(&mut o, **v)),
-            Geometry::Rect { x, y, w, h, rx, ry } => [x, y, w, h, rx, ry].iter().for_each(|v| f(&mut o, **v)),
+            Geometry::Ellipse { cx, cy, rx, ry } => [cx, cy, rx, ry].iter().for_each(|v| f(o, **v)),
+            Geometry::Rect { x, y, w, h, rx, ry } => [x, y, w, h, rx, ry].iter().for_each(|v| f(o, **v)),
         }
+        Ok(())
     }
-    for row in &r.rows {
-        o.extend(row.site.to_le_bytes());
-        o.push(row.what.tag());
-        if let Dynamic::Path(node) | Dynamic::Radius(node) | Dynamic::StrokeWidth(node) | Dynamic::StrokeOpacity(node) =
-            row.what
-        {
-            if r.nodes.get(node as usize).is_none_or(|n| n.shape.is_none()) {
-                return Err("invalid path row target".into());
-            }
-            o.extend(node.to_le_bytes());
-        }
-    }
-    Ok(o)
 }
 
 /// Runtime ceilings for untrusted/streamed `VectorScene` records (`LLP 1210.000` D6.2).
@@ -482,6 +522,9 @@ pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
         Ok(v)
     };
     let flags = u8r(&mut at)?;
+    if flags & 8 != 0 {
+        return Err("static clips require the UIKit catalogue");
+    }
     let align_byte = u8r(&mut at)?;
     let align = match align_byte {
         0 => Align::None,

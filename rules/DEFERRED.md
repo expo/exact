@@ -124,6 +124,12 @@ Without one of the two, a reviewer refuses the change.
   with an account operation until restoration can prove that the draft
   belongs to the confirmed login. A draft can contain a private reply.
 
+- **Local static clips in inline SVG on UIKit** (LLP 1177.019 §2).
+  Granted on 2026-12-19 under the owner's delegation, pending ratification.
+  A shipped app port uses 369 clip paths. The waiver covers literal shapes
+  in user space and local references from groups and shapes. Masks, external
+  references and object bounding box units remain deferred.
+
 - **Computed one-shot delays** (LLP 1172.013 E11, LLP 1217.000 D4).
   The 2026-12-18 beta waiver covers `after(expr, action)` on a task with
   `when` or `key=` for the C1 client’s reconnect backoff. Native and static

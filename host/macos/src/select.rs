@@ -52,21 +52,15 @@ macro_rules! selection_flags {
                     mac_store_package: None,
                     mac_store_sources: Vec::new(),
                 },
-                worker_font_weights: Vec::new(),
                 image_events: exact_apple_tool::build::ImageEvents {
                     load: true,
                     error: true,
                 },
-                route_heights: Vec::new(),
-                reader_loads: Vec::new(),
-                reader_messages: Vec::new(),
-                reader_closes: Vec::new(),
-                launch: Vec::new(),
-                world_selector: String::new(),
                 captured: Some(CapturedInputs {
                     clock: true,
                     shown: true,
                 }),
+                ..SelectedPlan::default()
             }
         }
 
@@ -133,6 +127,7 @@ selection_flags! {
         key_routes: false,
         file_picker: false,
         bound_path: true,
+        vector_clips: false,
         date_picker: true,
         select_control: false,
         switch_control: false,

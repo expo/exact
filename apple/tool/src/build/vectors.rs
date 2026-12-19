@@ -6,6 +6,7 @@ pub(super) fn swift(
     sdk: &str,
     triple: &str,
     development: bool,
+    clips: bool,
     cache: &Path,
     host: Option<&mut Vec<String>>,
 ) -> Result<PathBuf> {
@@ -34,6 +35,9 @@ pub(super) fn swift(
         args.extend(native_views::reuse::cache_flags(cache)?);
     } else {
         args.push(out.join("ExactVectors.swiftmodule").display().to_string());
+    }
+    if clips {
+        args.extend(strings(&["-D", "VECTOR_CLIPS"]));
     }
     if development {
         args.extend(strings(&["-D", "VECTOR_SEEDS"]));

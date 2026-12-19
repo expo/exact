@@ -387,7 +387,7 @@ impl PresentedApp {
             write("plan.bin", &self.plan_bytes)?;
         }
         if vectors {
-            let bytes = exact_vector::bake_uikit(&self.plan)
+            let bytes = exact_vector::bake_appkit(&self.plan)
                 .map_err(|e| format!("bake vectors.bin: {e}"))?;
             write("vectors.bin", &bytes)?;
         }

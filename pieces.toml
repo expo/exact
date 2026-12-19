@@ -2566,6 +2566,7 @@ grow = [
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
   [80, "Bake shape row targets and enforce whole-path parsing and runtime limits (LLP 1177.019 and 1210.000 D6.2)."],
   [16, "Admit bound shapes only for UIKit and keep Android and AppKit catalogues readable (LLP 1177.019)."],
+  [217, "Resolve local UIKit clips, bound outline expansion and share shape encoding with the drawing (LLP 1177.019)."],
 ]
 
 [[piece]]

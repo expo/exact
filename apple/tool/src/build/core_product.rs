@@ -72,6 +72,7 @@ pub(super) struct Selected {
     pub(super) selection_events: bool,
     pub(super) file_picker: bool,
     pub(super) bound_path: bool,
+    pub(super) vector_clips: bool,
     pub(super) date_picker: bool,
     select_control: bool,
     switch_control: bool,
@@ -234,6 +235,10 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.vector_clips = plan
+            .nodes
+            .iter()
+            .any(|n| n.node_type == exact_schema::NodeType::SvgClipPath as u8);
         self.timer_delays = plan.has_timer_delays();
         if standalone && self.timer_delays && self.own.is_none() {
             self.own = Some(Own::Core);
@@ -642,6 +647,7 @@ impl Selected {
             selection_events: self.selection_events,
             file_picker: self.file_picker,
             bound_path: self.bound_path,
+            vector_clips: self.vector_clips,
             date_picker: self.date_picker,
             select_control: self.select_control,
             switch_control: self.switch_control,
@@ -858,6 +864,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
             (plan.bound_path, "exact_bound_path"),
+            (plan.vector_clips, "exact_vector_clips"),
             (plan.date_picker, "exact_date_input"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
@@ -917,6 +924,9 @@ fn dynamic_recipe(
     }
     if catalogue.starts_with("rust-vectors") {
         flags.extend(["--cfg", "exact_bound_path"]);
+        if !extra_cfgs.contains(&"exact_host_appkit") {
+            flags.extend(["--cfg", "exact_vector_clips"]);
+        }
     }
     if !extra_cfgs.contains(&"exact_host_appkit") {
         flags.extend(["--cfg", IOS_DEVELOPMENT, "--cfg", "exact_key_routes"]);
@@ -1034,6 +1044,7 @@ pub struct CoreArchivePlan {
     pub key_routes: bool,
     pub file_picker: bool,
     pub bound_path: bool,
+    pub vector_clips: bool,
     pub date_picker: bool,
     pub select_control: bool,
     pub switch_control: bool,

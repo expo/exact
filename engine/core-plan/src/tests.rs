@@ -603,6 +603,8 @@ component App:
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
+    let clip_keys = admission_tests::clip_rows();
+    keys.extend(clip_keys.map(String::from));
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -653,6 +655,11 @@ component App:
             }
         }
         let mut expected = positive.clone();
+        if host != AdmissionHost::UIKit {
+            for key in clip_keys {
+                expected.remove(key);
+            }
+        }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
         {

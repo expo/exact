@@ -142,6 +142,12 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "handlers.event.resize" | "handlers.event.intersect" if !appkit => None,
         "handlers.event.toggle" | "command.showPopover" | "command.hidePopover" if !appkit => None,
         "style.resize" if !appkit => None,
+        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        "node.SvgDefs" | "node.SvgClipPath" | "style.clip_path"
+            if host != crate::AdmissionHost::UIKit =>
+        {
+            None
+        }
         #[cfg(any(not(exact_core_product), exact_vectors))]
         "style.transform" if !canvas => None,
         "style.background_image" | "style.field_sizing" if !apple_canvas => None,

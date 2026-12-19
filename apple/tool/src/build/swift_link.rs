@@ -556,6 +556,7 @@ pub(super) fn compile_and_link(
             ctx.sdk,
             ctx.triple,
             development,
+            ctx.shared_host || ctx.own.vector_clips,
             ctx.swift_cache_root,
             separate.then_some(&mut args),
         )?;

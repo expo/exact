@@ -493,3 +493,6 @@ precondition(outline.nodes[0].shape?.path.currentPoint == CGPoint(x: 100, y: 100
     )
     .unwrap();
 }
+
+#[path = "vectors/clips.rs"]
+mod clips;

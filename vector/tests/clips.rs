@@ -1,0 +1,84 @@
+use exact_vector::lower::lower_plan;
+
+const DRAWING: &str = include_str!("clips/app.contract");
+
+#[test]
+fn only_uikit_bakes_static_clips() {
+    let plan = contract::compile(DRAWING).unwrap();
+    let (records, issues) = lower_plan(&plan, None);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(records[0].record.nodes.len(), 4);
+    assert_eq!(records[0].record.rows.len(), 1);
+    let bytes = exact_vector::bake_uikit(&plan).unwrap();
+    assert!(!bytes.windows(6).any(|w| w == b"window"));
+    let renamed = contract::compile(&DRAWING.replace("window", "another")).unwrap();
+    assert_eq!(bytes, exact_vector::bake_uikit(&renamed).unwrap());
+    assert!(exact_vector::record::decode_runtime(&bytes[12..]).is_err());
+    for bake in [exact_vector::bake, exact_vector::bake_android, exact_vector::bake_appkit] {
+        assert!(bake(&plan).unwrap_err().contains("only on UIKit"));
+    }
+}
+
+#[test]
+fn rejected_clips_name_the_site_and_publish_nothing() {
+    let cases = [
+        (
+            r#" clip-path="url(#slot)""#,
+            r#" clip-path=(hot ? "url(#slot)" : "url(#window)")"#,
+            "dynamic clip-path",
+            true,
+        ),
+        ("id=\"slot\"", "", "literal id", false),
+        ("url(#window)", "url(#missing)", "missing", true),
+        ("id=\"slot\"", "id=\"window\"", "duplicate", true),
+        ("id=\"slot\"", "id=\"slot\" clip-path=\"url(#slot)\"", "nested", true),
+        ("userSpaceOnUse", "objectBoundingBox", "objectBoundingBox", true),
+        ("rect x=8 y=1 width=4 height=6", "use href=\"#window\"", "plain shapes", false),
+        ("rect x=8", "rect clip-path=\"url(#slot)\" x=8", "nested", true),
+        ("rect x=8", "rect x=(hot ? 1 : 8)", "dynamic x", true),
+        ("defs:", "defs:\n          rect width=1 height=1", "<defs>", false),
+        ("defs:", "defs:\n          clipPath id=\"other\"", "unused", true),
+        ("defs:", "mask id=\"fade\"\n        defs:", "static clips but not masks", false),
+        ("clip-path=\"url(#slot)\"", "mask=\"url(#slot)\"", "static clips but not masks", true),
+    ];
+    for (from, to, expected, bound) in cases {
+        let plan = contract::compile(&DRAWING.replace(from, to)).unwrap();
+        let (records, issues) = lower_plan(&plan, None);
+        assert!(records.is_empty(), "{to}");
+        assert!(
+            issues.iter().any(|r| r.what.contains(expected) && (!bound || r.binding.is_some()) && !r.fix.is_empty()),
+            "{to}: {issues:?}"
+        );
+        assert!(exact_vector::bake_uikit(&plan).is_err());
+    }
+    for (from, to) in [("url(#slot)", "url(https://example.org/icon.svg#slot)"), ("rect x=8 y=1 width=4 height=6", "g")]
+    {
+        let text = DRAWING.replace(from, to);
+        assert!(contract::compile(&text).is_err(), "{to}");
+    }
+}
+
+#[test]
+fn an_unclipped_drawing_keeps_the_plain_record() {
+    let plan = contract::compile(include_str!("../../apps/apple-vectors/app.contract")).unwrap();
+    let plain = exact_vector::bake_appkit(&plan).unwrap();
+    assert_eq!(plain, exact_vector::bake_uikit(&plan).unwrap());
+    let (records, issues) = lower_plan(&plan, None);
+    assert!(issues.is_empty());
+    assert!(records.iter().all(|r| r.clips.is_empty()));
+}
+
+#[test]
+fn definitions_are_local_to_one_drawing() {
+    let other = r##"      svg width=1 height=1:
+        circle r=1 clip-path="url(#slot)"
+"##;
+    let plan = contract::compile(&format!("{DRAWING}{other}")).unwrap();
+    assert!(exact_vector::bake_uikit(&plan).unwrap_err().contains("missing clipPath"));
+    let own = format!("{DRAWING}{other}        clipPath id=\"slot\":\n          circle r=1\n");
+    let plan = contract::compile(&own).unwrap();
+    let (records, issues) = lower_plan(&plan, None);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].clips[&0].len(), 1);
+}
