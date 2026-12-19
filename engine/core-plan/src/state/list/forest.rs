@@ -1063,7 +1063,7 @@ impl Windows {
     pub(crate) fn waits(&self) -> bool {
         let waits = |facts: Option<&crate::tabs::Facts>| facts.is_some_and(|f| f.waits());
         waits(self.panels.as_ref())
-            || self.lists().any(|list| {
+            || self.lists().any(|(_, list)| {
                 list.mounted
                     .iter()
                     .any(|m| waits(m.facts.panels.as_deref()))
@@ -1158,19 +1158,11 @@ impl Windows {
         self.registry.mounted.get(slot_key(id)).map(Rc::as_ref)
     }
 
-    pub(super) fn lists_with_slots(&self) -> impl Iterator<Item = (SlotId, &List)> {
+    pub(super) fn lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
         self.registry
             .mounted
             .iter()
             .map(|(key, window)| (slot(key), &window.list))
-    }
-
-    pub(super) fn lists(&self) -> impl Iterator<Item = &List> {
-        self.lists_with_slots().map(|(_, list)| list)
-    }
-
-    pub(super) fn slots(&self) -> impl Iterator<Item = SlotId> + '_ {
-        self.registry.mounted.iter().map(|(key, _)| slot(key))
     }
 
     pub(super) fn get_mut(&mut self, id: SlotId) -> Option<&mut Window> {
@@ -1220,7 +1212,7 @@ impl Windows {
 
     #[cfg(debug_assertions)]
     pub(in crate::state) fn describe(&self, out: &mut String) {
-        for list in self.lists() {
+        for (_, list) in self.lists() {
             (FNS.describe)(list, out);
         }
     }

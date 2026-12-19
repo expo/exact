@@ -263,20 +263,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
             return false;
         }
-        let moved = |id, list: &List| {
+        self.mounted_lists().any(|(id, list)| {
             let p = &list.placement;
             p.planner.pending() != p.published
                 || (p.revealed && self.core.scroll_port(id).is_some())
                 || (p.planner.staged() && !p.planner.from_end())
                 || (offer_end && p.planner.measured_end_wanted())
-        };
-        match self.window_reader() {
-            Some(WindowReader::Single(id, list, _)) => moved(id, list),
-            Some(WindowReader::Forest(windows)) => {
-                windows.lists_with_slots().any(|(id, list)| moved(id, list))
-            }
-            None => false,
-        }
+        })
     }
 
     pub fn list_request(&self, id: SlotId) -> Option<Request> {

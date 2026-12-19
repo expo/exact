@@ -112,6 +112,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (!named).then_some(windows)
     }
 
+    pub(super) fn mounted_lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
+        let (single, forest) = match self.window_reader() {
+            Some(WindowReader::Single(id, list, _)) => (Some((id, list)), None),
+            Some(WindowReader::Forest(windows)) => (None, Some(windows)),
+            None => (None, None),
+        };
+        single
+            .into_iter()
+            .chain(forest.into_iter().flat_map(Windows::lists))
+    }
+
     pub(super) fn list(&self, id: SlotId) -> Option<&List> {
         self.window_reader()?.get(id).map(|(list, _)| list)
     }
@@ -148,11 +159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Mounted virtualized list container slots (`LLP 1251.000`).
     /// Returns empty with zero code linked when `WINDOWS == 0`.
     pub fn virtualized_list_slots(&self) -> Vec<SlotId> {
-        match self.window_reader() {
-            Some(WindowReader::Single(parent, ..)) => alloc::vec![parent],
-            Some(WindowReader::Forest(windows)) => windows.slots().collect(),
-            None => Vec::new(),
-        }
+        self.mounted_lists().map(|(id, _)| id).collect()
     }
 
     /// Returns the total logical row count of a virtualized list (`LLP 1215.004`).
@@ -307,19 +314,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Option<(SlotId, usize)> {
         use exact_core::scene_delta::StringProperty;
         use exact_core_regions::key_identity;
-        let windows = self.window_reader()?;
         let ident = key_identity(key)?;
         let owner = match outer {
             Some(value) => Some(key_identity(value)?),
             None => None,
         };
         let reader = self.core.reader();
-        let resolve_slot = |slot| {
+        self.mounted_lists().find_map(|(slot, list)| {
             let name = reader.get(slot)?.properties.string(StringProperty::Id)?;
             if !name.with_str(|name| name == list_id) {
                 return None;
             }
-            let (list, _) = windows.get(slot)?;
             if let Some(key) = &owner {
                 let enclosing = exact_core_regions::template::occurrences(&list.site.node)
                     .filter(|s| s.starts_with("n:") || s.starts_with("s:") || s.starts_with("b:"))
@@ -329,11 +334,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             Some((slot, list.index.borrow().position(&ident)?))
-        };
-        match windows {
-            WindowReader::Single(parent, ..) => resolve_slot(parent),
-            WindowReader::Forest(windows) => windows.slots().find_map(resolve_slot),
-        }
+        })
     }
 
     fn seek_row(
