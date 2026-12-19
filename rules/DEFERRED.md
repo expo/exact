@@ -114,6 +114,12 @@ Without one of the two, a reviewer refuses the change.
 
 ## Recorded beta waivers (2026-12-04, amended 2026-12-18)
 
+- **Routed cookie sessions and persisted drafts** (LLP 1172.009 E5, E15).
+  Granted on 2026-12-18 under the owner's delegation for this backlog run,
+  pending the owner's ratification. Refuse `persist` on routed web pages
+  with an account operation until restoration can prove that the draft
+  belongs to the confirmed login. A draft can contain a private reply.
+
 - **Request counts and header presence in authored tests** (LLP 1172.025.000 §1.1). Granted on
   2026-12-18 under the owner's delegation for the backlog run, pending the
   owner's ratification. A hostless test may count HTTP requests by URL

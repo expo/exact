@@ -228,11 +228,16 @@ The page sends its own requests with the session cookie, so keep the API behind 
 
 Declare an account operation such as `exactAccount()` in Contract to enable the cookie session. Configuring `auth.web` alone leaves API requests anonymous.
 
-All visits in one live document share the account. A direct visit to any route checks the session before starting API reads. Routed pages require Web Locks and BroadcastChannel to coordinate sign-in and sign-out. They cancel requests and clear private answers and drafts when the login changes. The web publisher refuses snapshots, split regions, embedded apps, fragments and `keep` with account sign-in. Routed pages also refuse `persist`, which could restore a draft under a different login.
+All visits in one live document share an account. Direct entry waits for confirmation before starting API reads. The publisher refuses snapshots, split regions, embedding, fragments, `keep` and sources that cannot carry a request header. Routed account pages also refuse `persist`.
 
-A routed page waits for a session reply with an empty `error` and either `"signed-in"` with a nonempty subject or `"signed-out"` with an empty subject. If the reply contradicts a confirmed switch in another tab or a successful sign-out, the page keeps API requests on hold.
+The same [cookie session protocol](../../@main/contract/reference/APP-JSON.md#web-cookie-sessions) applies with and without routes. Update existing backends before publishing.
 
-A redirect callback can replace the cookie while another tab checks the session. That tab can then send a request with the new cookie while it still shows the previous account. The session reply alone cannot rule out this race.
+1. Mint a fresh generation at every login, even for the same subject. Encode at least 128 random bits as unpadded base64url. Keep it on token refresh and use `none` when signed out.
+2. Return the generation in `Exact-Login` with `Cache-Control: no-store` on the session GET. A missing header stops the page before its first API request.
+3. Before handling any same-origin API request or either account POST, compare `Exact-Login` with the cookie's login. On mismatch or a missing or malformed header, do nothing and return an empty `409` with `Exact-Login: changed` and `Cache-Control: no-store`.
+4. Confirm every accepted response with the generation from the incoming cookie, including ordinary application conflicts. Never log it.
+
+The page checks this header before displaying a reply. A change in this tab or another clears private answers and drafts and cancels outstanding work. Queued writes fail with `login-changed`. Web Locks and BroadcastChannel coordinate the tabs. If a provider callback replaces the cookie directly, a tab may still show the previous account's local files until its next request or a peer's announcement.
 
 ## Standard sign-in packages
 

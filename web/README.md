@@ -402,11 +402,13 @@ refuses account endpoints off the page's origin, `{secret:…}` headers,
 snapshots, split regions, fragments, embedding and `keep`. Pages without
 account operations carry none of this runtime.
 
-Routed documents use Web Locks and BroadcastChannel to coordinate the two
-account POSTs. They clear drafts when the login changes, omit visit values
-from history and refuse root `persist` state. A login callback outside these
-documents can change the cookie independently. The public session record
-alone cannot bind later API requests to that login.
+All cookie sessions use Web Locks and BroadcastChannel to coordinate the
+account POSTs. The session GET establishes an in-memory `Exact-Login` value.
+Every same-origin source and both account POSTs must confirm it in both
+directions. See the [backend contract](../contract/reference/APP-JSON.md#web-cookie-sessions)
+and [reference middleware](tests/auth-cookie/login.mjs). A mismatch clears
+drafts and answers, fails queued writes and triggers a session check.
+Routed pages omit visit values from history and refuse root `persist` state.
 
 ## Route histories
 
