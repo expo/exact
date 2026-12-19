@@ -89,29 +89,6 @@ internal data class CanvasHitResult(
         if (scrollables.isEmpty()) SceneNode.EMPTY_INTS else IntArray(scrollables.size) { scrollables[it] }
 }
 
-internal fun shouldFirePressOnUp(
-    dragging: Boolean,
-    downTargetId: Int,
-    downTargetGen: Int,
-    scene: SceneState,
-    downX: Float,
-    downY: Float,
-    upX: Float,
-    upY: Float,
-    touchSlopPx: Float,
-    videoTap: VideoTouch? = null,
-): Boolean {
-    if (dragging || downTargetId == 0) return false
-    // The down point passed the transformed hit test. Motion within slop stays a tap.
-    if (ExactCanvasView.exceededTouchSlop(upX - downX, upY - downY, touchSlopPx)) return false
-    val live = scene.nodes[downTargetId] ?: return false
-    if (live.inert || live.isDisabled || live.isPointerNone || live.generation != downTargetGen) return false
-    if (EXACT_VIDEO_CONTROLS_ENABLED && videoTap != null) {
-        return live.kind == KIND_VIDEO && scene.videoControls?.invoke(live.id) === videoTap
-    }
-    return live.isPressable
-}
-
 internal fun hitTestScene(
     scene: SceneState,
     renderRootOverride: Int,
