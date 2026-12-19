@@ -319,10 +319,9 @@ extension SessionView {
         if row.children_count > 0 {
           let next = children.dropFirst(Int(row.children_offset)).prefix(Int(row.children_count))
           let oldKids = before == nil ? [] : snapshot.children(row.node)
-          let changedKids = !oldKids.elementsEqual(next)
-          sameChildren = !changedKids
+          sameChildren = oldKids.elementsEqual(next)
           var reparented = false
-          if changedKids || row.children_count == 1 {
+          if !sameChildren || row.children_count == 1 {
             for child in next {
               let oldParent = snapshot.parent(child)
               if oldParent != Int64(row.node) && snapshot.node(child) != nil {
@@ -337,7 +336,7 @@ extension SessionView {
           let sameOrder =
             oldKids.count != next.count
             && (oldKids.count < next.count ? isSubseq(oldKids, next) : isSubseq(next, oldKids))
-          if row.children_count > 1 && changedKids && (reparented || !sameOrder) {
+          if row.children_count > 1 && !sameChildren && (reparented || !sameOrder) {
             reorderedParents.append(row.node)
           }
           if before?.generation != row.generation { movedParents.insert(row.node) }
@@ -439,9 +438,9 @@ extension SessionView {
       updates = snapshot.all
     } else {
       var set = Set(revision.nodes.map(\.node))
-      for id in revision.macTransformNodes where !set.contains(id) && snapshot.firstChild(id) == nil
-      {
-        placementOnly.insert(id)
+      for (id, paints) in revision.macTransformNodes {
+        if paints { placementOnly.remove(id) }
+        if !paints, !set.contains(id), snapshot.firstChild(id) == nil { placementOnly.insert(id) }
       }
       if resnapRoots.isEmpty { motion.apply(self, snapshot, &set, hasSurfaces ? nil : grid) }
       set.formUnion(changedRoots)
@@ -563,7 +562,9 @@ extension SessionView {
         for: id, node: node, snapshot: snapshot, pool: &pool,
         dirtyParentViews: &dirtyParentViews, focusChanged: &focusTopologyChanged)
       if previous === view, placementOnly.contains(id), !changedRoots.contains(id),
-        view is SceneTextView || type(of: view) == SceneBoxView.self,
+        (view as? SceneTextView)?.backgroundTransition.active == false
+          || (type(of: view) == SceneBoxView.self
+            && (view as? SceneBoxView)?.backgroundTransition.active == false),
         !view.isHidden, !macScaleCollapsed(snapshot, id)
       {
         continue

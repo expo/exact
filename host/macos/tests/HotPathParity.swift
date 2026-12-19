@@ -425,7 +425,10 @@ let macValuedMask: UInt32 = 1
 struct MacBackground {
   var active = false
   var configurations = 0
-  mutating func configure(_ s: Snapshot, _ n: ExactSceneNode) { configurations += 1 }
+  mutating func configure(_ s: Snapshot, _ n: ExactSceneNode) {
+    configurations += 1
+    active = (s.transforms[n.node]?.transitions ?? 0) & 64 != 0
+  }
   mutating func reset() { configurations = 0 }
   mutating func detach() {}
   func painted(_ l: CALayer) {}
@@ -466,6 +469,7 @@ struct ExactSceneEntry {
 
 struct ExactSceneTransform {
   var node: UInt32
+  var transitions: UInt32 = 0
   var scale: Float = 1
   var axis_z: Float = 1
   var angle: Float = 0
@@ -1441,6 +1445,16 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
       rev.raising = [2]
     })
   precondition(host.lastApplyPlacementCount == 1 && horizontal.configurations == 1)
+  for policy: UInt32 in [64, 0] {
+    try! host.apply(
+      makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+        rev.transforms = [2, 4].map { .init(node: $0, transitions: policy) }
+        rev.raising = [2, 4]
+      })
+    precondition(tick.backgroundTransition.active == (policy != 0), "stale box transition policy")
+    precondition(
+      horizontal.backgroundTransition.active == (policy != 0), "stale text transition policy")
+  }
   try! host.apply(
     makeRevision(&revNum, whole: false, roots: [1]) { _, add in
       add(1, .box, SceneFlag.authoredInert, 0, 0, 240, 100, [2, 3, 4])
