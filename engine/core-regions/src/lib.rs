@@ -158,6 +158,29 @@ macro_rules! forward_reads {
 }
 pub(crate) use forward_reads;
 
+// Item and component frames share local initialization and sibling ownership.
+macro_rules! forward_frame {
+    () => {
+        fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
+            if let Some(v) = self.initializing.get(&id.0) {
+                return Ok(v.clone());
+            }
+            read_slot(&self.context, self.outer, self.track_owned, id, pc)
+        }
+        crate::forward_reads!(outer);
+        fn siblings(
+            &mut self,
+        ) -> Option<(
+            &mut exact_core::keyed::tree::Siblings<Value>,
+            &mut BTreeSet<usize>,
+        )> {
+            self.forward_siblings
+                .then(|| self.outer.siblings())
+                .flatten()
+        }
+    };
+}
+
 impl Scope for Item<'_> {
     fn component_prop(
         &mut self,
@@ -175,23 +198,7 @@ impl Scope for Item<'_> {
         }
         Ok(value)
     }
-    fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
-        if let Some(v) = self.initializing.get(&id.0) {
-            return Ok(v.clone());
-        }
-        read_slot(&self.context, self.outer, self.track_owned, id, pc)
-    }
-    crate::forward_reads!(outer);
-    fn siblings(
-        &mut self,
-    ) -> Option<(
-        &mut exact_core::keyed::tree::Siblings<Value>,
-        &mut BTreeSet<usize>,
-    )> {
-        self.forward_siblings
-            .then(|| self.outer.siblings())
-            .flatten()
-    }
+    forward_frame!();
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         if self.region.is_none() {
             return self.outer.cut(region);
@@ -327,23 +334,7 @@ impl Scope for ComponentFrame<'_> {
             _ => self.outer.component_prop(plan, derive, pc, depth),
         }
     }
-    fn slot(&mut self, id: SlotsId, pc: usize) -> Result<Value, Trap> {
-        if let Some(v) = self.initializing.get(&id.0) {
-            return Ok(v.clone());
-        }
-        read_slot(&self.context, self.outer, self.track_owned, id, pc)
-    }
-    crate::forward_reads!(outer);
-    fn siblings(
-        &mut self,
-    ) -> Option<(
-        &mut exact_core::keyed::tree::Siblings<Value>,
-        &mut BTreeSet<usize>,
-    )> {
-        self.forward_siblings
-            .then(|| self.outer.siblings())
-            .flatten()
-    }
+    forward_frame!();
     fn cut(&self, region: Option<u32>) -> Option<u16> {
         if region == Some(self.carrier_region) {
             Some(0)
