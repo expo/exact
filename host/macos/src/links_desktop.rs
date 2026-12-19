@@ -105,7 +105,7 @@ struct MacInlineRuns: Hashable {
 "#
     });
     swift.push_str(if selected.text_selection && selected.native_hints {
-        include_str!("../swift/SelectableParagraph.swift")
+        concat!(include_str!("../../../apple/selection/ParagraphLinks.swift"), include_str!("../swift/SelectableParagraph.swift"))
     } else {
         r#"
 @MainActor enum MacParagraph {

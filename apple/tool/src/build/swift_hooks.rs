@@ -151,28 +151,18 @@ pub fn scene_catalogue(
     typography: bool,
     images: bool,
 ) -> String {
-    let base = if vectors && scene_admission {
-        "rust-vectors-admission"
-    } else if vectors && native_hints {
-        "rust-vectors-native"
-    } else if vectors && typography {
-        "rust-vectors-typography"
-    } else if vectors {
-        "rust-vectors"
-    } else if scene_admission {
-        "rust-admission"
+    let base = if vectors { "rust-vectors" } else { "rust" };
+    let style = if scene_admission {
+        "-admission"
     } else if native_hints {
-        "rust-native"
+        "-native"
     } else if typography {
-        "rust-typography"
+        "-typography"
     } else {
-        "rust"
+        ""
     };
-    if vectors && images {
-        format!("{base}-images")
-    } else {
-        base.into()
-    }
+    let images = if vectors && images { "-images" } else { "" };
+    format!("{base}{style}{images}")
 }
 
 /// The delivery hooks of an app with `delivery.json` (LLP 1172.014): the session view's, and
@@ -388,16 +378,37 @@ pub(super) fn launch_hooks(
 }
 
 impl SwiftHooks {
+    fn acceptance_suites(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        [
+            (self.tabs_acceptance, "tabs", "TabChecks"),
+            (self.navigation_acceptance, "navigation", "NavigationChecks"),
+            (self.appearance_acceptance, "appearance", "AppearanceChecks"),
+            (self.alerts_acceptance, "alerts", "AlertChecks"),
+            (self.fields_acceptance, "fields", "FieldChecks"),
+            (self.image_acceptance, "image", "ImageProductChecks"),
+            (self.list_acceptance, "list", "ListChecks"),
+            (
+                self.image_accessibility_acceptance,
+                "image-accessibility",
+                "MixedChecks",
+            ),
+            (
+                self.accessibility_acceptance,
+                "accessibility",
+                "AccessibilityChecks",
+            ),
+            (
+                self.window_split_acceptance,
+                "window-split",
+                "WindowSplitChecks",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, suite, class)| enabled.then_some((suite, class)))
+    }
+
     pub(super) fn has_acceptance(&self) -> bool {
-        self.tabs_acceptance
-            || self.navigation_acceptance
-            || self.appearance_acceptance
-            || self.alerts_acceptance
-            || self.fields_acceptance
-            || self.image_acceptance
-            || self.list_acceptance
-            || self.image_accessibility_acceptance
-            || self.accessibility_acceptance
+        self.acceptance_suites().next().is_some()
             || self.vector_acceptance
             || self.scene_admission_acceptance
             || self.canvas_acceptance
@@ -406,7 +417,6 @@ impl SwiftHooks {
             || self.dialog_access_fixture
             || self.nav_pop_acceptance
             || self.native_callback_acceptance
-            || self.window_split_acceptance
     }
 
     pub(super) fn emit(&self, out: &mut String) {
@@ -763,47 +773,14 @@ impl SwiftHooks {
     }
 
     fn emit_acceptance_hooks(&self, out: &mut String) {
-        let suites = [
-            (self.tabs_acceptance, "--tabs-suite", "TabChecks"),
-            (
-                self.navigation_acceptance,
-                "--navigation-suite",
-                "NavigationChecks",
-            ),
-            (
-                self.appearance_acceptance,
-                "--appearance-suite",
-                "AppearanceChecks",
-            ),
-            (self.alerts_acceptance, "--alerts-suite", "AlertChecks"),
-            (self.fields_acceptance, "--fields-suite", "FieldChecks"),
-            (self.image_acceptance, "--image-suite", "ImageProductChecks"),
-            (self.list_acceptance, "--list-suite", "ListChecks"),
-            (
-                self.image_accessibility_acceptance,
-                "--image-accessibility-suite",
-                "MixedChecks",
-            ),
-            (
-                self.accessibility_acceptance,
-                "--accessibility-suite",
-                "AccessibilityChecks",
-            ),
-            (
-                self.window_split_acceptance,
-                "--window-split-suite",
-                "WindowSplitChecks",
-            ),
-        ];
-        if suites.iter().any(|(enabled, _, _)| *enabled) {
+        let mut suites = self.acceptance_suites().peekable();
+        if suites.peek().is_some() {
             out.push_str("  func attachAcceptanceSuites() {\n");
-            for (enabled, flag, class) in suites {
-                if enabled {
-                    let _ = writeln!(
-                        out,
-                        "    if acceptanceSuite({class}.self) == nil && CommandLine.arguments.contains(\"{flag}\") {{ acceptanceSuites.append({class}(self)) }}"
-                    );
-                }
+            for (suite, class) in suites {
+                let _ = writeln!(
+                    out,
+                    "    if acceptanceSuite({class}.self) == nil && CommandLine.arguments.contains(\"--{suite}-suite\") {{ acceptanceSuites.append({class}(self)) }}"
+                );
             }
             out.push_str("  }\n");
         } else {

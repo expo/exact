@@ -4701,6 +4701,28 @@
       }
     },
     {
+      "name": "ParagraphLinks",
+      "rows": "paragraph_links",
+      "feature": "native",
+      "presented": true,
+      "key": [
+        "node"
+      ],
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "links",
+          "str"
+        ]
+      ],
+      "rules": {
+        "links": "One line per visible HTTP or HTTPS link, with its UTF-16 start, length and destination separated by colons. Only the first two colons delimit fields."
+      }
+    },
+    {
       "name": "ColourRoles",
       "rows": "colour_roles",
       "sparse_extension": true,
@@ -5456,8 +5478,8 @@
     ]
   },
   "audio_version_bit": 65536,
-  "native_version": 271,
-  "admission_version": 272,
+  "native_version": 275,
+  "admission_version": 276,
   "field_traits": {
     "content": [
       [
@@ -6102,8 +6124,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 273,
-  "admission_vector_version": 274,
+  "native_vector_version": 277,
+  "admission_vector_version": 278,
   "vector_kinds": [
     {
       "name": "Svg",

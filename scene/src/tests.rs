@@ -752,7 +752,8 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("ScrollPosition"), 68);
     assert_eq!(pos("MarkdownRuns"), 69);
     assert_eq!(pos("AudioPlayback"), 70);
-    assert_eq!(pos("ColourRoles"), 71);
+    assert_eq!(pos("ParagraphLinks"), 71);
+    assert_eq!(pos("ColourRoles"), 72);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -763,10 +764,13 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
         [(admission, cfg!(exact_vectors), cfg!(exact_tier2_text)), (vectors, true, false)]
     {
         let mut number = 42;
-        for row in &tables[42..=pos("MarkdownRuns")] {
+        for row in &tables[42..pos("ColourRoles")] {
             let name = row["name"].as_str().unwrap().to_ascii_lowercase();
             let prefix = format!("case `{name}` = ");
-            if (name == "vectorpaint" && !paint) || (name == "glyphlines" && !glyphs) {
+            if (name == "vectorpaint" && !paint)
+                || (name == "glyphlines" && !glyphs)
+                || (name == "audioplayback" && !cfg!(exact_audio))
+            {
                 assert!(!swift.contains(&prefix), "{name}");
                 continue;
             }

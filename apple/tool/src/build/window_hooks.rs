@@ -481,12 +481,14 @@ fn fitted_routes(specs: &[(u32, Vec<String>)]) -> impl Iterator<Item = u32> + '_
 }
 
 pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
+    use exact_schema::{safe_area, PropId};
+    let has = |prop| crate::selection::native_property(plan, &[prop]);
+    let listens = |event| plan.handlers.iter().any(|h| h.event == event);
     let widget = plan
         .bindings
         .iter()
         .find(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_schema::PropId::InteractiveWidget as u16
+            b.kind == exact_plan::BindingKind::Prop && b.id == PropId::InteractiveWidget as u16
         })
         .and_then(|b| crate::selection::literal_string(plan, b.expr));
     use exact_schema::StyleId::{self, PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
@@ -514,11 +516,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
     let safe_padding = inset_padding
         && (dynamic_inset_padding
             || crate::selection::style_reads(plan, |id, _, s| reads_padding(id, s)));
-    let routed = plan.router.is_some()
-        && plan.bindings.iter().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_schema::PropId::NavigationBack as u16
-        });
+    let routed = plan.router.is_some() && has(PropId::NavigationBack);
     // A clear bar needs the controller's top edge even without a CSS inset read.
     let clear_scroll = routed
         && plan.nodes.iter().any(|node| {
@@ -529,24 +527,22 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 if b.kind != exact_plan::BindingKind::Prop {
                     continue;
                 }
-                if b.id == exact_schema::PropId::NavigationBar as u16 {
+                if b.id == PropId::NavigationBar as u16 {
                     clear = crate::selection::literal_string(plan, b.expr)
                         .is_none_or(|s| s == "transparent");
                 }
-                scroll |= b.id == exact_schema::PropId::NavigationScroll as u16;
+                scroll |= b.id == PropId::NavigationScroll as u16;
             }
             clear && scroll
         });
-    let scroll_content_inset =
-        crate::selection::native_property(plan, &[exact_schema::PropId::ScrollContentInset]);
+    let scroll_content_inset = has(PropId::ScrollContentInset);
     let scroll_credit = clear_scroll || safe_padding || scroll_content_inset;
-    let reorder_credit = scroll_credit
-        && crate::selection::native_property(plan, &[exact_schema::PropId::ReorderFor]);
+    let reorder_credit = scroll_credit && has(PropId::ReorderFor);
     let hatch = |name: &str| {
         routed
             && plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_schema::PropId::Hatch as u16
+                    && b.id == PropId::Hatch as u16
                     && crate::selection::literal_string(plan, b.expr) == Some(name)
             })
     };
@@ -567,8 +563,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
             exact_kernel_style::style::env::reads_bar_inset(s)
         });
     let (vertical_bar, sidebar) = exact_core_plan::geometry_chrome(plan);
-    let scroll_policy =
-        crate::selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES);
+    let scroll_policy = crate::selection::native_property(plan, &safe_area::SCROLL_PROPERTIES);
     OwnerPolicy {
         chain,
         bar_width,
@@ -580,14 +575,8 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         route_bar,
         scroll_policy,
         scroll_content_inset,
-        controller_margins: crate::selection::native_property(
-            plan,
-            &[exact_schema::PropId::RespectsSystemMinimumLayoutMargins],
-        ),
-        view_margins: crate::selection::native_property(
-            plan,
-            &exact_schema::safe_area::MARGIN_PROPERTIES,
-        ),
+        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins),
+        view_margins: crate::selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         enabled: chain
             || bar_width
             || vertical_bar
@@ -608,22 +597,12 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         keyboard_guide: exact_core_plan::geometry_keyboard_guide(plan),
         keyboard_tracking: exact_core_plan::geometry_keyboard_tracking(plan),
         inspector,
-        search_detail: owner_keyboard
-            && plan.bindings.iter().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && b.id == exact_schema::PropId::SearchResultsPlacement as u16
-            }),
+        search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
         scroll_geometry: crate::selection::geometry_scroll(plan),
         scroll_indicators: crate::selection::scroll_indicators(plan),
         scroll_drag_start: crate::selection::scroll_drag_start(plan),
-        scroll_changes: plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Scroll),
-        scroll_completion: plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Scrollend),
+        scroll_changes: listens(exact_plan::EventKind::Scroll),
+        scroll_completion: listens(exact_plan::EventKind::Scrollend),
         inset_padding,
         dynamic_inset_padding,
         scroll_credit,
@@ -1175,6 +1154,7 @@ pub(crate) fn attach_effect_hosts(
     let reloadable = resident || dynamic_core;
     if !canvas && (reloadable || exact_core_plan::uses_text_selection(plan)) {
         if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
+            sources.push(crate::root().join("apple/selection/ParagraphLinks.swift"));
             sources.push(crate::root().join("apple/selection/SelectableParagraph.swift"));
         }
         if reloadable || exact_core_plan::uses_selection_group(plan) {
