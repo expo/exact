@@ -601,8 +601,30 @@ eligible and in the foreground window, and focus is free.
 Fit the initial page to the presenting content. Let a resizable presenter
 on a screen open resizable sheets. Without a screen AppKit can constrain
 a resizable sheet to one pixel. After opening, measure the native content
-view after layout. Coalesce intermediate safe-area changes. A measurement
-cannot resize the window that supplied it.
+view after layout. Coalesce intermediate safe-area changes. Never use
+the measured window height as a new content request.
+
+For a route with declared detents, open at the first height. Resolve it
+like a dialog against the immediate presenter. Keep the route table in
+the app’s links. Select a dedicated development host when the shared
+template lacks the table (LLP 1258.002 D2). A route without detents
+keeps its opening size until AppKit resizes it.
+
+Only `fit-content` follows changes to the intrinsic page height. Use the
+placed root and the same settled pane callback that measures safe edges.
+Add vertical clearance for a contained page. A covering page consumes
+that space itself. Round once to the backing grid. Keep the native width
+and stop fitting if AppKit or the user has chosen another height. Leave
+the window alone while another page occupies the sheet.
+
+In `mail::dialog::route_heights` exercise both engine placements. With a
+240 point form add 9 points above and 17 below. Grow the form to 288,
+remove only the bottom inset and clear the rest. Check the last button
+against the safe edge each time. Toggle window cover and check the
+form against the full pane. Reduce the window width by 80 points and
+open a half-height sheet on the form. Require 144 points. Return and
+shrink the form. Keep the narrower width. Resize the window height to
+350 points and grow the form again. The window must stay at 350.
 
 Keep the document toolbar in the document. Read the heading, actions and
 Back for each sheet from its visible page. Only the foreground window

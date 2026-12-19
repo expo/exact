@@ -674,6 +674,7 @@ extension SessionView {
           attachedOrMoved = true
         }
       }
+      if attachedOrMoved && hasSurfaces { fitRouteContent(self, targetParent, id) }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
@@ -1400,3 +1401,5 @@ struct MacUpdateFonts {
     return font
   }
 }
+
+@inline(__always) private func fitRouteContent(_: some NSView, _: NSView, _: UInt32) {}
