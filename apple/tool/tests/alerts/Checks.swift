@@ -202,7 +202,12 @@ final class AlertChecks {
   }
   func next() {
     guard let host = host else { return }
-    if awaitingAction || host.postedRuns > 0 || host.snapshot == nil
+    #if FIELD
+      let pendingFieldInput = host.postedRuns > 0
+    #else
+      let pendingFieldInput = false
+    #endif
+    if awaitingAction || pendingFieldInput || host.snapshot == nil
       || host.acknowledgement != nil || host.dialogues.moving
     {
       ticks += 1
