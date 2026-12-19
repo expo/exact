@@ -768,11 +768,9 @@ component Detail:
         applier.contains("macWhitespaceIsNowrap(clampInfo.whitespace) ? 1 : Int(clampInfo.clamp)")
     );
     assert!(fonts.contains("postScriptName"));
-    let (_, themed) = links_full
-        .split_once(
-            "let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance",
-        )
-        .unwrap();
+    let appearance =
+        "let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance";
+    let (_, themed) = links_full.split_once(appearance).unwrap();
     assert!(themed.contains("applyMacFieldBox(field, node, snapshot, dark)"));
     assert!(themed.contains("applyMacFieldBox(areaScroll, node, snapshot, dark,"));
     assert!(links_full
@@ -780,15 +778,12 @@ component Detail:
     assert!(links_full.contains("macWhitespaceIsPreLine"));
 
     // 3. Field IME pendingValue, fieldPolicy/fieldChange, placeholder clear, and re-entrant take().
-    let apply_idx = field
-        .find("func applyControlledValue(_ value: String)")
+    let (_, apply) = field
+        .split_once("func applyControlledValue(_ value: String)")
         .unwrap();
-    let composing_idx = field[apply_idx..].find("if isComposing").unwrap();
-    let authored_idx = field[apply_idx..]
-        .find("lastAuthoredValue = value")
-        .unwrap();
+    let (before_update, _) = apply.split_once("lastAuthoredValue = value").unwrap();
     assert!(
-        composing_idx < authored_idx,
+        before_update.contains("if isComposing"),
         "SceneTextField.applyControlledValue must check isComposing before updating lastAuthoredValue"
     );
     assert!(field.contains("pendingValue = nil"));
