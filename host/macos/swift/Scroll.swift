@@ -2,20 +2,11 @@ import AppKit
 import QuartzCore
 
 @MainActor func updateAppScrollExtent(
-  _ view: NSView, _ extent: @autoclosure () -> CGSize, revision: Revision? = nil,
-  paneSize: CGSize? = nil, extentDirty: Bool? = nil, place: () -> Void = {}
+  _ view: NSView, _ extent: @autoclosure () -> CGSize, paneSize: CGSize? = nil,
+  extentDirty: Bool = true, place: () -> Void = {}
 ) {
-  guard let scroll = view as? SceneScrollView else {
-    place()
-    return
-  }
-  let reuse =
-    scroll.measuredPort != .zero
-    && (extentDirty.map { !$0 }
-      ?? revision.map {
-        $0.header.whole == 0 && $0.nodes.isEmpty && $0.removals.isEmpty
-          && $0.scroll_extents.isEmpty && !appDialogRowsChanged($0)
-      } ?? false)
+  guard let scroll = view as? SceneScrollView else { return place() }
+  let reuse = !extentDirty && scroll.measuredPort != .zero
   scroll.updateExtent(
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
@@ -97,10 +88,8 @@ final class FlippedDocumentView: NSView {
 
 extension NSView {
   var sceneScrollOwner: SceneScrollView? {
-    var ancestor = superview
-    while let view = ancestor {
-      if let owner = (view as? FlippedDocumentView)?.scrollOwner { return owner }
-      ancestor = view.superview
+    for case let doc as FlippedDocumentView in sequence(first: self, next: { $0.superview }) {
+      if let owner = doc.scrollOwner { return owner }
     }
     return nil
   }
@@ -132,12 +121,8 @@ extension NSClipView {
 /// Clamp only subpixel drift at either native limit, preserving elastic overscroll.
 final class RangeClipView: NSClipView {
   override func scroll(to newOrigin: NSPoint) {
-    guard documentView != nil else {
-      super.scroll(to: newOrigin)
-      return
-    }
-    let scale = macRasterScale(self, window?.backingScaleFactor ?? 2.0)
-    let eps = 1.0 / scale
+    guard documentView != nil else { return super.scroll(to: newOrigin) }
+    let eps = 1 / macRasterScale(self, window?.backingScaleFactor ?? 2)
     let range = scrollRange
     var p = newOrigin
     if p.x < range.minX && p.x > range.minX - eps { p.x = range.minX }
@@ -364,9 +349,8 @@ final class SceneScrollView: NSScrollView {
     let momentum = event.momentumPhase
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
-      let target = wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY)
-      deliverWheel(event, to: target)
-      return
+      return deliverWheel(
+        event, to: wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY))
     }
     // After release only momentum can still use the saved parent.
     if !wheelState.dragging && momentum.isEmpty && wheelState.momentumChained {
@@ -406,11 +390,8 @@ final class SceneScrollView: NSScrollView {
   }
 
   private func deliverWheel(_ event: NSEvent, to target: SceneScrollView?) {
-    if let target {
-      target.scrollWheel(with: event)
-    } else {
-      super.scrollWheel(with: event)
-    }
+    guard let target else { return super.scrollWheel(with: event) }
+    target.scrollWheel(with: event)
   }
 
   private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
@@ -454,13 +435,11 @@ final class SceneScrollView: NSScrollView {
   }
 
   private func readingStart(_ top: CGFloat) -> (insets: ListInsets, reading: Bool) {
-    let reading: Bool
-    if let position = pendingPosition {
-      reading = !position.following && position.offset + documentCredit.top > top
-    } else {
-      reading = visibleDocumentTop > top && contentView.bounds.minY < contentView.scrollRange.maxY
-    }
-    return (listInsets(top), reading)
+    let insets = listInsets(top)
+    let offset = pendingPosition?.offset ?? contentView.scrollPosition.y
+    let atEnd =
+      pendingPosition?.following ?? (contentView.bounds.minY >= contentView.scrollRange.maxY)
+    return (insets, !atEnd && offset > insets.gap)
   }
 
   var inspectorReader = MacInspectorReader()
@@ -826,8 +805,8 @@ final class SceneScrollView: NSScrollView {
   }
 
   // The worker may have prepared a different band while the clip stayed still.
-  func reportResumedClip() {
-    guard listAnchor != nil else { return }
+  func reportResumedClip(viewportChanged: Bool = false) {
+    guard viewportChanged || listAnchor != nil else { return }
     host?.enqueueMacScroll(self, allowQuiet: false, interactive: false)
     host?.scrollReports.needsFlushAfterDrain = true
   }
@@ -900,9 +879,7 @@ final class SceneScrollView: NSScrollView {
         moveToMeasuredEnd()
       }
     } else if original != nil || shift != 0 {
-      var position = contentView.scrollPosition
-      if let original { position.y = original.offset }
-      shiftReadingRow(position, by: shift)
+      shiftReadingRow(contentView.scrollPosition, by: shift, from: original?.offset)
     }
     if align && macosHasSnap && snapAxis != 0, let host {
       let cur = contentView.scrollPosition
@@ -970,11 +947,10 @@ final class SceneScrollView: NSScrollView {
       return (0, false)
     }
     // A reader who moved more than a viewport has left the anchor's window.
-    let distance = state.deferred.map { abs(contentView.scrollPosition.y - $0.offset) } ?? 0
-    let departed = distance > contentView.bounds.height
-    state.deferred = nil
     let left = leavingEnd ?? (state.end == .left)
-    let cancelled = row.kind == 0 ? stale || left : departed
+    let distance = state.deferred.map { abs(contentView.scrollPosition.y - $0.offset) } ?? 0
+    let cancelled = row.kind == 0 ? stale || left : distance > contentView.bounds.height
+    state.deferred = nil
     state.end = .none
     var shift = 0.0
     if !cancelled && row.kind != 0 {
@@ -1013,9 +989,9 @@ final class SceneScrollView: NSScrollView {
     host?.armMacScrollFlush()
   }
 
-  private func shiftReadingRow(_ position: CGPoint, by shift: Double) {
-    guard position.y > 0 else { return }
-    moveReadingRow(x: position.x, y: position.y + shift)
+  private func shiftReadingRow(_ position: CGPoint, by shift: Double, from offset: CGFloat? = nil) {
+    let y = offset ?? position.y
+    if y > 0 { moveReadingRow(x: position.x, y: y + shift) }
   }
 
   private func moveReadingRow(x: CGFloat, y: CGFloat) {
@@ -1158,24 +1134,18 @@ final class SceneScrollView: NSScrollView {
     let viewport = size.height > 0 ? bounds.size : .zero
     guard viewport != measuredPort else { return }
     measuredPort = viewport
-    guard viewport.width > 0, viewport.height > 0, let host, let session = host.session else {
-      return
-    }
+    guard viewport.width > 0, viewport.height > 0, let session = host?.session else { return }
     var lo = 0.0
     var hi = 0.0
-    if !queryAppScrollQuiet(session, nodeId, &lo, &hi) {
-      host.enqueueMacScroll(self, allowQuiet: false, interactive: false)
-      host.scrollReports.needsFlushAfterDrain = true
-    }
+    if !queryAppScrollQuiet(session, nodeId, &lo, &hi) { reportResumedClip(viewportChanged: true) }
   }
 
   // Clip at the padding edge.
   func applyRoundedClip(radius: CGFloat, border: NSEdgeInsets) {
     guard radius > 0 else {
-      if roundedClip != nil {
-        layer?.mask = nil
-        roundedClip = nil
-      }
+      guard roundedClip != nil else { return }
+      layer?.mask = nil
+      roundedClip = nil
       return
     }
     if let clip = roundedClip, clip.radius == radius, NSEdgeInsetsEqual(clip.border, border) {
@@ -1337,20 +1307,16 @@ extension SessionView {
     var sent = flushMacListPlacements()
     defer { if sent { take() } }
     let reports = scrollReports
+    // Live reports can coalesce. A refused answer holds the matching position.
     var pending = reports.pending
-    // Finish jumps before take acknowledges a replacement. Live reports can coalesce.
-    if finishedOnly && pending.count > 1 {
+    if finishedOnly && pending.count > 1 && pending.values.contains(where: { $0.interactive }) {
       pending = pending.filter { !$0.value.interactive }
-      for key in pending.keys { reports.pending.removeValue(forKey: key) }
-      if reports.pending.isEmpty { reports.cancel() }
+      for id in pending.keys { reports.pending[id] = nil }
     } else {
       reports.cancel()
     }
-    // A refused answer also holds the position that follows it until the worker drains.
-    for answer in reports.answers {
-      if let report = pending.removeValue(forKey: answer.node) {
-        reports.pending[answer.node] = report
-      }
+    for answer in reports.answers where pending[answer.node] != nil {
+      reports.pending[answer.node] = pending.removeValue(forKey: answer.node)
     }
     guard let session, !pending.isEmpty else { return }
     let scene = pending.count < 2 ? nil : snapshot

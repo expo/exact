@@ -17,8 +17,6 @@ class RecordingScrollView: NSScrollView {
   override func scrollWheel(with event: NSEvent) { wheels.append(event) }
 }
 
-func appDialogRowsChanged(_ revision: Revision) -> Bool { !revision.dialogs.isEmpty }
-
 precondition(MemoryLayout<Plain.MacDeferredWrites>.size == 0)
 
 enum ScrollPositionWrites {
@@ -26,15 +24,6 @@ enum ScrollPositionWrites {
     scroll.host?.changes.append(Double(axes))
     scroll.moveClip(to: CGPoint(x: 0, y: 500))
   }
-}
-
-struct Revision {
-  struct Header { var whole = 0 }
-  var header = Header()
-  var nodes: [UInt32] = []
-  var dialogs: [UInt32] = []
-  var scroll_extents: [UInt32] = []
-  var removals: [UInt32] = []
 }
 
 MainActor.assumeIsolated {
@@ -93,27 +82,25 @@ MainActor.assumeIsolated {
     reads += 1
     return document
   }
-  @MainActor func place(_ revision: Revision) {
-    updateAppScrollExtent(list, measure(), revision: revision) { placements += 1 }
+  @MainActor func place(dirty: Bool = false) {
+    updateAppScrollExtent(list, measure(), extentDirty: dirty) { placements += 1 }
   }
-  place(Revision())
+  place()
   precondition(reads == 1 && list.flippedDoc.frame.size == document)
   list.contentView.scroll(to: CGPoint(x: 0, y: 340))
-  for _ in 0..<8 { place(Revision()) }
+  for _ in 0..<8 { place() }
   precondition(reads == 1 && placements == 9, "a repaint measured the scroll subtree again")
   precondition(list.contentView.bounds.minY == 340)
-  for revision in [
-    Revision(header: .init(whole: 1)), Revision(nodes: [2]), Revision(dialogs: [3]),
-    Revision(scroll_extents: [1]), Revision(removals: [4]),
-  ] {
-    document.height += 40
-    place(revision)
-    precondition(list.flippedDoc.frame.size == document)
-  }
+  // HotPathParity exercises the revision changes that mark a document dirty.
+  document.height += 40
+  place(dirty: true)
+  precondition(reads == 2 && list.flippedDoc.frame.size == document)
+  place()
+  precondition(reads == 2 && placements == 11)
   list.resetForRecycle(oldId: 1, newId: 2, host: nil)
   document.height = 1200
-  place(Revision())
-  precondition(reads == 7 && list.flippedDoc.frame.size == document)
+  place()
+  precondition(reads == 3 && list.flippedDoc.frame.size == document)
 }
 
 // The engine can publish the new credit after AppKit has laid out the changed
