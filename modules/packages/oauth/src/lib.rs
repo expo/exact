@@ -301,11 +301,40 @@ pub fn validate_id_token_claims(
     Ok(claims)
 }
 
+/// Refuses the claims of a refreshed ID token unless they repeat the `sub` of `original` and
+/// their `aud` includes each of its audiences (OpenID Connect Core 1.0 §12.2). The `iss` needs
+/// no comparison: both sets of claims carry the configured issuer.
+fn check_refreshed_id_token(original: &Json, refreshed: &Json) -> Result<(), OAuthError> {
+    if refreshed["sub"] != original["sub"] {
+        return Err(OAuthError::InvalidIdToken(
+            "sub differs from the original ID token's".into(),
+        ));
+    }
+    let audiences = |claims: &Json| match &claims["aud"] {
+        Json::Array(values) => values.clone(),
+        Json::Null => Vec::new(),
+        one => vec![one.clone()],
+    };
+    let refreshed_audiences = audiences(refreshed);
+    if !audiences(original)
+        .iter()
+        .all(|audience| refreshed_audiences.contains(audience))
+    {
+        return Err(OAuthError::InvalidIdToken(
+            "aud lacks an audience of the original ID token's".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Instance-scoped OAuth client (zero realm/process globals; LLP 1172.008.000 §3.3, P12).
 pub struct OAuthClient {
     config: ProviderConfig,
     pending: BTreeMap<String, PendingAuthorization>,
     tokens: Option<TokenSet>,
+    /// The claims of the ID token of this login's original authentication: sign-in's, or else
+    /// the first one a refresh returned.
+    original_id_claims: Option<Json>,
     revoked_before_logout: bool,
 }
 
@@ -315,6 +344,7 @@ impl OAuthClient {
             config,
             pending: BTreeMap::new(),
             tokens: None,
+            original_id_claims: None,
             revoked_before_logout: false,
         }
     }
@@ -408,50 +438,65 @@ impl OAuthClient {
         Ok((code, pending))
     }
 
-    /// A new sign-in replaces all credentials, even when it omits an optional token.
+    /// A new sign-in replaces all credentials after validating any ID token
+    /// against `now_unix_secs` and advances the rotation epoch.
     pub fn store_tokens(
         &mut self,
         tokens: TokenSet,
         expected_nonce: Option<&str>,
         now_unix_secs: i64,
     ) -> Result<&TokenSet, OAuthError> {
-        let tokens = self.validated_tokens(tokens, expected_nonce, now_unix_secs)?;
-        self.revoked_before_logout = false;
-        Ok(self.tokens.insert(tokens))
+        self.original_id_claims = self.id_token_claims(&tokens, expected_nonce, now_unix_secs)?;
+        Ok(self.replace_tokens(tokens))
     }
 
-    /// Validate only the response. A retained ID token may have expired but still
-    /// serve as a logout hint (OpenID Connect RP-Initiated Logout 1.0 §2).
-    fn store_refreshed_tokens(
+    /// Keeps the current refresh token and ID token when omitted. A new ID token must
+    /// match the original subject and include its audiences (OpenID Connect Core 1.0
+    /// §12.2). A refused refresh leaves the stored tokens unchanged.
+    pub fn store_refreshed_tokens(
         &mut self,
-        tokens: TokenSet,
+        mut tokens: TokenSet,
         now_unix_secs: i64,
     ) -> Result<&TokenSet, OAuthError> {
-        let mut tokens = self.validated_tokens(tokens, None, now_unix_secs)?;
-        let previous = self.tokens.take().ok_or(OAuthError::NoRefreshToken)?;
-        tokens.refresh_token = tokens.refresh_token.or(previous.refresh_token);
-        tokens.id_token = tokens.id_token.or(previous.id_token);
-        Ok(self.tokens.insert(tokens))
+        let claims = self.id_token_claims(&tokens, None, now_unix_secs)?;
+        let previous = self.tokens.as_mut().ok_or(OAuthError::NoRefreshToken)?;
+        match (&self.original_id_claims, claims) {
+            (Some(original), Some(refreshed)) => check_refreshed_id_token(original, &refreshed)?,
+            (None, first) => self.original_id_claims = first,
+            (Some(_), None) => {}
+        }
+        // A retained ID token can still serve as a logout hint after expiry
+        // (OpenID Connect RP-Initiated Logout 1.0 §2).
+        tokens.refresh_token = tokens.refresh_token.or(previous.refresh_token.take());
+        tokens.id_token = tokens.id_token.or(previous.id_token.take());
+        Ok(self.replace_tokens(tokens))
     }
 
-    fn validated_tokens(
+    fn id_token_claims(
         &self,
-        mut tokens: TokenSet,
+        tokens: &TokenSet,
         expected_nonce: Option<&str>,
         now_unix_secs: i64,
-    ) -> Result<TokenSet, OAuthError> {
-        if let Some(id_token) = tokens.id_token.as_deref() {
-            validate_id_token_claims(
-                id_token,
-                &self.config.issuer,
-                &self.config.client_id,
-                expected_nonce,
-                now_unix_secs,
-                60,
-            )?;
-        }
-        tokens.rotation_epoch = self.tokens.as_ref().map_or(1, |t| t.rotation_epoch + 1);
-        Ok(tokens)
+    ) -> Result<Option<Json>, OAuthError> {
+        let Some(id_token) = tokens.id_token.as_deref() else {
+            return Ok(None);
+        };
+        validate_id_token_claims(
+            id_token,
+            &self.config.issuer,
+            &self.config.client_id,
+            expected_nonce,
+            now_unix_secs,
+            60,
+        )
+        .map(Some)
+    }
+
+    fn replace_tokens(&mut self, mut tokens: TokenSet) -> &TokenSet {
+        let prev_epoch = self.tokens.as_ref().map_or(0, |t| t.rotation_epoch);
+        tokens.rotation_epoch = prev_epoch + 1;
+        self.revoked_before_logout = false;
+        self.tokens.insert(tokens)
     }
 
     /// Prepares a rotating refresh request from stored tokens (explicit `provider.refresh(store)`).
@@ -480,6 +525,7 @@ impl OAuthClient {
             ));
         }
         self.tokens = None;
+        self.original_id_claims = None;
         self.revoked_before_logout = true;
         Ok(())
     }
