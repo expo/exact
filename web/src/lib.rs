@@ -595,6 +595,9 @@ fn prepare_inner(
         .map_err(|why| refusal(INPUT, why, "Use a local font file in the assets directory"))?;
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
+    for (name, value) in map.api_bases() {
+        external_inputs.insert(format!("env:{name}"), value.as_bytes().to_vec());
+    }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), &app, &mut external_inputs, resolve)?;
     if plan.facts.replies.enabled()
