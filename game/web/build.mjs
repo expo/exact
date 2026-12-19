@@ -10,7 +10,7 @@ import { demangle, stripNames, ledger, compareLedger, assertNoOrderedMap, ordere
 import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
-import { checkContent, commandsFrom, pageExample, stablePage } from '../dev/content.mjs';
+import { checkContent, commandsFrom } from '../dev/content.mjs';
 import { localName, pageHeaders, placeOf, seedHeld, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
@@ -19,6 +19,7 @@ const { parseAst } = await import('rolldown/parseAst');
 const { minifySync, Visitor } = await import('rolldown/utils');
 export const { CEILING, TIERS, LINKED, games, selectGame, readPage, pageSeams, assertTierLinks, embedSource } = await import('./pages.mjs');
 export const NIGHTLY = 'nightly-2026-08-21';
+const stablePage = { flags: ['-Zallow-features=checksum-freshness,proc_macro_span', '-Zchecksum-freshness', '--config', 'build.fingerprint="content"'], env: { RUSTC_BOOTSTRAP: '1' } };
 export const NIGHTLY_CARGO = ['-Zchecksum-freshness', '-Zbuild-std=std,panic_abort', '-Zbuild-std-features=optimize_for_size'];
 export const NIGHTLY_RUSTC = ['-Zunstable-options', '-Cpanic=immediate-abort', '-Zlocation-detail=none'];
 export const sourcePathFlags = sysroot => [[homedir(), '/home'], [resolve('.'), '/src'], [sysroot, '/rust/sysroot']].map(([a, b]) => `--remap-path-prefix=${a}=${b}`);
@@ -605,9 +606,7 @@ async function buildPage(argv, game, place) {
   const cwd = game.own ? game.dir : undefined, run = commandsFrom(cwd);
   const stable = await run(['rustc', '--version'], native);
   assert(!stable.includes('nightly'), `native commands run on ${stable}; fix: pin a stable compiler in rust-toolchain.toml`);
-  const probe = Bun.spawnSync(['rustc', '--version'], { cwd, env: base, stderr: 'pipe' });
-  assert(probe.exitCode === 0, `toolchain ${toolchain.name} is not installed; fix: rustup toolchain install ${toolchain.name} --profile minimal --component rust-src --component llvm-tools`);
-  toolchain.version = probe.stdout.toString().trim();
+  toolchain.version = toolchain.nightly ? await run(['rustc', '--version'], base).catch(() => assert.fail(`toolchain ${toolchain.name} is not installed; fix: rustup toolchain install ${toolchain.name} --profile minimal --component rust-src --component llvm-tools`)) : stable;
   await mkdir(dist, { recursive: true });
   dist = await realpath(dist);
   const git = await lstat(join(dist, '.git')).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -644,7 +643,8 @@ async function buildPage(argv, game, place) {
       assetFiles.push({ file, raw: (await stat(join(dist, file))).size });
     }
   }
-  const schema = seedHeld(await pageExample(run, place.manifest, game.package, 'schema', schemaEnv), game);
+  const pageExample = name => run(['cargo', 'run', ...stablePage.flags, '--config', 'profile.page.inherits="dev"', '--profile', 'page', '--locked', '--manifest-path', place.manifest, '-p', game.package, '--example', name, '--quiet'], { ...schemaEnv, ...stablePage.env });
+  const schema = seedHeld(await pageExample('schema'), game);
   const commandLine = schema.match(/^export const developmentCommands = (.+);$/m);
   assert(commandLine, 'the schema must print `export const developmentCommands = [...];` (use exact_game_web::schema::print)');
   const commandMarkers = JSON.parse(commandLine[1]);
@@ -689,7 +689,7 @@ async function buildPage(argv, game, place) {
   const tables = await Promise.all(refusalSources(game).map(async ([path, n]) => refusalTable(await readFile(path, 'utf8'), n)));
   const refusals = Object.assign({}, ...tables);
   assert.equal(Object.keys(refusals).length, tables.reduce((n, t) => n + Object.keys(t).length, 0), 'refusal codes are unique across crates');
-  if (heard) refusals.names = JSON.parse(await pageExample(run, place.manifest, game.package, 'sounds', schemaEnv));
+  if (heard) refusals.names = JSON.parse(await pageExample('sounds'));
   await writeFile(`${dist}/refusals.json`, JSON.stringify(refusals));
   const baseSources = { './schema.mjs': shapes + (game.embed && !bridge ? '\nexport const publications = {};\n' : '\n'),
     './protocol.mjs': protocol(messages) };
