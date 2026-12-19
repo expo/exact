@@ -295,6 +295,7 @@ final class GlassHost {
 
   func clearButtonStyle(_ id: UInt32, view: UIView) {
     guard styledButtons.remove(id) != nil, let button = view as? UIButton else { return }
+    button.configurationUpdateHandler = nil
     button.configuration = nil
   }
 

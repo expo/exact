@@ -185,24 +185,29 @@ impl Recipe {
         )
     }
 
-    pub(super) fn rust_flags(&self, measure: bool) -> String {
+    pub(super) fn rust_flags(&self, development: bool) -> String {
         let selected = if self.kind.draws() {
             ",'--cfg','exact_canvas_draw','--cfg','exact_apple_canvas'"
         } else {
-            ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_switch_control','--cfg','exact_key_routes'"
+            ",'--cfg','exact_vectors','--cfg','exact_vector_images','--cfg','exact_select_control','--cfg','exact_switch_control','--cfg','exact_grouped_rows','--cfg','exact_key_routes','--cfg','exact_wall_clock'"
         };
         let calls = if self.kind.calls() {
             ",'--cfg','exact_app_calls'"
         } else {
             ""
         };
-        let counts = if measure && self.kind.draws() {
+        let counts = if development && self.kind.draws() {
             ",'--cfg','exact_canvas_measure'"
         } else {
             ""
         };
+        let flavor = if development {
+            format!(",'--cfg','{IOS_DEVELOPMENT}'")
+        } else {
+            String::new()
+        };
         format!(
-            "['--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission'{selected}{calls}{counts}]"
+            "['--cfg','exact_typography','--cfg','exact_native','--cfg','exact_scene_admission'{selected}{calls}{counts}{flavor}]"
         )
     }
 
@@ -909,6 +914,8 @@ pub(super) fn stamp_with_session<'a>(
     .map_err(|e| e.to_string())?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
+        exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)
+            .map_err(|e| Failure::check(e.to_string()))?;
     }
     steps.push(step(
         "bundle assembly",
@@ -970,15 +977,14 @@ pub(super) fn stamp_with_session<'a>(
     ))
 }
 
-pub(super) fn compile_clock_object(
+/// Compile the clock for the selected SDK. The caller chooses which link step consumes it.
+pub fn compile_clock_object(
     sdk_name: &str,
     triple: &str,
     sdk: &str,
     out: &Path,
-    compile_only: bool,
     reuse: bool,
-    args: &mut Vec<String>,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let mut clock = strings(&[
         "--sdk",
         sdk_name,
@@ -987,7 +993,7 @@ pub(super) fn compile_clock_object(
         triple,
         "-isysroot",
         sdk,
-        "-Oz",
+        if sdk_name == "macosx" { "-O2" } else { "-Oz" },
         "-c",
     ]);
     clock.extend([
@@ -996,15 +1002,12 @@ pub(super) fn compile_clock_object(
         root().join("apple/include").display().to_string(),
     ]);
     if reuse {
-        super::native_views::reuse::clock_object(out, &clock)?;
-    } else {
-        clock.extend(["-o".into(), out.join("Clock.o").display().to_string()]);
-        run("xcrun", &clock)?;
+        return super::native_views::reuse::clock_object(out, &clock);
     }
-    if !compile_only {
-        args.push(out.join("Clock.o").display().to_string());
-    }
-    Ok(())
+    let object = out.join("Clock.o");
+    clock.extend(["-o".into(), object.display().to_string()]);
+    run("xcrun", &clock)?;
+    Ok(object)
 }
 
 #[cfg(test)]

@@ -8,18 +8,18 @@ use crate::{read, Measure, PlatformMeasure, Session, SessionState, StyledMeasure
 use core::{ffi::c_void, ptr, slice};
 use exact_engine_api::{Engine, Viewport, WindowIntent};
 
-/// `Send + Sync` RAII guard wrapping a host C wake callback (`wake_ctx`, `wake_fn`, `wake_drop`)
-/// stored inside `Arc<WindowWaker>` so `wake_drop` runs *exactly once* when the last clone
-/// (including any in-flight `broadcast_fence` wake) drops (`LLP 1212.003` D1).
-pub(crate) struct WakeBox {
+/// Retain a host wake callback through all in-flight notifications (LLP 1212.003 D1).
+#[doc(hidden)]
+pub struct WakeBox {
     ctx: usize,
-    #[cfg_attr(not(exact_core_product), allow(dead_code))]
     wake: Option<unsafe extern "C" fn(*mut c_void)>,
     drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 impl WakeBox {
-    fn new(
+    /// # Safety
+    /// The callbacks must accept `ctx` on any thread until the last owner releases it.
+    pub unsafe fn new(
         ctx: *mut c_void,
         wake: Option<unsafe extern "C" fn(*mut c_void)>,
         drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -31,8 +31,7 @@ impl WakeBox {
         }
     }
 
-    #[cfg(exact_core_product)]
-    fn call(&self) {
+    pub fn call(&self) {
         if let Some(f) = self.wake {
             unsafe { f(self.ctx as *mut c_void) };
         }
@@ -59,24 +58,14 @@ pub struct WindowIo {
 
 #[doc(hidden)]
 pub unsafe fn read_optional_utf8(bytes: *const u8, len: usize) -> Option<String> {
-    if bytes.is_null() || len == 0 {
-        None
-    } else {
-        read(bytes, len).ok().map(str::to_owned)
-    }
+    read_utf8_slice(bytes, len)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 #[doc(hidden)]
 pub unsafe fn read_utf8_slice<'a>(bytes: *const u8, len: usize) -> Option<&'a str> {
-    if bytes.is_null() && len > 0 {
-        return None;
-    }
-    let slice = if len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(bytes, len)
-    };
-    core::str::from_utf8(slice).ok()
+    read(bytes, len).ok()
 }
 
 #[doc(hidden)]
@@ -338,7 +327,8 @@ pub unsafe extern "C" fn exact_app_create(bytes: *const u8, len: usize) -> *mut 
     let slice = slice::from_raw_parts(bytes, len);
     #[cfg(exact_core_product)]
     {
-        let Ok(input) = crate::core_product::decode::<{ exact_plan::table_id::ALL_MASK }>(slice)
+        let Ok(input) =
+            crate::core_product::decode::<{ exact_plan::table_id::ALL_MASK }>(slice, false)
         else {
             return ptr::null_mut();
         };
@@ -500,148 +490,93 @@ unsafe fn create_non_core_in_app(
     Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
 }
 
-/// # Safety
-/// `app_raw` was returned by `exact_app_create`; `links` is transferred once (matching
-/// `exact_session_create`); `initial_url` (when non-null) is readable for `initial_url_len`;
-/// `wake_drop(wake_ctx)` is invoked exactly once when the last `Arc<WindowWaker>` drops.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn exact_session_create_in_app(
-    app_raw: *mut c_void,
-    id: u64,
-    primary: bool,
-    rooted: bool,
-    width: f32,
-    height: f32,
-    font: f32,
-    measure: Option<Measure>,
-    links: *mut c_void,
-    initial_url: *const u8,
-    initial_url_len: usize,
-    wake_ctx: *mut c_void,
-    wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
-) -> *mut c_void {
-    let viewport = Viewport {
-        width,
-        height,
-        font,
-    };
-    #[cfg(exact_core_product)]
-    {
-        let _ = links;
-        let result = build_core_in_app(
-            app_raw,
-            id,
-            primary,
-            rooted,
-            viewport,
-            measure,
-            initial_url,
-            initial_url_len,
-            wake_ctx,
-            wake_fn,
-            wake_drop,
-        )
-        .and_then(|(engine, initial)| Session::prepare_with_url(engine, initial.as_deref()));
-        Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
-    }
-    #[cfg(not(exact_core_product))]
-    {
-        let _ = (primary, rooted);
-        create_non_core_in_app(
-            app_raw,
-            links,
-            initial_url,
-            initial_url_len,
-            wake_ctx,
-            wake_fn,
-            wake_drop,
-            |plan_bytes, links| {
-                let Some(m) = measure else {
-                    return Err("missing text measurer; supply the platform callback".into());
-                };
-                Session::boot_selected::<true>(
-                    plan_bytes,
+// Both text measurers use the same viewport, initial route and wake lifetime.
+macro_rules! window_constructor {
+    ($name:ident, $callback:ty, $core:ident, $boot:ident, |$measure:ident| $adapter:expr) => {
+        /// # Safety
+        /// The app handle is live and ownership of links transfers once.
+        /// A non-null initial URL is readable for its length. The wake callbacks
+        /// accept the context until the last wake owner calls the drop callback.
+        #[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
+        #[allow(clippy::too_many_arguments)]
+        pub unsafe extern "C" fn $name(
+            app_raw: *mut c_void,
+            id: u64,
+            primary: bool,
+            rooted: bool,
+            width: f32,
+            height: f32,
+            font: f32,
+            $measure: $callback,
+            links: *mut c_void,
+            initial_url: *const u8,
+            initial_url_len: usize,
+            wake_ctx: *mut c_void,
+            wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
+            wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
+        ) -> *mut c_void {
+            let viewport = Viewport {
+                width,
+                height,
+                font,
+            };
+            #[cfg(exact_core_product)]
+            {
+                let _ = links;
+                let result = $core(
+                    app_raw,
                     id,
+                    primary,
+                    rooted,
                     viewport,
-                    Box::new(PlatformMeasure(m)),
-                    links,
+                    $measure,
+                    initial_url,
+                    initial_url_len,
+                    wake_ctx,
+                    wake_fn,
+                    wake_drop,
                 )
-            },
-        )
-    }
+                .and_then(|(engine, initial)| {
+                    Session::prepare_with_url(engine, initial.as_deref())
+                });
+                Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
+            }
+            #[cfg(not(exact_core_product))]
+            {
+                let _ = (primary, rooted);
+                create_non_core_in_app(
+                    app_raw,
+                    links,
+                    initial_url,
+                    initial_url_len,
+                    wake_ctx,
+                    wake_fn,
+                    wake_drop,
+                    |plan_bytes, links| {
+                        Session::$boot::<true>(plan_bytes, id, viewport, Box::new($adapter), links)
+                    },
+                )
+            }
+        }
+    };
 }
 
-/// # Safety
-/// `app_raw` was returned by `exact_app_create`; `links` is transferred once (matching
-/// `exact_session_create_styled`); `initial_url` (when non-null) is readable for `initial_url_len`;
-/// `wake_drop(wake_ctx)` is invoked exactly once when the last `Arc<WindowWaker>` drops.
-#[cfg_attr(any(not(feature = "captured-archive"), exact_apple_canvas), no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn exact_session_create_styled_in_app(
-    app_raw: *mut c_void,
-    id: u64,
-    primary: bool,
-    rooted: bool,
-    width: f32,
-    height: f32,
-    font: f32,
-    measure: StyledMeasure,
-    links: *mut c_void,
-    initial_url: *const u8,
-    initial_url_len: usize,
-    wake_ctx: *mut c_void,
-    wake_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-    wake_drop: Option<unsafe extern "C" fn(*mut c_void)>,
-) -> *mut c_void {
-    let viewport = Viewport {
-        width,
-        height,
-        font,
-    };
-    #[cfg(exact_core_product)]
-    {
-        let _ = links;
-        let result = build_core_styled_in_app(
-            app_raw,
-            id,
-            primary,
-            rooted,
-            viewport,
-            measure,
-            initial_url,
-            initial_url_len,
-            wake_ctx,
-            wake_fn,
-            wake_drop,
-        )
-        .and_then(|(engine, initial)| Session::prepare_with_url(engine, initial.as_deref()));
-        Box::into_raw(Box::new(result.unwrap_or_else(Session::failed))).cast()
-    }
-    #[cfg(not(exact_core_product))]
-    {
-        let _ = (primary, rooted);
-        create_non_core_in_app(
-            app_raw,
-            links,
-            initial_url,
-            initial_url_len,
-            wake_ctx,
-            wake_fn,
-            wake_drop,
-            |plan_bytes, links| {
-                Session::boot_styled_selected::<true>(
-                    plan_bytes,
-                    id,
-                    viewport,
-                    Box::new(crate::PlatformStyledMeasure(measure)),
-                    links,
-                )
-            },
-        )
-    }
-}
+window_constructor!(
+    exact_session_create_in_app,
+    Option<Measure>,
+    build_core_in_app,
+    boot_selected,
+    |measure| PlatformMeasure(
+        measure.ok_or("missing text measurer; supply the platform callback")?
+    )
+);
+window_constructor!(
+    exact_session_create_styled_in_app,
+    StyledMeasure,
+    build_core_styled_in_app,
+    boot_styled_selected,
+    |measure| crate::PlatformStyledMeasure(measure)
+);
 
 #[doc(hidden)]
 pub use exact_core_engine::HostCommand;
@@ -651,20 +586,18 @@ pub use exact_core_engine::HostCommand;
 pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32)> {
     let mut rest = [0; 4];
     let mut len = 0;
+    let mut fixed = |kind, first, words: &[u32]| {
+        rest[..words.len()].copy_from_slice(words);
+        len = words.len();
+        (kind, first)
+    };
     let mut parts = Vec::new();
     let first = match command {
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
-        HostCommand::RevealInsets(node, values) => {
-            rest = values.map(|v| v as u32);
-            len = 4;
-            (48, node)
-        }
-        HostCommand::ScrollBy(node, [x, y]) => {
-            rest[..2].copy_from_slice(&[x, y]);
-            len = 2;
-            (54, node)
-        }
+        HostCommand::RevealInsets(node, values) => fixed(48, node, &values.map(|v| v as u32)),
+        HostCommand::ScrollBy(node, deltas) => fixed(54, node, &deltas),
+        HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.extend(url.chars().map(|c| (58, u32::from(c))));
@@ -674,6 +607,18 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
+        HostCommand::RemoveAllRanges => (66, 0),
+        HostCommand::TextRange(node, range) => {
+            parts.extend([
+                (68, range.generation),
+                (69, range.revision as u32),
+                (70, (range.revision >> 32) as u32),
+                (71, range.offsets[0]),
+                (72, range.offsets[1]),
+                (73, range.mode as u32),
+            ]);
+            (67, node)
+        }
         HostCommand::ReplaceText(node, edit) => {
             if let Some([start, end]) = edit.range {
                 parts.extend([(62, start), (63, end)]);

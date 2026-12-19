@@ -12,6 +12,8 @@ import kotlin.math.abs
 // same geometry must leave the user's offset alone.
 internal class FieldFocus(private val id: Int, private val generation: Int) {
     private var revision = -1L
+    private var marginTop = 0f
+    private var marginBottom = 0f
     private val heights = HashMap<Int, Pair<Int, Float>>(2)
 
     inline fun reveal(scene: SceneState, root: Int, scroll: (SceneNode, Float) -> Unit): Boolean {
@@ -21,6 +23,13 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
         if (!field.isEditable || field.isDisabled || field.width <= 0f || field.height <= 0f ||
             !isCanvasTargetLive(scene, id, generation, root)
         ) return false
+        val above = (field.fieldHints?.scrollMarginTop ?: 0f).coerceAtLeast(0f)
+        val below = (field.fieldHints?.scrollMarginBottom ?: 0f).coerceAtLeast(0f)
+        if (above != marginTop || below != marginBottom) {
+            heights.clear()
+            marginTop = above
+            marginBottom = below
+        }
         var node = field
         var top = 0f
         var moved = false
@@ -32,8 +41,10 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
             if (seen?.first != node.generation || seen.second != node.height) {
                 heights[node.id] = node.generation to node.height
                 if (node.canScrollY && node.height > 0f && !node.inert) {
-                    val space = (node.height - field.height).coerceAtLeast(0f)
-                    val y = node.scrollY.coerceIn(top - space, top).coerceIn(0f, node.maxScrollY)
+                    // Fit the editor first, then the message below it, then the top margin.
+                    val space = (node.height - field.height - below).coerceAtLeast(0f)
+                    val y = node.scrollY.coerceIn(top - space, top - minOf(above, space))
+                        .coerceIn(0f, node.maxScrollY)
                     if (y != node.scrollY) {
                         scroll(node, y)
                         moved = true
@@ -48,7 +59,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal class FieldScrollLayout(context: Context) : FrameLayout(context) {
+internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
     private class Contact(
         val edit: EditText,
         val scene: SceneState,

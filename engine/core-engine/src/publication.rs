@@ -1,8 +1,5 @@
 use super::*;
 use crate::carried::remove_rows;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::{style_ir::Display, SlotId};
@@ -27,8 +24,7 @@ pub(super) struct Sites<const SELECT: u32> {
     root_font: bool,
     pub(super) hidden_text: bool,
     pub stacking: bool,
-    /// Development only: stacking inputs written into, or copied by a clone of, a
-    /// retained map.
+    /// Tracks writes and clone copies of retained stacking inputs during development.
     pub(super) stacking_written: crate::stacking::Written,
     pub(super) plan: exact_core_plan::PlanRef,
     pub(super) keyboard_policy: core::cell::OnceCell<Option<KeyboardPolicy>>,
@@ -41,6 +37,8 @@ pub(super) struct Sites<const SELECT: u32> {
     pub portable_symbols: bool,
     #[cfg(exact_native)]
     pub navigation: bool,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub history_policy: bool,
     #[cfg(exact_native)]
     pub dialogs: bool,
     #[cfg(exact_native)]
@@ -73,8 +71,7 @@ pub(super) struct Sites<const SELECT: u32> {
     /// Seed: a structural revision rebuilds every child of each changed parent.
     #[cfg(test)]
     pub rebuild_siblings: bool,
-    /// Seed: a turn that checks the retained stacking inputs copies the whole map and
-    /// drops the copy, still publishing the map it held.
+    /// Seed a needless clone of the stacking map while publishing the original.
     #[cfg(test)]
     pub copy_stacking: bool,
     #[cfg(test)]
@@ -94,8 +91,7 @@ pub(super) struct Defects {
     pub stale_index: bool,
     /// It splices each changed parent's children as one run.
     pub one_splice: bool,
-    /// It numbers a parent's created children, and a created node's children, last to
-    /// first.
+    /// It numbers new siblings and all children of new nodes in reverse order.
     pub misnumbered: bool,
     /// It leaves the created nodes' side rows out of its revision and the kept tables.
     pub drop_fresh_side: bool,
@@ -179,6 +175,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             portable_symbols: false,
             #[cfg(exact_native)]
             navigation,
+            #[cfg(all(exact_native, exact_host_appkit))]
+            history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
                 && crate::native::needs_dialogs(plan),
@@ -301,23 +299,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
     }
 
+    pub(super) fn authored(&self, id: SlotId) -> Option<(Kind, Site)> {
+        self.authored.get(id.slot as usize).copied()
+    }
     pub(super) fn site(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<(Kind, Site)> {
-        self.authored.get(id.slot as usize).copied().or_else(|| {
-            let declared = exact_plan::NodesId(core.declaration(id)?);
-            if const { SELECT & exact_core_plan::WINDOWS != 0 }
-                && declared.0 == exact_core_plan::lists::VIEW
-            {
-                return Some((
-                    Kind::Box,
-                    Site {
-                        declaration: declared.0,
-                        node_type: NodeType::View as u8,
-                        ..Site::default()
-                    },
-                ));
-            }
-            self.repeated_site(declared)
-        })
+        self.authored(id)
+            .or_else(|| self.repeated_site(core.declaration(id)?))
     }
 
     /// The whole projection; with `KEYED`, the index of keyed rows a structural revision
@@ -491,28 +478,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         })
     }
 
-    pub(super) fn keeps_stacking(
-        &self,
-        core: &exact_core_plan::paint::Reader<'_>,
-        last: &Projection,
-        updates: &[TextNode],
-    ) -> bool {
-        #[cfg(test)]
-        if self.copy_stacking {
-            drop(last.stacking_inputs.as_deref().cloned());
-        }
-        !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
-            || last.stacking_inputs.as_ref().is_none_or(|inputs| {
-                updates.iter().all(|row| {
-                    inputs.get(&row.id).is_none_or(|held| {
-                        self.site(core, row.id).is_some_and(|(kind, site)| {
-                            Self::stacking_inputs(core, row, kind, site) == *held
-                        })
-                    })
-                })
-            })
-    }
-
     /// Whether a structural delta changes no node's paint-order contribution: none of the
     /// removed nodes carried an effective stacking input or paint-order row, every updated
     /// node keeps its stacking inputs, and every created node has neutral stacking inputs.
@@ -527,9 +492,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
             return Some(Vec::new());
         }
-        if !self.keeps_stacking(core, last, &change.updated) {
-            return None;
-        }
+        self.check_stacking_updates(core, None, last, &change.updated)?;
         for &id in &change.removed {
             if last
                 .stacking_inputs
@@ -687,19 +650,19 @@ impl<const SELECT: u32> Sites<SELECT> {
     ) -> Result<Option<Staged>, String> {
         #[cfg(all(exact_native, exact_tier2_text))]
         let updates = self.with_text_ancestors(core, updates);
-        if !self.keeps_stacking(core, last, &updates) {
+        let Some(stacking_updates) =
+            self.check_stacking_updates(core, Some(numbers), last, &updates)
+        else {
             return Ok(None);
-        }
+        };
         let reader = core.reader();
         let changes = last.rows.changes(updates).map_err(fault)?;
         let mut staged = Staged {
-            #[cfg(exact_native)]
-            dialog_updates: Vec::new(),
-            items: Vec::new(),
-            rows: exact_scene::Sides::default(),
-            removals: Vec::new(),
+            stacking_updates,
+            ..Staged::default()
         };
         let mut fresh = exact_scene::Sides::default();
+        let mut stand_in = Vec::new();
         for (at, row) in changes {
             let held = &last.tables.items[at];
             let node = held.node.node;
@@ -717,8 +680,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 return Ok(None);
             }
             // The record reads only whether the node has children; its children stay.
-            let stand_in = held.children.first().map_or(Vec::new(), |&c| vec![c]);
-            let host = HostRow::update(node, row, stand_in).map_err(fault)?;
+            stand_in.clear();
+            stand_in.extend(held.children.first().copied());
+            let host = HostRow::update(node, row, core::mem::take(&mut stand_in)).map_err(fault)?;
             #[cfg(exact_native)]
             if self.dialogs {
                 let entry = crate::native::Dialogs::entry(
@@ -734,7 +698,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 staged.dialog_updates.push((node, entry));
             }
-            let record = self.row(core, host, &mut fresh)?.node;
+            let built = self.row(core, host, &mut fresh)?;
+            stand_in = built.children;
+            let record = built.node;
             core.table_work().count(|c| {
                 c.sites_projected += 1;
                 c.entries_compared += 1;
@@ -744,13 +710,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let children = held.children.clone();
                 core.table_work()
                     .count(|c| c.bytes_copied += 4 * children.len() as u64);
-                staged.items.push((
-                    at,
-                    Item {
-                        node: record,
-                        children,
-                    },
-                ));
+                let node = record;
+                staged.items.push((at, Item { node, children }));
             }
             let compared = crate::carried::diff_node_sides(
                 u64::from(node),
@@ -846,21 +807,23 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         {
-            let mut site = site;
-            site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
             let linked = self.native.copied();
-            let dynamic_type = row.properties.carried().and_then(|set| {
-                match set.get(exact_core_plan::vocab::PropId::Type as u16) {
-                    Some(exact_core::scene_delta::columns::Value::Str(text)) => {
-                        text.try_string().ok()
+            if kind == Kind::Field {
+                let mut site = site;
+                site.placeholder_colour = paint.as_ref().and_then(|p| p.placeholder);
+                let dynamic_type = row.properties.carried().and_then(|set| {
+                    match set.get(exact_core_plan::vocab::PropId::Type as u16) {
+                        Some(exact_core::scene_delta::columns::Value::Str(text)) => {
+                            text.try_string().ok()
+                        }
+                        _ => None,
                     }
-                    _ => None,
-                }
-            });
-            let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
-            crate::native::field(sides, node, kind, site, control, row, linked)?;
-            if let Some(edges) = extended.map(|e| e.field_insets).filter(|e| *e != [0; 4]) {
-                let [top, right, bottom, left] = edges.map(|v| v as f32 / 64.0);
+                });
+                let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
+                let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
+                crate::native::field(sides, node, margins, site, control, row, linked)?;
+            }
+            if let Some([top, right, bottom, left]) = extended.and_then(|e| e.content_insets()) {
                 side(
                     sides,
                     exact_scene::FieldInsets::new(node, top, right, bottom, left),
@@ -942,6 +905,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             record.grouped_edges = presentation.grouped_edges;
             side(sides, record);
         }
+        #[cfg(exact_geometry_observers)]
+        input::observations::project(&self.plan, site.declaration, core, row, node, sides);
         #[cfg(exact_native)]
         crate::native::present::<SELECT>(
             core,
@@ -1227,6 +1192,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(payload) = crate::carried::native_view_payload(kind, &row.properties) {
             insert(sides, exact_scene::NativeViewData::new(node), payload);
         }
+        #[cfg(all(exact_native, exact_hatches))]
+        if let Some(payload) =
+            crate::carried::hatch_payload(kind, &row.properties, &self.plan, self.uikit)
+        {
+            insert(sides, exact_scene::Hatch::new(node), payload);
+        }
         #[cfg(exact_vectors)]
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
@@ -1413,51 +1384,6 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-/// The rows the pending delta rebuilds, held beside the last projection until the revision
-/// they make is published.
-pub(super) struct Staged {
-    #[cfg(exact_native)]
-    dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
-    /// The records that changed, in preorder, with their children.
-    pub items: Vec<(usize, Item)>,
-    pub rows: exact_scene::Sides,
-    pub removals: Vec<exact_scene::Removal>,
-}
-impl Staged {
-    /// Seed: leave out the last changed side row, from the revision and the projection.
-    #[cfg(test)]
-    pub(super) fn drop_last_row(&mut self) {
-        struct Last<'a>(&'a mut exact_scene::Sides, bool);
-        impl exact_scene::Visit for Last<'_> {
-            fn side<R: exact_scene::Side>(&mut self) {
-                if !self.1 {
-                    self.1 = R::of_mut(self.0).pop_last().is_some();
-                }
-            }
-        }
-        exact_scene::each_side(&mut Last(&mut self.rows, false));
-    }
-    /// Install only the changed records, upserts, and removals into `last`.
-    pub(super) fn install(
-        self,
-        last: &mut Projection,
-        rows: exact_scene::Sides,
-        removals: &[exact_scene::Removal],
-    ) {
-        #[cfg(exact_native)]
-        for (node, entry) in self.dialog_updates {
-            last.dialogs.apply(node, entry);
-        }
-        for (at, item) in self.items {
-            last.tables.items[at].node = item.node;
-        }
-        for r in removals {
-            crate::carried::remove_table_key(&mut last.tables.sides, r.table, r.key);
-        }
-        crate::carried::merge_sides(&mut last.tables.sides, rows);
-    }
-}
-
 /// The last projection: its tables, each host node's place among their items, and the
 /// rows that decide its navigation entries.
 #[derive(Clone)]
@@ -1482,4 +1408,8 @@ impl AsRef<Tables> for Projection {
 #[path = "publication_helpers.rs"]
 mod helpers;
 use helpers::fault;
-pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed};
+pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed, Staged};
+
+#[cfg(test)]
+#[path = "publication_tests.rs"]
+mod tests;

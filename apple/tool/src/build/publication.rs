@@ -21,19 +21,26 @@ pub(super) fn check_extensions(manifest: &serde_json::Value) -> Result<()> {
 pub(super) fn manifest_id(
     action: &BuildAction<'_>,
     manifest: &contract::Manifest,
+    options: Options,
 ) -> Result<Option<String>> {
+    let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
     if !matches!(action, BuildAction::LinkSimulatorApp) {
-        return Ok(None);
+        let device_app = !options.simulator
+            && !options.development
+            && matches!(
+                action,
+                BuildAction::Link | BuildAction::LinkOwn(core_product::Own::Core)
+            );
+        return Ok(bundle.filter(|_| device_app).map(str::to_owned));
     }
-    if !manifest.json["app"]["id"].is_string() {
-        return Err("--manifest-id requires an explicit app.id in app.json".into());
-    }
-    let id = &manifest.id;
+    let id = bundle
+        .or(manifest.json["app"]["id"].as_str())
+        .ok_or("--manifest-id requires an explicit app.id in app.json")?;
     exact_apple_stamp::plist::validate_bundle_id(id).map_err(|error| error.to_string())?;
     if id.contains('_') {
         return Err("use only letters, digits, periods and hyphens in app.id for Simulator".into());
     }
-    Ok(Some(id.clone()))
+    Ok(Some(id.to_owned()))
 }
 
 pub(super) fn identifier(
@@ -565,12 +572,16 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
-/// A new native selection owns its whole bundle, including removed providers.
+/// Recreate the bundle to drop removed providers and all standalone icons
+/// from the previous catalog, including sizes the new build no longer uses.
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     if bundle.is_symlink() {
         return Err("product bundle cannot be a symlink".into());
     }
-    if bundle.join("ExactModules.json").is_file() || bundle.join("Frameworks").is_dir() {
+    if bundle.join("ExactModules.json").is_file()
+        || bundle.join("Frameworks").is_dir()
+        || bundle.join("Assets.car").is_file()
+    {
         fs::remove_dir_all(bundle).map_err(|e| e.to_string())?;
     }
     fs::create_dir_all(bundle).map_err(|e| e.to_string())?;

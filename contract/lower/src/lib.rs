@@ -128,6 +128,7 @@ pub mod tags;
 pub mod termination;
 mod theme;
 mod timers;
+pub use timers::timer_interval;
 mod tips;
 mod tools;
 mod type_tokens;
@@ -741,6 +742,10 @@ fn lower_body<'a>(
         if let Some((name, _)) = &m.then {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_then(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.failed {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_failure(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).

@@ -1,7 +1,4 @@
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use exact_core_data::{
     cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
 };
@@ -96,7 +93,7 @@ pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
     plan.each_code(&mut |row| {
         crate::code::Scan::default().walk(&plan.code_at(row), |step| {
             if step.op == Opcode::FailureResource {
-                readers.insert(step.operand as usize);
+                readers.insert(step.args[0] as usize);
             }
         });
     });
@@ -866,7 +863,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             fires += 1;
             if !visit(owner, at, due, &mut through) {
                 match due {
-                    crate::Due::Queue(i) | crate::Due::Then(i) if DATA => {
+                    crate::Due::Queue(i) | crate::Due::Then(i) | crate::Due::Completion(i, _)
+                        if DATA =>
+                    {
                         if session(owner).defer_due_mutation(i, true) {
                             deferred.push(i);
                         }

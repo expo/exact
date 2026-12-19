@@ -230,7 +230,7 @@ pub(crate) fn compile_publication_in(
     })?;
     let mut own = Vec::new();
     let collect = warned.is_some().then_some(&mut own);
-    let compiled = loaded.and_then(|(file, mut sources)| {
+    let compiled = loaded.and_then(|(mut file, mut sources)| {
         if let Some(snapshot) = &mut cx.diagnostic_sources {
             snapshot.extend(
                 sources
@@ -241,6 +241,9 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
+        if target == Some("ios") && file.collections().is_empty() {
+            exact_module_schema::local::bind_ios_calls(&mut file);
+        }
         // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
         // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
         // Collection-port builds still keep components inline inside `CollectionPlan` (via
@@ -433,6 +436,14 @@ fn compile_loaded_lowered_with_holes(
             let options = &manifest.json["web_routes"];
             let reserved = options["reserved_literals"] == true;
             if reserved && sources.allow_web_options {
+                if let Some(why) = crate::reserved_literals_refusal(plan) {
+                    let err = contract_lower::LowerError {
+                        id: "route-pattern",
+                        message: why.into(),
+                        span: routes.span,
+                    };
+                    return Err(vec![sources.resolve(err.into())]);
+                }
                 contract_types::routes::check_reserved_paths(&file)
                     .map_err(|error| vec![sources.resolve(error.into())])?;
             }
@@ -446,7 +457,7 @@ fn compile_loaded_lowered_with_holes(
                     || (documents && plan.str(r.pattern).contains(':'))
             }) {
                 exact_core_route::check_open_patterns(plan)
-            } else if sources.allow_web_options && reserved && plan.route_params.is_empty() {
+            } else if sources.allow_web_options && reserved {
                 let patterns: Vec<_> = routes
                     .rows
                     .iter()
@@ -865,6 +876,8 @@ fn compile_file_lowered_with_holes<'a>(
                     LoweredPlan::Ordinary(p) => p,
                     LoweredPlan::Collection(p, _) => p.plan(),
                 };
+                crate::vnext::check_delays(plan, &checked.expanded.root)
+                    .map_err(|all| each(all, |e| e))?;
                 for row in plan.resources.iter() {
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;

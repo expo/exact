@@ -1,10 +1,17 @@
 //! Static publications in the same mount order as the session.
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use crate::vocab::{NodeType, PropId};
+use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
+
+/// Parents that can gain children outside the direct node table.
+pub(super) fn mount_parents(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    p.regions
+        .iter()
+        .filter_map(|r| r.parent)
+        .chain(p.component_uses.iter().filter_map(|u| u.parent))
+        .chain(p.component_slots.iter().filter_map(|s| s.parent))
+}
 
 pub(super) fn svg_part(n: &exact_plan::NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(|ty| ty == NodeType::SvgGroup || ty.is_svg_shape())
@@ -266,6 +273,8 @@ pub struct Site {
     pub press: bool,
     #[cfg(exact_native)]
     pub content_sizing: bool,
+    #[cfg(exact_native)]
+    pub selection_change: bool,
 }
 impl Site {
     /// The complete handler must be just `nav = back(nav)`. Arguments, forwarded
@@ -332,6 +341,9 @@ impl Site {
             clips: axes(clips, p, &node) == [true, true],
             #[cfg(exact_native)]
             content_sizing: Self::growing_textarea(p, &node),
+            #[cfg(exact_native)]
+            selection_change: node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Selectionchange),
             placeholder_colour: node
                 .bindings
                 .iter()
@@ -383,9 +395,11 @@ impl Site {
 }
 
 pub(super) fn press_handler(p: &Plan, node: &exact_plan::NodesRow) -> bool {
-    node.handlers
-        .iter()
-        .any(|id| p.handler(id).event == EventKind::Press)
+    handles(p, node, EventKind::Press)
+}
+
+fn handles(p: &Plan, node: &exact_plan::NodesRow, event: EventKind) -> bool {
+    node.handlers.iter().any(|id| p.handler(id).event == event)
 }
 
 pub(super) const BUTTON_METRICS: bool = cfg!(any(not(exact_core_product), exact_button_metrics));
@@ -474,10 +488,7 @@ pub(super) fn editor_sizing(
     node: &exact_plan::NodesRow,
     binding: &exact_plan::BindingsRow,
 ) -> bool {
-    if node.node_type != NodeType::TextInput as u8
-        || literal_prop(plan, node, PropId::SemanticTag)
-            .is_none_or(|tag| plan.str(tag) != "textarea")
-    {
+    if !crate::native_tables::is_textarea(plan, node) {
         return false;
     }
     let value = crate::direct(&plan.code_at(binding.expr), Opcode::Str).map(|s| plan.str(StrId(s)));
@@ -491,10 +502,7 @@ pub(super) fn editor_sizing(
                 .iter()
                 .map(|b| plan.binding(b))
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Value as u16)
-                && node
-                    .handlers
-                    .iter()
-                    .any(|h| plan.handler(h).event == exact_plan::EventKind::Input)
+                && handles(plan, node, EventKind::Input)
         }
         _ => false,
     }
@@ -831,13 +839,7 @@ pub(super) fn horizontal_ports<const LISTS: bool>(p: &Plan, children: &[usize]) 
         }
     }
     // A region or component can add children to either the row or one of its items.
-    for parent in p
-        .regions
-        .iter()
-        .filter_map(|r| r.parent)
-        .chain(p.component_uses.iter().filter_map(|u| u.parent))
-        .chain(p.component_slots.iter().filter_map(|s| s.parent))
-    {
+    for parent in mount_parents(p) {
         heights[parent.0 as usize] = None;
         if let Some(port) = p.node(parent).parent {
             heights[port.0 as usize] = None;
@@ -911,7 +913,7 @@ fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Optio
     let mut scoped = true;
     crate::code::Scan::default().walk(&p.code_at(binding.expr), |step| {
         if step.op == Opcode::LoadSlot {
-            let id = exact_plan::SlotsId(step.operand as u32);
+            let id = exact_plan::SlotsId(step.args[0] as u32);
             let slot = p.slot(id);
             scoped &= slot.owner.is_none() && !slot.late && p.route_hold_slot() != Some(id);
         } else if step.op == Opcode::LoadDerive {

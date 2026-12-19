@@ -54,6 +54,10 @@ struct Table {
     component_frames_extension: bool,
     #[serde(default)]
     paginated_extension: bool,
+    #[serde(default)]
+    failure_extension: bool,
+    #[serde(default)]
+    timer_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -284,11 +288,13 @@ fn validate(schema: &Schema) {
         );
         // Optional tables append in wire order. Their admission groups can interleave.
         assert_eq!(
-            t.component_extension || t.paginated_extension,
-            i > base_len,
+            usize::from(t.component_extension)
+                + usize::from(t.paginated_extension)
+                + usize::from(t.failure_extension)
+                + usize::from(t.timer_extension),
+            usize::from(i > base_len),
             "list_maxima is the only extension in the base decoder"
         );
-        assert!(!t.component_extension || !t.paginated_extension);
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
@@ -463,6 +469,7 @@ fn flat_code() -> bool {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     if flat_code() {
         println!("cargo:rustc-cfg=exact_flat_code");
@@ -473,7 +480,12 @@ fn main() {
     println!("cargo:rerun-if-changed=build/digest.rs");
     println!("cargo:rerun-if-changed=build/rows.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
-    let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
+    if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
+        // Only a trailing extension can be omitted without renumbering other wire IDs.
+        let last = value["tables"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(last["timer_extension"], true);
+    }
     let schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
     validate(&schema);
     collection::generate(&schema);

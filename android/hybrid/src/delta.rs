@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(exact_dynamic_colours)]
 use crate::dynamic_colours;
 #[cfg(exact_native)]
-use crate::material;
+use crate::{fields::uses_insets, material};
 use crate::{
     Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED,
     FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID, FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF,
@@ -137,27 +137,16 @@ impl Session {
         node_ids
     }
 
-    pub(crate) fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_whole_from_snapshot(&mut self, rev: u64, generation: u32) {
         self.cover_roots = self.snapshot.cover_roots().collect();
         let mut gestures = Vec::new();
-        let node_ids = self.whole_entries(&mut gestures);
+        let ids = self.whole_entries(&mut gestures);
         #[cfg(all(exact_native, exact_dialogs))]
         let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
-        self.encode_nodes(
-            revision,
-            generation,
-            true,
-            None,
-            &[],
-            &[],
-            &node_ids,
-            &gestures,
-            &[],
-        );
+        self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
     }
 
-    #[cfg(all(exact_native, exact_dialogs))]
-    pub(crate) fn encode_dialog_tail_only(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
         self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
     }
 
@@ -321,16 +310,14 @@ impl Session {
                                 touched_scrolls.insert(cur);
                             }
                         }
-                        let Some(p) = snapshot.parent(cur) else {
-                            break;
-                        };
-                        if p == 0 {
-                            break;
+                        match snapshot.parent(cur) {
+                            Some(parent) if parent != 0 => cur = parent,
+                            _ => break,
                         }
-                        cur = p;
                     }
                 }
             }
+            touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
             let mut feedback = std::mem::take(&mut self.prev_quiet);
             for (&id, previous) in &mut feedback {
                 let current = self.scroll_feedback(id);
@@ -549,7 +536,7 @@ impl Session {
             }
             #[cfg(exact_native)]
             for row in &rev.field_insets {
-                if crate::fields::is_textarea(snapshot, row.node) {
+                if uses_insets(snapshot, row.node) {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -563,6 +550,7 @@ impl Session {
                     Some(Table::Authored) => MASK_GEOM,
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
+                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM
@@ -585,9 +573,7 @@ impl Session {
                     #[cfg(exact_native)]
                     Some(Table::FieldHints) => MASK_META_STR,
                     #[cfg(exact_native)]
-                    Some(Table::FieldInsets) if crate::fields::is_textarea(snapshot, id) => {
-                        MASK_META_STR
-                    }
+                    Some(Table::FieldInsets) if uses_insets(snapshot, id) => MASK_META_STR,
                     #[cfg(all(exact_native, exact_date_input))]
                     Some(Table::FormControl) => MASK_META_STR,
                     #[cfg(exact_canvas_images)]
@@ -1105,7 +1091,7 @@ impl Session {
 
             if mask & MASK_SCROLL != 0 {
                 let scroll = if let Some((lo, hi, _)) = feedback {
-                    let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
+                    let (ew, eh) = scroll_extent(&self.snapshot, item);
                     [ew.max(n.width), eh.max(n.height), lo, hi]
                 } else {
                     [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
@@ -1118,49 +1104,35 @@ impl Session {
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                let text = self
-                    .snapshot
-                    .row::<Text>(id)
-                    .map_or("", |(_, s)| s.as_str());
-                push_str(&mut buf, text);
+                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
             }
 
             if mask & MASK_META_STR != 0 {
-                let label = self
-                    .snapshot
-                    .row::<Label>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                push_row_str(&mut buf, self.snapshot.row::<Label>(id));
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
+                push_str(&mut buf, test_id);
                 #[cfg(exact_canvas_images)]
-                let encoded_symbol: Option<String> =
-                    self.snapshot.row::<ImageSource>(id).and_then(|(src, s)| {
-                        if src.kind == 2 {
-                            Some(crate::symbols::encode_symbol(s).unwrap_or_default())
-                        } else {
-                            None
-                        }
-                    });
-                #[cfg(exact_canvas_images)]
-                let image_url = match encoded_symbol.as_deref() {
-                    Some(vec_spec) => vec_spec,
-                    None => self
-                        .snapshot
-                        .row::<ImageSource>(id)
-                        .map_or("", |(_, s)| s.as_str()),
+                let image_url = match self.snapshot.row::<ImageSource>(id) {
+                    Some((src, s)) if src.kind == 2 => crate::symbols::encode_symbol(s)
+                        .unwrap_or_else(|| format!("symbol:{s}"))
+                        .into(),
+                    // Only resolved symbols use the vector prefix. Escape a leading
+                    // colon too so distinct invalid sources stay distinct.
+                    Some((_, s))
+                        if s.starts_with(crate::symbols::VECTOR_PREFIX) || s.starts_with(':') =>
+                    {
+                        format!(":{s}").into()
+                    }
+                    Some((_, s)) => std::borrow::Cow::Borrowed(s.as_str()),
+                    None => "".into(),
                 };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
+                push_str(&mut buf, &image_url);
                 #[cfg(exact_native)]
-                let placeholder = self
-                    .snapshot
-                    .row::<FieldHints>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id));
                 #[cfg(not(exact_native))]
-                let placeholder = "";
-                push_str(&mut buf, label);
-                push_str(&mut buf, test_id);
-                push_str(&mut buf, image_url);
-                push_str(&mut buf, placeholder);
+                push_str(&mut buf, "");
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
@@ -1280,19 +1252,45 @@ impl Session {
             node_entries,
             &mut self.live_transforms,
         );
+        #[cfg(all(exact_native, exact_gradients))]
+        self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
         #[cfg(all(exact_native, exact_dialogs))]
-        {
-            let force_emit = self.dialogs.pending_tail_sync;
-            self.dialogs.pending_tail_sync = false;
-            crate::dialogs::encode_dialog_tail(
-                &mut buf,
-                whole,
-                force_emit,
-                &self.snapshot,
-                &self.test_ids,
-                &mut self.dialogs,
-            );
+        crate::dialogs::encode_dialog_tail(
+            &mut buf,
+            whole,
+            &self.snapshot,
+            &self.test_ids,
+            &mut self.dialogs,
+        );
+        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        if !self.host_commands.is_empty() {
+            use exact_core_engine::{HostCommand as Command, RevealPosition::*};
+            push_u32(&mut buf, 0x4558_5256); // EXRV
+            push_u32(&mut buf, self.host_commands.len() as u32);
+            for command in self.host_commands.drain(..) {
+                let words = match command {
+                    Command::RevealInsets(id, edges) => {
+                        let [t, r, b, l] = edges.map(|v| v as u32);
+                        [id, 0, t, r, b, l]
+                    }
+                    Command::Reveal(
+                        id,
+                        Align {
+                            block,
+                            inline,
+                            smooth,
+                        },
+                    ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
+                    Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
+                    Command::Focus(id) => [id, 3, 0, 0, 0, 0],
+                    Command::Blur => [0, 4, 0, 0, 0, 0],
+                    _ => unreachable!("only list and field commands enter this tail"),
+                };
+                buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
+            }
         }
+        #[cfg(all(exact_native, exact_android_placement))]
+        self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
         {
             let live_set_changed = crate::native_views::encode_native_views_tail(
@@ -1332,7 +1330,18 @@ impl Session {
     }
 }
 
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
+fn scroll_extent(snap: &Snapshot, item: &exact_scene::Item) -> (f32, f32) {
+    let (w, h) = snap
+        .row::<exact_scene::ScrollExtent>(item.node.node)
+        .map_or((0., 0.), |(e, _)| (e.width, e.height));
+    if w > 0. && h > 0. {
+        return (w, h);
+    }
+    let (iw, ih) = child_extent(snap, &item.children, 0., 0.);
+    (if w > 0. { w } else { iw }, if h > 0. { h } else { ih })
+}
+
+fn child_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
     let mut mw = 0.0f32;
     let mut mh = 0.0f32;
     for &id in ids {
@@ -1344,7 +1353,7 @@ fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
         mw = mw.max(x + item.node.width);
         mh = mh.max(y + item.node.height);
         if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
+            let (iw, ih) = child_extent(snap, &item.children, x, y);
             mw = mw.max(iw);
             mh = mh.max(ih);
         }
@@ -1388,6 +1397,10 @@ fn push_floats<const N: usize>(buf: &mut Vec<u8>, values: [f32; N]) {
     for value in values {
         push_f32(buf, value);
     }
+}
+
+fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
+    push_str(buf, row.map_or("", |(_, s)| s.as_str()));
 }
 
 #[inline]

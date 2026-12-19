@@ -118,12 +118,12 @@ where
             return;
         }
         // A hostless session can run actions without ever taking a revision.
-        #[cfg(all(feature = "development", not(exact_core_product)))]
+        #[cfg(exact_engine_development)]
         let walked;
         let tables = match &view.last {
             Some(_) if view.frame_epoch == Some(epoch) => return,
             Some(last) => &last.tables,
-            #[cfg(all(feature = "development", not(exact_core_product)))]
+            #[cfg(exact_engine_development)]
             None if _inspect.dev.is_some() => {
                 let Ok(current) = Self::walked(session, view, _inspect.dev.as_deref()) else {
                     return;
@@ -584,25 +584,16 @@ where
     #[doc(hidden)]
     pub fn finish_journal_replay(&mut self) -> bool {
         #[cfg(exact_native)]
-        {
-            if self.view.dialogs.discard_replay() {
-                if let Ok(fresh) = self
-                    .receiver
-                    .epoch
-                    .construction(self.view.scene.session())
-                    .stamp
-                    .scene_generation()
-                {
-                    self.view.generation = fresh;
-                    if let Ok(scene) = Scene::new(self.view.scene.session(), fresh) {
-                        self.view.scene = scene;
-                    }
-                }
-                return true;
+        if self.view.dialogs.selected {
+            let presentation = self.receiver.epoch.construction(self.view.scene.session());
+            if let Ok(fresh) = presentation.stamp.scene_generation() {
+                self.restore_scene_generation(fresh);
             }
-            return false;
+            self.view.dialogs.clear_open();
+            self.view.status.restart_presentation();
+            self.view.last = None;
+            return true;
         }
-        #[cfg(not(exact_native))]
         false
     }
 
@@ -611,7 +602,7 @@ where
         let encoded = self.plan().encode();
         let table = sites::DevelopmentSites::read(bytes, &encoded)?;
         self.inspect.sites = Some(table);
-        #[cfg(all(feature = "development", not(exact_core_product)))]
+        #[cfg(exact_engine_development)]
         self.install_dev_table(bytes, &encoded)?;
         Ok(())
     }

@@ -4,6 +4,20 @@ struct MacInspectorReader {
   private var held:
     (route: UInt32, visit: UInt64, generation: UInt32, distance: CGFloat, expected: CGFloat)?
 
+  // AppKit rounds the clip and document edges separately. At the limit
+  // they can differ by one backing pixel, even at fractional page zoom.
+  @MainActor private func matches(_ clip: NSClipView, _ delta: CGFloat, pixels: CGFloat = 1) -> Bool
+  {
+    delta == 0
+      || abs(delta) * macRasterScale(clip, clip.window?.backingScaleFactor ?? 2)
+        <= pixels + 1e-6
+  }
+
+  @MainActor mutating func moved(_ clip: NSClipView) {
+    guard let held else { return }
+    if !matches(clip, clip.scrollPosition.y - held.expected, pixels: 0.5) { self.held = nil }
+  }
+
   // The clip can lose travel at either edge without a change in pane size.
   @MainActor mutating func beforeInsetChange(
     _ scroll: SceneScrollView, to inset: NSEdgeInsets? = nil
@@ -39,28 +53,29 @@ struct MacInspectorReader {
     let limit = clip.scrollRange.height
     let saved = prior.flatMap { reader in
       reader.visit == entry.visit && reader.generation == generation
-        && abs(distance - min(reader.expected, limit)) < 0.5 ? reader.distance : nil
+        && matches(clip, distance - min(reader.expected, limit)) ? reader.distance : nil
     }
-    if leaving || entry.presentation == ScenePresentation.inspector.rawValue {
-      let y = saved ?? min(distance, limit)
-      if y > 0 {
-        held = (entry.node, entry.visit, generation, y, min(distance, limit))
-        // Placement can still count both native clearance and new padding.
-        // Keep the current row until navigation supplies the final range.
-        return saved == nil ? nil : distance
-      }
+    guard leaving || entry.presentation == ScenePresentation.inspector.rawValue else {
+      return saved
     }
-    return saved
+    let y = saved ?? min(distance, limit)
+    guard y > 0 else { return saved }
+    held = (entry.node, entry.visit, generation, y, min(distance, limit))
+    // Placement can still count both native clearance and new padding.
+    // Keep the current row until navigation supplies the final range.
+    return saved == nil ? nil : distance
   }
 
-  @MainActor mutating func afterResize(_ clip: NSClipView) {
-    guard let held else { return }
-    let limit = clip.scrollRange.height
-    if held.distance <= limit + 0.5 && abs(clip.scrollPosition.y - held.distance) < 0.5 {
+  @MainActor mutating func afterResize(_ clip: NSClipView, shift: CGFloat) -> CGFloat? {
+    held?.distance += shift
+    guard let held else { return nil }
+    let y = clip.scrollPosition.y
+    if held.distance <= clip.scrollRange.height + 0.5 && abs(y - held.distance) < 0.5 {
       self.held = nil
-    } else {
-      self.held?.expected = clip.scrollPosition.y
+      return nil
     }
+    self.held?.expected = y
+    return y
   }
 
   // An inset can expose travel without a width change. AppKit can keep the
@@ -74,7 +89,7 @@ struct MacInspectorReader {
     let next = min(limit, held.distance)
     guard previous != nil || next != held.expected else { return nil }
     let y = previous ?? clip.scrollPosition.y
-    guard abs(y - held.expected) < 0.5 || abs(y - limit) < 0.5 else {
+    guard matches(clip, min(abs(y - held.expected), abs(y - limit))) else {
       self.held = nil
       return nil
     }
