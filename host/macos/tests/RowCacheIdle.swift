@@ -26,13 +26,13 @@ enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
-class SceneControlView: NSView {
-  init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }
-  required init?(coder: NSCoder) { fatalError() }
+class SceneControlView: SceneLayerNode {
   func resetForRecycle(newId: UInt32) {}
 }
 
 final class SceneScrollView: NSScrollView {
+  var deferredDisplays: NSHashTable<NSView>?
+  var preparedBand = CGRect.null
   var rowImages: MacRowImages?
   var isLiveScrolling = false {
     didSet { rowImages?.active = isLiveScrolling }
@@ -143,6 +143,15 @@ private func imageBytes(_ img: CGImage) -> Data {
   // Evicting the shared cache must leave the mounted image intact.
   text.updateLayer()
   precondition(text.layer!.contents as AnyObject? === img1x, "unchanged text re-rendered")
+
+  // A snapshot must draw a deferred row even after the shared image has gone.
+  text.setFrameOrigin(NSPoint(x: 0, y: 1000))
+  text.viewDidChangeEffectiveAppearance()
+  text.updateLayer()
+  precondition(text.layer?.contents == nil, "deferred label kept its previous pixels")
+  text.updateLayer(allowDefer: false)
+  precondition(imageBytes(text.layer!.contents as! CGImage) == pixels1x)
+  text.setFrameOrigin(.zero)
 
   // Box paint color change preserves the existing glyph CGImage.
   var paint = ExactScenePaint()

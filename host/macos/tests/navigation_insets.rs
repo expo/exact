@@ -69,6 +69,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
     let row = &links[links.find("@MainActor func appRowImage(").unwrap()..];
     let source = [
         &vector_sources(true),
+        include_str!("../swift/DeferredDisplays.swift"),
         cache,
         &row[..row.find("\n}").unwrap() + 2],
         exact_scene::EXGL_SWIFT,
@@ -113,6 +114,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/MacDeferredWrites.swift"),
         &scroll,
         include_str!("../swift/StripReader.swift"),
+        include_str!("../swift/DeferredDisplays.swift"),
         include_str!("../swift/NoInspectorReader.swift"),
         include_str!("../swift/SectionHeaders.swift"),
         include_str!("../swift/Reveal.swift"),

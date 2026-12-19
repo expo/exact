@@ -540,14 +540,15 @@ struct MacLabel: Hashable {
 }
 
 // Drawing uses the retained label so scrolling never needs a snapshot read.
-final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
+final class SceneTextView: SceneIdentifiedView, MacBorderSurface, MacAccessibilityLeaf {
   var edgeLayers: MacBorderLayers?
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
   var inlineHits = MacInlineHits()
-  private var lightInk: UInt32 = 0, darkInk: UInt32 = 0
-  private var hasAuthoredInk: Bool = false
-  var axHidden: Bool = false
+  private var lightInk: UInt32 = 0
+  private var darkInk: UInt32 = 0
+  private var hasAuthoredInk = false
+  var axHidden = false
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
@@ -564,29 +565,15 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
   private var cachedAppearance: NSAppearance?
   private var cachedScale: CGFloat = 0
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    translatesAutoresizingMaskIntoConstraints = false
-    wantsLayer = true
-    layerContentsRedrawPolicy = .onSetNeedsDisplay
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneTextView programmatically")
-  }
-
-  override var isFlipped: Bool { true }
-  override var isOpaque: Bool { false }
   override var wantsUpdateLayer: Bool { true }
 
   func resetForRecycle() {
     MacParagraph.reader(self)?.removeFromSuperview()
     backgroundTransition.reset()
-    label = nil
-    axHidden = false
+    (label, axHidden, boxPaint) = (nil, false, nil)
+    (cachedSize, cachedScale) = (.zero, 0)
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
-    boxPaint = nil
     invalidateImage()
     layer?.contents = nil
     clearBoxPaint()
@@ -714,7 +701,9 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
   }
 
   // Scrolling can move the cached image without drawing the glyphs again.
-  override func updateLayer() {
+  override func updateLayer() { updateLayer(allowDefer: true) }
+
+  func updateLayer(allowDefer: Bool) {
     guard let layer else { return }
     let drawing = macViewAppearance(self)
     let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -748,6 +737,10 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
       let raw = layer.contents, CFGetTypeID(raw as CFTypeRef) == CGImage.typeID,
       !macCoreOffMain || (raw as! CGImage).colorSpace == space
     {
+      return
+    }
+    if allowDefer, deferMacScrollText(self) {
+      layer.contents = nil
       return
     }
     let ink =
@@ -817,13 +810,7 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
       let edge = CTLineGetImageBounds(lines[0], nil).maxX
       if edge > 0 && edge < bounds.width { pw = min(pw, Int(ceil(edge * scale)) + 2) }
     }
-    guard
-      let ctx = CGContext(
-        data: nil, width: pw, height: ph, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-          | CGBitmapInfo.byteOrder32Little.rawValue)
-    else { return nil }
-    ctx.scaleBy(x: scale, y: scale)
+    guard let ctx = macBitmapContext(pw, ph, scale, colorSpace) else { return nil }
     ctx.textMatrix = .identity
 
     for i in 0..<limit {
@@ -909,10 +896,6 @@ final class SceneLinkTextView: SceneControlView {
   override init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame)
     addSubview(textView)
-  }
-
-  required init?(coder: NSCoder) {
-    preconditionFailure("create SceneLinkTextView programmatically")
   }
 
   override func layout() {
