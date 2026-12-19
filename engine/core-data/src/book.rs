@@ -235,7 +235,7 @@ impl<
         format!(
             "tickets {} {:?} retired {:?} pending {:?} sent {} mutations {:?} due {:?} writers {:?}",
             self.next,
-            self.live,
+            self.live.iter().collect::<BTreeMap<_, _>>(),
             self.retired.list(),
             self.pending_failures,
             self.sent,
@@ -792,7 +792,9 @@ impl<
         for mutation in &self.mutations {
             mutation.canonical_encode(&mut ticket_map, out);
         }
-        for &ticket in self.live.keys() {
+        let mut live_keys: Vec<_> = self.live.keys().copied().collect();
+        live_keys.sort_unstable();
+        for ticket in live_keys {
             let next = ticket_map.len() as u64;
             ticket_map.entry(ticket).or_insert(next);
         }
