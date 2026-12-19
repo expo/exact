@@ -812,9 +812,6 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   let spellingOff: UInt32
   let substitutionsOff: UInt32
   var contentSizing: UInt32 = 0
-  func placeholderColor(_ isDark: Bool) -> NSColor? {
-    coloured != 0 ? packedNSColor(isDark ? dark : light) : nil
-  }
 }
 "#,
     );
@@ -909,7 +906,12 @@ func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {
     let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
     field.textColor = ink.map { packedNSColor(dark ? $0.dark : $0.light) } ?? .labelColor
     let hints = snapshotFieldHints(snapshot, id)
-    field.applyPlaceholder(hints?.placeholder ?? "", colour: hints?.placeholderColor(dark), dark: dark)
+    if let hints {
+      let phColor = hints.coloured != 0 ? packedNSColor(dark ? hints.dark : hints.light) : nil
+      field.applyPlaceholder(hints.placeholder, colour: phColor, dark: dark)
+    } else {
+      field.applyPlaceholder("", colour: nil)
+    }
     let name = snapshot.name(id)
     field.setAccessibilityLabel(name.isEmpty ? nil : name)
     field.setAccessibilityIdentifier(testId ?? "")
@@ -973,7 +975,8 @@ func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {
     let alignment = macTextAlignment(ts)
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
-    area.applyPlaceholder(hints?.placeholder ?? "", colour: hints?.placeholderColor(dark))
+    let phColor = hints.flatMap { $0.coloured != 0 ? packedNSColor(dark ? $0.dark : $0.light) : nil }
+    area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor)
 "#,
         );
         if selected.growing_textarea {
