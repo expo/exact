@@ -15,13 +15,14 @@
 #![no_std]
 
 /// The literal `scroll-start` value of a windowed list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Start {
+    #[default]
     Start,
     End,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Policy {
     pub start: Start,
     /// `scrollFollowEnd`: stay at the end across edits while the reader is there.
@@ -150,7 +151,8 @@ const F_PENDING_END: u16 = 1 << 10;
 const F_PENDING_DELTA: u16 = 1 << 11;
 const F_STAGED: u16 = 1 << 12;
 
-#[derive(Clone, Debug)]
+/// The default starts at the first row with no end following or pixel allowance.
+#[derive(Clone, Debug, Default)]
 pub struct Planner {
     /// Points per physical pixel: the tolerance of the measured end.
     pixel: f64,
@@ -182,14 +184,8 @@ impl Planner {
     pub fn new(policy: Policy, pixel: f64) -> Self {
         Self {
             pixel,
-            geom_count: 0,
-            geom: [0.; 4],
-            pos: [0.; 2],
-            run: [0.; 3],
-            seq: (0, 0, 0),
-            epochs: (0, 0),
-            flags: 0,
             policy,
+            ..Self::default()
         }
     }
 

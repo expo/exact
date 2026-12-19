@@ -12,7 +12,7 @@ pub const PLACES: bool = !cfg!(target_family = "wasm")
 /// Points per physical pixel when the host does not say: a 2x display.
 pub const PIXEL: f64 = 0.5;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Placement {
     pub(super) planner: Planner,
     /// Edits not yet in the scene. Keep the issued total unchanged until publication.
@@ -48,17 +48,7 @@ impl Placement {
         };
         Self {
             planner: Planner::new(policy, PIXEL),
-            displacement: 0.,
-            published: None,
-            revealed: false,
-            directed: false,
-            resume_at_clip: false,
-            nearest: false,
-            #[cfg(exact_host_appkit)]
-            top: None,
-            echo: None,
-            #[cfg(all(exact_android_canvas, exact_android_placement))]
-            requested_top: None,
+            ..Self::default()
         }
     }
 
