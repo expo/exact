@@ -447,6 +447,16 @@ text, field and control leaves in one layout turn. Publish a whole scene
 so unchanged box edges also snap to the new grid (LLP 1252). Repeating
 the same scale does no work.
 
+For a new list wrapper or a fresh parent's only child, mount with the
+leading inline declarations when every operand resolves as a scalar.
+Use the session's named styles. Leave a run containing borders or an
+unresolved operand to the publisher. Several inserted wrappers can
+share one immutable inline block when every declaration and value in
+the prefix matches. A later write or clear affects only its own row.
+Keep the full field history and publish each remaining field, including
+the wrapper's item key, position, set size and role. Keep these mounts
+out of the memo for boxes without inline declarations.
+
 On a keyed node, publish consecutive style and border bindings as one
 declaration block. Check each changed operand and journal its write in
 source order. When a block only replaces explicit inline pixel lengths
