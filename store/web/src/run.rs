@@ -61,44 +61,43 @@ pub(crate) struct Run {
     cache: RefCell<Cache>,
 }
 
-/// The most entries a verified 4 KiB index page can hold (`(4096 - 4) / 19 = 215`).
-const MAX_PAGE_ENTRIES: usize = 256;
-const PAGE_BUF_BYTES: usize = BLOCK_BYTES + MAX_PAGE_ENTRIES * 2;
+// An upper entry with a one-byte key is the shortest possible entry.
+const MAX_PAGE_ENTRIES: usize = (BLOCK_BYTES - CHECKSUM) / (UPPER + 1);
 
 /// A verified page of the index.
 #[derive(Clone)]
 struct Page {
-    /// Its entries, without its checksum, followed by their little-endian `u16` byte offsets.
     data: Rc<[u8]>,
-    entries_len: u16,
     offset: u64,
-    /// One for a page of blocks, and one more for each level above.
     level: usize,
 }
 
 impl Page {
-    fn pack(
-        buf: &mut [u8; PAGE_BUF_BYTES],
-        entries_len: usize,
-        offsets: &[u16],
-        offset: u64,
-        level: usize,
-    ) -> Self {
-        let mut out = entries_len;
-        for &pos in offsets {
-            buf[out..out + 2].copy_from_slice(&pos.to_le_bytes());
-            out += 2;
+    /// Replace the two-byte key lengths with a table of two-byte entry offsets.
+    /// Moving the entries from the end leaves room for the table at the front.
+    fn pack(entries: &mut [u8], offsets: &mut [u16], offset: u64, level: usize) -> Self {
+        let mut end = entries.len();
+        let mut dest = end;
+        for start in offsets.iter_mut().rev() {
+            let at = usize::from(*start);
+            let body = at + 2..end;
+            dest -= body.len();
+            entries.copy_within(body, dest);
+            *start = dest as u16;
+            end = at;
+        }
+        for (slot, start) in entries[..dest].chunks_exact_mut(2).zip(offsets) {
+            slot.copy_from_slice(&start.to_le_bytes());
         }
         Self {
-            data: Rc::from(&buf[..out]),
-            entries_len: entries_len as u16,
+            data: Rc::from(&*entries),
             offset,
             level,
         }
     }
 
     fn from_entries(entries: &[u8], offset: u64, level: usize) -> Self {
-        let mut buf = [0u8; PAGE_BUF_BYTES];
+        let mut buf = [0u8; BLOCK_BYTES];
         let mut offsets = [0u16; MAX_PAGE_ENTRIES];
         let (mut pos, mut count) = (0, 0);
         while let Some((_, after)) = entry(entries, pos, level) {
@@ -106,38 +105,39 @@ impl Page {
             count += 1;
             pos = after;
         }
-        buf[..entries.len()].copy_from_slice(entries);
-        Self::pack(&mut buf, entries.len(), &offsets[..count], offset, level)
+        let page = &mut buf[..entries.len()];
+        page.copy_from_slice(entries);
+        Self::pack(page, &mut offsets[..count], offset, level)
     }
 
-    #[inline]
-    fn entries(&self) -> &[u8] {
-        &self.data[..self.entries_len as usize]
+    fn offset_at(&self, index: usize) -> Option<usize> {
+        Some(u16::from_le_bytes(word(&self.data, index * 2)?) as usize)
     }
 
-    #[inline]
     fn count(&self) -> usize {
-        (self.data.len() - self.entries_len as usize) / 2
+        self.offset_at(0).unwrap_or(0) / 2
     }
 
-    #[inline]
-    fn offset_at(&self, idx: usize) -> Option<usize> {
-        let start = self.entries_len as usize + idx * 2;
-        Some(u16::from_le_bytes(word(&self.data, start)?) as usize)
+    fn body(&self, index: usize) -> Option<&[u8]> {
+        let count = self.count();
+        if index >= count {
+            return None;
+        }
+        let start = self.offset_at(index)?;
+        let end = if index + 1 == count {
+            self.data.len()
+        } else {
+            self.offset_at(index + 1)?
+        };
+        self.data.get(start..end)
     }
 
-    #[inline]
-    fn first_at(&self, idx: usize) -> Option<&[u8]> {
-        let at = self.offset_at(idx)?;
-        let entries = self.entries();
-        let head = head!(self.level);
-        let end = at + head + u16::from_le_bytes(word(entries, at)?) as usize;
-        entries.get(at + head..end)
+    fn first_at(&self, index: usize) -> Option<&[u8]> {
+        self.body(index)?.get(head!(self.level) - 2..)
     }
 
-    #[inline]
-    fn entry_at(&self, idx: usize) -> Option<Entry<'_>> {
-        Some(entry(self.entries(), self.offset_at(idx)?, self.level)?.0)
+    fn entry_at(&self, index: usize) -> Option<Entry<'_>> {
+        entry_body(self.body(index)?, self.level)
     }
 }
 
@@ -189,18 +189,23 @@ fn admits(filter: &[u8], key: &[u8]) -> bool {
 fn entry(entries: &[u8], at: usize, level: usize) -> Option<(Entry<'_>, usize)> {
     let head = head!(level);
     let end = at + head + u16::from_le_bytes(word(entries, at)?) as usize;
-    let found = Entry {
-        offset: u64_at(entries, at + 2)?,
-        length: u32_at(entries, at + 10)?,
+    Some((entry_body(entries.get(at + 2..end)?, level)?, end))
+}
+
+// Both layouts carry the same entry body after the key length.
+fn entry_body(body: &[u8], level: usize) -> Option<Entry<'_>> {
+    let head = head!(level);
+    Some(Entry {
+        offset: u64_at(body, 0)?,
+        length: u32_at(body, 8)?,
         sum: if level > 1 {
-            u32_at(entries, at + sum_at!(level))?
+            u32_at(body, sum_at!(level) - 2)?
         } else {
             0
         },
-        filter: entries.get(at + 14..at + filter_end!(level, head))?,
-        first: entries.get(at + head..end)?,
-    };
-    Some((found, end))
+        filter: body.get(12..filter_end!(level, head) - 2)?,
+        first: body.get(head - 2..)?,
+    })
 }
 
 fn invalid() -> Refusal {
@@ -399,7 +404,7 @@ impl Cache {
     fn put(&mut self, page: Page, #[cfg(test)] defect: Defect) {
         #[cfg(test)]
         let _part = crate::checks::span(crate::checks::Part::Cache);
-        let size = page.entries().len() + CHECKSUM;
+        let size = page.data.len() + CHECKSUM;
         let limit = self.limit;
         #[cfg(test)]
         let limit = match defect {
@@ -439,7 +444,7 @@ impl Cache {
             if std::mem::take(&mut self.pages[self.hand].0) {
                 self.hand += 1;
             } else {
-                self.held -= self.pages.remove(self.hand).1.entries().len() + CHECKSUM;
+                self.held -= self.pages.remove(self.hand).1.data.len() + CHECKSUM;
             }
         }
         true
@@ -563,7 +568,7 @@ impl Run {
             return Err(damage("runs are out of order"));
         }
         let root_at = footer_at - root as u64;
-        let mut buffer = [0; PAGE_BUF_BYTES];
+        let mut buffer = [0; BLOCK_BYTES];
         let page = &mut buffer[..root];
         files.read(file.number, root_at, page).map_err(file_error)?;
         let mut offsets = [0u16; MAX_PAGE_ENTRIES];
@@ -594,9 +599,8 @@ impl Run {
             return Err(damage("run maximum key length is invalid"));
         }
         let root = Page::pack(
-            &mut buffer,
-            root - CHECKSUM,
-            &offsets[..count],
+            &mut buffer[..root - CHECKSUM],
+            &mut offsets[..count],
             root_at,
             depth,
         );
@@ -633,7 +637,7 @@ impl Run {
             }
             self.fetched.set(self.fetched.get() + 1);
         }
-        let mut buffer = [0; PAGE_BUF_BYTES];
+        let mut buffer = [0; BLOCK_BYTES];
         let len = child.length as usize;
         if len > BLOCK_BYTES {
             return Err(invalid());
@@ -673,9 +677,8 @@ impl Run {
             return Err(invalid());
         }
         let page = Page::pack(
-            &mut buffer,
-            len - CHECKSUM,
-            &offsets[..count],
+            &mut buffer[..len - CHECKSUM],
+            &mut offsets[..count],
             child.offset,
             level,
         );
@@ -1051,7 +1054,7 @@ impl Run {
     #[cfg(test)]
     pub(crate) fn held(&self) -> (usize, usize) {
         let cache = self.cache.borrow();
-        (self.root.entries().len(), cache.held)
+        (self.root.data.len(), cache.held)
     }
 
     /// The steps the cache has taken over its pages to choose what to drop.
