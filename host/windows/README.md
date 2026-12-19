@@ -51,11 +51,12 @@ The preview shows an error if it cannot open a plan.
 
 In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.rs)
 alone on a private desktop. The test edits fields through UI Automation
-from another process and checks the heading after Back. It sends no
+from another process and checks the heading after Back. With `markdown`
+it also finds italic text at each end of a long draft. It sends no
 system input.
 
 ```powershell
-cargo test -p exact-windows-form --features apps,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
+cargo test -p exact-windows-form --features apps,markdown,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
 ```
 
 ## Run the tally
@@ -508,6 +509,11 @@ forward search returns the first spelling and backward search returns
 the second. Replace the first match and search again. Both directions
 should now find the second match. Undo should restore both spellings.
 
+In a Markdown draft, type `*Sunday* by the river`. Ask UI Automation
+for the italic text in Message. It should find *Sunday* without the
+stars. The full line has mixed formatting. Remove the final star.
+The same word should now report upright text. Undo to restore italics.
+
 On a wrapped line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
 has laid out, line navigation follows paragraph breaks. The private
@@ -675,6 +681,18 @@ cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test
 cargo test -p exact-windows-form --features gpu-fields --test mixed device::seeded_device_field -- --ignored --nocapture
 cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::paired_field_copy_cost -- --ignored --nocapture
 cargo test --profile host-dev -p exact-windows-form --features gpu-fields --bin exact-windows-form seeded_display_change_recovers -- --ignored
+```
+
+For [wrapped color text](form/tests/desktop/device.rs), scroll down two
+rows and back. Repeat after one edit, then two. Undo should recover
+the earlier text, caret, visible ranges and pixels. The software test
+below and the hardware repaint test above check both a Korean paragraph
+with emoji and a longer one with Latin, Hebrew and Arabic. Both fresh
+paint tests also extend a selection from one emoji into a long line of
+mixed text at 100%, 125%, 150% and 200% scale.
+
+```powershell
+cargo test --profile host-dev -p exact-windows-form --test mixed device::seeded_reverse_scroll_reuses_wrapped_color_text -- --ignored
 ```
 
 ## Check the editor

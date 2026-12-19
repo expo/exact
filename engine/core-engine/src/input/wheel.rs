@@ -133,11 +133,7 @@ where
         if matches!(self.find_active_back_guard(), Some(BackGuard::Disabled)) {
             allowed &= !BACK;
         }
-        target.history = if follows_router {
-            history.offered(allowed)
-        } else {
-            0
-        };
+        target.history = history.offered(if follows_router { allowed } else { 0 });
         target.history_visit = history.visit().unwrap_or(0);
     }
 
@@ -194,6 +190,7 @@ where
         } else {
             None
         };
+        let record = swipe_record(&swipe);
         let result = if phase == "ended" {
             let url = if back {
                 &history.stack[history.stack.len() - 2].1
@@ -216,12 +213,8 @@ where
                 HistoryStep::Route(routes.value(&next))
             };
             let sample = self.prepare_input();
-            let result = self.session.as_mut().unwrap().dispatch_history(
-                id,
-                swipe_record(&swipe),
-                step,
-                sample,
-            );
+            let session = self.session.as_mut().unwrap();
+            let result = session.dispatch_history(id, record, step, sample);
             self.finish_input(id, event, result, writes)
         } else {
             // A refused release can still be cancelled until the next begin,
@@ -229,7 +222,7 @@ where
             if phase == "began" {
                 self.view.entries.history.as_mut().unwrap().active = None;
             }
-            self.deliver_action_args(id, event, &[swipe_record(&swipe)], writes)
+            self.deliver_action_args(id, event, &[record], writes)
         };
         if let Some(current) = &mut self.view.entries.history {
             if result == Verdict::Accepted && current.visit() == Some(visit) {
