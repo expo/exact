@@ -510,17 +510,18 @@ class ScreenController: LaunchScreen {
             return entry
           }
           if let view = views[id] { return view }
-          guard let (parent, frame) = placement(id) else {
+          guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
             return nil
           }
           #if NOTES && DEVELOPMENT && !RESIDENT
             let element = ComparedAccessibilityElement(id, parent: parent)
           #else
-            let element = UIAccessibilityElement(accessibilityContainer: parent)
+            let element = rowAccessElement(self, node, parent)
           #endif
+          element.isAccessibilityElement = role != .list && role != .listitem
           element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
           element.accessibilityLabel = snapshot.name(id)
-          element.accessibilityTraits = role.traits(for: snapshot.node(id)?.kind)
+          element.accessibilityTraits = role.traits(for: node.kind)
           element.accessibilityFrameInContainerSpace =
             frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite
               && frame.size.height.isFinite ? frame : .zero
@@ -635,6 +636,11 @@ private func ensureSharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutab
 private func destroySharedExactApp(_: some UIResponder, _ slot: inout UnsafeMutableRawPointer?) {}
 private func floatingSearchEditor(_: some UIViewController) -> UIView? { nil }
 private func appendTabBarAccessibility(_: some UIView, _ base: [Any]) -> [Any] { base }
+@MainActor
+private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIAccessibilityElement
+{
+  UIAccessibilityElement(accessibilityContainer: parent)
+}
 private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}

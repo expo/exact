@@ -431,7 +431,6 @@ extension SessionView: UIScrollViewDelegate {
     #endif
   }
 }
-private func setRowRasterScrolling(_: some UIView, _: Bool) {}
 private func setRowRasterScrollerActive(_: some UIView, _: UInt32, _: Bool) {}
 private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
