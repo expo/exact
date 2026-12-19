@@ -17,8 +17,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
 @MainActor func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {
   guard let box = view as? SceneBoxView else {
-    applyMacTextWheel(view, snapshot, id)
-    return
+    return applyMacTextWheel(view, snapshot, id)
   }
   let transform: ExactSceneTransform? = snapshot.row(id, .transform)
   let touch = transform?.touch_action ?? 0
