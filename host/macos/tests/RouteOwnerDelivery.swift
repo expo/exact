@@ -25,15 +25,11 @@ final class DeliverySheet: NSWindow {
   override var sheetParent: NSWindow? { presenter }
 }
 
-let macCoreOffMain = false
-
 final class SessionView: NSView {
   var routeOwners = AppRouteOwners()
   var takes = 0
   var refreshed: [UInt32] = []
   func take() { takes += 1 }
-
-  let pageZoom = MacPageZoom()
   let retired = false
   let snapshot: Snapshot? = Snapshot()
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
@@ -43,6 +39,7 @@ final class SessionView: NSView {
   var samples: [ExactOwnerSample] = []
 }
 
+let macCoreOffMain = false
 @MainActor func refreshNavigationInsets(_ host: SessionView, route: UInt32) {
   host.refreshed.append(route)
 }
@@ -192,13 +189,22 @@ func exact_session_update_owner(
   reports.retry(host)
   precondition(host.received.count == count + 3 && host.received.last! == nil)
 
+  // An inset change can refresh the clip without publishing a new scene.
   outer.presenter = host.window
+  host.routeOwners.mounts[owner.node] = .init(generation: owner.generation, pane: other)
   host.result = 1
-  host.reportRoute(owner, content: other)
+  precondition(host.reportRoute(owner, content: other))
   precondition(host.takes == 1 && host.refreshed.isEmpty)
   host.result = 0
-  host.reportRoute(owner, content: nil)
-  host.reportRoute(owner, content: nil)
+  other.additionalSafeAreaInsets.top = 17
+  precondition(host.routeOwners.topInsetChanged(owner.node))
+  precondition(host.reportRoute(owner, content: other))
+  precondition(!host.routeOwners.topInsetChanged(owner.node))
+  precondition(!host.reportRoute(owner, content: other))
+  precondition(host.samples.last!.safe_area.top == 17)
   precondition(host.takes == 1 && host.refreshed == [owner.node])
+  precondition(host.reportRoute(owner, content: nil))
+  precondition(!host.reportRoute(owner, content: nil))
+  precondition(host.takes == 1 && host.refreshed == [owner.node, owner.node])
 }
 MainActor.assumeIsolated { checkDelivery() }
