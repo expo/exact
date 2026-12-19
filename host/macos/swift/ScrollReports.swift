@@ -68,14 +68,6 @@ final class MacScrollReports {
     needsFlushAfterDrain = false
     pending.removeAll(keepingCapacity: true)
   }
-
-  func removeNode(_ id: UInt32) {
-    pending.removeValue(forKey: id)
-    answers.removeAll { $0.node == id }
-    quiet.removeValue(forKey: id)
-    skipped.remove(id)
-    settle.remove(id)
-  }
 }
 
 @discardableResult
@@ -112,7 +104,12 @@ extension SessionView {
   }
 
   func clearMacScrollReports(for id: UInt32) {
-    (scrollReportsStorage as? MacScrollReports)?.removeNode(id)
+    guard let reports = scrollReportsStorage as? MacScrollReports else { return }
+    reports.pending.removeValue(forKey: id)
+    reports.answers.removeAll { $0.node == id }
+    reports.quiet.removeValue(forKey: id)
+    reports.skipped.remove(id)
+    reports.settle.remove(id)
   }
 
   func armMacScrollFlush() {

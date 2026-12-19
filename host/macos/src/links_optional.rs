@@ -7,9 +7,11 @@
 use crate::build::SelectedPlan;
 use contract_types::url::{allowed_schemes, UrlSink};
 
-#[path = "links_placement.rs"]
-mod placement;
-pub(crate) use placement::list_placement_prefix;
+/// Only standalone products with captured sessions can answer placement requests.
+pub(crate) fn list_placement_prefix(selected: &SelectedPlan) -> Option<&'static str> {
+    (selected.scroll && selected.virtual_lists && !selected.origin && selected.captured.is_some())
+        .then(|| selected.session_prefix())
+}
 
 pub(crate) fn emit_optional_host_links(
     selected: &SelectedPlan,
@@ -41,7 +43,37 @@ struct MacScrollGeometry {
 "#,
         );
     }
-    placement::emit(selected, header, swift);
+    if let Some(prefix) = list_placement_prefix(selected) {
+        let worker = selected.worker_engine;
+        let result = if worker { "bool" } else { "void" };
+        let discard = if worker { "_ = " } else { "" };
+        header.push_str(&format!(
+            "size_t {prefix}list_rows(void *, uint32_t, double *);\n\
+             bool {prefix}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\n\
+             {result} {prefix}place_lists(void *, double);\n"
+        ));
+        swift.push_str(&format!(
+            r#"let appListRows = {prefix}list_rows
+let appListPlaced = {prefix}placed
+/// Core publishes placement requests once the host answers them, at this display's pixel.
+@MainActor func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
+  let scale = host.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 0
+  {discard}{prefix}place_lists(session, scale > 0 ? 1 / Double(scale) : 0)
+}}
+"#
+        ));
+    } else {
+        if selected.scroll {
+            swift.push_str(
+                r#"@inline(__always) func appListRows(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ endSlack: UnsafeMutablePointer<Double>?) -> Int { 0 }
+@inline(__always) func appListPlaced(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32, _ applied: Double, _ offset: Double, _ cancelled: Bool) -> Bool { true }
+"#,
+            );
+        }
+        swift.push_str(
+            "@inline(__always) func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n",
+        );
+    }
     if selected.archive_plan.images && selected.symbol_paint {
         swift.push_str(exact_scene_images::SYMBOL_INK_SWIFT);
         swift.push_str(include_str!(
