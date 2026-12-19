@@ -620,7 +620,9 @@ fn build_at(
                 || image_events.any()
                 || input_controls,
         );
+        let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         native_hints |= crate::selection::native_hints(&plan)
+            || markdown
             || padded_fields
             || scene_admission
             || alerts
@@ -687,6 +689,7 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
+        swift_hooks::link_markdown(markdown, &mut sources, &mut header);
         multiple_scenes = publication::supports_multiple_scenes(&plan);
         let appearance = canvas
             || hosts.hatches
