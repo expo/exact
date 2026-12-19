@@ -308,6 +308,11 @@ its accent. Try the first letter of “סֵפֶר” or “كُتب” with Left
 and Shift+Right. Check that replacing or restoring the letter also
 replaces or restores its vowel mark.
 
+Try a paragraph ending in “2048”. Press Ctrl+Left, Right and
+Shift+Left, then type X. Check for “X048”. Undo should restore
+“2048” with the 2 selected. Repeat with “٢٠٤٨” using the same
+arrows, even after Arabic text.
+
 Repeat with a separate first paragraph containing a direction
 override. The edit can still go through while the word wraps.
 If the override is in the same paragraph as the word, the arrows
