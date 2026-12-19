@@ -528,7 +528,9 @@ internal fun resolveNativeBackdropPlan(
     var containerAlpha = 1f
     while (start < finalLayers.size) {
         val cur = finalLayers[start]
-        if ((cur.color ushr 24) == 0 && cur.gradient == null && cur.groupChildren.isEmpty()) {
+        if ((cur.color ushr 24) == 0 && cur.groupChildren.isEmpty() &&
+            (!EXACT_GRADIENTS_ENABLED || cur.gradient == null)
+        ) {
             if (!cur.isClear) containerAlpha *= cur.alpha
             start++
         } else {
@@ -567,7 +569,7 @@ internal fun resolveNativeBackdropPlan(
         NativeViewProjection.BackdropLayer(
             alpha = firstAlpha,
             color = first.color,
-            gradient = first.gradient,
+            gradient = if (EXACT_GRADIENTS_ENABLED) first.gradient else null,
             fullCoverage = first.fullCoverage,
             leftDp = first.leftDp,
             topDp = first.topDp,
@@ -887,7 +889,8 @@ private fun collectSubtreeBackdropShapes(
             out.addAll(target)
         } else if (target.size == 1 &&
             !target[0].isClear &&
-            target[0].groupChildren.isEmpty() && target[0].gradient == null
+            target[0].groupChildren.isEmpty() &&
+            (!EXACT_GRADIENTS_ENABLED || target[0].gradient == null)
         ) {
             val only = target[0]
             val modColor = modulateColorAlpha(only.color, selfAlpha)
