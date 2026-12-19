@@ -4,7 +4,7 @@ use super::*;
 pub fn node_ids(table: &Value, swift: &mut String) {
     let (mut presented, mut raising) = (0, 0);
     let (mut cases, mut overflow) = (String::new(), String::new());
-    let mut capacity = 0;
+    let mut shared = 0;
     let mut removals = Vec::new();
     for (index, row) in list(&table["tables"]).iter().enumerate() {
         let is_presented = row["presented"] == true;
@@ -12,7 +12,7 @@ pub fn node_ids(table: &Value, swift: &mut String) {
         if s(row) == "Node" || !(is_presented || raises) {
             continue;
         }
-        capacity += 1;
+        shared += usize::from(index >= 63);
         let name = s(row);
         let field = &list(&row["fields"])[0];
         assert!(
@@ -38,6 +38,11 @@ pub fn node_ids(table: &Value, swift: &mut String) {
     if !overflow.is_empty() {
         w!(cases, "                case 63:\n{overflow}");
     }
+    let capacity = if shared > 1 {
+        format!("active.nonzeroBitCount + (active >> 63 == 0 ? 0 : {})", shared - 1)
+    } else {
+        "active.nonzeroBitCount".to_string()
+    };
     let removals = removals.join(", ");
     w!(
         swift,
@@ -50,7 +55,8 @@ pub fn node_ids(table: &Value, swift: &mut String) {
         guard active != 0 else {{ return [] }}
         // Each table supplies at most one slice. The revision owns its rows through the copy.
         typealias Slice = (UnsafeRawPointer, Int, Int)
-        return withUnsafeTemporaryAllocation(of: Slice.self, capacity: {capacity}) {{ slices in
+        let capacity = {capacity}
+        return withUnsafeTemporaryAllocation(of: Slice.self, capacity: capacity) {{ slices in
             var used = 0
             var total = 0
             func collect(_ array: SceneArray, _ stride: Int) {{
