@@ -133,7 +133,7 @@ fn open_line_height_rejects_unitless_text_without_publishing() {
     let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
     let mut session = boot_selected(&plan, 1, space, "/", 0., links).unwrap();
     let epoch = session.reader().epoch();
-    for word in ["1.5", "40.px", "1.1px", "3e37rem", "-1em"] {
+    for word in ["1.5", "40.px", "-0.001px", "33554432px", "3e37rem", "-1em"] {
         assert!(
             session
                 .action(exact_plan::ActionsId(0), &[Value::str(word)])
@@ -142,7 +142,7 @@ fn open_line_height_rejects_unitless_text_without_publishing() {
         );
         assert_eq!(session.reader().epoch(), epoch);
     }
-    for word in ["1.5em", "1.25rem", "normal", "inherit", "40px"] {
+    for word in ["1.1px", "1.5em", "1.25rem", "normal", "inherit", "40px"] {
         session
             .action(exact_plan::ActionsId(0), &[Value::str(word)])
             .unwrap();
