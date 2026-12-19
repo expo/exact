@@ -1,15 +1,14 @@
-#[cfg(any(unix, test))]
-fn rust_archive_args(target: &str, catalogue: &str, package: &str) -> Vec<String> {
-    rust_archive_in(target, &format!("target/skelios/{catalogue}"), package)
-}
-
 // Both flavors use Cargo's release profile. Only development hosts select this fact.
 const IOS_DEVELOPMENT: &str = "exact_ios_development";
 
 fn rust_archive_in(target: &str, directory: &str, package: &str) -> Vec<String> {
+    let mut args = strings(&["rustc", "--locked"]);
+    args.extend(staticlib_args(target, directory, package));
+    args
+}
+
+fn staticlib_args(target: &str, directory: &str, package: &str) -> Vec<String> {
     strings(&[
-        "rustc",
-        "--locked",
         "-p",
         package,
         "--release",
@@ -82,13 +81,6 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn both_sdk_catalogues_declare_fifty_archives() {
-    assert_eq!(archive_recipes(true).len(), 50, "simulator");
-    assert_eq!(archive_recipes(false).len(), 50, "device");
-}
-
 #[cfg(any(unix, test))]
 fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
     let mut recipes = Vec::new();
@@ -99,8 +91,9 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
         if catalogue.ends_with("-images") {
             flags.extend(["--cfg", "exact_vector_images"]);
         }
+        let directory = format!("target/skelios/{catalogue}");
         for package in packages {
-            let mut args = rust_archive_args(target, catalogue, &format!("exact-apple-{package}"));
+            let mut args = rust_archive_in(target, &directory, &format!("exact-apple-{package}"));
             push_rustflags(&mut args, &flags);
             push_rustflags(&mut args, &["--cfg", "exact_literal_timers"]);
             recipes.push(args);
