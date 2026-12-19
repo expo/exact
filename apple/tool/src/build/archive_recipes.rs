@@ -59,8 +59,7 @@ fn catalogue_flags(flags: &mut Vec<&str>, catalogue: &str, images: bool) {
 
 // Both flavors use Cargo's release profile. Only shipping archives trade
 // extra code generation time for a smaller executable (LLP 1258.002 D3).
-// On Apple silicon, toolchain/device/remap-rustc marks speed-profile layout
-// solvers and SIMD UTF-8 validation `nooutline`.
+// The device wrapper exempts crates built for speed from forced outlining.
 fn macos_release_flags(target: &str, development: bool) -> &'static [&'static str] {
     const FLAGS: &[&str] = &[
         "-Cpasses=mergefunc",
