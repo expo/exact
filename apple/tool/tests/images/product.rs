@@ -143,6 +143,18 @@ fn release_mount(device: &Simulator, server: &network::Server) -> Result<()> {
 }
 
 fn presented_image_scanlines(path: &std::path::Path) -> Result<usize> {
+    matching_scanlines(path, |pixels| {
+        pixels
+            .filter(|pixel| pixel[0] >= 220 && pixel[1] <= 20 && pixel[2] <= 20)
+            .count()
+            >= 30
+    })
+}
+
+fn matching_scanlines(
+    path: &std::path::Path,
+    matches: impl Fn(std::slice::ChunksExact<'_, u8>) -> bool,
+) -> Result<usize> {
     let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut decoder = png::Decoder::new(BufReader::new(file));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -158,13 +170,80 @@ fn presented_image_scanlines(path: &std::path::Path) -> Result<usize> {
     };
     Ok(pixels[..info.buffer_size()]
         .chunks_exact(info.line_size)
-        .filter(|line| {
-            line.chunks_exact(channels)
-                .filter(|pixel| pixel[0] >= 220 && pixel[1] <= 20 && pixel[2] <= 20)
-                .count()
-                >= 30
-        })
+        .filter(|line| matches(line.chunks_exact(channels)))
         .count())
+}
+
+#[test]
+#[ignore = "reads bundled paths and gradients from a release app on a 3x simulator"]
+fn image_product_compares_bundled_svg_pixels() -> Result<()> {
+    let source = tempfile::tempdir().unwrap();
+    let dir = source.path();
+    fs::create_dir_all(dir.join("assets/marks")).unwrap();
+    for name in ["path.svg", "gradient.svg"] {
+        fs::copy(
+            root().join("apple/stamp/tests/marks").join(name),
+            dir.join("assets/marks").join(name),
+        )
+        .unwrap();
+    }
+    fs::copy(
+        root().join("apps/apple-images/app.json"),
+        dir.join("app.json"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  view:
+    row padding=24 align-items="start" background-color="white":
+      image "assets/marks/path.svg" width=28 height=28
+      image "assets/marks/path.svg"
+      image "assets/marks/gradient.svg" width=28 height=28
+"#,
+    )
+    .unwrap();
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "image-marks",
+        &dir.join("app.contract"),
+    )?;
+    let mut device = Simulator::named(&format!("image-marks-{}", std::process::id()))?;
+    device.install(&product)?;
+    fs::create_dir_all(root().join("target/skelios/evidence")).unwrap();
+    let pid = device.start(&product, &[])?;
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut rows = 0;
+    while Instant::now() < until {
+        let screen = device.screenshot("image-marks.png")?;
+        rows = matching_scanlines(&screen, |line| {
+            // The second mark takes its intrinsic width. Both paths fill only the left half.
+            let pixel = |x: usize| line.clone().nth((24 + x) * 3).unwrap();
+            let clay = |x| {
+                pixel(x)[0].abs_diff(204) < 15 && pixel(x)[1].abs_diff(85) < 15 && pixel(x)[2] < 15
+            };
+            let white = |x| pixel(x)[..3].iter().all(|v| *v > 240);
+            clay(7)
+                && white(21)
+                && clay(35)
+                && white(49)
+                && pixel(59)[0] > 210
+                && pixel(59)[2] < 45
+                && pixel(81)[0] < 45
+                && pixel(81)[2] > 210
+        })?;
+        if rows == 84 {
+            break;
+        }
+    }
+    device.stop(pid)?;
+    device.delete()?;
+    assert_eq!(rows, 84, "presented rows with two paths and a gradient");
+    Ok(())
 }
 
 #[test]
@@ -173,20 +252,8 @@ fn image_product_compares_uikit_data_replacement_retirement_and_cached_revision(
     crate::hourly::catalogue(true)?;
     let server = network::Server::start();
     let source = root().join("target/image-product-source");
-    fs::create_dir_all(source.join("assets/marks")).unwrap();
-    let mut template = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
-    let marks = ["path.svg", "gradient.svg"];
-    template.push_str("\n      row:\n");
-    for name in marks {
-        fs::copy(
-            root().join("apple/stamp/tests/marks").join(name),
-            source.join("assets/marks").join(name),
-        )
-        .unwrap();
-        template.push_str(&format!(
-            "        image \"assets/marks/{name}\" width=28 height=28\n"
-        ));
-    }
+    fs::create_dir_all(source.join("assets")).unwrap();
+    let template = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
     assert_eq!(
         template.matches("http://127.0.0.1:1").count(),
         4,
@@ -262,20 +329,6 @@ fn image_product_compares_uikit_data_replacement_retirement_and_cached_revision(
                     row["cached"]
                 );
                 assert_eq!(row["comparisons"], 12);
-                for name in marks {
-                    let path = format!("assets/marks/{name}");
-                    let mark = row["images"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|image| image["source"] == path)
-                        .unwrap_or_else(|| panic!("missing image view for {path}"));
-                    assert_eq!(mark["hasImage"], true, "{mark}");
-                    assert_eq!(mark["natural"], serde_json::json!([28, 28]), "{mark}");
-                    assert_eq!(mark["pixelWidth"], 84, "{mark}");
-                    assert_eq!(mark["pixelHeight"], 84, "{mark}");
-                    assert_eq!(mark["decodeMain"], false, "{mark}");
-                }
                 assert!(row["schemaComparisons"].as_u64().unwrap() >= 44);
                 assert_eq!(row["cached"]["configured"].as_array().unwrap().len(), 12);
                 assert!(
