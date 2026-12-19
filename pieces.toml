@@ -1506,7 +1506,7 @@ grow = [
   [68, "Publish fixed hit areas and bundled tab icons and read state colours, shadows and screen reader status (LLPs 1172.007, 1245.000 and 1258.003)."],
   [18, "Apply natural image sizes against the acknowledged drawing revision (LLP 1231.000 D30)."],
   [227, "Apply checked presentation edits between drawing frames and retire stale work (LLP 1231.000 D30)."],
-  [30, "Select measured list placement on the standalone Android host and keep canvas-only hosts unwired (LLP 1172.002.001)."],
+  [3, "Select measured list placement on the standalone Android host (LLP 1172.002.001)."],
   [68, "Resolve a sheet’s scroll binding with native header coverage before publishing the route (LLP 1245.000 S3)."],
   [13, "Apply a mounted sheet’s bar and edge changes before layout using its last controller measurement (LLP 1245.000 S3)."],
   [11, "Let a named scroll view reach under a transparent UIKit sheet bar while retaining the other controller edges (LLP 1245.000 S3)."],
@@ -3406,7 +3406,7 @@ seeded = "cargo test -p exact-android"
 interface = "engine/api/src/lib.rs"
 ceiling = 1400
 grow = [
-  [167, "Publish measured list ranges and placement requests and return gesture epochs, scroll reports and answers through JNI (LLP 1172.002.001)."],
+  [161, "Publish measured list ranges and placement requests and return gesture epochs, scroll reports and answers through JNI (LLP 1172.002.001)."],
   [-3, "Consolidate Android window entry points for app-owned previews and products (LLP 1172.008.003 D4)."],
   [4, "Carry native view measurements through the current layout and motion paths (LLP 1172.008.003 D4)."],
   [750, "Publish Android widgets and deliver native events and single-use replies through the session (LLP 1172.008.003 D4–D5)."],
@@ -3478,7 +3478,7 @@ seeded = "cargo test -p exact-android-tool --lib seeded_"
 interface = "android/tool/src/lib.rs"
 ceiling = 1250
 grow = [
-  [5, "Verify the placement class and JNI exports against each APK's windowed lists (LLP 1172.002.001)."],
+  [1, "Verify the placement class and JNI exports against each APK's windowed lists (LLP 1172.002.001)."],
   [13, "Require cold and warm URL entry points when verifying a protocol route (LLP 1172.008.003 D4)."],
   [22, "Resolve Rust tools only for a source build or world verification (LLP 1172.008.002 D5)."],
   [62, "Check callback routes against the plan before staging and during APK verification (LLP 1172.008.003 D4)."],
