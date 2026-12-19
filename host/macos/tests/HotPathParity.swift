@@ -63,6 +63,7 @@ enum SceneFlag {
   static let fieldInput: UInt32 = 1 << 13
   static let fieldChange: UInt32 = 1 << 14
   static let scrollCompletion: UInt32 = 1 << 15
+  static let suppressFocusRing: UInt32 = 1 << 27
 }
 
 struct ExactSceneHeader {
@@ -588,7 +589,9 @@ func addGlyphTextTouched(_ set: inout Set<UInt32>, _ r: Revision) {}
 func addVectorTouched(_ set: inout Set<UInt32>, _ r: Revision, _ s: Snapshot) {}
 func isAppToolbarChromeNode(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func syncMacFocusRing(_ v: NSView, _ flags: UInt32) {}
+func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
+func macHasPointerTarget(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacPointerTarget(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
 func appDialogRowsChanged(_ r: Revision) -> Bool { !r.dialogs.isEmpty }
 func appRemovesDialog(_ row: ExactSceneRemoval) -> Bool { row.table == SceneTable.sheet.rawValue }
@@ -646,8 +649,7 @@ func makeMacVideoView(_ id: UInt32) -> NSView { NSView() }
 func isWorldSceneKind(_ k: UInt32) -> Bool { false }
 func isMacWorldView(_ v: NSView) -> Bool { false }
 func makeMacWorldView() -> NSView { NSView() }
-func matchesMacFormControlView(_ v: NSView, kind: UInt32) -> Bool { false }
-func makeMacFormControlView(_ id: UInt32, kind: UInt32, host: SessionView) -> NSView { NSView() }
+func macFormControlView(_ kind: UInt32, _ old: NSView?, _ id: UInt32) -> NSView? { nil }
 func hasGlyphLinesRow(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func isMacGlyphTextView(_ v: NSView) -> Bool { false }
 func makeMacGlyphTextView() -> NSView { NSView() }
@@ -680,7 +682,10 @@ func configureMacNativeView(_ v: NSView, _ h: SessionView, _ n: ExactSceneNode, 
 func configureMacReader(
   _ v: NSView, _ id: UInt32, _ n: ExactSceneNode, _ s: Snapshot, _ h: SessionView, _ i: String?
 ) -> Bool { false }
-func configureMacVideoView(_ v: NSView, _ id: UInt32, _ s: Snapshot, _ i: String?) -> Bool { false }
+func configureMacVideoView(
+  _ v: NSView, _ host: SessionView, _ id: UInt32, _ s: Snapshot, _ i: String?, _ disabled: Bool,
+  _ pointerNone: Bool
+) -> Bool { false }
 func configureMacWorldView(
   _ v: NSView, _ id: UInt32, _ s: Snapshot, _ h: SessionView, _ i: String?
 ) -> Bool { false }
@@ -787,7 +792,6 @@ private func checkBoxLayerPixelParity() {
   let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
   root.wantsLayer = true
   win.contentView = root
-  win.orderBack(nil)
 
   func assertMatchesFresh(
     _ box: SceneBoxView, paint: ExactScenePaint?, clip: ExactSceneClipRect?,
@@ -945,7 +949,6 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   win.contentView = host
   var dummySession = 1
   host.session = withUnsafeMutablePointer(to: &dummySession) { UnsafeMutableRawPointer($0) }
-  win.orderBack(nil)
 
   var revNum: UInt64 = 0
   let cardPaint = ExactScenePaint(background_light: 0xF1F5_F9FF, background_dark: 0x1E29_3BFF)
@@ -963,6 +966,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
       rev.paints[1] = cardPaint
       add(10, .box, 0, 0, 0, 240, 600, [11, 12])
       rev.paints[10] = cardPaint
+      rev.paintorders[10] = ExactScenePaintOrder(node: 10, rank: 1)
       add(
         11, .pressable, SceneFlag.pressable | SceneFlag.focusable | SceneFlag.fieldKey, 8, 8, 224,
         32, [])
@@ -990,6 +994,13 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   precondition(host.keyListeners.order == [1, 11, 21], "initial key listener order")
   precondition(scrollA.flippedDoc.frame.size == CGSize(width: 544, height: 150))
   precondition(scrollB.flippedDoc.frame.size == CGSize(width: 544, height: 40))
+  let panes = host.views[1]!
+  precondition(panes.subviews == [host.views[20]!, host.views[10]!], "initial z order")
+  try! host.apply(
+    makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+      rev.removals.append(ExactSceneRemoval(table: SceneTable.paintorder.rawValue, key: 10))
+    })
+  precondition(panes.subviews == [host.views[10]!, host.views[20]!], "restored document order")
 
   // Verify memoized placement matches uncached placement for every mounted view.
   func verifyPlacementParity(_ label: String) {

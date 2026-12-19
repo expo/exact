@@ -179,6 +179,9 @@ fn frameworks(s: &SelectedPlan) -> Vec<String> {
     if s.video || s.worlds {
         names.push("AVFoundation");
     }
+    if s.video_controls {
+        names.push("AVKit");
+    }
     if s.worlds {
         names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
     }
@@ -216,6 +219,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.field, "DragDrop"),
         (s.origin, "OriginStartup"),
         (s.video, "VideoView"),
+        (s.video_controls, "VideoControls"),
         (s.worlds, "WorldView"),
         (s.field, "Field"),
         (s.field && s.recipient_fields, "Recipients"),
@@ -531,7 +535,7 @@ fn build_compiled(
     }
 
     let baked_vectors = if selected.vectors {
-        Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
+        Some(exact_vector::bake_uikit(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {
         None
     };
@@ -630,7 +634,8 @@ fn build_compiled(
             selected.archive_plan.images,
             selected.archive_plan.literal_colours,
             options.release,
-            selected.mouse_press,
+            // Native Origin links use the AppKit dialog receiver, including mouse-only plans.
+            selected.native_hints,
         )
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
         (Archive::Built(arc), Some(rh), Some(rs))
@@ -762,7 +767,7 @@ fn build_compiled(
         sdk: &sdk,
         sdk_name: "macosx",
         triple: &swift_triple,
-        clipboard: selected.archive_plan.clipboard_writer,
+        has_exact_modules: selected.archive_plan.clipboard_writer,
     };
     let mut attach = || {
         if reuse_host {
@@ -1171,7 +1176,7 @@ pub fn build_dev_generation_observing(
     let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
     // Prepare baked resources before mutating any destination bundle (`P13`).
     let baked_vectors = if selection::native(&plan, "Svg") {
-        Some(exact_vector::bake(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
+        Some(exact_vector::bake_uikit(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
     } else {
         None
     };
