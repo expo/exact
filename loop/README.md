@@ -612,6 +612,17 @@ traversal and the existing work of discovering inputs and looking up receipts.
 
 ## Hourly
 
+### Windows desktop checks
+
+On a dedicated Windows 11 desktop, start the Linux dispatcher from the
+Windows Subsystem for Linux in a checkout accessible to Windows Cargo.
+The two Windows desktop units run `cargo.exe` with the native MSVC toolchain.
+Set `EXACT_WINDOWS_DESKTOP=1` only for an unlocked test session with Japanese
+input, English spelling and color emoji. The tests send system input and
+use the clipboard. Set `EXACT_WINDOWS_GPU=1` for the hardware graphics checks.
+Both units reserve `windows-desktop` and run tests serially. Missing capabilities
+appear as unmet requirements. The editing cost checks run without a desktop.
+
 ### Seeded defects
 
 The Linux `defects-census` inventories the grid in `defects/defects.toml` and the
@@ -848,7 +859,9 @@ A package with a build script whose inputs are not declared is selected by every
 
 The hourly dispatcher derives compilation and execution from each declared command.
 It compiles recognized Cargo test, build, run and clippy commands alone with JSON
-artifact output. Preparations stay attached to their checks: a row that prepares
+artifact output. For these builds, a command that sets `RUSTFLAGS` drops any
+inherited `CARGO_ENCODED_RUSTFLAGS` so Cargo compiles the declared configuration.
+Preparations stay attached to their checks: a row that prepares
 inputs runs its preparation and check together under declared build ownership. Identical compilation arguments share one build within the
 invocation; each declared filter still executes. Test filters and harness arguments are retained. Tests run
 from the package manifest directory with its Cargo package variables, Rustup toolchain selection, binary paths and

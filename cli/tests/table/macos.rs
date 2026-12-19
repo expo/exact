@@ -1,6 +1,40 @@
 use super::{finding, finding_sites, run, Files, Verdict};
 
 #[test]
+fn press_detail_requires_a_host_that_counts_clicks() {
+    let app = br#"component App:
+  state count = 0
+  action pick(e: MouseEvent):
+    count = e.detail
+  view:
+    button "Talk" press=pick
+"#;
+    let files: Files = &[
+        (
+            "app.json",
+            br#"{"name":"Talk","app":{"name":"Talk","id":"org.example.talk"}}"#,
+        ),
+        ("app.contract", app),
+    ];
+    for cmd in ["exact check web", "exact check macos"] {
+        let (out, _) = run(cmd, files);
+        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    }
+    for cmd in ["exact check ios", "exact check android"] {
+        let (out, _) = run(cmd, files);
+        assert_eq!(
+            finding_sites(&out, "[mouse-detail-target]"),
+            [("app.contract", 4)]
+        );
+        let point = std::str::from_utf8(app)
+            .unwrap()
+            .replace("e.detail", "e.clientX");
+        let (out, _) = run(cmd, &[("app.contract", point.as_bytes())]);
+        assert_eq!(out.verdict, Verdict::Pass, "{cmd} {:?}", out.findings);
+    }
+}
+
+#[test]
 fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
     let source = r##"component App:
   state hex = "#7C5CFF"
@@ -50,11 +84,11 @@ fn macos_locates_unpresented_roles_and_field_types_before_packaging() {
 
 #[test]
 fn macos_check_and_build_locate_the_vector_catalogue_refusal() {
-    let source = r#"component App:
-  state d = "M0 0L4 4"
+    let refused = r#"component App:
+  state pts = "0,0 4,4"
   view:
     svg(width=24, height=24):
-      path(d=d)
+      polyline(points=pts)
 "#;
     let key = "host.macos.vector";
     let check = |command: &str, text: &str, token: &str, repair: &str| {
@@ -63,7 +97,7 @@ fn macos_check_and_build_locate_the_vector_catalogue_refusal() {
         let issue = finding(&out, key).unwrap_or_else(|| panic!("{command}: {:?}", out.findings));
         let span = issue.range.as_ref().unwrap();
         assert_eq!(span.line, 5);
-        assert_eq!(span.column, if token == "d" { 12 } else { 7 });
+        assert_eq!(span.column, if token == "points" { 16 } else { 7 });
         assert_eq!(&text[span.start..span.end], token);
         let fix = issue.expected.as_deref().unwrap();
         assert!(
@@ -75,22 +109,30 @@ fn macos_check_and_build_locate_the_vector_catalogue_refusal() {
         assert_eq!(exact_diag::render(issue).matches(fix).count(), 1);
         assert!(!scratch.0.join(".exact/build/macos").exists());
     };
+    let bound_path = r#"component App:
+  state d = "M0 0L4 4"
+  view:
+    svg(width=24, height=24):
+      path(d=d)
+"#;
+    let invalid = bound_path.replace("d=d", r#"d="M0 0Lbroken""#);
     let command = "exact check macos --strict";
-    check(command, source, "d", "Use literal geometry");
+    let check_refusals = |cmd| {
+        check(cmd, refused, "points", "Use literal geometry");
+        check(cmd, &invalid, "path", "Correct the path data");
+    };
+    check_refusals(command);
     if cfg!(target_os = "macos") {
-        check(
-            "exact build macos --unsigned",
-            source,
-            "d",
-            "Use literal geometry",
-        );
+        check_refusals("exact build macos --unsigned");
     }
-    let invalid = source.replace("d=d", r#"d="M0 0Lbroken""#);
-    check(command, &invalid, "path", "Correct the path data");
-    let literal = source.replace("d=d", r#"d="M0 0L4 4", stroke=(d == "" ? "red" : "blue")"#);
-    for (host, text) in [(command, literal.as_str()), ("exact check ios", source)] {
+    let literal = bound_path.replace("d=d", r#"d="M0 0L4 4", stroke=(d == "" ? "red" : "blue")"#);
+    for (host, text) in [
+        (command, bound_path),
+        (command, literal.as_str()),
+        ("exact check ios", bound_path),
+    ] {
         let (out, _) = run(host, &[("app.contract", text.as_bytes())]);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 
@@ -128,4 +170,26 @@ fn macos_window_dimensions_are_manifest_findings() {
             assert!(!scratch.0.join(".exact/build/macos").exists());
         }
     }
+}
+
+#[test]
+fn check_admits_video_controls_and_refuses_audio() {
+    let app = br#"component App:
+  state shown = false
+  view:
+    column:
+      video src="https://media.example/clip.mp4" controls=shown width=320 height=180
+      video src="https://media.example/clip.mp4" controls=false width=320 height=180
+"#;
+    let files: Files = &[("app.contract", app)];
+    let (mac, _) = run("exact check macos", files);
+    assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
+    let audio =
+        b"component App:\n  view:\n    audio \"https://media.example/clip.mp3\" controls=true\n";
+    let (refused, _) = run("exact check macos", &[("app.contract", audio)]);
+    assert!(
+        finding(&refused, "node.Audio").is_some(),
+        "{:?}",
+        refused.findings
+    );
 }

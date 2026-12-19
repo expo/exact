@@ -267,6 +267,7 @@ enum Reply {
     Correct,
     Select,
     ReadOnly,
+    Insert(&'static [u16]),
 }
 
 #[implement(ITextStoreACPSink)]
@@ -281,6 +282,23 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         unsafe {
             let end = self.text.GetEndACP()?;
             self.calls.borrow_mut().push(Call::Grant(flags.0, end));
+            if let Reply::Insert(units) = self.reply.get() {
+                let query = flags == TS_LF_READ;
+                let mut start = -1;
+                let mut last = -1;
+                let mut change = TS_TEXTCHANGE::default();
+                self.text.InsertTextAtSelection(
+                    if query { TS_IAS_QUERYONLY } else { 0 },
+                    units,
+                    &mut start,
+                    &mut last,
+                    if query { null_mut() } else { &mut change },
+                )?;
+                check(start == 1 && last == 1 + units.len() as i32)?;
+                return check(
+                    query || (change.acpStart, change.acpOldEnd, change.acpNewEnd) == (1, 2, last),
+                );
+            }
             if self.reply.get() == Reply::Correct {
                 self.text.SetText(0, 0, 1, &[0x41])?;
                 self.text.SetText(0, 1, 2, &[0x42])?;
@@ -344,7 +362,7 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
                     check(result.is_ok() == (self.reply.get() == Reply::Read))
                 }
                 Reply::Reject | Reply::ReadOnly => Err(E_FAIL.into()),
-                Reply::Normal | Reply::Correct | Reply::Select => Ok(()),
+                Reply::Normal | Reply::Correct | Reply::Select | Reply::Insert(_) => Ok(()),
             }
         }
     }
@@ -384,6 +402,63 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         )?;
     }
     Ok(sink)
+}
+
+#[test]
+fn seeded_service_insertion_queries_agree_with_writes() -> Result<()> {
+    for (units, replacement, multiline) in [
+        (&[13][..], None, false),
+        (&[10], None, false),
+        (&[0xd83e], None, true),
+        (&[0xdd8a], None, false),
+        (&[13, 10], Some("\r\n"), true),
+        (&[0xd83e, 0xdd8a], Some("🦊"), false),
+        (&[], Some(""), false),
+    ] {
+        let mut doc = field().with_limit(3);
+        doc.select(1..2).unwrap();
+        let store = Store::open(HWND::default(), doc, multiline, None);
+        store.enable_history();
+        store.insert("Z")?;
+        assert!(store.undo()?);
+        assert_eq!(store.take_edits().len(), 2);
+        let text = store.to_interface::<ITextStoreACP>();
+        let sink = listen(&text)?;
+        sink.reply.set(Reply::Insert(units));
+        let expected = if replacement.is_some() {
+            S_OK
+        } else {
+            E_INVALIDARG
+        };
+        unsafe {
+            assert_eq!(text.RequestLock(TS_LF_READ.0)?, expected, "query {units:?}");
+            assert_eq!(store.value()?, "ab");
+            assert_eq!(store.selection(), 1..2);
+            assert_eq!(store.history_steps(), (false, true));
+            assert!(store.take_edits().is_empty());
+            assert_eq!(
+                text.RequestLock(TS_LF_READWRITE.0)?,
+                expected,
+                "write {units:?}"
+            );
+            text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>())?;
+        }
+        if let Some(inserted) = replacement {
+            assert_eq!(store.value()?, format!("a{inserted}"));
+            let end = 1 + units.len();
+            assert_eq!(store.selection(), end..end);
+            assert_eq!(store.take_edits().len(), 1);
+            assert!(store.undo()?);
+        } else {
+            assert!(store.take_edits().is_empty());
+        }
+        assert_eq!(store.value()?, "ab");
+        assert_eq!(store.selection(), 1..2);
+        assert!(!store.undo()?);
+        assert!(store.redo()?);
+        assert_eq!(store.value()?, format!("a{}", replacement.unwrap_or("Z")));
+    }
+    Ok(())
 }
 
 #[test]
@@ -856,6 +931,10 @@ impl ITfEditSession_Impl for Session_Impl {
             let composition = owner.StartComposition(cookie, &range, &sink)?;
             range.SetText(cookie, 0, &[0x6771, 0x4eac])?;
             check(self.store.value()?.starts_with("東京"))?;
+            let service: ITfInsertAtSelection = self.context.cast()?;
+            let query = |units| service.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, units);
+            query(&[0xd83e, 0xdd8a])?;
+            check(query(&[13]).is_err())?;
             composition.EndComposition(cookie)?;
             let mut out = [0; 2];
             let mut read = 0;
@@ -1078,6 +1157,48 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
         }
         DestroyWindow(hwnd)?;
         CoUninitialize();
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_text_search_checks_each_start_once_in_bounded_blocks() -> Result<()> {
+    let text = "e\u{301}🦊ab\n".repeat(8192);
+    let units: Vec<_> = text.encode_utf16().collect();
+    let store = Store::multiline(HWND::default(), field().projection(&text).unwrap());
+    let at = 4..units.len() - 1;
+    assert!(store
+        .span_find(at.clone(), 0, false, |_| unreachable!())
+        .is_err());
+    for width in [1, 7, 4096, 5000, at.len(), at.len() + 1] {
+        for backward in [false, true] {
+            let mut left = at.start..(at.end + 1 - width);
+            let found = store.span_find(at.clone(), width, backward, |block| {
+                let count = block.len() + 1 - width;
+                assert!((1..=4096.max(width)).contains(&count));
+                let start = if backward {
+                    left.end -= count;
+                    left.end
+                } else {
+                    left.start += count;
+                    left.start - count
+                };
+                assert_eq!(block, &units[start..start + block.len()]);
+                None
+            })?;
+            assert_eq!(found, None);
+            assert_eq!(left.start, left.end);
+        }
+    }
+    for backward in [false, true] {
+        let mut calls = 0;
+        let found = store.span_find(at.clone(), 3, backward, |block| {
+            calls += 1;
+            Some(if backward { block.len() - 3 } else { 0 })
+        })?;
+        let start = if backward { at.end - 3 } else { at.start };
+        assert_eq!(found, Some(start..start + 3));
+        assert_eq!(calls, 1);
     }
     Ok(())
 }
