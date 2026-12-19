@@ -31,10 +31,11 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
 fn vector_sources() -> String {
     let borders = include_str!("../swift/Borders.swift");
     let text = include_str!("../swift/Text.swift");
+    let zoom = include_str!("../swift/PageZoom.swift");
     [
         &borders[..borders.find("func macPaintMatches").unwrap()],
         &text[text.find("func macViewAppearance").unwrap()..],
-        include_str!("../swift/ActualSize.swift"),
+        &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         include_str!("../swift/Vectors.swift"),
