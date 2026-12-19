@@ -15,7 +15,8 @@ pub struct Record {
     pub align: Align,
     /// `preserveAspectRatio`'s `slice` (otherwise `meet`).
     pub slice: bool,
-    /// The literal accessible name, if present. Android reads the current name from the scene.
+    /// The literal accessible name, if present. Android and UIKit read bound names
+    /// from the scene so instances can share a drawing.
     pub label: Option<String>,
     /// Groups and shapes in document order.
     pub nodes: Vec<Node>,

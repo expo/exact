@@ -359,7 +359,8 @@ impl Lowering<'_> {
                         "Shorten the svg aria-label to at most 65,535 UTF-8 bytes",
                     ),
                     Value::Str(s) => self.record.label = (!s.trim().is_empty()).then(|| s.to_owned()),
-                    Value::Bound if self.catalogue == Catalogue::Android => {}
+                    // Both hosts read the current name from the scene's Label row.
+                    Value::Bound if matches!(self.catalogue, Catalogue::Android | Catalogue::Uikit) => {}
                     _ => {
                         self.refuse(site, "an accessible name bound to state on an svg", "Write the label as a literal")
                     }

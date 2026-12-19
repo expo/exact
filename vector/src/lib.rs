@@ -19,7 +19,7 @@ pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
 
-/// UIKit also updates retained shape layers from rows naming their target node.
+/// UIKit also reads bound names and updates retained shape layers from the scene.
 pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Uikit)
 }
