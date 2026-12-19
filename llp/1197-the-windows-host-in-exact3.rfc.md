@@ -2058,6 +2058,28 @@ pixels. Reuse neither pixels nor selection layers across targets.
 If the target had completed a draw, allow one fresh attempt on the
 next paint. If creation or the first draw fails, stay on software.
 
+Use the visibility check for accessible text ranges to decide when
+ordinary fields may acquire hardware. Paint on software while an
+[ancestor is hidden](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-iswindowvisible)
+or the [form is minimized](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-isiconic).
+Release the shared hardware target on hide or minimize. Let Windows
+send size and move messages through the [default window procedure](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-windowposchanged).
+The next visible field that needs hardware creates a target with
+[the factory of its software target](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1resource-getfactory).
+This avoids starting a second factory on each restore. A failed first
+draw still leaves the form on software across a hide and a restore.
+
+[Paint both fields](../host/windows/form/tests/desktop/services.rs)
+before showing Letter and again while hidden and minimized. Require
+zero live field targets before and after each hidden paint. On each
+restore, require hardware, the same selection and matching pixels.
+Undo the edit after both cycles. For timing, alternate hide and
+minimize. Measure from restore through the field update and GDI
+flush. Discard two cycles per process and keep ten. Check the
+selected pixels after each sample. Releasing a field target does
+not establish that the driver released a device. D4 still requires
+process memory and reveal measurements on the utility shell.
+
 In the trial, [subscribe](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsregistersessionnotification)
 to connection changes for the window's session and unsubscribe before
 destroying the window. On a [console or remote disconnect](https://learn.microsoft.com/en-us/windows/win32/termserv/wm-wtssession-change),

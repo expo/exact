@@ -121,12 +121,7 @@ impl FieldDevice {
     }
 
     pub fn active(&self) -> bool {
-        self.0.borrow().current().is_some_and(|hardware| unsafe {
-            hardware
-                .target
-                .IsSupported(&Line::properties(D2D1_RENDER_TARGET_TYPE_HARDWARE))
-                .as_bool()
-        })
+        self.0.borrow().current().is_some()
     }
 
     pub fn display_changed(&self) {
@@ -137,10 +132,15 @@ impl FieldDevice {
         self.0.borrow_mut().session_changed(connected);
     }
 
-    fn acquire(&self) -> Weak<Hardware> {
-        self.0.borrow_mut().acquire(|| {
-            let target = Line::target(D2D1_RENDER_TARGET_TYPE_HARDWARE, false).ok()?;
-            let brush = unsafe { target.CreateSolidColorBrush(&color(0), None).ok()? };
+    fn acquire(&self, software: &ID2D1DCRenderTarget) -> Weak<Hardware> {
+        self.0.borrow_mut().acquire(|| unsafe {
+            let properties = Line::properties(D2D1_RENDER_TARGET_TYPE_HARDWARE);
+            let factory = software.GetFactory().ok()?;
+            let target = factory.CreateDCRenderTarget(&properties).ok()?;
+            if !target.IsSupported(&properties).as_bool() {
+                return None;
+            }
+            let brush = target.CreateSolidColorBrush(&color(0), None).ok()?;
             Some(Hardware { target, brush })
         })
     }
@@ -232,7 +232,7 @@ impl Line {
 
     /// Use the same software rasterizer for the form labels and the editor.
     pub fn software_target() -> Result<ID2D1DCRenderTarget> {
-        Self::target(D2D1_RENDER_TARGET_TYPE_SOFTWARE, false)
+        Self::software(false)
     }
 
     fn properties(kind: D2D1_RENDER_TARGET_TYPE) -> D2D1_RENDER_TARGET_PROPERTIES {
@@ -248,7 +248,7 @@ impl Line {
         }
     }
 
-    fn target(kind: D2D1_RENDER_TARGET_TYPE, shared: bool) -> Result<ID2D1DCRenderTarget> {
+    fn software(shared: bool) -> Result<ID2D1DCRenderTarget> {
         unsafe {
             // Worker layouts can hold brushes from this software target.
             let threading = if shared {
@@ -257,7 +257,7 @@ impl Line {
                 D2D1_FACTORY_TYPE_SINGLE_THREADED
             };
             let d2d: ID2D1Factory = D2D1CreateFactory(threading, None)?;
-            d2d.CreateDCRenderTarget(&Self::properties(kind))
+            d2d.CreateDCRenderTarget(&Self::properties(D2D1_RENDER_TARGET_TYPE_SOFTWARE))
         }
     }
 
@@ -275,7 +275,7 @@ impl Line {
                 .GetGdiInterop()?
                 .CreateBitmapRenderTarget(None, 1, 1)?;
             let shared = cfg!(feature = "markdown") && prepare.is_some();
-            let target = Self::target(D2D1_RENDER_TARGET_TYPE_SOFTWARE, shared)?;
+            let target = Self::software(shared)?;
             let ink = target.CreateSolidColorBrush(&color(0), None)?;
             Ok(Self {
                 contrast: Cell::default(),
@@ -739,8 +739,8 @@ impl Line {
             let hardware = self
                 .device
                 .as_ref()
-                .filter(|_| placeholder.is_none())
-                .map(FieldDevice::acquire)
+                .filter(|_| placeholder.is_none() && store.visible())
+                .map(|device| device.acquire(&self.target))
                 .unwrap_or_default();
             let previous = self
                 .rendered
