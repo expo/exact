@@ -64,14 +64,12 @@ where
         // Pin both mounts before a later input can reuse an authored name.
         let session = self.session.as_ref().expect("mounted dialog target");
         let (reader, style) = (session.reader(), session.style_reader());
-        let mut by_id = std::collections::BTreeMap::new();
-        for (name, node, slot) in self.command_targets(&reader, &self.view.numbers) {
-            by_id.entry(name).or_insert((node, slot));
-        }
+        let by_id = self.command_targets();
         let resolve = |arg: &exact_plan::Value| {
-            let &(node, slot) = by_id.get(arg.as_str()?)?;
+            let target = by_id.get(arg.as_str()?)?;
+            let slot = target.slot;
             let row = || reader.get(slot).map(|row| row.mount_generation);
-            Some((node, style.list_generation(slot).or_else(row)?))
+            Some((target.node, style.list_generation(slot).or_else(row)?))
         };
         use DialogAction::{Close, Hide, Show, ShowModal};
         let parsed = commands.into_iter().filter_map(|(name, args)| {

@@ -118,6 +118,32 @@ fn an_explicit_source_uses_the_first_mounted_carrier() {
 }
 
 #[test]
+fn sharing_requires_a_unique_target_even_when_focus_uses_the_first_match() {
+    let mut host = window(r#"showPopover("choices")"#);
+    let first = host.node("first");
+    let anchor = host.node("anchor");
+    let share = |id: &str| {
+        HostCommand::Share(Some(Box::new(ShareRequest {
+            origin: None,
+            title: String::new(),
+            text: "item".into(),
+            url: None,
+            pictures: vec![id.into()],
+        })))
+    };
+    host.engine.window.pending_host_commands.extend([
+        HostCommand::Focus("shared".into()),
+        share("shared"),
+        share("anchor"),
+    ]);
+    let commands = host.engine.take_host_commands();
+    assert_eq!(commands.len(), 3);
+    assert_eq!(commands[0], HostCommand::Focus(first));
+    assert_eq!(commands[1], HostCommand::Share(None));
+    assert!(matches!(&commands[2], HostCommand::Share(Some(item)) if item.pictures == [anchor]));
+}
+
+#[test]
 fn closing_a_sheet_allows_its_popover_to_reopen_in_the_same_action() {
     for (sheet_first, expected) in [
         (true, vec![DialogAction::Close, DialogAction::Show]),

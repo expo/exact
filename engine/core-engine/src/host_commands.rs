@@ -1,12 +1,15 @@
 use super::*;
-use exact_core::{
-    scene_delta::{ReaderProjection, StringProperty},
-    scene_names::NodeNumbers,
-    SlotId,
-};
+use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::host_facts::NATIVE_SHARE;
 use exact_plan::Value;
+use std::collections::BTreeMap;
 use HostCommand::*;
+
+pub(super) struct CommandTarget {
+    pub(super) node: u32,
+    pub(super) slot: SlotId,
+    unique: bool,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EditorCommand {
@@ -311,22 +314,11 @@ where
             }
             let mut targets = None;
             for command in &self.window.pending_host_commands {
-                let PendingHostCommand::Reveal(RevealTarget::Element(id), _) = command else {
-                    continue;
-                };
-                let targets = targets.get_or_insert_with(|| {
-                    let mut map = alloc::collections::BTreeMap::new();
-                    if let Some(session) = self.session.as_ref() {
-                        for (id, _, slot) in
-                            self.command_targets(&session.reader(), &self.view.numbers)
-                        {
-                            map.entry(id).or_insert(slot);
-                        }
+                if let Reveal(RevealTarget::Element(id), _) = command {
+                    let by_id = targets.get_or_insert_with(|| self.command_targets());
+                    if let (Some(session), Some(target)) = (self.session.as_mut(), by_id.get(id)) {
+                        session.reveal_list_ancestors(target.slot);
                     }
-                    map
-                });
-                if let (Some(session), Some(&slot)) = (self.session.as_mut(), targets.get(id)) {
-                    session.reveal_list_ancestors(slot);
                 }
             }
         }
@@ -360,17 +352,31 @@ where
         }
     }
 
-    pub(super) fn command_targets<'a>(
-        &self,
-        reader: &'a ReaderProjection,
-        numbers: &'a NodeNumbers,
-    ) -> impl Iterator<Item = (String, u32, SlotId)> + 'a {
-        self.mounted_slots(reader).filter_map(move |slot| {
+    // Keep the first mounted match. Only picture sharing needs to know whether it is unique.
+    pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
+        let mut targets = BTreeMap::<_, CommandTarget>::new();
+        let Some(session) = &self.session else {
+            return targets;
+        };
+        let reader = session.reader();
+        let numbers = &self.view.numbers;
+        let target = |slot| {
             let row = reader.get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok()??;
             let node = numbers.held(slot).or_else(|| reader.number(slot))?;
             Some((id, node, slot))
-        })
+        };
+        for (id, node, slot) in self.mounted_slots(&reader).filter_map(target) {
+            targets
+                .entry(id)
+                .and_modify(|entry| entry.unique = false)
+                .or_insert(CommandTarget {
+                    node,
+                    slot,
+                    unique: true,
+                });
+        }
+        targets
     }
 
     /// Resolve pending host commands (`focus("id")` against post-projection `id -> node` map)
@@ -381,36 +387,10 @@ where
         }
         self.collect_host_commands(None);
         let pending = core::mem::take(&mut self.window.pending_host_commands);
-        if pending.is_empty() {
-            return;
-        }
-        let pictures = pending
-            .iter()
-            .any(|c| matches!(c, Share(Some(r)) if !r.pictures.is_empty()));
-        let mut ambiguous = alloc::collections::BTreeSet::new();
-        let needs_ids = pictures
-            || pending.iter().any(|c| {
-                matches!(
-                    c,
-                    Focus(_)
-                        | SelectText(_)
-                        | ReplaceText(..)
-                        | ScrollBy(..)
-                        | Reveal(RevealTarget::Element(_), _)
-                )
-            });
-        let mut by_id = alloc::collections::BTreeMap::new();
-        if let Some(session) = self.session.as_ref().filter(|_| needs_ids) {
-            for (id, node, slot) in self.command_targets(&session.reader(), &self.view.numbers) {
-                if pictures && by_id.contains_key(&id) {
-                    ambiguous.insert(id);
-                } else {
-                    by_id.entry(id).or_insert((node, slot));
-                }
-            }
-        }
-        let node = |id: &str| by_id.get(id).map(|&(node, _)| node);
+        let targets = std::cell::OnceCell::new();
         for cmd in pending {
+            let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
+            let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
                 SelectText(id) => node(&id).map(SelectText),
@@ -419,9 +399,9 @@ where
                 RevealInsets(..) => {
                     unreachable!("insets resolve after projection")
                 }
-                Reveal(target, position) => {
-                    let node = match target {
-                        RevealTarget::Element(id) => by_id.get(&id).copied(),
+                Reveal(destination, position) => {
+                    let node = match destination {
+                        RevealTarget::Element(id) => target(&id).map(|t| (t.node, t.slot)),
                         RevealTarget::Row(slot) => self.session.as_ref().and_then(|s| {
                             let reader = s.reader();
                             reader.get(slot)?;
@@ -443,12 +423,7 @@ where
                     let pictures = r
                         .pictures
                         .iter()
-                        .map(|id| {
-                            if ambiguous.contains(id) {
-                                return None;
-                            }
-                            by_id.get(id).map(|&(node, _)| node)
-                        })
+                        .map(|id| target(id).filter(|t| t.unique).map(|t| t.node))
                         .collect::<Option<Vec<_>>>()?;
                     Some(Box::new(ShareRequest {
                         origin: r.origin,
