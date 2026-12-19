@@ -6,13 +6,16 @@ use crate::vocab::{NodeType, PropId};
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, StrId};
 
+pub(super) fn svg_part(n: &exact_plan::NodesRow) -> bool {
+    NodeType::from_wire(n.node_type).is_some_and(|ty| ty == NodeType::SvgGroup || ty.is_svg_shape())
+}
+
 pub(super) fn literal_clip_rule(
     p: &Plan,
     n: &exact_plan::NodesRow,
     b: &exact_plan::BindingsRow,
 ) -> bool {
-    NodeType::from_wire(n.node_type)
-        .is_some_and(|ty| matches!(ty, NodeType::Svg | NodeType::SvgGroup) || ty.is_svg_shape())
+    (n.node_type == NodeType::Svg as u8 || svg_part(n))
         && crate::literal_value(p, b)
             .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")))
 }

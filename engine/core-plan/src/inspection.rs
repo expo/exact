@@ -1158,6 +1158,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if is_style(StyleId::ClipRule) && !sites::literal_clip_rule(p, &n, &b) {
                 mark(location, "value.style.clip_rule", true);
             }
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            if is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n)) {
+                mark(location, "value.style.transform", true);
+            }
             if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))
                 && rule.is_some()
                 && !sites::editor_sizing(p, &n, &b)
@@ -1466,6 +1470,8 @@ fn needs_node_check<const SELECT: u32>(
         return b.id == vocab::PropId::TransformDragFor as u16;
     }
     match S::from_bit(u32::from(b.id)) {
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        Some(S::Transform) => rule.is_some(),
         Some(
             S::ControlSize
             | S::ClipRule

@@ -33,7 +33,8 @@ impl crate::Links {
                 | "value.style.rotate_axis"
                 | "value.style.transform_origin"
                 | "value.style.user_select"
-        ) {
+        ) || cfg!(any(not(exact_core_product), exact_vectors)) && key == "value.style.transform"
+        {
             return false;
         }
         // The region builder already accounted for host controls. A region

@@ -129,6 +129,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.transition" if !apple => Some(Metadata),
         "style.field_sizing" if !apple => None,
         "style.resize" if host != crate::AdmissionHost::AppKit => None,
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        "style.transform" if host != crate::AdmissionHost::AndroidCanvas => None,
         "style.background_image" if !apple => None,
         "style.layout_transition" | "style.rotate" | "style.rotate_axis"
             if !apple && host != crate::AdmissionHost::AndroidCanvas =>
