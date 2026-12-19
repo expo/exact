@@ -31,6 +31,7 @@ pub fn prebuild(simulator: bool) -> Result<()> {
 
 pub(crate) use catalogue::prepare as prepare_catalogue;
 pub use catalogue::{prepare_host as prebuild_host, HostInputs};
+pub use exact_apple_stamp::plist::xml_escape;
 pub use session_archive::prebuild_ibex_carrier;
 #[cfg(test)]
 mod tier2_plan_check;
@@ -85,7 +86,8 @@ mod list_placement;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
-    build_target_origin_archive_with_options,
+    build_target_origin_archive_with_options, identifiers as origin_identifiers,
+    origin_session_links,
 };
 mod app_bytecode;
 mod products;

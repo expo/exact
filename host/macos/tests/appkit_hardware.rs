@@ -1451,6 +1451,9 @@ fn run_window(home: &tempfile::TempDir, name: &str, argument: Option<&str>) {
     }
 }
 
+#[path = "mail/field_input.rs"]
+mod field_input;
+
 mod mail;
 
 #[path = "reader/mod.rs"]
