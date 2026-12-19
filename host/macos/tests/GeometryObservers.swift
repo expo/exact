@@ -144,9 +144,9 @@ final class SessionView: SessionViewBase {
     takes += 1
     if !scene.error.isEmpty { presentRefusal(sessionError()) }
   }
-  func placement(_ id: UInt32, in snapshot: Snapshot) -> (NSView, CGRect, CGPoint) {
+  func placement(_ id: UInt32, in snapshot: Snapshot) -> (parent: NSView, frame: CGRect) {
     samples += 1
-    return (scene.scroll ? document : self, CGRect(x: 0, y: markerY, width: 80, height: 40), .zero)
+    return (scene.scroll ? document : self, CGRect(x: 0, y: markerY, width: 80, height: 40))
   }
   func apply(
     _ publishSite: Bool = false, accepted: Bool = true, extraSites: [ExactSceneSite] = []

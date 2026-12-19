@@ -198,9 +198,10 @@ class SessionViewBase: NSView {
   private func intersection(
     _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ site: ExactSceneSite
   ) -> (Root?, Bool, CGFloat) {
-    let (parent, frame, _) = host.placement(id, in: scene)
+    let placement = host.placement(id, in: scene)
     let view = host.views[id]
-    let (source, box) = (view ?? parent, view?.bounds ?? frame)
+    let source = view ?? placement.parent
+    let box = view?.bounds ?? placement.frame
     var visible = box
     var root: Root?
     var at = scene.parent(id)
