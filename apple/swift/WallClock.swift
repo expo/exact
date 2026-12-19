@@ -1,14 +1,32 @@
-import UIKit
+#if os(macOS)
+  import AppKit
 
-@MainActor
-func observeWallClock(_ screen: ScreenController) {
-  for name in [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
-    NotificationCenter.default.addObserver(
-      screen, selector: #selector(ScreenController.wallClockChanged(_:)), name: name, object: nil)
+  typealias WallClockOwner = SessionView
+
+  @MainActor
+  func observeWallClock(_ view: SessionView) {
+    let changed = #selector(SessionView.wallClockChanged(_:))
+    for name in [Notification.Name.NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+      NotificationCenter.default.addObserver(view, selector: changed, name: name, object: nil)
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      view, selector: changed, name: NSWorkspace.didWakeNotification, object: nil)
   }
-}
+#else
+  import UIKit
 
-extension ScreenController {
+  typealias WallClockOwner = ScreenController
+
+  @MainActor
+  func observeWallClock(_ screen: ScreenController) {
+    for name in [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
+      NotificationCenter.default.addObserver(
+        screen, selector: #selector(ScreenController.wallClockChanged(_:)), name: name, object: nil)
+    }
+  }
+#endif
+
+extension WallClockOwner {
   // A zone change can arrive on a background thread or during another host turn.
   @objc fileprivate nonisolated func wallClockChanged(_ notification: Notification) {
     DispatchQueue.main.async { [weak self] in
@@ -18,15 +36,23 @@ extension ScreenController {
 }
 
 @MainActor
-func refreshWallClock(_ screen: ScreenController) {
+func refreshWallClock(_ owner: WallClockOwner) {
   NSTimeZone.resetSystemTimeZone()
   tzset()
-  for view in screen.sessions {
-    guard let session = view.session else { continue }
+  #if os(macOS)
+    guard !owner.retired, let session = owner.session else { return }
     guard refreshSessionWallClock(session) else {
-      view.refuse(view.sessionError())
-      continue
+      return owner.presentRefusal(owner.sessionError())
     }
-    view.take()
-  }
+    owner.take()
+  #else
+    for view in owner.sessions {
+      guard let session = view.session else { continue }
+      guard refreshSessionWallClock(session) else {
+        view.refuse(view.sessionError())
+        continue
+      }
+      view.take()
+    }
+  #endif
 }

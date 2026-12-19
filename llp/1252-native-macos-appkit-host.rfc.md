@@ -351,6 +351,14 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
    - **Responsive scrolling + `scroll_quiet` safety (Slice 1b):** `SceneScrollView: NSScrollView` sets `isCompatibleWithResponsiveScrolling = true` and **never** reads `exact_snapshot_*` FFI from any `draw(_:)` or `prepareContent(in:)` background tile call (every text/shape view snapshots immutable Swift/CoreText data on the main thread during `apply`). Wheel routing latches on the first movement with a per-event fallback for phase-less mice; scroll reports coalesce at the run-loop boundary in §10, cache `(revision, bounds, lo, hi)` from `exact_session_scroll_quiet` (unmasked by D1.3!), clamp rubber-band overscroll offsets, and flush final settled offsets on `NSScrollView.didEndLiveScrollNotification` and scrollbar knob-drag end. A mounted list reports its first nonempty viewport and subsequent viewport size changes even at offset zero, so the initial item count cannot leave a tall window partly empty.
    - **AppKit defaults (`plist.rs` & `App.swift`):** Default `window.isRestorable = false` unless restoration is requested, and support `NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac` (setting explicit `NSTextContentType` when authored; treated as a hypothesis to verify on hardware during Slice 1b focus benchmarks).
 
+#### Session time
+
+When a window reads `exactTime()`, sample the wall clock when it opens and
+again on system wake, clock correction and time zone change. Commit the Unix
+epoch at session zero, offset and zone together on the session owner. Keep
+the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
+that only reads the zone needs the notifications without a timer.
+
 #### Linear backgrounds
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.

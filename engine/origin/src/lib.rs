@@ -29,8 +29,8 @@ use exact_data_seam::{FailureKind as RunnerFailure, Outcome, Response};
 use exact_engine_api::reply_authority::{ReplyEpoch, ReplyStamp};
 use exact_engine_api::*;
 use exact_origin_state::{
-    DrawRefusal, Field, Head, Op, OriginAnswer, OriginCounts, OriginState, OriginWork, Point,
-    PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
+    time::WallSample, DrawRefusal, Field, Head, Op, OriginAnswer, OriginCounts, OriginState,
+    OriginWork, Point, PortRefusal, ProjectedOrderLinks, RecordedDraw, WindowLinks, RECOVERY,
 };
 use exact_plan::collection::{Admission, CollectionPlan, Declaration, SERVED};
 use exact_plan::{Code, Opcode, Plan, SlotsId, SlotsRow, TypeKind, TypesId, TypesRow, Value};
@@ -491,6 +491,22 @@ impl Collecting {
             epoch_at_zero,
             utc_offset,
         }
+    }
+
+    /// Sample elapsed time without advancing the session or firing an armed timer.
+    pub fn sample_elapsed(&mut self) -> f64 {
+        self.engine.read_live_now().unwrap_or_else(|| self.now_ms())
+    }
+
+    /// Publish one desktop wall sample without changing the elapsed clock or launch seed.
+    pub fn refresh_wall_clock(&mut self, sample: &WallSample) -> Verdict {
+        self.turn(|engine| {
+            engine.update_host_facts(|facts| {
+                facts.epoch_at_zero = sample.time.epoch_at_zero;
+                facts.utc_offset = sample.time.utc_offset;
+                facts.time_zone.clone_from(&sample.zone);
+            })
+        })
     }
 
     /// Read a committed root slot value by name.

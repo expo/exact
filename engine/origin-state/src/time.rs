@@ -97,6 +97,15 @@ pub struct WallTime {
     pub utc_offset: f64,
 }
 
+/// The date, offset and zone observed together by a live host.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallSample {
+    /// Unix time at session zero and the current local offset.
+    pub time: WallTime,
+    /// The local zone identifier, which can change without an offset change.
+    pub zone: String,
+}
+
 std::thread_local! {
     static LAUNCH: std::cell::RefCell<Launch> = const { std::cell::RefCell::new(Launch::NONE) };
 }

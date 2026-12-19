@@ -522,11 +522,7 @@ impl Selected {
         registry: &mut String,
     ) {
         if self.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock) {
-            let owner = if worker { "worker" } else { "session" };
-            let entry = format!("exact_{owner}_refresh_wall_clock");
-            *header += &format!("bool {entry}(void *);\n");
-            *registry += &format!("let refreshSessionWallClock = {entry}\n");
-            *registry += include_str!("../../../swift/WallClock.swift");
+            link_wall_clock(header, registry, worker, false);
         }
     }
 
@@ -686,6 +682,19 @@ fn admit(_development: bool, catalogue: &str, piece: &str) -> Result<(&'static s
             &FIX,
         )
     })
+}
+
+/// Bind the wall observer to the object that owns this session's engine.
+pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, origin: bool) {
+    let owner = match (origin, worker) {
+        (true, _) => "origin_view",
+        (_, true) => "worker",
+        _ => "session",
+    };
+    let entry = format!("exact_{owner}_refresh_wall_clock");
+    *header += &format!("bool {entry}(void *);\n");
+    *swift += &format!("let refreshSessionWallClock = {entry}\n");
+    *swift += include_str!("../../../swift/WallClock.swift");
 }
 
 /// The directory, under a product's own, that its session archive is built in, and the
@@ -861,11 +870,13 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if plan.root_settings {
         flags.extend(["--cfg", "exact_root_settings"]);
     }
+    if plan.wall_clock {
+        flags.extend(["--cfg", "exact_wall_clock"]);
+    }
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
         for (enabled, flag) in [
             (plan.button_metrics, "exact_button_metrics"),
-            (plan.wall_clock, "exact_wall_clock"),
             (plan.select_control, "exact_select_control"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
@@ -912,6 +923,7 @@ fn dynamic_recipe(
         "exact_bar_menus",
         "exact_arrangement",
         "exact_date_input",
+        "exact_wall_clock",
     ] {
         flags.extend(["--cfg", cfg]);
     }
@@ -922,7 +934,7 @@ fn dynamic_recipe(
         }
         flags.extend(["--cfg", "exact_file_input"]);
         flags.extend(["--cfg", "exact_switch_control"]);
-        flags.extend(["--cfg", "exact_select_control", "--cfg", "exact_wall_clock"]);
+        flags.extend(["--cfg", "exact_select_control"]);
     }
     catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));
     for &cfg in extra_cfgs {

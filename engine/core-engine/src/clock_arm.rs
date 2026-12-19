@@ -241,7 +241,7 @@ where
     }
 
     /// Read the live clock, clamped only against the committed session clock.
-    pub(super) fn read_live_now(&mut self) -> Option<f64> {
+    pub fn read_live_now(&mut self) -> Option<f64> {
         let floor = self.session.as_ref().map_or(0., Session::now);
         let sample = self.timing.clock.as_mut()?();
         Some(clamp_clock(sample, floor))

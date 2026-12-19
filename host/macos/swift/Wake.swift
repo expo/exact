@@ -90,14 +90,6 @@ final class MacWakeHost {
     return max(minimum, Int(raw))
   }
 
-  private func shouldUseDisplayLink(host: SessionView, delayMs: Double) -> Bool {
-    guard framePaced, !isBackground, delayMs <= 25.0,
-      let window = host.window,
-      window.occlusionState.contains(.visible)
-    else { return false }
-    return true
-  }
-
   fileprivate func handleDisplayLink(_ link: CADisplayLink) {
     guard displayLink === link else { return }
     guard let host = displayLinkHost, let at = armedAt else {
@@ -135,10 +127,13 @@ final class MacWakeHost {
       cancel()
       return
     }
+    let canPace: Bool
     if framePaced, let window = host.window {
       observeWindowOcclusionIfNeeded(host, window: window)
-    } else if !framePaced || host.window == nil {
+      canPace = !isBackground && window.occlusionState.contains(.visible)
+    } else {
       removeOcclusionObserver()
+      canPace = false
     }
     var at = 0.0
     var leeway = 0.0
@@ -149,7 +144,7 @@ final class MacWakeHost {
       return
     }
     let delayMs = max(0, at - now)
-    let wantLink = shouldUseDisplayLink(host: host, delayMs: delayMs)
+    let wantLink = canPace && delayMs <= 25.0
     if let prevAt = armedAt, abs(prevAt - at) < 0.01,
       sameAppDeadlineArm(armedToken, token),
       wantLink ? displayLink != nil : timer != nil

@@ -118,7 +118,7 @@ selection_flags! {
         date_picker: true,
         select_control: false,
         switch_control: false,
-        wall_clock: false,
+        wall_clock: true,
         button_metrics: false,
         root_settings: false,
     }
@@ -629,7 +629,7 @@ pub(crate) fn select_with_modules(
         date_picker: selection::date_picker(plan, false, false),
         select_control: false,
         switch_control: false,
-        wall_clock: false,
+        wall_clock: selection::reads_wall_clock(plan),
         button_metrics: false,
         root_settings: plan.root_settings_required(),
         mac_store: config.store.then(|| "store.rs".into()),
