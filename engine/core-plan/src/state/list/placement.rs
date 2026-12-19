@@ -259,9 +259,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         match self.window_reader() {
             Some(WindowReader::Single(id, list, _)) => moved(id, list),
-            Some(WindowReader::Forest(windows)) => windows
-                .slots()
-                .any(|id| windows.get(id).is_some_and(|w| moved(id, &w.list))),
+            Some(WindowReader::Forest(windows)) => {
+                windows.lists_with_slots().any(|(id, list)| moved(id, list))
+            }
             None => false,
         }
     }
