@@ -596,8 +596,9 @@ width change. Rolling back either restores the complete driver
 A keyed tree walk keeps the last published slot in each of 32
 buckets indexed by declaration. A changed block may reuse that slot's
 computed style only if both slots are live and their layout kind,
-style program, selector state, inline operands and inherited inputs
-match. The slots must share a parent or their parents must share the
+style program, inline operands and inherited inputs match. If the
+program reads any selector state, both states must match in full.
+The slots must share a parent or their parents must share the
 same computed style. A collision can cost a miss. Each box still
 updates its own subscriptions, descendants, geometry and undo record.
 The walk discards the slot references when it ends.
@@ -613,14 +614,16 @@ published slot with matching fields, values and declaration boundary.
 Keep these operands separate from the computed style so a different
 parent can still supply different inherited values. A single entering
 row needs no shared block for its children. For 24 equal wrappers with
-one child each and one exceptional child height, resolve four operands
+one child each and one exceptional child height, appending or
+prepending the wrappers must resolve four operands
 and compute four styles. A failed edit must leave both children unchanged
 and a later edit must affect only its target
 (`prepared_mounts_compute_only_changed_declarations`).
 
 The repeated row test changes one height and then restores it. At
-both 12 and 120 rows, the first row, each height change and the last
-child need four cascades in total. Distinct widths need one per row.
+both 12 and 120 rows, the first row and the two changes need three
+cascades in total. No rule reads the last-child flag. Distinct widths
+need one cascade per row.
 Separate checks cover stale slots, different programs, inherited
 colors, hover and rollback.
 
