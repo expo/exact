@@ -422,6 +422,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
     let sel_f = select_for_plan(&field_plan, &cfg, true);
     assert!(sel_f.field);
     let (_, links_f) = emit_links(&sel_f);
+    assert!(links_f.contains("@MainActor func makeMacFieldView("));
     assert!(links_f.contains("SceneTextField(nodeId:"));
     assert!(links_f.contains("SceneSecureTextField(nodeId:"));
 
