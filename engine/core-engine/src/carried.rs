@@ -1,8 +1,5 @@
 //! What each node carries, for a comparison with the current engine's properties.
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_core::scene_delta::{
     columns::{Set, Value},
     Properties, Text,

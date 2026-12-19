@@ -796,6 +796,14 @@ A separate two-column UIKit split with a search controller lost keyboard focus o
 
 A Landmarks trial kept the split mounted with no selected detail and asked UIKit to show the primary on collapse. Asking the active field to resume after each change left only one detached Close button. All six folds lost the keyboard, yet the list still stopped at 374. On reopening the field measured 220 points wide instead of 587. Keep the current handoff until a replacement preserves the keyboard, the native editor frame and the list clearance together (LLP 1263.001 D1).
 
+With UI automation disconnected, activate search and insert `e` through the field. Across six round trips the detached Close count again reached seven. The focused field measured 362 points folded and 587 open. Resigning before both transfers held the count at one but left the reopened field at 216 points and the results heading out of view. Resigning only on the way out of the split still left seven buttons. Resigning only on the way in lost focus during the run. Keep the native handoff. These observations do not establish a cause for the animation wait.
+
+### R105. Who settles a marked range when the toolbar changes?
+
+On the Duo simulator with iOS 27.2, start once open and once folded. In the active search field insert `e`, then call `setMarkedText` with `u` and the caret after it. Check the first responder, field identity, text, marked substring and caret offset before and after changing posture. Repeat in a two-column UIKit split with the search controller on the primary navigation item. Let that split collapse to the primary and resume editing after collapse or expansion if necessary.
+
+In both directions, both applications started with `eu` and a marked `u`. Each settled with a different focused field, `eu`, no marked range and the caret at offset two. Landmarks showed the three Europe results. The replacement field measured 362 points folded and 587 open in both applications. The native input owns this transition. Recreating the old mark would start a composition in a different input. This probe exercises a programmatic mark. Check candidate selection with a live input method separately.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
