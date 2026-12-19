@@ -42,6 +42,7 @@ private final class ResultPane: UIViewController {
     view.backgroundColor = .systemBackground
     view.clipsToBounds = true
     view.isHidden = true
+    watchOwnerEdge(view) { [weak self] in self?.report() }
   }
 
   override func viewDidLayoutSubviews() {
@@ -349,9 +350,11 @@ func layoutSearchPanes(_ host: SessionView) {
 }
 
 @MainActor
-func reportSearchOwners(_ host: SessionView) {
+func reportSearchOwners(_ host: SessionView, in tabs: UITabBarController? = nil) {
   guard let state = SearchPanes.installed(host) else { return }
-  for pane in state.roots.values { pane.report() }
+  for pane in state.roots.values where tabs == nil || pane.tabBarController === tabs {
+    pane.report()
+  }
 }
 
 @MainActor

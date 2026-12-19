@@ -532,6 +532,8 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
                 "{view}"
             );
             assert_eq!(links.contains("text.enabledTextCheckingTypes = 0"), on);
+            assert_eq!(links.contains("func replaceParagraph("), on, "{view}");
+            assert_eq!(links.contains("struct ParagraphLinks:"), on, "{view}");
             assert_eq!(
                 links.contains("SceneTable.paragraphlinks"),
                 linked,
