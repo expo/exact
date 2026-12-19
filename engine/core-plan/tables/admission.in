@@ -59,6 +59,10 @@ admission! {
     constructs {
         ("style-binding.implied", Metadata),
         ("header.router", Metadata),
+        // What `t` reads: the resolved locale the launch place writes, and the tables.
+        ("header.locale", Metadata),
+        ("table.locales", Metadata),
+        ("table.texts", Metadata),
         ("table.routes", Metadata),
         ("table.query_params", Metadata),
         // A theme whose entries are all fixed values; `theme.contextual` refuses the rest.

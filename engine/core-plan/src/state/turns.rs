@@ -540,6 +540,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         next: exact_core_data::host_facts::HostFacts,
     ) -> Result<bool, super::ActionError> {
         let next_ctx = crate::live_time::TimeContext::from_host_facts(&next);
+        // The locale slot `t` reads follows the place's locale (LLP 1060 D4).
+        let locale = (self.plan.locale)
+            .zip(self.plan.resolve_locale(&next.locale))
+            .map(|(slot, table)| (slot, exact_plan::Value::str(table)))
+            .filter(|(slot, table)| self.slot(*slot) != Some(table));
         let previous = if DATA {
             self.state
                 .as_mut()
@@ -549,7 +554,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None
         };
         let Some(previous) = previous else {
-            return self.set_time_context(next_ctx);
+            let located = match locale {
+                Some(write) => !self.write_slots(vec![write], Vec::new())?.is_empty(),
+                None => false,
+            };
+            return Ok(self.set_time_context(next_ctx)? || located);
         };
         let prev_ctx = self
             .state
@@ -563,7 +572,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             &Default::default(),
             |_, state| {
                 let data = state.data.as_ref().expect("host facts source");
-                Ok(refresh_rows(data.host_fact_rows()))
+                let mut intents = refresh_rows(data.host_fact_rows());
+                intents.writes.extend(locale);
+                Ok(intents)
             },
             |_, _| Ok(()),
         );
