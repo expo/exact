@@ -875,7 +875,7 @@ fn nested_route_reads_its_presenting_stack() -> Result<()> {
         include_str!("navigation/nested-sheet.contract"),
         "--nested-sheet",
         |row| {
-            assert_eq!(row["comparisons"], 12, "{row}");
+            assert_eq!(row["comparisons"], 18, "{row}");
             Ok(())
         },
     )
