@@ -1,10 +1,8 @@
 //! Synchronous host-owned fact resources (`exactTime`, `exactDelivery`, `exactActivities`,
 //! and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
 //! declare none pay zero bytes.
-use super::{zero, Plan, TypeKind, TypesId, Value};
+use super::*;
 use alloc::borrow::Cow;
-use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::{string::String, vec, vec::Vec};
 use exact_plan::{page::Page, Opcode, ResourcesRow, StrId};
 
 const MAX_JSON_DEPTH: usize = 32;

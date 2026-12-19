@@ -10,8 +10,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let no_std = enabled("CORE_NO_STD");
-    let general = !no_std && !enabled("CORE_PRODUCT");
-    if general && env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some() {
+    let product = enabled("CORE_PRODUCT");
+    let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
+    let general = !no_std && !product;
+    if general && development {
         println!("cargo:rustc-cfg=exact_engine_development");
     }
     // The general native engine accepts every plan. Release archives select their handlers.
