@@ -180,9 +180,9 @@ Without one of the two, a reviewer refuses the change.
   `press`. Refuse reads on UIKit and Android until they can distinguish
   pointer clicks from keyboard and assistive activation.
 
-- **Beta Notes voice notes on the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
+- **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
-  pending the owner's ratification. An app-owned web provider may read,
+  pending the owner's ratification. An app-owned provider on iOS or the web may read,
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
   remain outside this waiver.
