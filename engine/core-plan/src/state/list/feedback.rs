@@ -471,15 +471,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let list = self.list(id)?;
         let port = self.core.scroll_port(id)?;
         let index = list.index.borrow();
-        // Android has no separate measurement callback. Prepare a changed row before
-        // publication, leaving an unsettled end to PrepareEnd in the same turn.
-        let android = cfg!(exact_android_canvas) && crate::PLACES;
+        // Android has no separate measurement callback for a changed row.
+        let remeasure = cfg!(exact_android_canvas) && crate::PLACES && list.remeasure;
         let height = f64::from(port.height);
         if list.len() == 0
-            || (android && self.list_end_pending(id).is_some())
             || port.width <= 0.
             || height <= 0.
-            || ((!android || !list.remeasure)
+            || (!remeasure
                 && list.port == Some((height, row_width(&port), self.core.body_font()))
                 && index.leading() == f64::from(port.padding[0])
                 && index.trailing() == f64::from(port.padding[2]))
