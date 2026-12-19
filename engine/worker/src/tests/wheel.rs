@@ -492,8 +492,25 @@ fn executed_wheel_and_queued_tail_must_share_one_live_run() {
     let mut run = WheelRun::bounded(2);
     let mut tick: Call<u64> = Call::Post(listener(8), None);
     assert!(tick.continues(&record, &mut run));
+    // A shown move must match the scroll generation. Hover only observes it.
+    use NativeEvent::{HoverEnter, HoverLeave, PointerMove};
+    let replaced = Target::new(record.revision, record.node, record.node_generation + 1);
+    for kind in [HoverEnter, HoverLeave, PointerMove] {
+        let shown = native(replaced, kind, 0, "");
+        let mut call = Call::<u64>::Post(shown.clone(), None);
+        assert_eq!(call.continues(&record, &mut run), kind != PointerMove);
+        let Event::Shown { input, .. } = shown else {
+            unreachable!()
+        };
+        assert!(Call::<u64>::Post(*input, None).continues(&record, &mut run));
+    }
+    let mut mismatched = moved(record.node, 0);
+    if let Event::Shown { generation, .. } = &mut mismatched {
+        *generation += 1;
+    }
     let mut active = (record, run);
     for stale in [
+        mismatched,
         wheel(Target::new(4, 8, 2), 3, TICK),
         wheel(Target::new(3, 8, 1), 3, TICK),
         wheel(Target::new(4, 7, 2), 3, TICK),

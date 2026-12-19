@@ -160,20 +160,12 @@ impl<C> Call<C> {
             #[cfg(exact_native)]
             Self::Post(event, _) => {
                 use NativeEvent::{HoverEnter, HoverLeave, PointerMove};
-                match event {
-                    Event::Shown { input, .. } => matches!(
-                        **input,
-                        Event::Native {
-                            kind: HoverEnter | HoverLeave,
-                            ..
-                        }
-                    ),
-                    Event::Native {
-                        kind: HoverEnter | HoverLeave | PointerMove,
-                        ..
-                    } => true,
-                    _ => false,
-                }
+                let input: &Event = match event {
+                    Event::Shown { input, .. } => input,
+                    Event::Native { kind, .. } if *kind == PointerMove => return true,
+                    other => other,
+                };
+                matches!(input, Event::Native { kind, .. } if matches!(kind, HoverEnter | HoverLeave))
             }
             _ => false,
         }
