@@ -16,7 +16,7 @@ pub struct Packages {
     operations: Vec<super::calls::Operation>,
     commands: String,
     bindings: String,
-    pub(super) legacy: Vec<PathBuf>,
+    pub(in crate::build) legacy: Vec<PathBuf>,
     pub(super) legacy_root: Option<PathBuf>,
     pub purposes: BTreeMap<String, String>,
     pub(super) routes: BTreeMap<String, String>,
@@ -383,6 +383,10 @@ enum Product {
     InstalledRegistration,
 }
 
+fn swift_archive(out: &Path, name: &str) -> PathBuf {
+    out.join(format!("lib{name}.a"))
+}
+
 impl Build<'_> {
     fn compile_registration(
         &self,
@@ -425,7 +429,7 @@ impl Build<'_> {
                 "-emit-library",
                 "-static",
             ]));
-            self.out.join(format!("lib{name}.a"))
+            swift_archive(self.out, name)
         } else {
             command.push("-emit-object".into());
             self.out.join(format!("{name}.o"))
@@ -553,13 +557,10 @@ impl Packages {
         !self.providers.is_empty() || !self.legacy.is_empty()
     }
 
-    /// App-owned Swift sources from selected local packages and legacy views.
-    pub fn swift_sources(&self) -> Vec<&Path> {
+    pub(in crate::build) fn provider_archives(&self, out: &Path) -> Vec<PathBuf> {
         self.providers
             .iter()
-            .flat_map(|p| p.sources.iter())
-            .chain(&self.legacy)
-            .map(PathBuf::as_path)
+            .map(|p| swift_archive(out, &p.module))
             .collect()
     }
 

@@ -129,8 +129,8 @@ component App:
     let local = ios(&plan, root).unwrap();
     assert!(local.providers[0].bindings.contains("AsyncStream<String>"));
     assert_eq!(
-        local.swift_sources(),
-        vec![dir.join("ios/Provider.swift").as_path()]
+        local.provider_archives(root),
+        [root.join("libLocalFirst.a")]
     );
     assert!(local.calls);
     assert!(!local.background_calls);

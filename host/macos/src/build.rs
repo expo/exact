@@ -1,8 +1,5 @@
 //! Core-product selection, Swift compilation, and atomic `.app` assembly for macOS (`LLP 1252` D1).
 
-#[path = "cdecl.rs"]
-mod cdecl;
-pub use cdecl::collect_cdecl_symbols;
 #[path = "compatibility.rs"]
 mod compatibility;
 #[path = "prebuilt.rs"]
@@ -23,7 +20,7 @@ use exact_apple_tool::{
     build::{
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
-        core_archive_recipe, delivery, link_swift_product,
+        compile_macos_release, core_archive_recipe, delivery, link_swift_product,
         native_views::{local, reuse, sign_frameworks},
         prebuilt::compile_clock_object,
         scene_headers,
@@ -33,7 +30,6 @@ use exact_apple_tool::{
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -291,70 +287,9 @@ fn development_flags() -> Vec<String> {
     strings(&["-Onone", "-D", "DEVELOPMENT"])
 }
 
-/// Swift release object flags: keep `-g` so `dsymutil` captures Swift DWARF before
-/// `strip -S -x`, while trimming reflection metadata and enabling dead-stripping of
-/// internalized Swift symbols, runtime records, and duplicate trap blocks.
-pub fn release_swift_flags() -> &'static [&'static str] {
-    &[
-        "-Osize",
-        "-g",
-        "-emit-object",
-        "-Xfrontend",
-        "-disable-reflection-metadata",
-        "-Xfrontend",
-        "-internalize-at-link",
-        "-Xfrontend",
-        "-conditional-runtime-records",
-        "-Xfrontend",
-        "-mergeable-traps",
-    ]
-}
-
-/// Release linker flags that shrink Mach-O `__TEXT`/`__LINKEDIT` and drop unused dylib
-/// loads while preserving `LC_UUID`, pre-strip `dsymutil` symbolication, TLS layout, and
-/// any app/module `@_cdecl` entry points looked up via `dlsym`.
-pub fn release_link_flags(unsigned: bool, exported_cdecl: &BTreeSet<String>) -> Vec<String> {
-    let valid: Vec<&str> = exported_cdecl
-        .iter()
-        .map(String::as_str)
-        .filter(|sym| cdecl::is_c_ident(sym))
-        .collect();
-    let mut flags = strings(&["-no-stdlib-rpath", "-Xlinker", "-dead_strip_dylibs"]);
-    if valid.is_empty() {
-        flags.extend(strings(&["-Xlinker", "-no_exported_symbols"]));
-    } else {
-        flags.extend(strings(&[
-            "-Xlinker",
-            "-exported_symbol",
-            "-Xlinker",
-            "_main",
-        ]));
-        for sym in valid {
-            if sym != "main" {
-                flags.extend([
-                    "-Xlinker".into(),
-                    "-exported_symbol".into(),
-                    "-Xlinker".into(),
-                    format!("_{sym}"),
-                ]);
-            }
-        }
-    }
-    flags.extend(strings(&[
-        "-Xlinker",
-        "-objc_stubs_small",
-        "-Xlinker",
-        "-no_function_starts",
-    ]));
-    if !unsigned {
-        flags.extend(strings(&["-Xlinker", "-no_adhoc_codesign"]));
-    }
-    flags
-}
-
 fn swift_job_flags(work: &Path, release: bool, help: &str) -> Vec<String> {
     let mut flags = if release {
-        strings(release_swift_flags())
+        strings(&["-Osize", "-g", "-emit-object"])
     } else {
         development_flags()
     };
@@ -789,7 +724,7 @@ fn build_compiled(
         crate::reader::bundle(&documents, &resources_dir)?;
     }
     let mut swift_sources = host_sources(&selected, &work_dir, ibc.is_some() || config.store);
-    swift_sources.extend(launch_sources.iter().cloned());
+    swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
     let help = sdk_tool(
@@ -859,7 +794,6 @@ fn build_compiled(
     } else {
         swift_args.extend(swift_sources.iter().map(|src| src.display().to_string()));
     }
-    let mut release_swift_obj = None;
     if options.release {
         // The separate object build must resolve each provider's imported SDKs.
         swift_args.extend(
@@ -869,46 +803,20 @@ fn build_compiled(
                 .flatten()
                 .cloned(),
         );
-        // Keep Swift DWARF available to dsymutil until the linked app is stripped.
-        let obj_dir = work_dir.join("obj");
-        let _ = fs::remove_dir_all(&obj_dir);
-        fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
-        let swift_obj = obj_dir.join("host_swift.o");
-        swift_args.extend(strings(&["-o", swift_obj.to_str().unwrap()]));
-        run_swift(&swift_args, &work_dir)
-            .map_err(|e| format!("compile macOS Swift release object: {e:?}"))?;
+        let link = compile_macos_release(
+            packages,
+            !config.launch.is_empty(),
+            options.unsigned,
+            &work_dir,
+            swift_args,
+        )
+        .map_err(|e| format!("compile macOS Swift release object: {e:?}"))?;
         swift_args = driver;
         swift_args.extend(clipboard_args);
-        swift_args.push(swift_obj.display().to_string());
-        release_swift_obj = Some(swift_obj);
+        swift_args.extend(link);
     }
     swift_args.extend(frameworks(&selected));
     swift_args.extend(strings(&["-Xlinker", "-dead_strip"]));
-    if let Some(swift_obj) = release_swift_obj {
-        let mut exported_cdecl = cdecl::collect_from_files(
-            launch_sources
-                .iter()
-                .map(PathBuf::as_path)
-                .chain(packages.swift_sources()),
-        )?;
-        if !exported_cdecl.is_empty() {
-            let mut objects = vec![swift_obj];
-            for arg in &package_links {
-                let candidate = arg
-                    .strip_prefix("-l")
-                    .map(|lib| work_dir.join(format!("lib{lib}.a")))
-                    .or_else(|| {
-                        (arg.ends_with(".a") || arg.ends_with(".o")).then(|| PathBuf::from(arg))
-                    });
-                if let Some(path) = candidate.filter(|p| p.is_file()) {
-                    objects.push(path);
-                }
-            }
-            let defined = cdecl::defined_external_symbols(&objects)?;
-            exported_cdecl.retain(|sym| defined.contains(sym));
-        }
-        swift_args.extend(release_link_flags(options.unsigned, &exported_cdecl));
-    }
     for (enabled, symbol) in [
         (selected.worlds, "_exact_snapshot_admits_canvas"),
         (selected.origin, "_exact_apple_origin_start"),
