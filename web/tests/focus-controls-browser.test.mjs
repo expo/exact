@@ -857,7 +857,7 @@ test('publication selects only the requested helpers and records their bytes', a
     for (const [name, yes, no, marker] of [
       ['focus', focus, focus.replace('    focus("entry")\n', ''), 'function focusById('],
       ['blur', blur, blur.replaceAll('blur()', 'events = events'), 'function blurActive('],
-      ['retainFocus', retain, editorSource('input', false), 'button[data-exact-retain-focus]'],
+      ['retainFocus', retain, editorSource('input', false), "closest?.('[data-exact-retain-focus]')"],
       ['textarea', textarea, textarea.replace(' value=draft', ''), 'function writeTextarea('],
       ['scopedDialog', dialog, dialogControl, 'r.getRootNode().getElementById(id)'],
     ]) {

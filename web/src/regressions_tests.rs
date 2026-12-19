@@ -1072,3 +1072,28 @@ component App:
     let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
     assert_ne!(build(&bad).verdict, Verdict::Pass);
 }
+
+// retainFocus covers the element and everything under it on every host,
+// but the web refused it anywhere but a button.
+#[test]
+fn retain_focus_on_a_container_keeps_focus_for_its_buttons() {
+    let (_dir, req) = fixture(
+        r#"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column retainFocus=true:
+      button press=go:
+        text "Go"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"<div data-k="n0" data-exact-retain-focus"#));
+    assert!(
+        html.contains("closest?.('[data-exact-retain-focus]')"),
+        "{html}"
+    );
+}
