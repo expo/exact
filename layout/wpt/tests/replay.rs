@@ -133,6 +133,12 @@ mod seeds {
                 ),
             )
         };
+        let auto_repeat = page(
+            "",
+            "",
+            crate::findings::track_resizing::AUTO_REPEAT,
+            crate::findings::track_resizing::RESIZE,
+        );
         let static_position = page(
             "",
             AHEM,
@@ -179,6 +185,20 @@ mod seeds {
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         vec![
             same("control", control.clone(), "pass"),
+            Seed {
+                edit: Some(("margin-left:auto;", "margin-left:0px;")),
+                ..same(
+                    "margin-beside-float",
+                    simple(
+                        "",
+                        r#"<div style="display:flow-root;width:90px">
+                            <div style="float:left;width:20px;height:30px"></div>
+                            <div id="t" style="display:flow-root;width:70px;height:10px;margin-left:auto"
+                                data-expected-margin-left="20"></div></div>"#,
+                    ),
+                    "reading-differs",
+                )
+            },
             Seed {
                 edit: Some(("justify-self:stretch;", "justify-self:normal;")),
                 ..same(
@@ -330,6 +350,11 @@ mod seeds {
                 edit: None,
                 status: "reading-differs",
             },
+            same("resize-grid", auto_repeat.clone(), "pass"),
+            Seed {
+                edit: Some(("#sheet.narrow{width:min-content!important}", "")),
+                ..same("frozen-grid-width", auto_repeat, "reading-differs")
+            },
             same("one-call", page("", "", pair, "checkLayout('.t')"), "pass"),
             same(
                 "inline-image-baselines",
@@ -361,6 +386,33 @@ mod seeds {
                 ),
                 "pass",
             ),
+            same(
+                "stretched-column-text-overflow",
+                simple(
+                    "",
+                    &format!(
+                        r#"<div style="display:flex;flex-direction:column;width:200px">
+                            <div id="t" style="max-width:60%" data-expected-width="120">{}</div>
+                        </div>"#,
+                        "W".repeat(200)
+                    ),
+                ),
+                "fails",
+            ),
+            Seed {
+                edit: Some(("max-height:stretch;", "max-height:none;")),
+                ..same(
+                    "row-text-stretch-limit",
+                    simple(
+                        "",
+                        r#"<div style="display:flex;width:150px;height:80px">
+                            <div id="t" style="height:140px;max-height:stretch"
+                                data-expected-height="80">A line of text</div>
+                        </div>"#,
+                    ),
+                    "reading-differs",
+                )
+            },
             same(
                 "anonymous-line-overflow",
                 simple(

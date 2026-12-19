@@ -1,6 +1,42 @@
 //! Worker transport and clock C FFI entries (`LLP 1250.001`).
 use super::*;
 
+pub(super) type FixturesRx = Arc<(AtomicBool, Mutex<Option<Vec<u8>>>)>;
+
+pub(super) fn take_faults(rx: &FixturesRx) -> Option<Faults> {
+    if !rx.0.load(Ordering::Acquire) {
+        return None;
+    }
+    let bytes = {
+        let mut g = rx.1.lock().unwrap();
+        rx.0.store(false, Ordering::Release);
+        g.take()?
+    };
+    let text = core::str::from_utf8(&bytes).ok()?;
+    Faults::new(exact_apple_session::parse_fixture_rows(text).ok()?).ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_fixtures(
+    raw: *mut c_void,
+    bytes: *const u8,
+    len: usize,
+) -> bool {
+    let s = &mut *raw.cast::<WorkerSession>();
+    if bytes.is_null() || len == 0 {
+        return false;
+    }
+    let data = slice::from_raw_parts(bytes, len).to_vec();
+    *s.fixtures_rx.1.lock().unwrap() = Some(data);
+    s.fixtures_rx.0.store(true, Ordering::Release);
+    // Queue a non-blocking open("/") so the worker applies fixtures and settles all
+    // resource fetches on the worker thread, then wakes main once the populated scene lands.
+    if let Some(ref worker) = s.worker {
+        let _ = worker.open("/");
+    }
+    true
+}
+
 impl WorkerSession {
     pub(super) fn receive_requests(
         &mut self,
@@ -175,7 +211,10 @@ pub unsafe extern "C" fn exact_worker_carrier_deliver(
     let req = &*request.cast::<Work<WorkerCapability>>();
     let bytes: &[u8] = match &s.worker {
         Some(w) => {
-            let res = w.deliver_or_push(&mut s.pending_replies, req.capability.clone(), reply);
+            let res = w.deliver_or_push(
+                &mut s.pending_replies,
+                Some((req.capability.clone(), reply)),
+            );
             trim_deque(&mut s.pending_replies);
             match res {
                 Ok(()) => b"Accepted",

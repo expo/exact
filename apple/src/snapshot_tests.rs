@@ -1005,3 +1005,48 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         exact_snapshot_free(snap);
     }
 }
+
+#[test]
+fn structural_order_handles_a_deep_scene_on_a_small_stack() {
+    use exact_scene::*;
+    let depth = 32_768;
+    let revision = Revision {
+        header: Header {
+            session: 1,
+            generation: 1,
+            revision: 1,
+            schema: SCHEMA,
+            whole: 1,
+            roots: 1,
+            tables: 1,
+            ..Header::default()
+        },
+        nodes: (1..=depth)
+            .map(|node| Node {
+                node,
+                generation: 1,
+                children_offset: node,
+                children_count: u32::from(node < depth),
+                ..Node::default()
+            })
+            .collect(),
+        children: (1..=depth).collect(),
+        ..Revision::default()
+    };
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || unsafe {
+            let snap = exact_snapshot_create();
+            assert!(exact_snapshot_apply(snap, ptr::from_ref(&revision).cast()));
+            let mut count = 0;
+            let ids = exact_snapshot_all(snap, &mut count);
+            assert!(core::slice::from_raw_parts(ids, count)
+                .iter()
+                .copied()
+                .eq(1..=depth));
+            exact_snapshot_free(snap);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
