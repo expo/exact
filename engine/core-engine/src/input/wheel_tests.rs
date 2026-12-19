@@ -116,29 +116,26 @@ fn nearest_forward_survives_replacement_but_not_a_new_branch_or_tab() {
 
 #[test]
 fn wheel_preserves_phases_units_modifiers_and_momentum() {
+    use super::super::{gesture_commit::parse_core_gesture_commit, native_kind};
+
+    assert_eq!(native_kind(Wheel), Some(EventKind::Wheel));
     for phase in ["began", "changed", "ended", "cancelled"] {
         for momentum in [0, 1] {
             assert_eq!(
-                super::super::gesture_commit::parse_core_gesture_commit(
-                    Wheel,
-                    &format!("1,2,-3.5,4,0,9,{phase},{momentum}")
-                ),
-                Some((
-                    EventKind::Wheel,
-                    vec![Value::record(vec![
-                        Value::Number(1.),
-                        Value::Number(2.),
-                        Value::Number(-3.5),
-                        Value::Number(4.),
-                        Value::Number(0.),
-                        Value::Bool(true),
-                        Value::Bool(false),
-                        Value::Bool(false),
-                        Value::Bool(true),
-                        Value::str(phase),
-                        Value::Bool(momentum == 1),
-                    ])]
-                ))
+                parse_core_gesture_commit(Wheel, &format!("1,2,-3.5,4,0,9,{phase},{momentum}")),
+                Some(vec![Value::record(vec![
+                    Value::Number(1.),
+                    Value::Number(2.),
+                    Value::Number(-3.5),
+                    Value::Number(4.),
+                    Value::Number(0.),
+                    Value::Bool(true),
+                    Value::Bool(false),
+                    Value::Bool(false),
+                    Value::Bool(true),
+                    Value::str(phase),
+                    Value::Bool(momentum == 1),
+                ])])
             );
         }
     }
