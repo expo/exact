@@ -490,14 +490,13 @@ fn emit_for_with_sites(
     base_links.property_mask |= providers;
     let admission = base_links.admit_on(host, p, |_, _| {})?;
     exact_core_plan::require_supported::<{ u32::MAX }>(&admission)?;
-    let android_url =
-        host == AdmissionHost::AndroidCanvas && admission.used.contains_key("command.openURL");
+    let used = &admission.used;
+    let has = |key: &str| used.contains_key(key);
+    let android_url = host == AdmissionHost::AndroidCanvas && has("command.openURL");
     if android_url && !exact_core_plan::ANDROID_URL_BRIDGE {
         return Err("Android openURL requires --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
-    let used = &admission.used;
-    let has = |key: &str| used.contains_key(key);
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);

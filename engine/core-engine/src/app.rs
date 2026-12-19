@@ -610,21 +610,19 @@ where
         session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
         window: &mut crate::WindowState,
     ) {
-        use crate::HostCommand::OpenUrl;
+        fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
+            !matches!(command, crate::HostCommand::OpenUrl(_))
+        }
         if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
             return;
         }
         if let Some(session) = session {
             session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
         }
-        window
-            .pending_host_commands
-            .retain(|c| !matches!(c, OpenUrl(_)));
-        window
-            .resolved_host_commands
-            .retain(|c| !matches!(c, OpenUrl(_)));
+        window.pending_host_commands.retain(kept);
+        window.resolved_host_commands.retain(kept);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
-            commands.retain(|c| !matches!(c, OpenUrl(_)));
+            commands.retain(kept);
         }
     }
 
