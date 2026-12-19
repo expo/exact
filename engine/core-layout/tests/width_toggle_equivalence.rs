@@ -1,7 +1,9 @@
 //! Differential equivalence and cache-hit tests for width-invariant text measurement
 //! across container width toggles (`LeafMemo.max_w`, `CoreLeaf::width_invariant_floor`).
 use exact_core::{
-    layout_seam::{Constraints, LayoutKind, MeasurePoints, SessionInputs, TextRequest},
+    layout_seam::{
+        Constraints, LayoutKind, LayoutOutput, MeasurePoints, SessionInputs, TextRequest,
+    },
     style_ir::{
         Display, FlexDirection, Selector, StyleIr, StyleOperand, StylePropId, StyleRule, StyleSite,
         StyleValue,
@@ -24,12 +26,9 @@ fn site(pairs: &[(StylePropId, StyleValue)]) -> StyleSite {
     StyleSite::new(StyleIr::compile(&rules).unwrap())
 }
 
-/// Deterministic point-space measurer. AppKit preserves pre lines at all
-/// widths. Other builds exercise Android's soft wrapping of pre text.
-/// - `pre`/`pre-wrap`/`pre-line` honor explicit `\n`
-/// - `line-clamp` caps height to `clamp` lines
-/// - `clamp == 1` + non-ASCII + finite width adds a 1pt fallback height delta (matching
-///   macOS `mayNeedFallback`) so any false cache reuse from `MaxContent` is caught immediately!
+/// AppKit preserves pre lines at every width. Other builds exercise Android's
+/// soft wrapping of pre text. A taller fallback face on a finite offer makes
+/// a mistaken intrinsic hit visible for a non-ASCII title.
 fn counting_measurer(counts: Rc<RefCell<BTreeMap<String, usize>>>) -> MeasurePoints {
     Rc::new(move |req: &TextRequest<'_>| {
         *counts.borrow_mut().entry(req.text.to_owned()).or_default() += 1;
@@ -197,18 +196,11 @@ fn build_workspace(
 const NOWRAP_TEXT: &str = "Single-line nowrap preview with ellipsis that stays one line even when wider than narrow pane widths";
 const PRE_TEXT: &str = "fn check(w: i32) -> bool {\n    w >= 0\n}";
 
-fn snapshot_rects(s: &CoreSession, h: &TreeHandles) -> Vec<(&'static str, [i32; 4], i32)> {
+fn snapshot(s: &CoreSession, h: &TreeHandles) -> Vec<(&'static str, LayoutOutput)> {
     let reader = s.reader();
     h.leaves
         .iter()
-        .map(|&(name, id)| {
-            let l = reader.get(id).unwrap().layout.unwrap();
-            (
-                name,
-                [l.rect.x, l.rect.y, l.rect.width, l.rect.height],
-                l.baseline,
-            )
-        })
+        .map(|&(name, id)| (name, reader.get(id).unwrap().layout.unwrap()))
         .collect()
 }
 
@@ -218,8 +210,7 @@ fn width_toggles_match_fresh_layout_bit_for_bit_and_skip_invariant_remeasure() {
     let (mut inc, h) = build_workspace(1280, true, 16, counts.clone());
     let count = |key: &str| counts.borrow().get(key).copied().unwrap_or(0);
     let height_of = |s: &CoreSession, id| s.reader().get(id).unwrap().layout.unwrap().rect.height;
-    // Note: "col_boundary" is 40 chars * 8pt = 320pt intrinsic width.
-    // Test sidebar open/closed + exact boundary widths (320, 319, 321, 160, 1280).
+    // At 8 points per character, the 40-character label wraps below 320 points.
     let steps = [
         (1280, false),
         (1280, true),
@@ -259,9 +250,9 @@ fn width_toggles_match_fresh_layout_bit_for_bit_and_skip_invariant_remeasure() {
         }
         let (fresh, fh) = build_workspace(w, open, 16, Rc::new(RefCell::new(BTreeMap::new())));
         assert_eq!(
-            snapshot_rects(&inc, &h),
-            snapshot_rects(&fresh, &fh),
-            "rect mismatch at width={w} open={open}"
+            snapshot(&inc, &h),
+            snapshot(&fresh, &fh),
+            "layout mismatch at width={w} open={open}"
         );
     }
 
@@ -283,7 +274,6 @@ fn width_toggles_match_fresh_layout_bit_for_bit_and_skip_invariant_remeasure() {
         );
     }
 
-    // Font-size & text edits must invalidate cached nowrap/pre metrics cleanly!
     let (_, nowrap_id) = h.leaves.iter().find(|&&(n, _)| n == "col_nowrap").unwrap();
     inc.turn(|t| {
         t.set_style_value(
