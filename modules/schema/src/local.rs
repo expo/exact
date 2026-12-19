@@ -9,7 +9,8 @@ pub mod media;
 
 mod apple;
 pub use apple::{
-    apple_access, apple_provider, bind_ios_calls, provider_interface, AppleAccess, AppleProvider,
+    apple_access, apple_provider, bind_ios_calls, provider_interface, AppleAccess,
+    AppleAccessError, AppleProvider,
 };
 mod linux;
 pub use linux::{linux_access, LinuxAccess};

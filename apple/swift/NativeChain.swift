@@ -1,18 +1,17 @@
 import UIKit
 
 @MainActor
-func watchOwnerEdge(_ content: SceneContent) {
+func watchOwnerEdge(_ content: UIView, changed: @escaping @MainActor () -> Void) {
   guard readsVerticalBarEdge else { return }
-  // The registration ends with this view. Resolve the current mount on delivery.
-  _ = FoldHost.observeBarEdge(content) { [weak content] in
-    if let content { content.host?.scheduleOwnerReport(content) }
-  }
+  _ = FoldHost.observeBarEdge(content, changed: changed)
 }
 
 @inline(__always) private func sampleTabSidebar<T: UIView>(_: T, _: UIViewController) -> UInt8 { 0 }
 
 @inline(__always) private func readAdjacentBar<T: UIViewController>(_: T, _: inout ExactNativeBand)
 {}
+
+@inline(__always) private func refreshPresentedDialog<T: UIViewController>(_: T) {}
 
 // Snapshot the hierarchy with the allocation, without loading offscreen controllers.
 @MainActor
@@ -29,6 +28,8 @@ func reportController(
     return exact_session_update_controller_chain(
       session, id, sample, left, right, keyboard, regions, &owner, 1)
   }
+  // A sheet reads its presenter even when UIKit leaves the sheet's own layout unchanged.
+  refreshPresentedDialog(controller)
   var entries: [ExactNativeBand] = []
   var current: UIViewController? = controller
   var tab: UITabBarController?

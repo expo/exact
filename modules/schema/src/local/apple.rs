@@ -32,12 +32,27 @@ pub struct AppleAccess {
     pub schemes: BTreeSet<String>,
 }
 
+#[derive(Debug)]
+pub struct AppleAccessError {
+    pub message: String,
+    pub missing_purpose: Option<&'static str>,
+}
+
+impl From<String> for AppleAccessError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            missing_purpose: None,
+        }
+    }
+}
+
 pub fn apple_access(
     app: &Path,
     id: &str,
     target: Target,
     required: &[GrantSpec],
-) -> Result<AppleAccess, String> {
+) -> Result<AppleAccess, AppleAccessError> {
     let mut result = AppleAccess::default();
     if required.is_empty() {
         return Ok(result);
@@ -48,7 +63,7 @@ pub fn apple_access(
         if let (Target::Ios, GrantSpec::Capability { name }) = (target, grant) {
             if matches!(name.as_str(), "fs.read" | "fs.write") {
                 if !permits_temporary_files(&manifest, name) {
-                    return Err(format!("{id} requires {name} app:/tmp in app.json grants"));
+                    return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
                 result.names.push(name.clone());
                 continue;
@@ -67,7 +82,7 @@ pub fn apple_access(
                     for value in items {
                         let scheme = value.as_str().unwrap_or_default().to_ascii_lowercase();
                         if !valid_scheme(&scheme) || matches!(scheme.as_str(), "http" | "https") {
-                            return Err(format!("{id} needs a custom callback scheme in app.json {field} for {name}"));
+                            return Err(format!("{id} needs a custom callback scheme in app.json {field} for {name}").into());
                         }
                         result.schemes.insert(scheme);
                     }
@@ -75,7 +90,8 @@ pub fn apple_access(
                 if result.schemes.is_empty() {
                     return Err(format!(
                         "{id} needs an app callback scheme in app.json {field} for {name}"
-                    ));
+                    )
+                    .into());
                 }
                 continue;
             }
@@ -88,8 +104,11 @@ pub fn apple_access(
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                format!("{id} requires a purpose for {name} in app.json apple.permissions.{key}")
+            .ok_or_else(|| AppleAccessError {
+                message: format!(
+                    "{id} requires a purpose for {name} in app.json apple.permissions.{key}"
+                ),
+                missing_purpose: Some(key),
             })?;
         result.purposes.insert(key.into(), purpose.into());
     }
@@ -113,7 +132,7 @@ pub fn apple_provider(
     id: &str,
     root: &Path,
     media_schema: fn() -> ModuleSchema,
-) -> Result<AppleProvider, String> {
+) -> Result<AppleProvider, AppleAccessError> {
     let recording = target == Target::Ios && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, sources) = if recording {
         let schema = recorder(plan, id, media_schema())?;
