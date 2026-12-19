@@ -425,8 +425,7 @@ final class MailLive: NSObject {
 
   private var settled: Bool {
     !list.isLiveScrolling && host.scrollReports.pending.isEmpty
-      && !host.scrollReports.settle.contains(list.nodeId)
-      && !host.scrollReports.skipped.contains(list.nodeId)
+      && host.scrollReports.due[list.nodeId] == nil
       && host.session.map { mailSessionSettled($0) } == true
   }
 

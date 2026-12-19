@@ -1,7 +1,6 @@
 import AppKit
 
-// AppKit exposes one inset per edge for both tracks. The vertical track
-// owns its two endpoints and the horizontal track owns the other two.
+// Vertical track endpoints use top and bottom. Horizontal endpoints use left and right.
 struct MacScrollPolicy: Equatable {
   var manual, automaticIndicators: Bool
   var content, track: NSEdgeInsets
@@ -31,8 +30,7 @@ struct MacWheelState {
   var momentumChained: Bool { parentIncarnation != nil }
 }
 
-/// A list's answer to a placement request, or with sequence 0 a notice of its gesture's
-/// input epoch. The offset is sampled when it is sent.
+/// Sequence zero signals a gesture epoch. Sample the clip when sending the answer.
 struct MacPlacementAnswer {
   weak var view: SceneScrollView?
   let node, generation, sequence, epoch, run: UInt32
@@ -58,8 +56,8 @@ final class MacScrollReports {
   var observer: CFRunLoopObserver?
   var needsFlushAfterDrain = false, flushingAfterDrain = false
   var quiet: [UInt32: (revision: UInt64, bounds: CGSize, lo: Double, hi: Double)] = [:]
-  var skipped = Set<UInt32>()
-  var settle = Set<UInt32>()
+  enum Settlement { case quiet, interactive }
+  var due: [UInt32: Settlement] = [:]
   var quietHitCount = 0, postedCount = 0
 
   // Recheck the new geometry on every revision, even if only a label changed.
@@ -91,8 +89,7 @@ func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Boo
   return reports.pending.isEmpty && reports.answers.isEmpty
 }
 
-/// What this view applied of its list's placement requests in one node generation
-/// (LLP 1172.002.001 D2, D3). A reused node starts afresh.
+/// Count displacement once per node generation (LLP 1172.002.001 D2, D3).
 struct MacAppliedPlacement {
   let generation: UInt32
   var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
@@ -117,14 +114,12 @@ extension SessionView {
     reports.pending.removeValue(forKey: id)
     reports.answers.removeAll { $0.node == id }
     reports.quiet.removeValue(forKey: id)
-    reports.skipped.remove(id)
-    reports.settle.remove(id)
+    reports.due.removeValue(forKey: id)
   }
 
   func armMacScrollFlush() {
     guard scrollReports.observer == nil else { return }
-    // A busy loop can skip sleep for several clip movements. Give the
-    // worker the latest offset before the next batch of sources in that case.
+    // A busy loop may skip sleep. Give the worker the latest clip before the next input.
     let activities: CFRunLoopActivity =
       macCoreOffMain ? [.beforeSources, .beforeWaiting] : .beforeWaiting
     let obs = CFRunLoopObserverCreateWithHandler(nil, activities.rawValue, false, 1_000_000) {
@@ -136,14 +131,11 @@ extension SessionView {
   }
 
   func flushMacScrollSettled(_ scroll: SceneScrollView) {
-    let id = scroll.nodeId
-    if scrollReports.skipped.contains(id) || scrollReports.settle.contains(id)
-      || scroll.movedGeneration != nil
-    {
+    if scrollReports.due[scroll.nodeId] != nil || scroll.movedGeneration != nil {
       enqueueMacScroll(scroll, allowQuiet: false, interactive: false)
       flushMacScrollReports(finishedOnly: true)
     }
-    // Re-hit-test hover/cursor once scrolling rests under a stationary pointer (`Exact2 Trap 31`).
+    // The pointer can stay still as the row beneath it changes.
     refreshPointerTarget()
   }
 
