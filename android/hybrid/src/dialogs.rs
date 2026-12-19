@@ -41,7 +41,7 @@ pub struct DialogHostState {
     pub(crate) open: Vec<(u32, u32)>,
     /// Live commanded dialog root IDs currently marked `FLAG_DIALOG_ROOT` on the wire (`P1`).
     pub(crate) hidden_roots: BTreeSet<u32>,
-    /// Last encoded `EXDG` snapshot emitted to Kotlin so unchanged frames emit 0 tail bytes (`P1`).
+    /// Cache only nonempty `EXDG` tables so removing the last dialog sends one clear.
     pub(crate) last_tail: Option<DialogTail>,
     /// Whether local dialog state changed and requires emitting a lightweight tail-only delta.
     pub(crate) pending_tail_sync: bool,
@@ -430,13 +430,7 @@ pub(crate) fn encode_dialog_tail(
     test_ids: &std::collections::HashMap<u32, String>,
     state: &mut DialogHostState,
 ) {
-    let empty_now = state.hidden_roots.is_empty() && state.open.is_empty();
-    let had_prior = state
-        .last_tail
-        .as_ref()
-        .is_some_and(|t| !t.dialogs.is_empty() || !t.open_stack.is_empty());
-    if empty_now && !had_prior {
-        state.last_tail = None;
+    if state.hidden_roots.is_empty() && state.open.is_empty() && state.last_tail.is_none() {
         state.projection_dirty = false;
         return;
     }
