@@ -54,6 +54,8 @@ struct PublishedMeta {
     wakelock: Option<exact_apple_session::WakeRecord>,
     #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
+    #[cfg(exact_delivery_check)]
+    delivery_check: bool,
     #[cfg(feature = "clipboard-writer")]
     clipboard: Vec<String>,
     #[cfg(not(exact_host_appkit))]
@@ -141,6 +143,8 @@ impl SharedClock {
 enum WorkerSignal {
     #[cfg(exact_button_metrics)]
     Buttons(exact_apple_session::button_metrics::Snapshot),
+    #[cfg(exact_delivery_check)]
+    Delivery(u8, u64, bool),
     Deadline(ArmedDeadline, f64),
     #[cfg(exact_wall_clock)]
     WallClock,
@@ -333,6 +337,10 @@ impl WorkerCore {
                     Ok(()) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
+                #[cfg(exact_delivery_check)]
+                Some(WorkerSignal::Delivery(status, seq, staged)) => {
+                    self.loaded.engine.delivery_checked(status, seq, staged)
+                }
                 Some(WorkerSignal::Deadline(arm, now_ms)) => {
                     self.loaded.engine.post_deadline(arm, now_ms)
                 }
@@ -1410,7 +1418,14 @@ pub unsafe extern "C" fn exact_worker_error(raw: *mut c_void, len: *mut usize) -
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_url(raw: *mut c_void, len: *mut usize) -> *const u8 {
     let s = &mut *raw.cast::<WorkerSession>();
-    s.output = s.worker.as_ref().and_then(|w| w.url()).unwrap_or_default();
+    if let Some(w) = &s.worker {
+        w.url_into(&mut s.output);
+    } else {
+        s.output.clear();
+    }
+    if s.output.capacity() > 512 && s.output.len() < 128 {
+        s.output.shrink_to(128);
+    }
     *len = s.output.len();
     s.output.as_ptr()
 }

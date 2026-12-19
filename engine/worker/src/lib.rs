@@ -343,6 +343,12 @@ impl<C> Mailbox<C> {
     pub fn url(&self) -> Option<String> {
         self.shared.state.lock().unwrap().url.clone()
     }
+    /// Reuse the host buffer, leaving it empty before the first publication.
+    pub fn url_into(&self, out: &mut String) {
+        let s = self.shared.state.lock().unwrap();
+        out.clear();
+        out.push_str(s.url.as_deref().unwrap_or_default());
+    }
     /// Taking individual fields does not rearm the wake: finish each host turn with `drain`.
     pub fn take_revision(&self) -> Result<Option<Revision>, String> {
         let mut s = self.shared.state.lock().unwrap();
@@ -961,6 +967,7 @@ fn publish<'a, E: Engine>(
     append(&mut s.published.work, work);
     append(&mut s.published.cancelled, cancelled);
     s.published.notifications.append(notifications);
+    trim_published_vec(notifications);
     let notify = available && !s.notified;
     #[cfg(test)]
     let notify = notify || (available && s.seed == tests::Seed::PerItem);

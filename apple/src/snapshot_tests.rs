@@ -972,6 +972,8 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let small = producer.next(make_tables(2, 1, 8, 0.)).unwrap().unwrap();
         assert_eq!(small.header.whole, 1);
         assert!(exact_snapshot_apply(snap, ptr::from_ref(&small).cast()));
+        // Check before the next read can replace an oversized buffer.
+        (*snap.cast::<Held>()).assert_compact();
         let _ = exact_snapshot_all(snap, &mut all_len);
         assert_eq!(all_len, 5);
         let _ = exact_snapshot_order(snap, &mut ord_len);
@@ -981,27 +983,6 @@ fn snapshot_delta_entries_dfs_all_and_post_burst_trim_hold() {
         let _ = exact_snapshot_entries(snap, &mut ent_len);
         assert_eq!(ent_len, 1);
 
-        let held = &*snap.cast::<Held>();
-        assert!(
-            held.entries.capacity() <= 64,
-            "entries cap={}",
-            held.entries.capacity()
-        );
-        assert!(
-            held.name.capacity() <= 256,
-            "name cap={}",
-            held.name.capacity()
-        );
-        assert!(
-            (*held.all.get()).capacity() <= 128,
-            "all cap={}",
-            (*held.all.get()).capacity()
-        );
-        assert!(
-            (*held.order.get()).capacity() <= 128,
-            "order cap={}",
-            (*held.order.get()).capacity()
-        );
         exact_snapshot_free(snap);
     }
 }

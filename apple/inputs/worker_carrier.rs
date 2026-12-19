@@ -218,6 +218,7 @@ pub unsafe extern "C" fn exact_worker_carrier_deliver(
             trim_deque(&mut s.pending_replies);
             match res {
                 Ok(()) => b"Accepted",
+                Err(Verdict::Ended) => b"Ended",
                 Err(v) => {
                     s.output = format!("{v:?}");
                     s.output.as_bytes()

@@ -11,13 +11,13 @@ pub struct Held {
     pub(crate) scene: Snapshot,
     grid: exact_scene::PixelGrid,
     stack: UnsafeCell<Vec<u32>>,
-    pub(crate) order: UnsafeCell<Vec<u32>>,
+    order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
-    pub(crate) all: UnsafeCell<Vec<u32>>,
+    all: UnsafeCell<Vec<u32>>,
     all_ready: Cell<bool>,
     modal_nodes: BTreeSet<u32>,
-    pub(crate) entries: Vec<Entry>,
-    pub(crate) name: String,
+    entries: Vec<Entry>,
+    name: String,
     error: String,
 }
 #[repr(C)]
@@ -86,6 +86,19 @@ fn trim_vec<T>(v: &mut Vec<T>, high: usize, keep: usize) {
 }
 
 impl Held {
+    #[cfg(test)]
+    pub(super) fn assert_compact(&mut self) {
+        assert!(self.name.capacity() <= 256);
+        assert!(self.entries.capacity() <= 64);
+        for buf in [
+            self.order.get_mut(),
+            self.all.get_mut(),
+            self.stack.get_mut(),
+        ] {
+            assert!(buf.capacity() <= 128);
+        }
+    }
+
     fn sync_applied(&mut self, r: &Revision) {
         self.name = String::new();
         self.update_modals(r);
@@ -145,7 +158,9 @@ impl Held {
         while let Some(id) = stack.pop() {
             visit();
             all.push(id);
-            stack.extend(self.scene.item(id).unwrap().children.iter().rev());
+            if let Some(item) = self.scene.item(id) {
+                stack.extend(item.children.iter().rev());
+            }
         }
         trim_vec(all, 128, 32);
         if stack.capacity() > 128 && stack.capacity() > all.len() * 4 {

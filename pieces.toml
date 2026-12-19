@@ -69,6 +69,7 @@ seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
 ceiling = 46250
 grow = [
+  [44, "Bind inline clearance to the local safe edges at sheet and direction boundaries (LLP 1263.000 D2)."],
   [2, "Preserve CSS fallbacks for the two logical bar widths (LLP 1263.000 D2)."],
   [19, "Bind local calls to the active resource and dispatch typed providers alongside browser module exports (LLP 1172.008.003 D2)."],
   [79, "Cancel idle streams and retire per-resource TypeScript calls while keeping local code out of legacy hosts (LLP 1172.008.003 D4)."],
@@ -1495,6 +1496,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [20, "Resolve inline insets before physical clipping and scroll credit (LLP 1263.000 D2)."],
   [24, "Resolve controller navigation widths in the reading direction before layout (LLP 1263.000 D2)."],
   [9, "Keep measured content in controller coordinates across static ancestors and recheck its origin on attachment and withdrawal (LLP 1245.000 S3)."],
   [76, "Read ordered text commands and drain them independently of collection dialogs (LLP 1231.000 D22)."],

@@ -105,6 +105,7 @@ impl Engine for BurstEngine {
     fn resize(&mut self, viewport: Viewport) -> Verdict {
         if viewport.width < 400. {
             self.url = "/compact".into();
+            self.pending_rev = Some(Revision::default());
         }
         Verdict::Accepted
     }
@@ -250,10 +251,14 @@ fn worker_queue_reclaims_burst_capacity_after_drain() {
         worker.post(Event::Back).unwrap();
     }
     let mid_cap = worker.mailbox.shared.state.lock().unwrap().queue.capacity();
-    assert!(mid_cap > QUEUE_TRIM_HIGH_WATER, "mid cap={mid_cap}");
+    assert!(mid_cap > QUEUE_TRIM_HIGH_WATER && mid_cap <= 2 * QUEUE_TRIM_HIGH_WATER);
     *gate.0.lock().unwrap() = false;
     gate.1.notify_all();
     flush(&worker);
+    assert_eq!(
+        worker.shared.state.lock().unwrap().queue.capacity(),
+        mid_cap
+    );
     for _ in 0..QUEUE_TRIM_IDLE_TURNS {
         worker.post(Event::Back).unwrap();
         flush(&worker);
@@ -375,10 +380,13 @@ fn url_updates_on_navigation_and_persists_across_acks_and_resizes() {
 #[test]
 fn resize_publishes_the_url_after_draining_input() {
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (wake, ready) = channel();
     let worker = Worker::start(
         4,
         move || BurstEngine::new(gate, channel().0, channel().0),
-        || {},
+        move || {
+            let _ = wake.send(());
+        },
     )
     .unwrap();
     worker
@@ -388,7 +396,7 @@ fn resize_publishes_the_url_after_draining_input() {
             font: 16.,
         })
         .unwrap();
-    flush(&worker);
+    ready.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(worker.url().as_deref(), Some("/compact"));
 }
 
