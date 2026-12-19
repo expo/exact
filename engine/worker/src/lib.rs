@@ -228,6 +228,20 @@ struct Shared<C> {
     state: Mutex<State<C>>,
     ready: Condvar,
 }
+impl<C> Shared<C> {
+    fn next_delivery(&self, completed: usize) -> Option<(Sequence, Call<C>)> {
+        let mut s = self.state.lock().unwrap();
+        if s.stopping || completed >= s.capacity {
+            return None;
+        }
+        let item = s
+            .queue
+            .pop_front_if(|(_, call)| matches!(call, Call::Deliver(..)))?;
+        s.active = Some(item.0);
+        self.ready.notify_all();
+        Some(item)
+    }
+}
 /// Cloneable publication access, independent of the handle's lifetime.
 /// Locks protect transfers only; engine calls and the wake never hold them.
 pub struct Mailbox<C> {
@@ -418,17 +432,17 @@ where
         let handle = std::thread::Builder::new()
             .name("exact.engine".into())
             .spawn(move || {
-                let mut delivered = Vec::new();
+                // Completed verdicts survive a panic in a later delivery.
+                let mut completed = Vec::new();
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let mut e = construct(Mailbox {
                         shared: thread.clone(),
                     });
-                    let mut single = Vec::new();
                     let publish =
                         |e: &mut E, notes: &mut Vec<Notification>, motion: Option<&Observation>| {
                             publish(&thread, e, notes, motion, &wake, &output)
                         };
-                    publish(&mut e, &mut single, None);
+                    publish(&mut e, &mut completed, None);
                     #[cfg(exact_host_appkit)]
                     let mut active_scroll: Option<Observation> = None;
                     loop {
@@ -457,7 +471,7 @@ where
                             }
                         };
                         let Some((sequence, call)) = next else {
-                            publish(&mut e, &mut single, None);
+                            publish(&mut e, &mut completed, None);
                             continue;
                         };
                         #[cfg(exact_host_appkit)]
@@ -496,46 +510,14 @@ where
                                     v
                                 }
                             }
-                            Call::Deliver(mut c, mut r) => {
-                                let mut seq = sequence;
-                                let mut seen = 0usize;
-                                loop {
-                                    seen += 1;
+                            Call::Deliver(..) => {
+                                let mut next = Some((sequence, call));
+                                while let Some((sequence, Call::Deliver(c, r))) = next {
                                     let verdict = e.deliver(&c, r);
-                                    let next = {
-                                        let mut s = thread.state.lock().unwrap();
-                                        delivered.push(Notification::Verdict {
-                                            sequence: seq,
-                                            verdict,
-                                        });
-                                        if s.stopping || seen >= s.capacity {
-                                            s.active = None;
-                                            None
-                                        } else if matches!(
-                                            s.queue.front(),
-                                            Some((_, Call::Deliver(..)))
-                                        ) {
-                                            let Some((next_seq, Call::Deliver(nc, nr))) =
-                                                s.queue.pop_front()
-                                            else {
-                                                unreachable!()
-                                            };
-                                            s.active = (next_seq != 0).then_some(next_seq);
-                                            thread.ready.notify_all();
-                                            Some((next_seq, nc, nr))
-                                        } else {
-                                            s.active = None;
-                                            None
-                                        }
-                                    };
-                                    let Some((next_seq, nc, nr)) = next else {
-                                        break;
-                                    };
-                                    seq = next_seq;
-                                    c = nc;
-                                    r = nr;
+                                    completed.push(Notification::Verdict { sequence, verdict });
+                                    next = thread.next_delivery(completed.len());
                                 }
-                                publish(&mut e, &mut delivered, None);
+                                publish(&mut e, &mut completed, motion.as_ref());
                                 continue;
                             }
                             Call::Resize(v) => e.resize(v),
@@ -545,28 +527,26 @@ where
                             Call::Acknowledge(a) => e.acknowledge(a),
                             Call::Refuse(a) => e.refuse(a),
                             Call::Open(url) => {
-                                single.push(Notification::Opened {
-                                    sequence,
-                                    result: e.open(&url),
-                                });
-                                publish(&mut e, &mut single, None);
+                                let result = e.open(&url);
+                                completed.push(Notification::Opened { sequence, result });
+                                publish(&mut e, &mut completed, None);
                                 continue;
                             }
                             Call::Sync(q, answer) => {
                                 let result = e.sync(q);
-                                publish(&mut e, &mut single, None);
+                                publish(&mut e, &mut completed, None);
                                 let _ = answer.send(result);
                                 continue;
                             }
                             Call::Turns(from, answer) => {
                                 let result = e.turns(from);
-                                publish(&mut e, &mut single, None);
+                                publish(&mut e, &mut completed, None);
                                 let _ = answer.send(result);
                                 continue;
                             }
                         };
-                        single.push(Notification::Verdict { sequence, verdict });
-                        publish(&mut e, &mut single, motion.as_ref());
+                        completed.push(Notification::Verdict { sequence, verdict });
+                        publish(&mut e, &mut completed, motion.as_ref());
                     }
                     while !e.retire_step() {
                         std::thread::yield_now();
@@ -574,7 +554,14 @@ where
                 }));
                 let mut s = thread.state.lock().unwrap();
                 s.stopping = true;
-                s.published.notifications.extend(delivered);
+                // A panic during publication can leave the last completed call active.
+                if let Some(
+                    Notification::Verdict { sequence, .. } | Notification::Opened { sequence, .. },
+                ) = completed.last()
+                {
+                    s.active = s.active.filter(|n| n != sequence);
+                }
+                s.published.notifications.append(&mut completed);
                 let mut unrun: Vec<_> = s.active.take().into_iter().collect();
                 let queued = std::mem::take(&mut s.queue);
                 unrun.extend(queued.iter().filter_map(|(n, _)| (*n != 0).then_some(*n)));
@@ -921,20 +908,20 @@ fn publish<E: Engine>(
     let cancelled = e.take_cancelled();
     let host_output = output(e);
     let url = e.url();
-    let is_actionable = |n: &Notification| match n {
-        Notification::Verdict { verdict, .. } => !matches!(
-            verdict,
-            Verdict::Accepted | Verdict::Queued | Verdict::Idle | Verdict::Dropped
-        ),
-        Notification::Opened { .. } | Notification::Stopped { .. } => true,
-    };
     let mut s = shared.state.lock().unwrap();
-    #[cfg(not(test))]
-    let actionable = notifications.iter().any(is_actionable);
-    #[cfg(test)]
-    let actionable = notifications
-        .iter()
-        .any(|n| is_actionable(n) && !tests::quiet_delay(s.seed, Some(n)));
+    let actionable = notifications.iter().any(|note| {
+        #[cfg(test)]
+        if tests::quiet_delay(s.seed, Some(note)) {
+            return false;
+        }
+        !matches!(
+            note,
+            Notification::Verdict {
+                verdict: Verdict::Accepted | Verdict::Queued | Verdict::Idle | Verdict::Dropped,
+                ..
+            }
+        )
+    });
     s.active = None;
     s.in_turn = false;
     #[cfg(any(test, exact_geometry_observers))]
@@ -963,7 +950,7 @@ fn publish<E: Engine>(
     }
     s.published.work.extend(work);
     s.published.cancelled.extend(cancelled);
-    s.published.notifications.extend(notifications.drain(..));
+    s.published.notifications.append(notifications);
     let notify = available && !s.notified;
     #[cfg(test)]
     let notify = notify || (available && s.seed == tests::Seed::PerItem);

@@ -178,10 +178,10 @@ fn take_fixtures(rx: &Mutex<Option<Vec<u8>>>) -> Option<Faults> {
 
 impl WorkerCore {
     fn settle_and_forget(&mut self) {
-        let now = self.loaded.now();
-        self.loaded.settle(now);
+        self.loaded.settle(self.loaded.now());
         self.loaded.forget_turns(self.loaded.next_turn_index());
     }
+
     fn finish_deliveries(&mut self, refresh: bool) {
         if std::mem::take(&mut self.delivery_pending) {
             self.settle_and_forget();
@@ -190,6 +190,7 @@ impl WorkerCore {
             }
         }
     }
+
     fn new_input(&mut self) {
         #[cfg(any(exact_host_appkit, test))]
         self.recovery.resume();
@@ -388,10 +389,9 @@ impl Engine for WorkerCore {
     }
 
     fn deliver(&mut self, capability: &Self::Capability, reply: Reply) -> Verdict {
-        if !std::mem::replace(&mut self.delivery_pending, true) {
-            self.new_input();
-            self.advance_loader_clock();
-        }
+        self.delivery_pending = true;
+        self.new_input();
+        self.advance_loader_clock();
         #[cfg(exact_mac_modules)]
         if let Some(answer) = capability.module {
             return self.deliver_module(answer, reply);
