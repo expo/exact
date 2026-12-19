@@ -1,21 +1,30 @@
 extension MacImageLoader {
   @MainActor static func checkAppFiles() throws {
     let manager = FileManager.default
-    // The temporary directory sits behind the /var alias, as `app:/tmp` does.
-    let base = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = ProcessInfo.processInfo.environment["EXACT_IMAGE_TEST_DIR"]
+    let parent = directory.map { URL(fileURLWithPath: $0) } ?? manager.temporaryDirectory
+    let base = parent.appendingPathComponent(UUID().uuidString)
     defer { try? manager.removeItem(at: base) }
     let loader = MacImageLoader()
-    loader.appRoots = [:]
-    for root in ["data", "cache", "tmp"] { loader.appRoots[root] = (base.path, "/app/\(root)/") }
+    let id = "org.example.app"
+    let support = base.appendingPathComponent("Library/Application Support/\(id)/data/d")
+    let cache = base.appendingPathComponent("Library/Caches/\(id)/cache/d")
+    let tmp = base.appendingPathComponent("tmp/\(id)/d")
+    let outside = base.appendingPathComponent("outside")
     let png = try Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
-    for dir in ["app/data/d", "app/cache/d", "app/tmp/d", "outside"] {
-      let url = base.appendingPathComponent(dir)
+    for url in [support, cache, tmp, outside] {
       try manager.createDirectory(at: url, withIntermediateDirectories: true)
       try png.write(to: url.appendingPathComponent("a b.png"))
     }
+    // Exercise a system alias even when the test directory has a canonical path.
+    let alias = base.appendingPathComponent("alias")
+    try manager.createSymbolicLink(
+      at: alias, withDestinationURL: base.appendingPathComponent("tmp"))
+    loader.appFiles = ImagePixels.AppFiles(home: base.path, mac: (id, alias.path))
+    let pixels = CGSize(width: 10, height: 10)
     func load(_ name: String) -> Result<MacLoadedImage, Error> {
       var result: Result<MacLoadedImage, Error>?
-      loader.loadBundledAsset(name, pixels: CGSize(width: 40, height: 40), scale: 1) {
+      loader.loadBundledAsset(name, pixels: pixels, fit: 2) {
         result = $0
       }
       precondition(result != nil || loader.hasPendingLoads, "an app file read is not pending")
@@ -30,14 +39,26 @@ extension MacImageLoader {
         error.code == code
       else { preconditionFailure("\(name) was not refused with \(domain) \(code)") }
     }
-    for root in ["data", "cache", "tmp"] {
-      let image = try load("app:/\(root)/d/a b.png").get()
-      precondition(image.natural == CGSize(width: 40, height: 20) && !image.decodedOnMain)
+    for invalid in ["", ".", "..", "a/b"] {
+      let files = ImagePixels.AppFiles(home: base.path, mac: (invalid, alias.path))
+      precondition(files.root("tmp") == nil, "invalid bundle identifier")
     }
-    precondition(!loader.hasPendingLoads)
+    for root in ["data", "cache", "tmp"] {
+      let name = "app:/\(root)/d/a b.png"
+      guard case .success(let image) = load(name) else {
+        preconditionFailure("could not load \(name)")
+      }
+      precondition(image.natural == CGSize(width: 40, height: 20) && !image.decodedOnMain)
+      precondition(image.cgImage.width == 10 && image.cgImage.height == 5)
+    }
+    precondition(!loader.hasPendingLoads && loader.decoded.isEmpty && loader.session == nil)
 
     let name = "app:/data/d/a b.png"
-    let path = base.appendingPathComponent("app/data/d/a b.png")
+    let path = support.appendingPathComponent("a b.png")
+    try manager.createSymbolicLink(
+      at: support.appendingPathComponent("inside.png"), withDestinationURL: path)
+    refused("app:/data/d/inside.png", NSPOSIXErrorDomain, Int(ELOOP))
+    refused("app:/data/d", NSCocoaErrorDomain, CocoaError.fileReadCorruptFile.rawValue)
     var shown: [CGSize?] = []
     let view = SceneImageView(nodeId: 4, frame: NSMakeRect(0, 0, 40, 20))
     view.configure(
@@ -59,12 +80,19 @@ extension MacImageLoader {
       replacement, "public.png" as CFString, 1, nil)!
     CGImageDestinationAddImage(destination, wide, nil)
     precondition(CGImageDestinationFinalize(destination))
+    // Finish the first read but keep its delivery queued until after the second request.
+    var first: CGSize?
+    loader.loadBundledAsset(name, pixels: pixels, fit: 2) { first = try! $0.get().natural }
+    loader.diskQueue.sync {}
     try (replacement as Data).write(to: path, options: .atomic)
     let replaced = try load(name).get()
+    precondition(first == CGSize(width: 40, height: 20))
     precondition(replaced.natural == CGSize(width: 30, height: 10), "a replaced file stayed cached")
     let large = try FileHandle(forWritingTo: path)
-    try large.truncate(atOffset: UInt64(ImagePixels.encodedLimit) + 1)
+    try large.truncate(atOffset: 16 * 1024 * 1024 + 1)
     try large.close()
+    refused(name, NSCocoaErrorDomain, CocoaError.fileReadCorruptFile.rawValue)
+    try Data().write(to: path)
     refused(name, NSCocoaErrorDomain, CocoaError.fileReadCorruptFile.rawValue)
     try Data("invalid".utf8).write(to: path)
     refused(name, "image header cannot be decoded", 1)
@@ -79,23 +107,20 @@ extension MacImageLoader {
     ] {
       refused(invalid, NSCocoaErrorDomain, CocoaError.fileReadInvalidFileName.rawValue)
     }
-    let outside = base.appendingPathComponent("outside")
     try manager.createSymbolicLink(
       at: path, withDestinationURL: outside.appendingPathComponent("a b.png"))
     try manager.createSymbolicLink(
-      at: base.appendingPathComponent("app/data/d/link"), withDestinationURL: outside)
+      at: support.appendingPathComponent("link"), withDestinationURL: outside)
     for escaped in [name, "\(dir)/link/a b.png"] {
       refused(escaped, NSCocoaErrorDomain, CocoaError.fileReadNoPermission.rawValue)
     }
 
-    let own = MacImageLoader.appRoots("org.example.app")
-    let support = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    let caches = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-    for (root, folder) in [("data", support), ("cache", caches)] {
-      let (base, under) = own[root]!
-      let expected = folder.appendingPathComponent("org.example.app/\(root)/").path + "/"
-      precondition(base + under == expected, "\(root) is outside the app's own folder")
+    let container = ImagePixels.AppFiles(home: base.path, mac: nil)
+    for (root, path) in [
+      ("data", "/Library/Application Support/data/"), ("cache", "/Library/Caches/cache/"),
+      ("tmp", "/tmp/"),
+    ] {
+      precondition(container.root(root)! == (base.path, path))
     }
-    precondition(own.count == 3 && own["tmp"]! == (NSTemporaryDirectory(), "/org.example.app/"))
   }
 }

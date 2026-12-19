@@ -16,11 +16,14 @@ enum ImagePixels {
     return max(1, ceil(longest * min(1, factor)))
   }
 
-  static func decode(
-    _ data: Data, pixels: CGSize, fit: UInt32, allowFullImage: Bool = false
-  ) throws -> (CGImage, CGSize) {
-    let source = CGImageSourceCreateWithData(
+  static func source(_ data: Data) -> CGImageSource? {
+    CGImageSourceCreateWithData(
       data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+  }
+
+  static func decode(
+    _ source: CGImageSource?, pixels: CGSize, fit: UInt32, allowFullImage: Bool = false
+  ) throws -> (CGImage, CGSize) {
     return try decode(source, allowFullImage: allowFullImage) {
       longestEdge($0, pixels: pixels, fit: fit)
     }
@@ -55,50 +58,66 @@ enum ImagePixels {
     return (cg, natural)
   }
 
-  // An `app:/data/…`, `app:/cache/…` or `app:/tmp/…` source names a file the app keeps under
-  // one of its own roots (LLP 1069.002 D7), read up to the size of a network image. `root` maps
-  // a root's name to a directory the system has and the path under it. On iOS the roots are in
-  // the app's container. On macOS they are in the folders named by the bundle identifier, where
-  // the host keeps the app's other state: Application Support, Caches and the temporary
-  // directory. Paths are literal filesystem components. Split on bytes so a combining mark
-  // cannot hide a separator.
-  static func appFile(_ name: String, root: (String) -> (base: String, under: String)?) throws
-    -> Data
-  {
-    let parts = name.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
-      .map { String(decoding: $0, as: UTF8.self) }
-    guard parts.count >= 3, parts[0] == "app:",
-      !name.utf8.contains(0), !name.utf8.contains(UInt8(ascii: "\\")),
-      !name.utf8.contains(UInt8(ascii: "%")),
-      parts.dropFirst(2).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-      let root = root(parts[1])
-    else { throw CocoaError(.fileReadInvalidFileName) }
+  // UIKit uses the app container. AppKit also needs the bundle identifier in each root.
+  struct AppFiles {
+    let home: String
+    let mac: (id: String, temporary: String)?
 
-    // Resolve a system alias such as /var before opening anything under the root.
-    guard let base = realpath(root.base, nil) else {
-      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    func root(_ name: String) -> (base: String, under: String)? {
+      if let mac {
+        let id = mac.id
+        guard !id.isEmpty, id != ".", id != "..", !id.utf8.contains(0),
+          !id.utf8.contains(UInt8(ascii: "/"))
+        else { return nil }
+      }
+      let folder = mac.map { "\($0.id)/" } ?? ""
+      switch name {
+      case "data": return (home, "/Library/Application Support/\(folder)data/")
+      case "cache": return (home, "/Library/Caches/\(folder)cache/")
+      case "tmp":
+        if let mac { return (mac.temporary, "/\(folder)") }
+        return (home, "/tmp/")
+      default: return nil
+      }
     }
-    let dir = String(cString: base) + root.under
-    free(base)
-    let path = dir + parts.dropFirst(2).joined(separator: "/")
-    guard let resolved = realpath(path, nil) else {
-      throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+
+    func source(_ name: String) throws -> CGImageSource? {
+      // Split literal bytes so a combining mark cannot hide a separator.
+      let parts = name.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+        .map { String(decoding: $0, as: UTF8.self) }
+      guard parts.count >= 3, parts[0] == "app:",
+        !name.utf8.contains(0), !name.utf8.contains(UInt8(ascii: "\\")),
+        !name.utf8.contains(UInt8(ascii: "%")),
+        parts.dropFirst(2).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+        let root = root(parts[1])
+      else { throw CocoaError(.fileReadInvalidFileName) }
+
+      // Resolve system aliases such as /var only in the base directory.
+      guard let base = realpath(root.base, nil) else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+      }
+      let dir = String(cString: base) + root.under
+      free(base)
+      let path = dir + parts.dropFirst(2).joined(separator: "/")
+      guard let resolved = realpath(path, nil) else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+      }
+      defer { free(resolved) }
+      guard String(cString: resolved).utf8.starts(with: dir.utf8) else {
+        throw CocoaError(.fileReadNoPermission)
+      }
+      // A component can change after realpath. Refuse links throughout the open and hand ImageIO
+      // bytes from that descriptor so it never reopens a mutable path.
+      let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+      guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+      let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+      defer { try? file.close() }
+      var info = stat()
+      guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+        info.st_size > 0, info.st_size <= encodedLimit,
+        let data = try file.read(upToCount: Int(info.st_size)), data.count == Int(info.st_size)
+      else { throw CocoaError(.fileReadCorruptFile) }
+      return ImagePixels.source(data)
     }
-    defer { free(resolved) }
-    guard String(cString: resolved).utf8.starts(with: dir.utf8) else {
-      throw CocoaError(.fileReadNoPermission)
-    }
-    // A component can change after realpath. Refuse links throughout the open and hand ImageIO
-    // bytes from that descriptor so it never reopens a mutable path.
-    let fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
-    guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    defer { try? file.close() }
-    var info = stat()
-    guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-      info.st_size > 0, info.st_size <= encodedLimit,
-      let data = try file.read(upToCount: Int(info.st_size)), data.count == Int(info.st_size)
-    else { throw CocoaError(.fileReadCorruptFile) }
-    return data
   }
 }

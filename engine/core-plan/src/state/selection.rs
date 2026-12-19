@@ -4,6 +4,20 @@ use crate::vocab::no_std_prelude::*;
 use exact_core::layout_seam::LayoutDriver;
 use exact_plan::{Opcode, Plan};
 
+pub(super) fn event_args(
+    kind: exact_plan::EventKind,
+    args: &[exact_plan::Value],
+    remaining: usize,
+) -> &[exact_plan::Value] {
+    use exact_plan::EventKind::*;
+    match kind {
+        Pointerdown | Pointermove | Pointerup if remaining == 0 => &[],
+        #[cfg(exact_geometry_observers)]
+        Resize | Intersect => &args[..args.len().min(remaining)],
+        _ => args,
+    }
+}
+
 pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {
     let [op, a, b, c, d, ret] = *body else {
         return None;
@@ -11,8 +25,7 @@ pub fn direct(body: &[u8], load: Opcode) -> Option<u32> {
     (op == load as u8 && ret == Opcode::Return as u8).then(|| u32::from_le_bytes([a, b, c, d]))
 }
 
-/// Whether a plan needs a session; `opcodes` is the links' admitted opcode names.
-pub fn needs_session(p: &Plan, usage: &crate::Counts, opcodes: fn(&str) -> bool) -> bool {
+fn session_tables(p: &Plan) -> bool {
     !p.regions.is_empty()
         || !p.component_defs.is_empty()
         || !p.component_uses.is_empty()
@@ -21,6 +34,30 @@ pub fn needs_session(p: &Plan, usage: &crate::Counts, opcodes: fn(&str) -> bool)
         || !p.actions.is_empty()
         || !p.derives.is_empty()
         || !p.timers.is_empty()
+}
+
+/// Admission and the link generator use the same proof. The only box
+/// must be a text leaf with no authored style or changing content.
+pub fn plain_text_root(p: &Plan) -> bool {
+    use crate::vocab::{NodeType, PropId};
+    if p.nodes.len() != 1 || session_tables(p) || p.router.is_some() {
+        return false;
+    }
+    let root = p.node(exact_plan::NodesId(0));
+    root.node_type == NodeType::Text as u8
+        && root.handlers.is_empty()
+        && root.bindings.len == 1
+        && root.bindings.iter().all(|id| {
+            let b = p.binding(id);
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == PropId::Text as u16
+                && direct(&p.code_at(b.expr), Opcode::Str).is_some()
+        })
+}
+
+/// Whether a plan needs a session; `opcodes` is the links' admitted opcode names.
+pub fn needs_session(p: &Plan, usage: &crate::Counts, opcodes: fn(&str) -> bool) -> bool {
+    session_tables(p)
         || usage.keys().any(|key| match key.split_once('.') {
             Some(("prop", name)) => name != "text",
             Some(("opcode", name)) => !matches!(name, "Str" | "Number" | "Return") && opcodes(name),
