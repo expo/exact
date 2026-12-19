@@ -327,6 +327,13 @@ const hold = (tab, prototype, method, flag, skip = 0) => tab.evaluate(([prototyp
 }, [prototype, method, flag, skip]);
 const release = (tab, flag) => tab.evaluate(flag => window['release' + flag](), flag);
 const waiting = (tab, flag) => tab.waitForFunction(flag => window[flag] === true, flag, {timeout: patience});
+// Resolves once `tab` has received `count` more session answers: one for each account reader
+// when another tab's first confirmation makes it read the session again.
+function sessionAnswers(tab, count) {
+  return tab.waitForEvent('response', {
+    predicate: response => new URL(response.url()).pathname === '/auth/session' && --count === 0, timeout: patience,
+  });
+}
 
 async function signInAs(tab, subject) {
   backend.next = subject;
@@ -393,10 +400,8 @@ const scenario = development => async (context, violations) => {
   assert.deepEqual(await account(tab, 'list'), ['note-1']);
   assert.equal(await account(tab, 'read', 'note-1'), 'Alice: groceries');
   assert.deepEqual(await directories(tab), [partitionOf('alice')]);
-  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
   const other = await openTab(context, violations);
   await until(other, 'signed-in');
-  await rechecked;
   await hold(tab, 'FileSystemWritableFileStream', 'write', 'Write');
   const writing = settled(tab, 'write', 'note-2', 'Alice: late');
   await waiting(tab, 'Write');
@@ -412,10 +417,9 @@ const scenario = development => async (context, violations) => {
   assert.equal(await writing, 'refused: signed out');
   backend.hold.release();
   backend.hold = null;
-  // The first tab also retired a read when its peer confirmed the session.
+  // The held profile requests were the only app requests in flight.
   const apps = each => each.dropped.filter(path => path.startsWith('/api/'));
-  assert.equal(await (await rechecked).response(), null);
-  assert.deepEqual([apps(tab), apps(other)], [['/api/me', '/api/me'], ['/api/me']]);
+  assert.deepEqual([apps(tab), apps(other)], [['/api/me'], ['/api/me']]);
   assert.equal(await account(tab, 'partition'), null);
   assert.equal(await tab.getByTestId('profile').count(), 0);
   // 4. Bob signs in through the redirect flow and sees nothing of Alice's; the other tab
@@ -471,11 +475,10 @@ const switching = async (context, violations) => {
   await tab.unroute('**/auth/session');
   await tab.reload();
   await opened(tab, partitionOf('alice'));
-  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
+  const verified = sessionAnswers(tab, 2);
   const other = await openTab(context, violations);
   await until(other, 'alice', 'subject');
-  await rechecked;
-  await opened(tab, partitionOf('alice'));
+  await verified;
   const asked = [];
   await tab.route('**/auth/session', route => { asked.push(route); });
   await hold(tab, 'Blob', 'text', 'Read');
@@ -519,9 +522,9 @@ const leaving = async (context, violations) => {
   await signInAs(tab, 'alice');
   await until(tab, 'alice', 'greeting');
   await until(tab, 'alice', 'profile');
-  const rechecked = tab.waitForRequest('**/api/me', {timeout: patience});
+  const verified = sessionAnswers(tab, 2);
   const peer = await openTab(context, violations);
-  await rechecked;
+  await verified;
   await until(peer, 'alice', 'greeting');
   await until(peer, 'alice', 'profile');
   await account(tab, 'write', 'note-1', 'Alice: groceries');
@@ -791,6 +794,7 @@ const routed = async (context, violations) => {
   // A direct entry waits for the session, then sends both reads with its cookie.
   const mark = backend.asked.length;
   let session = held();
+  const verified = sessionAnswers(tab, 1);
   const peer = await openTab(context, violations, '/profile', async page => {
     await page.addInitScript(() => {
       const send = window.fetch;
@@ -807,6 +811,7 @@ const routed = async (context, violations) => {
   session.release();
   await until(peer, 'first', 'profile');
   assert.equal(backend.askedSince(mark, '/api/me').at(-1).subject, 'first');
+  await verified;
 
   // A cached document may miss a login change while it is suspended.
   await peer.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true})));
@@ -1170,8 +1175,105 @@ async function confined(context, violations) {
   }
 }
 
+// A document that opens under the same login leaves this tab's draft and outstanding write
+// alone. Under the same subject with a new generation this tab's session read fences it. Under
+// another subject this tab is fenced before its session read answers.
+async function arriving(context, violations) {
+  await install(context, 'first');
+  const tab = await openTab(context, violations, '/profile', observe);
+  await until(tab, 'first', 'profile');
+  await pressed(tab, 'copy');
+  await until(tab, 'first', 'draft');
+  const write = backend.write = {...held(), started: held()};
+  await pressed(tab, 'save');
+  await write.started.promise;
+  const verified = sessionAnswers(tab, 1);
+  const same = await openTab(context, violations);
+  await until(same, 'first', 'greeting');
+  await verified;
+  write.release();
+  await until(tab, 'first', 'saved');
+  assert.equal(await text(tab, 'draft'), 'first', 'a tab opening cleared the draft');
+  await same.close();
+
+  await install(context, 'first');
+  const again = await openTab(context, violations);
+  await until(again, 'first', 'greeting');
+  await until(tab, '', 'draft');
+  await until(tab, 'first', 'profile');
+  await again.close();
+
+  await install(context, 'second');
+  const session = held();
+  await tab.route('**/auth/session', async route => { await session.promise; await route.continue(); });
+  const mark = backend.asked.length;
+  const other = await openTab(context, violations);
+  await until(other, 'second', 'greeting');
+  await until(tab, '', 'profile');
+  session.release();
+  await until(tab, 'second', 'profile');
+  assert.deepEqual(backend.asked.slice(mark).filter(call => call.claimed && !call.matches), [], 'sent stale work');
+  assert.deepEqual(await privateFrames(tab), [], 'mixed accounts');
+}
+
+// Back, Forward and a restored document follow the rules of a direct entry. A visit read
+// under a login that has since changed is rejected. A restored document shows nothing
+// private and reads nothing before the session confirms the login.
+async function restored(context, violations) {
+  await install(context, 'first');
+  const tab = await openTab(context, violations, '/', async page => {
+    await observe(page);
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      window.reads = [];
+      window.fetch = (url, options) => {
+        window.reads.push(new URL(url, location).pathname);
+        return send(url, options);
+      };
+    });
+  });
+  await until(tab, 'first', 'greeting');
+  await pressed(tab, 'open');
+  await until(tab, 'first', 'profile');
+  await tab.goBack();
+  await until(tab, 'home', 'route');
+  await install(context, 'second');
+  const stale = tab.waitForResponse('**/api/me', {timeout: patience});
+  await tab.goForward();
+  assert.equal((await stale).status(), 409, 'stale visit read');
+  await until(tab, 'second', 'profile');
+  await until(tab, 'second', 'greeting');
+  await tab.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true})));
+  assert.deepEqual(await Promise.all(['subject', 'greeting', 'profile'].map(id => text(tab, id))), ['', '', ''],
+    'cached a private answer');
+  await install(context, 'third');
+  const session = held();
+  await tab.route('**/auth/session', async route => { await session.promise; await route.continue(); });
+  const asking = tab.waitForRequest('**/auth/session', {timeout: patience});
+  await tab.evaluate(() => { window.reads = []; dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true})); });
+  await asking;
+  assert.deepEqual(await tab.evaluate(() => window.reads), ['/auth/session'], 'read before confirmation');
+  session.release();
+  await until(tab, 'third', 'profile');
+  await until(tab, 'third', 'greeting');
+  assert.equal(backend.accepted.filter(call => !call.matches).length, 0, 'applied stale work');
+  assert.deepEqual(await privateFrames(tab), [], 'mixed accounts');
+}
+
+// Without Web Locks a tab cannot place its session read after another tab's account POST: it
+// reports that and asks nothing.
+async function lockless(context, violations) {
+  const tab = await openTab(context, violations, '/', page => page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'locks', {get: () => undefined});
+  }));
+  await until(tab, 'error');
+  assert.match(await text(tab, 'error'), /Web Locks/);
+  assert.deepEqual(backend.asked.filter(call => api(call) || call.path.startsWith('/auth/')), []);
+}
+
 const generationCases = {redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
-  signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined};
+  signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined,
+  arriving, restored, lockless};
 
 test('login comparison precedes the handler and preserves application conflicts', async () => {
   const user = login('first');
@@ -1264,7 +1366,7 @@ for (const engine of Object.keys(engines)) {
     [staleSignOut, edit(), bypass, /stale action/],
     [plainSignOut, edit(), bypass, /stale action/],
     [signedOut, edit(), bypass, /signed-out read reached the handler/],
-    [staleSession, edit('login===accountRejected||', ''), [], /retried rejected login/],
+    [staleSession, edit('if(login===accountRejected)throw', 'if(false)throw'), [], /retried rejected login/],
     [cachedAnswer, edit('else if(value!==request.login)', 'else if(false)'), [], /cached answer escaped/],
     [missingAnswer, edit('else if(value!==request.login)', 'else if(value&&value!==request.login)'), [], /cached answer escaped/],
     [conflict, edit('else if(value!==request.login)', 'else if(response.status===409||value!==request.login)'), [], /Timeout/],
@@ -1274,6 +1376,14 @@ for (const engine of Object.keys(engines)) {
     [missingSession, edit('if(!value||!', 'if(!', 'request.login=value;', "request.login=value||'a'.repeat(22);"),
       [], /sent before Exact-Login/],
     [confined, edit('accountLogin=login;', 'accountLogin=login;localStorage.setItem("leak",login);'), [], /generation escaped/],
+    [arriving, edit('if(!accountHold&&data.subject===accountSubject){accountVerify=true;return accountAsk();}', ''), [], /Timeout|cleared the draft/],
+    [arriving, edit('accountVerify=true;return accountAsk();', 'return;'), [], /Timeout/],
+    [arriving, edit('if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}', ''), [], /Timeout/],
+    [arriving, edit('if(!accountHold&&data.subject===accountSubject){', 'if(!accountHold){'), [], /Timeout/],
+    [lockless, edit('(locks?locks.request(', '(true?locks.request('), [], /Timeout/],
+    [restored, edit(), bypass, /stale visit read/],
+    [restored, edit('else turn(()=>accountFence());', ''), [], /cached a private answer/],
+    [restored, edit('if(e.persisted){accountPaused=false;accountAsk();}', ''), [], /Timeout/],
   ];
   for (const [i, [body, page, weakened, named]] of generationSeeds.entries()) {
     for (const dev of [false, true]) {

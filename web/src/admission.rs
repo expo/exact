@@ -396,14 +396,20 @@ pub(crate) fn account_sources(
     manifest: &serde_json::Value,
 ) -> Result<(), Box<Diagnostic>> {
     if matches!(contract::web_auth(manifest), Ok(Some(_))) {
+        // Without an account operation the page carries no account runtime and sends no cookie.
+        if plan.account_call().is_none() {
+            return Ok(());
+        }
+        // The runtime sets the login generation itself, on requests whose answers it can check
+        // (LLP 1172.009 E5).
         if plan.fetches.iter().any(|f| {
             plan.fetch_parts(f.headers)
                 .any(|(name, _)| name.eq_ignore_ascii_case("Exact-Login"))
         }) {
             return Err(refusal(
                 STATIC,
-                "Exact-Login is reserved for auth.web",
-                "Remove the source header",
+                "the `Exact-Login` header is reserved: `auth.web` sets it on every request to the page's origin",
+                "Remove the `Exact-Login` header from the source",
             )
             .into());
         }
@@ -411,12 +417,11 @@ pub(crate) fn account_sources(
             .get("event_streams")
             .and_then(serde_json::Value::as_object)
             .is_some_and(|streams| !streams.is_empty())
-            || plan.resources.iter().any(|r| r.reader)
         {
             return Err(refusal(
                 STATIC,
-                "auth.web cannot confirm Exact-Login for event_streams or streaming readers",
-                "Use a one-shot HTTP source",
+                "`event_streams` cannot confirm `Exact-Login`, which `auth.web` requires of every answer",
+                "Remove `event_streams`, or read the same data through a declared HTTP source",
             )
             .into());
         }

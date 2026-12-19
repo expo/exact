@@ -236,6 +236,10 @@ fn a_page_without_web_sign_in_carries_no_account_runtime() {
             assert!(!page.contains(text), "{text}");
         }
     }
+    // A header a cookie session reserves stays the author's here: the page sends no cookie.
+    for page in publish(&unconfirmed(&plain).0, COOKIE_MANIFEST) {
+        assert!(page.unwrap().contains("eXaCt-LoGiN"));
+    }
 }
 
 /// An endpoint on another origin, under a script or data scheme, or outside its path is
@@ -449,12 +453,29 @@ fn cookie_account_replies_keep_the_raw_record_with_retained_numeric_rows() {
     }
 }
 
-#[test]
-fn cookie_sessions_require_a_source_that_can_confirm_the_login() {
+/// `source` with a declared `Exact-Login` header, `source` with an event stream's handler,
+/// and the manifest that declares that stream.
+fn unconfirmed(source: &str) -> (String, String, String) {
     let mut streams: serde_json::Value = serde_json::from_str(COOKIE_MANIFEST).unwrap();
     streams["event_streams"] = serde_json::json!({"hello":{"on_event":"record"}});
+    let reserved = source.replace(
+        "source greeting() -> Profile:",
+        "source greeting() -> Profile:\n  header \"eXaCt-LoGiN\" \"none\"",
+    );
+    let callbacks = source.replace(
+        "component Notebook:",
+        "component Notebook:\n  action record:\n    refresh hello",
+    );
+    assert!(reserved != source && callbacks != source);
+    (reserved, callbacks, streams.to_string())
+}
+
+/// A cookie session binds every request to the login generation (LLP 1172.009 E5): the build
+/// refuses a source that sets the reserved header itself and a transport whose answers cannot
+/// confirm it. Contract has no source form for the other transports that carry no header.
+#[test]
+fn cookie_sessions_require_a_source_that_can_confirm_the_login() {
     for source in [ROUTED, COOKIE_SOURCE] {
-        // These transports have no source form that could bypass the check.
         for transport in ["EventSource", "WebSocket", "beacon", "navigation"] {
             let input = source.replace(
                 "source greeting() -> Profile:",
@@ -468,17 +489,10 @@ fn cookie_sessions_require_a_source_that_can_confirm_the_login() {
                 );
             }
         }
-        let reserved = source.replace(
-            "source greeting() -> Profile:",
-            "source greeting() -> Profile:\n  header \"eXaCt-LoGiN\" \"none\"",
-        );
-        let callbacks = source.replace(
-            "component Notebook:",
-            "component Notebook:\n  action record:\n    refresh hello",
-        );
+        let (reserved, callbacks, streams) = unconfirmed(source);
         for (input, manifest, reason) in [
             (reserved, COOKIE_MANIFEST.to_owned(), "reserved"),
-            (callbacks, streams.to_string(), "event_streams"),
+            (callbacks, streams, "event_streams"),
         ] {
             for result in publish(&input, &manifest) {
                 let findings = result.err().expect("unconfirmed source admitted");

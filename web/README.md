@@ -399,15 +399,18 @@ no account-scoped request until it settles. Tabs tell each other on a channel
 named for the app and the configured issuer. A sign-in continues only at an
 HTTPS or loopback HTTP URL on the page's or the issuer's origin. The publisher
 refuses account endpoints off the page's origin, `{secret:…}` headers,
-snapshots, split regions, fragments, embedding and `keep`. Pages without
-account operations carry none of this runtime.
+snapshots, split regions, fragments, embedding, `keep`, `event_streams` and a
+source that declares `Exact-Login`. Pages without account operations carry
+none of this runtime.
 
 All cookie sessions use Web Locks and BroadcastChannel to coordinate the
 account POSTs. The session GET establishes an in-memory `Exact-Login` value.
 Every same-origin source and both account POSTs must confirm it in both
 directions. See the [backend contract](../contract/reference/APP-JSON.md#web-cookie-sessions)
 and [reference middleware](tests/auth-cookie/login.mjs). A mismatch clears
-drafts and answers, fails queued writes and triggers a session check.
+drafts and answers, fails queued writes and triggers a session check. A tab
+that hears a new document confirm the same subject reads the session again
+and clears nothing unless the generation changed.
 Routed pages omit visit values from history and refuse root `persist` state.
 
 ## Route histories
