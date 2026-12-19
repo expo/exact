@@ -612,6 +612,13 @@ the app’s links. Select a dedicated development host when the shared
 template lacks the table (LLP 1258.002 D2). A route without detents
 keeps its opening size until AppKit resizes it.
 
+While the declared height governs the sheet, observe changes in the
+immediate presenter’s `contentLayoutRect` height. Resolve the same detent
+in the next pane measurement. This keeps a large inspector below the
+toolbar and lets a fitted form regain its height after a window grows.
+Ignore width-only changes. Stop observing on dismissal or a native
+height override.
+
 Only `fit-content` follows changes to the intrinsic page height. Use the
 placed root and the same settled pane callback that measures safe edges.
 Add vertical clearance for a contained page. A covering page consumes
@@ -623,10 +630,18 @@ In `mail::dialog::route_heights` exercise both engine placements. With a
 240 point form add 9 points above and 17 below. Grow the form to 288,
 remove only the bottom inset and clear the rest. Check the last button
 against the safe edge each time. Toggle window cover and check the
-form against the full pane. Reduce the window width by 80 points and
-open a half-height sheet on the form. Require 144 points. Return and
-shrink the form. Keep the narrower width. Resize the window height to
-350 points and grow the form again. The window must stay at 350.
+form against the full pane. Limit the fitted form to a 210 point
+presenter and restore it to 288. Reduce the sheet width by 80 points
+and open a half-height sheet on the form. Require 144 points. Return
+and shrink the form. Keep the narrower width. Resize the sheet height
+to 350 points and grow the form again. The sheet must stay at 350.
+
+Open the nested sheet again. Resize the form from 350 to 310 and 360
+points. The child must follow at 175, 155 and 180 points. Set the child
+to 194 points and resize the form to 330. Keep the child at 194.
+In the inspector window tests, change the compact window height from
+430 to 635 points and back. Keep the same sheet, picker and focus.
+Its large detent must follow the unobscured height at both sizes.
 
 Keep the document toolbar in the document. Read the heading, actions and
 Back for each sheet from its visible page. Only the foreground window

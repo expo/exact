@@ -4094,6 +4094,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
+  [11, "Track the native height of the immediate AppKit route presenter until a manual resize or dismissal (LLP 1252 D3)."],
   [93, "Resolve declared heights against each AppKit route presenter and fit intrinsic pages until a native resize (LLP 1252 D3)."],
   [33, "Fit AppKit dialog content above changing native insets even when the scene has no layout delta (LLP 1252 D3)."],
   [76, "Share native pane measurements and worker retries with ordinary AppKit dialog sheets (LLP 1252 D3)."],

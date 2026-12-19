@@ -254,6 +254,7 @@ final class MacRouteSheet: NSWindow {
   func end(live: Bool) {
     host?.shortcutInput.cancel()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
+    sizing = MacRouteHeight()
     appearanceObservation = nil
     observation = nil
     pane.onLayout = nil
