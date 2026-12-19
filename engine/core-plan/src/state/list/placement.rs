@@ -31,19 +31,16 @@ pub(super) struct Placement {
 
 impl Placement {
     pub(super) fn new(options: &Options) -> Self {
-        let start = if options.start_end {
-            Start::End
-        } else {
-            Start::Start
+        let policy = Policy {
+            start: if options.start_end {
+                Start::End
+            } else {
+                Start::Start
+            },
+            follow_end: options.follow_end,
         };
         Self {
-            planner: Planner::new(
-                Policy {
-                    start,
-                    follow_end: options.follow_end,
-                },
-                PIXEL,
-            ),
+            planner: Planner::new(policy, PIXEL),
             published: None,
             revealed: false,
             directed: false,
@@ -111,14 +108,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     // must not take control again after the reader moves away.
     #[cfg(all(exact_android_canvas, exact_android_placement))]
     fn requested_top(&self, id: SlotId) -> Option<u32> {
-        use exact_core::scene_delta::columns::Value;
-        let reader = self.reader();
-        let row = reader.get(id)?;
-        let columns = row.properties.carried()?;
-        let Value::Float(bits) = columns.get(exact_schema::PropId::ScrollTop as u16)? else {
-            return None;
-        };
-        Some((f64::from_bits(*bits) as f32).to_bits())
+        let row = self.reader().get(id)?;
+        crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
+            .map(f32::to_bits)
     }
 
     /// The host offset at which to settle the list's window before publication:
@@ -147,48 +139,54 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (!settled).then(|| (end + index.leading()).max(0.))
     }
 
-    /// Run the list's planner over this turn's geometry and the reading row's
-    /// displacement since its last turn.
-    pub fn place_list(&mut self, id: SlotId, pixel: f64) {
-        if const { !PLACES } {
-            return;
+    /// Run the planner and record the request this projection carries.
+    /// Return whether it changed since the previous projection.
+    pub fn publish_list(&mut self, id: SlotId, pixel: f64) -> bool {
+        self.plan_list(id, pixel).is_some_and(|p| {
+            let pending = p.planner.pending();
+            core::mem::replace(&mut p.published, pending) != pending
+        })
+    }
+
+    /// Plan without advancing the last published request. An acknowledgement
+    /// can clear the request even without a measured port.
+    fn plan_list(&mut self, id: SlotId, pixel: f64) -> Option<&mut Placement> {
+        if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
+            return None;
         }
-        let Some(port) = self.core.scroll_port(id) else {
-            return;
-        };
-        let height = f64::from(port.height);
+        let port = self.core.scroll_port(id);
         #[cfg(all(exact_android_canvas, exact_android_placement))]
         let top = self.requested_top(id);
-        let Some((list, _)) = self.window_mut(id) else {
-            return;
-        };
-        #[cfg(all(exact_android_canvas, exact_android_placement))]
-        {
-            let placement = &mut list.placement;
-            if placement.writes_top(top) {
-                placement.echo = None;
-                placement.reveal(false);
+        let (list, _) = self.window_mut(id)?;
+        if let Some(port) = port {
+            let height = f64::from(port.height);
+            #[cfg(all(exact_android_canvas, exact_android_placement))]
+            {
+                let placement = &mut list.placement;
+                if placement.writes_top(top) {
+                    placement.echo = None;
+                    placement.reveal(false);
+                }
+                placement.requested_top = Some(top);
             }
-            placement.requested_top = Some(top);
+            let geometry = {
+                let index = list.index.borrow();
+                Geometry {
+                    count: list.len(),
+                    extent: index.scroll_extent() + index.leading(),
+                    viewport: height,
+                    insets: [index.leading(), index.trailing()],
+                    end_measured: list.port.is_some() && end_measured(&index, height),
+                }
+            };
+            list.placement.planner.set_pixel(pixel);
+            list.placement.planner.turn(Turn {
+                geometry,
+                displacement: core::mem::take(&mut list.displacement),
+                reveal: core::mem::take(&mut list.placement.revealed),
+            });
         }
-        let geometry = {
-            let index = list.index.borrow();
-            Geometry {
-                count: list.len(),
-                extent: index.scroll_extent() + index.leading(),
-                viewport: height,
-                insets: [index.leading(), index.trailing()],
-                end_measured: list.port.is_some() && end_measured(&index, height),
-            }
-        };
-        let displacement = core::mem::take(&mut list.displacement);
-        let reveal = core::mem::take(&mut list.placement.revealed);
-        list.placement.planner.set_pixel(pixel);
-        list.placement.planner.turn(Turn {
-            geometry,
-            displacement,
-            reveal,
-        });
+        Some(&mut list.placement)
     }
 
     /// Whether any list's request differs from the one the last projection carried.
@@ -202,25 +200,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
-    /// Whether any list's request differs from the one the last projection
-    /// carried. Each is marked as carried: the next projection reads it.
-    pub fn take_moved_placements(&mut self) -> bool {
-        if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
-            return false;
-        }
-        let mut moved = false;
-        for id in self.virtualized_list_slots() {
-            if let Some((list, _)) = self.window_mut(id) {
-                let pending = list.placement.planner.pending();
-                moved |= pending != list.placement.published;
-                list.placement.published = pending;
-            }
-        }
-        moved
-    }
-
     pub fn list_request(&self, id: SlotId) -> Option<Request> {
         self.window_reader()?.request(id)
+    }
+
+    fn placement_mut(&mut self, id: SlotId) -> Option<&mut Placement> {
+        if const { !PLACES } {
+            return None;
+        }
+        self.window_mut(id).map(|(list, _)| &mut list.placement)
     }
 
     /// Record a host's report of a list's position and return that offset in
@@ -233,13 +221,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         live: bool,
         pixel: f64,
     ) -> f64 {
-        if const { !PLACES } {
-            return offset;
-        }
-        let Some((list, _)) = self.window_mut(id) else {
+        let Some(placement) = self.placement_mut(id) else {
             return offset;
         };
-        let placement = &mut list.placement;
         placement.planner.set_pixel(pixel);
         // A gesture's epoch notice marks its reports as the reader's, though the
         // host suppressed the live ones.
@@ -267,13 +251,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Record a host's answer to a request, or with sequence 0 the input epoch
     /// a gesture began or ended in. Returns whether the outstanding request changed.
     pub fn acknowledge_list(&mut self, id: SlotId, ack: Ack) -> bool {
-        if const { !PLACES } {
-            return false;
-        }
-        let Some((list, _)) = self.window_mut(id) else {
+        let Some(placement) = self.placement_mut(id) else {
             return false;
         };
-        let placement = &mut list.placement;
         let before = placement.planner.pending();
         // Only an answer core records sets the offset its echo will carry.
         if ack.sequence != 0 && placement.planner.accepts(&ack) {

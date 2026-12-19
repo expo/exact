@@ -53,17 +53,15 @@ impl AdmissionHost {
         }
     }
 
+    #[cfg(all(exact_native, exact_android_placement))]
+    const ANDROID: Self = Self::AndroidHybrid;
+    #[cfg(not(all(exact_native, exact_android_placement)))]
+    const ANDROID: Self = Self::AndroidCanvas;
+
     pub const CURRENT: Self = if cfg!(exact_host_appkit) {
         Self::AppKit
     } else if cfg!(exact_android_canvas) {
-        #[cfg(all(exact_native, exact_android_placement))]
-        {
-            Self::AndroidHybrid
-        }
-        #[cfg(not(all(exact_native, exact_android_placement)))]
-        {
-            Self::AndroidCanvas
-        }
+        Self::ANDROID
     } else if cfg!(target_os = "ios") {
         Self::UIKit
     } else {

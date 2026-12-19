@@ -80,18 +80,17 @@ where
         let (Some(session), Some(pixel)) = (self.session.as_ref(), self.view.places_lists) else {
             return false;
         };
+        let mut moved = false;
         for id in session.virtualized_list_slots() {
             if let Some(end) = self.session.as_ref().and_then(|s| s.list_end_pending(id)) {
                 // A refusal is recorded; the planner then waits for a measured end.
                 let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
             }
             if let Some(session) = self.session.as_mut() {
-                session.place_list(id, pixel);
+                moved |= session.publish_list(id, pixel);
             }
         }
-        self.session
-            .as_mut()
-            .is_some_and(|session| session.take_moved_placements())
+        moved
     }
 
     /// Apply placement requests to the session's windowed lists: the host consumes
@@ -136,12 +135,7 @@ where
             return Verdict::Dropped;
         }
         let mut fields = text.split(' ');
-        let mut next = || {
-            fields
-                .next()
-                .and_then(|f| f.parse::<f64>().ok())
-                .filter(|f| f.is_finite())
-        };
+        let mut next = || fields.next()?.parse::<f64>().ok().filter(|n| n.is_finite());
         let (Some(sequence), Some(epoch), Some(run), Some(applied), Some(offset), Some(cancelled)) =
             (next(), next(), next(), next(), next(), next())
         else {

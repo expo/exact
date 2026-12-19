@@ -151,7 +151,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn virtualized_list_slots(&self) -> Vec<SlotId> {
         match self.window_reader() {
             Some(WindowReader::Single(parent, ..)) => alloc::vec![parent],
-            Some(WindowReader::Forest(windows)) => windows.mounted_slots(),
+            Some(WindowReader::Forest(windows)) => windows.slots().collect(),
             None => Vec::new(),
         }
     }
