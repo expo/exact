@@ -1414,15 +1414,15 @@ extension SessionView {
         snapshot.header.generation == report.publicationGeneration,
         snapshot.node(id)?.generation == report.target.generation
       else { continue }
-      var target = report.target
       var (offset, maximum, across) = (report.offset, report.maximum, report.across)
       // A surviving clip owes its new range and any position whose input epoch
       // core has already seen. Never replay a jump across revisions.
-      let revised = snapshot.header.revision != target.revision
+      let revised = snapshot.header.revision != report.target.revision
       let rangeChanged = scroll.reportedRange.map { $0 != (across, maximum) } ?? false
       let owesPosition = rangeChanged || scroll.movementNoticed
       guard !revised || report.interactive || owesPosition else { continue }
-      target.revision = snapshot.header.revision
+      var target = ExactSceneTarget(
+        revision: snapshot.header.revision, node: id, generation: report.target.generation)
       // Several resizes can share one revision without moving the clip.
       if revised || rangeChanged || !report.interactive {
         let axis = scroll.mainAxis()
