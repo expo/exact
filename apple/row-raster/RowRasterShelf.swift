@@ -48,20 +48,11 @@ public struct RowRasterEligibilityInput: Sendable {
 /// Closed allow-list classifier: admits only non-interactive `.box` and `.text` subtrees.
 public enum RowRasterEligibility {
   public static func isEligible(_ nodes: [RowRasterEligibilityInput]) -> Bool {
-    guard !nodes.isEmpty else { return false }
-    for node in nodes {
-      switch node.kind {
-      case .box, .text:
-        if node.hasDisqualifyingFlag || node.hasDisqualifyingSideTable
-          || node.hasUnsupportedPaintOrTypography
-        {
-          return false
-        }
-      case .disqualified:
-        return false
+    !nodes.isEmpty
+      && nodes.allSatisfy {
+        ($0.kind == .box || $0.kind == .text) && !$0.hasDisqualifyingFlag
+          && !$0.hasDisqualifyingSideTable && !$0.hasUnsupportedPaintOrTypography
       }
-    }
-    return true
   }
 }
 
@@ -318,9 +309,8 @@ public final class RowRasterShelf {
 
   private func cancelAllInFlight() {
     activeInFlightKeys.removeAll()
-    for (jobId, var entry) in inFlight {
-      entry.cancelled = true
-      inFlight[jobId] = entry
+    for idx in inFlight.indices {
+      inFlight.values[idx].cancelled = true
     }
   }
 
@@ -337,22 +327,20 @@ public final class RowRasterShelf {
   }
 
   private func evictUnpinnedToFit(neededBytes: Int) -> Bool {
-    var passes = 0
-    while reservedBytes + residentBytes + neededBytes > maxBytes && passes < 4 {
-      var oldestKey: RowRasterKey?
-      var oldestTick = UInt64.max
-      for (key, entry) in resident where entry.lruTick < oldestTick && !isPinned(key) {
-        oldestTick = entry.lruTick
-        oldestKey = key
+    for _ in 0..<4 where reservedBytes + residentBytes + neededBytes > maxBytes {
+      var oldest: (key: RowRasterKey, tick: UInt64)?
+      for (key, entry) in resident
+      where !isPinned(key) && (oldest == nil || entry.lruTick < oldest!.tick) {
+        oldest = (key, entry.lruTick)
       }
-      guard let victim = oldestKey, let removed = resident.removeValue(forKey: victim) else {
+      guard let victim = oldest?.key, let removed = resident.removeValue(forKey: victim) else {
         return false
       }
       residentBytes -= removed.bytes
-      passes += 1
     }
-    if reservedBytes + residentBytes + neededBytes <= maxBytes { return true }
-    evictSorted { reservedBytes + residentBytes + neededBytes <= maxBytes }
+    if reservedBytes + residentBytes + neededBytes > maxBytes {
+      evictSorted { reservedBytes + residentBytes + neededBytes <= maxBytes }
+    }
     return reservedBytes + residentBytes + neededBytes <= maxBytes
   }
 }

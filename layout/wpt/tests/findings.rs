@@ -11,10 +11,14 @@ use crate::{
 mod alignment;
 pub(crate) mod auto_placement;
 mod baselines;
+mod buttons;
+mod margins;
+mod replaced;
 mod sizing;
 mod stretch;
 mod tables;
 mod track_pairs;
+pub(crate) mod track_resizing;
 
 const AHEM: &str = r#"<link rel="stylesheet" href="/fonts/ahem.css">"#;
 const READY: &str = "<script>document.fonts.ready.then(()=>checkLayout('#t'))</script>";

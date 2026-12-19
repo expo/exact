@@ -267,6 +267,7 @@ component App
         assert_eq!(policy.enabled, edge || sidebar, "{field}");
         assert_eq!(policy.vertical_bar, edge);
         assert_eq!(policy.sidebar, sidebar);
+        assert!(!policy.bar_width);
         assert!(!policy.chain);
         assert!(!policy.owner_keyboard && !policy.regions && !policy.inset_padding);
         assert!(!selection::native_chain(&plan));
@@ -515,5 +516,108 @@ fn inline_editor_uses_only_selected_scroll_credit() {
             assert_eq!(out.contains("func reorderCredit("), field);
             assert_eq!(out.contains("?.reorder.edges"), field && !attr.is_empty());
         }
+    }
+}
+
+#[test]
+fn bar_width_selects_only_the_allocation_and_edge_changes() {
+    let plan = contract::compile(
+        r#"
+type Insets = { left: number, right: number }
+type Observed = { bar: Insets? }
+type Box = { available: bool, observations: Observed? }
+component App
+  resource box = exactGeometry("probe") as shape Box
+  view
+    text `${box.available}` id="probe"
+"#,
+    )
+    .unwrap();
+    let policy = owner_policy(&plan);
+    assert!(policy.enabled && policy.bar_width && policy.samples_bands());
+    assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
+    assert!(!policy.regions && !policy.inset_padding);
+}
+
+#[test]
+fn logical_bar_style_selects_width_without_safe_padding_or_hierarchy() {
+    for value in [
+        "var(--exact-bar-inset-start, 0px)",
+        "max(1px, var(--exact-bar-inset-end))",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"
+component App
+  view
+    column padding-left="{value}"
+"#
+        ))
+        .unwrap();
+        let policy = owner_policy(&plan);
+        assert!(policy.enabled && policy.bar_width && policy.samples_bands());
+        assert!(!policy.chain && !policy.sidebar && !policy.keyboard_guide);
+        assert!(!policy.regions && !policy.inset_padding);
+    }
+}
+
+#[test]
+fn inline_lengths_request_only_their_native_measurements() {
+    for (space, expected) in [
+        ("window-content-safe-area", (true, false)),
+        ("screen-safe-area", (false, true)),
+        ("safe-area", (false, false)),
+    ] {
+        let source = r#"
+component App
+  view
+    column padding-left="var(--exact-safe-area-inset-start, 0px)" padding-top="var(--exact-layout-margins-inset-end, 0px)" height="var(--exact-SPACE-inset-end, 2px)"
+"#;
+        let plan = contract::compile(&source.replace("SPACE", space)).unwrap();
+        let policy = owner_policy(&plan);
+        assert!(policy.enabled && policy.inset_padding);
+        assert!(policy.view_geometry && policy.regions);
+        assert!(!policy.chain && !policy.bar_width && !policy.keyboard_guide);
+        assert_eq!(selection::appkit_window_insets(&plan), expected);
+    }
+}
+
+#[test]
+fn route_bar_settings_link_without_arranged_panes() {
+    for enabled in [false, true] {
+        let source = r#"
+routes nav
+  home "/"
+component App
+  action goBack
+    nav = back(nav)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="goBack"
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` HATCH data-bar-minimization="never" data-safe-area-adjustment="disabled"
+          header
+            text "Moving Edge" role="heading" aria-level=1
+          scroll height=200
+            text "Body"
+"#;
+        let plan = contract::compile(&source.replace(
+            "HATCH",
+            if enabled {
+                r#"hatch="navigation-bar""#
+            } else {
+                ""
+            },
+        ))
+        .unwrap();
+        let mut out = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            owner: owner_policy(&plan),
+            window_host: true,
+            scroll: true,
+            viewport: true,
+            ..Default::default()
+        }
+        .emit(&mut out);
+        assert_eq!(out.contains("func syncRouteBarSettings("), enabled);
+        assert!(!out.contains("UIArrangementViewController"));
     }
 }

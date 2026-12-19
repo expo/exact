@@ -68,6 +68,7 @@ pub fn evaluate_scripted(
         |target: &ElementRef| target.resolve(doc).ok_or_else(|| "script".to_owned());
     let mut dirty = false;
     let mut total = Reading {
+        harness_tests: doc.harness_tests,
         calls: doc.calls,
         ..Reading::default()
     };
@@ -228,6 +229,13 @@ pub fn evaluate_scripted(
                     .entry(idx)
                     .or_default()
                     .insert(prop.clone(), value.clone());
+                dirty = true;
+            }
+            ScriptAction::WidthClass { index, width, .. } => {
+                inline_overrides
+                    .entry(*index)
+                    .or_default()
+                    .insert("width".into(), width.clone());
                 dirty = true;
             }
             ScriptAction::SetDataAttr {

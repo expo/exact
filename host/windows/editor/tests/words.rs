@@ -6,7 +6,10 @@ use exact_windows_editor::{
 use windows::Win32::{
     Foundation::*,
     System::{LibraryLoader::*, Ole::*},
-    UI::{Controls::RichEdit::*, WindowsAndMessaging::*},
+    UI::{
+        Controls::{RichEdit::*, EM_REPLACESEL},
+        WindowsAndMessaging::*,
+    },
 };
 use windows_core::{w, ComObject, Owned, Result, PCWSTR};
 
@@ -85,7 +88,7 @@ fn rich_edit_moves(text: &str, doc: &Document) -> Result<Vec<(usize, u32, usize)
         let edit = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             MSFTEDIT_CLASS,
-            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
             WINDOW_STYLE::default(),
             0,
             0,
@@ -96,6 +99,13 @@ fn rich_edit_moves(text: &str, doc: &Document) -> Result<Vec<(usize, u32, usize)
             None,
             None,
         )?;
+        // On ARM64 a title supplied during creation can lose the first digit.
+        SendMessageW(
+            edit,
+            EM_REPLACESEL,
+            None,
+            Some(LPARAM(wide.as_ptr() as isize)),
+        );
         let mut read = [0u16; 128];
         let count = GetWindowTextW(edit, &mut read);
         for offset in doc.grapheme_starts().chain([doc.units()]) {
@@ -500,6 +510,36 @@ fn seeded_word_search_agrees_with_the_whole_line() -> Result<()> {
     assert_eq!(store.selection(), 4..4);
     store.navigate(Motion::WordRight, true)?;
     assert_eq!(store.selected_text()?, "!".repeat(8192) + " ");
+    Ok(())
+}
+
+#[test]
+fn seeded_word_stops_survive_mixed_rope_chunks() -> Result<()> {
+    let _ole = Ole::enter()?;
+    let phrase = "今日は東京です ";
+    let short = at(phrase, 0);
+    let width = phrase.encode_utf16().count();
+    for (prefix, first) in [("ab_3.14\t", "ab"), ("🦊\u{2009}🦊\t", "🦊")] {
+        let mut line = prefix.repeat(2048);
+        let start = line.encode_utf16().count();
+        line.push_str(phrase);
+        line.push_str(&prefix.repeat(2048));
+        let store = at(&line, start + width);
+        assert_eq!(store.span_words(0, 1, false)?, (2, 1));
+        assert_eq!(store.span_words(2, 1, false)?, (3, 1));
+        assert_eq!(store.span_words(3, -1, false)?, (2, -1));
+        for i in 0..width {
+            for (offset, count) in [(i, 1), (i + 1, -1)] {
+                let (to, moved) = short.span_words(offset, count, false)?;
+                assert_eq!(
+                    store.span_words(start + offset, count, false)?,
+                    (start + to, moved)
+                );
+            }
+        }
+        store.navigate(Motion::WordRight, true)?;
+        assert_eq!(store.selected_text()?, first);
+    }
     Ok(())
 }
 

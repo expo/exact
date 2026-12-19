@@ -81,6 +81,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Adding `"host/macos"` to root `Cargo.toml` and updating `scene/build.rs` triggers a one-time iOS resident cache-key roll (because `apple/tool/src/build/prebuilt.rs:465-468,639` hashes root `Cargo.toml`, `Cargo.lock`, and dependency roots); every subsequent edit inside `host/macos/` leaves the iOS resident and prebuilt catalogue keys completely untouched.
 2. **One shared Core-product archive selector (`P11`):**
    - The scene generator supplies native property names, style groups and typography fields with the native headers. The Apple build tool uses these lists and the generated kernel identifiers and layout mask to select links independently for each plan.
+   - Include the Swift side-table text reader in `Links.swift` for native hints, Tier-2 text or images. The plain text archive omits its C entry point.
    - Expose the pure plan-to-archive selection logic from `apple/tool/src/build/{core_product,scene_headers,swift_hooks}.rs` (or a small shared crate/module `exact-apple-tool::core_recipe` used by both `apple/tool` and `host/macos/`, avoiding any second copy of catalogue/cfg/header/piece mapping):
      - Given `(plan, target_triple, development, options)`, returns:
        - **One** primary archive piece (`session`, `shown`, `inputs`, or `transport` — **strictly one `.a` per binary**, because `transport`, `shown`, and `inputs` each embed `exact-apple-session` and linking two causes duplicate `_exact_snapshot_*`/runtime symbols),
@@ -1078,6 +1079,12 @@ navigation applies the change once.
 
 #### Loading rows above the reader
 
+Link the placement row reader only with the list placement consumer.
+A plain scroll view can use a scene catalogue without that table.
+The AppKit parity test compiles a plain scroll view with its generated
+links and no placement row type. The release test runs `apps/tier2-text`
+with the same selection.
+
 When a keyed edit moves the first visible row, keep the same part of
 that row in view. Read the logical count and end tolerance from the
 direct session or the displayed worker frame. Read the cumulative
@@ -1185,9 +1192,13 @@ Select `setPageZoom` through the window command drain (LLP 1021, LLP 1047.001). 
 
 Keep window chrome and separate sheets in window points. Divide the content frame and safe edges by the factor to report one logical viewport (LLP 1123). Use the same bounds transform for hit testing, accessibility, native children and overlays. Give a page popover its own matching transform and keep its content in logical points during native resize. Leave menu bar popovers in window points. Keep the clip origin in document coordinates, subject to backing pixel alignment (LLP 1057.001.000). Multiply the display scale by the factor for text and raster placement without changing the window backing scale. Refresh that scale even when a simultaneous window resize preserves the logical viewport.
 
+For a primary scroll view on a zoomed page, divide the session’s safe edges by the zoom factor before subtracting the distance from each page edge to the list. Then include the list’s own additional insets. At 200% a 32-point title bar covers 16 page points. A list starting 8 page points down needs 8 more. Give that local inset to AppKit for automatic adjustment and to the same credit calculation when document padding pays part of the inset (LLP 1263.000 D5.1). Keep AppKit’s own safe area at actual size and in a separate window.
+
 Preserve the content frame when the toolbar changes and use it to size new windows. Snap each page and its descendants to the presenting window’s pixel grid. Recompute their edges on a change of grid even when the page origin stays fixed. The raw hierarchy in LLP 1263.000 D6 reports window points independently of the logical viewport.
 
 The `page_zoom` tests exercise selection, two independent windows, toolbar and auxiliary window sizing, sheet placement, raw insets, pointer conversion, native child geometry, scroll position and reset. At 150% zoom, `status_popover_follows_its_button` checks that the same 240-point popover stays 240 points wide on the menu bar and spans 360 points on the page, including after a resize.
+
+The navigation inset test checks toolbar changes, fixed frames, all four edges, padding credit and a move to another window. `zoomed_navigation_scroll` compares the first row, clip inset and geometry reading with the window’s content layout rectangle on direct and worker sessions.
 
 #### External links
 
@@ -1751,6 +1762,22 @@ in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
+
+Each macOS worker schedules one allocator pass after three seconds of
+quiet following startup, a revision, a batch of replies, a route open
+or a resize. A batch arms relief once if any reply survives delivery,
+even when the last reply is dropped and no frame is taken.
+Input and acknowledgements postpone a pending pass. Live scrolling
+suspends relief even when a quiet interval suppresses scroll reports.
+Count gesture starts and ends separately from the interactive flag on
+each position report. A batch can finish while a gesture is still live.
+The last gesture to settle starts a fresh interval. The utility queue
+holds a weak reference to the session and releases the metadata lock
+before asking malloc to return empty pages. Relief applies to the process.
+Where the accounting trap identifies the four-argument deferred reclamation
+flush, the worker also flushes the task's buffer using the borrowed task
+port. The worker tests advance the deadline and check that eight passes
+leave the task's send-right count unchanged.
 
 The host keeps one immutable mapping of the bundled plan for the process
 lifetime, using the verified expansion for a framed resource (D1). When
@@ -2387,6 +2414,15 @@ bypass storage. Charge each image its actual row stride times its height,
 including padding. Each scroll view retains at most 128 images. Images
 up to 64 KiB share a 2 MiB allowance. Recycling the scroll view releases
 the cache.
+
+Live scrolling cancels eviction. After settlement or any cache hit or
+insertion at rest, one timer drops the shared images after 2.5 seconds
+of quiet. That gives their pages half a second to become available
+before the worker's allocator pass when both timers start together.
+A mounted label keeps its image in the layer. Detaching the view or
+deferring a new drawing clears the old pixels. The row drawing check
+evicts the cache, verifies reuse on screen and compares pixels after
+a deferred draw and after reattachment.
 
 A mounted list can extend well beyond the clip. Defer drawing a new
 label bitmap outside the clip and its preparation margin. Keep the
