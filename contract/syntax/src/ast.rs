@@ -1380,6 +1380,27 @@ impl Expr {
     }
 
     pub(crate) fn mark_expression(&mut self, id: NonZeroU32) {
+        if matches!(self, Expr::Let { .. } | Expr::Typed(..)) {
+            unreachable!("the parser emits authored expressions")
+        }
+        self.site_mut().expression = Some(id);
+    }
+
+    /// A copy whose expression nodes carry no source position, so two copies
+    /// of one authored expression compare equal wherever they were expanded.
+    /// Positions inside patterns and type annotations are kept, which only
+    /// makes more copies compare unequal.
+    pub fn without_spans(&self) -> Expr {
+        fn clear(e: &mut Expr) {
+            *e.site_mut() = Span::default();
+            e.operands_mut().for_each(clear);
+        }
+        let mut copy = self.clone();
+        clear(&mut copy);
+        copy
+    }
+
+    fn site(&self) -> &Span {
         match self {
             Expr::Number(_, s)
             | Expr::Str(_, s)
@@ -1402,14 +1423,13 @@ impl Expr {
             | Expr::EnumMatch { span: s, .. }
             | Expr::Hole(s)
             | Expr::OutcomeIs { span: s, .. }
-            | Expr::Arrow { span: s, .. } => s.expression = Some(id),
-            Expr::Let { .. } | Expr::Typed(..) => {
-                unreachable!("the parser emits authored expressions")
-            }
+            | Expr::Arrow { span: s, .. }
+            | Expr::Let { span: s, .. }
+            | Expr::Typed(_, _, s) => s,
         }
     }
 
-    fn site(&self) -> &Span {
+    fn site_mut(&mut self) -> &mut Span {
         match self {
             Expr::Number(_, s)
             | Expr::Str(_, s)

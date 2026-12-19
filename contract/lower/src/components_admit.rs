@@ -294,6 +294,10 @@ fn expanded_style_refusals<'a>(
     let (_theme, _) = crate::theme::lint_scope_folded(&mut cx, file, folding());
     let root = &expanded.root;
     let scope = types.component_scope(root, &types.components[0]);
+    // Each use expands the same authored attribute with its own arguments, and
+    // uses that pass equal arguments expand it to equal values: check each
+    // distinct value once.
+    let mut checked: BTreeMap<Span, Vec<Expr>> = BTreeMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -308,6 +312,16 @@ fn expanded_style_refusals<'a>(
             };
             if refused.contains(name) {
                 continue;
+            }
+            let value = a.value.without_spans();
+            let seen = checked.entry(a.span).or_default();
+            if seen.contains(&value) {
+                continue;
+            }
+            seen.push(value);
+            #[cfg(test)]
+            {
+                work.style_checks += 1;
             }
             let fails = if shorthand {
                 crate::values::scheme_colour(a, rows).is_err()
@@ -332,6 +346,8 @@ pub(crate) struct AdmissionWork {
     pub(crate) nodes: usize,
     /// Folds of the design admission made.
     pub(crate) foldings: usize,
+    /// Expanded style values admission checked.
+    pub(crate) style_checks: usize,
 }
 
 /// The deepest chain of unsettled derive reads a use of `c` starts, a prop read one more.

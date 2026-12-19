@@ -131,6 +131,26 @@ fn admission_folds_the_design_only_for_a_shared_component() {
     assert_eq!(work.foldings, 1);
 }
 
+// Admission once checked the expanded style value of every use, so a component
+// used thousands of times with the same arguments repeated the same check.
+#[test]
+fn admission_checks_each_distinct_expanded_style_value_once() {
+    let checks = |values: &[&str]| {
+        let mut source = String::from("component App\n  view\n    column\n");
+        for value in values {
+            source += &format!("      Badge(gap={value})\n");
+        }
+        source += "component Badge\n  props\n    gap: number\n  view\n    text \"Badge\" margin-top=gap\n";
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
+        let mut work = AdmissionWork::default();
+        assert!(prepare(&checked, false, &mut work).is_some());
+        work.style_checks
+    };
+    assert_eq!(checks(&["4"; 64]), 1);
+    assert_eq!(checks(&["4", "8", "4", "8", "12"]), 3);
+}
+
 #[test]
 fn a_repeated_expanded_style_admission_walk_exceeds_its_bound() {
     for components in [8, 64] {
