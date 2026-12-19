@@ -1185,7 +1185,7 @@ internal class ExactDialogHost(
                     if (presented[record.spec.node] === record) {
                         val (w, h) = resolveSheetAvailSize(backdrop, record.backdropInsetsApplied)
                         if (shouldResyncSheetAfterLayout(w, h, record.lastAvailW, record.lastAvailH)) {
-                            updateSheet(record, record.spec, lastDarkMode, density, failClosed = false)
+                            updateSheet(record, record.spec, lastDarkMode, density, publication = false)
                         }
                     }
                 }
