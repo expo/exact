@@ -1,17 +1,18 @@
 //! Sparse integer directory. Nibbles decrease along a path, bounding lookup by at most
 //! sixteen steps (four for dense tables up to 65,536 slots). A retained root copies only
 //! the path being written.
-use alloc::{rc::Rc, vec, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec, vec::Vec};
 
 #[derive(Clone)]
 enum Node<T> {
     Entry(u64, T),
-    /// 64-key aligned bitmap `(prefix, mask, unit)` used exclusively for zero-sized `T`.
-    Bits(u64, u64, T),
-    /// Packed 16-key nibble leaf `(prefix, mask, values)` for small trivially-dropped `T` (`<= 32` B).
+    /// A zero-sized value needs no allocation. Boxing it keeps this variant
+    /// from widening every node when the directory holds larger values.
+    Bits(u64, u64, Box<T>),
+    /// Small values without destructors share a leaf in ascending key order.
     Leaf(u64, u16, Vec<T>),
     Branch {
-        /// Bit shift of the branched nibble (`6 + 4*k` for ZSTs, `4*k` otherwise).
+        /// Bit shift of the branched nibble (`6 + 4*k` for bitmap leaves, `4*k` otherwise).
         shift: u8,
         /// Common bits strictly above this branch's nibble.
         prefix: u64,
@@ -37,8 +38,8 @@ impl<T> Default for Directory<T> {
 }
 
 #[inline]
-const fn is_zst<T>() -> bool {
-    core::mem::size_of::<T>() == 0
+const fn use_bitmap<T>() -> bool {
+    core::mem::size_of::<T>() == 0 && !core::mem::needs_drop::<T>()
 }
 
 #[inline]
@@ -49,7 +50,7 @@ const fn pack_leaf<T>() -> bool {
 
 #[inline]
 const fn base_shift<T>() -> u8 {
-    if is_zst::<T>() {
+    if use_bitmap::<T>() {
         6
     } else {
         0
@@ -68,8 +69,12 @@ const fn leaf_prefix(key: u64) -> u64 {
 
 #[inline]
 fn single_node<T>(key: u64, value: T) -> Rc<Node<T>> {
-    if is_zst::<T>() {
-        Rc::new(Node::Bits(bits_prefix(key), 1u64 << (key & 63), value))
+    if use_bitmap::<T>() {
+        Rc::new(Node::Bits(
+            bits_prefix(key),
+            1u64 << (key & 63),
+            Box::new(value),
+        ))
     } else {
         Rc::new(Node::Entry(key, value))
     }
@@ -85,7 +90,8 @@ fn shrink_sparse<X>(v: &mut Vec<X>) {
 #[inline]
 fn entry_val_mut<T: Clone>(node: &mut Rc<Node<T>>) -> &mut T {
     match Rc::make_mut(node) {
-        Node::Entry(_, value) | Node::Bits(_, _, value) => value,
+        Node::Entry(_, value) => value,
+        Node::Bits(_, _, value) => value,
         _ => unreachable!(),
     }
 }
@@ -111,7 +117,11 @@ impl<T> Directory<T> {
         while let Some(node) = stack.pop() {
             if let Ok(node) = Rc::try_unwrap(node) {
                 match node {
-                    Node::Entry(_, val) | Node::Bits(_, _, val) => {
+                    Node::Bits(_, _, val) => {
+                        drop_val(*val).await;
+                        dropped += 1;
+                    }
+                    Node::Entry(_, val) => {
                         drop_val(val).await;
                         dropped += 1;
                     }
@@ -216,7 +226,7 @@ enum ActiveLeaf<'a, T> {
 impl<T> Directory<T> {
     pub fn iter(&self) -> impl Iterator<Item = (u64, &T)> {
         let mut root = self.0.as_deref();
-        let mut stack: [(&[Rc<Node<T>>], usize); 16] = [(&[], 0); 16];
+        let mut stack: [&[Rc<Node<T>>]; 16] = [&[]; 16];
         let mut depth = 0usize;
         let mut active: Option<ActiveLeaf<'_, T>> = None;
         core::iter::from_fn(move || loop {
@@ -244,11 +254,9 @@ impl<T> Directory<T> {
                     if depth == 0 {
                         return None;
                     }
-                    let (children, idx) = &mut stack[depth - 1];
-                    if *idx < children.len() {
-                        let child = children[*idx].as_ref();
-                        *idx += 1;
-                        break child;
+                    if let Some((child, rest)) = stack[depth - 1].split_first() {
+                        stack[depth - 1] = rest;
+                        break child.as_ref();
                     }
                     depth -= 1;
                 }
@@ -262,7 +270,7 @@ impl<T> Directory<T> {
                     active = Some(ActiveLeaf::Leaf(*prefix, *mask, values, 0));
                 }
                 Node::Branch { children, .. } => {
-                    stack[depth] = (children.as_slice(), 0);
+                    stack[depth] = children;
                     depth += 1;
                 }
             }
@@ -389,7 +397,7 @@ fn upsert_in<T: Clone, E, const REPLACE: bool>(
 
 #[inline]
 fn put_in<T: Clone>(node: &mut Rc<Node<T>>, key: u64, value: T) {
-    if is_zst::<T>() && Rc::strong_count(node) > 1 && get_in(node, key).is_some() {
+    if use_bitmap::<T>() && Rc::strong_count(node) > 1 && get_in(node, key).is_some() {
         return;
     }
     let Ok(_) = upsert_in::<T, core::convert::Infallible, true>(node, key, || Ok(value));
@@ -599,14 +607,15 @@ impl<T: Clone> Directory<T> {
                         return false;
                     }
                     let idx = child_index(*mask, bit);
-                    let Node::Leaf(_, mask, values) = Rc::make_mut(node) else {
+                    let leaf = Rc::make_mut(node);
+                    let Node::Leaf(_, mask, values) = leaf else {
                         unreachable!()
                     };
                     *mask &= !bit;
                     values.remove(idx);
                     if values.len() == 1 {
                         let rem_key = prefix | u64::from(mask.trailing_zeros());
-                        *node = Rc::new(Node::Entry(rem_key, values.pop().unwrap()));
+                        *leaf = Node::Entry(rem_key, values.pop().unwrap());
                     } else {
                         shrink_sparse(values);
                     }

@@ -48,7 +48,7 @@ fn node_numbers_retire_and_walk_prunes_unmounted_reused_slots() {
     assert!(direct.reused.is_none());
     assert!(direct.scroll_offsets.is_none());
 
-    // Unmount half of the reused slots; walk must prune dead entries and keep live ones.
+    // A full walk keeps the last 100 slots and their original host numbers.
     drop(reader);
     session
         .turn(|t| {
