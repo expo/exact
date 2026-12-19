@@ -51,11 +51,12 @@ The preview shows an error if it cannot open a plan.
 
 In a signed-in Windows session, [check the launcher](form/tests/desktop/runner.rs)
 alone on a private desktop. The test edits fields through UI Automation
-from another process and checks the heading after Back. It sends no
+from another process and checks the heading after Back. With `markdown`
+it also finds italic text at each end of a long draft. It sends no
 system input.
 
 ```powershell
-cargo test -p exact-windows-form --features apps,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
+cargo test -p exact-windows-form --features apps,markdown,exact-windows/directwrite --test mixed runner::seeded_launch -- --ignored
 ```
 
 ## Run the tally
@@ -508,6 +509,11 @@ forward search returns the first spelling and backward search returns
 the second. Replace the first match and search again. Both directions
 should now find the second match. Undo should restore both spellings.
 
+In a Markdown draft, type `*Sunday* by the river`. Ask UI Automation
+for the italic text in Message. It should find *Sunday* without the
+stars. The full line has mixed formatting. Remove the final star.
+The same word should now report upright text. Undo to restore italics.
+
 On a wrapped line, compare the text from the caret to the start of the line with
 the selection after **Shift+Home**. Outside the paragraphs DirectWrite
 has laid out, line navigation follows paragraph breaks. The private
@@ -629,6 +635,18 @@ In a long checklist, try two consecutive tasks. Type `- [ ] *Visit`
 on one line and `the museum*` on the next. The words on both lines
 are italic. Start the second line with `- [ ] ` to make a separate
 task. The stars no longer pair. Undo to restore the continuation.
+
+Try a table between two long sections. Paste these lines together
+without a blank line. Delete the middle line and its line break.
+The tildes now open a code block and the heading loses its bold
+weight. Undo to restore the table and heading.
+
+```text
+City | Visits
+--- | ---
+~~~ | *two*
+## Next stop
+```
 
 ## Compare hardware and software field painting
 

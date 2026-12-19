@@ -121,7 +121,7 @@ On each border side, an `includes()` condition can choose between two literal co
 
 AppKit links the dynamic paint reader for open fill, stroke, caret colour, colour scheme and placeholder colour, even on a field with no other paint. An open shadow has at most eight layers. Each needs a colour and two to four consecutive lengths for offsets, blur and spread. The colour and optional `inset` may precede or follow the lengths. Commas inside a colour function stay in that layer (`appkit_open_paints_match_the_linked_values`).
 
-Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. A pixel length must fit the text run's precision. Unitless text cannot supply a factor (LLP 1172.004).
+Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).
 
@@ -463,6 +463,14 @@ Keep the full field history and publish each remaining field, including
 the wrapper's item key, position, set size and role. Keep these mounts
 out of the memo for boxes without inline declarations.
 
+For a fresh parent's only child, a role can sit between two groups of
+scalar declarations. Prepare both groups at mount. The role writes
+scene metadata independently of layout, so publish it once after mounting
+and retain its place in the field history. Changing a later declaration
+must write only that property. A border or an unresolved scalar still
+leaves the whole group to the publisher
+(`prepared_width_can_be_cleared_on_one_sibling`).
+
 On a keyed node, publish consecutive style and border bindings as one
 declaration block. Check each changed operand and journal its write in
 source order. When a block only replaces explicit inline pixel lengths
@@ -505,7 +513,7 @@ against a full conversion for a fractional move and a simultaneous
 width change. Rolling back either restores the complete driver
 (`offset_edits_keep_the_solver_style_and_rollback`).
 
-A keyed tree walk keeps the last published slot in each of sixteen
+A keyed tree walk keeps the last published slot in each of 32
 buckets indexed by declaration. A changed block may reuse that slot's
 computed style only if both slots are live and their layout kind,
 style program, selector state, inline operands and inherited inputs
@@ -513,6 +521,22 @@ match. The slots must share a parent or their parents must share the
 same computed style. A collision can cost a miss. Each box still
 updates its own subscriptions, descendants, geometry and undo record.
 The walk discards the slot references when it ends.
+
+For a prepared mount, compare the previous box before the new sibling
+takes its last-child position. A matching box supplies its computed
+style under the same conditions as a changed block. The new box keeps
+its own selector state and inheritance subscriptions.
+
+When several rows enter together, the walk also keeps up to eight
+prepared blocks for their children. Reuse a block only for the same
+published slot with matching fields, values and declaration boundary.
+Keep these operands separate from the computed style so a different
+parent can still supply different inherited values. A single entering
+row needs no shared block for its children. For 24 equal wrappers with
+one child each and one exceptional child height, resolve four operands
+and compute four styles. A failed edit must leave both children unchanged
+and a later edit must affect only its target
+(`prepared_mounts_compute_only_changed_declarations`).
 
 The repeated row test changes one height and then restores it. At
 both 12 and 120 rows, the first row, each height change and the last
@@ -803,6 +827,8 @@ The format-6 style link lowers each proved alternative through the current bindi
 To prove that a press cue is silent, admission can use only guard calls that the product links and the host enables (`a_silent_press_cue_needs_only_the_calls_in_its_condition`). Transition declarations have no rows in the guard call table. They use the ordinary closed-value check. Neither check brings the table into Hello (`the_guards_block_is_held_only_where_it_is_selected`).
 
 Two keyed loops can set the same property with different expressions. A scalar value needs no lookup in the keyed row. When a computed value needs its binding, look it up by node declaration, property and written flag. A later literal on that declaration removes the earlier computed binding. A design change replays each non-keyed style through its own prepared binding and publishes any diagnostics when the turn commits.
+
+If a live style value refuses a turn, retain its plan binding before rolling back the row. The Apple input error names the property, binding number and literal test ID when present. Omit the computed value because it can contain app data (`refused_style_names_the_binding_without_its_value`).
 
 A `display` guard can convert a value to a string when building a lookup key. For example, a card ID and a numeric visit ID together identify the lifted copy of a card. The conversion belongs to the condition. It cannot supply a display keyword (`display_membership_keeps_the_same_card_on_another_visit`).
 
