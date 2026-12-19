@@ -250,6 +250,8 @@ pub(super) fn populate_all_sides_for_node(
         sides.entries.insert(visit, (entry, format!("/item/{visit}")));
     }
     crate::populate_images(sides, node);
+    #[cfg(exact_audio)]
+    sides.audio_playback.insert(key, (AudioPlayback::new(node, 0.5, 1.5), String::new()));
     #[cfg(exact_native)]
     {
         sides
@@ -263,6 +265,16 @@ pub(super) fn populate_all_sides_for_node(
             .insert(key, (MenuCommand { node, ..Default::default() }, format!("command-{node}")));
         sides.system_bars.insert(key, (SystemBars::new(node, 1, 0, 1), String::new()));
         sides.scroll_positions.insert(key, (ScrollPosition::new(node, 3, 8., 12.), String::new()));
+        let length = sides.texts[&key].1.encode_utf16().count() as u32;
+        let mut run = [0; MarkdownRun::LAYOUT_SIZE];
+        for (offset, value) in [
+            (MarkdownRun::OFFSET_LENGTH, length),
+            (MarkdownRun::OFFSET_SIZE, 14_f32.to_bits()),
+            (MarkdownRun::OFFSET_WEIGHT, 700),
+        ] {
+            run[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        sides.markdown_runs.insert(key, (MarkdownRuns::new(node), exgl::encode_base64(&run)));
         sides.scroll_policies.insert(
             key,
             (ScrollPolicy { node, content_top: 12., ..Default::default() }, String::new()),

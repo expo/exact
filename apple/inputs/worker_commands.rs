@@ -1,5 +1,5 @@
 use super::WorkerCore;
-#[cfg(feature = "clipboard-writer")]
+#[cfg(any(feature = "clipboard-writer", exact_delivery_check))]
 use super::WorkerSession;
 
 use std::ffi::c_void;
@@ -34,6 +34,24 @@ impl WorkerCore {
         #[cfg(any(exact_host_appkit, test))]
         {
             wake |= std::mem::take(&mut self.deadline_changed);
+        }
+        #[cfg(exact_wakelock)]
+        {
+            // The held bit can change on a turn that publishes no scene.
+            let record = exact_apple_session::WakeRecord::read(&self.loaded.engine);
+            let mut meta = self.meta.0.lock().unwrap();
+            if !meta.closed && meta.wakelock != Some(record) {
+                meta.wakelock = Some(record);
+                wake = true;
+            }
+        }
+        #[cfg(exact_delivery_check)]
+        if self.loaded.engine.take_delivery_check() {
+            let mut meta = self.meta.0.lock().unwrap();
+            if !meta.closed && !meta.delivery_check {
+                meta.delivery_check = true;
+                wake = true;
+            }
         }
         #[cfg(exact_mac_modules)]
         {
@@ -80,4 +98,46 @@ pub unsafe extern "C" fn exact_worker_take_clipboard(
             emit(context, text.as_ptr(), text.len());
         }
     }
+}
+
+/// # Safety
+/// The worker session is live and `out` is writable. Reading does not consume the result.
+#[cfg(exact_wakelock)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_wakelock(
+    raw: *const c_void,
+    out: *mut exact_apple_session::WakeRecord,
+) -> bool {
+    let (Some(s), Some(out)) = (raw.cast::<super::WorkerSession>().as_ref(), out.as_mut()) else {
+        return false;
+    };
+    let Some(record) = s.meta.0.lock().unwrap().wakelock else {
+        return false;
+    };
+    *out = record;
+    true
+}
+
+/// # Safety
+/// The session handle is live and exclusive.
+#[cfg(exact_delivery_check)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_take_delivery_check(raw: *mut c_void) -> bool {
+    let session = &*raw.cast::<WorkerSession>();
+    std::mem::take(&mut session.meta.0.lock().unwrap().delivery_check)
+}
+
+/// # Safety
+/// The session handle is live and exclusive.
+#[cfg(exact_delivery_check)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_delivery_checked(
+    raw: *mut c_void,
+    status: u8,
+    seq: u64,
+    staged: bool,
+) -> bool {
+    (*raw.cast::<WorkerSession>())
+        .queue_signal(super::WorkerSignal::Delivery(status, seq, staged))
+        .is_ok()
 }

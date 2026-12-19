@@ -19,7 +19,7 @@ fn observed_reads(engine: &CoreEngine) -> u64 {
 }
 
 /// A revision built in place equals a cold projection of the same state.
-fn in_place_equals_rebuild(engine: &mut CoreEngine) {
+pub(super) fn in_place_equals_rebuild(engine: &mut CoreEngine) {
     let session = engine.session.as_ref().unwrap();
     let mut numbers = engine.view.numbers.clone();
     let cold = engine
@@ -162,7 +162,7 @@ fn timed_list_reveal_publishes_its_row_before_the_host_command() {
     }
 }
 
-#[cfg(exact_host_appkit)]
+#[cfg(any(exact_host_appkit, target_os = "linux"))]
 #[test]
 fn repeated_controls_read_the_role_of_each_mounted_row() {
     use crate::failure_tests::{Host, Op};
@@ -215,6 +215,7 @@ fn frame_reveals_leave_ordered_commands_on_the_worker() {
         ack,
         vec![DialogCommand {
             target: 3,
+            popover: None,
             action: DialogAction::Close,
         }],
     ));

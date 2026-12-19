@@ -2,7 +2,7 @@ use super::{NodeMeta, SlotId};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use exact_layout::{FragmentArena, NodeKey, Solver};
+use exact_layout::{FragmentArena, LinesId, NodeKey, Solver};
 
 pub(super) enum DriverUndo {
     Insert {
@@ -10,6 +10,11 @@ pub(super) enum DriverUndo {
         key: Option<NodeKey>,
         was_root: bool,
         was_abs: bool,
+    },
+    Text {
+        slot: SlotId,
+        text: super::DriverText,
+        stale: bool,
     },
     Meta {
         slot: SlotId,
@@ -30,6 +35,9 @@ pub(super) enum DriverUndo {
     },
     AbsAdded(SlotId),
     AbsRemoved(SlotId),
+    MathReader(SlotId, bool),
+    InlineLines(SlotId, Option<LinesId>),
+    RunChildren(SlotId, Option<Vec<NodeKey>>),
     ButtonChanged {
         key: NodeKey,
         old: Option<(bool, Solver)>,

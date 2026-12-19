@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[path = "support/script_bytes.rs"]
 mod script_bytes;
@@ -14,7 +14,15 @@ fn publish_with(
     development: bool,
     inspect: impl FnOnce(&Path),
 ) -> exact_op::Envelope {
-    let temp = tempfile::tempdir().unwrap();
+    let cases = std::env::var_os("EXACT_TURN_CASES").map(PathBuf::from);
+    let temp = if let Some(dest) = &cases {
+        // Keep the site on the same filesystem as the directory we rename it into.
+        std::fs::create_dir_all(dest).unwrap();
+        tempfile::tempdir_in(dest)
+    } else {
+        tempfile::tempdir()
+    }
+    .unwrap();
     std::fs::write(
         temp.path().join("app.json"),
         include_str!("../../apps/hello/app.json"),
@@ -30,17 +38,12 @@ fn publish_with(
     });
     assert_eq!(result.exit_code, 0, "{name}: {:?}", result.findings);
     inspect(&out);
-    if let Some(dest) = std::env::var_os("EXACT_TURN_CASES") {
-        std::fs::create_dir_all(&dest).unwrap();
-        std::fs::copy(
-            out.join("index.html"),
-            Path::new(&dest).join(format!("{name}.html")),
-        )
-        .unwrap();
+    if let Some(dest) = cases {
+        std::fs::copy(out.join("index.html"), dest.join(format!("{name}.html"))).unwrap();
         if name.starts_with("member-request-")
             || (name.starts_with("member-selector-") && out.join("regions").is_dir())
         {
-            std::fs::rename(&out, Path::new(&dest).join(name)).unwrap();
+            std::fs::rename(&out, dest.join(name)).unwrap();
         }
     }
     result
@@ -152,6 +155,22 @@ fn covered_conditional_owner_fixture_publishes() {
     let from = "for id in (shown ? [0, 1] : [1]) key=id:\n                Editor(id=id)";
     assert_eq!(source.matches(from).count(), 1);
     covered_publications("covered-arm", &source.replace(from, "for id in [0, 1] key=id:\n                if id != 0 || shown:\n                  Editor(id=id)"));
+}
+
+/// Expanding a styled view must keep the split and leave no sheet tokens in its modules.
+#[test]
+fn literal_regions_survive_css_expansion() {
+    let source = concat!(
+        include_str!("commit-windows/handoff-literal/app.contract"),
+        "      text \"End\" height=1800\n      for entry in [\"One\", \"Two\"] key=entry:\n        text entry\n",
+    );
+    let site = publish_with("literal-css", source, false, |out| {
+        for module in std::fs::read_dir(out.join("regions")).expect("split literal routes") {
+            let script = std::fs::read(module.unwrap().path()).unwrap();
+            assert!(!script.contains(&0x1d));
+        }
+    });
+    assert!(site.result["regions"]["templates"]["detail"].is_string());
 }
 
 #[test]
@@ -698,12 +717,31 @@ impl RedoScriptRatchet {
             .or_else(|| limits.release_ceilings.remove(name))
             .unwrap_or_else(|| base.iter().map(|bytes| bytes + 130).collect());
         let sizes = inline_script_sizes(document);
+        if matches!(
+            name,
+            "member-selector-12-release" | "member-selector-distinct-16-release"
+        ) {
+            let html = std::fs::read_to_string(document).unwrap();
+            assert!(
+                split_boot(&html),
+                "{name} needs one import map and one boot"
+            );
+        }
         script_failures(name, &sizes, &ceiling)
     }
 }
 
+fn split_boot(html: &str) -> bool {
+    let tags = html
+        .split("<script")
+        .skip(1)
+        .map(|tag| tag.split('>').next().unwrap());
+    tags.eq([r#" type="importmap""#, ""])
+}
+
 #[test]
 fn seeded_covered_member_script_ceiling_refuses_growth() {
+    assert!(!split_boot("<script>a()</script><script>b()</script>"));
     assert!(script_failures("member", &[25, 39], &[25, 40]).is_empty());
     assert!(script_failures("member", &[25], &[25, 40]).is_empty());
     assert_eq!(

@@ -224,6 +224,18 @@ fn seeded_offscreen_baselines_keep_marks_that_reach_the_field() {
 }
 
 #[test]
+fn seeded_many_short_runs_fit_a_bounded_repaint() {
+    // Ten rows of Han and flags can reach 269 runs at 96 DPI.
+    assert!(bounds::can_sample(268, 402, 2));
+    assert!(bounds::can_sample(511, 2047, 1));
+    assert!(!bounds::can_sample(512, 400, 1));
+    assert!(!bounds::can_sample(268, 2047, 2));
+    // A strikethrough takes a run slot even without glyphs.
+    assert!(bounds::can_sample(511, 2048, 0));
+    assert!(!bounds::can_sample(512, 2048, 0));
+}
+
+#[test]
 fn seeded_repaint_covers_changed_ink_between_matching_runs() {
     use windows::Win32::Foundation::RECT;
     let band = |left, top, right| RECT {
@@ -237,7 +249,9 @@ fn seeded_repaint_covers_changed_ink_between_matching_runs() {
     let old = [a, ('B', band(78, 65, 110)), ('C', band(61, 41, 75))];
     let new = [a, ('D', band(102, 58, 138)), ('C', band(70, 39, 102))];
     let repaint = |before: &[(char, RECT)], after: &[(char, RECT)]| {
-        bounds::first_change(before, after, field, 0)
+        let [ink, extra] = bounds::first_change(before, after, field, 0);
+        assert_eq!(extra, RECT::default());
+        ink
     };
     assert_eq!(repaint(&old, &new), band(61, 39, 138));
     assert_eq!(repaint(&new, &old), band(61, 39, 138));
@@ -273,21 +287,31 @@ fn seeded_repaint_covers_changed_ink_between_matching_runs() {
     );
     assert_eq!(
         bounds::first_change(&before, &changed, field, 12),
-        band(0, 13, 280)
+        [band(0, 13, 280), RECT::default()]
     );
+    let single = |r| [r, RECT::default()];
     let shifted = |after: &[(char, RECT)], rise| bounds::first_change(&old, after, field, rise);
-    assert_eq!(shifted(&old, 22), band(0, 74, 280));
-    assert_eq!(shifted(&new, 22), band(0, 39, 280));
-    assert_eq!(shifted(&new, 60), band(0, 36, 280));
+    assert_eq!(shifted(&old, 22), single(band(0, 74, 280)));
+    assert_eq!(shifted(&new, 22), single(band(0, 39, 280)));
+    assert_eq!(shifted(&new, 60), single(band(0, 36, 280)));
     let exposed = |bottom| RECT { bottom, ..field };
-    assert_eq!(shifted(&old, -22), exposed(22));
+    assert_eq!(shifted(&old, -22), single(exposed(22)));
+    let lower = ('X', band(38, 88, 96));
+    assert_eq!(
+        bounds::first_change(&[a, lower], &[a], field, -22),
+        [exposed(22), lower.1]
+    );
+    assert_eq!(
+        bounds::first_change(&[a], &[a, middle], field, 11),
+        [band(0, 85, 280), middle.1]
+    );
     assert_eq!(
         bounds::first_change(&before, &changed, field, -12),
-        exposed(60)
+        single(exposed(60))
     );
     assert_eq!(
         bounds::first_change(&before, &changed, field, -72),
-        exposed(72)
+        single(exposed(72))
     );
     assert_eq!(
         repaint(&old, &[a, ('B', band(-12, 24, 310))]),
@@ -386,6 +410,52 @@ fn seeded_horizontal_ink_includes_advances_offsets_and_both_font_edges() {
 
 #[path = "../src/tsf/line/color.rs"]
 mod color;
+
+#[test]
+fn seeded_color_clip_requires_the_whole_glyph_outside_the_strip() {
+    use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+    let clip = D2D_RECT_F {
+        left: 0.125,
+        top: -0.875,
+        right: 1.125,
+        bottom: 0.125,
+    };
+    // At 16 pixels per em the glyph spans -14 to +2 from its baseline.
+    // Touching either two-pixel margin requires a draw.
+    let outside = |y| color::outside(clip, y, 22., 16.);
+    assert!(outside(-5.));
+    assert!(!outside(-4.));
+    assert!(!outside(38.));
+    assert!(outside(39.));
+    assert!(!color::outside(clip, 39., 22., 24.));
+    assert!(!color::outside(D2D_RECT_F::default(), 39., 22., 16.));
+    assert!(!color::outside(
+        D2D_RECT_F { right: 0., ..clip },
+        -5.,
+        22.,
+        16.
+    ));
+}
+
+#[test]
+fn seeded_color_reader_keeps_unbounded_glyphs_and_other_faces() -> windows_core::Result<()> {
+    use windows_core::Interface;
+
+    let picture = reference::layout(&[0xd83e, 0xdd8a])?;
+    let glyph = picture.glyphs[0].id;
+    let emoji = picture.face.cast()?;
+    let letter = reference::layout(&[65])?.face.cast()?;
+    assert_ne!(letter, emoji);
+    let batch = color::Batch::default();
+    let clipped = |face, y, glyphs: &[u16]| unsafe {
+        batch.clipped(face, y, 22., 16., glyphs).unwrap_or(false)
+    };
+    assert!(!clipped(&emoji, 17., &[glyph]));
+    // Glyph zero has no guaranteed color clip. A whole run depends on every glyph.
+    assert!(!clipped(&emoji, -50., &[glyph, 0]));
+    assert!(!clipped(&letter, -50., &[glyph]));
+    Ok(())
+}
 
 #[test]
 fn seeded_color_runs_join_only_at_the_same_pen() -> windows_core::Result<()> {

@@ -154,7 +154,7 @@ fn declared_split_regression_publication() {
             ),
         "visible-child" => CONTRACT.replacen(
             "            text \"/*split-top{*/\"",
-            "            link href=\"/second\" visibility=\"visible\" position=\"absolute\" z-index=2 testId=\"visible-link\":\n              text \"Escaping link\"\n            text \"/*split-top{*/\"",
+            "            link href=\"/second\" visibility=\"visible\" position=\"absolute\" z-index=2 testId=\"visible-link\":\n              text \"Escaping link\"\n            table:\n              tbody visibility=\"collapse\" testId=\"collapsed\":\n                tr:\n                  td:\n                    text \"Collapsed\"\n            text \"/*split-top{*/\"",
             1,
         ),
         "retained-tab-8" => retained_tab(8),
@@ -467,7 +467,7 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
             }
             if reader {
                 source = source.replace(r#"testId="sheet-heading""#,
-                    r#"testId="sheet-heading" padding-top="var(--exact-safe-area-corners-inset-top)""#);
+                    r#"testId="sheet-heading" padding-top="var(--exact-safe-area-corners-inset-top)" padding-left="var(--exact-safe-area-inset-start)""#);
             }
             fixture(temp.path(), &name, &source);
             for mode in ["dev", "release"] {
@@ -484,6 +484,13 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
                     reader && detent
                 );
                 assert!(!html.contains("--exact-safe-area-corners-inset-bottom"));
+                assert_eq!(html.contains("--exact-safe-area-inset-start:calc("), reader);
+                assert_eq!(
+                    html.contains(
+                        ":where(:root,[data-route-modal][navigationpresentation=modal],[dir=ltr]"
+                    ),
+                    reader && detent
+                );
             }
         }
     }

@@ -8,7 +8,7 @@ mod audit;
 use audit::check_compiler_inputs;
 
 #[path = "catalogue_inputs.rs"]
-mod inputs;
+pub(super) mod inputs;
 
 #[path = "catalogue_recipe_runner.rs"]
 mod recipe_runner;
@@ -46,14 +46,6 @@ fn fixture_directory(name: &str) -> PathBuf {
     root()
         .join(target)
         .join(format!("{name}-{}", std::process::id()))
-}
-
-fn names(simulator: bool) -> (&'static str, &'static str, &'static str) {
-    if simulator {
-        ("simulator", "iphonesimulator", "cache:apple-simulator")
-    } else {
-        ("device", "iphoneos", "cache:apple-device")
-    }
 }
 
 pub(super) fn declared(name: &str) -> bool {

@@ -11,12 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 struct SimulatorLease {
@@ -279,30 +274,7 @@ ExactViewportSample probe_last_sample(void) { return g_last_sample; }
     );
 
     let probe_h = dir.join("ProbeBridge.h");
-    fs::write(
-        &probe_h,
-        r#"
-#include "Session.h"
-void probe_set_column_rects(const ExactColumnRect *cols, size_t count);
-void probe_set_sample_result(int32_t r);
-int probe_sample_calls(void);
-void probe_contain(void);
-void probe_cover(void);
-int probe_owner_calls(void);
-int probe_second_calls(void);
-float probe_owner_keyboard(void);
-float probe_min_left(void);
-float probe_min_right(void);
-ExactOwnerSample probe_owner(void);
-ExactLayoutRegions probe_regions(void);
-ExactLayoutRegions probe_view_regions(void);
-ExactSafeAreaInsets probe_guide(void);
-ExactNativeBand probe_band(size_t);
-int probe_insets_calls(void);
-ExactViewportSample probe_last_sample(void);
-"#,
-    )
-    .unwrap();
+    fs::write(&probe_h, include_str!("navigation/OwnerProbe.h")).unwrap();
 
     let mut args = vec![
         "--sdk".to_owned(),
@@ -438,14 +410,14 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func usesScrollPadding(_ view: SessionView) -> Bool { view.reportsPadding }
 @MainActor func scrollPaddingHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollClearance? {
   view.paddingQueries += 1
-  guard revision == 9 && (node == 11 || node == 12) else { return nil }
+  guard revision == 9 && view.views[node] is UIScrollView else { return nil }
   if node == 12, let paid = view.sideCredit { return ExactScrollClearance(padding: paid, credit: paid) }
   return ExactScrollClearance(padding: view.used ?? view.padding, credit: view.padding)
 }
 @MainActor func usesScrollTerms(_ view: SessionView) -> Bool { view.reportsTerms }
 @MainActor func scrollTermsHook(_ view: SessionView, _ revision: UInt64, _ node: UInt32) -> ExactScrollTerms? {
   view.queries.append(node)
-  return revision == 9 && (node == 11 || node == 12) ? view.terms : nil
+  return revision == 9 && view.views[node] is UIScrollView ? view.terms : nil
 }
 
 typealias ViewportScrollBase = UIScrollView
@@ -915,6 +887,7 @@ struct FoldHostProbeMain {
     native.layoutIfNeeded()
     check(native.contentSize.height > native.bounds.height && native.safeAreaInsets.right >= 84,
       "grouped list must scroll under a side band")
+    exerciseTitleLayout()
     exerciseInsetPolicies(parent.view)
     let initialTop = native.safeAreaInsets.top
     for depth: CGFloat in [8, 16, 24, 8] {
@@ -1288,7 +1261,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         .unwrap()
         .0;
     let probe = include_str!("navigation/HeaderSearchOrigin.swift");
-    let strips = include_str!("navigation/InsetStrips.swift");
+    let strips = fold_seeds::STRIPS;
     let reports = include_str!("../../swift/Reports.swift");
     let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
         ..reports
@@ -1304,7 +1277,11 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     assert_ne!(backing, axis);
     let sheets = include_str!("navigation/SheetInsets.swift");
     let title = include_str!("navigation/TitleMotion.swift");
-    let chain = include_str!("navigation/NativeChain.swift");
+    let chain = concat!(
+        include_str!("navigation/NativeChain.swift"),
+        include_str!("../../swift/KeyboardEdges.swift"),
+        include_str!("../../swift/ScrollGeometry.swift"),
+    );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
     let (geometry, _) = include_str!("../../swift/GestureBridge.swift")
         .split_once("@MainActor\nprivate func resizeHeightDrag")
@@ -1315,7 +1292,10 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let fold_path = tmp.path().join("FoldHost.swift");
     let vp_path = tmp.path().join("Viewport.swift");
     let owner_path = tmp.path().join("ContentOwners.swift");
-    let owners = include_str!("../../swift/ContentOwners.swift");
+    let owners = concat!(
+        include_str!("../../swift/ControllerSample.swift"),
+        include_str!("../../swift/ContentOwners.swift")
+    );
     fs::write(&owner_path, owners).unwrap();
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("s1_fold_host_bin");
@@ -1326,9 +1306,14 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let sdk = sim_sdk();
     let source = exact_apple_tool::build::fold_sdk_source(&sdk).unwrap();
     let hinge = source.ends_with("FoldHinge.swift");
+    let sidebar = if hinge {
+        include_str!("../../swift/TabSidebar.swift")
+    } else {
+        ""
+    };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\n{strips}\n{sheets}\n{title}\n{chain}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{FOLD_HOST_HARNESS}\n{search}\n{probe}\n{axis}\n{strips}\n{sheets}\n{title}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let compile = |fold: &Path, out: &Path| {
@@ -1343,6 +1328,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &owner_path,
                 &root.join("apple/swift/SessionChain.swift"),
                 &root.join("apple/swift/NativeChain.swift"),
+                &root.join("apple/swift/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
@@ -1374,14 +1360,14 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
     let clipped_bin = viewport_seed(
         "clipped_strip",
-        "let sides = stripSides(port, revision, paid)",
+        "let sides = stripSides(port, lists)",
         "let sides = UIEdgeInsets.zero",
     );
     let late_bin = viewport_seed("late_strip", "rememberStripReader(.init(self))", "");
     let lost_bin = viewport_seed("clamped_strip", "port.stripPosition(sides, &returning)", "");
     let compact_bin = viewport_seed(
         "compact_strip",
-        "guard moved else { return }",
+        "guard moved || previous != nil else { return }",
         "_ = moved\n          return",
     );
     let replay_bin = viewport_seed(
@@ -1472,12 +1458,14 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     );
 
     let has_ios_27_1 = stdout.contains("IOS_27_1_APIS_EXECUTED=true");
-    if has_ios_27_1 {
+    {
         let applier_res = run_on_sim(&sim, &applier_bin);
         let applier_out = String::from_utf8_lossy(&applier_res.stdout);
         let applier_err = String::from_utf8_lossy(&applier_res.stderr);
         assert!(
-            applier_res.status.success() && applier_out.contains("FOLD_APPLIER_PASSED"),
+            applier_res.status.success()
+                && applier_out.contains("DIRECT_ROWS_PASSED")
+                && (!has_ios_27_1 || applier_out.contains("FOLD_APPLIER_PASSED")),
             "FoldApplierProbe failed:\nstatus={:?}\nstdout:\n{applier_out}\nstderr:\n{applier_err}",
             applier_res.status
         );
