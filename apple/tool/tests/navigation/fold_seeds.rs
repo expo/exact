@@ -134,7 +134,7 @@ pub fn viewport_seeds(
             "sidebar resize expected 0.0 at 40.0 points of travel, got 21.0",
         ),
         (
-            "compact_strip",
+            "compact_rotation",
             "guard fitting || scrolled,",
             "guard fitting,",
             "compact gallery at width 648.0 expected 10.0, got 0.0",
