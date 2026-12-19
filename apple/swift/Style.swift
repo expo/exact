@@ -493,6 +493,7 @@ extension SessionView {
       }
     }
     guard var p: ExactScenePaint = snapshot.row(id, .paint) else {
+      clearAccent(self, id)
       clearDirectBackground()
       removePaintLayer(id)
       #if IMAGES
@@ -505,6 +506,7 @@ extension SessionView {
       return
     }
     adjustInspectorPaint(self, id, &p)
+    dimAccent(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     #if COLOUR_SCOPES
       let solidDirect = p.background_light == p.background_dark
@@ -859,6 +861,8 @@ private func adjustInspectorPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScen
 private func adjustSidebarPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
 
 @inline(__always) private func paintGroupedLines<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func clearAccent<T: UIView>(_: T, _: UInt32) {}
+@inline(__always) private func dimAccent<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
 
 @inline(__always) private func stripClipWidth<T: UIView>(_: T, _ width: CGFloat) -> CGFloat {
   width

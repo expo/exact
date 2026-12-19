@@ -1775,6 +1775,14 @@
     {
       "name": "Paint",
       "rows": "paints",
+      "native_fields": [
+        [
+          "accent",
+          "u32",
+          [0, 31],
+          "The pairs a role drawn in the accent supplied: the background (bit 0), then the top, right, bottom and left borders (bits 1 through 4). UIKit dims them with the tint of the view."
+        ]
+      ],
       "presented": true,
       "key": [
         "node"
@@ -5401,8 +5409,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 245,
-  "admission_version": 246,
+  "native_version": 259,
+  "admission_version": 260,
   "field_traits": {
     "content": [
       [
@@ -6034,8 +6042,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 247,
-  "admission_vector_version": 248,
+  "native_vector_version": 261,
+  "admission_vector_version": 262,
   "vector_kinds": [
     {
       "name": "Svg",
