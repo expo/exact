@@ -1013,7 +1013,7 @@ impl SwiftHooks {
             );
         }
         if self.field && !self.textarea_selection {
-            out.push_str("struct TextAreaSelections { @inline(__always) func observe(_ area: UITextView) {} }\n");
+            out.push_str("struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n");
         }
         if self.field && self.textarea {
             out.push_str(

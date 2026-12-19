@@ -646,9 +646,9 @@ struct TextAreaProbeMain {
     check(host.selections.isEmpty, "a recycled editor posted its old selection")
     host.textViewDidChangeSelection(area)
     settleSelection()
-    let first = host.selections.last
-    check(host.selections.count == 1 && first?.0 == 2 && (first?.1 ?? 0) > 0
-      && first?.2 == "1 3 none change\nB🌊c", "textarea selection must carry UTF-16 offsets and source")
+    let firstSelection = host.selections.last
+    check(host.selections.count == 1 && firstSelection?.0 == 2 && (firstSelection?.1 ?? 0) > 0
+      && firstSelection?.2 == "1 3 none change\nB🌊c", "textarea selection must carry UTF-16 offsets and source")
     area.selectedRange = NSRange(location: 3, length: 0)
     host.textViewDidChangeSelection(area)
     settleSelection()

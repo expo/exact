@@ -1068,6 +1068,9 @@ fn only_observed_textareas_link_selection_beside_a_search_field() {
         let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert!(linked("SearchField.swift") && linked("TextArea.swift"));
         assert_eq!(linked("TextAreaSelection.swift"), observed);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("struct TextAreaSelections"), !observed);
     }
 }
 
