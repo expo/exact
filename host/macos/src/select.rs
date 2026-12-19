@@ -129,12 +129,14 @@ selection_flags! {
         clipboard_writer: false,
         bar_menus: false,
         arrangement: false,
+        hatches: false,
         key_routes: false,
         file_picker: false,
         bound_path: true,
         date_picker: true,
         select_control: false,
         switch_control: false,
+        grouped_rows: false,
         wall_clock: true,
         button_metrics: false,
         root_settings: false,
@@ -289,11 +291,9 @@ pub fn macos_target_triple() -> &'static str {
 
 /// Swift target triple for `xcrun --sdk macosx swiftc`.
 pub fn swift_target_triple(minimum_os: &str) -> String {
-    let arch = if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else {
-        "arm64"
-    };
+    let arch = cfg!(target_arch = "x86_64")
+        .then_some("x86_64")
+        .unwrap_or("arm64");
     format!("{arch}-apple-macos{minimum_os}")
 }
 
@@ -393,7 +393,7 @@ pub(crate) fn select_with_modules(
     s.field_keys = s.key_capture || handles(&[Key, Focus, Blur, Focusin, Focusout]);
     let text_input_has = |prop| node_has(plan, NodeType::TextInput, prop);
     let markdown_reader = node_has(plan, NodeType::Text, PropId::Markup);
-    s.markdown_editor = text_input_has(PropId::Markup);
+    s.markdown_editor = selection::markdown_editor(plan);
     s.focus_ring_override = config.store || exact_core_plan::uses_focus_ring_override(plan);
     s.growing_textarea = selection::growing_textarea(plan);
     s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);

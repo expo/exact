@@ -1,6 +1,6 @@
 //! App-owned Swift packages (LLP 1172.008.003 D2–D5).
 use crate::{root, run_swift, strings};
-use exact_module_schema::{codegen, local, BundleContribution, Target};
+use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -26,6 +26,7 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
+    pub hatches: Vec<String>,
 }
 
 struct Provider {
@@ -45,6 +46,64 @@ pub fn has_views(plan: &Plan) -> bool {
     plan.views
         .iter()
         .any(|v| plan.str(v.package).starts_with("local/"))
+}
+
+pub(crate) struct LegacyRequests<'a> {
+    pub(crate) uses: Vec<(exact_plan::NodesId, Option<&'a str>)>,
+    pub(crate) hatches: Vec<String>,
+}
+
+pub(crate) fn legacy_requests(plan: &Plan, target: Target) -> LegacyRequests<'_> {
+    let ios = exact_plan::Plan::hatch_platform_bit("ios");
+    let declared: BTreeSet<&str> = if target == Target::Ios {
+        plan.hatches
+            .iter()
+            .filter_map(|h| {
+                let w = plan.str(h.word);
+                ((h.platforms & ios) != 0 && !w.is_empty() && w != "arranged-panes").then_some(w)
+            })
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let (mut seen, mut uses, mut used_hatches, mut dynamic) =
+        (BTreeSet::new(), Vec::new(), BTreeSet::new(), false);
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let b = plan.binding(id);
+            if b.kind != exact_plan::BindingKind::Prop {
+                continue;
+            }
+            if b.id == exact_schema::PropId::NativeViewModuleName as u16 {
+                let tag = crate::selection::literal_string(plan, b.expr);
+                let is_local = tag
+                    .and_then(|name| plan.view_named(name))
+                    .is_some_and(|v| plan.str(v.package).starts_with("local/"));
+                if !is_local && seen.insert(tag) {
+                    uses.push((exact_plan::NodesId(index as u32), tag));
+                }
+            } else if !declared.is_empty() && b.id == exact_schema::PropId::Hatch as u16 {
+                match crate::selection::literal_string(plan, b.expr) {
+                    Some(w) if declared.contains(w) => {
+                        used_hatches.insert(w.to_owned());
+                    }
+                    Some(_) => {}
+                    None => dynamic = true,
+                }
+            }
+        }
+    }
+    let hatches = if dynamic {
+        declared.into_iter().map(str::to_owned).collect()
+    } else {
+        used_hatches.into_iter().collect()
+    };
+    LegacyRequests { uses, hatches }
+}
+
+#[cfg(test)]
+pub(crate) fn reachable_ios_app_hatches(plan: &Plan) -> Vec<String> {
+    legacy_requests(plan, Target::Ios).hatches
 }
 
 pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
@@ -104,29 +163,19 @@ pub fn check_macos(plan: &Plan, app: &Path) -> Result<Packages, Vec<ViewRefusal>
 }
 
 pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages, Vec<ViewRefusal>> {
+    check_with_requests(plan, app, target, legacy_requests(plan, target))
+}
+
+pub(crate) fn check_with_requests(
+    plan: &Plan,
+    app: &Path,
+    target: Target,
+    LegacyRequests {
+        uses,
+        hatches: reachable_hatches,
+    }: LegacyRequests<'_>,
+) -> Result<Packages, Vec<ViewRefusal>> {
     let general = |message: String| vec![ViewRefusal::from(message)];
-    let mut seen = BTreeSet::new();
-    let mut uses = Vec::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        for id in node.bindings.iter() {
-            let b = plan.binding(id);
-            if b.kind != exact_plan::BindingKind::Prop
-                || b.id != exact_schema::PropId::NativeViewModuleName as u16
-            {
-                continue;
-            }
-            let tag = crate::selection::literal_string(plan, b.expr);
-            if tag
-                .and_then(|name| plan.view_named(name))
-                .is_some_and(|v| plan.str(v.package).starts_with("local/"))
-            {
-                continue;
-            }
-            if seen.insert(tag) {
-                uses.push((exact_plan::NodesId(index as u32), tag));
-            }
-        }
-    }
     let mut result = Packages {
         calls: has_calls(plan),
         routes: local::protocol_routes(app).map_err(general)?,
@@ -134,10 +183,13 @@ pub(crate) fn check(plan: &Plan, app: &Path, target: Target) -> Result<Packages,
         views: has_views(plan) || !uses.is_empty(),
         ..Packages::default()
     };
-    if !uses.is_empty() {
-        result.legacy_root = Some(app.join("modules/apple"));
-        result.legacy = super::discover_swift_sources(app).map_err(general)?;
-        if result.legacy.is_empty() {
+    if !uses.is_empty() || !reachable_hatches.is_empty() {
+        let legacy = super::discover_swift_sources(app).map_err(general)?;
+        if !legacy.is_empty() {
+            result.legacy_root = Some(app.join("modules/apple"));
+            result.legacy = legacy;
+            result.hatches = reachable_hatches;
+        } else if !uses.is_empty() {
             const FIX: &str =
                 "Define an `ExactModule` subclass and `let exactModule: ExactModule.Type = ...`.";
             return Err(uses
@@ -190,18 +242,12 @@ fn resolve_packages(
             .collect::<Vec<_>>()
             .join(", ");
         let folder = app.join("modules").join(slug);
-        let mut sources = Vec::new();
-        for item in &schema.slices[0].contributions {
-            if let BundleContribution::AdapterSources {
-                target: selected,
-                paths,
-            } = item
-            {
-                if *selected == target {
-                    sources.extend(paths.iter().map(|path| folder.join(path)));
-                }
-            }
-        }
+        let sources = schema.slices[0]
+            .adapter_sources(target)
+            .ok_or_else(|| format!("{id} needs Swift sources for {}", target.as_str()))?
+            .iter()
+            .map(|path| folder.join(path))
+            .collect();
         let mut bindings = codegen::generate_swift6(&schema, "core", "ExactModules")?.content;
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
@@ -489,8 +535,18 @@ impl Packages {
         Ok(args)
     }
 
+    pub fn has_hatches(&self) -> bool {
+        !self.hatches.is_empty()
+    }
+
     pub fn local_views(&self) -> bool {
         self.installed_abi || !self.bindings.is_empty()
+    }
+
+    fn needs_capture_permission(&self) -> bool {
+        self.installed_abi
+            || self.purposes.contains_key("NSCameraUsageDescription")
+            || self.purposes.contains_key("NSMicrophoneUsageDescription")
     }
 
     pub fn selected(&self) -> bool {
@@ -654,6 +710,15 @@ impl Packages {
             }
             registry.push_str("  }\n}\n");
         }
+        if self.has_hatches() {
+            registry.push_str(
+                "@MainActor func exactAppHatch(_ name: String) -> ExactModule.Type? {\n  switch name {\n",
+            );
+            for word in &self.hatches {
+                writeln!(registry, "  case {word:?}: return exactModule").unwrap();
+            }
+            registry.push_str("  default: return nil\n  }\n}\n");
+        }
     }
 
     fn attach_swift(
@@ -703,7 +768,7 @@ impl Packages {
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
-            if self.installed_abi || !self.purposes.is_empty() {
+            if self.needs_capture_permission() {
                 runtime.push(sdk.join("ExactCapturePermission.swift"));
             }
             if self.installed_abi || !self.callbacks.is_empty() {
@@ -739,8 +804,11 @@ impl Packages {
         }
         if self.views {
             sources.push(host.join("NativeMount.swift"));
-            sources.extend(self.legacy.iter().cloned());
         }
+        if !self.legacy.is_empty() && ctx.sdk_name != "macosx" {
+            sources.push(host.join("ExactHatchProvider.swift"));
+        }
+        sources.extend(self.legacy.iter().cloned());
         self.emit_registration(&mut registry, mode);
         if separate {
             if ctx.sdk_name == "macosx" {

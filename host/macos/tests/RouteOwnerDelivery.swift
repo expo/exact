@@ -25,18 +25,11 @@ final class DeliverySheet: NSWindow {
   override var sheetParent: NSWindow? { presenter }
 }
 
-let macCoreOffMain = false
-
-@MainActor func refreshNavigationInsets(_ view: SessionView, route: UInt32) {
-  view.refreshed = route
-}
-
 final class SessionView: NSView {
   var routeOwners = AppRouteOwners()
-  var refreshed: UInt32?
   var takes = 0
+  var refreshed: [UInt32] = []
   func take() { takes += 1 }
-  let pageZoom = MacPageZoom()
   let retired = false
   let snapshot: Snapshot? = Snapshot()
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
@@ -44,6 +37,11 @@ final class SessionView: NSView {
   var result: Int32 = 1
   var received: [Float?] = []
   var samples: [ExactOwnerSample] = []
+}
+
+let macCoreOffMain = false
+@MainActor func refreshNavigationInsets(_ host: SessionView, route: UInt32) {
+  host.refreshed.append(route)
 }
 
 func exact_session_update_owner(
@@ -90,7 +88,8 @@ func exact_session_update_owner(
     host.full = false
     host.routeOwners.retry(host)
   }
-  precondition(host.reportRoute(owner, content: pane) && host.takes == 1 && host.refreshed == nil)
+  precondition(host.reportRoute(owner, content: pane))
+  precondition(host.takes == 1 && host.refreshed.isEmpty)
   host.full = true
   precondition(update(410) == -2 && update(420) == -2)
   retry()
@@ -99,7 +98,9 @@ func exact_session_update_owner(
   precondition(update(440) == -2 && update(420) == nil)
   retry()
   precondition(host.received == [400, 420])
-  refuse(nil)
+  host.full = true
+  precondition(host.reportRoute(owner, content: nil))
+  precondition(host.takes == 1 && host.refreshed.isEmpty)
   retry()
   precondition(update(420) == 1 && update(420) == nil)
   precondition(host.received == [400, 420, nil, 420])
@@ -115,7 +116,7 @@ func exact_session_update_owner(
   // An idle answer can change scroll clearance without changing the scene.
   host.result = 0
   precondition(update(460) == 0 && update(460) == nil)
-  precondition(host.reportRoute(owner, content: nil) && host.refreshed == owner.node)
+  precondition(host.reportRoute(owner, content: nil) && host.refreshed == [owner.node])
   precondition(!host.reportRoute(owner, content: nil) && host.takes == 1)
   precondition(host.received == [400, 420, nil, 420, 420, 460, nil])
 
@@ -178,5 +179,20 @@ func exact_session_update_owner(
   host.routeOwners.stopMeasuring(owner)
   retry()
   precondition(host.received.count == count + 3 && host.received.last! == nil)
+
+  // An inset change can refresh the clip without publishing a new scene.
+  outer.presenter = host.window
+  host.routeOwners.mounts[owner.node] = .init(generation: owner.generation, pane: other)
+  host.result = 1
+  precondition(host.reportRoute(owner, content: other))
+  precondition(host.takes == 2 && host.refreshed == [owner.node])
+  host.result = 0
+  other.additionalSafeAreaInsets.top = 17
+  precondition(host.routeOwners.topInsetChanged(owner.node))
+  precondition(host.reportRoute(owner, content: other))
+  precondition(!host.routeOwners.topInsetChanged(owner.node))
+  precondition(!host.reportRoute(owner, content: other))
+  precondition(host.samples.last!.safe_area.top == 17)
+  precondition(host.takes == 2 && host.refreshed == [owner.node, owner.node])
 }
 MainActor.assumeIsolated { checkDelivery() }
