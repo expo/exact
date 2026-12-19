@@ -295,6 +295,10 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     preconditionFailure("create SceneScrollView programmatically")
   }
 
+  override func viewDidHide() {
+    super.viewDidHide()
+    rowImages = nil
+  }
   override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
   func syncAccessibility(label: String, identifier: String, hidden: Bool) {
