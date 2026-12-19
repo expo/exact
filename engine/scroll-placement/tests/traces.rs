@@ -1215,3 +1215,38 @@ fn seeded_keying_applied_work_by_node_alone_is_refused() {
 fn planner_footprint_stays_compact() {
     assert!(std::mem::size_of::<Planner>() <= 112);
 }
+
+#[test]
+fn an_answer_between_an_edit_and_its_publication_leaves_only_the_remainder() {
+    let mut trace = Trace::reading(Mutant::None).unwrap();
+    let first = trace.edit(101, 4020., true, 20.);
+    trace.core.stage(15.);
+    assert_eq!(trace.core.pending(), first);
+    assert!(trace.core.staged());
+    assert_eq!(trace.core.unapplied(), 20.);
+    trace.layout(first).unwrap();
+    assert_eq!(trace.core.pending(), None);
+    assert!(trace.core.staged());
+    assert_eq!(trace.core.unapplied(), 0.);
+    let next = trace.edit(102, 4035., true, 15.).unwrap();
+    assert!(!trace.core.staged());
+    assert_eq!(next.payload, Payload::Delta { run: 1, total: 35. });
+    assert_eq!(next.sequence, first.unwrap().sequence + 1);
+    assert!(trace.edit(102, 4035., true, 0.).is_none());
+    trace.frame().unwrap();
+    assert_eq!(trace.host.y, 1035.);
+    trace.quiet().unwrap();
+}
+
+#[test]
+fn opposite_edits_before_publication_need_no_sequence() {
+    let mut trace = Trace::reading(Mutant::None).unwrap();
+    trace.core.stage(20.);
+    assert!(trace.core.staged());
+    trace.core.stage(0.);
+    assert!(!trace.core.staged());
+    assert!(trace.edit(100, 4000., true, 0.).is_none());
+    trace.quiet().unwrap();
+    let first = trace.edit(101, 4020., true, 20.).unwrap();
+    assert_eq!(first.sequence, 1);
+}

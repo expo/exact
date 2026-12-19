@@ -148,6 +148,7 @@ const F_HAS_POS: u16 = 1 << 8;
 const F_HAS_RUN: u16 = 1 << 9;
 const F_PENDING_END: u16 = 1 << 10;
 const F_PENDING_DELTA: u16 = 1 << 11;
+const F_STAGED: u16 = 1 << 12;
 
 #[derive(Clone, Debug)]
 pub struct Planner {
@@ -266,8 +267,29 @@ impl Planner {
         host_offset + self.unapplied()
     }
 
+    /// The list keeps the displacement until its next turn. Start measuring
+    /// travel now without changing the total on an already issued request.
+    pub fn stage(&mut self, displacement: f64) {
+        let staged =
+            displacement != 0. && self.has(F_OPENED) && !self.has(F_RETIRED) && !self.from_end();
+        if staged && !self.has(F_HAS_RUN | F_STAGED) {
+            self.run[2] = self.host_offset().unwrap_or(f64::NAN);
+        }
+        self.set(F_STAGED, staged);
+        if !staged && !self.has(F_PENDING_DELTA) && self.unapplied() == 0. {
+            self.flags &= !F_HAS_RUN;
+        }
+    }
+
+    /// A report can retire the edit before the list publishes it.
+    pub fn staged(&self) -> bool {
+        self.has(F_STAGED)
+    }
+
     #[inline]
     pub fn turn(&mut self, turn: Turn) -> Option<Request> {
+        let staged = self.staged();
+        self.flags &= !F_STAGED;
         if self.has(F_RETIRED) {
             return None;
         }
@@ -304,8 +326,11 @@ impl Planner {
         }
         if !self.has(F_HAS_RUN) {
             self.seq.2 = self.seq.2.wrapping_add(1).max(1);
-            let from = self.host_offset().unwrap_or(f64::NAN);
-            self.run = [0., 0., from];
+            if !staged {
+                self.run[2] = self.host_offset().unwrap_or(f64::NAN);
+            }
+            self.run[0] = 0.;
+            self.run[1] = 0.;
             self.flags |= F_HAS_RUN;
         }
         self.run[0] += turn.displacement;
@@ -337,9 +362,10 @@ impl Planner {
                     self.set(F_PINNED, self.policy.follow_end && near);
                 }
                 let viewport = self.has(F_HAS_GEOM).then_some(self.geom[1]).unwrap_or(0.);
-                if self.has(F_HAS_RUN) && (report.offset - self.run[2]).abs() > viewport {
+                if self.has(F_HAS_RUN | F_STAGED) && (report.offset - self.run[2]).abs() > viewport
+                {
                     // The deferred anchor left the window with the reader.
-                    self.flags &= !(F_HAS_RUN | F_PENDING_DELTA);
+                    self.flags &= !(F_HAS_RUN | F_STAGED | F_PENDING_DELTA);
                 }
             }
             Origin::Directed => self.set(F_PINNED, self.policy.follow_end && near),
@@ -395,8 +421,12 @@ impl Planner {
         let row = pending.filter(|row| row.sequence == ack.sequence)?;
         self.flags &= !(F_PENDING_END | F_PENDING_DELTA);
         if let Payload::Delta { run, total } = row.payload {
-            if (ack.cancelled || (ack.run == run && ack.applied == total)) && self.seq.2 == run {
-                self.flags &= !F_HAS_RUN;
+            if self.seq.2 == run {
+                if ack.cancelled {
+                    self.flags &= !(F_HAS_RUN | F_STAGED);
+                } else if !self.staged() && ack.run == run && ack.applied == total {
+                    self.flags &= !F_HAS_RUN;
+                }
             }
         } else if revealed {
             self.flags &= !(F_PINNED | F_END_WANTED);
@@ -410,7 +440,7 @@ impl Planner {
     /// The list unmounted: retire its identity and every outstanding request.
     pub fn retire(&mut self) {
         self.flags = (self.flags | F_RETIRED)
-            & !(F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_END_WANTED);
+            & !(F_PENDING_END | F_PENDING_DELTA | F_HAS_RUN | F_STAGED | F_END_WANTED);
     }
 
     pub fn measured_end_wanted(&self) -> bool {
@@ -423,7 +453,7 @@ impl Planner {
         if (self.has(F_LIVE) && !allow_live) || !self.measured_end_wanted() {
             return None;
         }
-        self.flags &= !(F_END_WANTED | F_HAS_RUN);
+        self.flags &= !(F_END_WANTED | F_HAS_RUN | F_STAGED);
         Some(self.issue(Payload::End))
     }
 

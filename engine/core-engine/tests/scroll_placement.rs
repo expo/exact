@@ -1034,3 +1034,45 @@ fn a_pending_page_of_short_rows_reaches_the_bottom_of_the_live_port() {
     lab.scroll(720., 32900.);
     assert!(lab.mounted("item-43"), "next report did not cover the port");
 }
+
+#[test]
+fn a_short_step_before_publication_preserves_the_anchor() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(400., 7800.);
+    lab.run_press("page");
+    lab.scroll(480., 7800.);
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 3040.);
+    assert!(lab.mounted("item-12"));
+    assert!(lab.mounted("item-88"));
+    assert!(!lab.mounted("item-50"));
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(480., 10840.);
+    assert_eq!(lab.row(), Some(row));
+    lab.answer(row, 3040., 3520.);
+    lab.scroll(3520., 10840.);
+    assert_eq!(lab.row(), None);
+    assert!(lab.mounted("item-88"));
+}
+
+#[test]
+fn a_departure_before_publication_retires_the_anchor() {
+    let mut lab = Lab::long("");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(400., 7800.);
+    lab.run_press("page");
+    lab.scroll(601., 7800.);
+    assert_eq!(
+        lab.row(),
+        None,
+        "the reader left before the host received the edit"
+    );
+    assert!(lab.mounted("item-15"));
+    assert!(!lab.mounted("item-91"));
+    lab.engine.set_scroll_interactive(false);
+    lab.scroll(601., 10840.);
+    assert_eq!(lab.row(), None);
+    lab.press("prepend");
+    assert_eq!(lab.row().unwrap().total, 80.);
+}

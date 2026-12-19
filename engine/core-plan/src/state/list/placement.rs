@@ -15,6 +15,8 @@ pub const PIXEL: f64 = 0.5;
 #[derive(Clone)]
 pub(super) struct Placement {
     pub(super) planner: Planner,
+    /// Edits not yet in the scene. Keep the issued total unchanged until publication.
+    displacement: f64,
     /// The request the last projection carried.
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
@@ -46,6 +48,7 @@ impl Placement {
         };
         Self {
             planner: Planner::new(policy, PIXEL),
+            displacement: 0.,
             published: None,
             revealed: false,
             directed: false,
@@ -64,6 +67,23 @@ impl Placement {
         top.is_some() && self.requested_top.is_some_and(|last| last != top)
     }
 
+    fn staged(&self) -> f64 {
+        if self.planner.staged() {
+            self.displacement
+        } else {
+            0.
+        }
+    }
+
+    pub(super) fn displace(&mut self, by: f64) {
+        self.displacement = self.staged() + by;
+        self.planner.stage(self.displacement);
+    }
+
+    fn unapplied(&self) -> f64 {
+        self.planner.unapplied() + self.staged()
+    }
+
     pub(super) fn reveal(&mut self, nearest: bool) {
         self.revealed = true;
         self.directed = true;
@@ -79,7 +99,7 @@ impl List {
         if !PLACES
             || self.placement.revealed
             || (planner.gesture_epoch().is_none() && planner.pending().is_none())
-            || (!planner.from_end() && planner.unapplied() + self.displacement == 0.)
+            || (!planner.from_end() && self.placement.unapplied() == 0.)
         {
             return None;
         }
@@ -235,7 +255,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             list.placement.planner.set_pixel(pixel);
             list.placement.planner.turn(Turn {
                 geometry,
-                displacement: core::mem::take(&mut list.displacement),
+                displacement: list.placement.staged(),
                 reveal: core::mem::take(&mut list.placement.revealed),
             });
             if offer_end {
@@ -256,6 +276,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let p = &list.placement;
             p.planner.pending() != p.published
                 || (p.revealed && self.core.scroll_port(id).is_some())
+                || (p.planner.staged() && !p.planner.from_end())
                 || (offer_end && p.planner.measured_end_wanted())
         };
         match self.window_reader() {
@@ -272,7 +293,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Record a host's report of a list's position and return that offset in
-    /// core's frame, which already holds every published displacement.
+    /// core's frame, including edits before the next publication.
     pub fn report_list(
         &mut self,
         id: SlotId,
@@ -301,10 +322,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         placement.nearest &= origin == Origin::Directed;
         placement.directed = false;
         placement.resume_at_clip = false;
-        let planner = &mut placement.planner;
-        let before = planner.unapplied();
-        let previous = planner.host_offset();
-        planner.report(Report {
+        let before = placement.unapplied();
+        let previous = placement.planner.host_offset();
+        placement.planner.report(Report {
             epoch: 0,
             offset,
             maximum,
@@ -312,10 +332,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             origin,
         });
         // When the reader leaves an anchor, compare host positions in the same frame.
-        if let Some(at) = previous.filter(|_| before != 0. && planner.unapplied() == 0.) {
+        if let Some(at) = previous.filter(|_| before != 0. && placement.unapplied() == 0.) {
             list.offset = at - list.index.borrow().leading();
         }
-        planner.observed(offset)
+        offset + placement.unapplied()
     }
 
     /// Record a host's answer to a request, or with sequence 0 the input epoch
@@ -334,7 +354,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             || (ack.sequence == 0
                 && placement.planner.gesture_epoch() == Some(ack.epoch)
                 && core::mem::take(&mut placement.resume_at_clip)))
-        .then(|| placement.planner.observed(ack.offset));
+        .then(|| ack.offset + placement.unapplied());
         if ack.sequence != 0 {
             placement.echo = Some(ack.offset);
         }

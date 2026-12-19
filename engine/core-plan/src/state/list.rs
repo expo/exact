@@ -90,8 +90,6 @@ pub(crate) struct List {
     /// Cumulative displacement of the reading row across keyed edits and measurements. The
     /// presenter may skip intermediate edits or place the same frame twice.
     anchor_shift: f64,
-    /// Displacement of the reading row since the planner's last turn.
-    displacement: f64,
     placement: placement::Placement,
     start_armed: bool,
     edge_armed: bool,
@@ -528,7 +526,6 @@ impl List {
             offset: 0.,
             observed_offset: 0.,
             anchor_shift: 0.,
-            displacement: 0.,
             placement,
             start_armed: true,
             edge_armed: true,
@@ -688,7 +685,7 @@ impl List {
         self.offset = offset;
         self.anchor_shift += shift;
         if const { PLACES } {
-            self.displacement += shift;
+            self.placement.displace(shift);
         }
     }
 
