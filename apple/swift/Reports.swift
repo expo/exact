@@ -304,7 +304,8 @@ extension SessionView: UIScrollViewDelegate {
       fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
     let predict =
-      allowQuiet && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
+      allowQuiet && !reports.applying
+      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()
     reports.skipped.remove(id)

@@ -32,6 +32,11 @@ final class UIScrollView: UIView {
   }
   let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
   var adjustedContentInset = (top: CGFloat(0), bottom: CGFloat(0))
+  var didScroll: (() -> Void)?
+  func setContentOffset(_ point: CGPoint, animated: Bool) {
+    contentOffset = point
+    didScroll?()
+  }
 }
 func mainAxis(_ scroll: UIScrollView) -> (offset: Double, maximum: Double) {
   let inset = scroll.adjustedContentInset
@@ -71,7 +76,10 @@ final class Snapshot {
   func sessionError() -> String { "unexpected refusal" }
   func refuse(_ message: String) { fatalError(message) }
   struct Report { var interactive = false }
-  struct Reports { var pending = [UInt32: Report]() }
+  struct Reports {
+    var pending = [UInt32: Report]()
+    var applying = false
+  }
   var reports = Reports()
   var holding = false
   var removeAtTake = false
@@ -162,8 +170,15 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   check(scroll.contentOffset.y == 500, "a resting touch has no drag-end callback")
   scroll.isTracking = false
   scroll.contentOffset.y = 200
+  var synchronous = 0
+  scroll.didScroll = {
+    synchronous += 1
+    check(view.reports.applying, "the delegate could report an offset before its answer")
+  }
   place(2, kind: 1)
   place(2, kind: 1)
+  scroll.didScroll = nil
+  check(synchronous == 1 && !view.reports.applying, "the write did not restore scroll reporting")
   check(scroll.contentOffset.y == 225, "a deferred offset crossed mounts or a sequence ran twice")
 
   beginListGestureHook(view, scroll)

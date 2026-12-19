@@ -782,6 +782,13 @@ struct RowRasterHostSimTests {
     view.flushReports()
     check(firstPending && stillPending && separateJump && test_changes() == start + 1 && test_latest() == 200,
       "expected one authored offset at 200 despite prefetch, got \(test_changes() - start)")
+    view.reports.applying = true
+    prefetch.contentOffset.y = 550
+    view.scrollViewDidScroll(prefetch)
+    view.reports.applying = false
+    check(view.reports.pending[4]?.offset == 550,
+      "a placement must queue its physical position until the host answers")
+    view.flushReports()
     scroll.contentInset.top = 100
     move(64.0 / 3)
     let fractional = test_scroll_ends()

@@ -219,13 +219,19 @@ extension SessionView {
       state.deferred = nil
       let cancelled = stale || (row.kind == 1 && abs(travel) > Double(scroll.bounds.height))
       let target = scroll.contentOffset.y + state.remainder(row)
+      // UIKit can call the delegate synchronously while resizing or moving the port.
+      let applying = reports.applying
+      reports.applying = true
+      defer { reports.applying = applying }
       state.settle(scroll)
       if !cancelled {
         let inset = scroll.adjustedContentInset
         let start = -inset.top
         let end = max(start, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
         let y = row.kind == 0 ? end : min(max(target, start), end)
-        if scroll.contentOffset.y != y { scroll.contentOffset.y = y }
+        if scroll.contentOffset.y != y {
+          scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+        }
         if row.kind == 1 {
           (state.run, state.total) = (row.run, Double(row.total))
         }
