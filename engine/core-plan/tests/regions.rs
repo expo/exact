@@ -691,14 +691,21 @@ fn virtual_list_padding_follows_the_presenter_with_shared_metrics() {
 }
 
 #[test]
-fn window_padding_accepts_only_literal_zero_percent_on_horizontal_edges() {
+fn portable_window_padding_accepts_only_literal_zero_percent_on_horizontal_edges() {
     use exact_plan::BindingKind;
     use exact_schema::StyleId;
 
     let source = include_str!("fixtures/window-padding.contract");
     let mut plan = compile(source);
     exact_core_link::emit(&plan).unwrap();
-    let gaps = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
+    let gaps = |p: &Plan| {
+        let plan = Plan::decode(&p.encode()).unwrap();
+        exact_core_link::DYNAMIC
+            .in_column(exact_core_plan::StyleColumn::Web)
+            .admit_on(exact_core_plan::AdmissionHost::Portable, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
 
     let edges = r#"padding-left="0%" padding-right="0%""#;
     for seed in [
@@ -764,7 +771,8 @@ fn when_publishes_just_the_selected_arm() {
 }
 
 #[test]
-fn window_start_accepts_only_the_literal_default() {
+fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
+    use exact_core_plan::AdmissionHost;
     use exact_plan::{BindingKind, BindingsRow};
     use exact_schema::PropId;
 
@@ -795,8 +803,16 @@ fn window_start_accepts_only_the_literal_default() {
             .missing;
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
+    let end = source.replace(start, r#"scroll-start="end""#);
+    if matches!(
+        AdmissionHost::CURRENT,
+        AdmissionHost::AppKit | AdmissionHost::UIKit
+    ) {
+        compile(&end);
+    } else {
+        refused(&contract::compile(&end).unwrap());
+    }
     for option in [
-        r#"scroll-start="end""#,
         r#"scroll-start="start" scroll-restoration="manual""#,
         r#"scroll-start="start" keep-mounted=[79]"#,
     ] {
