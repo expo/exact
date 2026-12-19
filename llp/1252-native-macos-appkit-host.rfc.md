@@ -1684,6 +1684,12 @@ unreturned replies in addition to the store. An edit can still be queued
 when the store is idle and the window looks clean. Review uses the
 published unsaved state once those turns finish (LLP 1115.002).
 
+Standalone AppKit apps link AVKit's inline player only when a video
+requests `controls=true` or binds `controls` to an expression that can
+enable them. A change to the controls or loop setting keeps the player
+and playhead. An Origin app reports each request at its binding.
+Both products refuse audio elements, which share the video node type.
+
 A video in a virtualized list uses the same engine owner as the list.
 AppKit reads the source, fit and playback flags from the displayed
 snapshot. Changing pause or mute keeps the player and its position.

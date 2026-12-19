@@ -95,15 +95,6 @@ fn seeded_avkit_is_linked_only_for_a_plan_that_can_show_controls() {
         }
     }
 
-    // The build names AVKit's source and framework once, each behind the selection.
-    let build = include_str!("../src/build.rs");
-    let (before_source, after_source) = build
-        .split_once("(s.video_controls, \"VideoControls\"),")
-        .unwrap();
-    assert!(!before_source.contains("VideoControls") && !after_source.contains("VideoControls"));
-    let (before_avkit, after_avkit) = build.split_once("names.push(\"AVKit\");").unwrap();
-    assert!(before_avkit.trim_end().ends_with("if s.video_controls {"));
-    assert!(!before_avkit.contains("AVKit") && !after_avkit.contains("AVKit"));
     // A video without controls compiles no reference to AVKit.
     let player = include_str!("../swift/VideoView.swift");
     assert!(!player.contains("import AVKit") && !player.contains("AVPlayerView"));
@@ -125,7 +116,7 @@ fn seeded_origin_products_refuse_video_controls_at_their_bindings() {
       video "https://media.example/clip.mp4" {props} width=320 height=180
 "#
         ));
-        for plan in [video(props), mixed] {
+        for (plan, has_audio) in [(video(props), false), (mixed, true)] {
             assert_eq!(
                 exact_core_link::plan_uses_video_controls(&plan),
                 requested,
@@ -134,6 +125,13 @@ fn seeded_origin_products_refuse_video_controls_at_their_bindings() {
             let refusals = admit_plan(&plan, dir.path(), true)
                 .err()
                 .unwrap_or_default();
+            assert_eq!(
+                refusals
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("node.Audio")),
+                has_audio,
+                "{props}: {refusals:?}"
+            );
             let refusal = refusals.iter().find(|r| r.key.as_deref() == Some(REFUSAL));
             assert_eq!(refusal.is_some(), requested, "{props}: {refusals:?}");
             if let Some(refusal) = refusal {

@@ -4388,7 +4388,7 @@ grow = [
   [44, "Route local and text drops through the active AppKit window and its field editor (LLPs 1252 D3 and 1263.003 D2)."],
   [23, "Size growing AppKit strips before widening their clip so only the final range limits the reader (LLP 1252 D3)."],
   [34, "Size AppKit dialog sheets within the presenting window, update their height in place and serialize nested presentations per window (LLP 1252 D3)."],
-  [97, "Show AVKit's inline playback controls on standalone AppKit videos that request them, linked only for those plans, refuse them in Origin products and keep the live player across a loop change (LLP 1042)."],
+  [96, "Link AVKit for standalone AppKit video controls, preserve playback across loop changes and report unsupported media in Origin apps (LLP 1252 D3)."],
   [6, "Accept the development handshake in debug drawing presenters (LLP 1231.000 D30)."],
   [-6, "Remove the Linux development handshake allowance from AppKit because the GTK trial has its own exception (LLP 1231.000 D30)."],
   [23, "Preserve native segment identifiers across selection, replacement and accessibility changes (LLP 1252 D3)."],

@@ -54,17 +54,6 @@ fn seeded_shared_development_host_links_no_playback_controls() {
         links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
     );
     assert!(!links.contains("presentPlaybackControls"));
-
-    let mut controlled = shared.clone();
-    controlled.video_controls = true;
-    assert!(controlled.capabilities().contains("video_controls"));
-    assert!(super::host_sources(&controlled, work, false)
-        .iter()
-        .any(|p| p.ends_with("VideoControls.swift")));
-    assert!(super::frameworks(&controlled).iter().any(|f| f == "AVKit"));
-    assert!(super::emit_links(&controlled)
-        .1
-        .contains("presentPlaybackControls"));
 }
 
 #[test]
@@ -86,6 +75,24 @@ fn video_controls_require_a_dedicated_development_host() {
         )
         .unwrap();
         let compiled = super::compile_presented_app(dir, None).unwrap();
+        for release in [false, true] {
+            let selected = super::select_for_plan(&compiled.plan, &config, release);
+            let sources = super::host_sources(&selected, dir, false);
+            let frameworks = super::frameworks(&selected);
+            assert_eq!(
+                sources
+                    .iter()
+                    .filter(|p| p.ends_with("VideoControls.swift"))
+                    .count(),
+                usize::from(dedicated),
+                "{props}"
+            );
+            assert_eq!(
+                frameworks.iter().filter(|f| *f == "AVKit").count(),
+                usize::from(dedicated),
+                "{props}"
+            );
+        }
         let (compatible, report) =
             super::compatibility::requirements(&compiled, &config, dir, false);
         assert_eq!(compatible, !dedicated, "{props}: {report}");
@@ -96,6 +103,48 @@ fn video_controls_require_a_dedicated_development_host() {
         };
         assert_eq!(report["missing"], expected, "{props}: {report}");
     }
+}
+
+#[test]
+fn origin_build_reports_audio_and_only_the_videos_that_request_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Clip = { id: string, sort: number }
+collection clips: Clip key id origin:
+  order (sort desc)
+
+component App:
+  state shown = false
+  view:
+    column:
+      audio "assets/song.mp3" controls=true
+      video "assets/clip.mp4" controls=false
+      video "assets/clip.mp4" controls=shown
+      video "assets/clip.mp4" controls=true
+      list virtualized=true height=160 estimated-item-height=40:
+        for c in clips:
+          row height=40:
+            text c.id
+"#,
+    )
+    .unwrap();
+    let Err(super::BuildError::Presentation(failure)) =
+        super::compile_presented_app(dir.path(), None)
+    else {
+        panic!("the Origin build must refuse unsupported media before packaging");
+    };
+    let sites = |key| {
+        failure
+            .refusals
+            .iter()
+            .find(|r| r.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key} in {failure:?}"))
+            .sites
+            .len()
+    };
+    assert_eq!(sites("node.Audio"), 1);
+    assert_eq!(sites("host.macos.video-controls"), 2);
 }
 
 #[test]

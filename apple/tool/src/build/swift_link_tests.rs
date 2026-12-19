@@ -537,6 +537,7 @@ fn video_controls_are_admitted_on_both_apple_hosts() {
         for host in [
             AdmissionHost::Portable,
             AdmissionHost::Gtk,
+            AdmissionHost::AndroidCanvas,
             AdmissionHost::AppKit,
             AdmissionHost::UIKit,
         ] {

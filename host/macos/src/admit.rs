@@ -139,6 +139,13 @@ pub(super) fn plan_refusals(
                 });
             r.sites.insert(AdmissionSite::Node(id));
         };
+        if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
+            refuse(
+                "node.Audio".into(),
+                "AppKit cannot play audio elements.".into(),
+                "Remove the audio element from the macOS view.",
+            );
+        }
         if node.node_type == NodeType::TextInput as u8 {
             if let Some(word) = last_prop(plan, &node, PropId::Type)
                 .and_then(|b| exact_core_plan::native_tables::unsupported_field_type(plan, &b))
