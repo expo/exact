@@ -96,14 +96,26 @@ class SceneControlView: SceneBoxView {
   var lifts: [NSRect] = []
   func setPressed(_ value: Bool) { pressed = value }
 
-  #if compiler(>=6.4)
+  private func recordLift(_ items: [NSDraggingItem], _ source: NSDraggingSource) {
+    precondition(!pressed && items.count == 1 && !items[0].draggingFrame.isEmpty)
+    precondition(source is LinkSource)
+    lifts.append(convert(items[0].draggingFrame, to: nil))
+  }
+
+  // The event API requires a live session as its return value. Intercept
+  // the concrete link source before AppKit starts tracking the mouse.
+  func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: LinkSource) {
+    precondition(event.type == .leftMouseDragged && event.window === window)
+    recordLift(items, source)
+  }
+
+  // Swift 6.4 can target either AppKit 2685 (macOS 26) or 2775 (macOS 27).
+  #if canImport(AppKit, _version: 2700)
     @available(macOS 27, *)
     override func beginDraggingSession(
       items: [NSDraggingItem], gesture: NSGestureRecognizer, source: NSDraggingSource
     ) -> NSDraggingSession? {
-      precondition(!pressed && items.count == 1 && !items[0].draggingFrame.isEmpty)
-      precondition(source is LinkSource)
-      lifts.append(convert(items[0].draggingFrame, to: nil))
+      recordLift(items, source)
       return nil
     }
   #endif
@@ -324,26 +336,26 @@ MainActor.assumeIsolated {
   @MainActor func press(_ recognizer: LinkDrag, at point: NSPoint) {
     // A background window can have no event server. Supply the recognition
     // callback and intercept AppKit at the start of its tracking session.
-    let down = NSEvent.mouseEvent(
-      with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
-      windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-      pressure: 1)!
+    func mouse(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+        pressure: 1)!
+    }
     link.setPressed(true)
-    recognizer.mouseDown(with: down)
-  }
-  var canLift: Bool {
-    #if compiler(>=6.4)
-      if #available(macOS 27, *) { return true }
+    recognizer.mouseDown(with: mouse(.leftMouseDown))
+    #if canImport(AppKit, _version: 2700)
+      if #available(macOS 27, *) { return }
     #endif
-    return false
+    NSApp.postEvent(mouse(.leftMouseDragged), atStart: true)
+    _ = NSApp.nextEvent(
+      matching: .leftMouseDragged, until: .distantPast, inMode: .default, dequeue: true)
   }
-  if canLift {
-    press(initial, at: point)
-    initial.beginLift()
-    initial.beginLift()
-    precondition(link.lifts.count == 1, "expected one AppKit drag")
-    precondition(link.lifts[0] == link.convert(link.bounds, to: nil))
-  }
+  press(initial, at: point)
+  initial.beginLift()
+  initial.beginLift()
+  precondition(link.lifts.count == 1, "expected one AppKit drag")
+  precondition(link.lifts[0] == link.convert(link.bounds, to: nil))
   let retained = initial.source(at: point)!
   precondition(retained.responds(to: #selector(NSDraggingSource.draggingSession(_:willBeginAt:))))
   precondition(
@@ -465,7 +477,7 @@ MainActor.assumeIsolated {
   precondition(link.updateSpring(3, at: held) == .enabled)
   precondition(drag().source(at: held) != nil)
   let exposed = link.convert(NSPoint(x: link.bounds.midX, y: link.bounds.midY), to: nil)
-  if canLift { press(drag(), at: exposed) }
+  press(drag(), at: exposed)
   host.finishEditing = { window.toolbar = NSToolbar(identifier: "navigation") }
   link.activateSpring(3, at: held)
   precondition(host.hitTest(host.superview!.convert(held, from: nil)) === child)
@@ -480,7 +492,7 @@ MainActor.assumeIsolated {
   precondition(!host.safeAreaRect.contains(host.convert(exposed, from: nil)))
   precondition(link.updateSpring(4, at: exposed) == .enabled)
   precondition(drag().source(at: exposed) != nil)
-  if canLift {
+  do {
     drag().beginLift()
     precondition(link.lifts.count == 2)
     let frame = link.convert(link.bounds, to: nil)

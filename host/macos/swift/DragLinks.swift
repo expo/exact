@@ -244,7 +244,7 @@ final class LinkDrag: NSPanGestureRecognizer {
       item.setDraggingFrame(frame, contents: index == 0 ? preview : nil)
       return item
     }
-    #if compiler(>=6.4)
+    #if canImport(AppKit, _version: 2700)
       if #available(macOS 27, *) {
         _ = control.beginDraggingSession(items: items, gesture: self, source: source)
         return
