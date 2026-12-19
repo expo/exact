@@ -1132,16 +1132,19 @@ impl Session {
                     .map_or("", |(_, s)| s.as_str());
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
                 #[cfg(exact_canvas_images)]
-                let encoded_symbol;
-                #[cfg(exact_canvas_images)]
                 let image_url = match self.snapshot.row::<ImageSource>(id) {
-                    Some((src, s)) if src.kind == 2 => {
-                        encoded_symbol = crate::symbols::encode_symbol(s)
-                            .unwrap_or_else(|| format!("symbol:{s}"));
-                        encoded_symbol.as_str()
+                    Some((src, s)) if src.kind == 2 => crate::symbols::encode_symbol(s)
+                        .unwrap_or_else(|| format!("symbol:{s}"))
+                        .into(),
+                    // Only resolved symbols use the vector prefix. Escape a leading
+                    // colon too so distinct invalid sources stay distinct.
+                    Some((_, s))
+                        if s.starts_with(crate::symbols::VECTOR_PREFIX) || s.starts_with(':') =>
+                    {
+                        format!(":{s}").into()
                     }
-                    Some((_, s)) => s.as_str(),
-                    None => "",
+                    Some((_, s)) => std::borrow::Cow::Borrowed(s.as_str()),
+                    None => "".into(),
                 };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
@@ -1154,7 +1157,7 @@ impl Session {
                 let placeholder = "";
                 push_str(&mut buf, label);
                 push_str(&mut buf, test_id);
-                push_str(&mut buf, image_url);
+                push_str(&mut buf, &image_url);
                 push_str(&mut buf, placeholder);
                 crate::fields::encode_field_hints(
                     &mut buf,

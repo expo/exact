@@ -11,7 +11,7 @@ use exact_engine_api::{
 };
 use exact_loader::Loader;
 #[cfg(exact_native)]
-use exact_scene::{FieldHints, Gesture};
+use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -752,16 +752,14 @@ impl Session {
         #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);
-            let Some(kind) = exact_scene::NativeEvent::of(wire_kind) else {
+            let Some(kind) = NativeEvent::of(wire_kind) else {
                 return false;
             };
             // A source can change in place without renewing the node generation.
             // Other captured inputs may legitimately refer to an older revision.
             #[cfg(exact_canvas_images)]
-            if matches!(
-                kind,
-                exact_scene::NativeEvent::ImageError | exact_scene::NativeEvent::Load
-            ) && (revision != self.snapshot.header.revision || self.has_pending_revision())
+            if matches!(kind, NativeEvent::ImageError | NativeEvent::Load)
+                && (revision != self.snapshot.header.revision || self.has_pending_revision())
                 && self
                     .snapshot
                     .item(node)

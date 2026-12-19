@@ -15,6 +15,8 @@ const APP: &str = r#"component App:
   view:
     column:
       image source width=48 height=48 load=loaded error=failed testId="photo"
+      image "exact-vec:missing" width=24 height=24 load=loaded error=failed testId="reserved"
+      image ":exact-vec:missing" width=24 height=24 testId="escaped"
       text status testId="status"
       button press=changePhoto testId="change":
         text "Change"
@@ -86,6 +88,9 @@ fn android_image_results_reach_only_the_displayed_source() {
     let change = scene.by_test_id("change").unwrap();
     let generation = scene.nodes[&id].generation;
     assert_eq!(scene.nodes[&id].image_url, "assets/missing.png");
+    let url = |name| &scene.nodes[&scene.by_test_id(name).unwrap()].image_url;
+    assert_eq!(url("reserved"), ":exact-vec:missing");
+    assert_ne!(url("reserved"), url("escaped"));
     let send = |session: &mut Session, rev, gen, kind: NativeEvent| {
         session.native_event(rev, id, gen, kind as u32, String::new(), rev)
     };

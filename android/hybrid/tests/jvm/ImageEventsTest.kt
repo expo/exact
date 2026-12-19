@@ -270,6 +270,10 @@ internal object ImageEventsTest {
             expect("46/2/1/$IMAGE_ERROR")
             expect("46/1/1/$IMAGE_LOAD")
 
+            show(1 to ":exact-vec:missing")
+            drain()
+            expect("47/1/1/$IMAGE_ERROR")
+
             show(missing)
             store.shutdown()
             drain()
