@@ -30,6 +30,7 @@ class SessionViewBase: NSView {
   private var order = [UInt32]()
   private var byRoot = [Int64: [UInt32]]()
   private var dirty = Set<Int64>()
+  private var pending: ArraySlice<UInt32> = []
   private var layout = false
   private var scheduledDelay: Double?
   var scheduled: Bool { scheduledDelay != nil }
@@ -49,6 +50,7 @@ class SessionViewBase: NSView {
       generation = header.generation
     }
     revision = header.revision
+    pending = []
     for row in change.removals
     where row.table == SceneTable.node.rawValue || row.table == SceneTable.site.rawValue {
       readings[UInt32(truncatingIfNeeded: row.key)] = nil
@@ -74,7 +76,8 @@ class SessionViewBase: NSView {
     }
     dirty.removeAll(keepingCapacity: true)
     byRoot.removeAll(keepingCapacity: true)
-    layout = !order.isEmpty
+    pending = order[...]
+    layout = !pending.isEmpty
     if layout { schedule(host, preempt: true) } else { cancelSchedule() }
   }
 
@@ -87,7 +90,7 @@ class SessionViewBase: NSView {
 
   func moved(_ host: SessionView, _ root: UInt32?) {
     let key = rootKey(root)
-    guard !layout, byRoot[key] != nil else { return }
+    guard byRoot[key] != nil else { return }
     dirty.insert(key)
     schedule(host)
   }
@@ -114,21 +117,15 @@ class SessionViewBase: NSView {
       revision != 0, scene.header.session == session, scene.header.generation == generation,
       scene.header.revision == revision
     else { return }
-    let reindex = layout
-    let roots = dirty
-    layout = false
-    let targets = reindex ? order : roots.sorted().flatMap { byRoot[$0] ?? [] }
-    dirty.removeAll(keepingCapacity: true)
-    if reindex { byRoot.removeAll(keepingCapacity: true) }
+    if pending.isEmpty {
+      pending = dirty.sorted().flatMap { byRoot[$0] ?? [] }[...]
+      dirty.removeAll(keepingCapacity: true)
+    }
     // Bound each pass, including callbacks that ran and refused their commit. Only worker
     // backpressure leaves a reading pending. Report a terminal error before the next callback.
     var finished = 0
-    var retryDelay: Double?
+    var retryDelay = 0.0
     func deliver(_ target: ExactSceneTarget, _ kind: UInt32, _ value: String) -> Bool {
-      guard finished < Self.batchLimit else {
-        retryDelay = 0
-        return false
-      }
       // Worker admission writes errors synchronously. Drain earlier input once
       // before this batch so only a failure of the current post can stop its retry.
       if finished == 0 && geometryCanDefer(scene) {
@@ -146,36 +143,43 @@ class SessionViewBase: NSView {
       finished += 1
       return true
     }
-    for id in targets where retryDelay == nil {
+    while finished < Self.batchLimit, let id = pending.first {
       guard var reading = readings[id], let node = scene.node(id),
         reading.generation == node.generation,
         let site: ExactSceneSite = scene.row(id, .site)
-      else { continue }
+      else {
+        pending.removeFirst()
+        continue
+      }
       let target = ExactSceneTarget(revision: revision, node: id, generation: node.generation)
-      if reindex && site.resize != 0 {
+      if layout && site.resize != 0 {
         let size = CGSize(width: Double(site.content_width), height: Double(site.content_height))
-        if size != reading.size, deliver(target, EXACT_GEOMETRY_RESIZE, "") {
+        if size != reading.size {
+          guard deliver(target, EXACT_GEOMETRY_RESIZE, "") else { break }
           reading.size = size
           readings[id] = reading
         }
       }
-      if site.intersect != 0 && retryDelay == nil {
+      if site.intersect != 0 {
+        guard finished < Self.batchLimit else { break }
         let (root, inside, ratio) = intersection(host, scene, id, site)
-        if reindex { byRoot[rootKey(root?.node), default: []].append(id) }
-        if reading.root != root || reading.inside != inside,
-          deliver(target, EXACT_GEOMETRY_INTERSECT, "\(inside ? 1 : 0),\(ratio)")
-        {
+        if reading.root != root || reading.inside != inside {
+          guard deliver(target, EXACT_GEOMETRY_INTERSECT, "\(inside ? 1 : 0),\(ratio)") else {
+            break
+          }
           reading.root = root
           reading.inside = inside
           readings[id] = reading
         }
+        if layout { byRoot[rootKey(root?.node), default: []].append(id) }
       }
+      pending.removeFirst()
     }
-    if let delay = retryDelay {
-      // Moves are ignored during a layout pass, so `roots` is empty when `reindex` is set.
-      layout = reindex
-      dirty.formUnion(roots)
-      schedule(host, after: delay)
+    if !pending.isEmpty {
+      schedule(host, after: retryDelay)
+    } else {
+      layout = false
+      if !dirty.isEmpty { schedule(host) }
     }
     if finished > 0 { host.take() }
   }
@@ -213,13 +217,12 @@ class SessionViewBase: NSView {
       break
     }
     guard !source.isHiddenOrHasHiddenAncestor else { return (root, false, 0) }
-    func margin(_ value: Float, _ bit: UInt32, _ extent: CGFloat) -> CGFloat {
-      CGFloat(value) * (site.margin_percent & bit == 0 ? 1 : extent / 100)
+    // IntersectionObserver resolves all four percentage margins against the root width.
+    func margin(_ value: Float, _ bit: UInt32) -> CGFloat {
+      CGFloat(value) * (site.margin_percent & bit == 0 ? 1 : port.width / 100)
     }
-    let (top, right) = (margin(site.margin.0, 1, port.height), margin(site.margin.1, 2, port.width))
-    let (bottom, left) = (
-      margin(site.margin.2, 4, port.height), margin(site.margin.3, 8, port.width)
-    )
+    let (top, right) = (margin(site.margin.0, 1), margin(site.margin.1, 2))
+    let (bottom, left) = (margin(site.margin.2, 4), margin(site.margin.3, 8))
     let (width, height) = (port.width + left + right, port.height + top + bottom)
     guard width >= 0, height >= 0 else { return (root, false, 0) }
     port = CGRect(x: port.minX - left, y: port.minY - top, width: width, height: height)

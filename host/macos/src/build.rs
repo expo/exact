@@ -627,16 +627,9 @@ fn build_compiled(
     let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = &origin_envelope {
         let (arc, rh, rs) = build_target_origin_archive_with_options(
             &work_dir,
-            macos_target_triple(),
-            Some(&config.minimum_os),
             envelope,
             selected.clock,
-            &selected.archive_plan.catalogue,
-            selected.archive_plan.images,
-            selected.archive_plan.literal_colours,
-            options.release,
-            selected.archive_plan.appkit_host,
-            selected.archive_plan.geometry_observers,
+            &selected.archive_plan,
         )
         .map_err(|e| format!("build macOS Origin staticlib: {e:?}"))?;
         (Archive::Built(arc), Some(rh), Some(rs))
