@@ -41,9 +41,8 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
     // The document keeps the safe width. Only the native window on it widens.
     fileprivate(set) var stripInsets = UIEdgeInsets.zero
 
-    // A split can withdraw its side bands before the window narrows. UIKit
-    // clamps to the wider interim clip. Follow that clamp only while the
-    // document and the reader's position agree with it.
+    // A split can lose its side bands before it narrows. Follow UIKit’s temporary
+    // clamp only while the document and the reader’s position still match.
     fileprivate var stripReader: (size: CGSize, x: CGFloat, end: Bool, expected: CGFloat)?
 
     fileprivate func rememberStripReader(_ position: ViewportScrollInsets.Position) {
@@ -128,8 +127,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
 
     func stripFrame(_ rect: CGRect) -> CGRect {
       if stripInsets == .zero, stripReader == nil {
-        // A compact gallery can lose all travel on rotation without ever
-        // gaining side insets. Sample it before UIKit clamps the origin.
+        // Sample before rotation clamps a compact gallery with no side insets.
         guard rect.width != bounds.width, contentSize.height <= bounds.height else { return rect }
         let fitting =
           rect.width < bounds.width && contentSize.width == bounds.width && contentOffset.x == 0
@@ -635,8 +633,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
           updatePolicy || modeChanged
           ? setScrollPolicy(scroll, id, route, positions[id], policy?.mode, modeChanged) : nil
         #if NAV_CHROME
-          // A sheet can report its insets before it has received its width.
-          // Only the attached column can recover travel from clearance alone.
+          // Only an attached column can restore scroll range from insets alone.
           let attached =
             scrollInsets.inspectorReader?.id == id
             && route.flatMap({ entryByNode[$0] })?.column == 3
@@ -796,10 +793,8 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         if position.bottom && scroll.contentSize.height > height {
           position.bottom = false
         }
-        // UIKit may have moved the reader with a bar since the extent was sampled.
-        // An owner's positive remainder can briefly replace the missing native
-        // band during a move. Only a padding or bar credit changes which
-        // surface pays for the leading edge.
+        // UIKit can move the reader with the bar. Follow it through a temporary gap
+        // in the native inset unless padding or a bar credit takes over that edge.
         func followsNative(_ prior: CGFloat, _ next: CGFloat, _ paid: CGFloat) -> Bool {
           prior == next || (paid == 0 && prior >= 0 && next >= 0)
         }
@@ -913,8 +908,7 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
       let after = scroll.adjustedContentInset
       var offset = position.offset
       if rebase {
-        // Where padding moves the document, keep only UIKit’s movement
-        // before the exchange. Elsewhere keep the distance from rest.
+        // When padding shifts a row, keep only UIKit’s movement before the exchange.
         let before = beforeExchange ?? after
         offset.x += position.leading.x - (shift.x == 0 ? after.left : before.left)
         offset.y += position.leading.y - (shift.y == 0 ? after.top : before.top)

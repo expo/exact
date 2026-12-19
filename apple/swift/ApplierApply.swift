@@ -107,8 +107,7 @@ extension SessionView {
       if shape || old?.flags != n.flags { gates.insert(n.node) }
       if shape { replaced.append(n.node) }
       if let old, old.generation != n.generation { generations.append(n.node) }
-      // A frame change carries the entire child list. Equal lists already
-      // establish every parent link, even when a title moves a long column.
+      // Frame changes repeat child lists. An unchanged list already has its parent links.
       let oldKids = snapshot.children(n.node)
       #if SCROLL || NOTES
         // A moving inset can translate direct rows without changing their content.
@@ -253,8 +252,7 @@ extension SessionView {
     #if SCROLL && VIEWPORT && NAV_CHROME
       // Navigation can retag a controller without moving its view.
       var checkScrollRoutes = navChanged && !scrollInsets.routes.isEmpty
-      // Removing an inline header can briefly enlarge the list before
-      // UIKit reveals the bar. Save the reader before that frame clamps it.
+      // Save the offset before UIKit clamps it as the inline header disappears.
       var barReaders: [(UInt32, UIScrollView, ViewportScrollInsets.Position)] = []
       let insetBarChanges =
         revision.chrome.compactMap { row -> UInt32? in
@@ -328,8 +326,7 @@ extension SessionView {
     #if NAVIGATION
       if navChanged {
         try presentEntries(animatePush: prevAnim && !whole)
-        // A retained scroll view can already expose its accessibility elements while still
-        // blocking touches. Select gates from the change in coverage before updating views.
+        // A covered view can expose accessibility elements while still blocking touches.
         if !whole {
           let changedEntries: [UInt32] = entryNodes.filter {
             snapshot.node($0) != nil && coveredEntries.contains($0) != snapshot.inert($0)
@@ -508,8 +505,7 @@ extension SessionView {
     #endif
     var nativeParentChanged = false
     applyFoldLayout(self, enabled: prevAnim && !whole, frames: frames, replaced: replacedSet) {
-      // Only the retained frames join UIKit’s resize. Keep configuration
-      // and navigation changes out of the surrounding animation.
+      // Only retained frames participate in UIKit’s resize animation.
       let animateFrames = inheritResize && !whole && !navChanged
       if animateFrames { UIView.setAnimationsEnabled(true) }
       defer { if animateFrames { UIView.setAnimationsEnabled(false) } }
@@ -539,8 +535,7 @@ extension SessionView {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
             self.reordered(parent)
-            // The navigation controller owns this view. The scene's view index
-            // cannot use it to decide which siblings are already in order.
+            // The scene index omits the controller’s view, so recompute sibling order.
             let key = ObjectIdentifier(parent)
             orderKeeps[key] = []
             lastView[key] = outlet
@@ -724,8 +719,7 @@ extension SessionView {
     #else
       let titleCoverageChanged = false
     #endif
-    // Selecting the bar's scroll view can supply both native insets. Only
-    // add missing clearance after selection, then resolve explicit positions.
+    // Select the bar’s scroll view before computing missing clearance and positions.
     #if VIEWPORT
       let cover = viewportCover
       #if SCROLL
@@ -876,8 +870,7 @@ extension SessionView {
       retireBoxShadowHook(self, id)
     #endif
   }
-  // UILabel derives its own name only from directly rendered text. A text
-  // container can instead take its name from descendants in the scene.
+  // UILabel reads its own text. A text container can inherit its name from descendants.
   private func namesItself(_ node: ExactSceneNode, _ snapshot: Snapshot) -> Bool {
     guard node.children_count == 0 else { return false }
     var count = 0
@@ -1085,8 +1078,7 @@ extension SessionView {
     }
     let resolved = parent.map { materialMountTargetHook(self, $0) } ?? self
     var drawn = snapshot.pixelRect(frame, in: anchor)
-    // Keep the paragraph offer intact. Rounding a label's width or height
-    // down can wrap a word or hide a line that fit during measurement.
+    // Rounding down the paragraph bounds can wrap a word or hide the last line.
     if n.kind == SceneKind.text.rawValue { drawn.size = frame.size }
     return (resolved, drawn)
   }
@@ -1231,8 +1223,7 @@ extension SessionView {
         var backing = labelFrame(self, id, object, frame)
         let scale = traitCollection.displayScale
         if object is UILabel, scale > 0 {
-          // A fractional backing height resamples the glyph raster even
-          // when the label's origin is on a pixel. Never lose a final line.
+          // A fractional backing height resamples glyphs. Round up to keep the last line.
           backing.size.height = ceil(backing.height * scale) / scale
         }
         var resolved = stripBacking(object, backing)
@@ -1286,8 +1277,7 @@ extension SessionView {
         }
         frameLayer(layer, frame)
       }
-      // Updates may precede their parent. At mount all view boundaries
-      // are known, including a wrapper that just changed tier or rank.
+      // Only at mount do we know every parent’s final tier and rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
       if framing { syncTransformHook(self, id) }
@@ -1300,8 +1290,7 @@ private func prepareRowRasterApply(
   _: inout [UInt32], _: inout [UInt32], _: inout [UInt32], _: [UInt32]
 ) {}
 private func finishRowRasterApply(_: some UIView, _: Snapshot) {}
-// Opt-in multiline textarea hooks (`LLP 1245.000` S2, `P9`); concrete `Links.swift`
-// overloads outrank these only when the plan contains a `textarea`.
+// The textarea overloads in Links.swift take precedence when linked (LLP 1245.000 S2).
 private func installEditor(_: some UIView, _: UIView) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 private func videoViewType(_: some UIView, _: UInt32) -> UIView.Type? { nil }

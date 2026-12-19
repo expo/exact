@@ -1,8 +1,7 @@
 import ObjectiveC
 import UIKit
 
-/// Only plans with fields, keyboard geometry or native views link this observer.
-/// An associated object keeps storage out of other controllers (P9, P12).
+/// Associate this observer only with hosts of fields, keyboard geometry or native views.
 @MainActor
 final class KeyboardHost: NSObject {
   private weak var controller: ScreenController?
@@ -121,8 +120,7 @@ final class KeyboardHost: NSObject {
       let keyboard = window.convert(rect, from: window.screen.coordinateSpace)
       guard !caret.isEmpty, !caret.intersection(keyboard).isEmpty else { return }
 
-      // Only a scroll view's own insets determine its range. Intersect the
-      // visible openings from the window inward, keeping the innermost move.
+      // Intersect ancestor clips, then prefer the innermost scroll view with enough range.
       var opening = window.bounds
       var choice: (UIScrollView, CGPoint)?
       let path = sequence(first: input as UIView, next: { $0.superview })
@@ -276,8 +274,7 @@ final class KeyboardHost: NSObject {
     observedFrame = rect
     guard let controller, let root = controller.viewIfLoaded else { return }
     let minY = openKeyboardMinY(in: root)
-    // Undocking ends the inset even if the keyboard still intersects the window.
-    // Keep the editing session through that last zero after its field resigns.
+    // Keep the owner after resignation so undocking can clear its inset.
     if onRest != nil, let window = root.window, !window.isHidden, window.isKeyWindow,
       minY == nil || selectEditor(in: controller, window: window),
       let owner, owner.window === window, controller.sessions.contains(where: { $0 === owner })
@@ -403,8 +400,7 @@ final class KeyboardHost: NSObject {
     }
   }
 
-  // Convert the window reading before intersecting with a nested controller.
-  // A sheet can end above the keyboard yet still need its guide.
+  // A sheet above the keyboard still needs the guide in its own coordinates.
   static func keyboardGuide(in view: UIView) -> (UInt8, CGRect)? {
     guard let window = view.window, let screen = window.rootViewController as? ScreenController,
       let root = screen.viewIfLoaded, let host = attached(to: screen)
