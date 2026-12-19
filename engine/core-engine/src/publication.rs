@@ -15,7 +15,7 @@ mod structure;
 pub(super) struct Sites<const SELECT: u32> {
     authored: Vec<(Kind, Site)>,
     clips: Option<&'static exact_core_plan::ClipUnit>,
-    #[cfg(exact_host_appkit)]
+    #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
     pub(super) repeated:
         core::cell::RefCell<alloc::collections::BTreeMap<u32, Option<(Kind, Site)>>>,
     columns: Option<&'static exact_core_plan::ColumnLink>,
@@ -150,7 +150,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         Ok(Self {
             clips: links.clips,
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
             repeated: Default::default(),
             columns: links.columns,
             #[cfg(exact_native)]
