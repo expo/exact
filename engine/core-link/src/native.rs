@@ -1,5 +1,5 @@
 use super::{emit_for_with_sites, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
-use exact_plan::{BindingsId, Plan};
+use exact_plan::{BindingsId, EventKind::Scrolldragstart, Plan};
 use std::{collections::BTreeSet, fmt::Write};
 
 /// Emit product-scoped links for a target native archive whose `exact_native` /
@@ -417,38 +417,33 @@ pub fn android_style_refusals(p: &Plan) -> impl Iterator<Item = AndroidStyleRefu
 }
 
 /// Check that the selected native target can present every admitted style and control.
-pub(super) fn require_presenters(
-    p: &Plan,
-    native_target: Option<NativeTarget>,
-) -> Result<(), String> {
-    let scene = native_target.and_then(|target| target.scene_admission);
-    if scene.is_none()
-        && p.handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Scrolldragstart)
-    {
+pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
+    use exact_core_plan::presentation::rotates;
+
+    let scene = target.and_then(|t| t.scene_admission);
+    if scene.is_none() && p.handlers.iter().any(|h| h.event == Scrolldragstart) {
         return Err("scrolldragstart requires the native UIKit scroll delegate".into());
     }
     if scene.is_none() && exact_core_plan::uses_text_selection(p) {
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }
-    let host = native_target.map(|t| t.host);
-    let canvas = host == Some(AdmissionHost::AndroidCanvas);
+    let host = target.map(|t| t.host);
+    let android = host == Some(AdmissionHost::AndroidCanvas);
     let apple = matches!(host, Some(AdmissionHost::UIKit | AdmissionHost::AppKit));
-    let presents_gradients_and_rotation = canvas || (apple && scene.is_some());
+    // The Apple metric column alone does not select a scene presenter.
+    let presents_gradients_and_rotation = android || (apple && scene.is_some());
     if !presents_gradients_and_rotation && super::plan_uses_gradient(p) {
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
-    if canvas {
+    if android {
         if let Some(issue) = android_style_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
+        if exact_core_plan::any_command(p, |name, argc| name == "scrollIntoView" && argc != 7) {
+            return Err("Android supports only keyed scrollIntoView on a virtualized list".into());
+        }
     }
-    if !presents_gradients_and_rotation
-        && p.bindings
-            .iter()
-            .any(|b| exact_core_plan::presentation::rotates(&b))
-    {
+    if !presents_gradients_and_rotation && p.bindings.iter().any(|b| rotates(&b)) {
         return Err("Select the native UIKit transform presenter, use a literal z rotation on AppKit or an Android canvas leaf, or remove `rotate`.".into());
     }
     if scene.is_none() && host != Some(AdmissionHost::UIKit) {

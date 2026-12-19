@@ -94,6 +94,7 @@ pub struct Mirror {
     pub roots: Vec<u32>,
     pub nodes: HashMap<u32, Node>,
     pub entries: Vec<Entry>,
+    pub reveals: Vec<[u32; 6]>,
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
@@ -472,6 +473,15 @@ impl Mirror {
                     .expect("valid EXDG dialog tail");
             self.dialogs = Some(tail);
             r.at += consumed;
+        }
+        self.reveals.clear();
+        if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
+            r.u32();
+            let count = r.u32();
+            assert!(count > 0);
+            for _ in 0..count {
+                self.reveals.push(std::array::from_fn(|_| r.u32()));
+            }
         }
         #[cfg(all(exact_native, exact_native_views))]
         {
