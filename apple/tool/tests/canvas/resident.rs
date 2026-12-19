@@ -694,6 +694,8 @@ fn resident_canvas_reopens_after_a_whole_refusal() -> Result<(), String> {
         serde_json::json!({"recoverWhole": true}),
     )?;
     let entry = staged.join("app.contract");
+    // Mount the drawer on recovery. A draw reply on the refused route would
+    // supply another input before the test opens /good.
     let source = r##"routes nav
   refused "/"
   good "/good"
@@ -705,7 +707,7 @@ component App
           view role="feed" aria-label="Unavailable"
         else
           text "Recovered" testId="recovered"
-        canvas surface=rectangle(5,"#14954a") width=20 height=16
+          canvas surface=rectangle(5,"#14954a") width=20 height=16
 "##;
     fs::write(&entry, source).map_err(|error| error.to_string())?;
     let (mut host, _) = launch(&staged, &out, "canvas-whole-refusal")?;
