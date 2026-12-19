@@ -984,22 +984,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         arm_nodes += usize::from(n.arm.is_some());
         surface_nodes += usize::from(n.surface.is_some());
         if name == Some("Video") {
-            for b in n.bindings.iter().map(|id| p.binding(id)) {
-                if b.kind != BindingKind::Prop {
-                    continue;
-                }
-                if b.id == vocab::PropId::SemanticTag as u16
-                    && direct(&p.code_at(b.expr), Opcode::Str)
-                        .is_some_and(|s| p.str(exact_plan::StrId(s)) == "audio")
-                    && (host != AdmissionHost::UIKit || !native_tables::foreground_audio(p, &n))
-                {
-                    a.count_str("node.Audio", 1, true);
-                }
-                if host != AdmissionHost::UIKit
-                    && b.id == vocab::PropId::Controls as u16
-                    && literal_value(p, &b) != Some(exact_plan::Value::Bool(false))
-                {
-                    a.count_str("value.prop.controls", 1, true);
+            if native_tables::is_audio(p, &n)
+                && (host != AdmissionHost::UIKit || !native_tables::foreground_audio(p, &n))
+            {
+                a.count_str("node.Audio", 1, true);
+            }
+            if !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) {
+                for id in n.bindings.iter() {
+                    if native_tables::requests_playback_controls(p, &p.binding(id)) {
+                        a.count_str("value.prop.controls", 1, true);
+                    }
                 }
             }
         }
