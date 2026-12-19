@@ -99,10 +99,10 @@ where
             #[cfg(exact_host_appkit)]
             session.note_list_top(id);
             if let Some((at, end)) = session.list_preparation(id) {
-                // A refusal is recorded and leaves the planner waiting for measurements.
+                // A deferred delta also needs a measured host window.
                 use WindowTarget::{Prepare, PrepareEnd};
                 let target = if end { PrepareEnd } else { Prepare(None) };
-                let _ = self.scroll_window(id, target, at, &mut Vec::new());
+                self.scroll_window(id, target, at, &mut Vec::new())?;
                 return Ok(());
             }
         }
@@ -162,9 +162,14 @@ where
             self.prepare_list_viewports()?;
             return Ok(false);
         };
-        let mut moved = false;
-        for id in session.virtualized_list_slots() {
+        // A later list can refuse measurement. Issue no sequence until
+        // every list in this projection has completed preparation.
+        let lists = session.virtualized_list_slots();
+        for &id in &lists {
             self.prepare_list_viewport(id, true)?;
+        }
+        let mut moved = false;
+        for id in lists {
             if let Some(session) = self.session.as_mut() {
                 moved |= session.publish_list(id, pixel, offer_end);
             }

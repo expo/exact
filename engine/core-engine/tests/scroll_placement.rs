@@ -1114,3 +1114,50 @@ fn an_idle_append_covers_both_ends_until_the_host_applies_it() {
     assert!(lab.mounted("item-275"));
     assert_eq!(lab.row(), None);
 }
+
+#[test]
+fn a_refused_host_band_does_not_publish_an_unmeasured_displacement() {
+    let mut lab = Lab::with_screen(
+        r#"component App
+  state before = 0
+  state divisor = 0
+  action page
+    before = 50
+  action repair
+    divisor = 1
+  view
+    column width="100%" height="100%"
+      button testId="page" press=page
+        text "Load history"
+      button testId="repair" press=repair
+        text "Repair"
+      list id="feed" virtualized=true listStyle="none" estimated-item-height=160 testId="list" width="100%" height=600
+        for i in range(before + 200) key=i - before
+          row testId=`item-${i}` width="100%" height=(i == 35 && i < before ? 30 / divisor : i < before ? 30 : 160)
+            text `Row ${i}` font-size=16
+"#,
+        Some(0.),
+        900.,
+    );
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(600., 31400.);
+    lab.press_before_take("page");
+    for _ in 0..2 {
+        match lab.engine.take_revision() {
+            Err(message) => assert!(
+                message.contains("list viewport measurement refused"),
+                "{message}"
+            ),
+            Ok(_) => panic!("published the list without measuring its host window"),
+        }
+        assert_eq!(lab.row(), None);
+    }
+    lab.press("repair");
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 1500.);
+    assert_eq!(row.sequence, 1);
+    assert!(lab.mounted("item-39"));
+    lab.answer(row, 1500., 2100.);
+    lab.scroll(2100., 32900.);
+    assert_eq!(lab.row(), None);
+}
