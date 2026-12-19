@@ -777,7 +777,9 @@ internal class CanvasAccessibility(
 
         // An editable node's element is its native EditText, never a second virtual one.
         // Likewise a mounted native view exposes its real Android View hierarchy.
-        val expose = !node.inert && vr > vl && vb > vt && isExposableNode(node) && !scene.coveredByLaterSibling(
+        val controls = EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO &&
+            scene.videoControls?.invoke(node.id)?.accessibilityView != null
+        val expose = !node.inert && vr > vl && vb > vt && (controls || isExposableNode(node)) && !scene.coveredByLaterSibling(
             node.id,
             vl / density,
             vt / density,
@@ -1024,6 +1026,9 @@ internal class CanvasAccessibility(
             }
         }
         if (node.isReorderHandle && !node.reorderHandleDisabled) addReorderActions(info, node)
+        if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
+            scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
+        }
         for (cid in childIds[virtualViewId].orEmpty()) info.addChild(view, cid)
         return info
     }

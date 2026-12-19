@@ -632,7 +632,6 @@ internal class ExactVideoHost(
                     scene = scene,
                     nodeId = binding.nodeId,
                     canvasView = canvasView,
-                    mountedControls = { bindings.mapNotNull { (id, b) -> b.controls?.let { id to it } }.toMap() },
                     onTogglePlayPause = { handleControlTogglePlayPause(binding) },
                     onSeekTo = { targetMs -> handleControlSeekTo(binding, targetMs) },
                     onToggleMute = { handleControlToggleMute(binding) },

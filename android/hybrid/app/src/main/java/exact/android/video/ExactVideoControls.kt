@@ -322,7 +322,6 @@ internal class ExactVideoControls(
     private val scene: SceneState,
     private val nodeId: Int,
     private val canvasView: ExactCanvasView,
-    private val mountedControls: () -> Map<Int, ExactVideoControls>,
     private val onTogglePlayPause: () -> Unit,
     private val onSeekTo: (Int) -> Unit,
     private val onToggleMute: () -> Unit,
@@ -347,6 +346,7 @@ internal class ExactVideoControls(
     private val seekBar: SeekBar
     private val muteButton: ImageButton
 
+    override val accessibilityView: View? get() = overlay.takeIf { accessible }
     private var accessible = false
     private var lifecyclePaused = false
     private var clipRect: Rect? = null
@@ -703,24 +703,12 @@ internal class ExactVideoControls(
         }
     }
 
-    private inner class ControlsOverlayView(context: Context) : FrameLayout(context) {
+    private inner class ControlsOverlayView(context: Context) : FrameLayout(context), VideoControlsOverlay {
         private var downTime = -1L
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
-            if (!accessible) return
-            val controls = mountedControls().filterValues { it.accessible }
-            val anchor = computeNativeViewTraversalNeighbors(
-                scene, controls.keys, canvasView.exposedAccessibilityIds(),
-                canvasView.renderRootOverride, canvasView.hiddenReorderRowId(),
-            )[nodeId] ?: return
-            val previous = controls[anchor.afterNativeId]
-            if (previous != null) {
-                info.setTraversalAfter(previous.overlay)
-            } else if (anchor.afterVirtualId != 0) {
-                info.setTraversalAfter(canvasView, anchor.afterVirtualId)
-            }
-            if (anchor.beforeVirtualId != 0) info.setTraversalBefore(canvasView, anchor.beforeVirtualId)
+            if (accessible) info.setParent(canvasView, nodeId)
         }
 
         fun cancelTouch() {

@@ -1274,14 +1274,14 @@ internal class ExactNativeViewHost private constructor(
         applyContainerAccessibilityMode(binding)
     }
 
-    private fun traversalAnchorFor(nodeId: Int): TraversalAnchor {
-        if (lastVisibleOrder.isEmpty()) return TraversalAnchor()
+    private fun traversalAnchorFor(nodeId: Int): NativeViewProjection.TraversalAnchor {
+        if (lastVisibleOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
         val exposedNativeOrder = ArrayList<Int>(lastVisibleOrder.size)
         for (id in lastVisibleOrder) {
             val b = bindings[id]
             if (b != null && !b.isHidden && !b.isInert && !b.isAxHidden) exposedNativeOrder.add(id)
         }
-        if (exposedNativeOrder.isEmpty()) return TraversalAnchor()
+        if (exposedNativeOrder.isEmpty()) return NativeViewProjection.TraversalAnchor()
         return traversalCache.lookup(
             nodeId = nodeId,
             scene = scene,

@@ -505,7 +505,7 @@ internal class SharedNativeModuleState(
         private val getTestId: () -> String,
         private val getLabel: () -> String,
         private val isDisabled: () -> Boolean,
-        private val getAnchor: () -> TraversalAnchor,
+        private val getAnchor: () -> NativeViewProjection.TraversalAnchor,
         private val getAfterNativeView: (Int) -> View?,
         private val disabledOnly: Boolean = false,
         private val clipBounds: ((AccessibilityNodeInfo) -> Unit)? = null,
@@ -661,7 +661,7 @@ internal class SharedNativeModuleState(
     }
 
     companion object {
-        private val EMPTY_ANCHOR = TraversalAnchor()
+        private val EMPTY_ANCHOR = NativeViewProjection.TraversalAnchor()
 
         fun installDisabledDescendantDelegates(
             root: View,

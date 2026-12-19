@@ -131,17 +131,17 @@ internal object NativeViewOcclusionAndLifecycleTest {
             exposedCanvasIds = setOf(2, 7),
         )
         requireEquals(
-            TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 0, afterNativeId = 0),
+            NativeViewProjection.TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 0, afterNativeId = 0),
             anchors[4],
             "first native view skips unexposed virtual node 3 and anchors after 2",
         )
         requireEquals(
-            TraversalAnchor(afterVirtualId = 0, beforeVirtualId = 0, afterNativeId = 0),
+            NativeViewProjection.TraversalAnchor(afterVirtualId = 0, beforeVirtualId = 0, afterNativeId = 0),
             anchors[5],
             "inert native view receives no traversal anchor and never breaks chain",
         )
         requireEquals(
-            TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 7, afterNativeId = 4),
+            NativeViewProjection.TraversalAnchor(afterVirtualId = 2, beforeVirtualId = 7, afterNativeId = 4),
             anchors[6],
             "last visible native view in run chains after 4 and before 7",
         )
