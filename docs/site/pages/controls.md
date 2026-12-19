@@ -58,7 +58,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off: iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS and Linux refuse `input type="radio"`, and macOS and Android do not draw it yet.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. The web, iOS, macOS and Linux refuse `input type="radio"`. Android accepts it but does not draw it yet.
 
 ```contract
 component App:
