@@ -141,12 +141,10 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
         suite: Some(&suite),
     };
     for test in tests {
+        let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
         if let Some(reason) = test_driver::host_requirement(&test) {
             unknown += 1;
-            findings.push(explained(
-                ids::VERIFY_INCOMPLETE,
-                format!("{}: {reason}", test.name),
-            ));
+            findings.push(explain(ids::VERIFY_INCOMPLETE, &reason));
             rows.push(json!({
                 "name": test.name, "unknown": reason, "failures": [], "injected": [],
                 "carrier_asks": 0, "inputs": [], "checkpoint": null,
@@ -173,15 +171,17 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
         for sentence in &said {
-            let mut finding = explained(ids::SESSION_REFUSED, format!("{}: {sentence}", test.name));
+            let mut finding = explain(ids::SESSION_REFUSED, sentence);
             finding.severity = exact_diag::Severity::Warning;
             findings.push(finding);
         }
         for why in &result.failures {
-            findings.push(explained(
-                ids::VERIFY_FALSE,
-                format!("{}: {why}", test.name),
-            ));
+            let mut finding = explain(ids::VERIFY_FALSE, why);
+            if let Some(checkpoint) = &result.checkpoint {
+                let at = format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
+                finding = finding.lost("The test failed.").actual(at);
+            }
+            findings.push(finding);
         }
         let mut row = json!({
             "name": test.name, "failures": result.failures, "injected": hits,
