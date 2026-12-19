@@ -26,8 +26,7 @@ pub struct WindowFeedback {
     pub offset: f64,
     pub maximum: f64,
     pub measured: bool,
-    pub reached_start: bool,
-    pub reached: bool,
+    pub edge: Option<EventKind>,
 }
 
 fn physical_max(index: &SizeIndex, port: &exact_core::layout_seam::ScrollPort) -> f64 {
@@ -674,15 +673,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         (lo < hi).then_some((lo + index.leading(), hi + index.leading()))
     }
 
-    pub fn rearm_window_start(&mut self, id: SlotId) {
+    pub fn rearm_window(&mut self, id: SlotId, kind: EventKind) {
         if let Some((list, _)) = self.window_mut(id) {
-            list.start_armed = true;
-        }
-    }
-
-    pub fn rearm_window_end(&mut self, id: SlotId) {
-        if let Some((list, _)) = self.window_mut(id) {
-            list.edge_armed = true;
+            list.start_armed |= kind == EventKind::Reachstart;
+            list.edge_armed |= kind == EventKind::Reachend;
         }
     }
 
@@ -1421,8 +1415,7 @@ impl List {
             .into_iter()
             .all(|band| band.is_empty() || index.range_measured(band));
         // Preparation can rearm a consumed edge even when it cannot fire one.
-        let mut reached_start = false;
-        let mut reached = false;
+        let mut edge = None;
         if handles_start || handles_end || !self.start_armed || !self.edge_armed {
             let margin = self.options.margin.resolve(height);
             let rows = index
@@ -1430,10 +1423,15 @@ impl List {
                 .map_err(|_| CoreFault::InvalidPlan)?;
             let start = rows.contains(&0);
             let end = !rows.is_empty() && rows.end == index.len();
-            reached_start = handles_start && self.start_armed && start;
-            reached = !reached_start && handles_end && self.edge_armed && end;
-            self.start_armed = (self.start_armed || measured && !start) && !reached_start;
-            self.edge_armed = (self.edge_armed || measured && !end) && !reached;
+            self.start_armed |= measured && !start;
+            self.edge_armed |= measured && !end;
+            if handles_start && start && self.start_armed {
+                self.start_armed = false;
+                edge = Some(EventKind::Reachstart);
+            } else if handles_end && end && self.edge_armed {
+                self.edge_armed = false;
+                edge = Some(EventKind::Reachend);
+            }
         }
         // Trading top padding for bottom padding can keep the total
         // height unchanged while moving every row.
@@ -1442,8 +1440,7 @@ impl List {
             offset: (self.offset + index.leading()).max(0.0),
             maximum: index.max_offset(height) + index.leading(),
             measured: measured && extent == before,
-            reached_start,
-            reached,
+            edge,
         })
     }
 }

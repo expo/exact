@@ -627,14 +627,7 @@ where
             self.view.forget_frames();
             let session = self.session.as_ref().unwrap();
             self.view.status.scrolled(session.core());
-            let reached_kind = if frame.reached_start {
-                Some(Reachstart)
-            } else if frame.reached {
-                Some(Reachend)
-            } else {
-                None
-            };
-            if let Some(kind) = reached_kind {
+            if let Some(kind) = frame.edge {
                 if matches!(target, WindowTarget::NativeClip) {
                     target = WindowTarget::Anchor;
                 }
@@ -666,12 +659,7 @@ where
                     }
                 }
                 if verdict != Verdict::Accepted {
-                    let session = self.session.as_mut().unwrap();
-                    if kind == Reachstart {
-                        session.rearm_window_start(id);
-                    } else {
-                        session.rearm_window_end(id);
-                    }
+                    self.session.as_mut().unwrap().rearm_window(id, kind);
                     return Err(verdict);
                 }
             }
@@ -700,7 +688,7 @@ where
                 }
                 _ => corrected.clamp(0., maximum),
             };
-            if reached_kind.is_none()
+            if frame.edge.is_none()
                 && frame.measured
                 && next == frame.offset
                 && maximum == frame.maximum
