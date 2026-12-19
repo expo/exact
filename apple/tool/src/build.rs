@@ -120,6 +120,7 @@ pub use swift_hooks::{
     TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TEXT_INPUT_HINTS, TIER2_TEXT_C_HEADER,
     TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
+pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 mod vectors;
@@ -191,7 +192,7 @@ fn build_at(
         None => return Err("app source needs a parent directory".into()),
     };
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
-    let manifest_id = publication::manifest_id(&action, &manifest)?;
+    let manifest_id = publication::manifest_id(&action, &manifest, options)?;
     let launch_link = launch_link(&manifest.json)?;
     let app_worlds = worlds(&manifest.json)?;
     let default_world = app_worlds.keys().next().map_or("world", String::as_str);

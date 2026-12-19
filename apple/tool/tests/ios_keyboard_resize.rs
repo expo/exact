@@ -174,6 +174,8 @@ final class SearchEditor: UISearchTextField, TextInputView {
   var textInputHost: SessionView? { searchFieldOwner(self) }
   var textInputIsEnabled: Bool { true }
   var editingNow = true
+  var marked: UITextRange?
+  override var markedTextRange: UITextRange? { marked }
   var attempts = 0
   override var isFirstResponder: Bool { editingNow }
   override func becomeFirstResponder() -> Bool {
@@ -694,27 +696,7 @@ struct KeyboardResizeMain {
       moveSidebar { window.current = false }
       window.current = true
       check(!search.editingNow, "inactive window restored an edit")
-      // An active search can continue with a new toolbar field. A UITextRange
-      // from the previous input cannot identify a selection in its replacement.
-      let nextField = SearchEditor()
-      session.addSubview(nextField)
-      nextField.editingNow = false
-      search.editingNow = true
-      search.text = "🌲Alps"
-      nextField.text = search.text
-      let start = search.position(from: search.beginningOfDocument, offset: 2)!
-      let end = search.position(from: search.beginningOfDocument, offset: 4)!
-      search.selectedTextRange = search.textRange(from: start, to: end)
-      moveSidebar {
-        binding.editor = nextField
-        session.views[binding.id] = nextField
-      }
-      check(nextField.editingNow && !search.editingNow, "replacement field lost the edit")
-      check(nextField.selectedTextRange.flatMap { nextField.text(in: $0) } == "Al", "replacement field lost the selection")
-      nextField.removeFromSuperview()
-      binding.editor = search
-      session.views[binding.id] = search
-      search.editingNow = true
+      checkSearchSelection(session, nav, binding, search)
       NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: search)
       postKeyboard(UIResponder.keyboardWillShowNotification, screenRect: openRect)
       let replacementSearch = UISearchTextField()
@@ -1131,10 +1113,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(stretched, kb_src);
     let stretched_bin = compile_full(tmp.path(), &stretched, "guide_stretched");
-    let empty = kb_src.replace(
-        "let guide = root.keyboardLayoutGuide.layoutFrame",
-        "let guide = CGRect.zero",
-    );
+    let docked = kb_src.replace("if frame != reported { applyKeyboardFrame(frame) }", "");
+    assert_ne!(docked, kb_src);
+    let docked_bin = compile_full(tmp.path(), &docked, "guide_docked");
+    // Ignore one report shape only after the guide has released the docked height.
+    let drag = "frame != (undockedFrame ?? reported)";
+    let empty = kb_src.replace(drag, &format!("!reported.isEmpty, {drag}"));
     assert_ne!(empty, kb_src);
     let empty_bin = compile_full(tmp.path(), &empty, "guide_empty");
     let follow = kb_src.replace(
@@ -1149,39 +1133,36 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(repeat_guide, kb_src);
     let repeat_guide_bin = compile_full(tmp.path(), &repeat_guide, "guide_repeat_guide");
-    let stale = kb_src.replace("reported != .zero,", "reported.isEmpty, reported != .zero,");
+    let stale = kb_src.replace(drag, &format!("reported.isEmpty, {drag}"));
     assert_ne!(stale, kb_src);
     let stale_bin = compile_full(tmp.path(), &stale, "guide_stale");
-    let reset = kb_src.replace("moved && !rect.isEmpty", "!rect.isEmpty");
-    assert_ne!(reset, kb_src);
-    let reset_bin = compile_full(tmp.path(), &reset, "guide_reset");
-    let late = kb_src.replace(" && undockedFrame != rect", "");
-    assert_ne!(late, kb_src);
-    let late_bin = compile_full(tmp.path(), &late, "guide_late");
-    let dismissed = kb_src.replace("reported != .zero,", "");
-    assert_ne!(dismissed, kb_src);
-    let dismissed_bin = compile_full(tmp.path(), &dismissed, "guide_dismissed");
-    let stationary = kb_src.replace("if moved, minY == nil", "if false, minY == nil");
-    assert_ne!(stationary, kb_src);
-    let stationary_bin = compile_full(tmp.path(), &stationary, "floating_over_caret");
-    let vertical = kb_src.replace(
+    let variant = |name: &str, from: &str, to: &str| {
+        let changed = kb_src.replace(from, to);
+        assert_ne!(changed, kb_src, "missing keyboard mutation {name}");
+        compile_full(tmp.path(), &changed, name)
+    };
+    let reset_bin = variant("guide_reset", "moved && !rect.isEmpty", "!rect.isEmpty");
+    let late_bin = variant("guide_late", " && undockedFrame != rect", "");
+    let dismissed_bin = variant("guide_dismissed", "reported != .zero,", "");
+    let stationary_bin = variant(
+        "floating_over_caret",
+        "if moved, minY == nil",
+        "if false, minY == nil",
+    );
+    let vertical_bin = variant(
+        "floating_vertical_only",
         "guard abs(step) < best",
         "guard !horizontal, abs(step) < best",
     );
-    assert_ne!(vertical, kb_src);
-    let vertical_bin = compile_full(tmp.path(), &vertical, "floating_vertical_only");
-    let repeated = kb_src.replace("if moved, minY == nil", "if minY == nil");
-    assert_ne!(repeated, kb_src);
-    let repeated_bin = compile_full(tmp.path(), &repeated, "floating_repeated");
-    let tap = kb_src.replace(".dropFirst().contains", ".contains");
-    assert_ne!(tap, kb_src);
-    let tap_bin = compile_full(tmp.path(), &tap, "tracking_selection");
-    let drag = kb_src.replace(" || scroll.isDragging", "");
-    assert_ne!(drag, kb_src);
-    let drag_bin = compile_full(tmp.path(), &drag, "nested_drag");
-    let coast = kb_src.replace(" || scroll.isDecelerating", "");
-    assert_ne!(coast, kb_src);
-    let coast_bin = compile_full(tmp.path(), &coast, "nested_deceleration");
+    let repeated_bin = variant(
+        "floating_repeated",
+        "if moved, minY == nil",
+        "if minY == nil",
+    );
+    let tap_bin = variant("tracking_selection", ".dropFirst().contains", ".contains");
+    let drag_bin = variant("nested_drag", " || scroll.isDragging", "");
+    let coast_bin = variant("nested_deceleration", " || scroll.isDecelerating", "");
+    let band_bin = variant("floating_band", "max(keys.maxY, exposed.minY)", "keys.maxY");
     let unpaid = kb_src.replace(
         "let paid = credit(scroll, in: owner)",
         "let paid = UIEdgeInsets.zero",
@@ -1322,8 +1303,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     assert_ne!(hidden, kb_src);
     let hidden_bin = compile_full(tmp.path(), &hidden, "keyboard_hidden");
     let steal = kb_src.replace(
-        "host.textInputPermitsEdit(field), KeyboardHost.firstResponder(in: window) == nil,",
-        "host.textInputPermitsEdit(field),",
+        "KeyboardHost.firstResponder(in: window) == nil, field.becomeFirstResponder()",
+        "field.becomeFirstResponder()",
     );
     assert_ne!(steal, kb_src);
     let steal_bin = compile_full(tmp.path(), &steal, "keyboard_steal");
@@ -1339,6 +1320,15 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(selection, kb_src);
     let selection_bin = compile_full(tmp.path(), &selection, "keyboard_selection");
+    let lost = kb_src.replace("guard field !== prior,", "guard false, field !== prior,");
+    assert_ne!(lost, kb_src);
+    let lost_bin = compile_full(tmp.path(), &lost, "keyboard_focused_selection");
+    let copy_mark = kb_src.replacen("field.markedTextRange == nil", "true", 1);
+    assert_ne!(copy_mark, kb_src);
+    let copy_mark_bin = compile_full(tmp.path(), &copy_mark, "keyboard_copy_mark");
+    let overwrite = kb_src.replace("selection, field.markedTextRange == nil,", "selection,");
+    assert_ne!(overwrite, kb_src);
+    let overwrite_bin = compile_full(tmp.path(), &overwrite, "keyboard_overwrite_mark");
     let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
     let res = sim.run_probe(&bin).expect("run keyboard probe");
     let stdout = String::from_utf8_lossy(&res.stdout);
@@ -1360,6 +1350,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         (
             &coast_bin,
             "a selection moved the page during inner deceleration",
+        ),
+        (
+            &docked_bin,
+            "a settled floating guide inherited the old docked height",
         ),
         (&stretched_bin, "the editor forgot the floating guide"),
         (
@@ -1390,6 +1384,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             &outer_bin,
             "the outer reader moved when the inner editor had room",
         ),
+        (&band_bin, "the caret stopped inside the clipped band"),
         (
             &mask_bin,
             "the nearest opening put the caret outside a clipping view",
@@ -1435,7 +1430,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             &duplicate_layout_bin,
             "unchanged keyboard reclaimed a manual scroll",
         ),
+        (&lost_bin, "expanding search lost the selection"),
         (&selection_bin, "replacement field lost the selection"),
+        (&copy_mark_bin, "copied a selection from marked text"),
+        (&overwrite_bin, "overwrote the new composition"),
         (&steal_bin, "sidebar took focus from another editor"),
         (&missed_bin, "moving the sidebar ended an active edit"),
         (&missed_zero_bin, "undocking must clear settled height"),
