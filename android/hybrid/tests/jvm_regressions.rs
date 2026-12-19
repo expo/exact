@@ -433,7 +433,10 @@ object PlainStubParityTest {
         "unexpected JVM output: {stdout}"
     );
     run_checked(
-        Command::new("java").args(["-cp", &run_cp, "exact.android.ListPlacementTest"]),
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.ListPlacementTest"),
         "java ListPlacementTest",
     );
     let video_stdout = run_checked(

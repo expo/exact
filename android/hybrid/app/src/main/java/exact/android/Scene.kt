@@ -181,7 +181,7 @@ class SceneNode(var id: Int) {
     var quietHi: Float = Float.NEGATIVE_INFINITY
     var inert: Boolean = false
     var axValue: Int = 0
-    internal var lastApplyStamp: Int = 0
+    internal var lastApplyStamp: Long = 0
 
     var children: IntArray = EMPTY_INTS
     var text: String = ""
@@ -361,7 +361,8 @@ class SceneState : PlacementOwner() {
     private val dirtyVisual = ArrayList<Int>(64)
     private val dirtyPos = ArrayList<Int>(64)
     private val nodePool = ArrayList<SceneNode>(256)
-    internal var applyStamp: Int = 0
+    // Command-only deltas can share a revision. Each publication gets its own stamp.
+    internal var applyStamp: Long = 0
         private set
     private val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
@@ -564,7 +565,7 @@ class SceneState : PlacementOwner() {
         var ovChildTouched: ArrayList<Int>? = null
         var ovParentTouched: ArrayList<Int>? = null
         if (EXACT_NATIVE_VIEWS_ENABLED) sceneOverflowBeginDelta(this)
-        val stamp = nextApplyStamp()
+        val stamp = Math.incrementExact(applyStamp)
         applyStamp = stamp
         for (i in 0 until nodeCount) {
             val id = buf.int

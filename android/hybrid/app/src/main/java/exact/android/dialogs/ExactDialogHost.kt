@@ -342,7 +342,7 @@ internal class ExactDialogHost(
             }
             val spec = specs[id]
             if (spec != null && spec.open) {
-                updateSheet(held, spec, darkMode, failClosed = false)
+                updateSheet(held, spec, darkMode, publication = false)
             }
         }
     }
@@ -607,7 +607,6 @@ internal class ExactDialogHost(
                     if (held.isAlert) {
                         updateAlert(held, spec, darkMode)
                     } else {
-                        held.sheetCanvas?.applyAuthoredScroll()
                         updateSheet(held, spec, darkMode)
                     }
                     if (!hostPaused && held.dialog.isShowing && held.backCallback == null) {
@@ -1161,7 +1160,7 @@ internal class ExactDialogHost(
                 )
             }
             if (presented[record.spec.node] === record) {
-                updateSheet(record, record.spec, lastDarkMode, density, failClosed = false)
+                updateSheet(record, record.spec, lastDarkMode, density, publication = false)
             }
             insets
         }
@@ -1271,7 +1270,7 @@ internal class ExactDialogHost(
         spec: DialogSpec,
         darkMode: Boolean,
         density: Float = activity.resources.displayMetrics.density,
-        failClosed: Boolean = true,
+        publication: Boolean = true,
     ) {
         val backdrop = record.sheetBackdrop
         backdrop?.isClickable = spec.closedby == 2
@@ -1333,7 +1332,7 @@ internal class ExactDialogHost(
         record.sheetCanvas?.let { cv ->
             cv.isDarkMode = darkMode
             cv.renderRootOverride = spec.node
-            cv.onSceneUpdated()
+            cv.onSceneUpdated(publication)
         }
         record.sheetFieldHost?.sync(darkMode)
         val pb = record.predictiveBack
@@ -1349,7 +1348,7 @@ internal class ExactDialogHost(
                 applySheetPredictiveBackFrame(record)
             }
         }
-        if (EXACT_NATIVE_VIEWS_ENABLED) record.sheetNativeViewHost?.syncNativeViewHost(failClosed = failClosed)
+        if (EXACT_NATIVE_VIEWS_ENABLED) record.sheetNativeViewHost?.syncNativeViewHost(failClosed = publication)
     }
 
     private fun dismissProgrammatically(id: Int) {

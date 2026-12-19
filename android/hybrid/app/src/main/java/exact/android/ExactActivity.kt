@@ -232,7 +232,7 @@ class ExactActivity : WakeActivity() {
                     Native.destroy(h)
                     return@post
                 }
-                if (LIST_PLACEMENT) PlacementNative.scale(h, density)
+                if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
                 sized = initialWindow
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
@@ -1119,7 +1119,6 @@ class ExactActivity : WakeActivity() {
                         windowBgCleared = true
                         window.setBackgroundDrawable(null)
                     }
-                    canvasView.applyAuthoredScroll()
                     canvasView.onSceneUpdated()
                     if (ExactPredictiveBack.ENABLED) {
                         canvasView.onPredictiveBackSceneUpdated(

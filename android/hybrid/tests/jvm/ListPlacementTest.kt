@@ -334,8 +334,7 @@ object ListPlacementTest {
             check(reports.last().offset == 60f)
         }
 
-        // A sheet's applyAuthoredScroll runs inside publishNativeViewScene, before commit.
-        // A changed top that stops the fling must not apply the correction that batch revoked.
+        // A sheet can stop a fling before commit. The new top revokes the correction.
         with(Trace()) {
             publish(top = 0f)
             val fling = Any()

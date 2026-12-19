@@ -152,20 +152,11 @@ internal class ScrollRequest(
     val generation: Int,
     val left: Float?,
     val top: Float?,
-    var stamp: Int,
+    val stamp: Long,
     previous: ScrollRequest?,
 ) {
     val writeX = left != null && left != previous?.left
     var writeY = top != null && top != previous?.top
-}
-
-// A command-only delta may reuse the preceding revision. Before reusing a
-// stamp, clear it from both the node records and the authored scroll requests.
-internal fun SceneState.nextApplyStamp(): Int {
-    if (applyStamp != Int.MAX_VALUE) return applyStamp + 1
-    for (node in nodes.values) node.lastApplyStamp = 0
-    scrollRequests?.values?.forEach { it.stamp = 0 }
-    return 1
 }
 
 internal fun SceneState.wroteScroll(id: Int, across: Boolean): Boolean {

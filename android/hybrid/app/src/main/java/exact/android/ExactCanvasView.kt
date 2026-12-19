@@ -179,21 +179,18 @@ class ExactCanvasView(
         }
     }
 
-    // Apply each write at publication. Sheet inset and theme changes can update the view again.
-    internal fun applyAuthoredScroll() {
-        if (scene.wroteScroll(deferredScrollNodeId, deferredAcross)) deferredScrollNodeId = 0
-        if (scene.wroteScroll(lastReportedScrollNodeId, lastReportedAcross)) lastReportedScrollNodeId = 0
-        if (flinging && (scene.nodes[activeScrollId]?.generation != flingGeneration ||
-                scene.wroteScroll(activeScrollId, activeScrollAxis == SCROLL_AXIS_X))
-        ) {
-            stopFling()
-            if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
-            reportVelocity(0f)
-        }
-    }
-
-    fun onSceneUpdated() {
+    fun onSceneUpdated(publication: Boolean = true) {
         syncGesturesFromScene()
+        // Sheet insets and theme changes can refresh the same scene again.
+        if (publication) {
+            if (scene.wroteScroll(deferredScrollNodeId, deferredAcross)) deferredScrollNodeId = 0
+            if (scene.wroteScroll(lastReportedScrollNodeId, lastReportedAcross)) lastReportedScrollNodeId = 0
+            if (flinging && (scene.nodes[activeScrollId]?.generation != flingGeneration ||
+                    scene.wroteScroll(activeScrollId, activeScrollAxis == SCROLL_AXIS_X))
+            ) {
+                stopFling()
+            }
+        }
         if (activeScrollId != 0 && downHit?.live(scene, activeScrollId) == false) {
             activeScrollId = 0
             activeScrollAxis = SCROLL_AXIS_NONE
@@ -233,10 +230,8 @@ class ExactCanvasView(
         cancelActivePress()
         if (flinging) {
             stopFling()
-            reportVelocity(0f)
             flushDeferredScroll()
-        }
-        if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+        } else if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         dragging = false
         activeScrollAxis = SCROLL_AXIS_NONE
         downHit = null
@@ -490,10 +485,16 @@ class ExactCanvasView(
 
     private fun stopFling() {
         if (flinging) {
-            flinging = false
             scroller.abortAnimation()
             removeCallbacks(flingRunnable)
+            finishFling()
         }
+    }
+
+    private fun finishFling() {
+        flinging = false
+        reportVelocity(0f)
+        if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
     }
 
     internal fun revealField(focus: FieldFocus): Boolean {
@@ -506,11 +507,7 @@ class ExactCanvasView(
     }
 
     private fun applyScrollStep(node: SceneNode, step: ScrollStepResult, syncOverlays: Boolean = true) {
-        if (flinging && node.id == activeScrollId) {
-            stopFling()
-            if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
-            reportVelocity(0f)
-        }
+        if (!LIST_PLACEMENT || node.id == activeScrollId) stopFling()
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
         if (report) maybeReportScroll(node, force = true)
@@ -586,9 +583,7 @@ class ExactCanvasView(
             if (!flinging) return
             val node = scene.nodes[activeScrollId]
             if (node == null || !scroller.computeScrollOffset()) {
-                flinging = false
-                reportVelocity(0f)
-                if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+                finishFling()
                 flushDeferredScroll()
                 invalidate()
                 return
@@ -606,9 +601,7 @@ class ExactCanvasView(
             if (!scroller.isFinished) {
                 postOnAnimation(this)
             } else {
-                flinging = false
-                reportVelocity(0f)
-                if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+                finishFling()
                 flushDeferredScroll()
             }
             if (moved || !topEdge.isFinished || !bottomEdge.isFinished || !leftEdge.isFinished || !rightEdge.isFinished) {
@@ -1143,12 +1136,9 @@ class ExactCanvasView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (flinging) {
-                    flinging = false
-                    scroller.abortAnimation()
-                    removeCallbacks(flingRunnable)
+                    stopFling()
                     flushDeferredScroll()
-                }
-                if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
+                } else if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
                 downX = event.x
                 downY = event.y
                 lastX = event.x
