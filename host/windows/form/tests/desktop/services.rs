@@ -433,6 +433,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
     let reply = |form: &mut Form, page: Page, view, requested| {
         let stale = form.present(page.painted).unwrap();
         send.try_send(PaintReply {
+            #[cfg(feature = "documents")]
+            notice: None,
             content_height: page.content_height,
             fields: page.fields,
             buttons: page.buttons,
@@ -757,6 +759,8 @@ unsafe fn check_form(hwnd: HWND, plan: FormPlan, trial: Trial<'_>) -> Result<()>
         // every input. Free the reply slot without waiting for that message.
         form.present(page.painted).unwrap();
         send.try_send(PaintReply {
+            #[cfg(feature = "documents")]
+            notice: None,
             content_height: page.content_height,
             fields: page.fields,
             buttons: page.buttons,
