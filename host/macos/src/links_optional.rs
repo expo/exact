@@ -411,7 +411,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 "#,
         );
     }
-    if selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus {
+    if selected.has_menu_host() {
         init_body.push_str("  let mh = MacMenuHost(); mh.host = host; host.menuHostStorage = mh\n");
     }
     if selected.dialogs {
@@ -846,8 +846,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    let menus = selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
-    if selected.native_hints && (menus || selected.nav_chrome) {
+    if selected.native_hints && (selected.has_menu_host() || selected.nav_chrome) {
         swift.push_str(
             r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   var bytes = ArraySlice(raw.utf8)
@@ -866,7 +865,7 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 "#,
         );
     }
-    if selected.native_hints && menus {
+    if selected.native_hints && selected.has_menu_host() {
         swift.push_str(if selected.dock {
             include_str!("../swift/Dock.swift")
         } else {
@@ -885,13 +884,6 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
 @MainActor func syncAppEditorKeys(_ window: ExactWindow) {
   guard let host = window.sessionView, host.isWindowKey else { return }
   (host.menuHostStorage as? MacMenuHost)?.syncEditorKeys()
-}
-@MainActor func deactivateAppWindowMenus(_ host: SessionView) {
-  guard let menuHost = host.menuHostStorage as? MacMenuHost,
-    let delegate = NSApp?.delegate as? ExactMacAppDelegate,
-    let controller = delegate.mainMenuControllerStorage as? MacMainMenuController
-  else { return }
-  controller.deactivate(menuHost)
 }
 @MainActor func syncAppMenuCommands(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
@@ -952,7 +944,6 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         swift.push_str(
             r#"@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func syncAppEditorKeys(_ window: ExactWindow) {}
-@inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}
 "#,
         );

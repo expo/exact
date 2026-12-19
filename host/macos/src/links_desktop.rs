@@ -511,9 +511,7 @@ fn emit_box_shadow_links(selected: &SelectedPlan, swift: &mut String) {
 }
 
 fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut String) {
-    let has_menu_host =
-        selected.dialogs || selected.menus || selected.shortcuts || selected.context_menus;
-    swift.push_str(if has_menu_host && selected.native_hints {
+    swift.push_str(if selected.has_menu_host() && selected.native_hints {
         r#"func appMenuAllowsBack(_ host: SessionView) -> Bool {
   (host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true
 }
