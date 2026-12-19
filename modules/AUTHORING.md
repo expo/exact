@@ -270,6 +270,33 @@ when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
+#### Show a hosted page on iOS
+
+For a hosted checkout, use an app-owned widget in place of `iframe`.
+Run `exact module new hosted-page` and replace the contents of
+`modules/hosted-page/module.contract` with this declaration.
+
+```text
+module:
+  view hosted-page:
+    prop url: string
+    event navigated(url: string)
+    event navigationFailed(reason: string)
+```
+
+Add `use hosted-page from "local/hosted-page"` to `app.contract`. In
+`ios/HostedPage.swift`, replace the starter `read` method with a view factory
+as in [Shop’s UIKit provider](../apps/shop/modules/item-entry/ios/ItemEntry.swift).
+Return a `WKWebView` from `view`. Load `props.url` on the first update and
+when it changes.
+
+Choose which HTTPS origins to allow. Check the initial URL, links and
+redirects against that list. Use the
+[navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
+to report when the main page loads or fails. Decide whether to allow new
+windows in the [UI delegate](https://developer.apple.com/documentation/webkit/wkuidelegate).
+In `destroy()`, stop loading and set both delegates to `nil`.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.

@@ -1458,7 +1458,7 @@
       "uikit_refusal": {
         "key": "host.ios.unpresented-iframe",
         "description": "an `iframe`",
-        "guidance": "Replace the frame with Contract content for iOS."
+        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`."
       },
       "uikit_catalogue": "native"
     },
