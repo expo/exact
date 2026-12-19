@@ -260,11 +260,7 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
     }
     if let Some(captured) = selected.captured {
         let prefix = captured.prefix();
-        let create_suffix = if selected.dialog_commands && selected.archive_plan.piece == "inputs" {
-            "_dialogs"
-        } else {
-            ""
-        };
+        let dialogs = selected.dialog_commands && selected.archive_plan.piece == "inputs";
         if selected.worker_engine {
             header.push_str(exact_apple_tool::build::WORKER_ENGINE_C_HEADER);
             if selected.route_sheets {
@@ -285,24 +281,23 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
                     "let exact_session_navigation_clearance = exact_worker_navigation_clearance\n",
                 );
             }
-        } else if selected.styled_measure {
-            header.push_str(&format!(
-                "void *{prefix}create_styled{create_suffix}(const uint8_t *, size_t, uint64_t, float, float, float, ExactStyledMeasure, void *);\n"
-            ));
-            swift.push_str(&format!(
-                "let exact_session_create_styled = {prefix}create_styled{create_suffix}\n"
-            ));
         } else {
+            let (create, measure) = if selected.styled_measure {
+                ("create_styled", "ExactStyledMeasure")
+            } else {
+                ("create", "ExactMeasure")
+            };
+            let suffix = if dialogs { "_dialogs" } else { "" };
             header.push_str(&format!(
-                "void *{prefix}create{create_suffix}(const uint8_t *, size_t, uint64_t, float, float, float, ExactMeasure, void *);\n"
+                "void *{prefix}{create}{suffix}(const uint8_t *, size_t, uint64_t, float, float, float, {measure}, void *);\n"
             ));
             swift.push_str(&format!(
-                "let exact_session_create = {prefix}create{create_suffix}\n"
+                "let exact_session_{create} = {prefix}{create}{suffix}\n"
             ));
         }
         if selected.worker_engine && selected.dialogs {
             crate::links_optional::emit_worker_dialogs(header, swift);
-        } else if selected.dialog_commands && selected.archive_plan.piece == "inputs" {
+        } else if dialogs {
             emit_dialog_ack(header, swift, prefix);
         } else {
             swift.push_str(PLAIN_ACK);

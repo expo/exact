@@ -6,6 +6,7 @@ mod network;
 mod placement;
 mod retained;
 mod store;
+mod video;
 
 use super::*;
 use exact_engine_api::Reply;
@@ -379,27 +380,6 @@ fn exercise_list_navigation(worker: bool) {
         "Navigation",
         include_str!("navigation.contract"),
         include_str!("NavigationWindow.swift"),
-    );
-}
-
-#[test]
-#[ignore = "plays and retires bundled video in a worker list"]
-fn list_video_on_appkit() {
-    exercise_list_video(true);
-}
-
-#[test]
-#[ignore = "plays and retires bundled video with the worker disabled"]
-fn list_video_on_main() {
-    exercise_list_video(false);
-}
-
-fn exercise_list_video(worker: bool) {
-    exercise_list_fixture(
-        worker,
-        "Video",
-        include_str!("video.contract"),
-        include_str!("VideoWindow.swift"),
     );
 }
 
@@ -834,7 +814,7 @@ fn exercise_list_fixture(
         )
         .unwrap();
     }
-    if case == "Video" {
+    if case.starts_with("Video") {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(dir.join("assets/clip.mp4"), include_bytes!("clip.mp4")).unwrap();
     }
