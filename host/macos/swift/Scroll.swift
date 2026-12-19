@@ -433,18 +433,13 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     super.scrollWheel(with: event)
   }
 
-  private func canConsumeWheel(dx: CGFloat, dy: CGFloat) -> Bool {
+  private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
     let vertical = abs(dy) >= abs(dx)
     let delta = vertical ? dy : dx
     let origin = vertical ? contentView.scrollPosition.y : contentView.scrollPosition.x
     let limit = vertical ? contentView.scrollRange.height : contentView.scrollRange.width
-    guard limit > 0.5 else { return false }
-    return !(delta > 0 && origin <= 0.5) && !(delta < 0 && origin >= limit - 0.5)
-  }
-
-  private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
-    guard !canConsumeWheel(dx: dx, dy: dy) else { return nil }
-    return macScrollOwner(self)
+    let atEdge = (delta > 0 && origin <= 0.5) || (delta < 0 && origin >= limit - 0.5)
+    return limit > 0.5 && !atEdge ? nil : macScrollOwner(self)
   }
 
   // Keep the document's toolbar credit independent of authored indicator margins.

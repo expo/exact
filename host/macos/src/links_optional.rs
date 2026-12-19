@@ -843,13 +843,6 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
   guard let host = window.sessionView, host.isWindowKey else { return }
   (host.menuHostStorage as? MacMenuHost)?.syncEditorKeys()
 }
-@MainActor func deactivateAppWindowMenus(_ host: SessionView) {
-  guard let menuHost = host.menuHostStorage as? MacMenuHost,
-    let delegate = NSApp?.delegate as? ExactMacAppDelegate,
-    let controller = delegate.mainMenuControllerStorage as? MacMainMenuController
-  else { return }
-  controller.deactivate(menuHost)
-}
 @MainActor func syncAppMenuCommands(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool,
   changed: Set<UInt32>, removed: [UInt32], reordered: Bool
@@ -909,7 +902,6 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
         swift.push_str(
             r#"@inline(__always) func activateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func syncAppEditorKeys(_ window: ExactWindow) {}
-@inline(__always) func deactivateAppWindowMenus(_ host: SessionView) {}
 @inline(__always) func syncAppMenuCommands(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}
 "#,
         );
