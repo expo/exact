@@ -1080,8 +1080,9 @@ navigation applies the change once.
 
 Link the placement row reader only with the list placement consumer.
 A plain scroll view can use a scene catalogue without that table.
-The AppKit parity test compiles the scroll view with the links from
-`apps/tier2-text` and no placement row type.
+The AppKit parity test compiles a plain scroll view with its generated
+links and no placement row type. The release test runs `apps/tier2-text`
+with the same selection.
 
 When a keyed edit moves the first visible row, keep the same part of
 that row in view. Read the logical count and end tolerance from the

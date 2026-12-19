@@ -148,7 +148,9 @@ fn seeded_workspace_native_rules() {
 fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     use exact_macos::build::{emit_links, select_for_plan};
     // A plain scroll view has no placement table in its scene catalogue.
-    let plan = contract::compile(include_str!("../../../apps/tier2-text/app.contract")).unwrap();
+    let plan =
+        contract::compile("component App:\n  view:\n    scroll height=180:\n      text \"Row\"\n")
+            .unwrap();
     let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("plain"), true);
     assert!(selected.scroll && !selected.native_hints);
     let (_, plain) = emit_links(&selected);
