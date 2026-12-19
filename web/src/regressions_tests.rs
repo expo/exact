@@ -1072,3 +1072,22 @@ component App:
     let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
     assert_ne!(build(&bad).verdict, Verdict::Pass);
 }
+
+// Translate has no table printer, so the transition check refused it.
+#[test]
+fn translate_transition_prints_as_css() {
+    let (_dir, req) = fixture(
+        r#"component App:
+  view:
+    column translate="10px 0px" transition="translate 200ms ease":
+      text "Hi"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(
+        html.contains("transition:translate 0.2s ease 0s;"),
+        "{html}"
+    );
+}
