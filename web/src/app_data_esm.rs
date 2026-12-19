@@ -127,32 +127,31 @@ fn relative_module(
             "app.ts needs a relative named TypeScript import for {name:?}"
         ));
     }
-    let joined = parent.join(name);
-    // An import without `.ts` names `<name>.ts` or `<name>/index.ts`, as TypeScript resolves it.
-    let candidates = if joined.extension().and_then(|v| v.to_str()) == Some("ts") {
-        vec![joined.clone()]
+    let extension = Path::new(name).extension().and_then(|v| v.to_str());
+    let mut file = parent.join(name);
+    let index = if extension == Some("ts") {
+        None
     } else {
-        let mut file = joined.clone().into_os_string();
-        file.push(".ts");
-        vec![PathBuf::from(file), joined.join("index.ts")]
+        let index = file.join("index.ts");
+        file.as_mut_os_string().push(".ts");
+        Some(index)
     };
-    let mut outside = false;
-    for candidate in &candidates {
-        let Ok(path) = resolve(candidate) else {
+    let mut invalid = false;
+    for candidate in std::iter::once(file).chain(index) {
+        let Ok(path) = resolve(&candidate) else {
             continue;
         };
-        if !path.starts_with(root) {
-            outside = true;
-        } else if path.is_file() {
+        if path.starts_with(root) && path.is_file() {
             return Ok(path);
         }
+        invalid = true;
     }
-    Err(if outside {
+    Err(if invalid {
         format!("TypeScript module {name:?} must be a file inside the app directory")
-    } else if joined.extension().is_some() {
-        format!("expected a .ts module for {name:?}")
-    } else {
+    } else if matches!(extension, None | Some("ts")) {
         format!("missing TypeScript module {name:?}")
+    } else {
+        format!("expected a .ts module for {name:?}")
     })
 }
 

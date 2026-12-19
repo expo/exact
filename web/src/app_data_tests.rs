@@ -460,20 +460,20 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
     }
 }
 
-// An import of a directory named `./lib` was read as `./lib.ts`, so its `index.ts` was missing.
 #[test]
 fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
+    use std::fs;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let app = root.join("app");
-    std::fs::create_dir_all(app.join("lib")).unwrap();
-    std::fs::write(app.join("lib/index.ts"), "export const name = 'lib'").unwrap();
-    std::fs::write(app.join("one.v2.ts"), "export const v = 2").unwrap();
-    std::fs::write(root.join("outside.ts"), "export const x = 1").unwrap();
-    std::fs::write(app.join("data.json"), "{}").unwrap();
+    fs::create_dir_all(app.join("lib")).unwrap();
+    fs::write(app.join("lib/index.ts"), "export const v = 1").unwrap();
+    fs::write(app.join("one.v2.ts"), "export const v = 2").unwrap();
+    fs::write(root.join("outside.ts"), "export const v = 3").unwrap();
+    fs::write(app.join("data.json"), "{}").unwrap();
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-    let prepare = |import: &str| {
-        let source = format!("{import};\nexport function greet() {{ return 1 }}");
+    let prepare = |name: &str| {
+        let source = format!("import {{v}} from '{name}';\nexport function greet() {{ return v }}");
         esm::prepare(
             &app,
             &app.join("app.ts"),
@@ -484,24 +484,17 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
         )
         .map(|(inputs, _)| inputs.into_keys().collect::<Vec<_>>())
     };
-    assert_eq!(
-        prepare("import {name} from './lib'").unwrap(),
-        ["app.ts", "lib/index.ts"]
-    );
-    assert_eq!(
-        prepare("import {v} from './one.v2'").unwrap(),
-        ["app.ts", "one.v2.ts"]
-    );
-    let outside = prepare("import {x} from '../outside'").unwrap_err();
-    assert!(
-        format!("{outside:?}").contains("inside the app directory"),
-        "{outside:?}"
-    );
-    for import in ["./data.json", "./absent.js"] {
-        let error = prepare(&format!("import {{data}} from '{import}'")).unwrap_err();
-        assert!(
-            format!("{error:?}").contains("expected a .ts module"),
-            "{error:?}"
-        );
+    assert_eq!(prepare("./lib").unwrap(), ["app.ts", "lib/index.ts"]);
+    assert_eq!(prepare("./one.v2").unwrap(), ["app.ts", "one.v2.ts"]);
+    for (name, reason) in [
+        ("../outside", "inside the app directory"),
+        ("./data.json", "expected a .ts module"),
+        ("./absent.js", "expected a .ts module"),
+        ("./lib.ts", "missing TypeScript module"),
+    ] {
+        let error = prepare(name).unwrap_err();
+        assert!(error.contains(reason), "{name}: {error}");
     }
+    fs::write(app.join("lib.ts"), "export const v = 4").unwrap();
+    assert_eq!(prepare("./lib").unwrap(), ["app.ts", "lib.ts"]);
 }
