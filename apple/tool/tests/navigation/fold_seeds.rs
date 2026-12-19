@@ -11,7 +11,7 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 45] {
+) -> [(PathBuf, &'static str, bool); 49] {
     [
         (
             "window_adjustment",
@@ -24,6 +24,30 @@ pub fn viewport_seeds(
             "scroll.contentInsetAdjustmentBehavior != .never",
             "true",
             "window padding undid a manual scroll",
+        ),
+        (
+            "window_motion",
+            "scroll.contentInsetAdjustmentBehavior != .never, scroll.canRestoreReader",
+            "scroll.contentInsetAdjustmentBehavior != .never",
+            "window padding replayed live motion",
+        ),
+        (
+            "window_horizontal",
+            "horizontal: axes & 1 != 0 ? current : prior",
+            "horizontal: prior",
+            "window padding lost scrollLeft",
+        ),
+        (
+            "window_vertical",
+            "vertical: axes & 2 != 0 ? current : prior",
+            "vertical: current",
+            "window padding lost scrollLeft",
+        ),
+        (
+            "window_edge",
+            "top = y.top",
+            "top = false",
+            "window padding lost the first row",
         ),
         (
             "unchanged_outlet",
