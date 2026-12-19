@@ -1,10 +1,12 @@
 let fixtureBoardName = "org.example.panel.\(ProcessInfo.processInfo.processIdentifier)"
-let fixtureAppActive = true
+@MainActor var fixtureAppActive = true
 
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let host = sessionView, let window else { fatalError("missing primary window") }
+    guard let host = sessionView, let window, macCoreOffMain == expectsWorker else {
+      fatalError("wrong session owner")
+    }
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
       while !ready() {
@@ -85,8 +87,8 @@ extension ExactMacAppDelegate {
       }
     }
     guard host.performAccessiblePress(find("close")) else { fatalError("close press refused") }
-    guard content.window === window && content.isHidden else {
-      fatalError("popover content did not return to the primary window")
+    until("copy and close from status popover") {
+      board.string(forType: .string) == "Closing" && content.window === window && content.isHidden
     }
     // The detached view can retain an earlier size. Reopen from the scene.
     content.setFrameSize(NSSize(width: 240, height: 100))
@@ -98,7 +100,12 @@ extension ExactMacAppDelegate {
     guard dialogs.presentedCount == presentations + 1 && !window.isVisible else {
       fatalError("reopening changed the primary window or presentation count")
     }
-    dialogs.dismissDialog(find("panel"), notifyClose: true)
+    let version = board.changeCount
+    fixtureAppActive = false
+    guard host.performAccessiblePress(find("close")) else { fatalError("inactive close refused") }
+    until("inactive dismissal") { content.window === window && content.isHidden }
+    guard board.changeCount == version else { fatalError("inactive popover copied text") }
+    fixtureAppActive = true
     showMacWindow(window)
     until("visible primary window") { window.isVisible }
     let ordinary = find("ordinary")

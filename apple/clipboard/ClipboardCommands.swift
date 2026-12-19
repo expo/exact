@@ -53,27 +53,57 @@ func drainClipboardWrites(_ view: SessionView) {
     }
     objc_setAssociatedObject(view, writerKey, writer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  for text in writes { writer.input.yield(text) }
+  let batch = DispatchGroup()
+  writer.pending = batch
+  for text in writes {
+    batch.enter()
+    writer.input.yield((text, batch))
+  }
 }
+
+#if !canImport(UIKit)
+  // Keep the presenting window visible through the adapter's foreground recheck.
+  func afterClipboardWrites(_ view: SessionView, _ close: @escaping () -> Void) {
+    let deadline = DispatchTime.now() + .seconds(5)
+    @MainActor func finish() {
+      guard !view.retired, view.session != nil else { return }
+      if macCoreOffMain {
+        // A worker can publish the write after the press returns, even without a new scene.
+        if !macEditsSettled(view, includingModules: false), DispatchTime.now() < deadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { finish() }
+          return
+        }
+        drainClipboardWrites(view)
+      }
+      guard let writer = objc_getAssociatedObject(view, writerKey) as? ClipboardWriter,
+        writer.pending.wait(timeout: .now()) == .timedOut
+      else { return close() }
+      writer.pending.notify(queue: .main, execute: close)
+    }
+    MainActor.assumeIsolated { finish() }
+  }
+#endif
 
 @MainActor
 private final class ClipboardWriter {
   let session: UInt64
   let generation: UInt64
-  let input: AsyncStream<String>.Continuation
+  var pending = DispatchGroup()
+  let input: AsyncStream<(String, DispatchGroup)>.Continuation
   private let runner: Task<Void, Never>
 
   init(session: UInt64, generation: UInt64, isCurrent: @escaping @MainActor @Sendable () -> Bool) {
     self.session = session
     self.generation = generation
-    let (stream, input) = AsyncStream<String>.makeStream()
+    let (stream, input) = AsyncStream<(String, DispatchGroup)>.makeStream()
     self.input = input
     runner = Task.detached {
-      guard let door = exact_clipboard_writer_open(session, generation, true) else { return }
-      defer { exact_clipboard_writer_close(door) }
+      let door = exact_clipboard_writer_open(session, generation, true)
+      defer { if let door { exact_clipboard_writer_close(door) } }
       let adapter = ExactClipboardSession(sessionId: session, canWriteText: isCurrent)
-      for await var text in stream {
-        guard !Task.isCancelled else { break }
+      for await (var text, batch) in stream {
+        defer { batch.leave() }
+        guard let door, !Task.isCancelled else { continue }
         let foreground = await isCurrent()
         var request: UInt64 = 0
         let admitted = text.withUTF8 { bytes in

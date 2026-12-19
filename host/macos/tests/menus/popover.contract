@@ -1,9 +1,12 @@
 component App:
+  state rows = range(20)
   state expanded = false
   action toggle:
     let next = !expanded
     expanded = next
     copyText(next ? "Expanded" : "Collapsed")
+  action closing:
+    copyText("Closing")
   action zoom:
     setPageZoom(1.5)
   view:
@@ -17,5 +20,9 @@ component App:
           text (expanded ? "Less" : "More")
         button appearance="none" press=zoom testId="zoom":
           text "Zoom in"
-        button commandfor="panel" command="hide-popover" testId="close":
+        button press=closing commandfor="panel" command="hide-popover" testId="close":
           text "Close"
+      list virtualized=true listStyle="none" width=200 height=100 estimated-item-height=40:
+        for i in rows key=i:
+          row height=40:
+            text `Row ${i}`

@@ -354,6 +354,11 @@ final class MacDialogHost {
     switch cmd {
     case 1, 4:  // show-modal / show-popover
       showDialog(tgt, invoker: buttonId)
+    case 5 where host.window?.isVisible == false && stack.last?.node == tgt:
+      afterClipboardWrites(host) { [weak self, panel = stack.last] in
+        guard let self, self.stack.last === panel else { return }
+        self.dismissDialog(tgt, notifyClose: true)
+      }
     case 2, 5:  // close / hide-popover
       dismissDialog(tgt, notifyClose: true)
     case 3:  // request-close (checks `cancel` / `preventDefault()`)
