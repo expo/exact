@@ -271,20 +271,24 @@ impl Value {
         self.conforms_finite(plan, ty, false)
     }
 
+    #[inline]
+    fn conforms_string(&self, plan: &Plan, fields: FieldsRange) -> bool {
+        if fields.is_empty() {
+            return true;
+        }
+        let bytes = self.str_bytes().expect("matched a string");
+        fields
+            .iter()
+            .any(|f| plan.str(plan.field(f).name).as_bytes() == bytes)
+    }
+
     fn conforms_finite(&self, plan: &Plan, ty: TypesId, finite: bool) -> bool {
         let row = plan.type_(ty);
         match (row.kind, self) {
             (TypeKind::Number, Value::Number(n)) => !finite || n.is_finite(),
             (TypeKind::Bool, Value::Bool(_)) => true,
             (TypeKind::String, Value::HeapStr(_) | Value::InlineStr(_)) => {
-                if row.fields.is_empty() {
-                    true
-                } else {
-                    let bytes = self.str_bytes().unwrap_or_default();
-                    row.fields
-                        .iter()
-                        .any(|f| plan.str(plan.field(f).name).as_bytes() == bytes)
-                }
+                self.conforms_string(plan, row.fields)
             }
             (TypeKind::Unit, Value::Unit) => true,
             (TypeKind::Option, Value::Option(None)) => true,
@@ -323,14 +327,7 @@ impl Value {
                                     }
                                     (TypeKind::Bool, Value::Bool(_)) => true,
                                     (TypeKind::String, Value::HeapStr(_) | Value::InlineStr(_)) => {
-                                        if f_row.fields.is_empty() {
-                                            true
-                                        } else {
-                                            let bytes = v.str_bytes().unwrap_or_default();
-                                            f_row.fields.iter().any(|ef| {
-                                                plan.str(plan.field(ef).name).as_bytes() == bytes
-                                            })
-                                        }
+                                        v.conforms_string(plan, f_row.fields)
                                     }
                                     (TypeKind::Option, Value::Option(None)) => true,
                                     (TypeKind::Option, Value::Option(Some(inner))) => {
@@ -471,13 +468,13 @@ impl Value {
                         acc.saturating_add(v.sampled_encoded_len(depth + 1))
                     });
                 }
-                // Sample first, middle, and last rows with light headroom; cap by 2x min
-                // so a single oversized outlier cannot cause disproportionate reservation.
+                // Allow one eighth for variation. Bound the estimate by the
+                // smallest sample so one large row cannot dominate it.
                 let first = items[0].sampled_encoded_len(depth + 1);
                 let mid = items[n / 2].sampled_encoded_len(depth + 1);
                 let last = items[n - 1].sampled_encoded_len(depth + 1);
                 let lo = first.min(mid).min(last);
-                let avg = (first + mid + last).div_ceil(3);
+                let avg = first.saturating_add(mid).saturating_add(last).div_ceil(3);
                 let per = avg
                     .saturating_add(avg / 8)
                     .min(lo.saturating_mul(2).max(16));
@@ -567,14 +564,8 @@ impl Value {
                     pool.unique = false;
                     return Ok(Value::InlineStr(inline));
                 }
-                let long = s.len() > Strings::SHORT;
-                pool.unique = long;
-                let shared = if long {
-                    Str::from(s)
-                } else {
-                    pool.strings.get(s, r.remaining())
-                };
-                return Ok(Value::HeapStr(HeapStr(shared)));
+                pool.unique = s.len() > Strings::SHORT;
+                return Ok(Value::HeapStr(HeapStr(pool.strings.get(s, r.remaining()))));
             }
             3 => Value::Unit,
             4 => Value::Option(None),
@@ -614,7 +605,7 @@ impl Value {
         let start = pool.stack.len();
         let headroom = if depth == 0 && n > 64 { 32 } else { 0 };
         pool.stack
-            .reserve(n.saturating_add(headroom).min(r.remaining().min(16_384)));
+            .reserve(r.reserve(n + headroom, 1).min(crate::bytes::RESERVE));
         let mut unique = false;
         for _ in 0..n {
             let item = Self::decode_depth(r, depth + 1, pool, charge)?;
@@ -647,7 +638,7 @@ struct Pool {
 }
 
 /// One FxHash step.
-fn mix(h: u64, x: u64) -> u64 {
+pub(crate) fn mix(h: u64, x: u64) -> u64 {
     (h.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 
@@ -744,14 +735,18 @@ impl Objects {
     /// each of its items would cost a hash.
     const LONGEST: usize = 32;
 
+    fn sharing(&mut self) -> bool {
+        if self.seen < Self::AFTER {
+            self.seen += 1;
+        }
+        self.seen >= Self::AFTER
+    }
+
     /// An empty list or record without touching the stack or hash table.
     #[inline]
     fn get_empty(&mut self, record: bool) -> Items {
-        if self.seen < Self::AFTER {
-            self.seen += 1;
-            if self.seen < Self::AFTER {
-                return Items::from(Vec::new());
-            }
+        if !self.sharing() {
+            return Items::from(Vec::new());
         }
         let slot = if record {
             &mut self.empty_record
@@ -775,11 +770,8 @@ impl Objects {
             return Items::from(stack.drain(start..));
         }
         if self.slots.is_empty() {
-            if self.seen < Self::AFTER {
-                self.seen += 1;
-                if self.seen < Self::AFTER {
-                    return Items::from(stack.drain(start..));
-                }
+            if !self.sharing() {
+                return Items::from(stack.drain(start..));
             }
             let cap = (remaining / 16).next_power_of_two().clamp(256, Self::SLOTS);
             self.slots = vec![None; cap];
@@ -969,6 +961,29 @@ mod debug_tests {
 mod decode_tests {
     use super::Value;
     use crate::{Items, Str};
+
+    #[test]
+    fn malformed_first_child_does_not_reserve_a_large_list() {
+        use crate::bytes::{Reader, RESERVE};
+
+        let count = RESERVE * 16;
+        let mut bytes = vec![6];
+        bytes.extend_from_slice(&(count as u32).to_le_bytes());
+        bytes.resize(5 + count, 255);
+        let mut pool = super::Pool::default();
+        let result = Value::decode_depth(
+            &mut Reader::new(&bytes),
+            0,
+            &mut pool,
+            &mut Value::unbounded,
+        );
+        assert_eq!(result, Err(crate::PlanError::UnknownValueTag(255)));
+        assert!(
+            pool.stack.capacity() <= RESERVE,
+            "reserved {} items",
+            pool.stack.capacity()
+        );
+    }
 
     #[test]
     fn bounded_decode_reserves_children_and_counts_every_utf8_occurrence() {
