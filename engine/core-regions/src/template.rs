@@ -1,9 +1,7 @@
 //! Document-ordered nodes and regions in the lexical frame that owns them.
 use super::Budget;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use alloc::rc::Rc;
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::cell::RefCell;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
