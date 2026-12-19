@@ -303,12 +303,13 @@ MainActor.assumeIsolated {
 // Let the worker finish the reader's last report before applying the
 // displacement in an older snapshot, even when the worker returns no scene.
 @MainActor func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool {
-  !host.workerBusy
+  host.settleChecks += 1
+  return !host.workerBusy
 }
 
 MainActor.assumeIsolated {
   enum Outcome: CaseIterable {
-    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
+    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled, slowWorker
   }
   for outcome in Outcome.allCases {
     let host = SessionView()
@@ -367,6 +368,13 @@ MainActor.assumeIsolated {
     case .lateStep:
       move(2050)
       host.onTake = { if host.changes.last == 2050 { retire() } }
+    case .slowWorker:
+      let timeout = Date().addingTimeInterval(2)
+      while host.settleChecks < 3 && Date() < timeout {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+      }
+      precondition(host.settleChecks >= 3, "settlement stopped while the worker was busy")
+      precondition(list.isLiveScrolling && offset() == reader)
     case .nextDrag: list.beginScrollGesture()
     case .recycled:
       list.resetForRecycle(oldId: 8, newId: 9, host: host)

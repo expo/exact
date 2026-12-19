@@ -785,6 +785,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let timer = Timer(fire: due, interval: 0, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
+        // A firing one-shot timer cannot be rescheduled from its callback.
         self.settleTimer = nil
         guard let host = self.host, host.views[self.nodeId] === self else { return }
         if let rest = self.pendingRest {

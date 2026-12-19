@@ -132,6 +132,7 @@ final class SessionView: NSView {
   var lastStrip: (Double, Double)?
   static func sortMacSubviews(_ parent: NSView, _ desired: [NSView]) {}
   var workerBusy = false
+  var settleChecks = 0
   var onTake: (() -> Void)?
   func take() { onTake?() }
   func refreshPointerTarget() {}
