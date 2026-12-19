@@ -820,6 +820,10 @@ symbols in release link maps. Rows, State and Calls must hold zero bytes
 of either route crate or the window renderer. Notes must hold both route
 crates and the virtual list must hold the renderer.
 
+The evaluator exports the selected call steps. Its individual `en-US`
+formatters stay internal so their names add no entries to the product’s
+export table. The public `formatting` function handles locale selection.
+
 A host delivers a format-6 event to a mounted scene identity with its event kind and optional payload. The handler evaluates its bound arguments against committed state and appends the payload. Its action reads that same snapshot and publishes its validated writes in one turn. An absent target, unmatched event, invalid argument or failed write leaves the committed reader and subscriptions intact.
 
 A format-6 session owns one committed typed value per source cell. Writes evaluate against that snapshot. Settlement records changed values and new subscriptions in the turn, then publishes them with the scene. A direct slot derive reads its source through a demand edge. A computed root derive subscribes to the inputs its evaluation reads. Its value is a source for later derives and mounted bindings. Settlement follows dependency order and propagates a changed result once. An idle clock advance leaves the previous settlement intact. The hostless `boot` entry returns the session; `translate` emits standalone layout bytecode for plans that need only that link root.
