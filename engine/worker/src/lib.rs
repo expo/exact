@@ -910,17 +910,16 @@ fn publish<E: Engine>(
     let url = e.url();
     let mut s = shared.state.lock().unwrap();
     let actionable = notifications.iter().any(|note| {
-        #[cfg(test)]
-        if tests::quiet_delay(s.seed, Some(note)) {
-            return false;
-        }
-        !matches!(
+        let wake = !matches!(
             note,
             Notification::Verdict {
                 verdict: Verdict::Accepted | Verdict::Queued | Verdict::Idle | Verdict::Dropped,
                 ..
             }
-        )
+        );
+        #[cfg(test)]
+        let wake = tests::seed_wake(s.seed, note, wake);
+        wake
     });
     s.active = None;
     s.in_turn = false;
@@ -938,11 +937,6 @@ fn publish<E: Engine>(
         || !cancelled.is_empty()
         || actionable
         || host_output;
-    #[cfg(test)]
-    let available = available
-        || notifications
-            .iter()
-            .any(|n| tests::wake_on_acceptance(s.seed, Some(n)));
     s.url = Some(url);
     if !matches!(revision, Ok(None)) {
         s.published.revision = revision;
