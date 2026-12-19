@@ -1,5 +1,7 @@
 //! AppKit projections and queued input for the Apple engine owner (LLP 1252 §8).
 use super::*;
+#[cfg(all(exact_native, exact_host_appkit))]
+use exact_apple_session::host_command_wire;
 use exact_apple_session::host_viewport;
 #[path = "worker_identifiers.rs"]
 mod names;
@@ -246,12 +248,7 @@ pub(super) fn apply_window(
         }
         _ => return Verdict::AppRefused,
     };
-    #[cfg(exact_native)]
-    core.requests.geometry(result);
-    let now = core.loaded.now();
-    core.loaded.settle(now);
-    core.note_burst(matches!(result, Verdict::Accepted | Verdict::Queued));
-    result
+    core.finish_resize(result)
 }
 
 impl WorkerSession {
@@ -316,24 +313,16 @@ pub(super) enum WindowUpdate {
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
-impl WindowRequests {
-    pub(super) fn geometry(&mut self, verdict: Verdict) {
-        self.resized |= verdict == Verdict::Accepted;
-    }
-}
-
-#[cfg(all(exact_native, exact_host_appkit))]
 #[derive(Default)]
 pub(super) struct WindowRequests {
     clears: u64,
-    resized: bool,
+    pub(super) resized: bool,
     last_close: u64,
     aiming: Option<u64>,
     menu: Option<u64>,
     pub(super) shortcut: Option<u64>,
     projected_shortcut: Option<u64>,
     in_flight: bool,
-    last_frame: Option<Arc<Frame>>,
     #[cfg(any(exact_mac_selection, exact_mac_replacements))]
     pub(super) input_through: Option<u64>,
 }
@@ -349,29 +338,22 @@ impl WorkerCore {
                     .set_scroll_interactive(record.interaction != 0);
             }
         }
-        let request = match &event {
-            Event::Shown { input, .. } => match **input {
-                Event::Native {
-                    kind: exact_scene::NativeEvent::Contextmenu,
-                    request,
-                    ..
-                } if request != 0 => Some(request),
-                Event::Native {
-                    kind: exact_scene::NativeEvent::Key,
-                    request,
-                    ..
-                } if request != 0 => {
+        let mut menu = None;
+        if let Event::Shown { input, .. } = &event {
+            if let Event::Native { kind, request, .. } = **input {
+                use exact_scene::NativeEvent;
+                let request = (request != 0).then_some(request);
+                match kind {
+                    NativeEvent::Contextmenu => menu = request,
                     // Even a stale listener must release the following key.
-                    self.requests.shortcut = Some(request);
-                    None
+                    NativeEvent::Key if request.is_some() => self.requests.shortcut = request,
+                    _ => {}
                 }
-                _ => None,
-            },
-            _ => None,
-        };
+            }
+        }
         let verdict = self.post(event);
         if verdict == Verdict::Queued {
-            self.requests.aiming = request;
+            self.requests.aiming = menu;
         }
         verdict
     }
@@ -383,25 +365,18 @@ impl WorkerCore {
         };
         self.requests.in_flight = false;
         let host = self.loaded.engine.take_acknowledged_host_commands(ack);
-        let shortcut = self.requests.projected_shortcut.take();
-        if commands.is_empty() && host.is_empty() {
-            if let Some(request) = shortcut {
-                let notify = self.meta.0.lock().unwrap().appkit.keys.finish(request);
-                if notify {
-                    self.publish_updates([WindowUpdate::Shortcut(request)]);
-                }
-            }
-        } else {
-            let dialogs = commands.into_iter().map(WindowUpdate::Dialog);
-            let effects = host
-                .into_iter()
-                .flat_map(exact_apple_session::host_command_wire);
-            self.publish_updates(
-                dialogs
-                    .chain(effects.map(WindowUpdate::Host))
-                    .chain(shortcut.map(WindowUpdate::Shortcut)),
-            );
-        }
+        let shortcut = self.requests.projected_shortcut.take().filter(|&request| {
+            !commands.is_empty()
+                || !host.is_empty()
+                || self.meta.0.lock().unwrap().appkit.keys.finish(request)
+        });
+        let dialogs = commands.into_iter().map(WindowUpdate::Dialog);
+        let effects = host.into_iter().flat_map(host_command_wire);
+        self.publish_updates(
+            dialogs
+                .chain(effects.map(WindowUpdate::Host))
+                .chain(shortcut.map(WindowUpdate::Shortcut)),
+        );
         Verdict::Accepted
     }
 
@@ -430,18 +405,10 @@ impl WorkerCore {
         self.requests.resized = false;
         self.refresh_displayed_frame();
         let host = self.loaded.engine.take_host_commands();
-        if !host.is_empty() {
-            let effects = host
-                .into_iter()
-                .flat_map(exact_apple_session::host_command_wire);
-            self.publish_updates(effects.map(WindowUpdate::Host));
-        }
-        if let Some(request) = self.requests.menu.take() {
-            self.publish_updates([WindowUpdate::Menu(request)]);
-        }
-        if let Some(request) = self.requests.shortcut.take() {
-            self.publish_updates([WindowUpdate::Shortcut(request)]);
-        }
+        let effects = host.into_iter().flat_map(host_command_wire);
+        let menu = self.requests.menu.take().map(WindowUpdate::Menu);
+        let key = self.requests.shortcut.take().map(WindowUpdate::Shortcut);
+        self.publish_updates(effects.map(WindowUpdate::Host).chain(menu).chain(key));
     }
 
     pub(super) fn finish_window_input(&mut self, verdict: Verdict) {
@@ -458,7 +425,7 @@ impl WorkerCore {
     // After acknowledgement, clearing an inspector or changing a padding source
     // can change the window's readings without publishing a scene.
     fn refresh_displayed_frame(&mut self) {
-        let Some(last) = &mut self.requests.last_frame else {
+        let Some(last) = &mut self.last_frame else {
             return;
         };
         let mut changed = None;
@@ -469,7 +436,8 @@ impl WorkerCore {
                 break;
             };
             if next != previous {
-                changed.get_or_insert_with(|| last.clearance.to_vec())[index].1 = next;
+                let rows = changed.get_or_insert_with(|| last.clearance.clone());
+                Arc::make_mut(rows)[index].1 = next;
             }
         }
         if changed.is_none() && last.clears == self.requests.clears {
@@ -478,13 +446,12 @@ impl WorkerCore {
         let frame = Arc::make_mut(last);
         frame.clears = self.requests.clears;
         if let Some(rows) = changed {
-            frame.clearance = rows.into();
+            frame.clearance = rows;
         }
-        let (wake, prev) = {
-            let mut meta = self.meta.0.lock().unwrap();
-            (meta.wake.clone(), meta.appkit.visible.replace(last.clone()))
-        };
-        drop(prev);
+        let mut meta = self.meta.0.lock().unwrap();
+        let _previous = meta.appkit.visible.replace(last.clone());
+        let wake = meta.wake.clone();
+        drop(meta);
         if let Some(wake) = wake {
             wake.call();
         }
@@ -940,12 +907,8 @@ pub(super) fn project<T: Copy + PartialEq>(
     let mut matched = 0;
     for row in rows.by_ref() {
         if old.get(matched) != Some(&row) {
-            return old[..matched]
-                .iter()
-                .copied()
-                .chain([row])
-                .chain(rows)
-                .collect();
+            let prefix = old[..matched].iter().copied();
+            return prefix.chain([row]).chain(rows).collect();
         }
         matched += 1;
     }
@@ -1022,21 +985,16 @@ impl WorkerCore {
         } else {
             Recovery::Ready
         };
-        #[cfg(all(exact_host_appkit, exact_native))]
-        let visible = self.requests.last_frame.clone();
-        #[cfg(not(all(exact_host_appkit, exact_native)))]
-        let visible = self.meta.0.lock().unwrap().appkit.visible.clone();
-        let shown = Some(self.loaded.engine.shown_identity());
-        let prior = visible
-            .as_deref()
-            .filter(|frame| revision.header.whole == 0 && frame.shown == shown);
+        let engine = &mut self.loaded.engine;
+        let visible = self.last_frame.as_deref();
+        let shown = Some(engine.shown_identity());
+        let prior = visible.filter(|frame| revision.header.whole == 0 && frame.shown == shown);
         let has_lists = prior.map_or_else(
-            || exact_apple_session::plan_has_list(self.loaded.engine.plan()),
+            || exact_apple_session::plan_has_list(engine.plan()),
             |frame| frame.has_lists,
         );
         // A list can remeasure rows without changing its scroll node. Ordinary
         // scrolls depend only on the mounted site and its scroll handler.
-        let engine = &self.loaded.engine;
         let nodes = self.live_scroll_nodes.iter().copied();
         let quiet = if let Some(frame) = prior.filter(|_| !has_lists && !scrolls_changed) {
             frame.quiet.clone()
@@ -1054,7 +1012,7 @@ impl WorkerCore {
             #[cfg(all(exact_host_appkit, exact_native))]
             clears: self.requests.clears,
             #[cfg(all(exact_host_appkit, exact_native))]
-            column: inspector::project(&self.loaded.engine),
+            column: inspector::project(engine),
             #[cfg(all(exact_host_appkit, exact_native))]
             scroll_targets: {
                 let mut cursor = 0;
@@ -1063,6 +1021,10 @@ impl WorkerCore {
                     std::iter::from_fn(|| engine.next_projected_scroll_geometry(&mut cursor)),
                 )
             },
+            #[cfg(exact_mac_reader)]
+            readers: Readers::project(engine, visible, revision),
+            #[cfg(all(exact_core_product, exact_tier2_text))]
+            fonts: visible.map(|frame| frame.fonts.clone()).unwrap_or_default(),
             shown,
             has_lists,
             quiet,
@@ -1085,45 +1047,28 @@ impl WorkerCore {
             ..Frame::default()
         };
         #[cfg(all(exact_core_product, exact_tier2_text))]
-        {
-            if let Some(frame) = &visible {
-                names.fonts = frame.fonts.clone();
-            }
-            names.fonts.project(&self.loaded.engine, revision);
-        }
-        #[cfg(exact_mac_reader)]
-        {
-            names.readers = Readers::project(&self.loaded.engine, visible.as_deref(), revision);
-        }
-        names.project_identifiers(&self.loaded.engine, prior);
+        names.fonts.project(engine, revision);
+        names.project_identifiers(engine, prior);
         // A second main-thread wake can paint the selection a row past its
         // scroll margin. Publish the instant reveal with the row it positions.
         #[cfg(all(exact_native, exact_host_appkit))]
         let (ack, wire) = {
             let h = revision.header;
             let ack = Acknowledgement::new(h.session, h.revision, h.generation);
-            let wire = self
-                .loaded
-                .engine
+            let wire = engine
                 .take_frame_reveals(ack)
                 .into_iter()
-                .flat_map(exact_apple_session::host_command_wire)
+                .flat_map(host_command_wire)
                 .collect();
             (ack, wire)
         };
         let next = Arc::new(names);
-        #[cfg(all(exact_host_appkit, exact_native))]
-        let prev = {
-            self.requests.last_frame = Some(next.clone());
-            let mut meta = self.meta.0.lock().unwrap();
-            (
-                meta.appkit.stage_reveals(ack, wire),
-                meta.appkit.pending.replace(next),
-            )
-        };
-        #[cfg(not(all(exact_host_appkit, exact_native)))]
-        let prev = self.meta.0.lock().unwrap().appkit.pending.replace(next);
-        drop(prev);
+        self.last_frame = Some(next.clone());
+        let mut meta = self.meta.0.lock().unwrap();
+        #[cfg(all(exact_native, exact_host_appkit))]
+        let _old_reveals = meta.appkit.stage_reveals(ack, wire);
+        let _old_frame = meta.appkit.pending.replace(next);
+        drop(meta);
     }
 
     #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
