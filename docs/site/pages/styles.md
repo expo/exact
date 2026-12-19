@@ -40,7 +40,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 ### Choose a style from state
 
-`class=(selected ? Selected : Plain)` picks one of two styles from state, and `style=[Badge(urgent)]` passes state to a parameterized style. iOS, Android, macOS and Linux accept both. The web's static publication updates text, a control's `value` or `checked`, image sources, `aria-invalid` and supported animatable styles such as `scale` from state, so `exact check web` refuses a style that changes with state (`web.static-required`).
+`class=(selected ? Selected : Plain)` picks one of two styles from state. A choice can go on (`class=(size == "sm" ? Small : size == "md" ? Medium : Large)`, up to 16 arms), and an arm can be `none`, which applies no style. A condition that is a literal, as a component's prop often is once its call passes one, picks its arm when the app compiles. `style=[Badge(urgent)]` passes state to a parameterized style. iOS, Android, macOS and Linux accept both. The web's static publication updates text, a control's `value` or `checked`, image sources, `aria-invalid` and supported animatable styles such as `scale` from state, so `exact check web` refuses a style that changes with state (`web.static-required`).
 
 ## States
 

@@ -886,7 +886,7 @@ component A:
 ```
 
 ```text
-3:12 [type-class-name] `class=` names a style declared with `style Name`, or chooses between two: `class=(cond ? A : B)`
+3:12 [type-class-name] `class=` names a style declared with `style Name`, `none`, or chooses among them: `class=(cond ? A : other ? B : none)`
 ```
 
 ### `type-fn-return`
@@ -2102,7 +2102,7 @@ component A:
 ```
 
 ```text
-3:12 [lower-unknown-class] `class=Card`: no `style Card` in this file
+3:18 [lower-unknown-class] `class=Card`: no `style Card` in this file
 ```
 
 ### `lower-style-attr`

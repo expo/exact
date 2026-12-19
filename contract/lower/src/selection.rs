@@ -372,24 +372,19 @@ impl<'a> Authored<'a> {
             return None;
         }
         // A same-name class binding is removed by class expansion before it
-        // reaches the deduplicator. Check the two possible class sources.
+        // reaches the deduplicator. Check every style the class may apply.
         if class.is_some_and(|class| {
-            let binds = |value: &Expr| {
-                let Expr::Ident(name, _) = value else {
-                    return false;
-                };
-                styles.get(name).is_some_and(|attrs| {
-                    attrs.iter().any(|a| {
-                        crate::anatomy::rows_of(a)
-                            .iter()
-                            .any(|row| rows.contains(row))
+            contract_syntax::class::style_names(&class.value)
+                .into_iter()
+                .any(|(name, _)| {
+                    styles.get(name).is_some_and(|attrs| {
+                        attrs.iter().any(|a| {
+                            crate::anatomy::rows_of(a)
+                                .iter()
+                                .any(|row| rows.contains(row))
+                        })
                     })
                 })
-            };
-            match &class.value {
-                Expr::Ternary(_, yes, no, _) => binds(yes) || binds(no),
-                value => binds(value),
-            }
         }) {
             return None;
         }
