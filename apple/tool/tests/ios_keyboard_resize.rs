@@ -174,6 +174,8 @@ final class SearchEditor: UISearchTextField, TextInputView {
   var textInputHost: SessionView? { searchFieldOwner(self) }
   var textInputIsEnabled: Bool { true }
   var editingNow = true
+  var marked: UITextRange?
+  override var markedTextRange: UITextRange? { marked }
   var attempts = 0
   override var isFirstResponder: Bool { editingNow }
   override func becomeFirstResponder() -> Bool {
@@ -694,27 +696,7 @@ struct KeyboardResizeMain {
       moveSidebar { window.current = false }
       window.current = true
       check(!search.editingNow, "inactive window restored an edit")
-      // An active search can continue with a new toolbar field. A UITextRange
-      // from the previous input cannot identify a selection in its replacement.
-      let nextField = SearchEditor()
-      session.addSubview(nextField)
-      nextField.editingNow = false
-      search.editingNow = true
-      search.text = "🌲Alps"
-      nextField.text = search.text
-      let start = search.position(from: search.beginningOfDocument, offset: 2)!
-      let end = search.position(from: search.beginningOfDocument, offset: 4)!
-      search.selectedTextRange = search.textRange(from: start, to: end)
-      moveSidebar {
-        binding.editor = nextField
-        session.views[binding.id] = nextField
-      }
-      check(nextField.editingNow && !search.editingNow, "replacement field lost the edit")
-      check(nextField.selectedTextRange.flatMap { nextField.text(in: $0) } == "Al", "replacement field lost the selection")
-      nextField.removeFromSuperview()
-      binding.editor = search
-      session.views[binding.id] = search
-      search.editingNow = true
+      checkSearchSelection(session, nav, binding, search)
       NotificationCenter.default.post(name: UITextField.textDidBeginEditingNotification, object: search)
       postKeyboard(UIResponder.keyboardWillShowNotification, screenRect: openRect)
       let replacementSearch = UISearchTextField()
@@ -1339,6 +1321,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
     assert_ne!(selection, kb_src);
     let selection_bin = compile_full(tmp.path(), &selection, "keyboard_selection");
+    let copy_mark = kb_src.replacen("field.markedTextRange == nil", "true", 1);
+    assert_ne!(copy_mark, kb_src);
+    let copy_mark_bin = compile_full(tmp.path(), &copy_mark, "keyboard_copy_mark");
+    let overwrite = kb_src.replace("selection, field.markedTextRange == nil,", "selection,");
+    assert_ne!(overwrite, kb_src);
+    let overwrite_bin = compile_full(tmp.path(), &overwrite, "keyboard_overwrite_mark");
     let sim = Simulator::fresh_named("keyboard-resize").expect("owned simulator");
     let res = sim.run_probe(&bin).expect("run keyboard probe");
     let stdout = String::from_utf8_lossy(&res.stdout);
@@ -1436,6 +1424,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "unchanged keyboard reclaimed a manual scroll",
         ),
         (&selection_bin, "replacement field lost the selection"),
+        (&copy_mark_bin, "copied a selection from marked text"),
+        (&overwrite_bin, "overwrote the new composition"),
         (&steal_bin, "sidebar took focus from another editor"),
         (&missed_bin, "moving the sidebar ended an active edit"),
         (&missed_zero_bin, "undocking must clear settled height"),
