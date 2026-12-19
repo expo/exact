@@ -187,3 +187,28 @@ precondition(
   nearRect(recycledLayers[0].path!.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 12, height: 12)))
 precondition(near(recycledLayers[0].lineWidth, 2.0))
 precondition(near(recycledLayers[0].strokeColor!.alpha, 0.4))
+
+func checkRestoredShapes(_ expected: [CAShapeLayer]) {
+  let restored = shapeLayers(of: peer)
+  precondition(restored.count == 2)
+  precondition(restored[0].path == expected[0].path, "lost bound path")
+  precondition(restored[1].path == expected[1].path, "lost bound radius")
+  precondition(restored[0].lineWidth == expected[0].lineWidth, "lost stroke width")
+  precondition(restored[0].strokeColor == expected[0].strokeColor, "lost stroke opacity")
+}
+
+peer.isHidden = true
+precondition(shapeLayers(of: peer).isEmpty, "hidden icon kept its layers")
+peer.isHidden = false
+checkRestoredShapes(peerLayers)
+peer.isHidden = true
+precondition(configureMacVectorView(peer, 1, recycledSnap, host, "peer"))
+precondition(shapeLayers(of: peer).isEmpty, "hidden update allocated layers")
+peer.isHidden = false
+checkRestoredShapes(recycledLayers)
+peer.setFrameSize(.zero)
+peer.layout()
+precondition(shapeLayers(of: peer).isEmpty, "collapsed icon kept its layers")
+peer.setFrameSize(view.frame.size)
+peer.layout()
+checkRestoredShapes(recycledLayers)
