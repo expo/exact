@@ -284,10 +284,38 @@ impl Sole for Nest<'_> {
             .is_some_and(|hook| hook.borrow().keeps_window(region))
     }
 
+    fn tracks_owned(&self) -> bool {
+        false
+    }
+    fn entered_fill(&self) {}
+    fn panel_facts(&mut self, _: Box<dyn Any>) {}
+    fn collects_panel_facts(&self) -> bool {
+        false
+    }
+    fn selects_panels(&self) -> bool {
+        true
+    }
+
+    fn begin(&mut self) {}
     fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap> {
         if let Some(hook) = self.program.hook {
             hook.borrow().charge_outer(p, bytes)?;
         }
+        Ok(())
+    }
+    fn release_outer(&mut self, _: usize) {}
+    fn placed(&mut self, _: &str, _: SlotId) -> bool {
+        false
+    }
+    fn replaced(&mut self, _: &[SlotId]) {}
+    fn retiring(&mut self, _: &[SlotId]) {}
+    fn before_kept(
+        &mut self,
+        _: &Plan,
+        _: SlotId,
+        _: &mut dyn Scope,
+        _: &Turn<'_>,
+    ) -> Result<(), Trap> {
         Ok(())
     }
 

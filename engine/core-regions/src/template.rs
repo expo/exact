@@ -261,49 +261,37 @@ impl SoleSite {
 pub trait Sole {
     /// A window has its own renderer. Ordinary rows stay with a parent
     /// that supplies a panel gate or a component scope.
-    fn keeps(&self, _plan: &Plan, _region: u32, _needs_parent: bool) -> bool {
-        false
-    }
-    fn tracks_owned(&self) -> bool {
-        false
-    }
-    /// A window can keep reactive checks that read cells separately from its children.
+    fn keeps(&self, plan: &Plan, region: u32, needs_parent: bool) -> bool;
+    fn tracks_owned(&self) -> bool;
+    /// A window can check bindings that read cells in the row frame before rendering its children.
     fn row_style(&mut self, _region: u32) -> Option<&mut Option<RowStyle>> {
         None
     }
     /// A window row can read an enclosing item directly through the fill's caller.
-    fn entered_fill(&self) {}
-    fn keeps_window(&self, _region: u32) -> bool {
-        false
-    }
-    fn begin(&mut self) {}
+    fn entered_fill(&self);
+    fn keeps_window(&self, region: u32) -> bool;
+    fn begin(&mut self);
 
     /// Charge the enclosing traversal before it evaluates the next site.
     fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap>;
-    fn release_outer(&mut self, _bytes: usize) {}
+    fn release_outer(&mut self, bytes: usize);
     fn outer_bytes(&self) -> usize {
         0
     }
     fn retain(&mut self, _path: &str, _outer: usize) -> bool {
         false
     }
-    fn panel_facts(&mut self, _facts: Box<dyn core::any::Any>) {}
-    fn collects_panel_facts(&self) -> bool {
-        false
-    }
+    fn panel_facts(&mut self, facts: Box<dyn core::any::Any>);
+    fn collects_panel_facts(&self) -> bool;
     /// The panel facts of the rows of the window at the node `node`, as this render leaves
     /// them; none where the hook keeps no windows.
     fn window_facts(&self, _node: &str) -> Option<Vec<&dyn core::any::Any>> {
         None
     }
-    fn selects_panels(&self) -> bool {
-        true
-    }
-    fn placed(&mut self, _key: &str, _id: exact_core::SlotId) -> bool {
-        false
-    }
-    fn replaced(&mut self, _ids: &[exact_core::SlotId]) {}
-    fn retiring(&mut self, _ids: &[exact_core::SlotId]) {}
+    fn selects_panels(&self) -> bool;
+    fn placed(&mut self, key: &str, id: exact_core::SlotId) -> bool;
+    fn replaced(&mut self, ids: &[exact_core::SlotId]);
+    fn retiring(&mut self, ids: &[exact_core::SlotId]);
     /// The nodes of occurrences about to render again: their kept regions' charges are
     /// spent before any of them renders.
     fn released(&mut self, _: &[exact_core::SlotId]) {}
@@ -313,13 +301,11 @@ pub trait Sole {
     }
     fn before_kept(
         &mut self,
-        _plan: &Plan,
-        _node: exact_core::SlotId,
-        _scope: &mut dyn Scope,
-        _turn: &exact_core::Turn<'_>,
-    ) -> Result<(), Trap> {
-        Ok(())
-    }
+        plan: &Plan,
+        node: exact_core::SlotId,
+        scope: &mut dyn Scope,
+        turn: &exact_core::Turn<'_>,
+    ) -> Result<(), Trap>;
 
     fn render(
         &mut self,
@@ -432,36 +418,11 @@ fn push_decimal(out: &mut String, n: usize) {
 /// Reactive bindings and conditions of a window row, before theme resolution.
 #[derive(Default)]
 pub struct RowStyle {
-    checks: Vec<(alloc::rc::Rc<[exact_core_eval::Step]>, Value)>,
+    pub(super) checks: Vec<(Rc<[Step]>, Value)>,
     pub reads: alloc::collections::BTreeSet<usize>,
 }
 
 impl RowStyle {
-    // Keep captured reads separate until the rest of the row has run. Uncaptured
-    // reads return to `prior` so the row never skips on cells outside `checks`.
-    pub(crate) fn capture(
-        slot: &mut Option<Self>,
-        scope: &mut dyn Scope,
-        prior: Option<alloc::collections::BTreeSet<usize>>,
-        steps: &alloc::rc::Rc<[exact_core_eval::Step]>,
-        value: &Value,
-    ) {
-        let (Some(reads), Some(mut prior)) = (scope.reads(), prior) else {
-            return;
-        };
-        if !reads.is_empty() {
-            let entry = slot.get_or_insert_with(Self::default);
-            let dst = if entry.checks.len() < 16 {
-                entry.checks.push((steps.clone(), value.clone()));
-                &mut entry.reads
-            } else {
-                &mut prior
-            };
-            dst.extend(core::mem::take(reads));
-        }
-        *reads = prior;
-    }
-
     /// A different branch may return the same value but read different cells.
     pub fn unchanged(
         &self,
@@ -484,7 +445,7 @@ impl RowStyle {
         let matched = self.checks.iter().all(|(steps, expected)| {
             scratch
                 .run(steps, p, &mut frame)
-                .is_ok_and(|v| exact_core_eval::equivalent(expected, &exact_core_eval::one_nan(v)))
+                .is_ok_and(|v| exact_core_eval::equivalent(expected, &v))
         });
         let reads = scope.reads().unwrap();
         let same = matched && *reads == self.reads;

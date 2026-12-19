@@ -10,6 +10,10 @@ struct WindowReads<'a> {
 }
 
 impl exact_core_regions::template::Sole for WindowReads<'_> {
+    fn keeps(&self, _: &Plan, _: u32, _: bool) -> bool {
+        false
+    }
+
     fn tracks_owned(&self) -> bool {
         true
     }
@@ -31,10 +35,14 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
         self.facts = Some(Rc::new(*facts.downcast().expect("window row panel facts")));
     }
 
+    fn keeps_window(&self, _: u32) -> bool {
+        false
+    }
     fn selects_panels(&self) -> bool {
         false
     }
 
+    fn begin(&mut self) {}
     fn charge_outer(&mut self, _: &Plan, bytes: usize) -> Result<(), Trap> {
         self.left = self
             .left
@@ -42,9 +50,22 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
             .ok_or_else(|| Trap::ValueTooLarge { pc: 0 }.at(ReadSite::Region(self.region)))?;
         Ok(())
     }
-
     fn release_outer(&mut self, bytes: usize) {
         self.left = self.left.saturating_add(bytes);
+    }
+    fn placed(&mut self, _: &str, _: SlotId) -> bool {
+        false
+    }
+    fn replaced(&mut self, _: &[SlotId]) {}
+    fn retiring(&mut self, _: &[SlotId]) {}
+    fn before_kept(
+        &mut self,
+        _: &Plan,
+        _: SlotId,
+        _: &mut dyn Scope,
+        _: &Turn<'_>,
+    ) -> Result<(), Trap> {
+        Ok(())
     }
 
     fn render(
@@ -86,11 +107,41 @@ impl RowFacts {
             return false;
         };
         (!self.reads.is_empty() && (*only != cell || dirty.next().is_some()))
-            || !style.unchanged(p, scope, scratch, &list.site, &list.row(index).item, index)
+            || !list.with_row_inputs(p, scope, |scope| {
+                style.unchanged(p, scope, scratch, &list.site, &list.row(index).item, index)
+            })
     }
 }
 
 impl List {
+    // A check can start reading the enclosing item even if its result stays equal.
+    // Record that dependency on the staged list for as long as measurements survive.
+    fn with_row_inputs<T>(
+        &self,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        f: impl FnOnce(&mut dyn Scope) -> T,
+    ) -> T {
+        if self.site.frames.is_empty() || self.row_enclosing.get() {
+            return f(scope);
+        }
+        window_inputs(
+            &self.site.context,
+            scope,
+            &|read| {
+                if let WindowRead::Prop(id) = read {
+                    if self.site.context.component_prop(id).is_some()
+                        || self.site.literal_argument(p, id)
+                    {
+                        return;
+                    }
+                }
+                self.row_enclosing.set(true);
+            },
+            f,
+        )
+    }
+
     pub(super) fn render(
         &self,
         child: Child,
@@ -112,7 +163,7 @@ impl List {
         let (children, mut reads, bytes) = match child {
             Child::Space(..) => (vec![], Default::default(), 0),
             Child::Row(i) => {
-                let mut render = |scope: &mut dyn Scope| {
+                let result = self.with_row_inputs(p, scope, |scope| {
                     (program.links.occurrence)(
                         program.program,
                         p,
@@ -127,28 +178,7 @@ impl List {
                         i,
                         &mut Some(&mut window),
                     )
-                };
-                // A measurement can outlive its mounted row. Remember enclosing reads
-                // on the staged list even after the reading row leaves the window.
-                let result = if !self.site.frames.is_empty() && !self.row_enclosing.get() {
-                    window_inputs(
-                        &self.site.context,
-                        scope,
-                        &|read| match read {
-                            WindowRead::Prop(id) => {
-                                if self.site.context.component_prop(id).is_none()
-                                    && !self.site.literal_argument(p, id)
-                                {
-                                    self.row_enclosing.set(true);
-                                }
-                            }
-                            WindowRead::Enclosing => self.row_enclosing.set(true),
-                        },
-                        render,
-                    )
-                } else {
-                    render(scope)
-                };
+                });
                 if let Some(style) = &window.style {
                     scope.reads().unwrap().extend(&style.reads);
                 }
