@@ -315,6 +315,42 @@ fn carried_bool(row: &TextNode, prop: PropId) -> bool {
     }
 }
 
+// List identity and accessibility ordinals belong to the scene. They do
+// not carry extra companion fields. Unknown columns take the full path.
+fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
+    use PropId::{AccessibilityPosInSet, AccessibilitySetSize, ListItemKey};
+    if row.properties.carried().is_none_or(|set| {
+        set.rows().iter().all(|(id, _)| {
+            matches!(
+                PropId::from_wire(*id),
+                Some(AccessibilityPosInSet | AccessibilitySetSize | ListItemKey)
+            )
+        })
+    }) {
+        return false;
+    }
+    meta.controls = carried_str(row, PropId::AccessibilityControls);
+    meta.live = carried_str(row, PropId::AccessibilityLive);
+    meta.dataset = carried_str(row, PropId::Dataset);
+    meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
+    meta.head_title = carried_str(row, PropId::HeadTitle);
+    meta.aria_keyshortcuts = carried_str(row, PropId::AccessibilityKeyShortcuts);
+    meta.negative_tab_index = negative_tab_index(row);
+    meta.retain_focus = carried_bool(row, PropId::RetainFocus);
+    meta.aria_busy = carried_bool(row, PropId::AccessibilityBusy);
+    meta.markup_markdown =
+        carried_str(row, PropId::Markup).is_some_and(|m| m.eq_ignore_ascii_case("markdown"));
+    meta.background_material = carried_str(row, PropId::BackgroundMaterial);
+    meta.dialog_command =
+        carried_str(row, PropId::Command).zip(carried_str(row, PropId::Commandfor));
+    meta.destructive = carried_bool(row, PropId::Destructive);
+    meta.toggle = row
+        .properties
+        .carried()
+        .is_some_and(|set| set.get(PropId::AccessibilityPressed as u16).is_some());
+    true
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 where
@@ -546,6 +582,9 @@ where
                     crate::state::PendingHostCommand::Focus(id) => {
                         out.push(("focus".into(), alloc::vec![exact_plan::Value::str(&id)]));
                     }
+                    crate::state::PendingHostCommand::ReplaceText(..) => {
+                        unreachable!("range replacement is only drained on Apple hosts")
+                    }
                     crate::state::PendingHostCommand::SelectText(id) => {
                         out.push((
                             "selectText".into(),
@@ -688,12 +727,27 @@ where
         node: u32,
         action: &exact_engine_api::FieldAction,
     ) -> bool {
-        self.session.as_ref().is_some_and(|s| {
-            self.view
-                .numbers
-                .resolve(&s.reader(), node)
-                .is_some_and(|id| s.handler(id, crate::input::field_kind(action)).is_some())
-        })
+        use exact_engine_api::FieldAction::{Blur, Focus};
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let reader = session.reader();
+        let Some(id) = self.view.numbers.resolve(&reader, node) else {
+            return false;
+        };
+        if session
+            .handler(id, crate::input::field_kind(action))
+            .is_some()
+        {
+            return true;
+        }
+        if !self.view.sites.focus_bubbles || !matches!(action, Focus | Blur) {
+            return false;
+        }
+        let (_, bubble) = submit::focus_events(matches!(action, Focus));
+        reader
+            .ancestor(id, |slot| session.handler(slot, bubble).is_some())
+            .is_some()
     }
 
     pub fn terminal_submit(&mut self, node: u32) -> Result<(), String> {
@@ -854,8 +908,21 @@ where
     }
 
     pub fn terminal_focus(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        use exact_plan::EventKind::{Blur, Focus};
-        self.companion_event(node, if entered { Focus } else { Blur }, None)
+        let Some(session) = self.session.as_ref() else {
+            return Ok(());
+        };
+        let Some(id) = self.view.numbers.resolve(&session.reader(), node) else {
+            return Ok(());
+        };
+        let route = self
+            .focus_route(id, entered)
+            .map_err(|e| format!("invalid focus target: {e:?}"))?;
+        for (slot, event, payload) in route {
+            if self.focus_listener_live(slot) {
+                self.companion_dispatch_at(slot, event, payload, &[])?;
+            }
+        }
+        Ok(())
     }
 
     pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
@@ -891,6 +958,16 @@ where
         if session.handler(slot, event).is_none() {
             return Ok(());
         }
+        self.companion_dispatch_at(slot, event, payload, args)
+    }
+
+    fn companion_dispatch_at(
+        &mut self,
+        slot: exact_core::SlotId,
+        event: exact_plan::EventKind,
+        payload: Option<exact_plan::Value>,
+        args: &[exact_plan::Value],
+    ) -> Result<(), String> {
         self.sync_geometry_frames();
         let session = self.session.as_mut().expect("mounted target");
         let changed = if args.is_empty() {
@@ -919,6 +996,18 @@ where
             );
         }
         self.view.status.changed(routed);
+    }
+
+    /// Drain only editor requests. Dialog effects still belong to the modal presenter.
+    pub fn take_editor_commands(&mut self) -> Vec<(String, crate::EditorCommand)> {
+        let Some(session) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        session
+            .drain_matching_commands(|name| exact_core_plan::text_method(name).is_some())
+            .into_iter()
+            .filter_map(|(name, args)| crate::EditorCommand::read(&name, &args))
+            .collect()
     }
 
     /// Consume desktop modal effects after the presentation catches up.
@@ -970,40 +1059,25 @@ where
         let mut scopes = BTreeMap::new();
         let mut sheets = Vec::new();
         let plain = TerminalNodeMeta::plain();
-        for item in self.view.last.iter().flat_map(|p| p.tables.items.iter()) {
+        let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
             let box_size = [item.node.width, item.node.height];
-            let Some(slot_id) = self.view.numbers.resolve(&raw_reader, node_num) else {
-                continue;
-            };
-            let Some(row) = raw_reader.get(slot_id) else {
-                continue;
-            };
+            let slot_id = row.id;
             let site_info = self.view.sites.site(session.core(), slot_id);
             let mut meta = TerminalNodeMeta::plain();
-            meta.id = string(&row, StringProperty::Id);
-            meta.test_id = string(&row, StringProperty::TestId).or_else(|| {
+            meta.id = string(row, StringProperty::Id);
+            meta.test_id = string(row, StringProperty::TestId).or_else(|| {
                 session
                     .role(slot_id)
                     .and_then(|(_, name)| name.map(str::to_owned))
             });
-            meta.href = href(&row);
-            meta.controls = carried_str(&row, PropId::AccessibilityControls);
-            meta.live = carried_str(&row, PropId::AccessibilityLive);
-            meta.dataset = carried_str(&row, PropId::Dataset);
-            meta.height_drag = carried_str(&row, PropId::HeightDragFor).is_some();
-            meta.head_title = carried_str(&row, PropId::HeadTitle);
-            meta.placeholder = string(&row, StringProperty::Placeholder);
-            meta.value = string(&row, StringProperty::Value);
-            meta.image_source = string(&row, StringProperty::ImageSource);
-            meta.semantic_tag = string(&row, StringProperty::SemanticTag);
-            meta.aria_keyshortcuts = carried_str(&row, PropId::AccessibilityKeyShortcuts);
-            meta.negative_tab_index = negative_tab_index(&row);
-            meta.retain_focus = carried_bool(&row, PropId::RetainFocus);
-            meta.aria_busy = carried_bool(&row, PropId::AccessibilityBusy);
-            meta.markup_markdown = carried_str(&row, PropId::Markup)
-                .is_some_and(|m| m.eq_ignore_ascii_case("markdown"));
-            let role_tokens = string(&row, StringProperty::RoleTokens);
+            meta.href = href(row);
+            let carried = carried_metadata(row, &mut meta);
+            meta.placeholder = string(row, StringProperty::Placeholder);
+            meta.value = string(row, StringProperty::Value);
+            meta.image_source = string(row, StringProperty::ImageSource);
+            meta.semantic_tag = string(row, StringProperty::SemanticTag);
+            let role_tokens = string(row, StringProperty::RoleTokens);
             meta.role_log = row.properties.role() == Some(exact_scene::Role::Log as u32)
                 || role_tokens
                     .as_deref()
@@ -1014,12 +1088,12 @@ where
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let decl = exact_plan::NodesId(site.declaration);
                     let declaration = self.plan.node(decl);
-                    let target = carried_str(&row, PropId::Popovertarget);
-                    if target.is_some() || carried_str(&row, PropId::Popover).is_some() {
+                    let target = carried_str(row, PropId::Popovertarget);
+                    if target.is_some() || carried_str(row, PropId::Popover).is_some() {
                         meta.popover = Some(Box::new(terminal_menus::Popover {
                             site: site.declaration,
                             target,
-                            hide: carried_str(&row, PropId::Popovertargetaction).as_deref()
+                            hide: carried_str(row, PropId::Popovertargetaction).as_deref()
                                 == Some("hide"),
                             right: declaration.bindings.iter().any(|id| {
                                 let b = self.plan.binding(id);
@@ -1045,14 +1119,14 @@ where
             if let Some(style) = reader.computed_style(slot_id) {
                 meta.border_style = style.border_style;
                 meta.opacity = style.opacity();
-                presentation::<SPARSE>(session.core(), &row, &style, &mut meta);
+                presentation::<SPARSE>(session.core(), row, &style, &mut meta);
             }
             let paint =
-                site_info.and_then(|(_, site)| reader.paint(site.declaration, &row, box_size));
+                site_info.and_then(|(_, site)| reader.paint(site.declaration, row, box_size));
             if let Some(scope) = paint.as_ref().and_then(|p| p.colour_scope()) {
                 scopes.insert(node_num, scope);
             }
-            meta.navigation = navigation(&row);
+            meta.navigation = navigation(row);
             if meta.has_gesture {
                 meta.scale = paint.as_ref().and_then(|p| p.scale);
                 let pixel_translation = paint.as_ref().is_none_or(|p| {
@@ -1065,31 +1139,18 @@ where
                 }
             }
             meta.object_fit = paint.as_ref().map_or(0, |p| p.object_fit);
-            meta.background_material = carried_str(&row, PropId::BackgroundMaterial);
             meta.glass_tint = paint.as_ref().and_then(|p| p.glass_tint);
-            meta.tint = paint.as_ref().and_then(|p| tint(&row, p));
-            meta.preferences = preferences(&row, paint.as_ref().and_then(|p| p.placeholder));
-            meta.dialog_command =
-                carried_str(&row, PropId::Command).zip(carried_str(&row, PropId::Commandfor));
-            meta.destructive = carried_bool(&row, PropId::Destructive);
-            meta.toggle = row
-                .properties
-                .carried()
-                .is_some_and(|set| set.get(PropId::AccessibilityPressed as u16).is_some());
+            meta.tint = paint.as_ref().and_then(|p| tint(row, p));
+            let colour = paint.as_ref().and_then(|p| p.placeholder);
+            if carried || colour.is_some() {
+                meta.preferences = preferences(row, colour);
+            }
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
             }
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);
-                }
-            }
-            if meta.height_drag {
-                if let Some(owner) = session
-                    .height_owner(slot_id)
-                    .and_then(|s| self.view.numbers.held(s))
-                {
-                    sheets.push(owner);
                 }
             }
             use exact_scene::{flag, Kind};
@@ -1099,9 +1160,22 @@ where
                 && item.node.flags & active == 0
                 && meta == plain
             {
-                continue;
+                return None;
             }
+            let handle = meta.height_drag.then_some(slot_id);
             nodes.insert(node_num, meta);
+            handle
+        };
+        for item in self.view.last.iter().flat_map(|p| p.tables.items.iter()) {
+            // Finding a height owner opens its own reader after the row borrow ends.
+            if let Some(owner) = raw_reader
+                .with_resolved(item.node.node, |row| append(item, row))
+                .flatten()
+                .and_then(|slot| session.height_owner(slot))
+                .and_then(|s| self.view.numbers.held(s))
+            {
+                sheets.push(owner);
+            }
         }
         for owner in sheets {
             if let Some(meta) = nodes.get_mut(&owner) {
@@ -1119,6 +1193,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    mod carried;
     use super::*;
     use exact_engine_api::{Acknowledgement, Engine, Metrics, StyledPlatform, Verdict, Viewport};
 

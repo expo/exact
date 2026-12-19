@@ -195,7 +195,7 @@ impl CoreLayoutDriver {
         Ok(())
     }
 
-    pub(super) fn dom_offset(&self, meta: &NodeMeta) -> LayoutPoint {
+    pub(super) fn dom_offset(&self, slot: SlotId, meta: &NodeMeta) -> LayoutPoint {
         let Some(parent) = meta.parent else {
             return meta.placed_offset;
         };
@@ -206,7 +206,7 @@ impl CoreLayoutDriver {
                 let Some(pm) = self.nodes.find(&slot_key(p)) else {
                     break;
                 };
-                let step = self.dom_offset(pm);
+                let step = self.dom_offset(p, pm);
                 origin = LayoutPoint {
                     x: origin.x + step.x,
                     y: origin.y + step.y,
@@ -222,7 +222,14 @@ impl CoreLayoutDriver {
             };
         }
         let dom_parent_key = self.key_of(parent);
-        if meta.placed_parent == dom_parent_key {
+        // A mounted controller already places the pane. Subtracting intervening
+        // static boxes again moves its content outside the controller.
+        if meta.placed_parent == dom_parent_key
+            || self
+                .observations
+                .as_ref()
+                .is_some_and(|s| s.owners.contains_key(&slot))
+        {
             return meta.placed_offset;
         }
         if let Some(anon) = self.table_anon_offset(meta.placed_parent, parent) {
@@ -242,7 +249,7 @@ impl CoreLayoutDriver {
                 break;
             }
             let at = if p_meta.parent.is_none() || p_meta.viewport().is_some() {
-                self.dom_offset(p_meta)
+                self.dom_offset(p_slot, p_meta)
             } else {
                 p_meta.placed_offset
             };
@@ -299,7 +306,10 @@ impl CoreLayoutDriver {
                 meta.size = geometry.size;
                 meta.baseline = geometry.baselines.first.unwrap_or(geometry.size.height);
                 meta.interior = box_interior(geometry, meta.kind).map(Rc::new);
-                meta.first_baseline = meta.first_line.as_ref().map_or(0, |c| c.get());
+                meta.first_baseline = meta
+                    .key
+                    .and_then(|key| self.job.tree().measured_leaf(key))
+                    .map_or(0, |leaf| leaf.first_line());
             }
             if let Some((parent, offset)) = placement {
                 let placed = parent.map(|(key, _)| key);

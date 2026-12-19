@@ -709,6 +709,30 @@ component App
 }
 
 #[test]
+fn only_a_returned_font_calculation_links_the_pixel_input() {
+    for (size, needed) in [
+        ("`calc(50% - ${n}px)`", true),
+        ("`max(${n}px, 0px)`", true),
+        ("n", false),
+        ("`${n}px`", false),
+        ("`min(1rem, ${n}px)` == label ? n : 16", false),
+    ] {
+        let source = format!(
+            r#"component App:
+  state n = 2
+  state label = ""
+  view:
+    text "Today" font-size=({size})
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains("Op::InputPx"), needed, "{size}");
+        assert_eq!(links.contains("font_math: Some("), needed, "{size}");
+    }
+}
+
+#[test]
 fn pull_offset_preserves_the_selected_container_and_window_math() {
     let plan = contract::compile(
         r#"
@@ -1006,6 +1030,7 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         (Value::str("40.0000001px"), Set(Length(2560))),
         (Value::Number(0.), Set(Factor(0))),
         (Value::Number(1.5), Set(Factor(1.5_f32.to_bits()))),
+        (Value::str("1.5em"), Set(Factor(1.5_f32.to_bits()))),
         (Value::str("1.25REM"), Set(Rem(1.25_f32.to_bits()))),
         (
             Value::str("2.1267e37rem"),
@@ -1059,7 +1084,7 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
 }
 
 #[test]
-fn open_line_height_subscribes_only_when_a_body_unit_can_arrive() {
+fn open_text_lengths_subscribe_only_when_a_body_unit_can_arrive() {
     for (expression, required) in [
         ("size", false),
         ("`${size}px`", false),
@@ -1084,5 +1109,39 @@ fn open_line_height_subscribes_only_when_a_body_unit_can_arrive() {
         let links = exact_core_link::emit(&plan).unwrap();
         assert!(links.contains("LineHeights::PLAIN"), "{expression}");
         assert_eq!(links.contains("BODY_READERS"), required, "{expression}");
+        let spacing = contract::compile(&source.replace("line-height", "letter-spacing")).unwrap();
+        let links = exact_core_link::emit(&spacing).unwrap();
+        assert_eq!(
+            links.contains("BODY_READERS"),
+            required,
+            "spacing {expression}"
+        );
+    }
+}
+
+#[test]
+fn fixed_card_inset_bakes_the_row_distance_for_each_apple_host() {
+    let plan = contract::compile(
+        r#"style Cards:
+  listStyle="inset-grouped"
+component App:
+  view:
+    list class=Cards cardInset=8:
+      section:
+        header:
+          text "Amount"
+        row:
+          text "One serving"
+"#,
+    )
+    .unwrap();
+    let uikit = exact_core_link::emit_uikit(&plan, false, true, true, true).unwrap();
+    let appkit = exact_core_link::emit_appkit(&plan, false, true, true, true).unwrap();
+    for (links, column, units) in [(uikit, "Ios", 28 * 64), (appkit, "Web", 18 * 64)] {
+        let arm = format!(
+            r#"{column}) if !b.written && v.as_str() == Some("-exact-grouped-row-inset+8") => Some(Set(Length({units})))"#
+        );
+        assert_eq!(links.matches(&arm).count(), 2, "{arm}");
+        assert!(!links.contains("ControllerPadding("));
     }
 }
