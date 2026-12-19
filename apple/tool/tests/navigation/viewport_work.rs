@@ -398,7 +398,7 @@ fn duo_scroll_rejects_missing_or_repeated_clearance() {
 }
 
 #[test]
-#[ignore = "checks a selected UIKit scroll view under a large navigation title on iOS 27"]
+#[ignore = "checks a selected UIKit list under a large title and the iOS 27 navigation item policy"]
 fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()> {
     let product = build::build_app(
         Options {
@@ -426,12 +426,24 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
     let states = record["walk"].as_array().unwrap();
     assert_eq!(states.len(), steps.len() + 1);
     // UIKit raw values for never/onScrollDown and enabled/disabled.
+    let runtime = exact_apple_tool::simulator::pin().runtime;
+    let (major, _) = runtime
+        .split_once("iOS-")
+        .unwrap()
+        .1
+        .split_once('-')
+        .unwrap();
+    let supports_policy = major.parse::<u32>().unwrap() >= 27;
     let policies = [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]];
     let mut rest = None;
     let mut previous_top = 0.;
     for (i, state) in states.iter().enumerate() {
         assert_eq!(state["url"], route);
-        assert_eq!(state["barPolicy"], json!(policies[i.min(4)]));
+        if supports_policy {
+            assert_eq!(state["barPolicy"], json!(policies[i.min(4)]));
+        } else {
+            assert!(state.get("barPolicy").is_none());
+        }
         let port: ContentScroll = serde_json::from_value(state["contentScroll"].clone()).unwrap();
         assert_eq!(port.mode, 0);
         assert!(port.automatic);
