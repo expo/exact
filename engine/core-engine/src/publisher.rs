@@ -9,7 +9,7 @@ use crate::no_std_prelude::*;
 use alloc::collections::BTreeMap;
 use core::cell::{Ref, RefCell};
 use exact_scene::{each_side, Header, Item, Removal, Revision, Side, Sides, Snapshot, Table};
-use exact_scene::{Entry, Node, Tables, Visit};
+use exact_scene::{encode_iter, Entry, Node, Tables, Visit};
 
 /// Deltas published and not yet applied to the shown snapshot, at most.
 const BEHIND: usize = 64;
@@ -40,15 +40,6 @@ struct Folded<'a> {
 
 fn utf8_slice(utf8: &[u8], (at, count): (u32, u32)) -> Option<&[u8]> {
     utf8.get(at as usize..)?.get(..count as usize)
-}
-
-fn append_entry_text<R: Side>(utf8: &mut Vec<u8>, row: &mut R, text: &str) -> Result<(), String> {
-    let (Ok(at), Ok(count)) = (u32::try_from(utf8.len()), u32::try_from(text.len())) else {
-        return Err("a revision's text exceeds u32; split the screen".into());
-    };
-    row.set_text((at, count));
-    utf8.extend_from_slice(text.as_bytes());
-    Ok(())
 }
 
 impl<'a> Folded<'a> {
@@ -175,7 +166,8 @@ impl Behind {
         for (key, last) in folded.entries {
             match last {
                 Some((mut row, text)) => {
-                    append_entry_text(&mut r.utf8, &mut row, text)?;
+                    row.set_text((len32(r.utf8.len())?, len32(text.len())?));
+                    r.utf8.extend_from_slice(text.as_bytes());
                     r.entries.push(row);
                     r.header.tables |= Header::table_bit(entry_table);
                 }
@@ -308,7 +300,7 @@ impl Publisher {
         let change = compare(held, tables);
         self.publish(
             &tables.roots,
-            change.items.into_iter(),
+            change.items.iter().copied(),
             &change.rows,
             change.removals,
             false,
@@ -331,7 +323,7 @@ impl Publisher {
         encode_iter(
             header,
             &tables.roots,
-            change.items.into_iter(),
+            change.items.iter().copied(),
             &change.rows,
             change.removals,
         )
@@ -358,7 +350,7 @@ impl Publisher {
         }
         self.publish(
             roots,
-            change.items.into_iter(),
+            change.items.iter().copied(),
             &change.rows,
             change.removals,
             false,
@@ -506,19 +498,23 @@ fn shown_part(r: &Revision) -> Revision {
             .collect(),
         ..Revision::default()
     };
-    if !part.entries.is_empty() {
-        let needed: usize = part.entries.iter().map(|row| row.text().1 as usize).sum();
-        part.utf8.reserve_exact(needed);
-        for row in &mut part.entries {
-            let Some(slice) = utf8_slice(&r.utf8, row.text()) else {
-                part.utf8.clear();
-                part.utf8.extend_from_slice(&r.utf8);
-                part.entries.clone_from(&r.entries);
-                break;
-            };
-            let new_at = part.utf8.len() as u32;
-            part.utf8.extend_from_slice(slice);
-            row.set_text((new_at, slice.len() as u32));
+    if let Some(first) = r.entries.first() {
+        // The encoder writes each table contiguously. Preserve invalid ranges
+        // for the snapshot to refuse before trusting any declared length.
+        let start = first.text().0;
+        let end = r.entries.iter().try_fold(start, |next, row| {
+            let (at, count) = row.text();
+            (at == next).then_some(())?;
+            at.checked_add(count)
+        });
+        if let Some(bytes) = end.and_then(|end| r.utf8.get(start as usize..end as usize)) {
+            part.utf8.extend_from_slice(bytes);
+            for row in &mut part.entries {
+                let (at, count) = row.text();
+                row.set_text((at - start, count));
+            }
+        } else {
+            part.utf8.clone_from(&r.utf8);
         }
     }
     part.header.tables &= 1 << node | 1 << entry;
@@ -642,70 +638,6 @@ impl Visit for Count<'_> {
     fn side<R: Side>(&mut self) {
         *self.1 += R::of(self.0).len();
     }
-}
-
-/// Pack the roots, the items, the side rows and the removals into one revision.
-fn encode_iter<'a>(
-    header: Header,
-    roots: &[u32],
-    items: impl ExactSizeIterator<Item = &'a Item> + Clone,
-    rows: &Sides,
-    removals: Vec<Removal>,
-) -> Result<Revision, String> {
-    let mut r = Revision {
-        header,
-        ..Revision::default()
-    };
-    r.header.roots = len32(roots.len())?;
-    let children_len = roots.len() + items.clone().map(|item| item.children.len()).sum::<usize>();
-    r.children.reserve_exact(children_len);
-    r.children.extend_from_slice(roots);
-    if items.len() > 0 {
-        r.header.tables |= Header::table_bit(Table::Node as u32);
-        r.nodes.reserve_exact(items.len());
-        for item in items {
-            let mut n = item.node;
-            n.children_offset = len32(r.children.len())?;
-            n.children_count = len32(item.children.len())?;
-            r.children.extend_from_slice(&item.children);
-            r.nodes.push(n);
-        }
-    }
-    struct Feed<'a>(&'a mut Revision, &'a Sides, Result<(), String>);
-    impl Visit for Feed<'_> {
-        fn side<R: Side>(&mut self) {
-            let table = R::of(self.1);
-            if table.is_empty() || self.2.is_err() {
-                return;
-            }
-            let r = &mut *self.0;
-            r.header.tables |= Header::table_bit(R::TABLE as u32);
-            let dst = R::rows_mut(r);
-            dst.reserve_exact(table.len());
-            if !R::HAS_TEXT {
-                dst.extend(table.values().map(|(row, _)| *row));
-                return;
-            }
-            let utf8_extra: usize = table.values().map(|(_, text)| text.len()).sum();
-            r.utf8.reserve(utf8_extra);
-            for (row, text) in table.values() {
-                let mut row = *row;
-                if let Err(err) = append_entry_text(&mut r.utf8, &mut row, text) {
-                    self.2 = Err(err);
-                    return;
-                }
-                R::rows_mut(r).push(row);
-            }
-        }
-    }
-    let mut feed = Feed(&mut r, rows, Ok(()));
-    each_side(&mut feed);
-    feed.2?;
-    r.header.tables |= removals
-        .iter()
-        .fold(0u64, |m, x| m | Header::table_bit(x.table));
-    r.removals = removals;
-    Ok(r)
 }
 
 #[cfg(test)]
