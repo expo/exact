@@ -56,7 +56,13 @@ pub(super) fn host_runtime(
             format!("  const clean=typeof leafPaint==='undefined'||!leafPaint.size;\n{commit}  const {result}=hostModeStamp({prepared},{previous},clean);\n")
         }, "      const entry=hostSites[n.dataset.site],selection=n._row?.selection?JSON.parse(n._row.selection())[property]:undefined;\n")
     } else {
-        (format!("  const stamp=JSON.stringify(prepared);\n{commit}"),
+        // Lazy rows share all source items and keys. Stamp each owner once per commit.
+        let stamp = if census.list_windows.lazy {
+            "const owners=new Map(),stamp=JSON.stringify(prepared,(k,v)=>{if(k==='_w'&&typeof v?.emit==='function'){if(owners.has(v))return owners.get(v);owners.set(v,owners.size);}return v;});"
+        } else {
+            "const stamp=JSON.stringify(prepared);"
+        };
+        (format!("  {stamp}\n{commit}"),
          "      const entry=hostSites[n.dataset.site],selection=n.dataset.selection?JSON.parse(n.dataset.selection)[property]:undefined;\n")
     };
     if window {
@@ -79,7 +85,14 @@ pub(super) fn host_runtime(
         )
     };
     runtime.push_str(&crate::routes::select_template(
-        &callers(include_str!("host-dev-style.js")),
+        &crate::routes::select_template(
+            &callers(include_str!("host-dev-style.js")),
+            "selection",
+            census
+                .sites
+                .iter()
+                .any(|site| site.get("selections").is_some()),
+        ),
         "token-links",
         !plan.theme.is_empty() || census.paint.is_some(),
     ));
@@ -145,7 +158,11 @@ pub(super) fn host_runtime(
             runtime.push_str(include_str!("host-edit-layout.js"));
         }
     }
-    Ok(runtime)
+    Ok(runtime
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//"))
+        .collect())
 }
 
 const STYLE_LOOKUP: &str = "const nodes=[...r.querySelectorAll('[data-site]')],number=n=>nodes.indexOf(n),numeric=/^(?:node )?([0-9]+)$/.exec(id);\n    const first=numeric&&Number(numeric[1])<=0xffffffff?nodes[Number(numeric[1])]:this.node(id);";

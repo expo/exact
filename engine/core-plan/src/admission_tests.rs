@@ -218,18 +218,274 @@ fn indexed_repeated_bindings_keep_exact_counts_sites_and_fail_closed_verdicts() 
         buttons: true,
         bound_edges: &[],
     };
+    fn admit_without_load_slot(code: &[u8]) -> bool {
+        code.first() != Some(&(Opcode::LoadSlot as u8))
+    }
     fn reject_load_slot(code: &[u8]) -> Result<Vec<exact_core_eval::Step>, String> {
-        if code.first() == Some(&(Opcode::LoadSlot as u8)) {
-            Err("unlinked".into())
-        } else {
+        if admit_without_load_slot(code) {
             exact_core_eval::lower(code)
+        } else {
+            Err("unlinked".into())
         }
     }
     let unlinked_product = Links {
         product: Some(&PROD),
-        body: reject_load_slot,
+        body: Bodies {
+            admits: Some(admit_without_load_slot),
+            lower: reject_load_slot,
+        },
         ..DYNAMIC
     };
     let a = unlinked_product.admit(&stateful).unwrap();
     assert_eq!(a.missing.get("evaluator.body-unlinked"), Some(&10));
+}
+
+#[test]
+fn a_product_checks_each_nonempty_range_once_and_counts_every_reference() {
+    use exact_plan::ArgsRow;
+    thread_local! {
+        static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let mut plan = contract::compile(include_str!(
+        "../../core-link/tests/fixtures/state.contract"
+    ))
+    .unwrap();
+    let offset = plan.code.len() as u32;
+    plan.code.to_mut().extend([Opcode::Return as u8; 2]);
+    let short = Code { offset, len: 1 };
+    let long = Code { offset, len: 2 };
+    let other = Code {
+        offset: offset + 1,
+        len: 1,
+    };
+    plan.args = [short, long, other, short, long]
+        .map(|expr| ArgsRow { expr })
+        .to_vec();
+    let mut ranges = BTreeSet::new();
+    plan.each_code(&mut |c| {
+        if c.len != 0 {
+            ranges.insert((c.offset, c.len));
+        }
+    });
+    let product = Links {
+        body: Bodies {
+            admits: Some(|wire| {
+                assert!(!wire.is_empty());
+                CHECKS.set(CHECKS.get() + 1);
+                wire != [Opcode::Return as u8; 2]
+            }),
+            lower: |_| panic!("inspection must not lower steps"),
+        },
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        ..DYNAMIC
+    };
+    let dynamic = DYNAMIC.admit(&plan).unwrap();
+    CHECKS.set(0);
+    let report = product.admit(&plan).unwrap();
+    assert_eq!(CHECKS.get(), ranges.len());
+    assert_eq!(report.used["opcode.Return"], dynamic.used["opcode.Return"]);
+    assert_eq!(
+        report.missing,
+        Counts::from([("evaluator.body-unlinked".into(), 2)])
+    );
+}
+
+#[test]
+fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
+    let compile = |node: &str, attrs: &str| {
+        contract::compile(&format!(
+            "component App\n  view\n    column\n      {node} {attrs}\n        text \"Contents\"\n"
+        ))
+        .unwrap()
+    };
+    let inspect = |plan: &Plan, host| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+    let dialog = r#"dialog id="sheet""#;
+    let sheet_hosts = [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ];
+    let mask = |attrs| native_tables::selection_for_native(&compile(dialog, attrs), false);
+    let reader = mask(r#"closedby="none""#);
+    assert_ne!(mask(""), reader);
+    assert_eq!(mask(r#"navigationGrabber="visible""#), reader);
+    assert_eq!(mask(r#"navigationDetent="large""#), reader);
+    for heights in [
+        "",
+        "medium",
+        "large",
+        "medium large",
+        "  medium   large  ",
+        "fit-content",
+        "fit-content large",
+        "45% large",
+        "20% medium 100%",
+        "128.5 300 large",
+    ] {
+        for grabber in ["auto", "visible", "hidden"] {
+            let plan = compile(
+                dialog,
+                &format!(r#"navigationDetent="{heights}" navigationGrabber="{grabber}""#),
+            );
+            for host in sheet_hosts {
+                let gaps = inspect(&plan, host);
+                assert!(gaps.is_empty(), "{heights}/{grabber}: {gaps:?}");
+            }
+        }
+    }
+    let attrs = r#"navigationDetent="medium large" navigationGrabber="hidden""#;
+    let refused = |plan: &Plan, host| {
+        let gaps = inspect(plan, host);
+        for key in ["prop.navigationDetent", "prop.navigationGrabber"] {
+            assert_eq!(gaps.get(key), Some(&1), "{key}: {gaps:?}");
+        }
+    };
+    refused(&compile(dialog, attrs), AdmissionHost::Portable);
+    for node in [
+        "column",
+        r#"column navigationKey="route""#,
+        r#"dialog id="sheet" popover="auto""#,
+    ] {
+        let plan = compile(node, attrs);
+        for host in sheet_hosts {
+            refused(&plan, host);
+        }
+    }
+    let alert = contract::compile(&format!(
+        r#"component App
+  view
+    dialog id="alert" role="alertdialog" aria-label="Notice" {attrs}
+      text "Complete"
+      button commandfor="alert" command="close"
+        text "OK"
+"#
+    ))
+    .unwrap();
+    let titled_alert = contract::compile(&format!(
+        r#"component App
+  view
+    column
+      dialog id="sheet" role="alertdialog" {attrs}
+        text "Title"
+        text "Contents"
+        button "OK" commandfor="sheet" command="close"
+"#
+    ))
+    .unwrap();
+    for host in sheet_hosts {
+        refused(&alert, host);
+        refused(&titled_alert, host);
+    }
+    let mut branch = contract::compile(
+        r#"component App
+  state compact = false
+  action toggle
+    compact = !compact
+  view
+    column
+      button "Toggle" press=toggle
+      dialog id="sheet" navigationDetent=(compact ? "240" : "medium large")
+        text "Contents"
+"#,
+    )
+    .unwrap();
+    let index = branch.strings.iter().position(|s| s == "240").unwrap();
+    branch.strings.set(index, "-1");
+    for host in sheet_hosts {
+        assert_eq!(
+            inspect(&branch, host).get("value.prop.navigationDetent"),
+            Some(&1)
+        );
+    }
+    // Seed malformed plan literals after lowering, which also checks authored literals.
+    let plan = compile(dialog, attrs);
+    let reject = |word: &str, bad: &str, key: &str| {
+        let mut seeded = plan.clone();
+        let index = plan.strings.iter().position(|s| s == word).unwrap();
+        seeded.strings.set(index, bad);
+        for host in sheet_hosts {
+            let gaps = inspect(&seeded, host);
+            assert_eq!(gaps.get(key), Some(&1), "{bad}: {gaps:?}");
+        }
+    };
+    for bad in [
+        "medium, large",
+        "300px",
+        "300pt",
+        "large medium",
+        "0%",
+        "101%",
+        "fit-content medium",
+    ] {
+        reject("medium large", bad, "value.prop.navigationDetent");
+    }
+    reject("hidden", "shown", "value.prop.navigationGrabber");
+}
+
+#[test]
+fn android_open_url_needs_the_command_drain() {
+    let compile = |args: &str| {
+        contract::compile(&format!(
+            "component App:\n  action go:\n    openURL({args})\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
+        )).unwrap()
+    };
+    let open = compile("\"app-settings:\"");
+    let reply = compile("\"https://example.com\", \"status\"");
+    assert!(open_url_required(&open) && !open_url_required(&reply));
+    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
+        for drain in [false, true] {
+            let mut links = DYNAMIC;
+            links.property_mask |= TEXT_ROOT | IMAGE_ERRORS | ORIENTATIONLOCK;
+            if drain {
+                links.property_mask |= HOST_COMMANDS;
+            }
+            let missing =
+                |plan: &exact_plan::Plan| links.admit_on(host, plan, |_, _| {}).unwrap().missing;
+            let bridge = host == AdmissionHost::AndroidCanvas && support::URL_ROWS;
+            assert_eq!(
+                missing(&open).contains_key("command.openURL"),
+                !(bridge && drain)
+            );
+            let refused = missing(&reply);
+            assert_eq!(refused.contains_key("command.openURL.reply"), bridge);
+            assert_eq!(refused.contains_key("command.openURL"), !bridge);
+        }
+    }
+}
+
+#[test]
+fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
+    let plan = contract::compile(
+        "component App\n  view\n    column orientationlock=\"current\"\n      text \"a\"\n",
+    )
+    .unwrap();
+    assert!(orientationlock_required(&plan));
+    assert!(!wakelock_required(&plan));
+    check_screen_column(PropId::Orientationlock, support::ORIENTATION_ROWS);
+    // A reader cannot consume a column the product omitted.
+    let without_columns = DYNAMIC
+        .with_orientationlock(true)
+        .admit_linked::<false, 0>(&plan)
+        .unwrap();
+    assert!(without_columns.missing.contains_key("prop.orientationlock"));
+    for (name, host) in SCREEN_HOSTS {
+        for linked in [false, true] {
+            let links = DYNAMIC.with_wakelock(!linked).with_orientationlock(linked);
+            let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
+            let allowed = linked
+                && support::ORIENTATION_ROWS
+                && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+            assert_eq!(
+                admission.missing.contains_key("prop.orientationlock"),
+                !allowed,
+                "{name} linked={linked}"
+            );
+            assert_eq!(links.selection(), DYNAMIC.selection());
+        }
+    }
 }

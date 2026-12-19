@@ -68,6 +68,43 @@ fn length(property: P, n: f64, signed: bool) -> Option<V> {
     }
 }
 
+/// Literal and bound pixel line heights use the same grid as measured text.
+pub fn pixel_line_height(px: f32) -> Option<V> {
+    crate::layout_seam::point_units(px).ok().map(V::Length)
+}
+
+fn text_number(number: &str) -> Option<f32> {
+    // Rust accepts a trailing decimal point, including before an exponent. CSS requires a digit.
+    if number.split(['e', 'E']).next()?.ends_with('.') {
+        return None;
+    }
+    let n = number.parse::<f64>().ok()?;
+    (n.abs() <= f64::from(f32::MAX)).then_some(n as f32)
+}
+
+/// A line height in rem, before the host supplies its body size.
+pub fn rem_line_height(number: &str) -> Option<V> {
+    let n = text_number(number)?;
+    // The kernel first resolves relative lengths at the initial CSS font size.
+    (n >= 0. && (n * 16.).is_finite()).then_some(V::Rem(n.to_bits()))
+}
+
+fn letter_spacing(text: &str) -> Option<V> {
+    let css = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    if css.eq_ignore_ascii_case("normal") {
+        return Some(V::Factor(0));
+    }
+    let units: [(&str, fn(u32) -> V); 3] = [("rem", V::Rem), ("em", V::Em), ("px", V::Factor)];
+    for (unit, make) in units {
+        if let Some((number, suffix)) = css.split_at_checked(css.len().saturating_sub(unit.len())) {
+            if suffix.eq_ignore_ascii_case(unit) {
+                return Some(make(text_number(number)?.to_bits()));
+            }
+        }
+    }
+    None
+}
+
 fn literal_colour(s: &str) -> Option<u32> {
     if s.eq_ignore_ascii_case("transparent") {
         return Some(0);
@@ -227,6 +264,7 @@ pub fn value_in(
         {
             Some(V::Factor((n as f32).to_bits()))
         }
+        (P::LINE_HEIGHT, Literal::Str(s)) => (names?.rem_line_height)(s.strip_suffix("rem")?),
         (
             P::WIDTH
             | P::HEIGHT
@@ -304,8 +342,7 @@ pub fn value_in(
             | P::ROW_GAP
             | P::COLUMN_GAP
             | P::GAP
-            | P::BORDER
-            | P::LINE_HEIGHT,
+            | P::BORDER,
             Literal::Str(s),
         ) if s.ends_with("rem") => {
             let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
@@ -331,6 +368,10 @@ pub fn value_in(
             | P::BORDER,
             Literal::Str(s),
         ) => length(property, s.strip_suffix("px")?.parse().ok()?, false),
+        (P::LETTER_SPACING, Literal::Number(n)) if (n as f32).is_finite() => {
+            Some(V::Factor((n as f32).to_bits()))
+        }
+        (P::LETTER_SPACING, Literal::Str(s)) => letter_spacing(s),
         (P::COLOR, Literal::Str(s)) => {
             if let Some(c) = literal_colour(s) {
                 return Some(V::Color(c));
@@ -444,6 +485,8 @@ pub fn value_in(
         },
         (P::SCROLLBAR_WIDTH, Literal::Str(s)) => scrollbar_width(s).map(V::Keyword),
         (P::SCROLL_SNAP_TYPE, Literal::Str(s)) => scroll_snap_type(s).map(V::Keyword),
+        (P::SCROLL_SNAP_STOP, Literal::Str("always")) => Some(V::Keyword(1)),
+        (P::SCROLL_SNAP_STOP, Literal::Str("normal")) => Some(V::Keyword(0)),
         (P::SCROLL_SNAP_ALIGN, Literal::Str(s)) => scroll_snap_align(s).map(V::Keyword),
         (P::ASPECT_RATIO, Literal::Number(n)) if n.is_finite() && n >= 0. => {
             Some(V::Ratio(ratio_bits(n, 1.)))
@@ -674,8 +717,11 @@ fn aspect_ratio(css: &str) -> Option<super::StyleValue> {
     }
 }
 
-/// `(snap_x, snap_y, mandatory)` for a packed `ScrollSnapType` discriminant `0..=6`.
+pub const SNAP_STOP_ALWAYS: u8 = 1 << 3;
+
+/// `(snap_x, snap_y, mandatory)` from the type bits of the packed snap state.
 pub fn scroll_snap_type_axes(code: u8) -> (bool, bool, bool) {
+    let code = code & 7;
     (
         matches!(code, 1 | 3 | 4 | 6),
         matches!(code, 2 | 3 | 5 | 6),

@@ -310,6 +310,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
   }
 
   func checkAppImages() async throws {
+    for source in ["data:image/svg+xml,%3Csvg/%3E", " DATA:IMAGE/SVG+XML;base64,PHN2Zy8+"] {
+      try await refused(source, domain: NSURLErrorDomain, code: NSURLErrorUnsupportedURL)
+    }
     let manager = FileManager.default
     let support = try manager.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -336,9 +339,24 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       try manager.createDirectory(at: dir, withIntermediateDirectories: true)
       try png.write(to: dir.appendingPathComponent("a b.png"))
     }
-    try renderer.jpegData(withCompressionQuality: 0.9, actions: draw).write(
-      to: tmp.appendingPathComponent("preview.jpg"))
+    let jpeg = renderer.jpegData(withCompressionQuality: 0.9, actions: draw)
+    try jpeg.write(to: tmp.appendingPathComponent("preview.jpg"))
     loader.setDecodedLimit(1024 * 1024)
+    for source in [
+      "data:image/png;base64," + png.base64EncodedString(),
+      " DATA:IMAGE/JPEG;BASE64," + jpeg.base64EncodedString() + " ",
+    ] {
+      let image = try await asset(source)
+      guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain,
+        try await asset(source) === image
+      else { throw NSError(domain: "data image missed its thumbnail or cache", code: 1) }
+    }
+    for invalid in [
+      "data:image/png;base64,%%%", "data:image/png;base64,",
+      "data:image/png;base64," + jpeg.base64EncodedString(),
+    ] {
+      try await refused(invalid, domain: NSURLErrorDomain, code: NSURLErrorCannotDecodeContentData)
+    }
     for source in ["data/\(key)/a b.png", "cache/\(key)/a b.png", "tmp/\(key)/preview.jpg"] {
       let image = try await asset("app:/\(source)")
       guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain else {

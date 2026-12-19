@@ -54,20 +54,23 @@ impl Names {
         }
         if let Some(name) = name {
             let key = fingerprint(&name);
-            if self.buckets.get(key).is_none() {
-                self.buckets.put(key, Vec::new());
+            let mut bucket = self.buckets.get_mut(key);
+            if let Some(bucket) = &mut bucket {
+                if let Some((existing, ids)) = bucket.iter_mut().find(|(n, _)| n.as_ref() == name) {
+                    ids.put(id.slot.into(), id);
+                    *old = Some(existing.clone());
+                    return Ok(());
+                }
             }
-            let bucket = self.buckets.get_mut(key).unwrap();
-            let name: Rc<str> = Rc::from(name);
-            let at = bucket
-                .iter()
-                .position(|(n, _)| *n == name)
-                .unwrap_or_else(|| {
-                    bucket.push((name.clone(), Directory::default()));
-                    bucket.len() - 1
-                });
-            bucket[at].1.put(id.slot.into(), id);
-            *old = Some(name);
+            let shared: Rc<str> = Rc::from(name);
+            let mut ids = Directory::default();
+            ids.put(id.slot.into(), id);
+            let entry = (shared.clone(), ids);
+            match bucket {
+                Some(bucket) => bucket.push(entry),
+                None => self.buckets.put(key, alloc::vec![entry]),
+            }
+            *old = Some(shared);
         }
         Ok(())
     }
@@ -453,7 +456,12 @@ impl NodeNumbers {
         reader: &crate::scene_delta::ReaderProjection,
         ids: impl IntoIterator<Item = SlotId>,
     ) -> Result<Vec<u32>, crate::CoreFault> {
-        ids.into_iter().map(|id| self.number(reader, id)).collect()
+        let iter = ids.into_iter();
+        let mut out = Vec::with_capacity(iter.size_hint().0);
+        for id in iter {
+            out.push(self.number(reader, id)?);
+        }
+        Ok(out)
     }
     pub fn walk<'a>(
         &'a mut self,
@@ -463,28 +471,37 @@ impl NodeNumbers {
     ) -> impl Iterator<Item = Result<HostRow, crate::CoreFault>> + 'a {
         use crate::scene_delta::StringProperty;
         let mut outlets = BTreeMap::new();
+        let mut last_parent: Option<(SlotId, u32)> = None;
         reader.preorder(roots).map(move |mounted| {
             let (row, children) = mounted?;
             let node = self.record(row.id, row.number)?;
             let mut outlet = None;
             let mut key = None;
             if navigation {
-                outlet = row
-                    .layout
-                    .and_then(|l| l.parent)
-                    .and_then(|p| outlets.get(&p))
-                    .copied();
+                outlet = row.layout.and_then(|l| l.parent).and_then(|p| {
+                    if let Some((cached, out)) = last_parent {
+                        if cached == p {
+                            return Some(out);
+                        }
+                    }
+                    let out = outlets.get(&p).copied()?;
+                    last_parent = Some((p, out));
+                    Some(out)
+                });
                 key = row
                     .properties
-                    .owned(StringProperty::NavigationKey)?
-                    .and_then(|s| s.parse().ok());
-                if let Some(below) = row
-                    .properties
-                    .string(StringProperty::NavigationBack)
-                    .map(|_| node)
-                    .or(outlet)
-                {
-                    outlets.insert(row.id, below);
+                    .with_string(StringProperty::NavigationKey, |s| s.parse().ok())
+                    .flatten();
+                if !children.is_empty() {
+                    if let Some(below) = row
+                        .properties
+                        .string(StringProperty::NavigationBack)
+                        .map(|_| node)
+                        .or(outlet)
+                    {
+                        last_parent = Some((row.id, below));
+                        outlets.insert(row.id, below);
+                    }
                 }
             }
             Ok(HostRow {
@@ -501,111 +518,114 @@ impl NodeNumbers {
 
 pub mod navigation;
 
-const PUBLISHED_CHUNK: usize = 256;
+const PUBLISHED_PAGE: usize = 64;
+const PUBLISHED_EMPTY: u32 = u32::MAX;
 
 /// Where each published row is among the published items. A host frame is in its parent's
 /// space, so a row is published again only when its own record changes.
 #[derive(Default, Clone)]
 pub struct PublishedRows {
-    chunks: Vec<Vec<Option<(u32, usize)>>>,
-    overflow: BTreeMap<u64, usize>,
+    /// Dense paged item indices for `generation == 0` slots (`PUBLISHED_EMPTY` = absent).
+    initial: Vec<Option<Rc<[u32; PUBLISHED_PAGE]>>>,
+    /// Sparse fallback for reused slots (`generation > 0`).
+    reused: Directory<u32>,
 }
 impl PublishedRows {
+    #[inline]
+    fn address(slot: u32) -> (usize, usize) {
+        (
+            slot as usize / PUBLISHED_PAGE,
+            slot as usize % PUBLISHED_PAGE,
+        )
+    }
     pub fn insert(&mut self, id: SlotId, index: usize) {
-        let c = (id.slot as usize) / PUBLISHED_CHUNK;
-        let at = (id.slot as usize) % PUBLISHED_CHUNK;
-        if c >= self.chunks.len() {
-            self.chunks.resize_with(c + 1, Vec::new);
-        }
-        let chunk = &mut self.chunks[c];
-        if at >= chunk.len() {
-            chunk.resize(at + 1, None);
-        }
-        match chunk[at] {
-            None => {
-                if !self.overflow.is_empty() {
-                    self.overflow.remove(&id.bits());
-                }
-                chunk[at] = Some((id.generation, index));
+        let index = u32::try_from(index).expect("published row index fits in u32");
+        debug_assert_ne!(index, PUBLISHED_EMPTY);
+        if id.generation == 0 {
+            let (p, i) = Self::address(id.slot);
+            if p >= self.initial.len() {
+                self.initial.resize(p + 1, None);
             }
-            Some((g, _)) if g == id.generation => {
-                chunk[at] = Some((id.generation, index));
-            }
-            Some(_) => {
-                self.overflow.insert(id.bits(), index);
-            }
+            let page = Rc::make_mut(
+                self.initial[p].get_or_insert_with(|| Rc::new([PUBLISHED_EMPTY; PUBLISHED_PAGE])),
+            );
+            page[i] = index;
+        } else {
+            self.reused.put(id.bits(), index);
         }
     }
     /// Where the row is among the published items.
     #[inline]
     pub fn index(&self, id: SlotId) -> Option<usize> {
-        let c = (id.slot as usize) / PUBLISHED_CHUNK;
-        let at = (id.slot as usize) % PUBLISHED_CHUNK;
-        if let Some(Some((g, ix))) = self.chunks.get(c).and_then(|v| v.get(at)).copied() {
-            if g == id.generation {
-                return Some(ix);
-            }
+        if id.generation == 0 {
+            let (p, i) = Self::address(id.slot);
+            let value = self.initial.get(p)?.as_ref()?[i];
+            (value != PUBLISHED_EMPTY).then_some(value as usize)
+        } else {
+            self.reused.get(id.bits()).map(|&i| i as usize)
         }
-        if self.overflow.is_empty() {
-            return None;
-        }
-        self.overflow.get(&id.bits()).copied()
     }
     /// Move a published row to `index`; returns whether it was elsewhere.
     #[inline]
     pub fn place(&mut self, id: SlotId, index: usize) -> bool {
-        let c = (id.slot as usize) / PUBLISHED_CHUNK;
-        let at = (id.slot as usize) % PUBLISHED_CHUNK;
-        if let Some(Some((g, ix))) = self.chunks.get_mut(c).and_then(|v| v.get_mut(at)) {
-            if *g == id.generation {
-                return core::mem::replace(ix, index) != index;
+        let index = u32::try_from(index).expect("published row index fits in u32");
+        debug_assert_ne!(index, PUBLISHED_EMPTY);
+        if id.generation == 0 {
+            let (p, i) = Self::address(id.slot);
+            let Some(slot_page) = self.initial.get_mut(p).and_then(Option::as_mut) else {
+                return false;
+            };
+            let current = slot_page[i];
+            if current == PUBLISHED_EMPTY {
+                return false;
             }
+            if current == index {
+                return false;
+            }
+            Rc::make_mut(slot_page)[i] = index;
+            true
+        } else {
+            self.reused
+                .get_mut(id.bits())
+                .is_some_and(|at| core::mem::replace(at, index) != index)
         }
-        if !self.overflow.is_empty() {
-            return self
-                .overflow
-                .get_mut(&id.bits())
-                .is_some_and(|at| core::mem::replace(at, index) != index);
-        }
-        false
     }
     /// Every published row, by slot, with its place. For a check that compares the whole
     /// index, surplus rows included.
     #[doc(hidden)]
     pub fn image(&self) -> Vec<(u64, usize)> {
         let mut rows = Vec::new();
-        for (c, chunk) in self.chunks.iter().enumerate() {
-            let base = (c * PUBLISHED_CHUNK) as u32;
-            for (at, entry) in chunk.iter().enumerate() {
-                if let Some((generation, ix)) = *entry {
-                    rows.push((
-                        SlotId {
-                            slot: base + at as u32,
-                            generation,
-                        }
-                        .bits(),
-                        ix,
-                    ));
+        for (p, page) in self.initial.iter().enumerate() {
+            let Some(page) = page else { continue };
+            let base = (p * PUBLISHED_PAGE) as u64;
+            for (i, &at) in page.iter().enumerate() {
+                if at != PUBLISHED_EMPTY {
+                    rows.push((base + i as u64, at as usize));
                 }
             }
         }
-        rows.extend(self.overflow.iter().map(|(&k, &ix)| (k, ix)));
+        rows.extend(self.reused.iter().map(|(k, &i)| (k, i as usize)));
         rows.sort_unstable();
         rows
     }
     /// Forget a row no longer published.
     #[inline]
     pub fn remove(&mut self, id: SlotId) {
-        let c = (id.slot as usize) / PUBLISHED_CHUNK;
-        let at = (id.slot as usize) % PUBLISHED_CHUNK;
-        if let Some(slot) = self.chunks.get_mut(c).and_then(|v| v.get_mut(at)) {
-            if slot.is_some_and(|(g, _)| g == id.generation) {
-                *slot = None;
+        if id.generation == 0 {
+            let (p, i) = Self::address(id.slot);
+            let Some(slot_page) = self.initial.get_mut(p).and_then(Option::as_mut) else {
+                return;
+            };
+            if slot_page[i] == PUBLISHED_EMPTY {
                 return;
             }
-        }
-        if !self.overflow.is_empty() {
-            self.overflow.remove(&id.bits());
+            let page = Rc::make_mut(slot_page);
+            page[i] = PUBLISHED_EMPTY;
+            if page.iter().all(|&v| v == PUBLISHED_EMPTY) {
+                self.initial[p] = None;
+            }
+        } else {
+            self.reused.remove(id.bits());
         }
     }
     /// Each updated row with its place.

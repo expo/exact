@@ -6,6 +6,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 object Native {
     @Volatile
@@ -25,23 +26,12 @@ object Native {
     @JvmStatic external fun launchUrls(planBytes: ByteArray, url: String): Array<String>
     @JvmStatic external fun launchRequests(planBytes: ByteArray, url: String): ByteArray?
 
-    @JvmStatic external fun create(
-        planBytes: ByteArray,
-        width: Float,
-        height: Float,
-        font: Float,
-        insetTop: Float,
-        insetRight: Float,
-        insetBottom: Float,
-        insetLeft: Float,
-        measurer: TextMeasurer,
-    ): Long
     @JvmStatic external fun createWithKept(
         planBytes: ByteArray,
         keptBytes: ByteArray?,
         width: Float,
         height: Float,
-        font: Float,
+        font: WindowFont,
         insetTop: Float,
         insetRight: Float,
         insetBottom: Float,
@@ -85,7 +75,7 @@ object Native {
         handle: Long,
         width: Float,
         height: Float,
-        font: Float,
+        font: WindowFont,
         insetTop: Float,
         insetRight: Float,
         insetBottom: Float,
@@ -164,7 +154,7 @@ object Native {
         keptBytes: ByteArray?,
         width: Float,
         height: Float,
-        font: Float,
+        font: WindowFont,
         insetTop: Float,
         insetRight: Float,
         insetBottom: Float,
@@ -213,6 +203,19 @@ internal inline fun plainLineWidth(
     return ceil(advance(buffer, text.length))
 }
 
+internal fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean): Long {
+    return ((fontFamily.toLong() and 0xFFFFL) shl 16) or
+        ((weight.toLong() and 0x7FFFL) shl 1) or
+        (if (italic) 1L else 0L)
+}
+
+internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int, Boolean) -> Unit): Long {
+    val weight = if (fontWeight > 0) fontWeight else 400
+    val key = typefaceKey(fontFamily, weight, italic)
+    if (previous != key) apply(fontFamily, weight, italic)
+    return key
+}
+
 /**
  * Synchronous Android text measurer called from the owner thread during layout.
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
@@ -233,12 +236,6 @@ open class TextMeasurer(
     private val shortLine = CharArray(64)
     private val drawTypefaces = HashMap<Long, Typeface>(16)
     private val drawPaints = HashMap<Long, TextPaint>(64)
-
-    private fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean): Long {
-        return ((fontFamily.toLong() and 0xFFFFL) shl 16) or
-            ((weight.toLong() and 0x7FFFL) shl 1) or
-            (if (italic) 1L else 0L)
-    }
 
     private fun typefaceFor(cache: HashMap<Long, Typeface>, fontFamily: Int, weight: Int, italic: Boolean): Typeface {
         val clamped = weight.coerceIn(100, 900)
@@ -355,8 +352,10 @@ open class TextMeasurer(
             if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
-            val natural = paint.descent() - paint.ascent()
-            if (natural > 0f) builder.setLineSpacing(lineHeight * density - natural, 1f)
+            // StaticLayout advances in whole pixels. Round the target before subtracting the face's advance.
+            val natural = paint.getFontMetricsInt(null)
+            val pitch = (lineHeight * density).roundToInt()
+            if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
         }
         return builder.build()
     }

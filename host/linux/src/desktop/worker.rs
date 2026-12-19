@@ -58,6 +58,8 @@ pub(super) struct Control {
     pub name: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
     pub menu: Option<Box<layers::Command>>,
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    pub link: Option<std::sync::Arc<origin::links::Link>>,
     pub handle: Option<Box<height::Handle>>,
     pub role: Role,
     pub state: u32,
@@ -112,6 +114,8 @@ pub(super) enum Background {
 
 #[derive(Default)]
 pub(super) struct Frame {
+    #[cfg(feature = "origin")]
+    pub refusal: Option<Box<origin::startup::Prompt>>,
     #[cfg(feature = "signed-live")]
     pub step: Step,
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -141,7 +145,7 @@ pub(super) struct Frame {
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
     pub blur: Option<crate::host::Editor>,
-    pub aim: Vec<(u32, bool)>,
+    pub aim: Vec<(u32, crate::host::Aimed)>,
 }
 
 mod live;
@@ -193,6 +197,11 @@ fn limit_fills(frame: &mut crate::Frame, fills: &mut Vec<paint::Quad>) {
     }
 }
 
+fn reserve_list(controls: &mut Vec<Control>, mounted: usize) {
+    let slots = (1 + 2 * mounted.min(63)).next_power_of_two();
+    controls.reserve(slots.saturating_sub(controls.len()));
+}
+
 fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -217,6 +226,8 @@ fn project<const MOTION: bool>(
     let active = visits.active;
     let scene = host.view.snapshot;
     let companion = host.view.companion;
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    let addresses = std::cell::OnceCell::new();
     for meta in companion.nodes.values() {
         if let Some(data) = &meta.dataset {
             api::check_dataset_for::<MOTION>(data, meta.has_gesture)?;
@@ -505,8 +516,10 @@ fn project<const MOTION: bool>(
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
-                    rows: host.engine.list_placement(node)
-                        .and_then(|_| scroll::mounted_rows(scene, &item.children)),
+                    rows: host.engine.list_rows(node).and_then(|_| {
+                        reserve_list(&mut controls, item.children.len());
+                        scroll::mounted_rows(scene, &item.children)
+                    }),
                     snap: scroll::stops(scene, companion, node),
                 });
                 group = true;
@@ -594,11 +607,8 @@ fn project<const MOTION: bool>(
         let ink = symbol_ink
             .get(&style_node)
             .map(|pair| style_palette.pick(*pair))
-            .or_else(|| {
-                style_palette
-                    .text_ink(scene, style_node)
-                    .or_else(|| palette.text_ink(scene, node))
-            });
+            .or_else(|| style_palette.text_ink(scene, style_node))
+            .or_else(|| palette.text_ink(scene, node));
         let style = scene
             .row::<exact_scene::TextStyle>(style_node)
             .map(|(r, _)| *r);
@@ -609,6 +619,17 @@ fn project<const MOTION: bool>(
         // A draggable link can lift even without a router.
         #[cfg(feature = "transfers")]
         let routed = routed || transfer.as_ref().is_some_and(|s| s.source.is_some());
+        #[cfg(all(feature = "commands", feature = "origin"))]
+        let link = host
+            .collection_modal
+            .and_then(|_| origin::links::Link::read(&meta, scene.header.revision));
+        #[cfg(all(feature = "commands", feature = "origin"))]
+        let resolved = resolved
+            && link
+                .as_ref()
+                .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
+        #[cfg(all(feature = "commands", feature = "origin"))]
+        let routed = routed || link.is_some();
         controls.push(Control {
             palette,
             #[cfg(all(feature = "providers", not(exact_native)))]
@@ -623,6 +644,8 @@ fn project<const MOTION: bool>(
                 None
             },
             menu,
+            #[cfg(all(feature = "commands", feature = "origin"))]
+            link,
             #[cfg(feature = "commands")]
             picker,
             #[cfg(feature = "commands")]
@@ -687,9 +710,7 @@ fn project<const MOTION: bool>(
         Some(ground.unwrap_or_else(|| crate::Frame {
             width: host.view.size.0,
             height: host.view.size.1,
-            pixels: vec![crate::frame::opaque(
-                palette.role(exact_scene::ColourRole::Canvas).unwrap(),
-            )],
+            pixels: vec![crate::frame::opaque(palette.canvas())],
         })),
         Vec::new(),
         &mut paint::Scoped(|id, kind, rect, palette| {
@@ -698,6 +719,7 @@ fn project<const MOTION: bool>(
         batch.then_some(&mut *fills),
         &|id| effects.get(id),
         None,
+        Default::default(),
     );
     if !fills.is_empty() {
         limit_fills(&mut staged.frame, fills);
@@ -868,13 +890,17 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
                     displayed = paint::Palette::default();
+                    #[cfg(feature = "commands")]
+                    {
+                        cache.revoke();
+                        pickers = input::Pickers::default();
+                    }
                     queued.clear();
                     resume_input = false;
                     previous = None;
                     hold = None;
                     live = LiveRegions::default();
                     let blank = Frame {
-                        background: Some(Background::Pixels(vec![255; 4])),
                         size: (1, 1),
                         screen: account::Screen::Waiting,
                         ..Default::default()
@@ -888,10 +914,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if draining {
                         break;
                     }
-                    match account::wait(&events, host.deadline(), clock()) {
+                    match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
                         Action::Appearance(current) => system = current,
-                        size @ Action::Size(..) => host.input(size)?,
+                        Action::Image(url, serial, image) => cache.finish(url, serial, image),
+                        action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
                     }
                     continue;
@@ -946,6 +973,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 surface.nav.visit,
                 surface.nav.panels.clone(),
                 surface.view.companion.open_modals.last().cloned(),
+                #[cfg(all(feature = "commands", feature = "origin"))]
+                surface.collection_modal,
             );
             if previous.as_ref() != Some(&scope) {
                 let new_page = previous
@@ -1067,6 +1096,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 *serial = receipt.id;
                 receipt.hold = hold.take();
                 let frame = Frame {
+                    #[cfg(feature = "origin")]
+                    refusal: None,
                     #[cfg(feature = "signed-live")]
                     step,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -1364,36 +1395,17 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if matches!(shown(*t), Some(Kind::Button | Kind::Pressable))
                         && layers::Command::read(&surface, t.node).as_ref() == Some(binding) => {}
                 Action::Back(v) if active == *v => {}
+                #[cfg(all(feature = "commands", feature = "origin"))]
+                Action::Link(t, _)
+                    if surface.collection_modal.is_some()
+                        && matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                {
+                    host.input(action)?;
+                    activated = true;
+                    continue;
+                }
                 Action::Press(t) if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) => {
-                    let meta = surface.view.companion.nodes.get(&t.node);
-                    if meta.is_some_and(|m| m.popover.is_some()) {
-                        continue;
-                    }
-                    let link = meta
-                        .filter(|meta| !meta.has_press)
-                        .and_then(|meta| meta.href.as_deref())
-                        .filter(|url| api::web_link(url));
-                    if let Some(url) = link {
-                        #[cfg(feature = "reader-trial")]
-                        if host.provider().documents().is_some() {
-                            continue;
-                        }
-                        #[cfg(feature = "showcase")]
-                        if host.provider().regions().is_some() {
-                            continue;
-                        }
-                        let url = url.to_owned();
-                        glib::idle_add_once(move || {
-                            gtk4::UriLauncher::new(&url).launch(
-                                None::<&Window>,
-                                None::<&gtk4::gio::Cancellable>,
-                                |result| {
-                                    if let Err(error) = result {
-                                        eprintln!("Could not open link: {error}");
-                                    }
-                                },
-                            );
-                        });
+                    if input::intercept_press(&surface, *t, host) {
                         continue;
                     }
                 }

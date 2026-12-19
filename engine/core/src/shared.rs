@@ -6,14 +6,14 @@ use core::cell::{Cell, RefCell};
 
 enum Entry<T> {
     Free(Option<u32>),
-    Live { count: Cell<usize>, value: T },
+    Live { count: Cell<u32>, value: T },
 }
 impl<T> Default for Entry<T> {
     fn default() -> Self {
         Self::Free(None)
     }
 }
-struct Storage<T> {
+pub(crate) struct Storage<T> {
     #[cfg(debug_assertions)]
     reclaims: u64,
     // A small scene holds only a few directory nodes in each pool. A
@@ -26,11 +26,15 @@ struct Storage<T> {
 }
 impl<T> Storage<T> {
     #[inline(always)]
-    fn held(&self, slot: u32) -> (&Cell<usize>, &T) {
+    fn held(&self, slot: u32) -> (&Cell<u32>, &T) {
         let Some(Entry::Live { count, value }) = self.pages.get(slot) else {
             unreachable!("owned pool entry")
         };
         (count, value)
+    }
+    #[inline(always)]
+    pub(crate) fn value(&self, handle: &Handle<T>) -> &T {
+        self.held(handle.slot).1
     }
 }
 /// The bytes of entries an emptied pool keeps for the next turn.
@@ -71,14 +75,20 @@ impl<T> Pool<T> {
     /// pool keeps what an ordinary turn uses, as a turn's scratch lists do. The pending
     /// delta's records of a list's first revision are released when it is acknowledged,
     /// and nothing reads their pages again.
-    pub fn give_back(&self) {
+    pub fn give_back(&self) -> bool {
         let mut storage = self.0.borrow_mut();
         if storage.live == 0 && storage.next as usize * core::mem::size_of::<Entry<T>>() > RETAINED
         {
             storage.pages = Pages::default();
             storage.next = 0;
             storage.free = None;
+            return true;
         }
+        false
+    }
+    #[inline(always)]
+    pub(crate) fn with_storage<R>(&self, f: impl FnOnce(&Storage<T>) -> R) -> R {
+        f(&self.0.borrow())
     }
     pub fn put(&self, value: T) -> Result<Handle<T>, CoreFault> {
         let mut storage = self.0.borrow_mut();
@@ -102,6 +112,24 @@ impl<T> Pool<T> {
             slot,
         })
     }
+    /// Scan up to `window` recent handles (plus `handles[0]` when `check_first`) under
+    /// one pool borrow, returning a retained handle to the first matching entry.
+    pub fn find_recent(
+        &self,
+        handles: &[Handle<T>],
+        window: usize,
+        check_first: bool,
+        mut matches: impl FnMut(&T) -> bool,
+    ) -> Option<Handle<T>> {
+        let storage = self.0.borrow();
+        let start = handles.len().saturating_sub(window);
+        let first = handles[..start].first().filter(|_| check_first);
+        first
+            .into_iter()
+            .chain(handles[start..].iter().rev())
+            .find(|h| Rc::ptr_eq(&h.pool.0, &self.0) && matches(storage.value(h)))
+            .cloned()
+    }
 }
 pub(crate) struct Handle<T> {
     pool: Pool<T>,
@@ -111,7 +139,7 @@ impl<T> Handle<T> {
     /// The handle's count and value, read. Callers only read or retain from this pool
     /// while it is borrowed.
     #[inline(always)]
-    fn held<R>(&self, f: impl FnOnce(&Cell<usize>, &T) -> R) -> R {
+    fn held<R>(&self, f: impl FnOnce(&Cell<u32>, &T) -> R) -> R {
         let storage = self.pool.0.borrow();
         let (count, value) = storage.held(self.slot);
         f(count, value)
@@ -147,7 +175,7 @@ impl<T> Handle<T> {
             return None;
         };
         let owners = count.get();
-        if owners == usize::MAX {
+        if owners == u32::MAX {
             return None;
         }
         if owners != 1 {
@@ -165,14 +193,19 @@ impl<T> Handle<T> {
         }
         Some(value)
     }
-    /// Change the value where it is. Only the holder of its sole handle may: no other
-    /// reader then sees the change. `f` neither reads nor releases from this pool.
+    /// Hold an exclusive borrow of the pool. Shared arenas use this to edit
+    /// their private paths while snapshots still hold other paths.
+    pub(crate) fn borrow_mut(&self) -> core::cell::RefMut<'_, T> {
+        core::cell::RefMut::map(self.pool.0.borrow_mut(), |storage| {
+            let Some(Entry::Live { value, .. }) = storage.pages.get_mut(self.slot) else {
+                unreachable!("owned pool entry")
+            };
+            value
+        })
+    }
+    /// Change a private value in place. The closure cannot borrow this pool.
     pub fn write<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let mut storage = self.pool.0.borrow_mut();
-        let Some(Entry::Live { value, .. }) = storage.pages.get_mut(self.slot) else {
-            unreachable!("owned pool entry")
-        };
-        f(value)
+        f(&mut self.borrow_mut())
     }
 }
 impl<T> Clone for Handle<T> {

@@ -247,3 +247,111 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
         "opaque pointer-events:auto child inside pointer-events:none parent still occludes",
     )
 }
+
+internal fun testFieldReveal() {
+    val scene = SceneState()
+    fun port(id: Int, height: Float) = SceneNode(id).also {
+        it.flags = FLAG_SCROLLS
+        it.height = height
+        it.contentHeight = 700f
+        scene.nodes[id] = it
+    }
+    val outer = port(1, 700f)
+    val inner = port(2, 600f).apply {
+        parentId = 1
+        y = 100f
+    }
+    val field = SceneNode(3).apply {
+        kind = KIND_FIELD
+        parentId = 2
+        width = 240f
+        y = 540f
+        height = 40f
+    }
+    scene.nodes[3] = field
+    val focus = FieldFocus(3, field.generation)
+    fun reveal(): Boolean {
+        scene.revision++
+        return focus.reveal(scene, 0) { node, y -> node.moveScroll(node.scrollX, y) }
+    }
+    check(!reveal())
+    inner.height = 300f
+    outer.height = 380f
+    check(reveal())
+    requireHybridEquals(280f, inner.scrollY, "inner viewport reveals the bottom edge")
+    requireHybridEquals(20f, outer.scrollY, "outer viewport uses the new inner offset")
+
+    inner.scrollY = 32f
+    check(!reveal() && inner.scrollY == 32f)
+    inner.height = 280f
+    check(reveal() && inner.scrollY == 300f)
+    field.generation++
+    inner.height = 260f
+    check(!reveal() && inner.scrollY == 300f)
+}
+
+internal fun testPhotoRelease() {
+    val scene = SceneState()
+    val card = SceneNode(4).apply {
+        gestureSpec = "photo-transform(min-scale=1, max-scale=4)"
+        gestureStyleMask = 7
+    }
+    scene.nodes[card.id] = card
+    val binding = checkNotNull(scene.motionBinding(card, 0))
+    val live = mutableMapOf(card.id to binding)
+    val sample = GestureController.TransformState()
+    fun captureRelease() = checkNotNull(scene.photoSettlement(card.id, live) { node ->
+        node.observeTransform { property, x, y ->
+            when (property) {
+                0 -> {
+                    sample.tx = x
+                    sample.ty = y
+                }
+                1 -> sample.scale = x
+                2 -> sample.rotateDeg = x
+                else -> error("Unexpected photo property $property")
+            }
+            true
+        }
+    })
+
+    for (dx in listOf(-236f, 261f)) {
+        sample.tx += dx
+        val settle = captureRelease()
+        scene.revision++
+        settle()
+        requireHybridEquals(0f, sample.tx, "unchanged translation after release")
+    }
+
+    // An action that keeps the whole scene unchanged still settles a pinch.
+    sample.scale = 2f
+    sample.rotateDeg = 30f
+    captureRelease().invoke()
+    check(sample.scale == 1f && sample.rotateDeg == 0f)
+
+    val zoom = captureRelease()
+    card.gestureAuthoredTx = 15f
+    card.gestureAuthoredTy = -8f
+    card.gestureAuthoredScale = 2f
+    zoom()
+    check(sample.tx == 15f && sample.ty == -8f && sample.scale == 2f)
+    card.gestureStyleMask = 1
+    sample.scale = 3f
+    captureRelease().invoke()
+    check(sample.scale == 3f)
+
+    val old = captureRelease()
+    binding.contactSequence++
+    sample.tx = 42f
+    old()
+    check(sample.tx == 42f)
+    val retired = captureRelease()
+    live[card.id] = binding.copy()
+    retired()
+    check(sample.tx == 42f)
+
+    val recycled = captureRelease()
+    card.generation++
+    recycled()
+    check(sample.tx == 42f)
+}

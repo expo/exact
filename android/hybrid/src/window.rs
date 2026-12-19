@@ -287,6 +287,8 @@ impl Session {
         if let Some(settings) = &app.settings {
             engine.set_root_settings(settings.clone());
         }
+        #[cfg(exact_material_type)]
+        engine.stage_window_font(inputs.material);
         before_open(&mut engine)?;
         #[cfg(feature = "ibex-carrier")]
         let carrier = crate::core_engine::open_ibc_carrier(&engine, ibc)?;
@@ -520,7 +522,7 @@ mod tests {
         assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
     }
 
-    const ANDROID_MULTI_WINDOW_APP: &str = r#"
+    pub(super) const ANDROID_MULTI_WINDOW_APP: &str = r#"
 routes nav
   home "/" Home
     secret "/secret" Secret window=reuse
