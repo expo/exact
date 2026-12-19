@@ -1076,14 +1076,12 @@ pub fn scroll_edges(
     let Some(style) = core.computed_style(slot) else {
         return [0; 4];
     };
-    let props = if margin {
-        P::SCROLL_MARGIN
-    } else {
-        P::SCROLL_PADDING
-    };
+    if margin {
+        return style.scroll_margins();
+    }
     let mut edges = [0; 4];
     let mut port = None;
-    for (i, prop) in props.into_iter().enumerate() {
+    for (i, prop) in P::SCROLL_PADDING.into_iter().enumerate() {
         let Some(value) = style.extension(prop) else {
             continue;
         };
@@ -1093,10 +1091,18 @@ pub fn scroll_edges(
         let basis = if i % 2 == 0 { port.height } else { port.width };
         let units = crate::vocab::f64_round(f64::from(basis * 64.)) as i32;
         if let Ok(Some(length)) = value.length(units) {
-            edges[i] = if margin { length } else { length.max(0) };
+            edges[i] = length.max(0);
         }
     }
     edges
+}
+
+/// A fixed multiline editor is the only owner of the UIKit selection callback.
+/// Dynamic tags can become a different control while retaining the handler.
+pub(super) fn is_textarea(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == crate::vocab::NodeType::TextInput as u8
+        && crate::sites::literal_prop(plan, node, crate::vocab::PropId::SemanticTag)
+            .is_some_and(|id| plan.str(id) == "textarea")
 }
 
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.

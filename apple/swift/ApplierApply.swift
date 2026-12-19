@@ -29,7 +29,7 @@ extension SessionView {
       }
     #endif
     let prevAnim = UIView.areAnimationsEnabled
-    let inheritResize = prevAnim && (publishingKeyboardHeight || resizingWindowOwner(self))
+    let inheritResize = prevAnim && (animatingKeyboardResize(self) || resizingWindowOwner(self))
     UIView.setAnimationsEnabled(false)
     defer { UIView.setAnimationsEnabled(prevAnim) }
     #if NOTES && DEVELOPMENT && !RESIDENT
@@ -1419,3 +1419,4 @@ private func applyFoldLayout<T: UIView>(
 ) { layout() }
 
 private func resizingWindowOwner(_: some UIView) -> Bool { false }
+private func animatingKeyboardResize(_: some UIView) -> Bool { false }

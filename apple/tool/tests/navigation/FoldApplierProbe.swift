@@ -260,7 +260,6 @@ final class SessionView: UIView {
   var mountedRoots: [UInt32] = []
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var failure: UIView?
-  var publishingKeyboardHeight = false
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
   var accessCustom: Set<UInt32> = []

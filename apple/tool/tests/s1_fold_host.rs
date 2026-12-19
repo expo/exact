@@ -435,7 +435,7 @@ final class SessionView: UIView {
   var viewport = CGSize.zero
   var font: Float = 16
   var rotatingFrom: CGSize?
-  var publishingKeyboardHeight = false, applyingFieldRevision = false
+  var applyingFieldRevision = false
   var viewportInsets = UIEdgeInsets.zero
   var viewportUpdatePending = false
   var acknowledgement: UInt64?

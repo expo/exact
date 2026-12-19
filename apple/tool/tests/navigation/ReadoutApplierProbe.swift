@@ -419,7 +419,6 @@ final class SessionView: UIView {
   var openModal: UInt32?
   var failure: UIView?
   var bodyFont: UIFont?
-  var publishingKeyboardHeight = false
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
   var pooledViews: [UIView] = []
