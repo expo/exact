@@ -78,10 +78,10 @@ final class KeyboardHost: NSObject {
       revealCaret(in: scroll, owner: owner)
     }
 
-    // Scrolling one list can move the content under a finger in another.
-    // Check the editor's path before moving any of its enclosing lists.
+    // A text view tracks the tap that selects a line. Only its enclosing
+    // scroll views can veto revealing that selection.
     private static func isScrolling(_ input: UIView) -> Bool {
-      sequence(first: input, next: { $0.superview }).contains { view in
+      sequence(first: input, next: { $0.superview }).dropFirst().contains { view in
         guard let scroll = view as? UIScrollView else { return false }
         return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
       }

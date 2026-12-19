@@ -278,10 +278,6 @@ final class KeyboardField: UITextField {
   override var isFirstResponder: Bool { mockEditing }
 }
 
-final class ActiveNote: UITextView {
-  override var isFirstResponder: Bool { true }
-}
-
 final class KeyboardWindow: UIWindow {
   var current = true
   override var isKeyWindow: Bool { current }
@@ -1177,6 +1173,9 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let repeated = kb_src.replace("if moved, minY == nil", "if minY == nil");
     assert_ne!(repeated, kb_src);
     let repeated_bin = compile_full(tmp.path(), &repeated, "floating_repeated");
+    let tap = kb_src.replace(".dropFirst().contains", ".contains");
+    assert_ne!(tap, kb_src);
+    let tap_bin = compile_full(tmp.path(), &tap, "tracking_selection");
     let drag = kb_src.replace(" || scroll.isDragging", "");
     assert_ne!(drag, kb_src);
     let drag_bin = compile_full(tmp.path(), &drag, "nested_drag");
@@ -1350,6 +1349,10 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     );
 
     for (binary, failure) in [
+        (
+            &tap_bin,
+            "a selection stayed behind the docked keyboard until typing",
+        ),
         (
             &drag_bin,
             "the docked editor moved during its parent's drag",

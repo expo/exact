@@ -12,6 +12,11 @@
       let body = SessionView(frame: panel.bounds, identity: 4)
       panel.addSubview(body)
       noteController.sessions = [body]
+      final class ActiveNote: UITextView {
+        var selecting = false
+        override var isTracking: Bool { selecting || super.isTracking }
+        override var isFirstResponder: Bool { true }
+      }
       final class NoteList: UIScrollView {
         var simulatedDrag = false
         var simulatedDeceleration = false
@@ -123,7 +128,9 @@
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(list.contentOffset == manual, "a selection interrupted the reader's drag")
       list.simulatedDrag = false
+      note.selecting = true
       KeyboardHost.revealInsertionPoint(note, in: body)
+      note.selecting = false
       check(caretVisible(), "a selection stayed behind the docked keyboard until typing")
       check(note.selectedRange == NSRange(location: 9, length: 0), "reveal moved the selection")
       note.selectedRange = NSRange(location: note.text.utf16.count, length: 0)
