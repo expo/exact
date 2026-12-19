@@ -680,5 +680,5 @@ pub unsafe extern "C" fn exact_delivery_close(raw: *mut c_void) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests;

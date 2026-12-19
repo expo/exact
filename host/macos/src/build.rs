@@ -699,8 +699,9 @@ fn build_compiled(
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
     let ws = root();
+    let framed = plan_bytes.starts_with(delivery::MACOS_FRAME);
     let (mut links_h, mut links_swift) =
-        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some());
+        crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
     links_h.push_str(&delivery_header);
     let update_archive = delivery_json
         .as_ref()
@@ -926,12 +927,12 @@ fn build_compiled(
     }
     resources.stage(&contents_dir)?;
     let has_bundled_fonts = selected.custom_fonts && resources_dir.join("assets/fonts").is_dir();
-    let plist_xml = crate::plist::render_plan_permissions(
+    let plist_xml = render_plan_plist(
         &config,
         has_bundled_fonts,
         &plan,
-        &packages.purposes,
-        &packages.callbacks,
+        &packages,
+        framed.then_some(&plan_digest),
     )?;
     fs::write(contents_dir.join("Info.plist"), plist_xml).map_err(|e| e.to_string())?;
 
@@ -1200,7 +1201,14 @@ pub fn build_dev_generation_observing(
         stamped_cfg.name = "ExactDevHost".to_owned();
         let has_bundled_fonts =
             exact_core_link::plan_uses_custom_fonts(plan) && assets_dst.join("fonts").is_dir();
-        let stamped_plist = render_plan_plist(&stamped_cfg, has_bundled_fonts, plan)?;
+        let framed = compiled.plan_bytes.starts_with(delivery::MACOS_FRAME);
+        let stamped_plist = render_plan_plist(
+            &stamped_cfg,
+            has_bundled_fonts,
+            plan,
+            &compiled.packages,
+            framed.then_some(&compiled.plan_digest),
+        )?;
         fs::write(candidate_bundle.join("Contents/Info.plist"), stamped_plist)
             .map_err(|e| e.to_string())?;
         package::checked(

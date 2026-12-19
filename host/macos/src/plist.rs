@@ -37,33 +37,24 @@ pub(crate) fn render_plan_plist(
     config: &MacosAppConfig,
     has_bundled_fonts: bool,
     plan: &exact_plan::Plan,
-) -> Result<String, String> {
-    render_plan_permissions(
-        config,
-        has_bundled_fonts,
-        plan,
-        &Default::default(),
-        &Default::default(),
-    )
-}
-
-pub(crate) fn render_plan_permissions(
-    config: &MacosAppConfig,
-    has_bundled_fonts: bool,
-    plan: &exact_plan::Plan,
-    purposes: &std::collections::BTreeMap<String, String>,
-    callbacks: &std::collections::BTreeSet<String>,
+    packages: &exact_apple_tool::build::native_views::local::Packages,
+    digest: Option<&str>,
 ) -> Result<String, String> {
     use exact_schema::PropId;
     let mut menus = String::new();
-    if !callbacks.is_empty() {
+    if let Some(digest) = digest {
+        menus.push_str(&format!(
+            "  <key>ExactPlanSHA256</key><string>{digest}</string>\n"
+        ));
+    }
+    if !packages.callbacks.is_empty() {
         menus.push_str("  <key>ExactAuthenticationSchemes</key><array>\n");
-        for scheme in callbacks {
+        for scheme in &packages.callbacks {
             menus.push_str(&format!("    <string>{}</string>\n", xml_escape(scheme)));
         }
         menus.push_str("  </array>\n");
     }
-    for (name, value) in purposes {
+    for (name, value) in &packages.purposes {
         menus.push_str(&format!(
             "  <key>{}</key>\n  <string>{}</string>\n",
             xml_escape(name),

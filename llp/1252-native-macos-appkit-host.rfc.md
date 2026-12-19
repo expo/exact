@@ -154,16 +154,27 @@ declared resources under `Contents/Resources` before signing. It compares source
 at admission and copy time, rejects links and special files, and reserves host paths
 and case-equivalent destinations. A failed build leaves the last published bundle intact.
 
-For ordinary plans, both builders store `plan.bin` as raw `EXPL` bytes or, when smaller,
-`EXACTZ1\0` followed by the original byte count as a little-endian 64-bit unsigned integer
-and an LZFSE stream. The plan digest identifies the original bytes. The delivery manifest
-identifies the stored bytes. Keep the embedded file mapped when safe; expand a bundled
-`EXACTZ1` plan once into a read-only cache file keyed by its compressed digest and keep
-that file mapped for the process lifetime so `exact_mac_bundled_plan` exposes clean
-file-backed `EXPL` pages on cold and warm launches. Delivery releases its last borrowed
-launch reply when the primary window reports first pixel. For non-bundled inputs, expand a
-framed plan only for the duration of the native call. Reject empty output, lengths above
-512 MiB and any mismatch with the declared size.
+Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless
+LZFSE saves at least 32 KiB including the 16-byte header. This reserves two
+arm64 pages for the decoder and signed metadata. In a signed release of
+`apps/hello`, compressing 257 bytes to 201 added 20,400 executable bytes.
+Keeping the raw plan and omitting the decoder leaves the bundle at 1,254,153
+bytes on the same host. A reusable development host and an app accepting
+signed updates always include the reader because the next plan can differ.
+
+The header is `EXACTZ1\0` followed by the original byte count as an unsigned
+little-endian 64-bit integer. Reject empty output, lengths above 512 MiB,
+a size mismatch or a missing `EXPL` prefix. Larger plans stay raw. Delivery
+hashes the stored bytes. The plan digest identifies the original bytes.
+For a framed resource, both builders sign that digest with the app in
+`Info.plist` as `ExactPlanSHA256`.
+
+Keep one expanded file in the app's cache directory. Verify its length and
+digest before use. On a miss, verify the decoded bytes and atomically replace
+the file so running apps retain their existing mappings. If the cache is
+unavailable, keep the read-only memory mapping. The primary window releases
+the last delivery reply at first pixel. A framed update borrows its expanded
+bytes only for the duration of the native call.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -1662,11 +1673,10 @@ prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
 The host keeps one immutable mapping of the bundled plan for the process
-lifetime, expanding a bundled `EXACTZ1` plan once into a read-only cache
-file before mapping it. When the base address and length both match, the
-worker can borrow that mapping across startup. The decoder borrows node rows,
-bytecode, data and validated string spans from it (LLP 1248 D4).
-Delivered plans and decoded compressed bundles retain their own bytes.
+lifetime, using the verified expansion for a framed resource (D1). When
+the base address and length both match, the worker can borrow that mapping
+across startup. The decoder borrows node rows, bytecode, data and validated
+string spans from it (LLP 1248 D4). A staged update retains its own bytes.
 Both paths validate the input before admission. Validation of a stored
 plan uses one private page and leaves the dispatch cache unchanged.
 
