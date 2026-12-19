@@ -77,6 +77,9 @@ fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
 }
 
 /// Whether `plan` answers account sources as `lower` writes them: a page with web sign-in.
+/// Such a page keeps no visit values on browser entries: a draft can contain an account
+/// answer, and an entry has no login generation to check it against on a later traversal
+/// (LLP 1172.007.000 I24).
 pub(crate) fn declared(plan: &Plan) -> bool {
     SOURCES
         .iter()

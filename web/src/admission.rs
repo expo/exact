@@ -389,6 +389,12 @@ pub(crate) fn admit(
     }
 }
 
+/// Whether the document changes without navigation input, so every route keeps the live
+/// session: a clock ticks, or the account's login can change.
+pub(crate) fn live(plan: &Plan) -> bool {
+    clock::enabled(plan) || auth::declared(plan)
+}
+
 pub(crate) fn account_sources(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
