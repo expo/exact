@@ -1489,7 +1489,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
-  [169, "Accumulate AppKit wheel deltas per listener and commit a history swipe with its navigation after checking the visit and Back policy (LLP 1250.001 D2 and LLP 1252)."],
+  [92, "Accumulate AppKit wheel deltas per listener and commit a history swipe with its navigation after checking the visit and Back policy (LLP 1250.001 D2 and LLP 1252)."],
   [9, "Keep measured content in controller coordinates across static ancestors and recheck its origin on attachment and withdrawal (LLP 1245.000 S3)."],
   [76, "Read ordered text commands and drain them independently of collection dialogs (LLP 1231.000 D22)."],
   [19, "Check the shown mount and pointer eligibility before a collection hover action writes (LLP 1231.000 D10)."],
@@ -4073,7 +4073,7 @@ seeded = "cargo test -p exact-macos seeded_"
 interface = "host/macos/src/lib.rs"
 ceiling = 3500
 grow = [
-  [180, "Route AppKit wheel input before native scrolling and track history swipes through release or cancellation (LLP 1252)."],
+  [179, "Route AppKit wheel input before native scrolling and track history swipes through release or cancellation (LLP 1252)."],
   [63, "Restore a horizontal strip after AppKit clamps its reading position during a pane or safe area resize (LLP 1252 D3)."],
   [2, "Include the focused AppKit segmented control in window Tab traversal (LLP 1252 D3)."],
   [1, "Keep the focused AppKit view with a moving inspector while identifying shared field editors separately (LLP 1263.001 D1)."],
@@ -4431,6 +4431,7 @@ grow = [
   [66, "Use the lines from the Apple snapshot reader to draw Markdown runs alone and inside paragraphs (LLP 1186.005 D1)."],
   [91, "Select a standalone AppKit wake reader and share one display assertion across visible windows (LLP 1172.008.001 D2)."],
   [5, "Preserve inspector reading distance across local changes to either vertical inset (LLP 1263.001 D1)."],
+  [53, "Apply AppKit list placements from the scene and send gesture notices and answers before scroll reports (LLP 1172.002.001 D2, D3)."],
 ]
 
 [[piece]]

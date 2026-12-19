@@ -1,7 +1,7 @@
 //! AppKit wheel and swipe samples in Contract field order.
 use super::back_guard::BackGuard;
 use crate::{CoreEngine, DataPath};
-use exact_core::scene_delta::{columns, ReaderProjection};
+use exact_core::scene_delta::columns;
 use exact_engine_api::{Verdict, Write};
 use exact_plan::{EventKind, Value};
 use exact_scene::wheel_payload::{HistorySwipePayload, WheelPayload};
@@ -68,21 +68,8 @@ impl History {
         self.ahead = before.ahead;
     }
 
-    fn allowed(reader: &ReaderProjection, id: exact_core::SlotId) -> u32 {
-        let Some(root) = reader.get(id) else { return 0 };
-        let columns = root.properties.carried();
-        match columns
-            .as_ref()
-            .and_then(|c| c.get(exact_schema::PropId::NavigationHistory as u16))
-        {
-            Some(columns::Value::Str(word)) => word.with_str(|s| match s {
-                "back" => BACK,
-                "forward" => FORWARD,
-                "back forward" => BACK | FORWARD,
-                _ => 0,
-            }),
-            _ => BACK | FORWARD,
-        }
+    fn visit(&self) -> Option<u64> {
+        self.stack.last().map(|entry| entry.0)
     }
 
     fn offered(&self, allowed: u32) -> u32 {
@@ -97,9 +84,23 @@ where
     Self: DataPath,
 {
     fn history_directions(&self) -> u32 {
-        match (self.view.sites.roots.first(), &self.session) {
-            (Some(&root), Some(session)) => History::allowed(&session.reader(), root),
-            _ => 0,
+        let (Some(&id), Some(session)) = (self.view.sites.roots.first(), &self.session) else {
+            return 0;
+        };
+        let reader = session.reader();
+        let Some(root) = reader.get(id) else { return 0 };
+        let columns = root.properties.carried();
+        match columns
+            .as_ref()
+            .and_then(|c| c.get(exact_schema::PropId::NavigationHistory as u16))
+        {
+            Some(columns::Value::Str(word)) => word.with_str(|s| match s {
+                "back" => BACK,
+                "forward" => FORWARD,
+                "back forward" => BACK | FORWARD,
+                _ => 0,
+            }),
+            _ => BACK | FORWARD,
         }
     }
 
@@ -118,10 +119,8 @@ where
                 entry.back_withheld = u32::from(allowed & BACK == 0);
             }
         }
-        let Some(history) = &self.view.entries.history else {
-            return;
-        };
-        let Some(&node) = tables.roots.first() else {
+        let (Some(history), Some(&node)) = (&self.view.entries.history, tables.roots.first())
+        else {
             return;
         };
         let Some(id) = numbers.id(node) else { return };
@@ -139,7 +138,7 @@ where
         } else {
             0
         };
-        target.history_visit = history.stack.last().map_or(0, |e| e.0);
+        target.history_visit = history.visit().unwrap_or(0);
     }
 
     pub(crate) fn retire_swipe(&mut self) {
@@ -169,8 +168,7 @@ where
         let Some(history) = &self.view.entries.history else {
             return Verdict::Dropped;
         };
-        if session.handler(id, event).is_none() || history.stack.last().map(|e| e.0) != Some(visit)
-        {
+        if session.handler(id, event).is_none() || history.visit() != Some(visit) {
             return Verdict::Dropped;
         }
         let back = swipe.direction == "back";
@@ -233,11 +231,9 @@ where
             }
             self.deliver_action_args(id, event, &[swipe_record(&swipe)], writes)
         };
-        if result == Verdict::Accepted {
-            if let Some(history) = &mut self.view.entries.history {
-                if history.stack.last().map(|e| e.0) == Some(visit) {
-                    history.active = active;
-                }
+        if let Some(current) = &mut self.view.entries.history {
+            if result == Verdict::Accepted && current.visit() == Some(visit) {
+                current.active = active;
             }
         }
         result
