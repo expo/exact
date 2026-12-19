@@ -5,7 +5,7 @@ use exact_scene::{
     Table, Text, TextColour, TextStyle,
 };
 #[cfg(exact_native)]
-use exact_scene::{Effect, FieldHints, Gesture, Material};
+use exact_scene::{Effect, FieldHints, Gesture, Material, ScrollPosition, SnapArea, SnapPort};
 #[cfg(exact_canvas_images)]
 use exact_scene::{ImageSource, ImageStyle};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,12 +13,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(exact_dynamic_colours)]
 use crate::dynamic_colours;
 #[cfg(exact_native)]
-use crate::material;
+use crate::{fields::uses_insets, material};
 use crate::{
     Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED,
     FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID, FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF,
     FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED, FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED,
-    FLAG_DIALOG_ROOT, MAX_SCENE_DEPTH, NODE_WIRE_FLAGS_MASK,
+    FLAG_DIALOG_ROOT, FLAG_FIELD_BARE, MAX_SCENE_DEPTH, NODE_WIRE_FLAGS_MASK,
 };
 
 pub(crate) const MASK_GEOM: u8 = 1 << 0;
@@ -109,55 +109,53 @@ impl Session {
         }
     }
 
-    pub(crate) fn encode_whole_from_snapshot(&mut self, revision: u64, generation: u32) {
+    // A theme refresh and a full revision use the same scene order and metadata.
+    fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
         self.sent_children.clear();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_scopes.clear();
         #[cfg(exact_dynamic_colours)]
         self.dynamic_colours.clear_accent_text();
-        self.cover_roots = self.snapshot.cover_roots().collect();
         self.rebuild_sent_inert();
-        let mut node_ids = Vec::new();
-        for id in self.snapshot.all_reading_order() {
+        let snapshot = &self.snapshot;
+        let order = snapshot.all_reading_order();
+        let mut node_ids = Vec::with_capacity(order.len());
+        for id in order {
             node_ids.push((id, MASK_ALL));
-            #[cfg(all(exact_native, exact_scene_admission))]
-            material::record_whole_scope(&self.snapshot, id, &mut self.sent_scopes);
-            #[cfg(exact_dynamic_colours)]
-            dynamic_colours::record_whole_accent_text(
-                &self.snapshot,
-                id,
-                &mut self.dynamic_colours,
-            );
-        }
-        #[allow(unused_mut)]
-        let mut gestures: Vec<(u32, String)> = Vec::new();
-        #[cfg(exact_native)]
-        for &(id, _) in &node_ids {
-            if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
+            #[cfg(exact_native)]
+            if let Some((_, spec)) = snapshot.row::<Gesture>(id) {
                 if !spec.is_empty() {
-                    gestures.push((id, spec.clone()));
+                    _gestures.push((id, spec.clone()));
                 }
             }
+            #[cfg(all(exact_native, exact_scene_admission))]
+            material::record_whole_scope(snapshot, id, &mut self.sent_scopes);
+            #[cfg(exact_dynamic_colours)]
+            dynamic_colours::record_whole_accent_text(snapshot, id, &mut self.dynamic_colours);
         }
-        #[cfg(all(exact_native, exact_dialogs))]
-        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
-        self.encode_nodes(
-            revision,
-            generation,
-            true,
-            None,
-            &[],
-            &[],
-            &node_ids,
-            &gestures,
-            &[],
-        );
+        node_ids
     }
 
-    #[cfg(all(exact_native, exact_dialogs))]
-    pub(crate) fn encode_dialog_tail_only(&mut self, revision: u64, generation: u32) {
+    pub(crate) fn encode_whole_from_snapshot(&mut self, rev: u64, generation: u32) {
+        self.cover_roots = self.snapshot.cover_roots().collect();
+        let mut gestures = Vec::new();
+        let ids = self.whole_entries(&mut gestures);
+        #[cfg(all(exact_native, exact_dialogs))]
+        let _ = self.dialogs.update_hidden_roots(&self.snapshot, None, true);
+        self.encode_nodes(rev, generation, true, None, &[], &[], &ids, &gestures, &[]);
+    }
+
+    pub(crate) fn encode_tail_only(&mut self, revision: u64, generation: u32) {
         self.encode_nodes(revision, generation, false, None, &[], &[], &[], &[], &[]);
+    }
+
+    fn scroll_feedback(&self, id: u32) -> (f32, f32, bool) {
+        if let Some((lo, hi)) = self.quiet_interval(id) {
+            return (lo, hi, false);
+        }
+        let across = self.engine().reports_scroll_x(id);
+        (f32::INFINITY, f32::NEG_INFINITY, across)
     }
 
     pub(crate) fn encode_delta(&mut self, rev: &Revision, renewed: &[u32], force_whole: bool) {
@@ -171,32 +169,10 @@ impl Session {
         let mut inert_toggled: BTreeMap<u32, bool> = BTreeMap::new();
         #[cfg(all(exact_native, exact_scene_admission))]
         let had_sent_scopes = !whole && !self.sent_scopes.is_empty();
+        let mut gesture_updates = Vec::new();
+        let mut node_entries = Vec::new();
         if whole {
-            self.sent_nodes.clear();
-            self.sent_children.clear();
-            #[cfg(all(exact_native, exact_scene_admission))]
-            self.sent_scopes.clear();
-            #[cfg(exact_dynamic_colours)]
-            self.dynamic_colours.clear_accent_text();
-            self.scrollables.clear();
-            self.rebuild_sent_inert();
-            for id in self.snapshot.all_reading_order() {
-                if self
-                    .snapshot
-                    .item(id)
-                    .is_some_and(|i| i.node.flags & flag::SCROLLS != 0)
-                {
-                    self.scrollables.insert(id);
-                }
-                #[cfg(all(exact_native, exact_scene_admission))]
-                material::record_whole_scope(&self.snapshot, id, &mut self.sent_scopes);
-                #[cfg(exact_dynamic_colours)]
-                dynamic_colours::record_whole_accent_text(
-                    &self.snapshot,
-                    id,
-                    &mut self.dynamic_colours,
-                );
-            }
+            node_entries = self.whole_entries(&mut gesture_updates);
         } else {
             let was_inert = !self.sent_inert.is_empty();
             for &id in &removed {
@@ -211,13 +187,13 @@ impl Session {
                     #[cfg(all(exact_native, exact_scene_admission))]
                     self.sent_scopes.remove(&id);
                 }
-                self.scrollables.remove(&id);
+                self.prev_quiet.remove(&id);
             }
             for n in &rev.nodes {
                 if n.flags & flag::SCROLLS != 0 {
-                    self.scrollables.insert(n.node);
+                    self.prev_quiet.entry(n.node).or_default();
                 } else {
-                    self.scrollables.remove(&n.node);
+                    self.prev_quiet.remove(&n.node);
                 }
             }
             let inert_active = self.snapshot.has_authored_inert() || was_inert;
@@ -273,14 +249,19 @@ impl Session {
         let mut masks: HashMap<u32, u8> = HashMap::with_capacity(rev.nodes.len() + 16);
         let mut order: Vec<u32> = Vec::with_capacity(rev.nodes.len() + 16);
         let mut add_mask = |id: u32, bit: u8| {
-            if snapshot.item(id).is_none() {
+            let Some(_item) = snapshot.item(id) else {
                 return;
-            }
+            };
             let entry = masks.entry(id).or_insert_with(|| {
                 order.push(id);
                 0
             });
             *entry |= bit;
+            // Each calendar button caption combines the ISO value and current bounds.
+            #[cfg(all(exact_native, exact_date_input))]
+            if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
+                *entry |= MASK_META_STR | MASK_TEXT_STR;
+            }
         };
 
         if !whole {
@@ -329,29 +310,26 @@ impl Session {
                                 touched_scrolls.insert(cur);
                             }
                         }
-                        let Some(p) = snapshot.parent(cur) else {
-                            break;
-                        };
-                        if p == 0 {
-                            break;
+                        match snapshot.parent(cur) {
+                            Some(parent) if parent != 0 => cur = parent,
+                            _ => break,
                         }
-                        cur = p;
                     }
                 }
             }
-            let scrollable_ids: Vec<u32> = self.scrollables.iter().copied().collect();
-            for id in scrollable_ids {
-                if snapshot.item(id).is_some() {
-                    let q = self
-                        .quiet_interval(id)
-                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
-                    let qbits = (q.0.to_bits(), q.1.to_bits());
-                    let quiet_changed = self.prev_quiet.insert(id, qbits) != Some(qbits);
-                    if !removed.is_empty() || quiet_changed || touched_scrolls.contains(&id) {
-                        add_mask(id, MASK_SCROLL);
-                    }
+            touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
+            let mut feedback = std::mem::take(&mut self.prev_quiet);
+            for (&id, previous) in &mut feedback {
+                let current = self.scroll_feedback(id);
+                if previous.2 != current.2 {
+                    add_mask(id, MASK_GEOM);
                 }
+                if !removed.is_empty() || *previous != current || touched_scrolls.contains(&id) {
+                    add_mask(id, MASK_SCROLL);
+                }
+                *previous = current;
             }
+            self.prev_quiet = feedback;
             for n in &rev.nodes {
                 add_mask(n.node, MASK_GEOM | MASK_CHILDREN);
             }
@@ -388,6 +366,19 @@ impl Session {
             }
             if self.sent_inert.is_empty() && !snapshot.has_authored_inert() {
                 self.sent_entry_nodes.clear();
+            }
+            #[cfg(exact_native)]
+            for row in &rev.scroll_positions {
+                add_mask(row.node, MASK_GEOM);
+            }
+            #[cfg(exact_native)]
+            if crate::core_engine::SNAP {
+                for row in &rev.snapports {
+                    add_mask(row.node, MASK_GEOM);
+                }
+                for row in &rev.snapareas {
+                    add_mask(row.node, MASK_GEOM);
+                }
             }
             for row in &rev.roles {
                 add_mask(row.node, MASK_GEOM);
@@ -524,6 +515,12 @@ impl Session {
             for row in &rev.images {
                 add_mask(row.node, MASK_META_STR | MASK_TEXT_STYLE);
             }
+            #[cfg(all(exact_native, exact_date_input))]
+            for row in &rev.form_controls {
+                if crate::fields::is_date(snapshot, row.node) {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
             for row in &rev.clips {
                 add_mask(row.node, MASK_CLIP);
             }
@@ -537,42 +534,53 @@ impl Session {
             for row in &rev.fields {
                 add_mask(row.node, MASK_META_STR);
             }
+            #[cfg(exact_native)]
+            for row in &rev.field_insets {
+                if uses_insets(snapshot, row.node) {
+                    add_mask(row.node, MASK_META_STR);
+                }
+            }
             #[cfg(exact_canvas_images)]
             for row in &rev.imagery {
                 add_mask(row.node, MASK_TEXT_STYLE);
             }
             for r in &rev.removals {
                 let id = r.key as u32;
-                let bit = match r.table {
-                    t if t == Table::Authored as u32 => MASK_GEOM,
-                    t if t == Table::Paint as u32 => MASK_PAINT,
-                    t if t == Table::TextColour as u32
-                        || t == Table::Font as u32
-                        || t == Table::Heading as u32
-                        || t == Table::TextStyle as u32 =>
-                    {
+                let bit = match Table::of(r.table) {
+                    Some(Table::Authored) => MASK_GEOM,
+                    #[cfg(exact_native)]
+                    Some(Table::ScrollPosition) => MASK_GEOM,
+                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
+                    #[cfg(exact_native)]
+                    Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
+                        MASK_GEOM
+                    }
+                    Some(Table::Paint) => MASK_PAINT,
+                    Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
                     }
                     #[cfg(exact_native)]
-                    t if t == Table::Effect as u32 => MASK_TEXT_STYLE,
+                    Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
-                    t if t == Table::Material as u32 => MASK_PAINT,
+                    Some(Table::Material) => MASK_PAINT,
                     #[cfg(exact_dynamic_colours)]
-                    t if t == Table::ColourRoles as u32 => MASK_PAINT | MASK_TEXT_STYLE,
+                    Some(Table::ColourRoles) => MASK_PAINT | MASK_TEXT_STYLE,
                     #[cfg(exact_canvas_images)]
-                    t if t == Table::ImageStyle as u32 => MASK_TEXT_STYLE,
-                    t if t == Table::ClipRect as u32 => MASK_CLIP,
-                    t if t == Table::Text as u32 => MASK_TEXT_STR,
-                    t if t == Table::Label as u32 => MASK_META_STR,
+                    Some(Table::ImageStyle) => MASK_TEXT_STYLE,
+                    Some(Table::ClipRect) => MASK_CLIP,
+                    Some(Table::Text) => MASK_TEXT_STR,
+                    Some(Table::Label) => MASK_META_STR,
                     #[cfg(exact_native)]
-                    t if t == Table::FieldHints as u32 => MASK_META_STR,
+                    Some(Table::FieldHints) => MASK_META_STR,
+                    #[cfg(exact_native)]
+                    Some(Table::FieldInsets) if uses_insets(snapshot, id) => MASK_META_STR,
+                    #[cfg(all(exact_native, exact_date_input))]
+                    Some(Table::FormControl) => MASK_META_STR,
                     #[cfg(exact_canvas_images)]
-                    t if t == Table::ImageSource as u32 => MASK_META_STR | MASK_TEXT_STYLE,
-                    _ => 0,
+                    Some(Table::ImageSource) => MASK_META_STR | MASK_TEXT_STYLE,
+                    _ => continue,
                 };
-                if bit != 0 {
-                    add_mask(id, bit);
-                }
+                add_mask(id, bit);
             }
         }
         self.cover_roots = covered;
@@ -581,21 +589,8 @@ impl Session {
         let root_count = (rev.header.roots as usize).min(rev.children.len());
         self.roots.extend_from_slice(&rev.children[..root_count]);
 
-        let mut node_entries: Vec<(u32, u8)> = Vec::with_capacity(order.len().max(rev.nodes.len()));
-        if whole {
-            let mut seen: BTreeSet<u32> = BTreeSet::new();
-            let mut stack: Vec<u32> = self.roots.iter().rev().copied().collect();
-            while let Some(id) = stack.pop() {
-                if seen.insert(id) {
-                    node_entries.push((id, MASK_ALL));
-                    if let Some(item) = self.snapshot.item(id) {
-                        for &c in item.children.iter().rev() {
-                            stack.push(c);
-                        }
-                    }
-                }
-            }
-        } else {
+        if !whole {
+            node_entries.reserve(order.len());
             #[cfg(test)]
             let force_full = self.seed_force_full_delta;
             #[cfg(not(test))]
@@ -626,43 +621,31 @@ impl Session {
         }
 
         #[allow(unused_mut)]
-        let mut gesture_updates: Vec<(u32, String)> = Vec::new();
-        #[allow(unused_mut)]
         let mut removed_gestures: Vec<u32> = Vec::new();
         #[cfg(exact_native)]
-        {
-            if whole {
-                for &(id, _) in &node_entries {
+        if !whole {
+            let mut g_seen: BTreeSet<u32> = BTreeSet::new();
+            for row in &rev.gestures {
+                if g_seen.insert(row.node) {
+                    if let Some((_, spec)) = self.snapshot.row::<Gesture>(row.node) {
+                        gesture_updates.push((row.node, spec.clone()));
+                    }
+                }
+            }
+            for &(id, mask) in &node_entries {
+                if mask == MASK_ALL && g_seen.insert(id) {
                     if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
                         if !spec.is_empty() {
                             gesture_updates.push((id, spec.clone()));
                         }
                     }
                 }
-            } else {
-                let mut g_seen: BTreeSet<u32> = BTreeSet::new();
-                for row in &rev.gestures {
-                    if g_seen.insert(row.node) {
-                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(row.node) {
-                            gesture_updates.push((row.node, spec.clone()));
-                        }
-                    }
-                }
-                for &(id, mask) in &node_entries {
-                    if mask == MASK_ALL && g_seen.insert(id) {
-                        if let Some((_, spec)) = self.snapshot.row::<Gesture>(id) {
-                            if !spec.is_empty() {
-                                gesture_updates.push((id, spec.clone()));
-                            }
-                        }
-                    }
-                }
-                for r in &rev.removals {
-                    if r.table == Table::Gesture as u32 {
-                        let id = r.key as u32;
-                        if self.snapshot.row::<Gesture>(id).is_none() {
-                            removed_gestures.push(id);
-                        }
+            }
+            for r in &rev.removals {
+                if r.table == Table::Gesture as u32 {
+                    let id = r.key as u32;
+                    if self.snapshot.row::<Gesture>(id).is_none() {
+                        removed_gestures.push(id);
                     }
                 }
             }
@@ -714,25 +697,17 @@ impl Session {
         let ignore_colour_scope = false;
         let mut buf = std::mem::take(&mut self.delta_buf);
         buf.clear();
-        push_u64(&mut buf, revision);
+        buf.extend_from_slice(&revision.to_le_bytes());
         push_u32(&mut buf, generation);
         buf.push(u8::from(whole));
 
-        push_u32(&mut buf, self.roots.len() as u32);
-        for &r in &self.roots {
-            push_u32(&mut buf, r);
-        }
+        push_ids(&mut buf, &self.roots);
+        push_ids(&mut buf, removed);
+        push_ids(&mut buf, renewed);
 
-        push_u32(&mut buf, removed.len() as u32);
-        for &id in removed {
-            push_u32(&mut buf, id);
+        if whole {
+            self.prev_quiet.clear();
         }
-
-        push_u32(&mut buf, renewed.len() as u32);
-        for &id in renewed {
-            push_u32(&mut buf, id);
-        }
-
         push_u32(&mut buf, node_entries.len() as u32);
         let mut valued_entries: Vec<(u32, u32)> = Vec::new();
         for &(id, mask) in node_entries {
@@ -745,6 +720,13 @@ impl Session {
                 self.sent_children.insert(id, item.children.clone());
             }
 
+            if whole && n.flags & flag::SCROLLS != 0 {
+                self.prev_quiet.insert(id, self.scroll_feedback(id));
+            }
+            let feedback = (n.flags & flag::SCROLLS != 0).then(|| {
+                let prior = self.prev_quiet.get(&id).copied();
+                prior.unwrap_or_else(|| self.scroll_feedback(id))
+            });
             push_u32(&mut buf, id);
             buf.push(mask);
             let dark = if mask & (MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR) != 0 {
@@ -761,6 +743,7 @@ impl Session {
                 host_dark
             };
 
+            let bare = n.flags & flag::FIELDBARE != 0;
             if mask & MASK_GEOM != 0 {
                 let role = wire_role(self.snapshot.role(id).unwrap_or(Role::None));
                 let parent = self.snapshot.parent(id).unwrap_or(0);
@@ -774,7 +757,8 @@ impl Session {
                 let is_dialog_root = false;
                 let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
                 let valued = ax & state::VALUED != 0;
-                let mut wire_flags = (n.flags & NODE_WIRE_FLAGS_MASK)
+                let mut wire_flags = (n.flags & (NODE_WIRE_FLAGS_MASK & !FLAG_FIELD_BARE))
+                    | if bare { FLAG_FIELD_BARE } else { 0 }
                     | if covered { FLAG_COVERED } else { 0 }
                     | if is_dialog_root { FLAG_DIALOG_ROOT } else { 0 };
                 for &(src_bit, dst_bit) in &[
@@ -808,6 +792,8 @@ impl Session {
                         k if k == Kind::Text as u32 => 1,
                         k if k == Kind::Pressable as u32 => 2,
                         k if k == Kind::Button as u32 => 3,
+                        #[cfg(all(exact_native, exact_date_input))]
+                        k if k == Kind::Date as u32 => 3,
                         k if k == Kind::Field as u32 => 4,
                         k if k == Kind::Scroll as u32 => 5,
                         #[cfg(exact_canvas_images)]
@@ -832,13 +818,51 @@ impl Session {
                 buf.push(role);
                 push_u32(&mut buf, wire_flags);
                 push_u32(&mut buf, parent);
-                push_f32(&mut buf, n.x);
-                push_f32(&mut buf, n.y);
-                push_f32(&mut buf, n.width);
-                push_f32(&mut buf, n.height);
+                push_floats(&mut buf, [n.x, n.y, n.width, n.height]);
                 let authored_inert = self.sent_inert.contains(&id);
                 debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
-                buf.push(u8::from(covered || authored_inert));
+                let across = feedback.is_some_and(|(_, _, across)| across);
+                // Scene bit 21 means checked in Android's accessibility flags.
+                let geometry = u8::from(covered || authored_inert)
+                    | (u8::from(across) << 1)
+                    | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
+                #[cfg(exact_native)]
+                let flags_at = buf.len();
+                buf.push(geometry);
+                #[cfg(exact_native)]
+                if let Some((request, _)) =
+                    feedback.and_then(|_| self.snapshot.row::<ScrollPosition>(id))
+                {
+                    buf[flags_at] |= (request.axes as u8) << 2;
+                    if request.axes & 1 != 0 {
+                        push_f32(&mut buf, request.left);
+                    }
+                    if request.axes & 2 != 0 {
+                        push_f32(&mut buf, request.top);
+                    }
+                }
+                #[cfg(exact_native)]
+                if crate::core_engine::SNAP {
+                    if let Some((p, _)) = self.snapshot.row::<SnapPort>(id) {
+                        buf[flags_at] |= 1 << 5;
+                        buf.extend([p.axes as u8, p.mandatory as u8]);
+                        push_floats(
+                            &mut buf,
+                            [
+                                p.padding_top,
+                                p.padding_right,
+                                p.padding_bottom,
+                                p.padding_left,
+                            ],
+                        );
+                    }
+                    if let Some((a, _)) = self.snapshot.row::<SnapArea>(id) {
+                        buf[flags_at] |= 1 << 6;
+                        push_u32(&mut buf, a.owner);
+                        buf.extend([a.x_align as u8, a.y_align as u8]);
+                        push_floats(&mut buf, [a.x, a.y, a.width, a.height]);
+                    }
+                }
                 if valued {
                     valued_entries.push((id, ax_value.min(AX_VALUE_MAX)));
                 }
@@ -916,7 +940,7 @@ impl Session {
                         &mut bl,
                     );
                 }
-                if (bg & 0xFF) == 0 && n.kind == Kind::Field as u32 {
+                if (bg & 0xFF) == 0 && !bare && crate::fields::field_surface(n.kind) {
                     #[cfg(exact_dynamic_colours)]
                     let fallback = self.dynamic_colours.palette.map(|p| {
                         dynamic_colours::argb_to_rgba(
@@ -928,18 +952,11 @@ impl Session {
                     bg = fallback.unwrap_or(if dark { 0x1E29_3BFF } else { 0xF1F5_F9FF });
                 }
                 push_u32(&mut buf, rgba_to_argb(bg));
-                push_f32(&mut buf, top);
-                push_f32(&mut buf, right);
-                push_f32(&mut buf, bottom);
-                push_f32(&mut buf, left);
-                push_u32(&mut buf, rgba_to_argb(bt));
-                push_u32(&mut buf, rgba_to_argb(br));
-                push_u32(&mut buf, rgba_to_argb(bb));
-                push_u32(&mut buf, rgba_to_argb(bl));
-                push_f32(&mut buf, tl_x);
-                push_f32(&mut buf, tr_x);
-                push_f32(&mut buf, br_x);
-                push_f32(&mut buf, bl_x);
+                push_floats(&mut buf, [top, right, bottom, left]);
+                for color in [bt, br, bb, bl] {
+                    push_u32(&mut buf, rgba_to_argb(color));
+                }
+                push_floats(&mut buf, [tl_x, tr_x, br_x, bl_x]);
             }
 
             if mask & MASK_TEXT_STYLE != 0 {
@@ -964,21 +981,17 @@ impl Session {
                 } else {
                     None
                 };
-                let font_size = self
-                    .snapshot
-                    .row::<Font>(id)
-                    .map(|(f, _)| f.size)
-                    .or_else(|| self.snapshot.row::<Heading>(id).map(|(h, _)| h.size))
-                    .unwrap_or(0.0);
-                let mut font_weight: u16 = self
-                    .snapshot
-                    .row::<Heading>(id)
-                    .map_or(400, |(h, _)| h.weight as u16);
+                let heading = self.snapshot.row::<Heading>(id).map(|(h, _)| h);
+                let font = self.snapshot.row::<Font>(id).map(|(f, _)| f.size);
+                let font_size = font.or_else(|| heading.map(|h| h.size)).unwrap_or_default();
+                let mut font_weight = heading.map_or(400, |h| h.weight as u16);
                 #[allow(unused_mut)]
                 let mut line_height = 0.0f32;
                 let mut text_align = 0u8;
                 #[allow(unused_mut)]
                 let mut text_flags = 0u8;
+                #[cfg(exact_typography)]
+                let mut max_lines = 0;
                 #[allow(unused_mut)]
                 let mut font_family = 0u16;
                 #[allow(unused_mut)]
@@ -1025,6 +1038,14 @@ impl Session {
                         if cfg!(feature = "inline-text") {
                             text_flags |= ((ts.decoration & 3) as u8) << 2;
                         }
+                        max_lines = crate::measure::line_limit(ts.whitespace, ts.clamp);
+                        // Bit 7 without bit 6 announces a multiline limit after font_family.
+                        text_flags |= match max_lines {
+                            0 => 0,
+                            1 if ts.clamp != 1 && ts.overflow == 0 => 0x40,
+                            1 => 0xc0,
+                            _ => 0x80,
+                        };
                         font_family = ts.family.min(u32::from(u16::MAX)) as u16;
                     }
                 }
@@ -1036,7 +1057,7 @@ impl Session {
                     }
                 }
                 if text_color_opt.is_none()
-                    && (n.kind == Kind::Text as u32 || n.kind == Kind::Field as u32)
+                    && (n.kind == Kind::Text as u32 || crate::fields::field_surface(n.kind))
                 {
                     text_color_opt = Some(self.default_on_surface_argb(dark));
                 }
@@ -1053,90 +1074,65 @@ impl Session {
                 push_f32(&mut buf, opacity);
                 buf.push(object_fit);
                 push_u16(&mut buf, font_family);
+                #[cfg(exact_typography)]
+                if max_lines > 1 {
+                    push_u32(&mut buf, max_lines);
+                }
             }
 
             if mask & MASK_CLIP != 0 {
-                if let Some((clip, _)) = self.snapshot.row::<ClipRect>(id) {
-                    buf.push(1);
-                    push_f32(&mut buf, clip.x);
-                    push_f32(&mut buf, clip.y);
-                    push_f32(&mut buf, clip.width);
-                    push_f32(&mut buf, clip.height);
-                } else {
-                    buf.push(0);
-                    for _ in 0..4 {
-                        push_f32(&mut buf, 0.0);
-                    }
-                }
+                let clip = self.snapshot.row::<ClipRect>(id);
+                buf.push(u8::from(clip.is_some()));
+                push_floats(
+                    &mut buf,
+                    clip.map_or([0.; 4], |(c, _)| [c.x, c.y, c.width, c.height]),
+                );
             }
 
             if mask & MASK_SCROLL != 0 {
-                let (content_w, content_h, quiet_lo, quiet_hi) = if n.flags & flag::SCROLLS != 0 {
-                    let (ew, eh) = scroll_extent(&self.snapshot, &item.children, 0.0, 0.0);
-                    let (lo, hi) = self
-                        .quiet_interval(id)
-                        .unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
-                    (ew.max(n.width), eh.max(n.height), lo, hi)
+                let scroll = if let Some((lo, hi, _)) = feedback {
+                    let (ew, eh) = scroll_extent(&self.snapshot, item);
+                    [ew.max(n.width), eh.max(n.height), lo, hi]
                 } else {
-                    (0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY)
+                    [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
                 };
-                push_f32(&mut buf, content_w);
-                push_f32(&mut buf, content_h);
-                push_f32(&mut buf, quiet_lo);
-                push_f32(&mut buf, quiet_hi);
+                push_floats(&mut buf, scroll);
             }
 
             if mask & MASK_CHILDREN != 0 {
-                push_u32(&mut buf, item.children.len() as u32);
-                for &c in &item.children {
-                    push_u32(&mut buf, c);
-                }
+                push_ids(&mut buf, &item.children);
             }
 
             if mask & MASK_TEXT_STR != 0 {
-                let text = self
-                    .snapshot
-                    .row::<Text>(id)
-                    .map_or("", |(_, s)| s.as_str());
-                push_str(&mut buf, text);
+                push_row_str(&mut buf, self.snapshot.row::<Text>(id));
             }
 
             if mask & MASK_META_STR != 0 {
-                let label = self
-                    .snapshot
-                    .row::<Label>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                push_row_str(&mut buf, self.snapshot.row::<Label>(id));
                 let test_id = self.test_ids.get(&id).map_or("", String::as_str);
+                push_str(&mut buf, test_id);
                 #[cfg(exact_canvas_images)]
-                let encoded_symbol: Option<String> =
-                    self.snapshot.row::<ImageSource>(id).and_then(|(src, s)| {
-                        if src.kind == 2 {
-                            Some(crate::symbols::encode_symbol(s).unwrap_or_default())
-                        } else {
-                            None
-                        }
-                    });
-                #[cfg(exact_canvas_images)]
-                let image_url = match encoded_symbol.as_deref() {
-                    Some(vec_spec) => vec_spec,
-                    None => self
-                        .snapshot
-                        .row::<ImageSource>(id)
-                        .map_or("", |(_, s)| s.as_str()),
+                let image_url = match self.snapshot.row::<ImageSource>(id) {
+                    Some((src, s)) if src.kind == 2 => crate::symbols::encode_symbol(s)
+                        .unwrap_or_else(|| format!("symbol:{s}"))
+                        .into(),
+                    // Only resolved symbols use the vector prefix. Escape a leading
+                    // colon too so distinct invalid sources stay distinct.
+                    Some((_, s))
+                        if s.starts_with(crate::symbols::VECTOR_PREFIX) || s.starts_with(':') =>
+                    {
+                        format!(":{s}").into()
+                    }
+                    Some((_, s)) => std::borrow::Cow::Borrowed(s.as_str()),
+                    None => "".into(),
                 };
                 #[cfg(not(exact_canvas_images))]
                 let image_url = "";
+                push_str(&mut buf, &image_url);
                 #[cfg(exact_native)]
-                let placeholder = self
-                    .snapshot
-                    .row::<FieldHints>(id)
-                    .map_or("", |(_, s)| s.as_str());
+                push_row_str(&mut buf, self.snapshot.row::<FieldHints>(id));
                 #[cfg(not(exact_native))]
-                let placeholder = "";
-                push_str(&mut buf, label);
-                push_str(&mut buf, test_id);
-                push_str(&mut buf, image_url);
-                push_str(&mut buf, placeholder);
+                push_str(&mut buf, "");
                 crate::fields::encode_field_hints(
                     &mut buf,
                     &self.snapshot,
@@ -1256,19 +1252,45 @@ impl Session {
             node_entries,
             &mut self.live_transforms,
         );
+        #[cfg(all(exact_native, exact_gradients))]
+        self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
         #[cfg(all(exact_native, exact_dialogs))]
-        {
-            let force_emit = self.dialogs.pending_tail_sync;
-            self.dialogs.pending_tail_sync = false;
-            crate::dialogs::encode_dialog_tail(
-                &mut buf,
-                whole,
-                force_emit,
-                &self.snapshot,
-                &self.test_ids,
-                &mut self.dialogs,
-            );
+        crate::dialogs::encode_dialog_tail(
+            &mut buf,
+            whole,
+            &self.snapshot,
+            &self.test_ids,
+            &mut self.dialogs,
+        );
+        #[cfg(any(exact_list_reveals, exact_field_commands))]
+        if !self.host_commands.is_empty() {
+            use exact_core_engine::{HostCommand as Command, RevealPosition::*};
+            push_u32(&mut buf, 0x4558_5256); // EXRV
+            push_u32(&mut buf, self.host_commands.len() as u32);
+            for command in self.host_commands.drain(..) {
+                let words = match command {
+                    Command::RevealInsets(id, edges) => {
+                        let [t, r, b, l] = edges.map(|v| v as u32);
+                        [id, 0, t, r, b, l]
+                    }
+                    Command::Reveal(
+                        id,
+                        Align {
+                            block,
+                            inline,
+                            smooth,
+                        },
+                    ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
+                    Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
+                    Command::Focus(id) => [id, 3, 0, 0, 0, 0],
+                    Command::Blur => [0, 4, 0, 0, 0, 0],
+                    _ => unreachable!("only list and field commands enter this tail"),
+                };
+                buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
+            }
         }
+        #[cfg(all(exact_native, exact_android_placement))]
+        self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
         {
             let live_set_changed = crate::native_views::encode_native_views_tail(
@@ -1308,7 +1330,18 @@ impl Session {
     }
 }
 
-fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
+fn scroll_extent(snap: &Snapshot, item: &exact_scene::Item) -> (f32, f32) {
+    let (w, h) = snap
+        .row::<exact_scene::ScrollExtent>(item.node.node)
+        .map_or((0., 0.), |(e, _)| (e.width, e.height));
+    if w > 0. && h > 0. {
+        return (w, h);
+    }
+    let (iw, ih) = child_extent(snap, &item.children, 0., 0.);
+    (if w > 0. { w } else { iw }, if h > 0. { h } else { ih })
+}
+
+fn child_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
     let mut mw = 0.0f32;
     let mut mh = 0.0f32;
     for &id in ids {
@@ -1320,7 +1353,7 @@ fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
         mw = mw.max(x + item.node.width);
         mh = mh.max(y + item.node.height);
         if item.node.flags & flag::SCROLLS == 0 && !item.children.is_empty() {
-            let (iw, ih) = scroll_extent(snap, &item.children, x, y);
+            let (iw, ih) = child_extent(snap, &item.children, x, y);
             mw = mw.max(iw);
             mh = mh.max(ih);
         }
@@ -1330,21 +1363,12 @@ fn scroll_extent(snap: &Snapshot, ids: &[u32], ox: f32, oy: f32) -> (f32, f32) {
 
 #[inline]
 pub fn wire_role(role: Role) -> u8 {
-    let raw = role as u8;
-    #[cfg(not(exact_canvas_images))]
-    if raw >= 6 {
-        return raw + 1;
-    }
-    raw
+    role as u8
 }
 
 #[inline]
 pub(crate) fn rgba_to_argb(rgba: u32) -> u32 {
-    if rgba == 0 {
-        0
-    } else {
-        ((rgba & 0xFF) << 24) | (rgba >> 8)
-    }
+    rgba.rotate_right(8)
 }
 
 #[inline]
@@ -1357,14 +1381,26 @@ fn push_u32(buf: &mut Vec<u8>, v: u32) {
     buf.extend_from_slice(&v.to_le_bytes());
 }
 
-#[inline]
-fn push_u64(buf: &mut Vec<u8>, v: u64) {
-    buf.extend_from_slice(&v.to_le_bytes());
+fn push_ids(buf: &mut Vec<u8>, ids: &[u32]) {
+    push_u32(buf, ids.len() as u32);
+    for &id in ids {
+        push_u32(buf, id);
+    }
 }
 
 #[inline]
 fn push_f32(buf: &mut Vec<u8>, v: f32) {
     buf.extend_from_slice(&v.to_le_bytes());
+}
+
+fn push_floats<const N: usize>(buf: &mut Vec<u8>, values: [f32; N]) {
+    for value in values {
+        push_f32(buf, value);
+    }
+}
+
+fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
+    push_str(buf, row.map_or("", |(_, s)| s.as_str()));
 }
 
 #[inline]
@@ -1424,15 +1460,13 @@ fn encode_motion(
             _ => (0, 0),
         };
         let t = snapshot.row::<Transform>(id).map(|(t, _)| t);
-        let scale = t.map_or(1.0, |t| t.scale);
+        let transform = t.map_or([0., 0., 1.], |t| [t.tx, t.ty, t.scale]);
         let timing = t.filter(|t| t.transitions & 1 != 0).map(|t| t.scale_timing);
         let curve = timing.unwrap_or_default();
         for word in [id, kind, depth, t.map_or(0, |t| t.touch_action)] {
             push_u32(buf, word);
         }
-        for value in [t.map_or(0.0, |t| t.tx), t.map_or(0.0, |t| t.ty), scale] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, transform);
         #[cfg(exact_layout_motion)]
         let layout = t
             .filter(|t| t.transitions & 16 != 0)
@@ -1453,15 +1487,10 @@ fn encode_motion(
 #[cfg(exact_native)]
 fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
     push_u32(buf, curve.curve);
-    push_f32(buf, curve.duration);
-    push_f32(buf, curve.delay);
+    push_floats(buf, [curve.duration, curve.delay]);
     if curve.curve == 6 {
-        for value in [curve.x1, curve.y1, curve.x2, curve.y2] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, [curve.x1, curve.y1, curve.x2, curve.y2]);
     } else {
-        for value in [curve.stiffness, curve.damping, curve.mass] {
-            push_f32(buf, value);
-        }
+        push_floats(buf, [curve.stiffness, curve.damping, curve.mass]);
     }
 }

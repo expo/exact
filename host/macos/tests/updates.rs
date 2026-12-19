@@ -16,24 +16,35 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     let chrome = include_str!("../swift/Chrome.swift");
     let session = include_str!("../swift/SessionView.swift");
     let menus = include_str!("../swift/Menus.swift");
-    let inputs = include_str!("../swift/Input.swift");
     let windows = include_str!("../src/links_desktop.rs");
     let hooks = include_str!("../src/updates.rs");
     let (setup, window) = app.split_once("let win = ExactWindow(").unwrap();
     assert!(setup.contains("startMacCalls(earlyView, planData)"));
+    // The kept plan stays clean, evictable file pages instead of a heap copy.
+    assert!(setup.contains("Data(contentsOf: planURL, options: .mappedIfSafe)"));
+    let vectors = include_str!("../swift/Vectors.swift");
+    assert!(vectors.contains("Data(contentsOf: url, options: .mappedIfSafe)"));
     assert!(window.contains("let view = earlyView ?? makeView()"));
     assert!(app.contains("sessionView = nil"));
     assert!(chrome.contains("sv.retireWindow()"));
     assert!(session.contains("guard !retired, let session"));
     assert!(menus.contains("activeHost?.removeProjectedMenusFromMainMenu()"));
-    assert!(inputs.contains("deactivateAppWindowMenus(sessionView)"));
+    assert!(menus.contains("case NSWindow.didResignKeyNotification:"));
     assert!(windows.contains("host.window?.performClose(nil)"));
     assert!(hooks.contains("markAbnormalExit"));
     let (_, launch) = setup
         .split_once("guard launchParts.start() else {")
         .unwrap();
-    let (refusal, _) = launch.split_once('}').unwrap();
+    let (refusal, after_launch) = launch.split_once('}').unwrap();
     assert!(refusal.contains("macDeliveryRefused()") && !refusal.contains("closeMacUpdates"));
+    let (menus, read) = after_launch
+        .split_once("guard let bundledPlan else {")
+        .unwrap();
+    assert!(menus.contains("installStandardMenuBar()"));
+    let (missing, load) = read.split_once('}').unwrap();
+    assert!(missing.contains("launchParts.stop()") && missing.contains("exit(EXIT_FAILURE)"));
+    assert!(load.contains("loadMacLaunchPlan("));
+    assert!(setup.contains("backgroundColor = .windowBackgroundColor"));
     assert!(!include_str!("../src/calls.rs").contains("Bundle.main.url(forResource: \"app\""));
 }
 

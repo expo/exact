@@ -9,6 +9,7 @@ final class SceneSelect: UIButton {
     changesSelectionAsPrimaryAction = false
     showsMenuAsPrimaryAction = false
     menu = nil
+    configurationUpdateHandler = nil
     configuration = nil
     faceDirection = nil
     setTitle(nil, for: .normal)
@@ -52,12 +53,7 @@ extension SessionView {
     }
     select.semanticContentAttribute =
       node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
-    // UIKit retains the indicator placement of an otherwise identical configuration.
     let direction = select.effectiveUserInterfaceLayoutDirection
-    if select.faceDirection != direction {
-      select.configuration = nil
-      select.faceDirection = direction
-    }
     let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
     let alignment = style?.alignment ?? 0
     let position: NSTextAlignment = alignment == 0 ? .natural : textAlignment(alignment - 1)
@@ -70,7 +66,11 @@ extension SessionView {
 
     var face = UIButton.Configuration.plain()
     if !actions.isEmpty { face.indicator = .popup }
-    face.contentInsets = .zero
+    let edges: ExactSceneFieldInsets = snapshot.row(id, .fieldinsets) ?? .init()
+    let rtl = direction == .rightToLeft
+    face.contentInsets = NSDirectionalEdgeInsets(
+      top: CGFloat(edges.top), leading: CGFloat(rtl ? edges.right : edges.left),
+      bottom: CGFloat(edges.bottom), trailing: CGFloat(rtl ? edges.left : edges.right))
     face.titleLineBreakMode = .byTruncatingTail
     face.title = chosen.map { options[$0].label } ?? current
     let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
@@ -84,6 +84,16 @@ extension SessionView {
         return result
       }
     }
+    // UIKit can retain the previous title and indicator positions across configuration updates.
+    var handler: UIButton.ConfigurationUpdateHandler?
+    if select.faceDirection != direction
+      || select.configuration?.contentInsets != face.contentInsets
+    {
+      handler = select.configurationUpdateHandler
+      select.configurationUpdateHandler = nil
+      select.configuration = nil
+      select.faceDirection = direction
+    }
     // UIKit requires a valid action while automatic selection is on.
     if chosen == nil {
       select.changesSelectionAsPrimaryAction = false
@@ -94,5 +104,9 @@ extension SessionView {
     select.menu = actions.isEmpty ? nil : UIMenu(children: actions)
     select.changesSelectionAsPrimaryAction = chosen != nil
     select.titleLabel?.textAlignment = position
+    if let handler {
+      select.configurationUpdateHandler = handler
+      select.setNeedsUpdateConfiguration()
+    }
   }
 }

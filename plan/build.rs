@@ -54,6 +54,10 @@ struct Table {
     component_frames_extension: bool,
     #[serde(default)]
     paginated_extension: bool,
+    #[serde(default)]
+    failure_extension: bool,
+    #[serde(default)]
+    timer_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -284,11 +288,13 @@ fn validate(schema: &Schema) {
         );
         // Optional tables append in wire order. Their admission groups can interleave.
         assert_eq!(
-            t.component_extension || t.paginated_extension,
-            i > base_len,
+            usize::from(t.component_extension)
+                + usize::from(t.paginated_extension)
+                + usize::from(t.failure_extension)
+                + usize::from(t.timer_extension),
+            usize::from(i > base_len),
             "list_maxima is the only extension in the base decoder"
         );
-        assert!(!t.component_extension || !t.paginated_extension);
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
             !t.omit_empty_tail || i + 1 == base_len,
@@ -439,14 +445,47 @@ fn validate(schema: &Schema) {
     assert!(schema.stdlib.len() <= 255, "format: stdlib exceeds u8");
 }
 
+#[path = "src/code_links.rs"]
+mod code_links;
+
+fn flat_code() -> bool {
+    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    println!("cargo:rerun-if-changed=src/code_links.rs");
+    if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
+        return match storage.as_str() {
+            "flat" => true,
+            "paged" => false,
+            _ => panic!("regenerate the origin archive with flat or paged code"),
+        };
+    }
+    let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
+        return false;
+    };
+    let path = Path::new(&path);
+    println!("cargo:rerun-if-changed={}", path.display());
+    let links = std::fs::read_to_string(path).expect("read the generated core links");
+    links.starts_with(code_links::header(false))
+}
+
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
+    println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
+    if flat_code() {
+        println!("cargo:rustc-cfg=exact_flat_code");
+    }
     println!("cargo:rerun-if-changed={SCHEMA_PATH}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/codec.rs");
     println!("cargo:rerun-if-changed=build/digest.rs");
     println!("cargo:rerun-if-changed=build/rows.rs");
     let text = std::fs::read_to_string(SCHEMA_PATH).expect("read tables/format.json");
-    let value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("format.json parses");
+    if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
+        // Only a trailing extension can be omitted without renumbering other wire IDs.
+        let last = value["tables"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(last["timer_extension"], true);
+    }
     let schema: Schema = serde_json::from_value(value.clone()).expect("format.json shape");
     validate(&schema);
     collection::generate(&schema);
@@ -710,7 +749,7 @@ fn main() {
     let _ = writeln!(w, "    /// The operand layout.");
     let _ = writeln!(
         w,
-        "    pub fn operands(self) -> &'static [Operand] {{ match self {{"
+        "    #[inline] pub fn operands(self) -> &'static [Operand] {{ const LAYOUTS: &[&[Operand]] = &["
     );
     for op in &schema.opcodes {
         let ops: Vec<String> = op
@@ -727,9 +766,9 @@ fn main() {
                 _ => unreachable!(),
             })
             .collect();
-        let _ = writeln!(w, "        Opcode::{} => &[{}],", op.name, ops.join(", "));
+        let _ = writeln!(w, "        &[{}],", ops.join(", "));
     }
-    let _ = writeln!(w, "    }} }}");
+    let _ = writeln!(w, "    ]; LAYOUTS[self as usize] }}");
     let _ = writeln!(w, "}}");
     let _ = writeln!(w);
 
@@ -822,9 +861,9 @@ fn main() {
     let _ = writeln!(w, "    pub strings: crate::pool::Strings,");
     let _ = writeln!(
         w,
-        "    /// Bytecode pool: borrowed from a static plan's bytes, else owned."
+        "    /// Bytecode pool. Use `code_at` to read a range without expanding the pool."
     );
-    let _ = writeln!(w, "    pub code: alloc::borrow::Cow<'static, [u8]>,");
+    let _ = writeln!(w, "    pub code: crate::code_pool::CodePool,");
     let _ = writeln!(
         w,
         "    /// Data pool (compiled values): borrowed from a static plan's bytes, else owned."
@@ -874,7 +913,10 @@ fn main() {
         w,
         "    pub fn str(&self, id: StrId) -> &str {{ &self.strings[id.0 as usize] }}"
     );
-    let _ = writeln!(w, "    /// The bytes of one code range.");
+    let _ = writeln!(
+        w,
+        "    /// Contiguous access expands a paged pool once. Prefer `code_at` during execution."
+    );
     let _ = writeln!(w, "    pub fn code(&self, c: Code) -> &[u8] {{ &self.code[c.offset as usize..(c.offset + c.len) as usize] }}");
     let _ = writeln!(w, "    /// The bytes of one data range.");
     let _ = writeln!(w, "    pub fn bytes(&self, b: Bytes) -> &[u8] {{ &self.data[b.offset as usize..(b.offset + b.len) as usize] }}");
@@ -898,33 +940,48 @@ fn main() {
         }
     }
     let _ = writeln!(w, " }}");
-    // Every data range a row names: the data pool's only references (no
-    // opcode operand addresses it), so a rewrite of the pool remaps these.
-    let _ = writeln!(w, "    /// Call `f` with every data range a table row names, table by table: the data pool's only references.");
+    let _ = writeln!(w, "    /// Visit interned strings referenced directly by table fields. Walk code operands separately.");
     let _ = write!(
         w,
-        "    pub fn each_bytes_mut(&mut self, f: &mut dyn FnMut(&mut Bytes)) {{"
+        "    pub fn each_table_string(&self, f: &mut dyn FnMut(StrId)) {{"
     );
     for t in &schema.tables {
-        for fl in t
-            .fields
-            .iter()
-            .filter(|fl| matches!(parse_codec(&fl.codec), Codec::Bytes))
-        {
-            let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
-                ".to_mut()"
-            } else {
-                ""
-            };
-            let _ = write!(
-                w,
-                " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}); }}",
-                t.name, fl.name
-            );
+        for fl in &t.fields {
+            if matches!(parse_codec(&fl.codec), Codec::Str) {
+                let _ = write!(
+                    w,
+                    " for r in self.{}.iter() {{ f(StrId(r.{}.0)); }}",
+                    t.name, fl.name
+                );
+            }
         }
     }
     let _ = writeln!(w, " }}");
-
+    for (method, ty) in [("code", "Code"), ("bytes", "Bytes")] {
+        let _ = writeln!(
+            w,
+            "    /// Visit every {method} range in the tables when rewriting its pool."
+        );
+        let _ = write!(
+            w,
+            "    pub fn each_{method}_mut(&mut self, f: &mut dyn FnMut(&mut {ty})) {{"
+        );
+        for t in &schema.tables {
+            for fl in t.fields.iter().filter(|fl| fl.codec == method) {
+                let mutable = if LENT_TABLES.contains(&t.name.as_str()) {
+                    ".to_mut()"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    w,
+                    " for r in self.{}{mutable}.iter_mut() {{ f(&mut r.{}); }}",
+                    t.name, fl.name
+                );
+            }
+        }
+        let _ = writeln!(w, " }}");
+    }
     codec::write_encode_and_structure(&mut w, &schema);
     codec::write_decode_and_validate(&mut w, &schema);
 

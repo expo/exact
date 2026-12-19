@@ -1,35 +1,46 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
 pub(crate) mod local;
-use crate::{plan::Plan, resource::quote};
+use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
+use exact_kernel_style::{NodeType, PropId};
 use exact_pkg_clipboard::PACKAGE_ID as CLIPBOARD;
 use exact_plan::{NodesRow, Opcode, ResourcesRow, StrId};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The 13 locked Beta packages with first-party Web adapters under `modules/packages/<slug>/web/`.
-const BETA_SLUGS: &[&str] = &[
-    "auth-session",
-    "background",
-    "clipboard",
-    "device",
-    "keyboard",
-    "local-auth",
-    "local-server",
-    "media",
-    "notifications",
-    "oauth",
-    "photos",
-    "sign-in",
-    "webview",
+// A publisher can outlive the checkout that built it. Keep each package's
+// entry first, followed by the slices it can publish on their own.
+type Adapter = (&'static str, &'static [u8]);
+macro_rules! package {
+    ($name:literal $(, $slice:literal)*) => {
+        ($name, &[
+            ($name, include_bytes!(concat!("../../modules/packages/", $name, "/web/", $name, ".mjs"))),
+            $(($slice, include_bytes!(concat!("../../modules/packages/", $name, "/web/", $slice, ".mjs"))),)*
+        ])
+    };
+}
+const BETA: &[(&str, &[Adapter])] = &[
+    package!("auth-session"),
+    package!("background"),
+    package!("clipboard"),
+    package!("device"),
+    package!("keyboard"),
+    package!("local-auth"),
+    package!("local-server"),
+    package!("media", "audio", "camera"),
+    package!("notifications"),
+    package!("oauth"),
+    package!("photos"),
+    package!("sign-in", "apple", "google"),
+    package!("webview"),
 ];
 
 #[derive(Clone, Default)]
 pub(crate) struct Modules {
     /// Extension short name -> asset path within the publication.
     pub(crate) loaders: BTreeMap<String, String>,
-    /// Extension short name -> web config JSON object from `app.json` `"packages"`.
+    /// Extension short name -> admitted settings for the web adapter.
     pub(crate) configs: BTreeMap<String, Value>,
     /// Normalized newline-joined grant lines from `app.json` `"grants"`.
     pub(crate) grants: String,
@@ -64,32 +75,31 @@ impl Modules {
         app: &Path,
         census: &mut crate::census::Census,
         assets: &mut BTreeMap<String, Vec<u8>>,
+        resolve: &mut ResolveInput,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         let has_native_views = plan
             .nodes
             .iter()
-            .any(|n| n.node_type == exact_kernel_style::NodeType::NativeView as u8);
+            .any(|n| n.node_type == NodeType::NativeView as u8);
         let copy_text = grant_lines(manifest)
             .any(|line| line.split_whitespace().next() == Some("clipboard.write"))
             && crate::commands::reaches_command(plan, "copyText")
-            && !plan
-                .modules
-                .iter()
-                .any(|m| plan.str(plan.sources[m.source.0 as usize].name) == "copyText");
+            && plan.module_named("copyText").is_none();
         if plan.modules.is_empty()
             && plan.views.is_empty()
             && plan.module_events.is_empty()
             && !has_native_views
             && !copy_text
             && app_web_entry(app).is_none()
+            && !app_sources(manifest)
         {
             return Ok(());
         }
-        let modules = Self::read(manifest, plan, map, app, assets, copy_text).map_err(|why| {
+        let modules = Self::read(manifest, plan, map, app, assets, copy_text, resolve).map_err(|why| {
             crate::diagnostic::refusal(
                 crate::diagnostic::INPUT,
                 why,
-                "Declare the package in app.json \"packages\" (or custom tag in \"modules\") and provide its web module under modules/web/index.js or modules/packages/",
+                "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
             )
         })?;
         plan.facts.modules = modules.clone();
@@ -104,18 +114,9 @@ impl Modules {
         app: &Path,
         assets: &mut BTreeMap<String, Vec<u8>>,
         copy_text: bool,
+        resolve: &mut ResolveInput,
     ) -> Result<Self, String> {
-        let sdk_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .ok_or("cannot locate workspace root for modules/packages")?;
-        let reached_slices = contract::reached_module_slices(plan);
-        let mut slices_by_pkg: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for (pkg, slice) in &reached_slices {
-            slices_by_pkg
-                .entry(pkg.as_str())
-                .or_default()
-                .insert(slice.as_str());
-        }
+        let reached = contract::reached_module_slices(plan);
         let mut loaders = BTreeMap::new();
         let mut local_grants = BTreeSet::new();
         let mut configs = BTreeMap::new();
@@ -153,36 +154,18 @@ impl Modules {
                     local::bundle(app, pkg, &mut views, assets, &mut local_grants)?;
                 needs_activation |= activation;
                 loaders.insert(ext.to_owned(), path);
-            } else if BETA_SLUGS.contains(&slug) {
-                let web_dir = sdk_root.join("modules/packages").join(slug).join("web");
-                let slices = slices_by_pkg.get(pkg);
-                let (entry_file, extras): (&str, &[&str]) = match slug {
-                    "media" => match slices.map(BTreeSet::len) {
-                        Some(1) if slices.unwrap().contains("audio") => ("audio.mjs", &[]),
-                        Some(1) if slices.unwrap().contains("camera") => ("camera.mjs", &[]),
-                        _ => ("media.mjs", &["audio.mjs", "camera.mjs"]),
-                    },
-                    "sign-in" => match slices.map(BTreeSet::len) {
-                        Some(1) if slices.unwrap().contains("apple") => ("apple.mjs", &[]),
-                        Some(1) if slices.unwrap().contains("google") => ("google.mjs", &[]),
-                        _ => ("sign-in.mjs", &["apple.mjs", "google.mjs"]),
-                    },
-                    _ => (&format!("{slug}.mjs"), &[]),
+            } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
+                let mut slices = reached.iter().filter(|(name, _)| name == pkg);
+                let single = match (slices.next(), slices.next()) {
+                    (Some((_, slice)), None) => files[1..].iter().find(|(name, _)| name == slice),
+                    _ => None,
                 };
-                let entry_path = web_dir.join(entry_file);
-                let bytes = std::fs::read(&entry_path).map_err(|e| {
-                    format!("Package {pkg} web adapter {}: {e}", entry_path.display())
-                })?;
-                let emitted = format!("exact-pkg/{slug}/{entry_file}");
-                assets.insert(emitted.clone(), bytes);
-                for extra in extras {
-                    let extra_path = web_dir.join(extra);
-                    let extra_bytes = std::fs::read(&extra_path).map_err(|e| {
-                        format!("Package {pkg} slice {}: {e}", extra_path.display())
-                    })?;
-                    assets.insert(format!("exact-pkg/{slug}/{extra}"), extra_bytes);
+                let files = single.map_or(files, std::slice::from_ref);
+                let path = |name: &str| format!("exact-pkg/{slug}/{name}.mjs");
+                for &(name, bytes) in files {
+                    assets.insert(path(name), bytes.to_vec());
                 }
-                loaders.insert(ext.to_owned(), emitted);
+                loaders.insert(ext.to_owned(), path(files[0].0));
                 if matches!(slug, "auth-session" | "oauth") {
                     needs_auth_callback = true;
                 }
@@ -198,23 +181,52 @@ impl Modules {
                     "Package {pkg} ({ext}) has no web implementation available"
                 ));
             }
-            if let Some(cfg) = manifest
-                .get("packages")
-                .and_then(|p| p.get(pkg))
-                .and_then(|p| p.get("web"))
-            {
-                configs.insert(ext.to_owned(), cfg.clone());
+            if let Some(cfg) = map.web_module_config(plan, pkg)? {
+                configs.insert(ext.to_owned(), cfg);
             }
         }
 
-        let app_tags = collect_app_native_view_tags(plan, &views);
+        let trusted = app_sources(manifest);
+        let file_picker = trusted
+            && plan.view_nodes().any(|(site, node)| {
+                node.node_type == NodeType::Control as u8
+                    && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
+            });
+
         if let Some(entry_rel) = app_web_entry(app) {
+            let app_tags: BTreeSet<_> = plan
+                .nodes
+                .iter()
+                .filter_map(|node| native_view_tag(plan, &node))
+                .filter(|tag| !views.contains_key(*tag))
+                .collect();
             if !app_tags.is_empty() || manifest.get("modules").is_some() {
                 bundle_app_web_dir(app, assets)?;
                 loaders.insert("app".to_owned(), format!("exact-app-modules/{entry_rel}"));
-                for tag in &app_tags {
-                    views.insert(tag.clone(), ("app".to_owned(), tag.clone()));
+                for tag in app_tags {
+                    views.insert(tag.to_owned(), ("app".to_owned(), tag.to_owned()));
                 }
+            }
+        } else if trusted && app.join("app.ts").is_file() {
+            let (text, names) = crate::app_data::types::signatures(plan, map)?;
+            if file_picker || !names.is_empty() {
+                let files = exact_js_ts_build::bundle_app_sources(
+                    app,
+                    &map.web_settings()?,
+                    map.api_bases(),
+                    &text,
+                    &names,
+                    file_picker,
+                    crate::commands::reaches_command(plan, "saveFile"),
+                    |path| {
+                        let _ = resolve(path);
+                    },
+                )
+                .map_err(|e| format!("app.ts [{}]: {e}", e.code()))?;
+                for (name, bytes) in files {
+                    assets.insert(format!("exact-app-modules/{name}"), bytes);
+                }
+                loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
             }
         }
 
@@ -225,20 +237,24 @@ impl Modules {
         let local = loaders.keys().any(|id| id.starts_with("local/"));
         let mut runtime =
             crate::routes::select_template(include_str!("modules.js"), "local", local);
+        runtime = crate::routes::select_template(
+            &runtime,
+            "files",
+            assets.contains_key("exact-pkg/media/audio.mjs"),
+        );
         if local {
             runtime.insert_str(0, &format!("{}\n", crate::sanitize::href_runtime_js(&[])));
         }
         assets.insert("exact-modules.mjs".into(), runtime.into_bytes());
         if needs_auth_callback {
-            let auth_dir = sdk_root.join("modules/web");
-            for (src, dst) in [
-                ("auth-callback.html", ".exact/auth/callback"),
-                ("auth-callback.js", ".exact/auth/callback.js"),
-            ] {
-                let bytes = std::fs::read(auth_dir.join(src))
-                    .map_err(|e| format!("auth callback asset {src}: {e}"))?;
-                assets.insert(dst.into(), bytes);
-            }
+            assets.insert(
+                ".exact/auth/callback".into(),
+                include_bytes!("../../modules/web/auth-callback.html").to_vec(),
+            );
+            assets.insert(
+                ".exact/auth/callback.js".into(),
+                include_bytes!("../../modules/web/auth-callback.js").to_vec(),
+            );
         }
 
         // Legacy and standard providers consume the application's grant list.
@@ -255,36 +271,21 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let file_picker = loaders.contains_key("app")
-            && manifest["modules"]
-                .as_array()
-                .is_some_and(|tags| tags.iter().any(|t| t == "app-sources"))
-            && plan.view_nodes().any(|(site, node)| {
-                node.node_type == exact_kernel_style::NodeType::Control as u8
-                    && crate::projection::props::literal(
-                        plan,
-                        site,
-                        exact_kernel_style::PropId::Type,
-                    )
-                    .as_deref()
-                        == Some("file")
-            });
-
         Ok(Self {
+            file_picker: file_picker && loaders.contains_key("app"),
             loaders,
             configs,
             grants,
             ops,
             clipboard,
             needs_activation,
-            file_picker,
             views,
         })
     }
 
     pub(crate) fn admits_view(&self, plan: &Plan, node: &NodesRow) -> bool {
         self.enabled()
-            && node.node_type == exact_kernel_style::NodeType::NativeView as u8
+            && node.node_type == NodeType::NativeView as u8
             && native_view_tag(plan, node).is_some_and(|tag| self.views.contains_key(tag))
     }
 
@@ -304,7 +305,8 @@ impl Modules {
         if self.ops.is_empty() {
             return BTreeSet::new();
         }
-        let sends = exact_plan::bytecode::instructions(&plan.code)
+        let bytes = plan.code_bytes();
+        let sends = exact_plan::bytecode::instructions(&bytes)
             .filter_map(Result::ok)
             .filter(|i| i.op == Opcode::Send)
             .map(|i| StrId(i.args[1] as u32));
@@ -494,9 +496,8 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
 }
 
 pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -> Option<&'a str> {
-    use exact_kernel_style::PropId;
     use exact_plan::{BindingKind, Opcode, StrId};
-    if node.node_type != exact_kernel_style::NodeType::NativeView as u8 {
+    if node.node_type != NodeType::NativeView as u8 {
         return None;
     }
     node.bindings.iter().find_map(|id| {
@@ -512,26 +513,17 @@ pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -
     })
 }
 
-fn collect_app_native_view_tags(
-    plan: &exact_plan::Plan,
-    package_views: &BTreeMap<String, (String, String)>,
-) -> BTreeSet<String> {
-    let mut tags = BTreeSet::new();
-    for node in plan.nodes.iter() {
-        if let Some(tag) = native_view_tag(plan, &node) {
-            if !package_views.contains_key(tag) {
-                tags.insert(tag.to_owned());
-            }
-        }
-    }
-    tags
-}
-
 fn app_web_entry(app: &Path) -> Option<&'static str> {
     let dir = app.join("modules/web");
     ["index.mjs", "index.js"]
         .into_iter()
         .find(|name| dir.join(name).is_file())
+}
+
+pub(crate) fn app_sources(manifest: &Value) -> bool {
+    manifest["modules"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
 }
 
 fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {

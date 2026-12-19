@@ -644,20 +644,38 @@ fn emit_kotlin_slice(out: &mut String, schema: &ModuleSchema, slice: &str) {
             for f in &op.args {
                 if let TypeRef::Int { min, max } = &f.ty {
                     if let Some(lo) = min {
-                        writeln!(
-                            out,
-                            "        require({} >= {lo}L) {{ \"{}: below minimum {lo}\" }}",
-                            f.name, f.name
-                        )
-                        .unwrap();
+                        if f.optional {
+                            writeln!(
+                                out,
+                                "        {}?.let {{ require(it >= {lo}L) {{ \"{}: below minimum {lo}\" }} }}",
+                                f.name, f.name
+                            )
+                            .unwrap();
+                        } else {
+                            writeln!(
+                                out,
+                                "        require({} >= {lo}L) {{ \"{}: below minimum {lo}\" }}",
+                                f.name, f.name
+                            )
+                            .unwrap();
+                        }
                     }
                     if let Some(hi) = max {
-                        writeln!(
-                            out,
-                            "        require({} <= {hi}L) {{ \"{}: above maximum {hi}\" }}",
-                            f.name, f.name
-                        )
-                        .unwrap();
+                        if f.optional {
+                            writeln!(
+                                out,
+                                "        {}?.let {{ require(it <= {hi}L) {{ \"{}: above maximum {hi}\" }} }}",
+                                f.name, f.name
+                            )
+                            .unwrap();
+                        } else {
+                            writeln!(
+                                out,
+                                "        require({} <= {hi}L) {{ \"{}: above maximum {hi}\" }}",
+                                f.name, f.name
+                            )
+                            .unwrap();
+                        }
                     }
                 }
             }
@@ -827,14 +845,12 @@ mod linux;
 
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
-    if !schema.streams.is_empty()
-        || !schema.published_values.is_empty()
-        || (schema.operations.is_empty() && schema.views.is_empty())
-    {
-        return Err(format!(
-            "{} requires an unsupported Linux module surface",
-            schema.package_id
-        ));
+    let id = &schema.package_id;
+    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+        return Err(format!("Linux has no streams or published values for {id}"));
+    }
+    if schema.operations.is_empty() && schema.views.is_empty() {
+        return Err(format!("{id} needs an operation or view on Linux"));
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");

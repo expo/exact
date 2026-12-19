@@ -9,7 +9,7 @@
 
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
-use exact_kernel_style::style::env::{Edge, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
+use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleMask, StyleProps};
 use std::borrow::Cow;
 
@@ -72,7 +72,15 @@ impl LengthReads {
                             None
                         }
                         Ok(name) => {
-                            if let Some((region, edge)) = name.strip_prefix('-').and_then(Region::from_name) {
+                            if let Some((source, _)) = name.strip_prefix("--").and_then(InlineInset::parse) {
+                                self.local_inset |= inline_bit(source);
+                                None
+                            } else if exact_kernel_style::style::env::window_inset(&name).is_some()
+                                || exact_kernel_style::style::env::BAR_INSETS.contains(&name.as_ref())
+                            {
+                                // Leave the fallback intact for measurements the browser doesn't supply.
+                                None
+                            } else if let Some((region, edge)) = name.strip_prefix('-').and_then(Region::from_name) {
                                 self.local_inset |= region_bit(region, edge);
                                 None
                             } else {
@@ -95,6 +103,17 @@ impl LengthReads {
 // Bit zero selects the ordinary owner rules. Other bits request a region alias.
 fn region_bit(region: Region, edge: Edge) -> u32 {
     2 << (region as u8 * 4 + edge as u8)
+}
+
+// Bits 1 through 20 select physical region aliases. The next six
+// select direction-sensitive aliases at owner and direction boundaries.
+const INLINE: u32 = 1 << 21;
+fn inline_bit(source: InlineInset) -> u32 {
+    match source {
+        InlineInset::SafeArea => INLINE,
+        InlineInset::Region(r) => INLINE << (1 + r as u8),
+        InlineInset::Window { .. } => 0,
+    }
 }
 
 pub(crate) fn reads_local_inset(css: &str) -> u32 {
@@ -158,12 +177,69 @@ fn comparison_css(
     Ok(css)
 }
 
-pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32) {
+pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheets: bool) {
     use std::fmt::Write;
     write!(css, "{selector}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
+    region_aliases(css, selected);
+    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
+    if sheets {
+        // The compact sheet starts below the unsafe band. The centered card clears all edges.
+        css.push_str(":where([data-route-modal][navigationpresentation=modal]){");
+        write!(css, "{LOCAL_PREFIX}top:0px;").unwrap();
+        for edge in ["right", "bottom", "left"] {
+            write!(
+                css,
+                "{LOCAL_PREFIX}{edge}:var(--sheet-clear,env(safe-area-inset-{edge},0px));"
+            )
+            .unwrap();
+        }
+        region_aliases(css, selected);
+        css.push('}');
+    }
+    if selected >= INLINE {
+        inline_insets(css, selector, selected, sheets);
+    }
+}
+
+// A sheet may inherit direction but supply a different safe area. A child
+// can do the reverse. Rebind aliases only at those two kinds of boundary.
+fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
+    use std::fmt::Write;
+    let mut boundaries = root.to_string();
+    if sheets {
+        boundaries.push_str(",[data-route-modal][navigationpresentation=modal]");
+    }
+    for style in [false, true] {
+        for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
+            let selector = if style {
+                format!("[style*='direction:{dir}'],[style*='direction: {dir}']")
+            } else {
+                format!("[dir={dir}],[dir=auto]:dir({dir})")
+            };
+            write!(css, ":where({selector}){{--exact-inline-rtl:{rtl}}}").unwrap();
+            write!(boundaries, ",{selector}").unwrap();
+        }
+    }
+    write!(css, ":where({boundaries}){{").unwrap();
+    for source in std::iter::once(InlineInset::SafeArea).chain(Region::ALL.map(InlineInset::Region))
+    {
+        if selected & inline_bit(source) == 0 {
+            continue;
+        }
+        let prefix = source.prefix();
+        for (side, ltr, rtl) in [("start", "left", "right"), ("end", "right", "left")] {
+            write!(css, "--{prefix}{side}:calc((1 - var(--exact-inline-rtl,0))*var({LOCAL_PREFIX}{ltr}) + var(--exact-inline-rtl,0)*var({LOCAL_PREFIX}{rtl}));").unwrap();
+        }
+    }
+    css.push('}');
+}
+
+// Inherited custom properties have already resolved var() at their declaring element.
+fn region_aliases(css: &mut String, selected: u32) {
+    use std::fmt::Write;
     for region in Region::ALL {
         for edge in Edge::ALL {
             if selected & region_bit(region, edge) != 0 {
@@ -172,7 +248,6 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32) {
             }
         }
     }
-    write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
 }
 
 pub(crate) fn part(id: StyleId) -> Option<(&'static str, StyleId)> {
@@ -362,7 +437,7 @@ pub(crate) fn node_styles(
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
         if part(id).is_some()
-            || census.pointer.style(site, id)
+            || census.pointer.supplies_default(site, id)
             || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
         {
             census.record(key, "markup");
@@ -844,6 +919,9 @@ pub(crate) fn value(
         (Printer::Clamp, RowValue::Number(0.)) => "none".into(),
         (Printer::Clamp, RowValue::Number(n)) => crate::css_sheet::fmt_css_num(n),
         (Printer::Length, RowValue::Dimension(dimension)) => {
+            if let (StyleId::MaxWidth | StyleId::MaxHeight, Dimension::Auto) = (id, &dimension) {
+                return Ok("none".into());
+            }
             let mut css = String::new();
             exact_kernel_style::style::css::dimension_into(&mut css, &dimension);
             if matches!(dimension, Dimension::Compare(_)) {

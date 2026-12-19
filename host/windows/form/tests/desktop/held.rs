@@ -69,6 +69,61 @@ pub(super) unsafe fn frame(
     Ok((page, shown))
 }
 
+// After a queued Home, extend the selection by word or to the document
+// end. Only the replacement should be visible, even for one paint.
+pub(super) unsafe fn shortcut(
+    window: &Window,
+    note: &Control,
+    key: VIRTUAL_KEY,
+    pixels: impl Fn() -> Result<Vec<u32>>,
+    paste: impl FnOnce() -> Result<()>,
+) -> Result<std::ops::Range<usize>> {
+    let hwnd = note.hwnd;
+    HideCaret(Some(hwnd))?;
+    let hidden = pixels();
+    ShowCaret(Some(hwnd))?;
+    let hidden = hidden?;
+    assert!(pixels()? != hidden, "expected a visible caret");
+    paste()?;
+    assert!(note.store().owned_caret()?.is_none());
+    assert!(pixels()? == hidden, "old caret still visible for {key:?}");
+
+    let text = note.store().value()?;
+    assert!(!text.contains('X'));
+    let replace = || -> Result<()> {
+        reflow::press_key(window, note, VK_HOME, false, false, 1)?;
+        reflow::press_key(window, note, key, true, true, 1)?;
+        note.handle(window, WM_CHAR, WPARAM(b'X' as usize), LPARAM(1))?;
+        Ok(())
+    };
+    replace()?;
+    assert!(note.store().preparing());
+    let start = Instant::now();
+    while !note.store().value()?.contains('X') {
+        assert!(start.elapsed() < LIMIT);
+        paint(hwnd)?;
+        assert!(
+            pixels()? == hidden,
+            "painted a queued selection for {key:?}"
+        );
+    }
+    assert!(note.store().owned_caret()?.is_none());
+    assert!(note.store().painted_selection().is_none());
+    let placed = settle(hwnd)?;
+    let edited = pixels()?;
+    assert!(edited != hidden, "no visible edit for {key:?}");
+    assert_eq!(note.handle(window, WM_UNDO, WPARAM(0), LPARAM(0))?.0, 1);
+    assert_eq!(note.store().value()?, text);
+    let selected = note.store().painted_selection().unwrap().0;
+    assert!(!selected.is_empty());
+    reflow::press_key(window, note, VK_END, true, false, 1)?;
+    settle(hwnd)?;
+    replace()?;
+    assert_eq!(settle(hwnd)?, placed);
+    assert!(pixels()? == edited);
+    Ok(selected)
+}
+
 pub(super) unsafe fn typing(
     window: &Window,
     form: &mut Form,
@@ -76,7 +131,7 @@ pub(super) unsafe fn typing(
     view: Viewport,
     show: impl Fn(&mut Form, Page, Option<Viewport>, bool) -> bool,
 ) -> Result<()> {
-    let name = &window.fields.get().unwrap()[0];
+    let name = &window.children().fields[0];
     let hwnd = name.hwnd;
     let _ = SetForegroundWindow(window.hwnd);
     window.activate(0);
@@ -116,7 +171,7 @@ pub(super) unsafe fn typing(
         assert!(held.elapsed() >= Duration::from_millis(200));
         final_caret = caret(hwnd)?;
         window.activate(1);
-        caret(window.fields.get().unwrap()[1].hwnd)?;
+        caret(window.children().fields[1].hwnd)?;
         // Exercise DPI invalidation without changing the monitor's scale.
         let mut outer = RECT::default();
         GetWindowRect(window.hwnd, &mut outer)?;
@@ -151,7 +206,7 @@ pub(super) unsafe fn typing(
                 repaint = true;
             }
             Event::Press { .. } | Event::Submit { .. } => panic!("typing submitted the form"),
-            Event::Close => panic!("form closed during local echo"),
+            Event::Back | Event::Close => panic!("unexpected navigation during local echo"),
         }
     }
     assert!(expected.next().is_none(), "lost an edit");
@@ -168,10 +223,7 @@ pub(super) unsafe fn typing(
             assert_eq!(clear.replaced, 0..2);
             form.edit(clear).unwrap();
             let cleared = form.stage().unwrap();
-            assert!(cleared
-                .labels
-                .iter()
-                .any(|l| l.text == "Your name will appear here"));
+            assert!(cleared.labels.iter().any(|l| l.text == "Name preview"));
             assert!(!show(form, cleared, Some(view), false));
             assert_eq!(caret(hwnd)?, start);
             return Ok(());
@@ -365,11 +417,11 @@ unsafe fn adjacent(window: &Window, field: &Control, events: &Receiver<Event>) -
     let low = queued.next().expect("read past the input budget");
     assert!(queued.next().is_none());
     let mut other = Some(MSG {
-        hwnd: window.fields.get().unwrap()[2].hwnd,
+        hwnd: window.children().fields[2].hwnd,
         ..unit('z' as u16)
     });
     let returned = field.characters(window, low, || other.take())?.unwrap();
-    assert_eq!(returned.hwnd, window.fields.get().unwrap()[2].hwnd);
+    assert_eq!(returned.hwnd, window.children().fields[2].hwnd);
     assert_eq!(returned.wParam.0, 'z' as usize);
     for i in 0..32 {
         let Event::Edit(edit) = events.try_recv().unwrap() else {
@@ -394,7 +446,7 @@ pub(super) unsafe fn burst(
     show: impl Fn(&mut Form, Page, Option<Viewport>, bool) -> bool,
 ) -> Result<()> {
     window.activate(0);
-    let field = &window.fields.get().unwrap()[0];
+    let field = &window.children().fields[0];
     field.transfer_with(window, WM_PASTE, |store| {
         store.navigate(Motion::SelectAll, false)?;
         Ok(None)
@@ -425,7 +477,7 @@ pub(super) unsafe fn burst(
                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
                 )?;
                 window.activate(1);
-                caret(window.fields.get().unwrap()[1].hwnd)?;
+                caret(window.children().fields[1].hwnd)?;
                 window.activate(0);
             }
             for unit in ch.encode_utf16(&mut [0; 2]) {
@@ -434,6 +486,7 @@ pub(super) unsafe fn burst(
         }
         for _ in 0..2 {
             window.handle(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0))?;
+            window.finish_close()?;
         }
         Ok(())
     })?;

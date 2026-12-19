@@ -31,7 +31,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
         Err(errors) => {
             return errors
                 .into_iter()
-                .map(|e| compile_refusal(e, entry, &root))
+                .map(|e| crate::diagnostic::compiler_refusal(e, entry, &root, Some(session)))
                 .collect()
         }
     };
@@ -48,7 +48,10 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                 return prepared
                     .warnings
                     .into_iter()
-                    .filter(|w| w.id == crate::app_data::types::SKIPPED.name)
+                    .filter(|w| {
+                        w.id == crate::app_data::types::SKIPPED.name
+                            || w.id == crate::diagnostic::SHARE_TARGET.name
+                    })
                     .collect()
             }
         };
@@ -87,36 +90,6 @@ pub(crate) fn authored_account(manifest: &serde_json::Value) -> Result<(), Box<D
         return Err(refusal(STATIC, message, fix).into());
     }
     Ok(())
-}
-
-pub(crate) fn compile_refusal(e: contract::CompileError, entry: &Path, app: &Path) -> Diagnostic {
-    if e.id == "target-account-unsupported" {
-        for fix in [contract::WEB_FIX, contract::WEB_PATHS] {
-            if let Some(message) = e.message.strip_suffix(&format!(". {fix}")) {
-                return refusal(STATIC, message, fix);
-            }
-        }
-        return refusal(STATIC, &e.message, contract::WEB_FIX);
-    }
-    if e.id != "app-auth-required" {
-        return crate::diagnostic::compiler_refusal(e, entry, app);
-    }
-    let mut d = account_refusal(e.auth_required_construct().unwrap_or(&e.message), None);
-    let file = e.file.as_deref().unwrap_or(entry);
-    if let Ok(text) = std::fs::read_to_string(file) {
-        let start = text
-            .split_inclusive('\n')
-            .take(e.span.line.saturating_sub(1) as usize)
-            .map(str::len)
-            .sum::<usize>();
-        d.range = Some(exact_diag::Range::in_text(
-            file.strip_prefix(app).unwrap_or(file).to_string_lossy(),
-            &text,
-            start + e.span.col.saturating_sub(1) as usize,
-            start + e.span.end_col.saturating_sub(1) as usize,
-        ));
-    }
-    d
 }
 
 pub(crate) fn authored_data(manifest: &serde_json::Value) -> Result<(), Box<Diagnostic>> {
@@ -298,6 +271,27 @@ pub(crate) fn admit(
         .then_some(id)
     });
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    let mut missing_resource = None;
+    let mut delivery = None;
+    if live {
+        for row in &plan.resources {
+            let source = plan.str(row.source);
+            if crate::resource::sources::platform(plan, row)
+                || crate::world::resource(plan, row)
+                || crate::modules::resource(plan, row)
+                || crate::app_data::esm::resource(plan, row)
+                || plan.fetch_named(source).is_some()
+            {
+                continue;
+            }
+            let name = plan.str(row.name);
+            if source == exact_plan_analysis::delivery::SOURCE {
+                delivery.get_or_insert(name);
+                continue;
+            }
+            missing_resource.get_or_insert(name);
+        }
+    }
     let requirements = [
         (
             !standalone && crate::commands::selected(plan).root_font,
@@ -310,19 +304,9 @@ pub(crate) fn admit(
             None,
         ),
         (
-            live && plan.resources.iter().any(|r| {
-                !crate::resource::sources::platform(plan, r)
-                    && !crate::world::resource(plan, r)
-                    && !crate::modules::resource(plan, r)
-                    && !crate::app_data::esm::resource(plan, r)
-                    && !plan.fetches.iter().any(|f| {
-                        plan.str(plan.sources[f.source.0 as usize].name) == plan.str(r.source)
-                    })
-            }),
+            missing_resource.is_some(),
             "a resource answer or refresh",
-            plan.resources
-                .first()
-                .map(|r| Source::Declaration(plan.str(r.name))),
+            missing_resource.map(Source::Declaration),
         ),
         (
             clock::requirement(plan, snapshot).is_some(),
@@ -359,11 +343,29 @@ pub(crate) fn admit(
                 .insert(("plan:requirement".into(), d.message.clone(), None), d);
         }
     }
+    if let Some(name) = delivery {
+        let mut diagnostic = refusal(
+            STATIC,
+            format!("The web target does not support `exactDelivery()` for resource `{name}`"),
+            format!("Remove `{name}` and its reads from the web app, or build for a native host"),
+        );
+        match provenance::declared(map, name, app) {
+            Ok(range) => diagnostic.range = range,
+            Err(error) => diagnostic.message.push_str(&format!(". {error}")),
+        }
+        return Err(diagnostic.into());
+    }
     if crate::routes::enabled(plan) && !snapshot {
         crate::routes::admit(plan)
     } else {
         crate::url_inputs::admit(plan, map, app, snapshot)
     }
+}
+
+/// Whether the document changes without navigation input, so every route keeps the live
+/// session: a clock ticks, or the account's login can change.
+pub(crate) fn live(plan: &Plan) -> bool {
+    clock::enabled(plan) || auth::declared(plan)
 }
 
 pub(crate) fn account_sources(
@@ -372,22 +374,48 @@ pub(crate) fn account_sources(
     app: &Path,
     manifest: &serde_json::Value,
 ) -> Result<(), Box<Diagnostic>> {
+    // Without an account operation the page carries no account runtime and sends no cookie.
+    let Some(name) = plan.account_call() else {
+        return Ok(());
+    };
     if matches!(contract::web_auth(manifest), Ok(Some(_))) {
+        // The runtime sets the login generation itself, on requests whose answers it can check
+        // (LLP 1172.009 E5).
+        if plan.fetches.iter().any(|f| {
+            plan.fetch_parts(f.headers)
+                .any(|(name, _)| name.eq_ignore_ascii_case("Exact-Login"))
+        }) {
+            return Err(refusal(
+                STATIC,
+                "the `Exact-Login` header is reserved: `auth.web` sets it on every request to the page's origin",
+                "Remove the `Exact-Login` header from the source",
+            )
+            .into());
+        }
+        if manifest
+            .get("event_streams")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|streams| !streams.is_empty())
+        {
+            return Err(refusal(
+                STATIC,
+                "`event_streams` cannot confirm `Exact-Login`, which `auth.web` requires of every answer",
+                "Remove `event_streams`, or read the same data through a declared HTTP source",
+            )
+            .into());
+        }
         return Ok(());
     }
-    if let Some(name) = plan.account_call() {
-        let range = plan
-            .resources
-            .iter()
-            .find(|r| plan.str(r.source) == name)
-            .and_then(|r| {
-                provenance::declared(map, plan.str(r.name), app)
-                    .ok()
-                    .flatten()
-            });
-        return Err(account_refusal(&format!("`{name}`"), range).into());
-    }
-    Ok(())
+    let range = plan
+        .resources
+        .iter()
+        .find(|r| plan.str(r.source) == name)
+        .and_then(|r| {
+            provenance::declared(map, plan.str(r.name), app)
+                .ok()
+                .flatten()
+        });
+    Err(account_refusal(&format!("`{name}`"), range).into())
 }
 
 pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> Diagnostic {

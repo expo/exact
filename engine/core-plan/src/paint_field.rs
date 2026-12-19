@@ -1,6 +1,3 @@
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PaintField {
     Background,
@@ -54,11 +51,15 @@ impl PaintField {
                 | Self::TranslatePercent
                 | Self::TranslateZ
                 | Self::Background
+                | Self::AccentColor
+                | Self::GlassTint
+                | Self::Tint
                 | Self::PressOpacity
                 | Self::PressOpacityTo
                 | Self::PressScale
                 | Self::PressBackgroundColor
                 | Self::Border(_)
+                | Self::Shadows
                 | Self::ScrollEdgeEffect
                 | Self::ScrollEdgeHidden
         )

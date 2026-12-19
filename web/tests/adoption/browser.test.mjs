@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {observedBrowser as suiteBrowser} from './observed-browser.mjs';
 import {published as bytes, referencePublisher} from './sequences/reference.mjs';
-import {changeRead, kinds, publications, site} from './sites.mjs';
+import {activationScript, changeRead, kinds, publications, site} from './sites.mjs';
 
 const actions = ['type', 'twice', 'press', 'select', 'none'];
 const turns = ['accepted', 'refused', 'recovery', 'nested'];
@@ -207,6 +207,7 @@ async function runOnce(engine, row, mutate) {
       if (JSON.stringify(seen)!==JSON.stringify(want)) failures.push({name,seen,want});
     };
     for (const key of Object.keys(expected)) check(key, after[key], expected[key]);
+    if (row.nestedTurns) check('nested turns', await page.evaluate(()=>window.nestedTurns), row.nestedTurns);
     if (time === 'script' && typing && refusedBoot) {
       const model = await get('bound').evaluate(n => n.model);
       check('adopted model', model, 'a');
@@ -236,8 +237,7 @@ async function runOnce(engine, row, mutate) {
     }
     return failures;
   } finally {
-    origin.close();
-    await page.context().close();
+    await page.context().close().finally(origin.close);
   }
 }
 
@@ -253,6 +253,24 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     }
   }
 }
+
+for (const engine of ['chromium','firefox']) test(engine+'/release/Back activates before the import map', async () => {
+  const origin = site(published.dirs.get('split/release'), 'back-stream');
+  const page = await (await browserFor(engine, 'none')).newPage();
+  const map = page.locator('script[type="importmap"]');
+  try {
+    await page.goto(origin.url);
+    const original = await map.textContent();
+    await page.goto(origin.url+'outside');
+    await page.goBack({waitUntil:'commit'});
+    origin.release();
+    await page.waitForFunction(() => window.scriptArrived || document.querySelector('script[type="importmap"]'));
+    expect(await map.count()).toBe(0);
+    origin.finish();
+    await page.waitForLoadState();
+    expect(await map.textContent()).toBe(original);
+  } finally { await page.context().close().finally(origin.close); }
+});
 
 // The source already owns these three editors when the first destination is requested.
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
@@ -299,7 +317,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         expect([arrival, (await snapshot()).slice(0,5)]).toEqual([
           [third,third,model,model,'b',true,0,1,'backward'],[third,third,model,model,'b']]);
 
-      } finally { origin.close(); await page.context().close(); }
+      } finally { await page.context().close().finally(origin.close); }
     }, 10000);
   }
 }
@@ -334,7 +352,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await go('away');
       frames.push([await get('draft').inputValue(),await get('edited').textContent()]);
       expect(frames).toEqual([['k','k'],['m','m'],['m','m']]);
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
   });
 }
 
@@ -360,7 +378,7 @@ for (const engine of ['chromium','firefox']) for (const seeded of [false,true]) 
       expect(edit.hits()).toBe(1);
       expect(await frame()).toEqual(source);
     } else expect(await frame()).toEqual(['x',true,'a',...source.slice(3)]);
-  } finally { origin.close(); await page.context().close(); }
+  } finally { await page.context().close().finally(origin.close); }
 });
 
 for (const engine of ['chromium','firefox']) for (const mode of ['development','release']) {
@@ -390,24 +408,48 @@ for (const engine of ['chromium','firefox']) for (const mode of ['development','
       if(seeded)expect(calls).not.toBe(ordered);else expect(calls).toBe(ordered);
       if(!seeded)expect(await page.getByTestId('accepted-bound').textContent()).toBe('x');
       expect(edit.hits()).toBe(Number(seeded));
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
   });
 }
 
 const activationSeeds = [
-  ['keep the launch script during adoption','accepted','launchScript.remove();','queueMicrotask(()=>launchScript.remove());','resource'],
+  ['keep the launch script during adoption','accepted','launchScript.remove();','queueMicrotask(()=>launchScript.remove());','gated'],
   ['discard accepted input','accepted',"drain(verdict!=='Accepted');",'drain(true);'],
   ['deliver refused input','refused',"drain(verdict!=='Accepted');",'drain(false);'],
-  ['discard another turn','nested','catch(error){putBack(saved);','catch(error){drain(true);putBack(saved);'],
 ];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const [name,turn,needle,replacement,kind='routed'] of activationSeeds) test([engine,mode,'seed',name].join('/'), async () => {
     const edit = editSource(needle, replacement);
-    const failures = await run(engine,{kind,mode,time:'script',action:'type',turn,history:'none'},edit.apply);
+    const row = {kind,mode,time:'script',action:'type',turn,history:'none'};
+    if (kind === 'gated') {
+      const html = readFileSync(join(published.dirs.get(kind+'/'+mode), 'index.html'), 'utf8');
+      const before = html.slice(0, activationScript(html).start);
+      expect(before.includes('<script data-exact-route-requests>'), 'launch must precede activation in a separate script').toBe(true);
+      expect(await run(engine,row)).toEqual([]);
+    }
+    const failures = await run(engine,row,edit.apply);
     expect(edit.hits()).toBe(1);
-    expect(failures.map(f=>f.name)).toContain('edits');
+    const expected = turn === 'refused' ? 0 : 1;
+    expect(failures.find(f=>f.name==='edits')).toEqual({name:'edits',seen:1-expected,want:expected});
     if (engine === 'firefox' && name === 'deliver refused input') console.info(`seed refused: deliver refused input :: edits were delivered after refusal (${mode})`);
   });
+
+  test([engine,mode,'seed','discard another turn'].join('/'), async () => {
+    for (const seeded of [false,true]) {
+      const edit = editSource('if(cacheUndo){queueMicrotask(()=>turn(body));return;}',
+        `if(cacheUndo){${seeded ? 'drain(true);' : ''}queueMicrotask(()=>{
+          (window.nestedTurns ??= []).push({attempts:window.attempts,edits:window.deliveries(),verdict:turn(body)});
+        });return;}`);
+      const row = {kind:'routed',mode,time:'script',action:'type',turn:'nested',history:'none',
+        nestedTurns:[{attempts:1,edits:seeded ? 0 : 1,verdict:'CommitRefused'}]};
+      const failures = await run(engine,row,edit.apply);
+      expect(edit.hits()).toBe(1);
+      expect(failures).toEqual(seeded ? [
+        {name:'model',seen:'a',want:'x'},
+        {name:'edits',seen:0,want:1},
+      ] : []);
+    }
+  }, 12000);
 
   test([engine,mode,'seed','unbind an adopted field'].join('/'), async () => {
     for (const seeded of [false,true]) {
@@ -422,7 +464,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await page.waitForLoadState();
       expect([adoption.hits(),edit.hits()]).toEqual([1,Number(seeded)]);
       expect(await page.evaluate(()=>boundAtAdoption)).toBe(seeded?undefined:'a');
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
     }
   });
 }
@@ -442,7 +484,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         .toEqual(['abc','abc',true,0,2,'backward']);
       expect(await page.getByTestId('presses').textContent()).toBe('1');
       expect(await page.getByTestId('accepted-bound').textContent()).toBe('abc');
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
   });
 }
 
@@ -479,26 +521,55 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await button.click();
       expect(await count.textContent()).toBe(seeded ? '1' : '3');
       expect(edit.hits()).toBe(Number(seeded));
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
   });
 }
 
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
-  test([engine,mode,'resource refresh before activation'].join('/'), async () => {
-    const origin=site(published.dirs.get('feed/'+mode),'script');
-    const page=await (await browserFor(engine,'none')).newPage();
-    try {
-      await page.goto(origin.url,{waitUntil:'commit'});
-      await origin.requested;
-      const refresh=page.getByTestId('refresh');
-      await refresh.click();
-      await refresh.click();
-      expect(origin.counts().resources).toBe(0);
-      origin.release();
-      await page.waitForLoadState();
-      expect(await page.evaluate(()=>document.body.exact.work.length)).toBe(3);
-    } finally { origin.close(); await page.context().close(); }
-  });
+  // This fixture also aborts on pagehide in development. The suffix selects the abort in release().
+  const reload = mode === 'release' ? 'ask(0,true);' : 'forced.add(0);';
+  const afterAbort = mode === 'release' ? '' : '}for(const entry of wanted)';
+  const refreshCases = [
+    ['resource refresh before activation', ['default','abort','reload','abort','reload']],
+    ['seed/discard the second refresh', ['default','abort','reload'],
+      reload, `if(!window.refreshed){window.refreshed=true;${reload}}`],
+    ['seed/delay cancellation until after reload', ['default','reload','reload','abort','abort'],
+      'entry.controller.abort();' + afterAbort,
+      'queueMicrotask(()=>entry.controller.abort());' + afterAbort],
+  ];
+  for (const [name,sequence,needle,replacement] of refreshCases) {
+    test([engine,mode,name].join('/'), async () => {
+      const edit = needle && editSource(needle, replacement);
+      const origin = site(published.dirs.get('feed/'+mode),'script',edit?.apply);
+      const page = await (await browserFor(engine,'none')).newPage();
+      try {
+        // A refresh can abort the previous request before it reaches the server.
+        await page.addInitScript(() => {
+          const send = window.fetch;
+          window.requests = [];
+          window.fetch = function (url, options) {
+            const {cache, signal} = options ?? {};
+            requests.push({url, cache, aborted:signal?.aborted});
+            signal?.addEventListener('abort', () => requests.push('abort'), {once:true});
+            return send.call(this, url, options);
+          };
+        });
+        await page.goto(origin.url,{waitUntil:'commit'});
+        await origin.requested;
+        const refresh = page.getByTestId('refresh');
+        await refresh.click();
+        await refresh.click();
+        expect(origin.counts().resources).toBe(0);
+        expect(await page.evaluate(()=>requests)).toEqual([]);
+        origin.release();
+        await page.waitForLoadState();
+        if (edit) expect(edit.hits()).toBe(1);
+        const expected = sequence.map(event => event === 'abort'
+          ? event : {url:origin.url + 'list/feed', cache:event, aborted:false});
+        expect(await page.evaluate(()=>requests)).toEqual(expected);
+      } finally { await page.context().close().finally(origin.close); }
+    }, 12000);
+  }
 }
 
 // A text field read only by `change` keeps its document outside admission: an open change
@@ -555,7 +626,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         if (!back.cached && attempt<2) continue;
         expect(back).toEqual({cached:true,frame:['xy','xy',true,0,1],settled:['xy','xy']});
         break;
-      } finally { origin.close(); await page.context().close(); }
+      } finally { await page.context().close().finally(origin.close); }
     }
   },15000);
 }
@@ -563,9 +634,11 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const seeded of mode === 'release' ? [false,true] : [false]) test(
     [engine,mode,seeded ? 'seed/literal window drain' : 'literal window button'].join('/'), async () => {
-    const edit = editSource('if(e instanceof Event&&e.isTrusted&&target===n)', 'if(false)');
-    const counted = mode==='release' ? editSource('if(e instanceof Event&&e.isTrusted&&target===n)press(e)', 'if(e instanceof Event&&e.isTrusted&&target===n){window.delivered++;press(e)}') : editSource('action?.call(n,e);', 'if(action)window.delivered++;action?.call(n,e);');
-    const origin = site(published.dirs.get('literalMode/'+mode),'script',html=>seeded ? edit.apply(counted.apply(html)) : counted.apply(html));
+    const guard = 'if(t===n&&e instanceof Event&&e.isTrusted)';
+    const edit = mode === 'release'
+      ? editSource(guard + 'press(e);', (seeded ? 'if(false)' : guard) + '{window.delivered++;press(e);}')
+      : editSource('action?.call(n,e);', 'if(action)window.delivered++;action?.call(n,e);');
+    const origin = site(published.dirs.get('literalMode/'+mode),'script',edit.apply);
     const page = await (await browserFor(engine,'none')).newPage();
     try {
       await page.goto(origin.url,{waitUntil:'commit'});
@@ -588,9 +661,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       expect(await tuple()).toBe('density=compact');
       origin.release();
       await page.waitForLoadState();
+      expect(edit.hits()).toBe(1);
       expect(await tuple()).toBe(seeded ? 'density=compact' : 'density=roomy');
       expect(await page.evaluate(() => [window.delivered,window.nativeActivations])).toEqual([seeded ? 0 : 2,2]);
-      expect(edit.hits()).toBe(Number(seeded));
-    } finally { origin.close(); await page.context().close(); }
+    } finally { await page.context().close().finally(origin.close); }
   });
 }

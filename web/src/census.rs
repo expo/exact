@@ -117,6 +117,7 @@ pub(crate) struct Census {
     pub layout_defaults: crate::projection::styles::LayoutDefaults,
     pub editable_button_layout: bool,
     pub input: bool,
+    pub(crate) shared_buttons: BTreeSet<usize>,
     pub(crate) view_functions: crate::shapes::ViewFunctions,
     pub(crate) emitted_component_defs: BTreeSet<u32>,
     pub(crate) member_tables: Option<String>,
@@ -150,7 +151,6 @@ pub(crate) struct Census {
     pub pattern_cover: bool,
     pub development: bool,
     pub(crate) session_selection: bool,
-    pub(crate) visit_excluded: crate::visit_writes::Excluded,
     pub emitted_live: bool,
     pub live_style: bool,
     pub refusals: BTreeMap<(String, String, Option<CommandSite>), exact_diag::Diagnostic>,
@@ -448,6 +448,10 @@ impl Census {
             })
             .collect()
     }
+    pub(crate) fn shared_press(&mut self, site: usize, press: &str) -> String {
+        self.shared_buttons.insert(site);
+        self.view_functions.constant(press, None)
+    }
     pub fn one_handler(count: u32) -> Result<(), String> {
         if count > 1 {
             Err("one handler per node is required".into())
@@ -516,7 +520,6 @@ impl Census {
         false
     }
     pub fn plan(&mut self, plan: &Plan) {
-        self.visit_excluded.take();
         for node in plan.nodes.iter() {
             let dead = !plan.baked_site(&node) || crate::bindings::dead_length_site(plan, &node);
             for key in node

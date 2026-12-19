@@ -24,17 +24,32 @@ fn appearance_lease() -> Result<fs::File> {
     Ok(file)
 }
 
+// The shared fixture also runs on hosts that refuse scroll-snap-stop.
+const PAGING_FIXTURE: &str = concat!(
+    include_str!("../../../apps/apple-appearance/app.contract"),
+    r#"      scroll width=100 height=40 flex-shrink=0 scroll-snap-type="x mandatory" overflow-x="auto" overflow-y="hidden":
+        row width=500 height=40:
+          for i in range(5) key=i:
+            column width=100 height=40 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop=(stage == 0 || (stage == 1 && (i == 1 || i == 3)) ? "always" : "normal")
+"#
+);
+
 #[test]
 fn appearance_fixture_retires_the_four_style_refusals() {
-    let p = contract::compile_path(&root().join("apps/apple-appearance/app.contract")).unwrap();
-    assert!(exact_apple_tool::selection::appearance_effects(&p));
-    assert!(exact_apple_tool::selection::style_refusals(&p).is_empty());
+    for plan in [
+        contract::compile_path(&root().join("apps/apple-appearance/app.contract")).unwrap(),
+        contract::compile(PAGING_FIXTURE).unwrap(),
+    ] {
+        assert!(exact_apple_tool::selection::appearance_effects(&plan));
+        assert!(exact_apple_tool::selection::style_refusals(&plan).is_empty());
+    }
 }
 #[test]
 #[ignore = "compares UIKit appearance and snap delegates on an owned simulator"]
 fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result<()> {
     let _lease = appearance_lease()?;
     hourly::catalogue(true)?;
+    let path = appearance_source(PAGING_FIXTURE)?;
     let cases = [
         ("control", ""),
         ("css-alpha", "stage 0 alpha"),
@@ -54,13 +69,14 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
             (false, "release", &cases[..1]),
             (true, "development", &cases[..]),
         ] {
-            let product = build::build_app(
+            let product = build::build_app_from(
                 Options {
                     simulator: true,
                     development,
                     reference: false,
                 },
                 "apple-appearance",
+                &path,
             )?;
             device.install(&product)?;
             for &(seed, expected) in cases {
@@ -77,8 +93,14 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     row["comparisons"],
                     failures.len()
                 );
+                if seed == "css-snap" {
+                    for destination in [100, 300] {
+                        let wrong = format!("stage 0 page at {destination}.0 expected 200.0");
+                        assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
+                    }
+                }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 126, "{row}");
+                    assert_eq!(row["comparisons"], 141, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(
@@ -161,7 +183,7 @@ fn styled_labels_keep_their_hover_gate() -> Result<()> {
 #[ignore = "checks the UIKit hit target over a Tier-2 button label"]
 fn glyph_text_passes_hits_to_its_button_with_hover_and_visual_style() -> Result<()> {
     let _lease = appearance_lease()?;
-    let path = hover_source(include_str!("appearance/hover-button.contract"))?;
+    let path = appearance_source(include_str!("appearance/hover-button.contract"))?;
     let product = build::build_app_from(
         Options {
             simulator: true,
@@ -197,14 +219,17 @@ fn glyph_text_passes_hits_to_its_button_with_hover_and_visual_style() -> Result<
 }
 
 fn styled_hover_source() -> Result<PathBuf> {
-    hover_source(include_str!("appearance/hover.contract"))
+    appearance_source(include_str!("appearance/hover.contract"))
 }
 
-fn hover_source(fixture: &str) -> Result<PathBuf> {
-    let source = root().join("target/lane/styled-hover");
+fn appearance_source(fixture: &str) -> Result<PathBuf> {
+    let source = root().join("target/lane/appearance");
     fs::create_dir_all(&source).map_err(|error| error.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
-        .map_err(|error| error.to_string())?;
+    fs::copy(
+        root().join("apps/apple-appearance/app.json"),
+        source.join("app.json"),
+    )
+    .map_err(|error| error.to_string())?;
     let path = source.join("app.contract");
     fs::write(&path, fixture).map_err(|error| error.to_string())?;
     Ok(path)
@@ -215,6 +240,9 @@ mod gesture;
 
 #[path = "appearance/paint.rs"]
 mod paint;
+
+#[path = "appearance/glass_buttons.rs"]
+mod glass_buttons;
 
 #[test]
 #[ignore = "exercises SceneContent hitTest on navigation routes and modal sheets on an iOS simulator"]
@@ -237,7 +265,18 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 "#;
     let stubs_c = r#"#include "HitProbe.h"
 const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, size_t *n) {
-    (void)s; (void)t; (void)k; *n = 0; return (const uint8_t *)"";
+    (void)t;
+    if (k == 90 && *(const uint8_t *)s == 1) {
+        static const uint8_t links[] = "4:8:https://example.org/peak\n0:3:file:///tmp\n3:9876543210:https://example.org/\n";
+        *n = sizeof(links) - 1;
+        return links;
+    }
+    if (k == 90 && *(const uint8_t *)s == 2) {
+        static const uint8_t next[] = "4:8:https://example.org/trail\n";
+        *n = sizeof(next) - 1;
+        return next;
+    }
+    *n = 0; return (const uint8_t *)"";
 }
 "#;
     let id = "org.exact.scene-content-hit-probe".to_string();
@@ -275,6 +314,7 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
 
 typealias SceneScrollBase = SceneTapScroll
+typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
@@ -285,7 +325,30 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
     }
     return ScrollPolicyPan(target: nil, action: nil)
 }
-func syncBoxShadowTransformHook(_: SessionView, _: UInt32, _: CATransform3D) {}
+@MainActor func outerShadowLayers(_ view: SessionView, _ id: UInt32) -> [CALayer] {
+    if CommandLine.arguments.contains("--omit-fade-shadow") { return [] }
+    return view.shadows[id] ?? []
+}
+@MainActor func syncBoxShadowTransformHook(_ view: SessionView, _ id: UInt32, _ matrix: CATransform3D) {
+    if matrix.m43 != 0 && CommandLine.arguments.contains("--omit-translation-shadow") { return }
+    for shadow in view.shadows[id] ?? [] { shadow.transform = matrix }
+}
+final class TranslationLayer: CALayer {
+    var readsSinceWrite = 0
+    override var transform: CATransform3D {
+        get {
+            readsSinceWrite += 1
+            return super.transform
+        }
+        set {
+            super.transform = newValue
+            readsSinceWrite = 0
+        }
+    }
+}
+final class TranslationBox: UIView {
+    override class var layerClass: AnyClass { TranslationLayer.self }
+}
 func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
 func presentsTransforms(_: SessionView) -> Bool { true }
 
@@ -300,6 +363,14 @@ func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactScen
 func isSceneScrollSurface(_ view: UIView) -> Bool {
     view is SceneScroll && !CommandLine.arguments.contains("--scroll-surface-occludes")
 }
+@MainActor func hasMenuInteraction(_ view: UIView) -> Bool {
+    view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction }
+}
+final class MenuDelegate: NSObject, UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? { nil }
+}
 
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
     var count = 0
@@ -312,6 +383,7 @@ final class HoverEvent: UIEvent {
 }
 
 final class Snapshot {
+    let entries: [ExactSceneEntry] = []
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
     deinit { raw.deallocate() }
     var nodesMap: [UInt32: ExactSceneNode] = [:]
@@ -366,6 +438,12 @@ final class Snapshot {
     }
 }
 
+final class ProbeSheets {
+    func group(of nav: UINavigationController) -> UInt32? { nil }
+    let dismissalOwners: [UInt32: (UInt64, UInt32, UInt32)] = [:]
+    var navigation: [UInt32: UINavigationController] = [:]
+}
+
 final class DialogStub {
     func coversAccessibility(of controller: UIViewController?) -> Bool { false }
     func hostController() -> UIViewController? { nil }
@@ -380,6 +458,7 @@ func observeLaunchForeground(_ screen: ScreenController) {}
 typealias PlatformLabel = UILabel
 final class SessionView: UIView {
     var moves: [CGFloat] = []
+    var shadows: [UInt32: [CALayer]] = [:]
     let identity: UInt64
     var snapshot: Snapshot? = Snapshot()
     var views: [UInt32: UIView] = [:]
@@ -387,7 +466,10 @@ final class SessionView: UIView {
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
     var inkCache: [UInt64: UIColor] = [:]
     var paintOrderNodes = Set<UInt32>()
-    func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
+    func isNonInteractiveTextView(_ view: UIView) -> Bool {
+        if CommandLine.arguments.contains("--unconditional-label-gate") { return view is UILabel }
+        return view is UILabel && !hasMenuInteraction(view)
+    }
     func takePooledLayer() -> CALayer? { nil }
     func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }
     func frameLayer(_ layer: CALayer, _ rect: CGRect) { layer.frame = rect }
@@ -396,6 +478,10 @@ final class SessionView: UIView {
     }
     var navigation: [UInt32: UINavigationController] = [:]
     let dialogues = DialogStub()
+    let modals = ProbeSheets()
+    func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
+        fatalError("unexpected sheet dismissal")
+    }
     var started = false
 
     func dispose() {}
@@ -567,13 +653,30 @@ final class SessionView: UIView {
             s.reader = nil
             views.removeValue(forKey: id)
         }
-        style(id)
+        func showLinks(_ revision: UInt8) {
+            s.raw.storeBytes(of: revision, as: UInt8.self)
+            style(id)
+        }
+        func destination() -> String? {
+            (reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) as? URL)?.absoluteString
+        }
+        showLinks(1)
         check(!reader.isEditable && reader.isSelectable && !reader.isScrollEnabled, "unexpected editor or scroll owner")
         check(reader.contentInsetAdjustmentBehavior == .never && reader.textContainerInset == .zero
               && reader.textContainer.lineFragmentPadding == 0, "reader inset its own lines")
+        check(destination() == "https://example.org/peak", "missing reader link")
+        check(reader.textStorage.attribute(.link, at: 0, effectiveRange: nil) == nil, "unsafe reader link")
         reader.selectedRange = NSRange(location: 4, length: 8)
         style(id)
         check(reader.selectedTextRange.flatMap { reader.text(in: $0) } == "mountain", "restyle dropped the selected word")
+        showLinks(2)
+        check(destination() == "https://example.org/trail", "reader kept the old destination")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "changing the link lost selection")
+        showLinks(0)
+        check(destination() == nil, "reader kept a link after opt-out")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "opting out lost selection")
+        showLinks(1)
+        check(destination() == "https://example.org/peak", "reader did not restore the link")
         reader.isAccessibilityElement = false
         reader.accessibilityTraits = []
         resetRecycledParagraph(self, reader)
@@ -583,6 +686,7 @@ final class SessionView: UIView {
         reader.selectedRange = NSRange(location: 4, length: 8)
         s.readerText = "Two lakes"
         style(id)
+        check(reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) == nil, "stale link")
         check(reader.text == "Two lakes" && reader.selectedRange.length == 0 && reader.frame == frame,
               "replacing text kept the old range or moved the reader")
     }
@@ -645,6 +749,55 @@ final class SessionView: UIView {
         check(gradient.superlayer == nil, "none retained the gradient")
     }
 
+    private struct PoseDelta: SceneRevision {
+        let table: SceneArray
+        let row: UnsafeRawPointer
+        func rows(_ array: SceneArray, _ count: inout Int) -> UnsafeRawPointer? {
+            guard array == table else { return nil }
+            count = 1
+            return row
+        }
+    }
+
+    private func checkTranslation(_ check: (Bool, String) -> Void) {
+        let id: UInt32 = 89
+        let box = TranslationBox()
+        let surface = box.layer as! TranslationLayer
+        let shadow = CALayer()
+        views[id] = box
+        shadows[id] = [shadow]
+        defer {
+            retireTransform(id)
+            views.removeValue(forKey: id)
+            shadows.removeValue(forKey: id)
+            layers.removeValue(forKey: id)
+        }
+        let presenter = TransformHost.ensure(on: self)
+        func move(_ x: Float, _ y: Float, _ z: Float) {
+            var row = ExactSceneTransform()
+            row.node = id
+            row.scale = 1
+            row.tx = x
+            row.ty = y
+            row.tz = z
+            withUnsafePointer(to: &row) { p in
+                presenter.applyDelta(PoseDelta(table: .transforms, row: UnsafeRawPointer(p)), on: self)
+            }
+            check(surface.readsSinceWrite == 0, "translation read the layer transform back")
+            let target = CATransform3DMakeTranslation(CGFloat(x), CGFloat(y), CGFloat(z))
+            check(CATransform3DEqualToTransform(surface.transform, target), "translation missed the view")
+            check(CATransform3DEqualToTransform(shadow.transform, target), "translation missed the shadow")
+            if let paint = layers[id] {
+                check(CATransform3DEqualToTransform(paint.transform, target), "translation missed the paint")
+            }
+        }
+        move(-2, 3, 0)
+        layers[id] = CALayer()
+        move(0, 0, 0.5)
+        move(0, 0, 0)
+        check(!presenter.release(id), "identity kept the translation active")
+    }
+
     private func checkScalePivot(_ s: Snapshot, _ check: (Bool, String) -> Void) {
         let id: UInt32 = 88
         let box = UIView(frame: CGRect(x: 0, y: 0, width: 240, height: 80))
@@ -689,6 +842,17 @@ final class SessionView: UIView {
         check(box.layer.animation(forKey: "exact.transform.translation.x") == nil,
               "resizing started a second scale transition")
 
+        row.transitions = 128
+        row.axis_z = 1
+        row.rotate_timing.duration = 0.25
+        present(1)
+        row.angle = 90
+        present(1)
+        let turn = box.layer.animation(forKey: "exact.transform.rotation.z") as? CABasicAnimation
+        check((turn?.fromValue as? NSNumber)?.doubleValue == 0, "rotation missed the initial angle")
+        check((turn?.toValue as? NSNumber)?.doubleValue == Double.pi / 2, "rotation needs radians")
+        row.angle = 0
+
         let name = "exact.backgroundColor"
         let red = UIColor.red.cgColor
         let blue = UIColor.blue.cgColor
@@ -723,6 +887,7 @@ final class SessionView: UIView {
               "changing the paint owner restarted the background clock")
         check(backing.animation(forKey: name) == nil, "the pooled layer kept its clock")
         row.background_timing.duration = 0
+        row.background_timing.curve = .max
         present(1)
         check(box.layer.animation(forKey: name) == nil, "none left a background clock")
         box.layer.speed = 1
@@ -768,17 +933,9 @@ final class SessionView: UIView {
               "first gesture sample lost the opacity")
         check(shadow.affineTransform() == pose,
               "outer shadow missed the first gesture sample")
-        struct Removal: SceneRevision {
-            let row: UnsafeRawPointer
-            func rows(_ array: SceneArray, _ count: inout Int) -> UnsafeRawPointer? {
-                guard array == .removals else { return nil }
-                count = 1
-                return row
-            }
-        }
         var removal = ExactSceneRemoval(key: UInt64(id), table: SceneTable.transform.rawValue)
         withUnsafePointer(to: &removal) { pointer in
-            presenter.applyDelta(Removal(row: UnsafeRawPointer(pointer)), on: self)
+            presenter.applyDelta(PoseDelta(table: .removals, row: UnsafeRawPointer(pointer)), on: self)
         }
         CATransaction.flush()
         check(shadow.draws == 1, "gesture shadow did not draw with the frame")
@@ -830,6 +987,39 @@ final class SessionView: UIView {
             style(id)
         }
 
+        // The highlight is transparent until a drag enters. Its outer shadows are siblings.
+        let outer = [CALayer(), CALayer()]
+        shadows[id] = outer
+        let fadeKey = "exact.opacity"
+        row.transitions = 2
+        row.opacity_timing.duration = 0.15
+        s.transform = row
+        presenter.sync(id, on: self)
+        func highlight(_ opacity: Float) {
+            effect.opacity = opacity
+            s.effects[id] = effect
+            applyNativeAppearance(id)
+            presenter.finish(in: self)
+        }
+        highlight(0)
+        let hidden = outer.allSatisfy { $0.opacity == 0 }
+        highlight(0.75)
+        let shown = outer.allSatisfy { $0.opacity == 0.75 }
+        let clock = box.layer.animation(forKey: fadeKey) as? CABasicAnimation
+        presenter.finish(in: self)
+        let follows = outer.allSatisfy { l in
+            let fade = l.animation(forKey: fadeKey) as? CABasicAnimation
+            return fade != nil && fade?.beginTime == clock?.beginTime &&
+                fade?.duration == clock?.duration && (fade?.toValue as? NSNumber)?.doubleValue == 0.75
+        }
+        _ = presenter.release(id)
+        check(hidden && shown && follows && outer.allSatisfy { $0.animation(forKey: fadeKey) == nil },
+              "the outer shadows did not follow the highlight opacity")
+        shadows.removeValue(forKey: id)
+        s.effects.removeValue(forKey: id)
+        applyNativeAppearance(id)
+        row.transitions = 1
+
         // An action can remove a transition on its very first movement.
         row.touch_action = 4 | 8
         s.transform = row
@@ -862,8 +1052,10 @@ final class SessionView: UIView {
             return
         }
 
+        checkTranslation(check)
         checkParagraph(s, check)
         checkGradient(s, check)
+        if CommandLine.arguments.count == 1 { checkVoice(s, check) }
         checkScalePivot(s, check)
         checkScrollHits(window, s, check)
 
@@ -962,6 +1154,55 @@ final class SessionView: UIView {
         let hitRouteUnder = window.hitTest(center(of: rHover, in: window), with: nil)
         check(hitRouteUnder === rUnder || hitRouteUnder?.isDescendant(of: rUnder) == true,
               "route hover UILabel swallowed touch instead of hitting button behind: got \(String(describing: hitRouteUnder))")
+        let menuDelegate = MenuDelegate()
+        let plainLabel = UILabel(frame: rUnder.frame)
+        plainLabel.tag = 18; plainLabel.text = "Plain Menu"
+        s.add(18, parent: 10, kind: .text, flags: 0, frame: plainLabel.frame, opacity: 1, interactive: 1)
+        views[18] = plainLabel; routeContent.addSubview(plainLabel)
+        let menuBox = SceneBox(frame: rUnder.frame)
+        menuBox.host = self; menuBox.tag = 19
+        s.add(19, parent: 10, kind: .box, flags: 0, frame: menuBox.frame, opacity: 1, interactive: 1)
+        views[19] = menuBox; routeContent.addSubview(menuBox)
+        for (kind, makeMenu): (String, () -> UIInteraction) in [
+            ("edit", { UIEditMenuInteraction(delegate: nil) }),
+            ("context", { UIContextMenuInteraction(delegate: menuDelegate) }),
+        ] {
+            for (tag, target, name, baseFlags): (UInt32, UIView, String, UInt32) in [
+                (15, rHover, "hover label", SceneFlag.nativeHover),
+                (18, plainLabel, "plain label", 0),
+                (19, menuBox, "box", 0),
+            ] {
+                let isBox = target is SceneBox
+                plainLabel.isHidden = target !== plainLabel
+                menuBox.isHidden = target !== menuBox
+                rHover.isHidden = target !== rHover
+                s.nodesMap[tag]?.flags = baseFlags
+                s.effects[tag]?.interactive = 1
+                applyNativeAppearance(tag)
+                let pt = center(of: target, in: window)
+                check(window.hitTest(pt, with: nil) === rUnder, "\(name) blocked button before \(kind) menu")
+                let menu = makeMenu()
+                target.addInteraction(menu)
+                applyNativeAppearance(tag)
+                check(window.hitTest(pt, with: nil) === target, "\(name) with \(kind) menu lost touch hit")
+                s.effects[tag]?.interactive = 0
+                applyNativeAppearance(tag)
+                check(window.hitTest(pt, with: nil) === rUnder, "\(name) with interactive=0 and \(kind) menu stole touch")
+                s.effects[tag]?.interactive = 1
+                s.nodesMap[tag]?.flags = baseFlags | SceneFlag.disabled
+                applyNativeAppearance(tag)
+                check(window.hitTest(pt, with: nil) === rUnder, "disabled \(name) with \(kind) menu stole touch")
+                s.nodesMap[tag]?.flags = baseFlags
+                target.removeInteraction(menu)
+                applyNativeAppearance(tag)
+                check(window.hitTest(pt, with: nil) === rUnder, "\(name) kept stealing touch after removing \(kind) menu")
+                if !isBox && baseFlags == 0 {
+                    check(!target.isUserInteractionEnabled, "plain label kept interaction enabled after removing \(kind) menu")
+                }
+            }
+        }
+        plainLabel.removeFromSuperview(); menuBox.removeFromSuperview(); rHover.isHidden = false
+        withExtendedLifetime(menuDelegate) {}
         let hitRouteRestored = window.hitTest(center(of: rRestored, in: window), with: nil)
         check(hitRouteRestored === rRestored || hitRouteRestored?.isDescendant(of: rRestored) == true,
               "route pointer-events:auto child inside pointer-events:none parent unhittable: got \(String(describing: hitRouteRestored))")
@@ -973,12 +1214,17 @@ final class SessionView: UIView {
         sheetContent.tag = 20
         sheetContent.backgroundColor = .systemBackground
         sheetVC.view = sheetContent
-        sheetVC.modalPresentationStyle = .pageSheet
+        let sheet = UINavigationController(rootViewController: sheetVC)
+        sheet.setNavigationBarHidden(true, animated: false)
+        sheet.modalPresentationStyle = .pageSheet
+        modals.navigation[1] = sheet
         s.add(20, parent: -1, kind: .box, flags: 0, frame: bounds)
         let (sBtn, sField, sLink, sUnder, sHover, _, sRestored) = mountControls(in: sheetContent, base: 20, s: s)
 
-        rootVC.present(sheetVC, animated: false) {
+        check(published().contains(rBtn), "an unpresented sheet hid the route")
+        rootVC.present(sheet, animated: false) {
             window.layoutIfNeeded()
+            check(published().isEmpty, "the sheet exposed its presenter to accessibility")
             check(!sheetContent.isDescendant(of: self), "sheet setup: expected sheet outside SessionView")
             let hitSheetBtn = window.hitTest(self.center(of: sBtn, in: window), with: nil)
             check(hitSheetBtn === sBtn || hitSheetBtn?.isDescendant(of: sBtn) == true,
@@ -995,7 +1241,10 @@ final class SessionView: UIView {
             let hitSheetRestored = window.hitTest(self.center(of: sRestored, in: window), with: nil)
             check(hitSheetRestored === sRestored || hitSheetRestored?.isDescendant(of: sRestored) == true,
                   "sheet pointer-events:auto child unhittable: got \(String(describing: hitSheetRestored))")
-            self.writeResult(failures)
+            sheet.dismiss(animated: false) {
+                check(published().contains(rBtn), "the dismissed sheet hid the route")
+                self.writeResult(failures)
+            }
         }
     }
 
@@ -1076,6 +1325,18 @@ final class SessionView: UIView {
                 .display()
                 .to_string(),
             root()
+                .join("apple/swift/ScrollButton.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphStorage.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphLinks.swift")
+                .display()
+                .to_string(),
+            root()
                 .join("apple/selection/SelectableParagraph.swift")
                 .display()
                 .to_string(),
@@ -1118,6 +1379,10 @@ final class SessionView: UIView {
                 .join("apple/swift/GestureScroll.swift")
                 .display()
                 .to_string(),
+            root()
+                .join("apple/tool/tests/appearance/TransitionChoices.swift")
+                .display()
+                .to_string(),
             dir.join("Probe.swift").display().to_string(),
             stub_obj.display().to_string(),
             "-o".into(),
@@ -1157,12 +1422,27 @@ final class SessionView: UIView {
                 serde_json::json!(["gesture drew before the rest of the frame"]),
             ),
             (
+                &["--omit-fade-shadow"][..],
+                serde_json::json!(["the outer shadows did not follow the highlight opacity"]),
+            ),
+            (
+                &["--omit-translation-shadow"][..],
+                serde_json::json!(["translation missed the shadow"]),
+            ),
+            (
                 &["--omit-gesture-shadow"][..],
                 serde_json::json!(["outer shadow missed the first gesture sample"]),
             ),
             (
                 &["--scroll-surface-occludes"][..],
                 serde_json::json!(["front scroller hides overflowing control behind it"]),
+            ),
+            (
+                &["--unconditional-label-gate"][..],
+                serde_json::json!([
+                    "plain label with edit menu lost touch hit",
+                    "plain label with context menu lost touch hit",
+                ]),
             ),
         ] {
             let _ = fs::remove_file(device.documents(&product)?.join("result.json"));

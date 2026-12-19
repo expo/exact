@@ -27,6 +27,22 @@ fn compile_with_sites(
     contract_lower::lower_all(&checked, &analysis, None, mapped, Profile::Web, None)
 }
 
+#[test]
+fn omitted_style_prop_costs_no_plan_bytes() {
+    let plan = |props: &str, styles: &str| {
+        let source = format!(
+            "component App:\n  view:\n    Label()\ncomponent Label({props}):\n  view:\n    text \"Ready\" {styles}\n"
+        );
+        compile(&source, false).unwrap().encode()
+    };
+    let fixed = plan("", r#"color="-exact-label" color-scheme="dark""#);
+    let optional = plan(
+        "ink: string? = none",
+        r#"color=(ink ?? "-exact-label") color-scheme=(match ink { case some(_) => none, case none => "dark" })"#,
+    );
+    assert!(fixed == optional, "an omitted ink changed the plan");
+}
+
 const SVG: &str = "svg width=32 height=32\n      ";
 const FILTER: &str = "svg width=32 height=32\n      defs\n        filter id=\"effect\"\n          ";
 const SVG_WORDS: &[(&str, &str, &str, &str)] = &[
@@ -84,18 +100,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "c537842f8833e4ceaac6e843ed52aec7430d32a57720612110af210404874e60",
-    "d4f64e66d0733fe397d8b2793d854f4e7f48fe8abeb75c26e6fee356ffcdfb84",
-    "7ec024ffeabf901c951f0aea10dea7d121900aa0d02db570c16710c269ceecf1",
-    "bcea56eab8065bdf51ad3da13b474fb9177b32116a645f523997d50198994d0d",
-    "c2ef29bb63c8579a00b7272186193bfaedb9e034bc980ca14c6f099dbceb6afb",
-    "056225505ec9ed4e976510a4c4bf260b27eec53cbceac28c8e78881eed85f57b",
-    "ef2c85c5177cba8264e65736632985242c311b0b19437935efaf9c0b08f64e02",
-    "fce4af5973d18d263f76cc04c42271f7d950142adbf6c79318fdfab5ce5c7da5",
-    "795763176cf12697d6e9d11f172b3df1f245dd96323d963930de7341e9b1be3a",
-    "06af7e814132d156761d5cc60692d71d8c1b02c7fd6cc2ec7c0930d5ed603cff",
-    "2f6c6ecaf96c172be49db0cf5e6f0a1a4c07c3d27f18ef4fe82f5e44129485fb",
-    "317e3e2eac5006194763c36169864dd549670abdb3478cb70d797ef35cd86ade",
+    "935b33607ebd95e00723cdc17e65da39641ef43f4b55539d17c7251c292661a9",
+    "f746dec5418a4f140dc74af492ec191e7ad9dfd9e4a0417b3286c5b0fa79a79b",
+    "ef717626b3b60bcc6629ded156ad07ab942b079f35afaa473494370aed537a77",
+    "983d21bed66495298147a07abaac855ae9ba1579e5372b00453db142a84e8789",
+    "27f73b8502f58eb2ca0c9babd5c87e07f1fc0a0817ffb9a5ac4287da8efb5949",
+    "6859a0c41a4b23a798d200a3bbbbbc773403af8e8ba67da1b1b49e86978f46fc",
+    "8e1d41e4f0547cfe4499a4746eb1d8abf4f00305c9ea0a4b0c60de61ede01b5b",
+    "b483336d083bb8f2e0b9a5a9b3d4705f8f17cf30364307a56c909797749c9825",
+    "1b9f1f7fac040286cb72b495ebd6bf9788c678e6274d20eb47dc5cbce9c55569",
+    "7d2dcda9c4cb946affa577d41de28ee517677176493a11d5ca35d9cc051bca7b",
+    "ed55dd0abb322a9f2274ccb88355a372eca34f665e61292025e7fc116e2758cb",
+    "bc9e391779cc916fc382f5da7f79908812c98b2cefdde234bd6ca711c5351c46",
 ];
 
 #[test]
@@ -128,7 +144,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "b40187e0f8bc0f69d3dd7a53f83e93e9042d672d7f8703d82330074e9d099d62",
+            "e4351d4d7f237fc5b533e8d012df32459fe2a176a60b08d71b41293e475df859",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -339,7 +355,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "fc154339087a0d574eff854025bf385597636b6fac9029e4e5e3353e83153426";
+const OWN_ROWS_DIGEST: &str = "eeea43d2a65533f9b21172b8966faca9c6a877e99b214be31df4c5dcfce05557";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -396,6 +412,40 @@ fn a_lists_projection_is_its_list_style() {
     }
 }
 
+#[test]
+fn grouped_reorder_advice_offers_two_forms_that_compile() {
+    let source = r#"component App
+  state rows = ["a", "b"]
+  state moved = ""
+  action drop(item: string, before: option<string>)
+    moved = item
+  view
+    list id="items" height=200 listStyle="inset-grouped" reorderdrop=drop
+      section
+        for item in rows key=item
+          row reorderFor="items"
+            text item
+"#;
+    let errors = compile(source, false).unwrap_err();
+    let error = &errors[0];
+    assert_eq!(error.id, "lower-reorder-collection");
+    for hint in [
+        "remove `reorderdrop` and `reorderFor`",
+        "flat `list virtualized=true` without `listStyle` or `section`",
+        "one direct `for` keyed by a string",
+    ] {
+        assert!(error.message.contains(hint), "{error}");
+    }
+    let grouped = source
+        .replace(" reorderdrop=drop", "")
+        .replace(r#" reorderFor="items""#, "");
+    compile(&grouped, false).unwrap();
+    let flat = source
+        .replace(r#"listStyle="inset-grouped""#, "virtualized=true")
+        .replace("      section\n", "");
+    compile(&flat, false).unwrap();
+}
+
 /// The press fixtures moved from `-exact-press-scale` to `:active` `scale`,
 /// each with the plan the base control's build of its old spelling encoded:
 /// the `:active` part written where the old row stood among the node's rows
@@ -404,22 +454,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "252ea0fee36f860b6ff38eacff79ce790060608d762e683a9c32391b3b853c32",
+        "b3a47078487d95e9c4b61653be9c882706791af54cdd03f51f4e760a9433c093",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "2cb1c7fdfc26cafa65dddfda0bec3dfa8d0aac5be89ce3efd2b6c09b481c7e2e",
+        "32efd87cd30b34fae2364efb03b488c5595d380117ae415bea3b9deb5d726c2a",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "d57116bb1b6bdc1ac04f99274260df4c67013009901b3d1db4f34211a5f220f7",
+        "710fde1859236c9ac407f399d4def527af23ee6e3409dcf126b0823790d1aa1c",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "d3ff4e1f60ae2ed3ded2b25072adcafe49fd14d87b539c7536cbfda802bf4b03",
+        "dd4577c8220cfba4fb5945f7fb3b203f5af528214ea15e0aeb451e695946cbfd",
     ),
 ];
 

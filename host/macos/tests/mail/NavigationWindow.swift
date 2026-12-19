@@ -101,6 +101,53 @@ extension ExactMacAppDelegate {
         fatalError("detail did not scroll")
       }
       let rev = host.snapshot!.header.revision
+      let pauseButton = host.views[find("pause")!]!
+      let editButton = host.views[find("edit")!]!
+      func checkTabClearance() {
+        let top = pane.safeAreaInsets.top
+        let saved = pane.contentView.bounds.origin
+        let y = pauseButton.convert(pauseButton.bounds, to: pane.flippedDoc).minY
+        pane.moveClip(to: CGPoint(x: 0, y: y - top / 2))
+        func edge() -> CGFloat { pauseButton.convert(pauseButton.bounds, to: pane).minY }
+        guard top > 0, edge() < top else { fatalError("Pause should start under the toolbar") }
+        for live in [true, false] {
+          pane.isLiveScrolling = live
+          precondition(window.makeFirstResponder(editButton))
+          let before = edge()
+          window.selectKeyView(preceding: editButton)
+          guard window.firstResponder === pauseButton, abs(edge() - (live ? before : top)) <= 0.5
+          else { fatalError("Shift-Tab left Pause at \(edge()) under \(top) points of toolbar") }
+        }
+        let visible = pane.contentView.bounds.origin
+        window.selectKeyView(following: pauseButton)
+        precondition(
+          window.firstResponder === editButton && pane.contentView.bounds.origin == visible)
+        window.selectKeyView(preceding: editButton)
+        window.selectKeyView(preceding: pauseButton)
+        guard let draft = host.views[find("draft")!] as? SceneTextAreaScroll,
+          window.firstResponder === draft.textArea,
+          abs(draft.convert(draft.bounds, to: pane).minY - top) <= 0.5
+        else { fatalError("Shift-Tab did not expose the draft below the toolbar") }
+        func draftTop() -> CGFloat { draft.convert(draft.bounds, to: pane).minY }
+        func send(_ command: String) {
+          precondition(host.performAccessiblePress(find(command)!))
+          until(command) { window.firstResponder === draft.textArea && macEditsSettled(host) }
+        }
+        for command in ["focus-draft", "select-draft"] {
+          precondition(window.makeFirstResponder(host))
+          pane.moveClip(to: saved)
+          precondition(draftTop() < top)
+          send(command)
+          guard abs(draftTop() - top) <= 0.5 else {
+            fatalError("\(command) left the draft at \(draftTop()) under a \(top) point toolbar")
+          }
+          pane.moveClip(to: saved)
+          send("focus-draft")
+          precondition(pane.contentView.bounds.origin == saved, "repeat focus reclaimed a scroll")
+        }
+        precondition(window.makeFirstResponder(host))
+        pane.moveClip(to: saved)
+      }
       for fixed in [true, false] {
         guard host.performAccessiblePress(find("toggle")!) else { fatalError("toggle refused") }
         until("change padding source") {
@@ -111,6 +158,7 @@ extension ExactMacAppDelegate {
           reading.credit.top == (fixed ? 0 : 32),
           abs(pane.flippedDoc.convert(NSPoint.zero, to: nil).y - position) <= 0.5
         else { fatalError("padding change replaced the scene, scroll view or row position") }
+        checkTabClearance()
       }
       if visit == 1 {
         guard host.performAccessiblePress(find("hold")!) else { fatalError("minimum refused") }
@@ -289,32 +337,43 @@ extension ExactMacAppDelegate {
     guard let order = mounted("reorder"), let first = mounted("first"), let last = mounted("last"),
       let inline = mounted("inline-back")
     else { fatalError("missing Tab controls") }
+    func stroke(
+      _ text: String, _ code: UInt16, _ target: NSWindow, _ modifiers: NSEvent.ModifierFlags = []
+    ) -> NSEvent {
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: modifiers,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
+        keyCode: code)!
+    }
+    func sendKey(
+      _ text: String, code: UInt16, to target: NSWindow, modifiers: NSEvent.ModifierFlags = []
+    ) {
+      target.sendEvent(stroke(text, code, target, modifiers))
+    }
     func checkOrder(_ ranked: Bool) {
       // A new window or a removed editor can leave either responder at the root.
       for origin in [host, nil] {
         precondition(window.makeFirstResponder(origin))
-        let key = ranked ? "\t" : "\u{19}"
-        let tab = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: ranked ? [] : .shift,
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
-          keyCode: 48)!
-        window.sendEvent(tab)
-        guard window.firstResponder === (ranked ? first : last) else {
-          fatalError(
-            "Tab from \(String(describing: origin)), ranked=\(ranked) reached \(String(describing: window.firstResponder))"
-          )
-        }
+        sendKey(ranked ? "\t" : "\u{19}", code: 48, to: window, modifiers: ranked ? [] : .shift)
+        let target = ranked ? first : last
+        precondition(window.firstResponder === target, "wrong Tab destination from the root")
         precondition(window.makeFirstResponder(origin))
         if ranked {
           window.selectNextKeyView(nil)
         } else {
           window.selectPreviousKeyView(nil)
         }
-        precondition(window.firstResponder === (ranked ? first : last))
+        precondition(window.firstResponder === target)
       }
       let expected = ranked ? [first, order, last] : [order, first, last]
-      if ranked { precondition(host.nextKeyView === first) }
+      if ranked {
+        precondition(host.nextKeyView === first)
+      } else {
+        precondition(window.makeFirstResponder(host))
+        window.selectKeyView(preceding: host)
+        precondition(window.firstResponder === last)
+      }
       for (left, right) in zip(expected, expected.dropFirst()) {
         guard left.nextKeyView === right && right.previousKeyView === left else {
           fatalError("wrong Tab order with ranked=\(ranked)")
@@ -382,10 +441,6 @@ extension ExactMacAppDelegate {
           && editor.bounds.size == size
       }
     }
-    func report(_ content: AppRoutePane?) {
-      host.routeOwners.update(host, owner, content: content)
-      host.take()
-    }
     for (local, parent) in [(CGFloat(22), CGFloat(0)), (22, 84), (0, 84), (35, 0)] {
       pane.additionalSafeAreaInsets = NSEdgeInsets(top: local, left: 0, bottom: 0, right: 0)
       paneWindow.layoutIfNeeded()
@@ -401,10 +456,36 @@ extension ExactMacAppDelegate {
       host.take()
       precondition(host.snapshot!.header.revision == revision)
     }
-    report(nil)
+    for cover in [false, true] {
+      precondition(host.performAccessiblePress(find("sheet-fit")!))
+      until("sheet follows cover \(cover)") {
+        window.styleMask.contains(.fullSizeContentView) == cover
+          && editor.frame == (cover ? pane.bounds : pane.safeAreaRect)
+      }
+      precondition(editor.window === paneWindow && pane.safeAreaInsets.top == 35)
+    }
+    // Drive the mounted report manually for one withdrawal. Otherwise a queued
+    // layout can supply a fresh measurement before the worker publishes the clear.
+    let automatic = pane.onLayout
+    pane.onLayout = nil
+    until("finish pending sheet measurements") { !host.routeSheets.probePending }
+    host.reportRoute(owner, content: nil)
     checkEdges(host.safeAreaInsets.top, host.bounds.size)
-    report(pane)
+    precondition(editor.superview === pane && editor.window === paneWindow)
+    pane.onLayout = automatic
+    pane.needsLayout = true
+    paneWindow.layoutIfNeeded()
     checkEdges(pane.safeAreaInsets.top, allocation.size)
+
+    // On release, detach before clearing so a deferred report loses its owner.
+    precondition(host.detachRoute(owner, from: pane))
+    host.reportRoute(owner, content: nil)
+    checkEdges(host.safeAreaInsets.top, host.bounds.size)
+    precondition(editor.window === window)
+    precondition(host.attachRoute(owner, to: pane))
+    host.reportRoute(owner, content: pane)
+    checkEdges(pane.safeAreaInsets.top, allocation.size)
+    precondition(editor.window === paneWindow)
     var stale = owner
     stale.generation &+= 1
     precondition(!host.detachRoute(stale, from: pane))
@@ -456,20 +537,6 @@ extension ExactMacAppDelegate {
     expectMore("DMSKU")
     paneWindow.becomeKey()
     func labels() -> [String] { paneWindow.toolbar?.items.map(\.label) ?? [] }
-    func stroke(
-      _ text: String, _ code: UInt16, _ target: NSWindow, _ modifiers: NSEvent.ModifierFlags = []
-    ) -> NSEvent {
-      NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: modifiers,
-        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
-        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false,
-        keyCode: code)!
-    }
-    func sendKey(
-      _ text: String, code: UInt16, to target: NSWindow, modifiers: NSEvent.ModifierFlags = []
-    ) {
-      target.sendEvent(stroke(text, code, target, modifiers))
-    }
     func checkKeys(_ expected: String) {
       until("sheet keys \(expected)") {
         find("sheet-keys").flatMap { host.snapshot?.text($0) } == expected
@@ -630,8 +697,114 @@ extension ExactMacAppDelegate {
         precondition(
           choices.contentView.bounds.origin == origin, "sheet moved the reading position")
       }
+      // Keep the row in place across the padding minimum. Only a reader
+      // already at the end follows the end as the window changes height.
+      let clip = choices.contentView
+      let end = clip.scrollRange.maxY
+      let initial = content.bounds.size
+      for start in [CGFloat(0), end - 4, end, origin.y] {
+        clip.scroll(to: CGPoint(x: 0, y: start))
+        choices.reflectScrolledClipView(clip)
+        for (depth, shrink) in [(CGFloat(124), CGFloat(0)), (160, 48), (82, 16), (0, 0)] {
+          let size = CGSize(width: initial.width, height: initial.height - shrink)
+          options.setContentSize(size)
+          content.additionalSafeAreaInsets = NSEdgeInsets(top: depth, left: 0, bottom: 0, right: 0)
+          let padding = max(96, depth)
+          until("sheet top padding \(padding) for \(depth)") {
+            options.layoutIfNeeded()
+            let value = clearance(host.snapshot!.header.revision, id)
+            return choices.bounds.size == size && value?.padding.top == Float(padding)
+              && value?.credit.top == Float(depth)
+              && choices.scrollerInsets.top == depth && choices.contentInsets.top == 0
+          }
+          let shift = padding - 96
+          precondition(
+            clip.scrollRange.maxY == end + shift + shrink,
+            "sheet range \(clip.scrollRange) at \(depth)")
+          let expected = start == end ? clip.scrollRange.maxY : start == 0 ? 0 : start + shift
+          precondition(
+            clip.bounds.minY == expected,
+            "sheet at \(depth) moved \(start) to \(clip.bounds.minY), expected \(expected)")
+        }
+      }
+      let windowTop = host.safeAreaInsets.top
+      for visible in [false, true] {
+        documentToolbar?.isVisible = visible
+        until("document toolbar visibility \(visible) under nested sheet") {
+          guard let global = find("options-window-top").flatMap({ host.snapshot?.node($0) })
+          else { return false }
+          let top = host.safeAreaInsets.top
+          return (visible ? top == windowTop : top < windowTop) && CGFloat(global.height) == top
+        }
+        precondition(window.toolbar === documentToolbar && options.sheetParent === paneWindow)
+        precondition(choices.contentView.bounds.origin == origin && choices.scrollerInsets.top == 0)
+        precondition(pane.safeAreaInsets.top == 23)
+      }
     }
     checkSheetScroll()
+    let child = options.contentView!
+    let nestedEdges = NSEdgeInsets(top: 31, left: 17, bottom: 9, right: 13)
+    child.additionalSafeAreaInsets = nestedEdges
+    options.layoutIfNeeded()
+    until("nested sheet clearance") {
+      (mounted("options-list") as? SceneScrollView)?.scrollerInsets.top == 31
+    }
+    precondition(NSEdgeInsetsEqual(child.safeAreaInsets, nestedEdges))
+    precondition(pane.safeAreaInsets.top == 23)
+    for cover in [false, true] {
+      precondition(host.performAccessiblePress(find("options-fit")!))
+      until("nested sheets follow cover \(cover)") {
+        options.layoutIfNeeded()
+        return window.styleMask.contains(.fullSizeContentView) == cover
+          && mounted("page")?.frame == (cover ? pane.bounds : pane.safeAreaRect)
+          && mounted("options")?.frame == (cover ? child.bounds : child.safeAreaRect)
+      }
+      precondition(options.sheetParent === paneWindow && paneWindow.sheetParent === window)
+      let scroll = mounted("options-list") as! SceneScrollView
+      let button = mounted("options-fit")!
+      let screenFrame = options.convertToScreen(button.convert(button.bounds, to: nil))
+      let hit = host.contentHit(
+        at: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil))
+      precondition(
+        scroll.contentView.scrollRange.width == 0, "vertical sheet gained sideways travel")
+      precondition(scroll.contentView.scrollPosition.y == 160, "fit moved the reader")
+      precondition(scroll.scrollerInsets.left == (cover ? nestedEdges.left : 0))
+      precondition(scroll.scrollerInsets.right == (cover ? nestedEdges.right : 0))
+      precondition(button.accessibilityFrame() == screenFrame)
+      precondition(hit === button)
+    }
+    // With no side clearance, only the viewport resizes. The document
+    // stays the same size, even while the legal end moves twice.
+    child.additionalSafeAreaInsets = NSEdgeInsets(top: 31, left: 0, bottom: 9, right: 0)
+    let reader = mounted("options-list") as! SceneScrollView
+    let clip = reader.contentView
+    until("vertical sheet clearance") {
+      options.layoutIfNeeded()
+      return reader.scrollerInsets.left == 0 && clip.scrollRange.width == 0
+        && reader.documentView?.frame.width == child.bounds.width
+    }
+    let document = reader.documentView!.frame.size
+    let end = clip.scrollRange.maxY
+    for start in [end - 4, end] {
+      clip.scroll(to: CGPoint(x: 0, y: start))
+      reader.reflectScrolledClipView(clip)
+      precondition(clip.bounds.minY == start)
+      for cover in [false, true] {
+        precondition(host.performAccessiblePress(find("options-fit")!))
+        until("vertical fit \(cover)") {
+          options.layoutIfNeeded()
+          return reader.frame.size == (cover ? child.bounds : child.safeAreaRect).size
+            && reader.contentInsets.bottom == (cover ? 9 : 0)
+        }
+        precondition(
+          mounted("options-list") === reader && reader.documentView!.frame.size == document)
+        precondition(clip.scrollRange.maxY == (cover ? end : end + 31))
+        let expected = start == end ? clip.scrollRange.maxY : start
+        precondition(
+          clip.bounds.minY == expected,
+          "fit moved \(start) to \(clip.bounds.minY), expected \(expected)")
+      }
+    }
     options.cancelOperation(nil)
     until("proof page restored") {
       options.sheetParent == nil && macInputWindow(host) === paneWindow
@@ -686,6 +859,10 @@ extension ExactMacAppDelegate {
         "\(UUID().uuidString).png")
       defer { try? FileManager.default.removeItem(at: url) }
       do {
+        // Sample the authored red and blue in sRGB regardless of the display profile.
+        let original = content.window?.colorSpace
+        if dark != nil { content.window?.colorSpace = .sRGB }
+        defer { if dark != nil { content.window?.colorSpace = original } }
         _ = try host.captureSnapshotPNG(to: url)
         let data = try Data(contentsOf: url)
         let size = content.convertToBacking(content.bounds).integral.size
@@ -848,16 +1025,57 @@ extension ExactMacAppDelegate {
       let rebuilds = host.keyLoopRebuildCount
       precondition(paneWindow.makeFirstResponder(nil))
       sendKey("\t", code: 48, to: paneWindow)
-      guard paneWindow.firstResponder === head else {
-        fatalError("Tab did not enter the sheet in order")
-      }
+      precondition(paneWindow.firstResponder === head, "Tab did not enter the sheet in order")
       sendKey("\t", code: 48, to: paneWindow)
-      precondition(paneWindow.firstResponder === middle)
-      precondition(paneWindow.makeFirstResponder(nil))
+      precondition(paneWindow.firstResponder === middle, "wrong second Tab (ranked=\(ranked))")
       sendKey("\u{19}", code: 48, to: paneWindow, modifiers: .shift)
-      guard paneWindow.firstResponder === done else {
-        fatalError("Shift-Tab missed the last control")
+      precondition(paneWindow.firstResponder === head)
+      precondition(paneWindow.makeFirstResponder(nil))
+      let strip = mounted("sheet-strip") as! SceneScrollView
+      let list = mounted("sheet-list") as! SceneScrollView
+      strip.moveClip(to: .zero)
+      list.moveClip(to: .zero)
+      precondition(done.convert(done.bounds, to: strip).minX >= strip.bounds.maxX)
+      precondition(done.convert(done.bounds, to: list).minY >= list.bounds.maxY)
+      // A focus change must not move one list under a gesture in the other.
+      for moving in [list, strip] {
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: moving)
+        precondition(moving.isLiveScrolling)
+        let stripOrigin = strip.contentView.bounds.origin
+        let listOrigin = list.contentView.bounds.origin
+        sendKey("\u{19}", code: 48, to: paneWindow, modifiers: .shift)
+        precondition(paneWindow.firstResponder === done, "a live scroll blocked focus")
+        precondition(
+          strip.contentView.bounds.origin == stripOrigin
+            && list.contentView.bounds.origin == listOrigin,
+          "Shift-Tab moved a nested sheet list during live scrolling")
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: moving)
+        precondition(!moving.isLiveScrolling && paneWindow.makeFirstResponder(nil))
       }
+      sendKey("\u{19}", code: 48, to: paneWindow, modifiers: .shift)
+      precondition(paneWindow.firstResponder === done, "Shift-Tab missed the last control")
+      for port in [strip, list] {
+        guard port.bounds.contains(done.convert(done.bounds, to: port)) else {
+          fatalError("Shift-Tab left Done outside its scroll view")
+        }
+      }
+      let point = done.convert(NSPoint(x: done.bounds.midX, y: done.bounds.midY), to: nil)
+      guard let hit = host.contentHit(at: point), hit.isDescendant(of: done) else {
+        fatalError("Done must receive the pointer after Shift-Tab")
+      }
+      let center = NotificationCenter.default
+      center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+      host.currentCursor = .crosshair
+      host.updatePointerTarget(windowPoint: point, resting: true)
+      precondition(
+        host.currentCursor == .crosshair, "moving the outer list changed a resting cursor")
+      host.updatePointerTarget(windowPoint: point)
+      precondition(host.currentCursor != .crosshair, "motion did not update the cursor")
+      center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+      host.currentCursor = .crosshair
+      host.updatePointerTarget(windowPoint: point, resting: true)
+      precondition(host.currentCursor != .crosshair, "a settled list kept the old cursor")
       paneWindow.selectNextKeyView(nil)
       precondition(paneWindow.firstResponder === head)
       paneWindow.selectPreviousKeyView(nil)

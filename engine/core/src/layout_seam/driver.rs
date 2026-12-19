@@ -5,6 +5,29 @@ use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
 use alloc::boxed::Box;
 
+/// Margins, corner-adapted margins, readable content and its corner variant
+/// in target coordinates. Each group of four bits selects physical edges.
+#[derive(Clone, Default)]
+pub struct ViewRegions {
+    pub edges: u16,
+    pub generation: u32,
+    pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
+}
+
+impl ViewRegions {
+    pub fn changed(&self, old: Option<&[[i32; 4]; 4]>, next: Option<&[[i32; 4]; 4]>) -> bool {
+        match (old, next) {
+            (Some(a), Some(b)) => a
+                .iter()
+                .flatten()
+                .zip(b.iter().flatten())
+                .enumerate()
+                .any(|(i, (old, new))| self.edges & (1 << i) != 0 && old != new),
+            (a, b) => a.is_some() != b.is_some(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct OwnerBlock {
     pub size: Constraints,
@@ -12,15 +35,37 @@ pub struct OwnerBlock {
     pub cover: bool,
     /// Owner-local docked overlap, or None to inherit the document measurement.
     pub keyboard: Option<i32>,
+    /// Physical navigation widths beside this controller, independent of clearance.
+    pub bar: [i32; 2],
     /// Container edges and keyboard actually reserved during route placement.
     pub reserved: u8,
     /// Physical left and right system minimums, independent of the safe band.
     pub minimum_margins: Option<[i32; 2]>,
+    /// A local list margin lets the list consume the distance to the controller edge.
+    pub grouped_card_floor: Option<i32>,
     /// Physical regions for this allocation, in the document region order.
     pub regions: Option<[[i32; 4]; 5]>,
 }
 
 impl OwnerBlock {
+    /// Safe edges and a docked keyboard can cover the same bottom band.
+    pub fn clearance(&self) -> [i32; 4] {
+        let mut edges = self.band;
+        for (i, edge) in edges.iter_mut().enumerate() {
+            if self.reserved & (1 << i) == 0 {
+                *edge = 0;
+            }
+        }
+        if self.reserved & 16 != 0 {
+            let keys = self
+                .keyboard
+                .unwrap_or_default()
+                .min(self.size.height - edges[0]);
+            edges[2] = edges[2].max(keys);
+        }
+        edges
+    }
+
     /// A box reaching beyond the allocation observes at most the full band.
     pub fn overlap(&self, x: i64, y: i64, width: i64, height: i64) -> [i32; 4] {
         self.overlap_with(self.band, x, y, width, height)
@@ -63,8 +108,10 @@ impl OwnerBlock {
             band,
             cover,
             keyboard: None,
+            bar: [0; 2],
             reserved: 0,
             minimum_margins: None,
+            grouped_card_floor: None,
             regions: None,
         })
     }
@@ -160,10 +207,16 @@ pub struct ScrollBounds {
 
 impl super::LayoutRow {
     pub(super) fn scroll_flags(&self) -> u8 {
-        let present = matches!(self.interior, Some(super::LayoutInterior::Scroll(_)));
+        let present = matches!(
+            self.interior.as_deref(),
+            Some([super::LayoutInterior::Scroll(_)])
+        );
         let mut flags = u8::from(present) << 1;
         if self.kind == LayoutKind::Scroll {
             use crate::style_ir::{StylePropId, StyleValue};
+            if self.style.get().horizontal_scroll() {
+                flags |= super::HORIZONTAL_SCROLL;
+            }
             if let Some(StyleValue::Keyword(width)) =
                 self.style.get().extension(StylePropId::SCROLLBAR_WIDTH)
             {
@@ -177,17 +230,40 @@ impl super::LayoutRow {
 impl super::Extended {
     /// A box without its own scroll geometry is its own port.
     pub fn scroll(&self) -> Option<ScrollBounds> {
-        (self.scroll_flags & 2 != 0).then_some(self.scroll_bounds)
+        (self.scroll_flags & 2 != 0).then_some(self.bounds)
+    }
+
+    pub(super) fn field_margin_units(&self) -> [i32; 2] {
+        if cfg!(all(exact_native, exact_android_canvas)) && self.scroll().is_none() {
+            [self.bounds.top, self.bounds.overflow_bottom]
+        } else {
+            [0; 2]
+        }
+    }
+
+    pub fn field_margins(&self) -> [f32; 2] {
+        self.field_margin_units().map(super::points)
+    }
+
+    pub fn content_insets(&self) -> Option<[f32; 4]> {
+        let edges = self.bounds.padding;
+        (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
     }
 
     pub fn scrollbar_width(&self) -> u8 {
-        self.scroll_flags >> 4
+        (self.scroll_flags >> 4) & 3
+    }
+
+    pub fn horizontal_scroll(&self) -> bool {
+        self.scroll_flags & super::HORIZONTAL_SCROLL != 0
     }
 
     #[cfg(test)]
     pub(crate) fn clear_scroll(&mut self) {
-        self.scroll_flags &= !2;
-        self.scroll_bounds = ScrollBounds::default();
+        if self.scroll().is_some() {
+            self.scroll_flags &= !2;
+            self.bounds = ScrollBounds::default();
+        }
     }
 }
 
@@ -207,7 +283,6 @@ impl ScrollBounds {
 pub enum LayoutInterior {
     Scroll(ScrollBounds),
     /// Top, right, bottom and left distances from the border box to the content, in 1/64 px.
-    #[cfg(exact_native)]
     FieldInsets([i32; 4]),
 }
 
@@ -295,6 +370,10 @@ pub trait LayoutDriver: core::any::Any {
     }
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
+    /// Whether the host measures a text leaf as rendered Markdown.
+    fn set_markdown(&mut self, _id: SlotId, _enabled: bool) -> Result<bool, CoreFault> {
+        Ok(false)
+    }
     /// Attach or clear multi-run styled spans on a Tier-1 text leaf (LLP 1186.005 D1).
     fn set_text_runs(
         &mut self,
@@ -334,6 +413,11 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    /// Only mounted boxes whose current style reads view-local regions.
+    fn view_regions(&self) -> Option<&alloc::collections::BTreeMap<SlotId, ViewRegions>> {
+        None
+    }
+    fn set_view_regions(&mut self, _id: SlotId, _generation: u32, _bands: Option<[[i32; 4]; 4]>) {}
     /// Settled padding and matching math inset limits, in 1/64 px.
     /// A matching source remains present while its inset is zero.
     fn scroll_padding(&self, _id: SlotId) -> ([i32; 4], [Option<i32>; 4]) {

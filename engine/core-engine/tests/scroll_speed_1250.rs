@@ -468,6 +468,17 @@ fn scroll_actions_follow_movement_and_keep_bound_arguments() {
     }
 }
 
+const VERTICAL_SCROLL: &str = r#"component App
+  state position = ""
+  action moved(x: number, y: number)
+    position = `${x}:${y}`
+  view
+    column width="100%" height="100%"
+      scroll width=240 height=100 testId="list" scroll=moved
+        column width=120 height=400 flex-shrink=0
+          text "Body"
+"#;
+
 #[test]
 fn scroll_actions_report_plain_horizontal_pages_and_vertical_offsets() {
     let src = r#"component App
@@ -493,17 +504,7 @@ fn scroll_actions_report_plain_horizontal_pages_and_vertical_offsets() {
             turn.writes
         );
     }
-    let src = r#"component App
-  state position = ""
-  action moved(x: number, y: number)
-    position = `${x}:${y}`
-  view
-    column width="100%" height="100%"
-      scroll width=240 height=100 testId="list" scroll=moved
-        column width=120 height=400 flex-shrink=0
-          text "Body"
-"#;
-    let (mut engine, node) = boot(src);
+    let (mut engine, node) = boot(VERTICAL_SCROLL);
     scroll_and_take(&mut engine, node, ScrollMotion::By(63.));
     let turn = engine.turns(0).pop().unwrap();
     assert!(
@@ -865,25 +866,81 @@ fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
         report(&mut engine, list, "23/3084", Completed),
         Verdict::Accepted
     );
+    // The three inserted rows shift the reported position by 120 points.
+    // The reading row and its offset stay fixed.
+    let shifted = 23 + 3 * 40;
     let writes = engine.turns(0).pop().unwrap().writes;
+    let expected = format!("{shifted}:r0:23:3404");
     assert!(
-        writes.iter().any(|w| w.value.contains("143:r0:23:3404")),
+        writes.iter().any(|w| w.value.contains(&expected)),
         "{writes:?}"
     );
-    let p = engine.list_placement(list.node).unwrap();
-    assert_eq!((p.count, p.shift, p.end_slack), (83, 120., 0.));
+    let rows = engine.list_rows(list.node).unwrap();
+    assert_eq!((rows.count, rows.end_slack), (83, 0.));
     assert_eq!(
-        report(&mut engine, list, "143/3204", Completed),
+        report(&mut engine, list, &format!("{shifted}/3204"), Completed),
         Verdict::Accepted
     );
     assert!(engine.turns(0).pop().unwrap().writes.is_empty());
 }
 
 #[test]
+fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
+    use exact_scene::Phase::{Changed, Completed};
+    let source = VIRTUAL_LIST.replace(
+        "row width=\"100%\" height=40",
+        "row width=\"100%\" height=(i < 40 ? 40 : 70)",
+    );
+    let listening = source
+        .replace(
+            "  view",
+            r#"  state position = 0
+  action moved(x: number, y: number)
+    position = y
+  view"#,
+        )
+        .replace("list id=", "list scroll=moved id=");
+    for (offset, phase) in [(2400., Completed), (3000., Changed), (3000., Completed)] {
+        let jump = |source: &str| {
+            let (mut engine, list) = boot_report(source);
+            let value = format!("{offset}/3000");
+            assert_eq!(
+                report(&mut engine, list, "0/3000", Changed),
+                Verdict::Accepted
+            );
+            assert_eq!(report(&mut engine, list, &value, phase), Verdict::Accepted);
+            (engine, list)
+        };
+        let (engine, _) = jump(&listening);
+        let writes = engine.turns(0).pop().unwrap().writes;
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        let shown = writes[0].value.parse::<f64>().unwrap();
+        if cfg!(exact_host_appkit) && offset == 3000. {
+            assert_eq!(shown, offset);
+            #[cfg(debug_assertions)]
+            {
+                // Without a listener the window can settle beyond the reported clip.
+                let (engine, list) = jump(&source);
+                let window = engine.probe_window_position(list.node).unwrap();
+                assert!(window.maximum > offset);
+                let goal = if phase == Changed {
+                    offset
+                } else {
+                    window.maximum
+                };
+                assert_eq!(window.offset, goal);
+            }
+        } else {
+            assert!(shown > offset, "lost the row above {offset}");
+        }
+    }
+}
+
+#[test]
 fn native_scroll_range_accepts_a_fractional_position_in_the_follow_end_margin() {
     let source = VIRTUAL_LIST.replace("virtualized=true", "virtualized=true scrollFollowEnd=true");
     let (mut engine, list) = boot_report(&source);
-    assert_eq!(engine.list_placement(list.node).unwrap().end_slack, 1.);
+    assert_eq!(engine.list_rows(list.node).unwrap().end_slack, 1.);
     for offset in ["0/3000", "2999.5/3000", "3000/3000"] {
         assert_eq!(
             report(&mut engine, list, offset, exact_scene::Phase::Changed),
@@ -1305,4 +1362,31 @@ fn native_event_scroll_defers_scrollend_to_completed_observation() {
         Verdict::Accepted
     );
     assert_eq!(text_of(&mut engine, "summary"), "200:1");
+}
+
+#[test]
+fn pull_to_zoom_observes_native_overscroll_and_release_without_moving_the_document() {
+    let (mut engine, list) = boot_report(VERTICAL_SCROLL);
+    for (offset, expected) in [
+        ("-42/300", Some("0:-42")),
+        ("-42/300", None),
+        ("0/300", Some("0:0")),
+        ("-20/300", Some("0:-20")),
+    ] {
+        assert_eq!(
+            report(&mut engine, list, offset, exact_scene::Phase::Changed),
+            Verdict::Accepted
+        );
+        let writes = engine.turns(0).pop().unwrap().writes;
+        match expected {
+            Some(value) => assert!(writes.iter().any(|w| w.value.contains(value)), "{writes:?}"),
+            None => assert!(writes.is_empty(), "{writes:?}"),
+        }
+    }
+    scroll_and_take(&mut engine, list.node, ScrollMotion::By(12.));
+    let writes = engine.turns(0).pop().unwrap().writes;
+    assert!(
+        writes.iter().any(|w| w.value.contains("0:12")),
+        "{writes:?}"
+    );
 }

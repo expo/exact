@@ -1,9 +1,7 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
 use super::{Demand, Session};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
+use alloc::{boxed::Box, string::String, vec::Vec};
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
 
@@ -221,7 +219,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let prev_split_geom = if self.plan.router.is_some() {
             self.state.as_mut().and_then(|s| {
                 let prev = s.split_geometry?;
-                let next_geom = match prev.hinge {
+                let mut next_geom = match prev.hinge {
                     Some(h) => exact_core_eval::routes::ViewportGeometry::with_separating_hinge(
                         next_width_px,
                         prev.dual_screen,
@@ -234,6 +232,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         prev.dual_screen,
                     ),
                 };
+                next_geom.compact_split = prev.compact_split;
                 s.split_geometry = Some(next_geom);
                 Some((prev, next_geom))
             })
@@ -556,7 +555,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .state
             .as_mut()
             .and_then(|s| s.live_times.as_mut())
-            .map(|lt| core::mem::replace(&mut lt.context, next_ctx));
+            .map(|lt| {
+                lt.context_changed = *lt.context != next_ctx;
+                core::mem::replace(&mut lt.context, next_ctx.into())
+            });
         let result = self.settle(
             &Default::default(),
             |_, state| {
@@ -572,6 +574,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 if let (Some(lt), Some(prev_ctx)) = (state.live_times.as_mut(), prev_ctx) {
                     lt.context = prev_ctx;
+                    lt.context_changed = false;
                 }
             }
         }
@@ -589,7 +592,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(lt) = state.live_times.as_deref() else {
             return Ok(false);
         };
-        if lt.context == next_ctx {
+        if *lt.context == next_ctx {
             return Ok(false);
         }
         let mut names = self.mounted.names.clone();
@@ -615,10 +618,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let mut names = self.mounted.names.clone();
         let now_ms = self.now_ms;
-        let ctx = lt.context.clone();
         let (next_lt, _) = self
             .core
-            .turn(|turn| lt.stage(turn, &mut names, now_ms, &ctx))
+            .turn(|turn| lt.stage(turn, &mut names, now_ms, &lt.context))
             .map_err(super::ActionError::Core)?;
         self.mounted.names = names;
         state.live_times = Some(Box::new(next_lt));
@@ -641,6 +643,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(), exact_core::CoreFault> {
         host.settle(&mut self.core, revision, present)
     }
+    /// Append a line to the session's journal buffer.
+    pub fn push_log(&mut self, line: String) {
+        self.journal.push(line);
+    }
+
     pub fn reader(&self) -> exact_core::scene_delta::ReaderProjection {
         self.core.reader()
     }

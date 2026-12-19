@@ -1,17 +1,18 @@
 # Recipe: native views
 
-A view needing a platform API (such as an embedded web document via `@exact/webview` or
-platform media) is declared through a typed package's `views` schema (`modules/registry/declarations/`)
-or an app module listed in `app.json`'s `modules` (hyphenated tag names). A screen of custom
-drawing or animation is boxes, SVG and keyframes. Contract places a declared native view tag:
+Contract refuses imports of standard package views, including
+`@exact/webview`'s `WebView`, on all targets. LLP 1209.003 D1 describes
+the planned checkout view. For an [app-owned view](../../../../modules/AUTHORING.md#build-a-widget),
+check the implementation required on each target. For a custom tag such
+as `video-view`, list the tag under `modules` in `app.json`.
 
 ```text
-component Clip
+component Clip:
   state last = ""
-  action seeked(at: string)
+  action seeked(at: string):
     last = at
-  view
-    column
+  view:
+    column:
       video-view source="intro.mp4" message=seeked aria-label="Intro" height=180
       text last testId="last"
 ```
@@ -22,6 +23,24 @@ dimensions in points. Report changes after updating props and send `.zero` to
 clear the size. For example, a switch can report its natural size when created
 and leave both Contract dimensions automatic. A fixed width or height still
 applies. With one automatic dimension, layout uses the natural aspect ratio.
+
+## Choosing a value on iOS
+
+Use a native segmented control when the app only needs a change of value.
+Pass the selection down as a prop and bind the change handler by name.
+
+```text
+settings-scope mode=scope change=selectScope width="100%" height=44
+```
+
+In the [UIKit module](../../../../apple/tool/tests/settings_rows/modules/apple/SettingsRows.swift),
+each segment has a `UIAction` with a stable accessibility identifier. Its action
+sends the key with `events.change(key)`. Read `mode` on creation and in `setProps`
+so the control reflects a reset or a return from another screen. Applying the
+prop must leave the change handler silent.
+
+Tapping the selected segment again leaves the value unchanged. Keep individual
+buttons when a second press should run an action, such as scrolling back to the top.
 
 ## Activating an iOS settings row
 

@@ -6,7 +6,7 @@ use crate::{edits, err, media, symbols, tags, vocab, FontUse, LowerError};
 use contract_syntax::{Attr, Expr, Span, TemplatePart, UnOp};
 use contract_types::{Ref, Scope, Shapes, Ty};
 use exact_kernel_style::style::sides as box_sides;
-use exact_kernel_style::{PropId, StyleId, StyleProps, StyleValue, StyleValueError};
+use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
@@ -364,6 +364,32 @@ impl crate::Lowerer<'_> {
         Ok(())
     }
 }
+
+/// Rewrite only the literal results. Plan `none` waives every container edge,
+/// so the authored `none` that respects all edges becomes `auto`.
+pub(super) fn safe_area_ignore(value: &Expr) -> Result<(Expr, bool), LowerError> {
+    match value {
+        Expr::Ternary(condition, yes, no, span) => {
+            let (yes, align_yes) = safe_area_ignore(yes)?;
+            let (no, align_no) = safe_area_ignore(no)?;
+            Ok((
+                Expr::Ternary(condition.clone(), Box::new(yes), Box::new(no), *span),
+                align_yes || align_no,
+            ))
+        }
+        Expr::Str(words, span) if words == "none" => Ok((Expr::Str("auto".into(), *span), false)),
+        Expr::Str(words, span) if let Some(policy) = exact_kernel_style::safe_area::Ignore::parse(words) => {
+            let wire = if words.split_ascii_whitespace().any(|s| matches!(s, "container" | "keyboard")) {
+                words.clone()
+            } else {
+                format!("container keyboard {words}")
+            };
+            Ok((Expr::Str(wire, *span), policy.align_bottom))
+        }
+        _ => err("lower-attr-value", "`-exact-safe-area-ignore` takes none or distinct literal regions (container, keyboard) and edges (top, right, bottom, left), with `align bottom` only after a bottom-only request", value.span()),
+    }
+}
+
 pub(crate) fn check_style_value(
     cx: &crate::cx::LowerCx,
     a: &Attr,
@@ -374,10 +400,7 @@ pub(crate) fn check_style_value(
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
     if a.name == "-exact-safe-area-ignore" {
-        return match &a.value {
-            Expr::Str(s, _) if exact_kernel_style::safe_area::Ignore::parse(s).is_some() => Ok(()),
-            _ => err("lower-attr-value", "`-exact-safe-area-ignore` takes distinct literal regions (container, keyboard) and edges (top, right, bottom, left), with `align bottom` only after a bottom-only request", a.span),
-        };
+        return safe_area_ignore(&a.value).map(|_| ());
     }
     // A pin names the design's axes, which the runner resolves (LLP 1121 D5).
     let syntax = row_syntax(rows);
@@ -501,13 +524,16 @@ fn style_value(
             }
             // @ref LLP 1081 D5 — `--exact-*` names are the web host's own,
             // but for the safe area an author reads (LLP 1123 D9).
-            if v.to_ascii_lowercase()
-                .match_indices("--exact-")
-                .any(|(i, _)| {
-                    let suffix = &v[i + 2..];
-                    let end = suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
-                    !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
-                })
+            if v.len() >= 8
+                && v.as_bytes().windows(2).any(|w| w == b"--")
+                && v.to_ascii_lowercase()
+                    .match_indices("--exact-")
+                    .any(|(i, _)| {
+                        let suffix = &v[i + 2..];
+                        let end =
+                            suffix.find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+                        !crate::var_tokens::host_property(&suffix[..end.unwrap_or(suffix.len())])
+                    })
             {
                 return err(
                     "lower-attr-value",
@@ -589,7 +615,7 @@ fn style_value(
             // (`theme::measure_row`), not the name's own text.
             // A metric's name in a sheet the compiler wrote is its platform's value (LLP 1115.002 D6).
             let why = if crate::theme::measure_named(cx, v).is_some()
-                || (!a.written && exact_kernel_style::style::metrics::named(v).is_some())
+                || (!a.written && exact_kernel_style::style::metrics::sheet(v).is_some())
             {
                 None
             } else if rows.contains(&StyleId::BackgroundImage) {
@@ -680,10 +706,6 @@ fn style_value(
             );
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
-        exact_kernel_style::style::link_backdrop_filter();
-        exact_kernel_style::style::link_segments();
-        exact_kernel_style::style::link_wide_colors();
-        exact_kernel_style::timeline::link();
         let literal = match value {
             expr if numeric_literal(expr).is_some() => {
                 Some(StyleValue::Number(numeric_literal(expr).unwrap()))
@@ -718,7 +740,7 @@ fn style_value(
         };
         match literal {
             Some(v) => {
-                let mut probe = StyleProps::default();
+                let mut cache = cx.style_cache.borrow_mut();
                 for row in rows {
                     // `unset`, or `inherit` on an inherited row: the row is
                     // cleared where it binds.
@@ -737,14 +759,12 @@ fn style_value(
                         );
                     }
                     if matches!(*row, StyleId::Width | StyleId::Height)
-                        && matches!(&v, StyleValue::Text(t) if matches!(
-                            t.trim().to_ascii_lowercase().as_str(),
-                            "min-content" | "max-content" | "fit-content"
-                        ))
+                        && matches!(&v, StyleValue::Text(t) if ["min-content", "max-content", "fit-content"]
+                            .iter().any(|name| t.trim().eq_ignore_ascii_case(name)))
                     {
                         continue;
                     }
-                    if let Err(e) = probe.set_dynamic(*row, &v) {
+                    if let Err(e) = cache.check(*row, &v) {
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
                             return err("lower-attr-value", edit, span);

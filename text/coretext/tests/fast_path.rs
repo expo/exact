@@ -317,11 +317,13 @@ fn fast_paths_match_uncached_coretext_across_corpus() {
     let mut verified_runs = 0usize;
     let mut verified_word_runs = 0usize;
 
-    // 1. Verify printable-ASCII `cmap` fast path across ASCII strings & named faces.
+    // Check fallback ranges and faces against uncached Core Text.
     let ascii_samples = [
         "Hello, world! 0123456789 (test) [fast-path] {a+b=c} / ? : ; \"quoted\" 'ok'",
         " ",
         "The quick brown fox jumps over the lazy dog.",
+        "first\r\n\tsecond\n",
+        "first…\r\n\tsecond\n",
     ];
     for face in ["", "Georgia", "HelveticaNeue", "TimesNewRomanPSMT"] {
         let fast_face = if face.is_empty() {
@@ -838,9 +840,100 @@ fn seeded_fast_path_hazards_are_refused() {
     }
 }
 
-/// Weighted system font resolution (`weight >= 600` -> emphasized system bold)
-/// and session environment cache reset (`reset_session_caches`) work cleanly
-/// and match freshly constructed shapers bit-for-bit.
+/// Resolving the same text through a stack or a generic must keep the
+/// requested weight, including after Core Text supplies a fallback run.
+#[test]
+fn system_weight_survives_fallback_resize_and_reset() {
+    use exact_text_coretext::{ffi::CtFont, StackMember};
+
+    let mut shaper = CoreTextShaper::default();
+    shaper
+        .fonts
+        .register_custom_stack(8, vec![StackMember::Generic(0)]);
+    let face = |shaper: &mut CoreTextShaper, font, weight, size| {
+        let style = FontStyle {
+            font,
+            weight,
+            size,
+            ..Default::default()
+        };
+        shaper.fallback("Mount Fuji", &style, Lang(0))[0].1
+    };
+    for size in [28., 17., 44.] {
+        let ids: Vec<_> = (1..=9)
+            .map(|n| face(&mut shaper, FontId(0), n * 100, size))
+            .collect();
+        assert_ne!(ids[5], ids[6], "semibold and bold share a face");
+        let width = |shaper: &mut CoreTextShaper, font| {
+            let text = "Mount Fuji";
+            shaper
+                .shape(&ShapeRequest {
+                    paragraph: text,
+                    shared: None,
+                    context: 0..text.len(),
+                    target: 0..text.len(),
+                    font,
+                    features: FeatureSetId(0),
+                    level: BidiLevel(0),
+                    script: Script(0),
+                    lang: Lang(0),
+                })
+                .glyphs
+                .iter()
+                .map(|g| g.advance)
+                .sum::<f32>()
+        };
+        let advances: Vec<_> = ids.iter().map(|&id| width(&mut shaper, id)).collect();
+        let increasing = |a: &[f32]| a.windows(2).all(|w| w[0] < w[1]);
+        assert!(increasing(&advances), "{size}: {advances:?}");
+        let mut collapsed = advances.clone();
+        collapsed[6] = collapsed[5];
+        assert!(!increasing(&collapsed), "missed a collapsed bold face");
+        assert!(shaper.fonts.font(ids[3]).same(&CtFont::system(size.into())));
+        // The Mac's emphasized role has a distinct usage descriptor for the same bold face.
+        assert_eq!(
+            shaper.fonts.font(ids[6]).postscript_name(),
+            CtFont::system_emphasized(size.into()).postscript_name()
+        );
+        let italic = FontId::generic(0, true);
+        let slanted = face(&mut shaper, italic, 600, size);
+        assert_ne!(slanted, ids[5]);
+        assert_ne!(slanted, face(&mut shaper, italic, 700, size));
+        assert_eq!(
+            slanted,
+            face(&mut shaper, FontId::custom_stack(8, true), 600, size)
+        );
+        for base in [
+            FontId::generic(0, false),
+            FontId::custom_stack(8, false),
+            FontId::custom_stack(9, false),
+        ] {
+            for n in [700, 600, 400, 500, 300, 800, 900, 200, 100] {
+                assert_eq!(
+                    face(&mut shaper, base, n, size),
+                    ids[usize::from(n / 100 - 1)]
+                );
+            }
+        }
+        let between = face(&mut shaper, FontId(0), 650, size);
+        let mid = width(&mut shaper, between);
+        assert!(advances[5] < mid && mid < advances[6]);
+        let style = FontStyle {
+            font: FontId(0),
+            weight: 650,
+            size,
+            ..Default::default()
+        };
+        let mixed = shaper.fallback("Mount Fuji 🌋", &style, Lang(0));
+        assert_eq!(mixed[0].1, between);
+        let before = shaper.fonts.font(between).clone();
+        shaper.reset_session_caches();
+        assert_eq!(face(&mut shaper, FontId(0), 650, size), between);
+        assert!(shaper.fonts.font(between).same(&before));
+    }
+}
+
+/// A reset preserves the glyphs and advances of a freshly constructed shaper.
 #[test]
 fn weighted_system_font_and_env_cache_reset() {
     let mut shaper = CoreTextShaper::default();
@@ -861,10 +954,7 @@ fn weighted_system_font_and_env_cache_reset() {
     let bold_fb = shaper.fallback(sample, &bold_style, Lang(0));
     assert_eq!(reg_fb.len(), 1);
     assert_eq!(bold_fb.len(), 1);
-    assert_ne!(
-        reg_fb[0].1, bold_fb[0].1,
-        "weight 700 must resolve to emphasized bold face instead of regular"
-    );
+    assert_ne!(reg_fb[0].1, bold_fb[0].1, "weight 700 resolved to regular");
     let reg_run = shaper.shape(&ShapeRequest {
         paragraph: sample,
         shared: None,
@@ -891,7 +981,7 @@ fn weighted_system_font_and_env_cache_reset() {
     let bold_width: f32 = bold_run.glyphs.iter().map(|g| g.advance).sum();
     assert!(
         bold_width > reg_width,
-        "emphasized bold run ({bold_width}) should be wider than regular ({reg_width})"
+        "bold run ({bold_width}) should be wider than regular ({reg_width})"
     );
     // Resetting session caches must allow clean re-shaping identical to a fresh shaper.
     shaper.reset_session_caches();
@@ -959,4 +1049,61 @@ fn weighted_system_font_and_env_cache_reset() {
         mono_ps.contains("Menlo") || mono_ps.contains("Courier"),
         "expected monospace face, got {mono_ps}"
     );
+}
+
+#[test]
+fn isolated_multiword_cache_and_ascii_control_fallback_match_fresh_shaper() {
+    let mut cached = CoreTextShaper::default();
+    let mut fresh = CoreTextShaper::default();
+    let mono_style = FontStyle {
+        font: FontId::generic(2, false),
+        size: 13.,
+        weight: 400,
+        ..Default::default()
+    };
+    let code_block = "fn layout_card(width: f32) -> f32 {\n\tlet pad = 16.0;\r\n    width - pad\n}";
+    let fb_cached = cached.fallback(code_block, &mono_style, Lang(0));
+    let fb_fresh = fresh.fallback(code_block, &mono_style, Lang(0));
+    assert_eq!(fb_cached.len(), 1);
+    assert_eq!(fb_cached.len(), fb_fresh.len());
+    assert_eq!(fb_cached[0].0, fb_fresh[0].0);
+
+    // Shape an isolated multi-word monospace line twice (miss then cache hit)
+    // and verify bit-exact glyphs & safety metadata against a fresh shaper.
+    let line = "let cached_width = measure_inline_run(node, width);";
+    let font_cached = fb_cached[0].1;
+    let font_fresh = fb_fresh[0].1;
+    fn make_req<'a>(
+        paragraph: &'a str,
+        range: std::ops::Range<usize>,
+        font: FontId,
+    ) -> ShapeRequest<'a> {
+        ShapeRequest {
+            paragraph,
+            shared: None,
+            context: range.clone(),
+            target: range,
+            font,
+            features: FeatureSetId(0),
+            level: BidiLevel(0),
+            script: Script(0),
+            lang: Lang(0),
+        }
+    }
+    let miss = cached.shape(&make_req(line, 0..line.len(), font_cached));
+    let hit = cached.shape(&make_req(line, 0..line.len(), font_cached));
+    let ref_run = fresh.shape(&make_req(line, 0..line.len(), font_fresh));
+    assert_eq!(miss.glyphs, ref_run.glyphs);
+    assert_eq!(hit.glyphs, ref_run.glyphs);
+    assert_eq!(hit.unsafe_to_break, ref_run.unsafe_to_break);
+    assert_eq!(hit.unsafe_to_concat, ref_run.unsafe_to_concat);
+
+    // Verify shifted target.start preserves exact cluster offsets on cache hit.
+    let padded = format!("prefix::{line}");
+    let offset = "prefix::".len();
+    let hit_shifted = cached.shape(&make_req(&padded, offset..padded.len(), font_cached));
+    fresh.reset_session_caches();
+    let font_fresh = fresh.fallback(code_block, &mono_style, Lang(0))[0].1;
+    let ref_shifted = fresh.shape(&make_req(&padded, offset..padded.len(), font_fresh));
+    assert_eq!(hit_shifted.glyphs, ref_shifted.glyphs);
 }

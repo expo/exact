@@ -57,6 +57,16 @@ extension UITabBarController {
   }
 }
 
+@MainActor
+private final class LayoutProbe: UIView {
+  var passes = 0
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    passes += 1
+  }
+}
+
 @main
 @MainActor
 struct TabSwitchMain {
@@ -105,12 +115,13 @@ struct TabSwitchMain {
     func tabs() -> UITabBarController? {
       owner.children.compactMap { $0 as? UITabBarController }.first
     }
-    func checkSelections(_ step: String) {
+    func checkSelections(_ step: String, animated: Bool = false) {
       for selection in window.selections {
         window.check(
           selection.holdsNav,
           "\(step): UIKit selected a tab before its slot held the navigation controller")
-        window.check(!selection.animated, "\(step): UIKit selected a tab with animations on")
+        window.check(
+          selection.animated == animated, "\(step): unexpected tab selection animation")
       }
     }
     func checkShown(_ step: String) {
@@ -141,11 +152,52 @@ struct TabSwitchMain {
       window.barCalls.isEmpty && window.selections.isEmpty && tabs() === tbc,
       "unchanged: hidden \(window.barCalls), selections \(window.selections.count)")
 
+    // Keep pending work in both controllers until UIKit lays out the hierarchy.
+    if let tbc {
+      tbc.view.layoutIfNeeded()
+      nav.view.frame.size.height -= 1
+      let probes = [tbc.view!, nav.view!].map { parent in
+        let probe = LayoutProbe(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        parent.addSubview(probe)
+        probe.setNeedsLayout()
+        return probe
+      }
+      session.layoutTabBarHost()
+      window.check(probes.allSatisfy { $0.passes == 0 }, "resize: forced child layout")
+      tbc.view.layoutIfNeeded()
+      window.check(probes.allSatisfy { $0.passes > 0 }, "resize: missing child layout")
+      probes.forEach { $0.removeFromSuperview() }
+      checkShown("resize")
+
+      // Seed the frame UIKit can leave when the bar changes edges.
+      let bar = tbc.tabBar
+      if let parent = bar.superview {
+        let original = bar.frame
+        let covering = parent.convert(tbc.view.bounds, from: tbc.view)
+        bar.frame = covering
+        window.check(!tbc.view.layer.needsLayout(), "resize: pending layout before recovery")
+        session.layoutTabBarHost()
+        window.check(tbc.view.layer.needsLayout(), "resize: stranded full-size bar")
+        window.check(bar.frame == covering, "resize: overrode the native bar frame")
+        window.check(window.barCalls.isEmpty, "resize: changed bar visibility")
+        bar.frame = original
+        tbc.view.layoutIfNeeded()
+        session.layoutTabBarHost()
+        window.check(!tbc.view.layer.needsLayout(), "resize: invalidated a settled bar")
+      } else {
+        window.check(false, "resize: unmounted bar")
+      }
+    }
+
     // 3. A tab switch moves the stack into the selected slot before UIKit shows it.
     sync(selected: 1, hidden: false)
     window.check(window.selections.count == 1, "switch: \(window.selections.count) selections")
     window.check(window.barCalls.isEmpty, "switch: the bar was hidden or shown: \(window.barCalls)")
-    checkSelections("switch")
+    if #available(iOS 26.0, *) {
+      checkSelections("switch", animated: !UIAccessibility.isReduceMotionEnabled)
+    } else {
+      checkSelections("switch")
+    }
     checkShown("switch")
 
     // 4. Switching to a tab whose route hides the bar hides it once.

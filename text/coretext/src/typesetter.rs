@@ -4,7 +4,7 @@
 use crate::{
     ffi::*,
     shaper::{attributed, monotone, pens},
-    Fonts,
+    FastHashMap, Fonts,
 };
 use exact_layout::{
     Direction, FontId, Glyph, LayoutPoint, LayoutUnit, LineBreak, LineTextRange, Rounding,
@@ -27,6 +27,7 @@ use std::{
 #[derive(Default)]
 pub struct CoreTextTypesetter {
     fonts: Rc<RefCell<Fonts>>,
+    space_advances: RefCell<FastHashMap<FontId, f64>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -139,6 +140,8 @@ fn whole(length: usize) -> CFRange {
 impl CoreTextTypesetter {
     /// The session's catalogue: its faces by name, its languages by tag.
     pub fn fonts(&self) -> RefMut<'_, Fonts> {
+        // A caller can replace the catalogue or change a custom font stack.
+        self.space_advances.borrow_mut().clear();
         self.fonts.borrow_mut()
     }
 
@@ -191,7 +194,7 @@ impl CoreTextTypesetter {
             let same = (start..flow.cells.len()).take_while(|&i| flow.style(i) == style);
             let end = start + same.count();
             let range = units(flow.byte(start)..flow.byte(end));
-            let mut fonts = self.fonts();
+            let mut fonts = self.fonts.borrow_mut();
             let (font, tag) = fonts.font_and_lang(face(&styles[style]), styles[style].lang);
             string.set_font(range, font);
             if let Some(tag) = tag {
@@ -209,7 +212,7 @@ impl CoreTextTypesetter {
         let metrics = styles
             .iter()
             .map(|style| {
-                let face = self.fonts().metrics(face(style));
+                let face = self.fonts.borrow_mut().metrics(face(style));
                 let whole = |v: f32| (f64::from(v) + 0.5).floor();
                 [
                     whole(face.ascent),
@@ -230,9 +233,15 @@ impl CoreTextTypesetter {
 
     /// The advance of a space in `font`, the unit of a tab stop.
     fn space_advance(&mut self, font: FontId) -> f64 {
-        let string = attributed(&[0x20], self.fonts().font(font), None);
-        let line = CtTypesetter::new(&string, None).line(whole(1), 0.);
-        line.expect("a line").width()
+        *self
+            .space_advances
+            .get_mut()
+            .entry(font)
+            .or_insert_with(|| {
+                let string = attributed(&[0x20], self.fonts.borrow_mut().font(font), None);
+                let line = CtTypesetter::new(&string, None).line(whole(1), 0.);
+                line.expect("a line").width()
+            })
     }
 }
 
@@ -460,10 +469,10 @@ impl Paragraph {
         let last = forced || end == length;
         let space = line.trailing_whitespace_width();
         let ink = advance - space;
-        let (mut used, trailing, retained) = match self.trailing {
-            Trailing::Keep => (advance, 0., 0.),
-            Trailing::Hang if last => (ink, space, space.min((width - ink).max(0.))),
-            _ => (ink, space, 0.),
+        let (mut used, trailing, retained, held) = match self.trailing {
+            Trailing::Keep => (advance, 0., 0., 0.),
+            Trailing::Hang if last => (ink, space, space.min((width - ink).max(0.)), space),
+            _ => (ink, space, 0., 0.),
         };
         // The first byte of the removed white space, which has no glyph.
         let spaces = flow.cells[cells.clone()]
@@ -792,6 +801,7 @@ impl Paragraph {
                     unit(hang_end, Rounding::Trunc),
                 ]
             }),
+            max_content_used: unit(used + held, Rounding::Ceil),
             shifted_baselines: false,
             selection_extension: None,
             text_ranges: intervals,
@@ -859,4 +869,21 @@ impl ParagraphLines for Paragraph {
         self.indent = settings.indent.to_f64();
         (self.start, self.block) = (0, LayoutUnit::ZERO);
     }
+}
+
+#[test]
+fn space_advance_is_cached_until_the_catalogue_can_change() {
+    let mut typesetter = CoreTextTypesetter::default();
+    let id = FontId(0).at_size(16.);
+    let measured = typesetter.space_advance(id);
+    assert!(measured > 0.);
+    assert_eq!(
+        typesetter.space_advances.get_mut().insert(id, -1.),
+        Some(measured)
+    );
+    assert_eq!(typesetter.space_advance(id), -1.);
+    assert!(typesetter.space_advance(id.at_size(18.)) > 0.);
+    typesetter.fonts().clear_environment_caches();
+    assert!(typesetter.space_advances.get_mut().is_empty());
+    assert_eq!(typesetter.space_advance(id), measured);
 }

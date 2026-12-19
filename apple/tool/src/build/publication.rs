@@ -2,24 +2,45 @@
 use super::*;
 use exact_session_host::{BuildInput, BuildRecord};
 
+pub(super) fn check_extensions(manifest: &serde_json::Value) -> Result<()> {
+    let (key, kind) = if manifest.pointer("/widgets/0").is_some() {
+        ("widgets", "WidgetKit")
+    } else if manifest.get("share_target").is_some() {
+        ("share_target", "share")
+    } else {
+        return Ok(());
+    };
+    Err(Failure::check(format!(
+        "The iOS builder cannot package a {kind} extension (.appex). \
+         Remove `{key}` from app.json to build the app alone."
+    )))
+}
+
 /// Apply the opt-in before linking because the Simulator reads its Keychain
 /// group from the executable even when the bundle has an ad hoc signature.
 pub(super) fn manifest_id(
     action: &BuildAction<'_>,
     manifest: &contract::Manifest,
+    options: Options,
 ) -> Result<Option<String>> {
+    let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
     if !matches!(action, BuildAction::LinkSimulatorApp) {
-        return Ok(None);
+        let device_app = !options.simulator
+            && !options.development
+            && matches!(
+                action,
+                BuildAction::Link | BuildAction::LinkOwn(core_product::Own::Core)
+            );
+        return Ok(bundle.filter(|_| device_app).map(str::to_owned));
     }
-    if !manifest.json["app"]["id"].is_string() {
-        return Err("--manifest-id requires an explicit app.id in app.json".into());
-    }
-    let id = &manifest.id;
+    let id = bundle
+        .or(manifest.json["app"]["id"].as_str())
+        .ok_or("--manifest-id requires an explicit app.id in app.json")?;
     exact_apple_stamp::plist::validate_bundle_id(id).map_err(|error| error.to_string())?;
     if id.contains('_') {
         return Err("use only letters, digits, periods and hyphens in app.id for Simulator".into());
     }
-    Ok(Some(id.clone()))
+    Ok(Some(id.to_owned()))
 }
 
 pub(super) fn identifier(
@@ -75,15 +96,7 @@ pub fn build_app_with_launch_audit(
     source: &Path,
     audit: &Path,
 ) -> Result<Product> {
-    app_product_at(
-        options,
-        (app, source),
-        true,
-        false,
-        None,
-        BuildAction::LinkWithLaunchAudit(audit),
-        None,
-    )
+    options.link_standalone(app, source, BuildAction::LinkWithLaunchAudit(audit))
 }
 
 #[derive(Serialize)]
@@ -251,8 +264,78 @@ pub(super) fn plist_with_network(
         multiple_scenes,
         Vec::new(),
         &contract::Manifest::default(),
-    );
+    )
+    .unwrap();
     exact_apple_stamp::plist::render_info_plist(&opts)
+}
+
+#[derive(Clone)]
+pub(super) struct ProductNames {
+    pub product: String,
+    pub module: String,
+    pub display_name: Option<String>,
+}
+
+impl ProductNames {
+    /// Derive `PRODUCT_NAME`, NFC Unicode XID Swift module name, and optional
+    /// `CFBundleDisplayName` for a linked Apple app. App-independent shared hosts
+    /// (resident, `dev-device`, module-host, and reference builds) keep `"Hello"` and
+    /// `"ExactHello"`.
+    pub(super) fn for_build(manifest: &contract::Manifest, shared_host: bool) -> Result<Self> {
+        if shared_host || manifest.name.trim().is_empty() {
+            return Ok(Self {
+                product: "Hello".into(),
+                module: "ExactHello".into(),
+                display_name: None,
+            });
+        }
+        let product = exact_apple_stamp::plist::product_name(&manifest.name);
+        let name_key = exact_apple_stamp::plist::manifest_name_key(manifest);
+        exact_apple_stamp::plist::validate_plist_xml_string(name_key, &product)
+            .map_err(crate::Failure::check)?;
+        let (display_key, declared) = exact_apple_stamp::plist::manifest_display_entry(manifest);
+        exact_apple_stamp::plist::validate_plist_xml_string(display_key, declared)
+            .map_err(crate::Failure::check)?;
+        let module = exact_apple_stamp::plist::product_module_name(&product);
+        let display_name = (declared != product).then(|| declared.to_owned());
+        Ok(Self {
+            product,
+            module,
+            display_name,
+        })
+    }
+
+    pub(super) fn with_resolved_module(&self, mut is_taken: impl FnMut(&str) -> bool) -> Self {
+        let mut resolved = self.clone();
+        while is_taken(&resolved.module) {
+            resolved.module.push_str("App");
+        }
+        resolved
+    }
+
+    pub(super) fn apply(&self, opts: &mut exact_apple_stamp::plist::PlistOptions) {
+        opts.bundle_name = self.product.clone();
+        opts.executable_name = self.product.clone();
+        opts.module_name = self.module.clone();
+        opts.display_name = self.display_name.clone();
+    }
+
+    pub(super) fn bundle_dir(&self) -> String {
+        format!("{}.app", self.product)
+    }
+
+    pub(super) fn prepare(
+        out: &Path,
+        manifest: &contract::Manifest,
+        shared_host: bool,
+    ) -> Result<(Self, PathBuf, PathBuf)> {
+        let names = Self::for_build(manifest, shared_host)?;
+        fs::create_dir_all(out).map_err(|e| e.to_string())?;
+        let bundle = out.join(names.bundle_dir());
+        prepare_bundle(&bundle)?;
+        let executable = bundle.join(&names.product);
+        Ok((names, bundle, executable))
+    }
 }
 
 pub(super) fn plist_options(
@@ -263,7 +346,7 @@ pub(super) fn plist_options(
     multiple_scenes: bool,
     app_fonts: Vec<String>,
     manifest: &contract::Manifest,
-) -> exact_apple_stamp::plist::PlistOptions {
+) -> Result<exact_apple_stamp::plist::PlistOptions> {
     let mut opts = exact_apple_stamp::plist::PlistOptions::minimal(identifier, name);
     opts.url_schemes = vec![app_url_scheme(identifier), "exact3".into()];
     opts.allows_local_networking = images;
@@ -273,6 +356,8 @@ pub(super) fn plist_options(
     opts.with_app_preferences(manifest)
         .with_url_schemes(manifest)
         .with_open_url_schemes(manifest)
+        .with_background_tasks(manifest)
+        .map_err(|e| e.to_string().into())
 }
 
 pub(super) fn worlds(
@@ -390,22 +475,20 @@ pub(super) struct MarkerExpectations<'a> {
 }
 
 pub(super) fn verify_executable_markers(
-    symbols: &str,
+    index: &crate::selection::SymbolIndex<'_>,
     binary: &[u8],
     expect: MarkerExpectations<'_>,
 ) -> Result<()> {
     let holds = |text: &str| binary.windows(text.len()).any(|w| w == text.as_bytes());
     let sites_linked = if expect.development {
-        symbols.contains(expect.sites_symbol)
+        index.has_c_symbol(expect.sites_symbol)
     } else {
-        symbols
-            .lines()
-            .any(|line| line.ends_with("_development_sites"))
+        index.has_c_suffix("_development_sites")
     };
     let markers = [
         (
             "exact_host_create",
-            symbols.contains("exact_host_create"),
+            index.has_c_symbol("exact_host_create"),
             expect.resident,
         ),
         (
@@ -413,7 +496,7 @@ pub(super) fn verify_executable_markers(
             holds("--open-own-url"),
             expect.development,
         ),
-        ("ownURL", holds("ownURL"), expect.development),
+        ("ownURL", index.has_root("ownURL"), expect.development),
         (
             "org.exact.launch",
             holds("org.exact.launch"),
@@ -431,12 +514,12 @@ pub(super) fn verify_executable_markers(
         ),
         (
             "revisionWork",
-            !expect.reference && symbols.contains("revisionWork"),
+            !expect.reference && index.has_root("revisionWork"),
             expect.development && !expect.reference,
         ),
         (
             "sceneDidBecomeActive",
-            symbols.contains("sceneDidBecomeActive"),
+            index.has_root("sceneDidBecomeActive"),
             expect.development,
         ),
         (
@@ -451,7 +534,7 @@ pub(super) fn verify_executable_markers(
         ),
         (
             "exact_snapshot_admits_canvas",
-            symbols.contains("exact_snapshot_admits_canvas"),
+            index.has_c_symbol("exact_snapshot_admits_canvas"),
             expect.admits_canvas,
         ),
     ];
@@ -489,12 +572,16 @@ pub(super) fn check_executable_markers(
     Ok(())
 }
 
-/// A new native selection owns its whole bundle, including removed providers.
+/// Recreate the bundle to drop removed providers and all standalone icons
+/// from the previous catalog, including sizes the new build no longer uses.
 pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
     if bundle.is_symlink() {
         return Err("product bundle cannot be a symlink".into());
     }
-    if bundle.join("ExactModules.json").is_file() || bundle.join("Frameworks").is_dir() {
+    if bundle.join("ExactModules.json").is_file()
+        || bundle.join("Frameworks").is_dir()
+        || bundle.join("Assets.car").is_file()
+    {
         fs::remove_dir_all(bundle).map_err(|e| e.to_string())?;
     }
     fs::create_dir_all(bundle).map_err(|e| e.to_string())?;

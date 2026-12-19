@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 pub struct Held {
     pub(crate) scene: Snapshot,
     grid: exact_scene::PixelGrid,
-    roots: Vec<u32>,
+    stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
     all: UnsafeCell<Vec<u32>>,
@@ -79,7 +79,40 @@ pub unsafe extern "C" fn exact_snapshot_pixel_rect(
     }
 }
 
+fn trim_vec<T>(v: &mut Vec<T>, high: usize, keep: usize) {
+    if v.capacity() > high && v.len().saturating_mul(4) <= v.capacity() {
+        v.shrink_to(v.len().max(keep));
+    }
+}
+
 impl Held {
+    #[cfg(test)]
+    pub(super) fn assert_compact(&mut self) {
+        assert!(self.name.capacity() <= 256);
+        assert!(self.entries.capacity() <= 64);
+        for buf in [
+            self.order.get_mut(),
+            self.all.get_mut(),
+            self.stack.get_mut(),
+        ] {
+            assert!(buf.capacity() <= 128);
+        }
+    }
+
+    fn sync_applied(&mut self, r: &Revision) {
+        self.name = String::new();
+        self.update_modals(r);
+        if r.header.whole != 0
+            || !r.entries.is_empty()
+            || r.removals.iter().any(|x| x.table == Table::Entry as u32)
+        {
+            self.entries.clear();
+            self.entries
+                .extend(self.scene.entries().iter().map(|(e, _)| *e));
+            trim_vec(&mut self.entries, 64, 16);
+        }
+    }
+
     fn update_modals(&mut self, r: &Revision) {
         if r.header.whole != 0 {
             self.modal_nodes.clear();
@@ -109,20 +142,31 @@ impl Held {
         order
     }
     fn ensure_all(&self) -> &[u32] {
-        let all = unsafe { &mut *self.all.get() };
         if !self.all_ready.get() {
-            all.clear();
-            let mut stack = self.roots.clone();
-            stack.reverse();
-            while let Some(id) = stack.pop() {
-                all.push(id);
-                if let Some(item) = self.scene.item(id) {
-                    stack.extend(item.children.iter().rev());
-                }
-            }
-            self.all_ready.set(true);
+            self.collect_all(|| {});
         }
-        all
+        unsafe { &*self.all.get() }
+    }
+
+    fn collect_all(&self, mut visit: impl FnMut()) {
+        // A valid scene can have an arbitrarily deep chain. Reuse the stack
+        // across reads and keep only siblings that still need visiting.
+        let stack = unsafe { &mut *self.stack.get() };
+        let all = unsafe { &mut *self.all.get() };
+        all.clear();
+        stack.extend(self.scene.roots().iter().rev());
+        while let Some(id) = stack.pop() {
+            visit();
+            all.push(id);
+            if let Some(item) = self.scene.item(id) {
+                stack.extend(item.children.iter().rev());
+            }
+        }
+        trim_vec(all, 128, 32);
+        if stack.capacity() > 128 && stack.capacity() > all.len() * 4 {
+            stack.shrink_to(32);
+        }
+        self.all_ready.set(true);
     }
 }
 /// # Safety
@@ -153,13 +197,15 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
     }
     match h.scene.apply(r) {
         Ok(()) => {
-            h.roots.clear();
-            h.roots
-                .extend_from_slice(&r.children[..r.header.roots as usize]);
             h.order_ready.set(false);
             h.all_ready.set(false);
-            h.update_modals(r);
-            h.entries = h.scene.entries().iter().map(|(e, _)| *e).collect();
+            if r.header.whole != 0 {
+                for buf in [h.order.get_mut(), h.all.get_mut(), h.stack.get_mut()] {
+                    buf.clear();
+                    trim_vec(buf, 128, 32);
+                }
+            }
+            h.sync_applied(r);
             true
         }
         Err(e) => {
@@ -287,6 +333,14 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
         let mut max_y = 0.0f32;
         for &id in ids {
             let Some(item) = scene.item(id) else { continue };
+            // UIKit mounts a commanded dialog in its own controller or storage, outside this scroll view.
+            #[cfg(exact_native)]
+            if scene
+                .row::<exact_scene::Dialog>(id)
+                .is_some_and(|(dialog, _)| dialog.commanded != 0)
+            {
+                continue;
+            }
             let x = ox + item.node.x;
             let y = oy + item.node.y;
             let w = item.node.width;
@@ -299,7 +353,10 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent(
                 min_y = min_y.min(y);
                 max_y = max_y.max(y + h);
             }
-            if item.node.flags & exact_scene::flag::SCROLLS == 0 && !item.children.is_empty() {
+            if !item.children.is_empty()
+                && item.node.flags & exact_scene::flag::SCROLLS == 0
+                && scene.row::<exact_scene::ClipRect>(id).is_none()
+            {
                 let (ix0, iy0, ix1, iy1) = walk(scene, &item.children, x, y);
                 min_x = min_x.min(ix0);
                 min_y = min_y.min(iy0);
@@ -449,7 +506,7 @@ pub unsafe extern "C" fn exact_snapshot_row(
     }
     impl exact_scene::Visit for Row<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            if R::BY_NODE && R::TABLE as u32 == self.table {
+            if self.found.is_null() && R::BY_NODE && R::TABLE as u32 == self.table {
                 self.found = self
                     .scene
                     .row::<R>(self.node)
@@ -475,25 +532,23 @@ pub unsafe extern "C" fn exact_snapshot_node_table_mask(raw: *const c_void, node
     struct Mask<'a> {
         scene: &'a Snapshot,
         node: u32,
-        row_template: Option<exact_scene::Table>,
         mask: u64,
     }
     impl exact_scene::Visit for Mask<'_> {
         fn side<R: exact_scene::Side>(&mut self) {
-            let bit = R::TABLE as u32;
             // `RowTemplate` is an SDUI/catalogue metadata row with no visual effect on rasterization.
-            if self.row_template == Some(R::TABLE) {
+            #[cfg(all(not(target_os = "ios"), not(exact_no_scene_colours)))]
+            if R::TABLE == Table::RowTemplate {
                 return;
             }
             if R::BY_NODE && self.scene.row::<R>(self.node).is_some() {
-                self.mask |= exact_scene::Header::table_bit(bit);
+                self.mask |= exact_scene::Header::table_bit(R::TABLE as u32);
             }
         }
     }
     let mut m = Mask {
         scene: &(*raw.cast::<Held>()).scene,
         node,
-        row_template: exact_scene::Table::named("RowTemplate"),
         mask: 0,
     };
     exact_scene::each_side(&mut m);
@@ -510,123 +565,49 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
     node: u64,
     count: *mut usize,
 ) -> *const u8 {
-    let text = match exact_scene::Table::of(table) {
+    fn read<'a, R: Side + 'a>(scene: &'a Snapshot, node: u64) -> Option<&'a str> {
+        scene.row::<R>(node as u32).map(|(_, text)| text.as_str())
+    }
+    let scene = &(*raw.cast::<Held>()).scene;
+    let text = match Table::of(table) {
         #[cfg(exact_vectors)]
-        Some(exact_scene::Table::VectorPaint) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::VectorPaint>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::DragOffer) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::DragOffer>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::DropTarget) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::DropTarget>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Entry) => (*raw.cast::<Held>())
-            .scene
-            .rows::<exact_scene::Entry>()
-            .get(&node)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Href) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Href>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Gesture) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Gesture>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Reorder) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Reorder>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Chrome) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Chrome>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::ChromeItem) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::ChromeItem>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::PointerTarget) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::PointerTarget>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::AdvisoryTitle) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::AdvisoryTitle>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::MenuCommand) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::MenuCommand>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Dialog) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Dialog>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::FieldHints) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::FieldHints>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::WebViewSource) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::WebViewSource>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::VideoMedia) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::VideoMedia>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::NativeViewData) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::NativeViewData>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::TabBarItem) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::TabBarItem>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::BoxShadow) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::BoxShadow>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::KeyframeAnim) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::KeyframeAnim>(node as u32)
-            .map(|(_, s)| s.as_str()),
-        #[cfg(exact_native)]
-        Some(exact_scene::Table::Shortcut) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::Shortcut>(node as u32)
-            .map(|(_, s)| s.as_str()),
+        Some(Table::VectorPaint) => read::<exact_scene::VectorPaint>(scene, node),
         #[cfg(exact_canvas_images)]
-        Some(exact_scene::Table::ImageSource) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::ImageSource>(node as u32)
-            .map(|(_, source)| source.as_str()),
+        Some(Table::ImageSource) => read::<exact_scene::ImageSource>(scene, node),
         #[cfg(exact_tier2_text)]
-        Some(exact_scene::Table::GlyphLines) => (*raw.cast::<Held>())
-            .scene
-            .row::<exact_scene::GlyphLines>(node as u32)
-            .map(|(_, wire)| wire.as_str()),
+        Some(Table::GlyphLines) => read::<exact_scene::GlyphLines>(scene, node),
+        #[cfg(exact_native)]
+        Some(table) => match table {
+            #[cfg(exact_host_appkit)]
+            Table::MarkdownRuns => read::<exact_scene::MarkdownRuns>(scene, node),
+            Table::DragOffer => read::<exact_scene::DragOffer>(scene, node),
+            Table::DropTarget => read::<exact_scene::DropTarget>(scene, node),
+            Table::Entry => scene
+                .rows::<exact_scene::Entry>()
+                .get(&node)
+                .map(|(_, s)| s.as_str()),
+            Table::Href => read::<exact_scene::Href>(scene, node),
+            Table::ParagraphLinks => read::<exact_scene::ParagraphLinks>(scene, node),
+            Table::Gesture => read::<exact_scene::Gesture>(scene, node),
+            Table::Reorder => read::<exact_scene::Reorder>(scene, node),
+            Table::Chrome => read::<exact_scene::Chrome>(scene, node),
+            Table::ChromeItem => read::<exact_scene::ChromeItem>(scene, node),
+            Table::PointerTarget => read::<exact_scene::PointerTarget>(scene, node),
+            Table::AdvisoryTitle => read::<exact_scene::AdvisoryTitle>(scene, node),
+            Table::MenuCommand => read::<exact_scene::MenuCommand>(scene, node),
+            Table::Dialog => read::<exact_scene::Dialog>(scene, node),
+            Table::FieldHints => read::<exact_scene::FieldHints>(scene, node),
+            Table::WebViewSource => read::<exact_scene::WebViewSource>(scene, node),
+            Table::VideoMedia => read::<exact_scene::VideoMedia>(scene, node),
+            Table::NativeViewData => read::<exact_scene::NativeViewData>(scene, node),
+            #[cfg(exact_hatches)]
+            Table::Hatch => read::<exact_scene::Hatch>(scene, node),
+            Table::TabBarItem => read::<exact_scene::TabBarItem>(scene, node),
+            Table::BoxShadow => read::<exact_scene::BoxShadow>(scene, node),
+            Table::KeyframeAnim => read::<exact_scene::KeyframeAnim>(scene, node),
+            Table::Shortcut => read::<exact_scene::Shortcut>(scene, node),
+            _ => None,
+        },
         _ => None,
     }
     .unwrap_or("");
@@ -674,6 +655,30 @@ pub unsafe extern "C" fn exact_snapshot_visit_reorders(
         };
         emit(ctx, &out, text.as_ptr(), text.len());
     }
+}
+
+/// # Safety
+/// The consumer and context stay live throughout delivery. The callback borrows
+/// each title for the call. A null pointer clears the visit's previous title.
+#[cfg(exact_scene_admission)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_visit_titles(
+    raw: *const c_void,
+    ctx: *mut c_void,
+    emit: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize),
+) {
+    let held = &*raw.cast::<Held>();
+    held.scene.visit_titles(
+        || held.ensure_all(),
+        |visit, title| {
+            emit(
+                ctx,
+                visit,
+                title.map_or(ptr::null(), str::as_ptr),
+                title.map_or(0, str::len),
+            )
+        },
+    );
 }
 
 /// # Safety
@@ -761,33 +766,13 @@ pub unsafe extern "C" fn exact_snapshot_apply_measured(
     revision: *const c_void,
     work: *mut usize,
 ) -> bool {
+    if !exact_snapshot_apply(raw, revision) {
+        return false;
+    }
     let h = &mut *raw.cast::<Held>();
-    let r = &*revision.cast::<Revision>();
-    if let Err(error) = uikit_presentation(r) {
-        h.error = error;
-        return false;
-    }
-    if let Err(error) = h.scene.apply(r) {
-        h.error = format!("{error}; request a whole snapshot with Engine::refuse");
-        return false;
-    }
-    h.roots.clear();
-    h.roots
-        .extend_from_slice(&r.children[..r.header.roots as usize]);
     *h.order.get_mut() = h.scene.reading_order_visiting(|| *work += 1);
     h.order_ready.set(true);
-    let all = h.all.get_mut();
-    all.clear();
-    let mut stack = h.roots.clone();
-    stack.reverse();
-    while let Some(id) = stack.pop() {
-        *work.add(1) += 1;
-        all.push(id);
-        stack.extend(h.scene.item(id).unwrap().children.iter().rev());
-    }
-    h.all_ready.set(true);
-    h.update_modals(r);
-    h.entries = h.scene.entries().iter().map(|(entry, _)| *entry).collect();
+    h.collect_all(|| *work.add(1) += 1);
     true
 }
 

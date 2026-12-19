@@ -1,15 +1,17 @@
 import AppKit
 
-/// Reports belong to a mounted route, even when the content view is reused.
+/// Reports belong to a mounted surface, even when the content view is reused.
 @MainActor
 struct AppRouteOwners {
   private struct Allocation: Equatable {
     let size: CGSize
     let safe: NSEdgeInsets
     let cover: Bool
+    let hierarchy: SheetSource.Sample
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-      lhs.size == rhs.size && NSEdgeInsetsEqual(lhs.safe, rhs.safe) && lhs.cover == rhs.cover
+      lhs.size == rhs.size && NSEdgeInsetsEqual(lhs.safe, rhs.safe)
+        && lhs.cover == rhs.cover && lhs.hierarchy == rhs.hierarchy
     }
 
     var sample: ExactOwnerSample {
@@ -39,6 +41,21 @@ struct AppRouteOwners {
     return mount.pane
   }
 
+  // A document change can leave every sheet's own bounds and insets unchanged.
+  func fitChanged() {
+    for mount in mounts.values { mount.pane?.onLayout?() }
+  }
+
+  func topInsetChanged(_ id: UInt32) -> Bool {
+    guard let report = admitted[id], let pane = pane(id, report.id.generation) else { return false }
+    return pane.safeAreaInsets.top != report.allocation.safe.top
+  }
+
+  // Before the first sheet sample the scene still carries document coordinates.
+  func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint {
+    admitted[id]?.id.generation == generation ? origin : .zero
+  }
+
   private struct Retry {
     let id: ExactContentOwnerId
     let source: Mount?
@@ -46,6 +63,7 @@ struct AppRouteOwners {
 
   private var admitted: [UInt32: Report] = [:]
   private var pending: [UInt32: Retry] = [:]
+  var clearing: Bool { pending.values.contains { $0.source == nil } }
 
   mutating func retainMounted(_ snapshot: Snapshot) {
     func mounted(_ id: ExactContentOwnerId) -> Bool {
@@ -69,22 +87,26 @@ struct AppRouteOwners {
     else { return nil }
     var allocation: Allocation?
     if let content {
-      guard let window = host.window, content.belongsToSheet(of: window) else { return nil }
+      guard let window = host.window, content.belongs(to: window, owner: id) else { return nil }
       let size = content.bounds.size
       let safe = content.safeAreaInsets
       guard size.width > safe.left + safe.right, size.height > safe.top + safe.bottom else {
         return nil
       }
-      let cover = window.styleMask.contains(.fullSizeContentView)
-      allocation = Allocation(size: size, safe: safe, cover: cover)
+      let cover =
+        (content.dialog ? content.window : window)?.styleMask.contains(.fullSizeContentView) == true
+      guard let hierarchy = content.source.sample(content, host, safe: safe) else { return nil }
+      allocation = Allocation(
+        size: size, safe: safe, cover: cover, hierarchy: hierarchy)
     }
     let previous = admitted[id.node]
     let last = previous?.id.generation == id.generation ? previous?.allocation : nil
     pending[id.node] = nil
     guard allocation != last else { return nil }
     let result: Int32
-    if var sample = allocation?.sample {
-      result = exact_session_update_owner(session, id, &sample)
+    if let allocation {
+      var sample = allocation.sample
+      result = allocation.hierarchy.submit(session, id, &sample)
     } else {
       result = exact_session_update_owner(session, id, nil)
     }
@@ -93,6 +115,7 @@ struct AppRouteOwners {
       pending[id.node] = Retry(id: id, source: source)
     } else if result >= 0 {
       admitted[id.node] = allocation.map { Report(id: id, allocation: $0) }
+      if let content { content.source.changed(content, host) }
     }
     return result
   }
@@ -124,9 +147,25 @@ struct AppRouteOwners {
 
 final class AppRoutePane: NSView {
   override var isFlipped: Bool { true }
+  fileprivate let source = SheetSource()
   var onLayout: (() -> Void)?
 
-  func belongsToSheet(of document: NSWindow) -> Bool {
+  var dialog = false
+  var splitOwner: ExactContentOwnerId?
+  weak var split: NSSplitView?
+
+  // The presenter can change height without a new scene or a layout of this pane.
+  func observeHeight(of parent: NSWindow) -> NSKeyValueObservation {
+    parent.observe(\.contentLayoutRect, options: [.old, .new]) { [weak self] _, change in
+      if change.oldValue?.height != change.newValue?.height { self?.onLayout?() }
+    }
+  }
+
+  func belongs(to document: NSWindow, owner: ExactContentOwnerId) -> Bool {
+    if let splitOwner {
+      return window === document && splitOwner.node == owner.node
+        && splitOwner.generation == owner.generation
+    }
     var parent = window?.sheetParent
     while let current = parent, current !== document { parent = current.sheetParent }
     return parent === document
@@ -135,5 +174,20 @@ final class AppRoutePane: NSView {
   override func layout() {
     super.layout()
     onLayout?()
+  }
+}
+
+extension SessionView {
+  @discardableResult func reportRoute(
+    _ id: ExactContentOwnerId, content: AppRoutePane?
+  ) -> Bool {
+    guard let status = routeOwners.update(self, id, content: content) else { return false }
+    if macCoreOffMain { return true }
+    if status > 0 {
+      take()
+    } else if status == 0 {
+      refreshNavigationInsets(self, route: id.node)
+    }
+    return true
   }
 }

@@ -8,12 +8,31 @@ use exact_core::demand::bindings::DependencyOrder;
 use exact_core_regions::template::component_scopes;
 use exact_plan::{ArmsId, BindingsRow, Opcode, Plan, RegionKind};
 
-type FillCallers = BTreeMap<ArmsId, Vec<Option<ArmsId>>>;
+#[derive(Default)]
+pub(super) struct FillCallers {
+    callers: BTreeMap<ArmsId, Vec<Option<ArmsId>>>,
+    bodies: Vec<bool>,
+    regions: Vec<bool>,
+}
+
+impl FillCallers {
+    fn caller(&self, id: ArmsId) -> Option<(bool, Option<ArmsId>, &[Option<ArmsId>])> {
+        let (&first, others) = self.callers.get(&id)?.split_first()?;
+        Some((self.bodies[id.0 as usize], first, others))
+    }
+
+    fn add(&mut self, p: &Plan, fill: ArmsId, caller: Option<ArmsId>) {
+        if self.callers.is_empty() {
+            self.bodies = p.component_bodies();
+        }
+        self.callers.entry(fill).or_default().push(caller);
+    }
+}
 
 // A shared fill can re-enter itself even when its guard reads only root state.
 // Resolve the caller paths once, including branches nested under each fill.
 fn blocked_by_fill_cycle(p: &Plan, fills: &FillCallers) -> Vec<bool> {
-    if fills.is_empty() {
+    if fills.callers.is_empty() {
         return Vec::new();
     }
     let mut paths = DependencyOrder::new(p.arms.len());
@@ -22,7 +41,7 @@ fn blocked_by_fill_cycle(p: &Plan, fills: &FillCallers) -> Vec<bool> {
             paths.reads(i, parent.0 as usize);
         }
     }
-    for (fill, callers) in fills {
+    for (fill, callers) in &fills.callers {
         for caller in callers.iter().flatten() {
             paths.reads(fill.0 as usize, caller.0 as usize);
         }
@@ -52,8 +71,8 @@ fn guard_frames<const SHARED: bool>(
     while steps <= exact_plan::MAX_SITE_DEPTH {
         let Some(id) = arm else { return false };
         steps += 1;
-        if let Some((&first, others)) = fills.and_then(|f| f.get(&id)?.split_first()) {
-            if !SHARED && !others.is_empty() || p.component_defs.iter().any(|d| d.arm == id) {
+        if let Some((body, first, others)) = fills.and_then(|f| f.caller(id)) {
+            if body || !SHARED && !others.is_empty() {
                 return false;
             }
             for &other in others {
@@ -82,28 +101,36 @@ fn guard_frames<const SHARED: bool>(
 }
 
 pub(super) fn guard_in_scope(p: &Plan, arm: Option<ArmsId>, owner: ArmsId) -> bool {
-    let mut fills = FillCallers::new();
+    let mut fills = FillCallers::default();
     for (caller, scope) in p.component_uses.iter().zip(component_scopes(p)) {
         if p.component_def(caller.def).arm == owner && !scope.captured {
             return false;
         }
         if let Some(fill) = scope.slot_arm {
-            fills.entry(fill).or_default().push(caller.arm);
+            fills.add(p, fill, caller.arm);
         }
     }
     guard_frames::<false>(p, Some(&fills), arm, |id, _| id == owner, |_, _| true)
 }
 
-fn payload_region<const COMPONENTS: bool>(
-    p: &Plan,
+fn payload_region<'p, const COMPONENTS: bool>(
+    p: &'p Plan,
     id: ArmsId,
     op: Opcode,
-) -> Option<&exact_plan::RegionsRow> {
+    fills: Option<&FillCallers>,
+) -> Option<&'p exact_plan::RegionsRow> {
     let region = p.arm(id).region;
-    if COMPONENTS && p.is_component_region(region) {
+    let row = p.region(region);
+    if COMPONENTS
+        && row.arm.is_none()
+        && row.parent.is_none()
+        && fills.map_or_else(
+            || p.is_component_region(region),
+            |f| f.regions.get(region.0 as usize) == Some(&true),
+        )
+    {
         return None;
     }
-    let row = p.region(region);
     let carries = if op == Opcode::LoadBound {
         row.kind == RegionKind::Match && row.arms.start == id.0
     } else {
@@ -113,16 +140,31 @@ fn payload_region<const COMPONENTS: bool>(
 }
 
 /// A scalar comparison needs one subject whose item or payload has a known type.
-#[cfg(not(exact_core_no_std))]
-pub(super) fn guard_source(
+pub(super) fn guard_source<const COMPONENTS: bool>(
     p: &Plan,
     arm: Option<ArmsId>,
     depth: u64,
     op: Opcode,
 ) -> Option<&exact_plan::RegionsRow> {
-    let mut fills = FillCallers::new();
+    // Fill arms are roots. Most scalar reads resolve before reaching one.
+    let mut current = arm;
+    for level in 0..=depth.min(exact_plan::MAX_SITE_DEPTH as u64) {
+        let id = current?;
+        let region = p.region(p.arm(id).region);
+        if COMPONENTS && region.arm.is_none() && region.parent.is_none() {
+            break;
+        }
+        if level == depth {
+            return payload_region::<false>(p, id, op, None);
+        }
+        current = region.arm;
+    }
+    if !COMPONENTS {
+        return None;
+    }
+    let mut fills = FillCallers::default();
     for (caller, fill) in exact_core_regions::template::component_fills(p) {
-        fills.entry(fill).or_default().push(caller.arm);
+        fills.add(p, fill, caller.arm);
     }
     let mut source = None;
     let found = guard_frames::<false>(
@@ -131,7 +173,7 @@ pub(super) fn guard_source(
         arm,
         |_, level| level as u64 == depth,
         |id, _| {
-            source = payload_region::<true>(p, id, op);
+            source = payload_region::<true>(p, id, op, None);
             source.is_some()
         },
     );
@@ -150,7 +192,7 @@ pub(super) fn guard_payload<const COMPONENTS: bool>(
         fills,
         arm,
         |_, level| level == depth,
-        |id, _| payload_region::<COMPONENTS>(p, id, op).is_some(),
+        |id, _| payload_region::<COMPONENTS>(p, id, op, fills).is_some(),
     )
 }
 
@@ -205,8 +247,14 @@ struct BodyCalls {
 
 #[derive(Clone, Copy)]
 struct Argument {
+    prop: u32,
     arm: Option<ArmsId>,
     expr: exact_plan::Code,
+}
+
+fn prop_args(inputs: &[Argument], derive: usize) -> &[Argument] {
+    let tail = &inputs[inputs.partition_point(|arg| arg.prop < derive as u32)..];
+    &tail[..tail.partition_point(|arg| arg.prop == derive as u32)]
 }
 
 // The ordinary derive order sees prop placeholders. Here the caller's
@@ -215,42 +263,44 @@ fn caller_inputs(
     p: &Plan,
     calls: &mut [BodyCalls],
     fills: &mut FillCallers,
-) -> (Vec<Vec<Argument>>, Vec<usize>) {
-    let mut inputs = vec![Vec::new(); p.derives.len()];
+) -> (Vec<Argument>, Vec<usize>) {
+    let mut inputs = Vec::new();
     for (caller, scope) in p.component_uses.iter().zip(component_scopes(p)) {
         if let Some(fill) = scope.slot_arm {
-            fills.entry(fill).or_default().push(caller.arm);
+            fills.add(p, fill, caller.arm);
         }
         let def = p.component_def(caller.def);
         let body = &mut calls[def.arm.0 as usize];
         body.count += 1;
         body.unframed |= !scope.captured;
-        for (prop, argument) in def.props.iter().zip(caller.args.iter()) {
-            inputs[prop.0 as usize].push(Argument {
+        for (prop, arg) in def.props.iter().zip(caller.args.iter()) {
+            inputs.push(Argument {
+                prop: prop.0,
                 arm: caller.arm,
-                expr: p.arg(argument).expr,
+                expr: p.arg(arg).expr,
             });
         }
     }
-    // Definitions can share a body. Leave a prop unavailable if any call
-    // to that body would fall through to its placeholder.
+    inputs.sort_by_key(|arg| arg.prop);
     let mut order = input_order(p, &inputs);
+    // A shared body can use a prop only when every caller supplies it.
     order.retain(|&i| {
         i >= p.derives.len()
             || p.derives[i].owner.is_none_or(|owner| {
-                (!inputs[i].is_empty() && inputs[i].len() == calls[owner.0 as usize].count)
+                let args = prop_args(&inputs, i);
+                (!args.is_empty() && args.len() == calls[owner.0 as usize].count)
                     || p.component_prop(i as u32).is_none()
             })
     });
     (inputs, order)
 }
 
-fn input_order(p: &Plan, inputs: &[Vec<Argument>]) -> Vec<usize> {
+fn input_order(p: &Plan, inputs: &[Argument]) -> Vec<usize> {
     let slot_base = p.derives.len();
     let mut order = DependencyOrder::new(slot_base + p.slots.len());
     let rank = |order: &mut DependencyOrder, i, expr| {
-        crate::code::Scan::default().walk(p.code(expr), |step| {
-            let source = step.operand as usize;
+        crate::code::Scan::default().walk(&p.code_at(expr), |step| {
+            let source = step.args[0] as usize;
             match step.op {
                 Opcode::LoadDerive => order.reads(i, source),
                 Opcode::LoadSlot => order.reads(i, slot_base + source),
@@ -259,13 +309,11 @@ fn input_order(p: &Plan, inputs: &[Vec<Argument>]) -> Vec<usize> {
         });
     };
     for (i, row) in p.derives.iter().enumerate() {
-        let arguments = inputs.get(i).map_or(&[][..], Vec::as_slice);
-        if arguments.is_empty() {
+        let args = prop_args(inputs, i);
+        if args.is_empty() {
             rank(&mut order, i, row.body);
         } else {
-            for argument in arguments {
-                rank(&mut order, i, argument.expr);
-            }
+            args.iter().for_each(|a| rank(&mut order, i, a.expr));
         }
     }
     // The renderer initializes each frame's slots in declaration order.
@@ -322,10 +370,10 @@ impl DisplayScope<'_> {
     ) -> Readiness {
         let p = self.plan;
         let mut ready = Readiness::default();
-        let code = p.code(expr);
+        let code = p.code_at(expr);
         let mut check_flow = false;
-        crate::code::Scan::default().walk(code, |step| {
-            let index = step.operand as usize;
+        crate::code::Scan::default().walk(&code, |step| {
+            let index = step.args[0] as usize;
             let owner = match step.op {
                 Opcode::LoadSlot => {
                     let slot = &p.slots[index];
@@ -389,7 +437,7 @@ impl DisplayScope<'_> {
                 }
             }
         });
-        ready.unavailable |= check_flow && !crate::code::valid_guard_flow(code);
+        ready.unavailable |= check_flow && !crate::code::valid_guard_flow(&code);
         ready
     }
 
@@ -401,8 +449,9 @@ impl DisplayScope<'_> {
         };
 
         let mut calls = Vec::new();
-        let mut fills = FillCallers::new();
+        let mut fills = FillCallers::default();
         let callers = (COMPONENTS && !p.component_defs.is_empty()).then(|| {
+            fills.regions = p.component_regions();
             calls.resize(p.arms.len(), BodyCalls::default());
             caller_inputs(p, &mut calls, &mut fills)
         });
@@ -444,7 +493,7 @@ impl DisplayScope<'_> {
             };
             let arguments = callers
                 .as_ref()
-                .map_or(&[][..], |(args, _)| args[i].as_slice());
+                .map_or(&[][..], |(args, _)| prop_args(args, i));
             if let Some(mut input) = arguments
                 .iter()
                 .map(|arg| self.reads::<COMPONENTS>(arg.arm, arg.expr, &inputs))
@@ -462,7 +511,7 @@ impl DisplayScope<'_> {
             // derives evaluate before late slot initialization.
             if row.unsettled
                 || input == Readiness::default()
-                || crate::direct(p.code(row.body), Opcode::LoadSlot).is_some()
+                || crate::direct(&p.code_at(row.body), Opcode::LoadSlot).is_some()
             {
                 input.caller_only |=
                     COMPONENTS && row.owner.is_some_and(|id| inputs.calls(id).unframed);

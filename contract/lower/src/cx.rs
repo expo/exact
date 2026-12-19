@@ -12,7 +12,8 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
-use std::collections::BTreeMap;
+use exact_kernel_style::{StyleId, StyleProps, StyleValue, StyleValueError};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Early-stop mode for the design server's retention and write-check builds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub struct LowerOptions {
     pub offered_design_scan: Option<DesignScan>,
     /// Collect SVG lookups for a live preview, including unsuccessful reads.
     pub observe_icon_paths: bool,
+    /// Capture the per-component framing admission census (`LLP 1191` S4a, `LLP 1243.002` D4).
+    pub capture_framing_census: bool,
 }
 
 /// Lowering outputs requested by design tools and live previews.
@@ -55,11 +58,14 @@ pub struct LowerCapture {
     pub left: Left,
     /// Reusable design scan for subsequent checks of the same expansion.
     pub design_scan: Option<DesignScan>,
+    /// Opt-in framing admission census when requested via [`LowerOptions::capture_framing_census`].
+    pub framing_census: Option<crate::FramingCensus>,
 }
 
 /// Per-compilation design/theme/icon/view state threaded explicitly through lowering and checks.
 #[derive(Default)]
 pub(crate) struct LowerCx {
+    pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
     pub icon_paths: Option<Vec<std::path::PathBuf>>,
@@ -108,6 +114,10 @@ pub(crate) struct LowerCx {
     pub rows: Vec<Row>,
     /// Token uses left to the build by `rows`.
     pub left: Left,
+    /// Whether to retain the opt-in framing admission census on [`LowerCapture`].
+    pub capture_framing_census: bool,
+    /// Collected opt-in framing admission census, populated only when requested.
+    pub framing_census: Option<crate::FramingCensus>,
 }
 
 impl LowerCx {
@@ -119,6 +129,7 @@ impl LowerCx {
             stop: options.stop,
             keep_design_scan: options.keep_design_scan,
             design_scan: options.offered_design_scan,
+            capture_framing_census: options.capture_framing_census,
             ..Self::default()
         }
     }
@@ -150,6 +161,49 @@ impl LowerCx {
             rows: std::mem::take(&mut self.rows),
             left: std::mem::take(&mut self.left),
             design_scan: self.design_scan.take(),
+            framing_census: self.framing_census.take(),
         }
+    }
+}
+
+/// Only the kernel's row grammar is independent of the node's fonts and scope.
+#[derive(Default)]
+pub(crate) struct StyleValidationCache {
+    probe: Option<StyleProps>,
+    numbers: HashSet<(StyleId, u64)>,
+    strings: HashMap<StyleId, HashSet<Box<str>>>,
+}
+
+impl StyleValidationCache {
+    pub(crate) fn check(
+        &mut self,
+        row: StyleId,
+        value: &StyleValue,
+    ) -> Result<(), StyleValueError> {
+        let probe = self.probe.get_or_insert_with(|| {
+            exact_kernel_style::style::link_backdrop_filter();
+            exact_kernel_style::style::link_segments();
+            exact_kernel_style::style::link_wide_colors();
+            exact_kernel_style::timeline::link();
+            StyleProps::default()
+        });
+        match value {
+            StyleValue::Number(n) => {
+                let key = (row, n.to_bits());
+                if !self.numbers.contains(&key) {
+                    probe.set_dynamic(row, value)?;
+                    self.numbers.insert(key);
+                }
+            }
+            StyleValue::Text(text) => {
+                let valid = self.strings.entry(row).or_default();
+                if !valid.contains(text.as_ref()) {
+                    probe.set_dynamic(row, value)?;
+                    valid.insert(text.as_ref().into());
+                }
+            }
+            _ => probe.set_dynamic(row, value)?,
+        }
+        Ok(())
     }
 }

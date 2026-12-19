@@ -1,9 +1,8 @@
 // Decoding can complete after the revision that attached the button. Consult the
 // current parent so a reused image cannot update its previous owner.
 func refreshMacStatusImage(_ host: SessionView, _ child: UInt32) {
-  guard let status = (host.menuHostStorage as? MacMenuHost)?.statusStorage as? MacStatusItems,
-    let snapshot = host.snapshot, let id = UInt32(exactly: snapshot.parent(child)),
-    let button = status.items[id]?.button, let image = macStatusImage(host, snapshot, id)
+  guard let snapshot = host.snapshot, let id = UInt32(exactly: snapshot.parent(child)),
+    let button = macStatusButton(host, id), let image = macStatusImage(host, snapshot, id)
   else { return }
   button.image = image
   button.imagePosition = .imageOnly
@@ -15,9 +14,7 @@ func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> 
     let source: ExactSceneImageSource? = snapshot.row(child, .imagesource)
     let image: NSImage?
     if source?.kind == 2 {
-      let name = stringBytes {
-        exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(child), $0)
-      }
+      let name = snapshot.sideText(child, .imagesource)
       image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.copy() as? NSImage
     } else if let view = host.views[child] as? SceneImageView, let bitmap = view.currentImage {
       let scale = 18 / CGFloat(max(bitmap.width, bitmap.height))
@@ -40,10 +37,7 @@ func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> 
 private func statusVector(_ view: NSView) -> NSImage? {
   let size = view.bounds.size
   guard size.width > 0, size.height > 0, let layer = view.layer,
-    let context = CGContext(
-      data: nil, width: 36, height: 36, bitsPerComponent: 8,
-      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    let context = macBitmapContext(36, 36)
   else { return nil }
   view.layoutSubtreeIfNeeded()
   let scale = 36 / max(size.width, size.height)

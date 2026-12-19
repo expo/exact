@@ -507,14 +507,11 @@ fn routes_check_stays_under_its_line_ceiling() {
         "apps/web-fixture/routes/gates/app.contract",
         "apps/web-fixture/tabs/app.contract",
     ];
-    let lines: usize = files
-        .iter()
-        .map(|p| {
-            std::fs::read_to_string(generate::root().join(p))
-                .unwrap()
-                .lines()
-                .count()
-        })
+    let root = generate::root();
+    let lines = files
+        .into_iter()
+        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+        .map(|text| text.lines().count())
         .sum();
     ceiling(lines);
     println!("routes check: {lines}/{ROUTES_CHECK_CEILING}");
@@ -523,15 +520,11 @@ fn routes_check_stays_under_its_line_ceiling() {
 fn seeded_routes_source_rows_cannot_disappear() {
     let text = "fn table(){for url in [\"/?q=first\",\"/?_campaign=1\"] {}}";
     let rows = generate::literals(text);
-    let entries = generate::entries();
+    let mut entries = generate::entries();
     let covered = |entries: &[String]| rows.iter().all(|(_, raw)| entries.contains(raw));
     assert!(covered(&entries));
-    assert!(!covered(
-        &entries
-            .into_iter()
-            .filter(|s| s != "/?_campaign=1")
-            .collect::<Vec<_>>()
-    ));
+    entries.retain(|s| s != "/?_campaign=1");
+    assert!(!covered(&entries));
 }
 #[test]
 fn seeded_routes_ceiling_refuses_growth() {
@@ -646,10 +639,10 @@ console.log(JSON.stringify(failures.map(r=>({...r,actual:run(r)}))));
         let refusals = if plan.query_params.is_empty() {
             vec![]
         } else {
-            let anchor = "urlDecode(pair.slice(equal+1))";
+            let anchor = "urlDecode(v)";
             let count = source.matches(anchor).count();
             assert_eq!(count, 1, "URL plus seed needs {anchor:?}");
-            let replacement = "urlDecode(pair.slice(equal+1).replaceAll('+','%20'))";
+            let replacement = "urlDecode(v.replaceAll('+','%20'))";
             let seeded = source.replacen(anchor, replacement, 1);
             let refusals = compare(&seeded, &rows);
             assert!(
@@ -829,7 +822,7 @@ fn emitted_seeds(site: &std::path::Path, root: &std::path::Path, subject: &str) 
     rows.extend([
         ("entry-on-load", "function routeCommit(){", "function routeCommit(){if(!published)queueMicrotask(()=>{const s=current();history.pushState(null,'',location.pathname+location.search+location.hash);navigation.updateCurrentEntry({state:s});});"),
         ("body-on-back", "node?.focus({preventScroll:true});", "void node;"),
-        if subject==generate::NOTES {("painted-inactive","[data-route-pane][inert]{visibility:hidden}","[data-route-pane][inert]{visibility:visible}")}else{("painted-inactive","function routeCommit(){","function routeCommit(){r.insertAdjacentHTML('beforeend','<div inert>Inactive route</div>');")},
+        if subject==generate::NOTES {("painted-inactive","@layer{:where([data-route-pane=\"\"][inert]){visibility:hidden}[data-route-pane]{transition-behavior:normal!important}[data-route-pane=\"\"][inert]{clip-path:polygon(0 0)!important}}","@layer{:where([data-route-pane=\"\"][inert]){visibility:visible}[data-route-pane]{transition-behavior:normal!important}[data-route-pane=\"\"][inert]{clip-path:none!important}}")}else{("painted-inactive","function routeCommit(){","function routeCommit(){r.insertAdjacentHTML('beforeend','<div inert>Inactive route</div>');")},
     ]);
     if subject == generate::FIXTURE {
         rows.extend(

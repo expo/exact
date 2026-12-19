@@ -13,11 +13,15 @@ pub mod eligibility;
 #[cfg(exact_button_metrics)]
 pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
-pub use kind::{form_control_size, native_button_size, LayoutKind};
+pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
 mod points;
 use points::{points, GridLines};
 pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
 mod runs;
+#[cfg(exact_mac_markdown)]
+pub use runs::run_decorations;
+#[cfg(exact_mac_markdown)]
+pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
@@ -33,7 +37,7 @@ use crate::{
     journal::TxnJournal,
     scene_delta::Text,
     shared::{Handle, Pool},
-    slot::PagedColumn,
+    slot::{try_box, CompactSlot, PagedColumn},
     style_ir::*,
     CoreFault, SlotId,
 };
@@ -85,13 +89,6 @@ pub struct Measurement {
     pub height: i32,
     pub baseline: i32,
 }
-/// Round a nonnegative point length to the signed layout grid, checking its range.
-pub fn point_units(v: f32) -> Result<i32, CoreFault> {
-    let scaled = f64::from(v) * 64. + 0.5;
-    (v >= 0. && scaled < f64::from(i32::MAX) + 1.)
-        .then_some(scaled as i32)
-        .ok_or(CoreFault::OutOfBounds)
-}
 /// The fixed layout input, and the resolved text style a point-space host measures with:
 /// its exact size, effective weight and line height.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,7 +98,7 @@ pub struct FontSize {
     pub weight: u16,
     pub direction: Direction,
     pub alignment: u8,
-    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor.
+    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown.
     flags: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
@@ -116,6 +113,13 @@ impl FontSize {
     }
     pub fn field(self) -> bool {
         self.flags & 1 != 0
+    }
+    pub fn with_markdown(mut self, enabled: bool) -> Self {
+        self.flags = (self.flags & !64) | (u8::from(enabled) << 6);
+        self
+    }
+    pub fn is_markdown(self) -> bool {
+        self.flags & 64 != 0
     }
     pub fn white_space(self) -> u8 {
         (self.flags >> 1) & 0x7
@@ -133,8 +137,7 @@ pub struct MeasureFont<'a> {
     pub typography: Option<&'a TypographyRows>,
     pub runs: Option<&'a [OwnedTextRun]>,
 }
-/// Resolve a node's host text measurement inputs from its kind and computed style.
-pub use points::font_size;
+pub use points::{font_size, point_units};
 /// The host boundary of text measurement. Every method is the host's to answer; a hostless
 /// grid measurer answers through [`Grid`].
 pub trait TextMeasurer {
@@ -321,20 +324,25 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    scroll_bounds: ScrollBounds,
-    #[cfg(exact_native)]
-    pub field_insets: [i32; 4],
+    // Scrollports and text interiors are mutually exclusive. Both keep four
+    // edges in `padding`. A field uses the two vertical edges for its
+    // reveal margins. Only a scrollport sets the scroll presence bit.
+    bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,
     pub interactive: Option<bool>,
     /// Native decoration propagated through ancestors, kept beside the authored wire row.
     #[cfg(exact_typography)]
     pub decoration: u8,
-    /// Packed scroll-snap state (low nibble type, high nibble align), kept beside the wire row.
+    /// Snap type in bits 0–2, stop in bit 3 and alignment in bits 4–7.
     pub snap: u8,
     /// Keep scroll presence and indicator policy in their wire bits. This leaves
     /// room for a frozen root size without growing the stored extension.
     scroll_flags: u8,
 }
+// The reporting axis can change at identical bounds. Keep it for change
+// detection beside snap state, outside the layout wire format.
+const HORIZONTAL_SCROLL: u8 = 1 << 7;
+
 impl Extended {
     /// Extra fields kept beside the wire row for change detection and native projection.
     pub(crate) fn has_extra(&self) -> bool {
@@ -342,17 +350,16 @@ impl Extended {
         if self.decoration != 0 {
             return true;
         }
-        #[cfg(exact_native)]
-        if self.field_insets != [0; 4] {
-            return true;
-        }
         self.snap != 0
+            || self.horizontal_scroll()
+            || self.bounds.padding != [0; 4]
+            || self.field_margin_units() != [0; 2]
     }
     /// The nonempty sections, in wire order: border, scroll bounds, typography,
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | self.scroll_flags
+            | (self.scroll_flags & !HORIZONTAL_SCROLL)
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6
@@ -458,8 +465,10 @@ struct MountKey {
 #[derive(Clone)]
 struct KeptStyle {
     style: Shared,
+    hash: u64,
     memo: Option<MountKey>,
 }
+use session::style_hash;
 impl PartialEq for Shared {
     fn eq(&self, other: &Self) -> bool {
         self.0.identical(&other.0) || *self.get() == *other.get()
@@ -473,6 +482,9 @@ impl core::fmt::Debug for Shared {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LayoutRow {
+    #[cfg(exact_mac_markdown)]
+    markdown: bool,
+    formatted_time: bool,
     reads_body: bool,
     kind: LayoutKind,
     text: Text,
@@ -482,119 +494,48 @@ pub(crate) struct LayoutRow {
     style: Shared,
     inline: InlineStyle,
     parent: Option<SlotId>,
-    first: Option<SlotId>,
-    last: Option<SlotId>,
+    first: CompactSlot,
+    last: CompactSlot,
     prev: Option<SlotId>,
     next: Option<SlotId>,
     subscribers: Subscribers,
-    inherit_prev: Option<SlotId>,
-    inherit_next: Option<SlotId>,
+    inherit_prev: CompactSlot,
+    inherit_next: CompactSlot,
     space: Constraints,
     #[cfg(exact_typography)]
     content_baseline: u32,
     rect: Rect,
     baseline: i32,
-    interior: Option<LayoutInterior>,
+    interior: Option<Box<[LayoutInterior; 1]>>,
     participates: bool,
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 296 } else { 288 };
-    let extension = if cfg!(exact_native) { 136 } else { 120 };
+    let layout = if cfg!(exact_typography) { 216 } else { 208 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
-    assert!(core::mem::size_of::<Extended>() <= extension);
+    assert!(core::mem::size_of::<Extended>() <= 120);
 };
 /// A box before its first style: what a mount is given.
 pub(crate) struct Unstyled {
     pub kind: LayoutKind,
     pub text: Text,
     pub site: StyleSite,
+    pub inline: InlineStyle,
     pub parent: Option<SlotId>,
     pub space: Constraints,
 }
-impl LayoutRow {
-    #[inline]
-    pub(crate) fn try_copy(&self) -> Result<Self, CoreFault> {
-        Ok(Self {
-            text: self.text.clone(),
-            site: self.site.clone(),
-            state: self.state.try_copy()?,
-            style: self.style.clone(),
-            subscribers: self.subscribers.try_copy()?,
-            inline: self.inline.try_copy()?,
-            ..*self
-        })
-    }
-    fn output(&self) -> LayoutOutput {
-        use crate::style_ir::StyleValue::{Auto, Length};
-        let style = &*self.style.get();
-        let sticky_top = style.position == 3
-            && matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _]);
-        let pinned_bottom = cfg!(exact_native)
-            && style.position == 2
-            && style.insets[0] == Auto
-            && style.insets[2] != Auto;
-        LayoutOutput {
-            precise: None,
-            #[cfg(exact_typography)]
-            content_baseline: self.content_baseline,
-            text: style.text,
-            appearance: style.appearance
-                | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | (u8::from(style.position == 3) << 4)
-                | (u8::from(sticky_top) << 5)
-                | if pinned_bottom {
-                    LayoutOutput::PINNED_BOTTOM
-                } else {
-                    0
-                },
-            relative: style.relative,
-            parent: self.parent,
-            rect: self.rect,
-            baseline: self.baseline,
-            color: style.color,
-            dark: style.dark,
-            font_size: style.font_size,
-            direction: style.direction,
-            display: style.display,
-        }
-    }
-    fn extended(&self, borders: Option<BorderReader>, body: BodyFont) -> Option<Extended> {
-        let e = Extended {
-            paint_body: if self.reads_body {
-                body.points().to_bits()
-            } else {
-                0
-            },
-            border: borders.map_or_else(Default::default, |read| read(&self.style.get())),
-            #[cfg(exact_native)]
-            field_insets: match self.interior {
-                Some(LayoutInterior::FieldInsets(edges)) => edges,
-                _ => [0; 4],
-            },
-            scroll_bounds: match self.interior {
-                Some(LayoutInterior::Scroll(bounds)) => bounds,
-                _ => ScrollBounds::default(),
-            },
-            typography: self.style.get().typography(),
-            interactive: self.style.get().interactive(),
-            #[cfg(exact_typography)]
-            decoration: self.style.get().effective_decoration(),
-            snap: self.style.get().snap(),
-            scroll_flags: self.scroll_flags(),
-        };
-        (e.bits() != 0 || e.has_extra()).then_some(e)
-    }
-}
 /// The styles the seam keeps for the next box styled alike.
-const KEPT: usize = 8;
+const KEPT: usize = 32;
 #[derive(Default)]
 pub struct LayoutSeam {
+    #[cfg(exact_mac_markdown)]
+    markdown_runs: Option<MarkdownRuns>,
     #[cfg(test)]
     output_reads: core::cell::Cell<usize>,
     #[cfg(test)]
     recomputed: usize,
+    #[cfg(test)]
+    mount_cascades: usize,
     token_work: crate::style_ir::TokenWork,
     /// The session's column of the kernel's text-style table, by its index.
     column: u8,
@@ -609,6 +550,7 @@ pub struct LayoutSeam {
     pub(crate) named: Option<Box<named::Held>>,
     insets: Option<Box<insets::Insets>>,
     needs_flush: bool,
+    has_mount_memo: bool,
     /// The pool every row's style is an entry of, the styles of the boxes most recently
     /// styled, and the place of the oldest of them. A turn's replacements are journaled:
     /// a refused turn leaves the committed list. The place of the style last found is where
@@ -623,11 +565,18 @@ pub struct LayoutSeam {
     counters: LayoutCounters,
 }
 impl LayoutSeam {
+    pub(crate) fn reclaim_pool(&self) {
+        self.pool.give_back();
+    }
     #[inline]
     fn clear_mount_memo(&mut self) {
+        if !self.has_mount_memo {
+            return;
+        }
         for kept in &mut self.styles {
             kept.memo = None;
         }
+        self.has_mount_memo = false;
     }
     pub(crate) fn begin(&mut self, driver: &mut Option<Box<dyn LayoutDriver>>) {
         #[cfg(debug_assertions)]
@@ -728,6 +677,20 @@ impl LayoutSeam {
     pub(crate) fn parent(&self, id: SlotId) -> Result<Option<SlotId>, CoreFault> {
         Ok(self.row(id)?.parent)
     }
+    pub(crate) fn output_and_extended(
+        &self,
+        id: SlotId,
+        borders: Option<BorderReader>,
+    ) -> Option<(LayoutOutput, Option<Extended>)> {
+        #[cfg(test)]
+        self.output_reads.set(self.output_reads.get() + 1);
+        let row = self.rows.get(id)?;
+        let style = row.style.get();
+        Some((
+            row.output_with_style(&style),
+            row.extended_with_style(&style, borders, self.body),
+        ))
+    }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
@@ -759,15 +722,17 @@ impl LayoutSeam {
         retained: Option<alloc::rc::Rc<ComputedStyle>>,
         j: &mut TxnJournal,
     ) -> Result<Shared, CoreFault> {
+        let hash = style_hash(&style);
         let mut at = usize::from(self.last);
         for _ in 0..self.styles.len() {
             if at >= self.styles.len() {
                 at = 0;
             }
             let held = &mut self.styles[at];
-            if *held.style.get() == style {
+            if held.hash == hash && *held.style.get() == style {
                 if memo.is_some() {
                     held.memo = memo;
+                    self.has_mount_memo = true;
                 }
                 self.last = at as u8;
                 return Ok(held.style.clone());
@@ -779,8 +744,12 @@ impl LayoutSeam {
             self.styles.try_reserve_exact(KEPT)?;
         }
         let shared = Shared(self.pool.put(StoredStyle::new(style, retained)?)?);
+        if memo.is_some() {
+            self.has_mount_memo = true;
+        }
         let entry = KeptStyle {
             style: shared.clone(),
+            hash,
             memo,
         };
         let full = self.styles.len() == KEPT;
@@ -803,8 +772,10 @@ impl LayoutSeam {
     pub(crate) fn rollback_style(&mut self, at: u8, replaced: Option<Shared>) {
         match (replaced, self.styles.get_mut(usize::from(at))) {
             (Some(old), Some(place)) => {
+                let hash = style_hash(&old.get());
                 *place = KeptStyle {
                     style: old,
+                    hash,
                     memo: None,
                 };
                 self.oldest = at;
@@ -819,6 +790,10 @@ impl LayoutSeam {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
+    }
+    pub(crate) fn is_progress(&self, id: SlotId) -> bool {
+        self.row(id)
+            .is_ok_and(|r| matches!(r.kind, LayoutKind::Progress | LayoutKind::ProgressBar))
     }
     pub(crate) fn is_text_paragraph(&self, id: SlotId) -> bool {
         self.row(id)
@@ -845,10 +820,12 @@ impl LayoutSeam {
         id: SlotId,
         new: Unstyled,
         text_str: &str,
+        peer: Option<SlotId>,
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
         let Unstyled {
+            inline,
             kind,
             text,
             site,
@@ -856,12 +833,19 @@ impl LayoutSeam {
             space,
         } = new;
         let (mut state, mut prev) = (SelectorState::default(), None);
+        let mut ready = None;
         if let Some(p) = parent {
             let parent = self.row(p)?;
             if !parent.kind.accepts_child(kind) {
                 return Err(CoreFault::TypeMismatch);
             }
-            prev = parent.last;
+            prev = parent.last.get();
+            site.last(&mut state, true)?;
+            // The previous sibling may still have the last-child style the new box needs.
+            if !inline.is_empty() {
+                ready =
+                    peer.and_then(|id| self.peer_style(id, Some(p), kind, &site, &state, &inline));
+            }
             if let Some(prev) = prev {
                 let row = self.edit(prev, j)?;
                 row.next = Some(id);
@@ -870,44 +854,55 @@ impl LayoutSeam {
                 }
             }
             let parent = self.edit(p, j)?;
-            parent.first = parent.first.or(Some(id));
-            parent.last = Some(id);
-            site.last(&mut state, true)?;
+            if parent.first.is_none() {
+                parent.first = CompactSlot::some(id);
+            }
+            parent.last = CompactSlot::some(id);
         }
         #[cfg(debug_assertions)]
         {
             self.counters.restyle_visits += 1;
         }
-        let inline = InlineStyle::default();
-        let mount_key = self.insets.is_none().then(|| MountKey {
+        let mount_key = MountKey {
             site: site.ptr_key(),
             parent_style: parent
                 .and_then(|p| self.rows.get(p))
                 .map_or(0, |r| r.style.ptr_key()),
             kind,
             is_last: parent.is_some(),
-        });
-        let memo_hit = mount_key.and_then(|key| {
-            let mut at = usize::from(self.last);
-            for _ in 0..self.styles.len() {
-                if at >= self.styles.len() {
-                    at = 0;
+        };
+        // The mount key describes a box before any inline declarations.
+        let memo_hit = (self.has_mount_memo && inline.is_empty())
+            .then(|| {
+                let mut at = usize::from(self.last);
+                for _ in 0..self.styles.len() {
+                    if at >= self.styles.len() {
+                        at = 0;
+                    }
+                    if self.styles[at].memo == Some(mount_key) {
+                        self.last = at as u8;
+                        return Some(self.styles[at].style.clone());
+                    }
+                    at += 1;
                 }
-                if self.styles[at].memo == Some(key) {
-                    self.last = at as u8;
-                    return Some(self.styles[at].style.clone());
-                }
-                at += 1;
-            }
-            None
-        });
+                None
+            })
+            .flatten()
+            .or(ready);
         let (style, named, inherits) = if let Some(hit) = memo_hit {
             let (named, inherits) = {
-                let s = hit.get();
-                (s.named, s.inherits)
+                let style = hit.get();
+                if let Some(insets) = &mut self.insets {
+                    insets.mark(id, None, Some(&style), j)?;
+                }
+                (style.named, style.inherits)
             };
             (hit, named, inherits)
         } else {
+            #[cfg(test)]
+            {
+                self.mount_cascades += 1;
+            }
             let parent_style = parent.and_then(|p| self.style(p));
             let style = site.compute(
                 &state,
@@ -920,9 +915,12 @@ impl LayoutSeam {
                 self.insets.as_deref(),
                 self.border_grid,
             )?;
-            let cacheable = mount_key.filter(|_| {
-                !style.has_tokens() && parent_style.as_deref().is_none_or(|p| !p.has_tokens())
-            });
+            let cacheable = (inline.is_empty()
+                && !style.has_custom_tokens()
+                && parent_style
+                    .as_deref()
+                    .is_none_or(|p| !p.has_custom_tokens()))
+            .then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
             if let Some(insets) = &mut self.insets {
@@ -939,6 +937,9 @@ impl LayoutSeam {
         self.log(id, j)?;
         self.depends(id, false, named, j)?;
         let row = LayoutRow {
+            #[cfg(exact_mac_markdown)]
+            markdown: false,
+            formatted_time: false,
             reads_body: false,
             kind,
             text,
@@ -948,10 +949,10 @@ impl LayoutSeam {
             inline,
             parent,
             subscribers: Default::default(),
-            inherit_next: None,
-            inherit_prev: None,
-            first: None,
-            last: None,
+            inherit_next: CompactSlot::NONE,
+            inherit_prev: CompactSlot::NONE,
+            first: CompactSlot::NONE,
+            last: CompactSlot::NONE,
             prev,
             next: None,
             space,
@@ -990,36 +991,36 @@ impl LayoutSeam {
                 return Err(CoreFault::StaleBase);
             }
         }
-        let was_last = self.row(parent)?.last;
+        let was_last = self.row(parent)?.last.get();
         if let Some(prev) = prev {
             self.edit(prev, j)?.next = next;
         } else {
-            self.edit(parent, j)?.first = next;
+            self.edit(parent, j)?.first = CompactSlot::from_option(next);
         }
         if let Some(next) = next {
             self.edit(next, j)?.prev = prev;
         } else {
-            self.edit(parent, j)?.last = prev;
+            self.edit(parent, j)?.last = CompactSlot::from_option(prev);
         }
         let left = if let Some(b) = before {
             self.row(b)?.prev
         } else {
-            self.row(parent)?.last
+            self.row(parent)?.last.get()
         };
         if let Some(l) = left {
             self.edit(l, j)?.next = Some(id);
         } else {
-            self.edit(parent, j)?.first = Some(id);
+            self.edit(parent, j)?.first = CompactSlot::some(id);
         }
         if let Some(b) = before {
             self.edit(b, j)?.prev = Some(id);
         } else {
-            self.edit(parent, j)?.last = Some(id);
+            self.edit(parent, j)?.last = CompactSlot::some(id);
         }
         let r = self.edit(id, j)?;
         r.prev = left;
         r.next = before;
-        let last = self.row(parent)?.last;
+        let last = self.row(parent)?.last.get();
         if was_last != last {
             if let Some(l) = was_last {
                 self.last(l, false, j, driver)?;
@@ -1056,7 +1057,7 @@ impl LayoutSeam {
         let Some(row) = self.rows.get(id) else {
             return Ok(());
         };
-        let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first);
+        let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first.get());
         let (named, inherits) = {
             let style = row.style.get();
             if let Some(insets) = &mut self.insets {
@@ -1071,12 +1072,12 @@ impl LayoutSeam {
             if let Some(prev) = prev {
                 self.edit(prev, j)?.next = next;
             } else {
-                self.edit(p, j)?.first = next;
+                self.edit(p, j)?.first = CompactSlot::from_option(next);
             }
             if let Some(next) = next {
                 self.edit(next, j)?.prev = prev;
             } else {
-                self.edit(p, j)?.last = prev;
+                self.edit(p, j)?.last = CompactSlot::from_option(prev);
                 if let Some(prev) = prev {
                     self.last(prev, true, j, driver)?;
                 }
@@ -1087,8 +1088,8 @@ impl LayoutSeam {
         }
         while let Some(c) = child {
             let row = self.edit(c, j)?;
-            row.inherit_next = None;
-            row.inherit_prev = None;
+            row.inherit_next = CompactSlot::NONE;
+            row.inherit_prev = CompactSlot::NONE;
             child = row.next;
             row.parent = None;
             row.prev = None;
@@ -1119,7 +1120,7 @@ impl LayoutSeam {
         let Some(row) = self.rows.get(id) else {
             return Ok(());
         };
-        let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first);
+        let (parent, prev, next, mut child) = (row.parent, row.prev, row.next, row.first.get());
         let (named, inherits) = {
             let style = row.style.get();
             (style.named || row.reads_body, style.inherits)
@@ -1131,12 +1132,12 @@ impl LayoutSeam {
             if let Some(prev) = prev {
                 self.edit(prev, j)?.next = next;
             } else {
-                self.edit(p, j)?.first = next;
+                self.edit(p, j)?.first = CompactSlot::from_option(next);
             }
             if let Some(next) = next {
                 self.edit(next, j)?.prev = prev;
             } else {
-                self.edit(p, j)?.last = prev;
+                self.edit(p, j)?.last = CompactSlot::from_option(prev);
                 if let Some(prev) = prev {
                     self.last(prev, true, j, driver)?;
                 }
@@ -1154,8 +1155,8 @@ impl LayoutSeam {
             }
             promoted += 1;
             let row = self.edit(c, j)?;
-            row.inherit_next = None;
-            row.inherit_prev = None;
+            row.inherit_next = CompactSlot::NONE;
+            row.inherit_prev = CompactSlot::NONE;
             child = row.next;
             row.parent = None;
             row.prev = None;
@@ -1404,11 +1405,12 @@ impl LayoutSeam {
         if cur.rect == delta.rect
             && cur.baseline == delta.baseline
             && cur.participates == delta.participates
-            && cur.interior == delta.interior
+            && cur.interior.as_deref().map(|[v]| *v) == delta.interior
             && first_line
         {
             return Ok(());
         }
+        let next_interior = delta.interior.map(try_box).transpose()?;
         j.before_layout(delta.id, rows)?;
         let r = rows
             .rows
@@ -1420,7 +1422,7 @@ impl LayoutSeam {
         r.rect = delta.rect;
         r.baseline = delta.baseline;
         r.participates = delta.participates;
-        r.interior = delta.interior;
+        r.interior = next_interior;
         #[cfg(exact_typography)]
         {
             r.content_baseline = points(delta.first_line).to_bits();

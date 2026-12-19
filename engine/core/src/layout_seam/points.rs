@@ -2,6 +2,14 @@
 use super::*;
 use alloc::rc::Rc;
 
+/// Round a nonnegative point length to the signed layout grid, checking its range.
+pub fn point_units(v: f32) -> Result<i32, CoreFault> {
+    let scaled = f64::from(v) * 64. + 0.5;
+    (v >= 0. && scaled < f64::from(i32::MAX) + 1.)
+        .then_some(scaled as i32)
+        .ok_or(CoreFault::OutOfBounds)
+}
+
 /// Resolve a node's host text measurement inputs from its kind and computed style.
 pub fn font_size(kind: LayoutKind, style: &ComputedStyle) -> FontSize {
     let points = style.text.size(style.font_size);
@@ -70,6 +78,7 @@ pub struct TextRequest<'a> {
     pub alignment: u8,
     pub field: bool,
     pub single_line_field: bool,
+    pub markdown: bool,
     pub white_space: u8,
     pub text_overflow: u8,
     pub face: crate::style_ir::TextFace,
@@ -123,29 +132,26 @@ impl PlatformText {
     ) -> Result<(Measurement, Option<[f32; 3]>), CoreFault> {
         let size = font.size;
         let typography = font.typography.copied().unwrap_or_default();
+        let runs = font.runs.unwrap_or_default();
         #[cfg(exact_host_appkit)]
-        let (typography, displayed) =
-            runs::mac_measure_text(font.runs.unwrap_or_default(), typography);
-        let run_spans: alloc::vec::Vec<TextRunSpan<'_>> = match font.runs {
-            Some(runs) if !runs.is_empty() => runs
-                .iter()
-                .enumerate()
-                .map(|(_index, r)| TextRunSpan {
-                    #[cfg(not(exact_host_appkit))]
-                    text: r.text.as_str(),
-                    #[cfg(exact_host_appkit)]
-                    text: displayed.get(_index).unwrap_or(&r.text).as_str(),
-                    size: r.size,
-                    weight: r.weight,
-                    face: r.face,
-                    leading: r.leading,
-                    letter_spacing: r.letter_spacing,
-                    color_rgba: r.color_rgba,
-                    decorations: r.decorations,
-                })
-                .collect(),
-            _ => alloc::vec::Vec::new(),
-        };
+        let (typography, displayed) = runs::mac_measure_text(runs, typography);
+        let run_spans: Vec<_> = runs
+            .iter()
+            .enumerate()
+            .map(|(_index, r)| TextRunSpan {
+                #[cfg(not(exact_host_appkit))]
+                text: r.text.as_str(),
+                #[cfg(exact_host_appkit)]
+                text: displayed.get(_index).unwrap_or(&r.text).as_str(),
+                size: r.size,
+                weight: r.weight,
+                face: r.face,
+                leading: r.leading,
+                letter_spacing: r.letter_spacing,
+                color_rgba: r.color_rgba,
+                decorations: r.decorations,
+            })
+            .collect();
         let p = (self.0)(&TextRequest {
             text,
             runs: &run_spans,
@@ -155,6 +161,7 @@ impl PlatformText {
             alignment: size.alignment,
             field: size.field(),
             single_line_field: size.flags & 32 != 0,
+            markdown: size.is_markdown(),
             white_space: size.white_space(),
             text_overflow: size.text_overflow(),
             leading: size.leading(),

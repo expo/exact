@@ -1,13 +1,14 @@
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use exact_scene::{Entry, Presentation, Rows};
 
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
+    #[cfg(all(exact_native, exact_host_appkit))]
+    pub history: Option<Box<crate::input::wheel::History>>,
     inspector: Option<Inspector>,
+    #[cfg(exact_host_appkit)]
+    inspector_column: Option<exact_route::ColumnRect>,
     #[cfg(exact_native)]
     pub pushed: alloc::collections::BTreeSet<u64>,
 }
@@ -49,6 +50,8 @@ fn inspected_pair(
     let panel = entries.rows.get(&info.id)?.0;
     (base.modal_group == 0
         && base.column > 0
+        && (panel.presentation == Presentation::Sheet as u32
+            || panel.presentation == Presentation::Inspector as u32)
         && plan
             .route_inspectors
             .binary_search_by_key(&panel.route, |r| r.route.0 + 1)
@@ -85,11 +88,15 @@ fn spelled(plan: &Plan, router: &exact_route::Router) -> Option<String> {
 pub(super) fn viewport_geometry_from_fold(
     viewport: Constraints,
     fold: &exact_core::layout_seam::ViewportFold,
+    preferences: u32,
 ) -> exact_route::ViewportGeometry {
     let width_px = u32::try_from((viewport.width / 64).max(0)).unwrap_or(0);
     let dual_screen = fold.cols >= 2;
     if !dual_screen {
-        return exact_route::ViewportGeometry::new(width_px, false);
+        return exact_route::ViewportGeometry {
+            compact_split: preferences & (1 << 30) != 0,
+            ..exact_route::ViewportGeometry::new(width_px, false)
+        };
     }
     let vp_width = viewport.width as f32 / 64.0;
     if let Some((left_w, right_x, _right_w)) = fold.vertical_split_bounds(vp_width) {
@@ -205,18 +212,27 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let router = routes.router(value).expect("validated router");
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries::default();
+    #[cfg(all(exact_native, exact_host_appkit))]
+    if plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Historyswipe)
+    {
+        entries.history = Some(Box::new(crate::input::wheel::History::new(&router)));
+    }
     #[cfg(exact_native)]
     let selected = routes
         .table
         .routes
         .iter()
         .position(|r| r.tab && r.name == router.tab);
-    let projected = exact_route::project_stacks_for_viewport(
+    let projected = exact_route::project_stacks_with_presentation_requests(
         &routes.table,
         &router,
         routes.presentations(),
         routes.splits(),
         geom,
+        |visit| session.presentation_request(visit),
     );
     #[cfg(exact_native)]
     let mut modal_group_counts: alloc::collections::BTreeMap<u32, u32> =
@@ -262,12 +278,18 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
         }
         entries.rows.insert(item.visit_id, (row, visit.url.clone()));
     }
+    let pair = (!plan.route_inspectors.is_empty())
+        .then(|| inspected_pair(&router, &entries, plan))
+        .flatten();
+    if let Some((_, visit)) = pair {
+        entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
+    }
     // Emit an active native `empty=` split placeholder `Entry` keyed by
     // `PLACEHOLDER_VISIT_BIT | route` when an open split is topmost without a modal
     // and its `navigationSplit="placeholder"` box is mounted (`LLP 1212.003` D1).
     if !plan.route_splits.is_empty() {
         let (outlet_x, outlet_w, rtl, has_placeholder) = outlet_geometry(session, geom.width_px);
-        if has_placeholder {
+        if has_placeholder || (cfg!(exact_host_appkit) && pair.is_some()) {
             let active = exact_route::active_split_layout(
                 &router,
                 &projected,
@@ -276,8 +298,16 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 outlet_x,
                 outlet_w,
                 rtl,
-                true,
+                has_placeholder,
             );
+            #[cfg(exact_host_appkit)]
+            if let Some((detail, _)) = pair {
+                let column = entries.rows[&detail].0.column;
+                entries.inspector_column = active
+                    .columns
+                    .into_iter()
+                    .find(|c| u32::from(c.column) == column);
+            }
             if let Some((ph_route, ph_col)) = active.placeholder {
                 let placeholder_visit = exact_route::PLACEHOLDER_VISIT_BIT | u64::from(ph_route);
                 #[allow(unused_mut)]
@@ -298,11 +328,6 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
                 }
                 entries.rows.insert(placeholder_visit, (row, String::new()));
             }
-        }
-    }
-    if !plan.route_inspectors.is_empty() {
-        if let Some((_, visit)) = inspected_pair(&router, &entries, plan) {
-            entries.rows.get_mut(&visit).unwrap().0.presentation = Presentation::Inspector as u32;
         }
     }
     Some((url, entries))
@@ -343,9 +368,10 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
     entries: &mut Entries,
     covered: &covered::Covered,
 ) {
-    if ROUTES {
-        covered.clear();
+    if !ROUTES {
+        return;
     }
+    covered.clear();
     if let Some((next_url, mut next)) = projection::<DATA, ROUTES, SELECT>(plan, session, geom) {
         if let Some(held) = entries.inspector {
             let pair = session
@@ -356,6 +382,10 @@ pub(super) fn reproject<const DATA: bool, const ROUTES: bool, const SELECT: u32>
             {
                 next.attach(held);
             }
+        }
+        #[cfg(all(exact_native, exact_host_appkit))]
+        if let (Some(now), Some(before)) = (&mut next.history, entries.history.take()) {
+            now.follow(*before);
         }
         (*url, *entries) = (next_url, next);
     }
@@ -388,6 +418,12 @@ fn set_router_refusal(plan: &Plan, router: Option<exact_route::Router>) {
         ))
     });
     LAST_ROUTER_REFUSAL.with(|slot| *slot.borrow_mut() = reason);
+}
+
+/// Check a router link, or drop it at compile time: a run-time drop keeps its tables linked.
+pub(super) fn link<const ROUTES: bool>(links: &mut Links) {
+    let check = |routes| if ROUTES { Some(checked(routes)) } else { None };
+    links.routes = links.routes.take().and_then(check);
 }
 
 /// The router link an engine's session runs: the product's, and beside its check the
@@ -472,6 +508,8 @@ where
             &mut writes,
         );
         if verdict == Verdict::Accepted && !self.plan.route_guards.is_empty() {
+            #[cfg(not(exact_core_no_std))]
+            Self::discard_android_urls(self.session.as_mut(), &mut self.window);
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);
@@ -481,18 +519,20 @@ where
     // A keyed lookup can replace a pane without a router write. Clear the
     // old placement before publishing the new mount, even on a delta turn.
     pub(super) fn expire_inspector(&mut self) {
-        let Some(held) = self.view.entries.inspector else {
+        let (Some(held), Some(session)) = (self.view.entries.inspector, &self.session) else {
             return;
         };
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.reader().get(held.slot).is_none())
-        {
+        if session.reader().get(held.slot).is_none() {
             self.view.entries.detach(held.visit);
             self.view.covered.clear();
             self.view.status.changed(true);
         }
+    }
+
+    /// Use the same projection as the inspector request, including the outlet origin.
+    #[cfg(exact_host_appkit)]
+    pub fn inspector_column(&self) -> Option<exact_route::ColumnRect> {
+        self.view.entries.inspector_column
     }
 
     /// Only the controller hosting the presented visit can settle its placement.
@@ -534,15 +574,13 @@ where
             slot,
         };
         let entries = &mut self.view.entries;
+        let was_attached = entries.inspector == Some(report);
+        if attached == was_attached {
+            return Verdict::Idle;
+        }
         if attached {
-            if entries.inspector == Some(report) {
-                return Verdict::Idle;
-            }
             entries.attach(report);
         } else {
-            if entries.inspector != Some(report) {
-                return Verdict::Idle;
-            }
             entries.detach(visit);
         }
         self.view.covered.clear();
@@ -550,13 +588,10 @@ where
         Verdict::Accepted
     }
 
-    /// Pop the selected stack; a root is unchanged.
     fn live_inspector(&self) -> Option<Inspector> {
-        self.view.entries.inspector.filter(|i| {
-            self.session
-                .as_ref()
-                .is_some_and(|s| s.reader().get(i.slot).is_some())
-        })
+        let held = self.view.entries.inspector?;
+        self.session.as_ref()?.reader().get(held.slot)?;
+        Some(held)
     }
 
     #[cfg(not(exact_core_no_std))]
@@ -566,27 +601,33 @@ where
             .map(|i| i.detail)
     }
 
+    /// Pop the selected stack, leaving a root unchanged.
     pub(super) fn back(&mut self, writes: &mut Vec<Write>) -> Verdict {
         #[cfg(test)]
         if self.tests.seed == Seed::InertBack {
             return Verdict::Accepted;
         }
+        let step = self.back_step();
+        self.navigate(|table, _, _, router| step(table, router), writes)
+    }
+
+    pub(super) fn back_step(
+        &self,
+    ) -> impl FnOnce(&exact_route::Table, exact_route::Router) -> exact_route::Router
+           + use<DATA, EDITS, ROUTES, SELECT> {
         let inspector = self.live_inspector();
         let tab = self.tab_return().map(|(_, name)| String::from(name));
-        self.navigate(
-            |table, _, _, router| {
-                if let Some(i) =
-                    inspector.filter(|i| exact_route::top(&router).is_some_and(|e| e.id == i.visit))
-                {
-                    return exact_route::dismiss_group(table, router, i.detail).0;
-                }
-                if let Some(name) = tab {
-                    return exact_route::select(table, router, &name).0;
-                }
-                exact_route::back(table, router).0
-            },
-            writes,
-        )
+        move |table, router| {
+            if let Some(i) =
+                inspector.filter(|i| exact_route::top(&router).is_some_and(|e| e.id == i.visit))
+            {
+                return exact_route::dismiss_group(table, router, i.detail).0;
+            }
+            if let Some(name) = tab {
+                return exact_route::select(table, router, &name).0;
+            }
+            exact_route::back(table, router).0
+        }
     }
 
     /// Atomically dismiss a modal presentation group rooted at `modal_root_visit`,
@@ -781,6 +822,12 @@ where
     /// Select the Android system Back policy before opening the window.
     pub fn set_back_to_first_tab(&mut self, enabled: bool) {
         self.window.back_to_first_tab = enabled;
+    }
+
+    /// Keep each route's header and tablist drawn where they are authored, for a host that
+    /// puts no native bar over them.
+    pub fn set_drawn_bars(&mut self, enabled: bool) {
+        self.view.sites.drawn_bars = enabled;
     }
 
     fn tab_return(&self) -> Option<(u64, &str)> {

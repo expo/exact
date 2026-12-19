@@ -1,4 +1,40 @@
 use super::*;
+use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
+
+/// A release plan has to supply the raster header. The payload may arrive at runtime.
+pub fn uses_image_data(plan: &exact_plan::Plan) -> bool {
+    let raster = |s: &str| {
+        let s = s.trim_start_matches(' ');
+        RASTER_DATA_IMAGE_PREFIXES.iter().any(|prefix| {
+            s.get(..prefix.len())
+                .is_some_and(|h| h.eq_ignore_ascii_case(prefix))
+        })
+    };
+    let mut open = false;
+    for b in plan.bindings.iter().filter(|b| {
+        b.kind == exact_plan::BindingKind::Prop && b.id == exact_schema::PropId::ImageSource as u16
+    }) {
+        let mut found = false;
+        open |= !exact_core_plan::closed_string_words(plan, &b, |s| found |= raster(s));
+        if found {
+            return true;
+        }
+    }
+    // A helper or template may supply the header separately from a live payload.
+    open && plan.strings.iter().any(|s| raster(s))
+}
+
+/// Generate both Apple loaders from the same headers as Contract admission.
+pub fn image_data_swift(enabled: bool) -> String {
+    if !enabled {
+        return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
+    }
+    format!(
+        "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",
+        RASTER_DATA_IMAGE_PREFIXES.iter().map(|h| h.len()).max().unwrap(),
+        include_str!("../../../image-pipeline/ImageData.swift")
+    )
+}
 
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
 
@@ -109,22 +145,31 @@ const IMAGE_FAILED: &str = "\
 @MainActor @inline(__always) func notifyImageFailedHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32, _ kind: UInt32, _ source: String, _ imageView: UIView?) { ImageLoadHost.notify(view, id: id, generation: generation, kind: kind, source: source, view: imageView, event: .imageerror) }
 ";
 
-pub(super) fn refresh_assets(bundle: &Path, app_dir: &Path, copy: bool) -> Result<()> {
+pub(super) fn refresh_assets(
+    bundle: &Path,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    copy: bool,
+) -> Result<()> {
     let assets = bundle.join("assets");
-    if assets.is_dir() {
-        fs::remove_dir_all(&assets).map_err(|e| e.to_string())?;
+    for dir in [&assets, &bundle.join("ExactImages")] {
+        if dir.is_dir() {
+            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        }
     }
     if copy && app_dir.join("assets").is_dir() {
         copy_assets(&app_dir.join("assets"), &assets)?;
+        exact_apple_stamp::stamp::bake_svg_images(bundle, map)
+            .map_err(|e| Failure::check(e.to_string()))?;
     }
     Ok(())
 }
 
 /// The image consumer has the same C surface, selected by its generated host registry.
-pub(super) fn image_api() -> Result<(String, String)> {
-    image_api_from(include_str!("../../../include/Session.h"))
+pub(super) fn image_api(admission: bool) -> Result<(String, String)> {
+    image_api_from(include_str!("../../../include/Session.h"), admission)
 }
-fn image_api_from(source: &str) -> Result<(String, String)> {
+fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -141,7 +186,17 @@ fn image_api_from(source: &str) -> Result<(String, String)> {
         }
     }
     let (mut header, mut swift) = (String::new(), String::new());
-    for line in source.lines().filter(|l| l.ends_with(';')) {
+    // The flat admission block in Session.h also guards the callback types.
+    let mut omit = false;
+    for line in source.lines() {
+        match line {
+            "#ifdef SCENE_ADMISSION" => omit = !admission,
+            "#endif" => omit = false,
+            _ => {}
+        }
+        if omit || !line.ends_with(';') {
+            continue;
+        }
         let Some(start) = line.find("exact_") else {
             continue;
         };
@@ -182,17 +237,30 @@ mod tests {
     #[test]
     fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
         let source = include_str!("../../../include/Session.h");
-        image_api_from(source).unwrap();
+        image_api_from(source, true).unwrap();
         let anchor = "void *exact_snapshot_create(void);";
         assert_eq!(source.matches(anchor).count(), 1);
         for seed in [
             source.replace(anchor, ""),
             source.replace(anchor, &anchor.repeat(2)),
         ] {
-            assert!(image_api_from(&seed)
+            assert!(image_api_from(&seed, true)
                 .unwrap_err()
                 .to_string()
                 .contains("restore exactly one"));
+        }
+    }
+
+    #[test]
+    fn image_snapshot_exports_follow_scene_admission() {
+        for admission in [false, true] {
+            let (header, swift) = image_api(admission).unwrap();
+            for suffix in ["visit_titles", "title", "apply_measured"] {
+                let name = format!("exact_images_snapshot_{suffix}");
+                assert_eq!(header.contains(&name), admission);
+                assert_eq!(swift.contains(&name), admission);
+            }
+            assert!(header.contains("exact_images_snapshot_visit_reorders"));
         }
     }
 
@@ -233,6 +301,49 @@ mod tests {
                         .shown
                 );
             }
+        }
+    }
+
+    #[test]
+    fn image_data_decoder_follows_the_image_source() {
+        use crate::build::swift_hooks::SwiftHooks;
+        for (expression, selected) in [
+            (r#""assets/card.png""#, false),
+            (r#""https://cdn.example/photo""#, false),
+            (r#""symbol:star""#, false),
+            (r#""data:image/png,raw""#, false),
+            (r#""data:image/svg+xml;base64,AA==""#, false),
+            (r#""data:image/png;base64,AA==""#, true),
+            (r#"" DATA:IMAGE/GIF;BASE64,AA== ""#, true),
+            (r#"`https://cdn.example/${body}`"#, false),
+            (r#"`data:image/webp;base64,${body}`"#, true),
+            (
+                r#"body == "" ? "assets/photo.jpg" : "data:image/jpeg;base64,AA==""#,
+                true,
+            ),
+        ] {
+            let source = format!(
+                r#"component App:
+  state body = ""
+  view:
+    column:
+      text body
+      image ({expression})
+"#
+            );
+            let plan = contract::compile(&source).unwrap();
+            let mut links = String::new();
+            SwiftHooks {
+                images: true,
+                image_data: uses_image_data(&plan),
+                ..Default::default()
+            }
+            .emit(&mut links);
+            assert_eq!(
+                links.contains("Data(base64Encoded:"),
+                selected,
+                "{expression}"
+            );
         }
     }
 }

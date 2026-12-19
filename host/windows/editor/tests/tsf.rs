@@ -62,6 +62,87 @@ fn seeded_edge_requires_a_direction_inside_the_search_limit() {
     assert_eq!(edge::rtl((bound + ")").chars(), 1, true), None);
 }
 
+#[test]
+fn seeded_paragraph_edge_distinguishes_neutral_emoji_from_digits_and_marks() {
+    for cluster in [" ", "e\u{301}", "𠀀", "🦊", "👩‍🚒", "🇬🇧", "❤️", "👍🏾"]
+    {
+        assert!(edge::outer_grapheme(cluster.chars()), "{cluster:?}");
+    }
+    for cluster in ["", "\t", " \u{301}", "א\u{301}", "1️⃣", "!", "\u{301}"] {
+        assert!(!edge::outer_grapheme(cluster.chars()), "{cluster:?}");
+    }
+}
+
+#[test]
+fn seeded_numeric_steps_do_not_establish_selection_order() {
+    for digit in ['0', '9', '٠', '٩', '۰', '۹', '０', '９'] {
+        assert_eq!(edge::step_rtl([digit].into_iter()), Some(false));
+        assert!(!edge::base_letter(digit));
+        assert_eq!(edge::step_rtl([digit, '\u{301}'].into_iter()), None);
+    }
+    for text in ["1️⃣", "١\u{651}", "\u{600}2", ".", "²", "٪"] {
+        assert_eq!(edge::step_rtl(text.chars()), None);
+    }
+}
+
+#[test]
+fn seeded_syllable_steps_require_one_precomposed_character() {
+    for c in ['가', '각', '서', '울', '힣'] {
+        assert_eq!(edge::step_rtl([c].into_iter()), Some(false));
+        assert!(edge::outer_grapheme([c].into_iter()));
+    }
+    for cluster in [
+        "\u{1100}\u{1161}",
+        "가\u{11a8}",
+        "각\u{11a8}",
+        "가\u{302e}",
+        "한\u{301}",
+        "한\u{200d}",
+    ] {
+        assert_eq!(edge::step_rtl(cluster.chars()), None, "{cluster}");
+        assert!(!edge::outer_grapheme(cluster.chars()), "{cluster}");
+    }
+}
+
+#[test]
+fn seeded_indic_steps_stay_on_one_side_of_the_caret() {
+    for text in [
+        "क",
+        "कि",
+        "रि",
+        "का",
+        "हिं",
+        "क्षि",
+        "ব",
+        "বি",
+        "বা",
+        "শু",
+        "ক্ত",
+        "কো",
+        "লা",
+    ] {
+        assert_eq!(edge::step_rtl(text.chars()), Some(false), "{text}");
+        assert!(edge::outer_grapheme(text.chars()), "{text}");
+        assert!(!edge::base_letter(text.chars().next().unwrap()));
+    }
+    for text in [
+        "\u{93f}",
+        "\u{9bf}",
+        "क्",
+        "क्\u{200d}ष",
+        "ক্\u{200c}",
+        "ক\u{301}",
+        "क\u{9be}",
+        "क्ক",
+        "स्त्र",
+        "কিি",
+        "हिंं",
+    ] {
+        assert_eq!(edge::step_rtl(text.chars()), None, "{text:?}");
+        assert!(!edge::outer_grapheme(text.chars()), "{text:?}");
+    }
+}
+
 fn field() -> Document {
     Document::new(
         Field {
@@ -73,6 +154,38 @@ fn field() -> Document {
         "ab",
     )
     .unwrap()
+}
+
+#[test]
+fn seeded_only_changes_to_the_composition_reach_text_edit() -> Result<()> {
+    use exact_windows_editor::tsf::CompositionEvent::*;
+    for (selection, replacement, event) in [
+        (0..1, "外", None),
+        (1..2, "🦊", None),
+        (4..5, "外", None),
+        (5..6, "外", None),
+        (1..5, "x東京y", None),
+        (1..5, "x大阪y", Some("大阪")),
+        (1..5, "🎨駅y", Some("駅")),
+        (1..5, "x東🎨", Some("")),
+        (1..5, "x", Some("")),
+        (2..4, "西京", Some("西")),
+        (2..4, "", Some("")),
+        (4..4, "駅", Some("駅")),
+    ] {
+        let mut doc = field().projection("ab東京cd").unwrap();
+        doc.mark(Some(2..4)).unwrap();
+        doc.select(selection.clone()).unwrap();
+        let store = Store::new(HWND::default(), doc);
+        store.observe_compositions();
+        store.insert(replacement)?;
+        let events = store.take_composition_events();
+        match event {
+            Some(expected) => assert!(matches!(events.as_slice(), [Changed(s)] if s == expected)),
+            None => assert!(events.is_empty(), "{selection:?}"),
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -107,6 +220,38 @@ fn seeded_value_replacement_preserves_a_refused_selection() -> Result<()> {
     assert!(marked.submit_target().is_none());
     assert_eq!(marked.value()?, "ab");
     assert!(marked.take_edits().is_empty());
+    Ok(())
+}
+
+#[test]
+fn seeded_same_value_separates_backspaces() -> Result<()> {
+    let mut doc = field().projection("a🦊bc").unwrap();
+    doc.select(3..3).unwrap();
+    let store = Store::new(HWND::default(), doc);
+    store.enable_history();
+    let b = store.track(Some(3..4))?;
+    store.delete(false)?;
+    assert_eq!(store.value()?, "abc");
+    assert_eq!(store.selection(), 1..1);
+    store.set_value("abc")?;
+    assert_eq!(store.selection(), 3..3);
+    assert_eq!(store.take_edits().len(), 1);
+
+    store.delete(false)?;
+    assert_eq!(store.value()?, "ab");
+    assert!(store.undo()?);
+    assert_eq!(b.range(), 1..2);
+    assert_eq!(store.value()?, "abc");
+    assert_eq!(store.selection(), 3..3);
+    assert!(store.undo()?);
+    assert_eq!(b.range(), 3..4);
+    assert_eq!(store.value()?, "a🦊bc");
+    assert_eq!(store.selection(), 3..3);
+    assert!(store.redo()?);
+    assert_eq!(store.selection(), 1..1);
+    assert!(store.redo()?);
+    assert_eq!(store.value()?, "ab");
+    assert_eq!(store.selection(), 2..2);
     Ok(())
 }
 
@@ -189,6 +334,10 @@ enum Reply {
     Read,
     FailedRead,
     Reject,
+    Correct,
+    Select,
+    ReadOnly,
+    Insert(&'static [u16]),
 }
 
 #[implement(ITextStoreACPSink)]
@@ -203,6 +352,63 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         unsafe {
             let end = self.text.GetEndACP()?;
             self.calls.borrow_mut().push(Call::Grant(flags.0, end));
+            if let Reply::Insert(units) = self.reply.get() {
+                let query = flags == TS_LF_READ;
+                let mut start = -1;
+                let mut last = -1;
+                let mut change = TS_TEXTCHANGE::default();
+                self.text.InsertTextAtSelection(
+                    if query { TS_IAS_QUERYONLY } else { 0 },
+                    units,
+                    &mut start,
+                    &mut last,
+                    if query { null_mut() } else { &mut change },
+                )?;
+                check(start == 1 && last == 1 + units.len() as i32)?;
+                return check(
+                    query || (change.acpStart, change.acpOldEnd, change.acpNewEnd) == (1, 2, last),
+                );
+            }
+            if self.reply.get() == Reply::Correct {
+                self.text.SetText(0, 0, 1, &[0x41])?;
+                self.text.SetText(0, 1, 2, &[0x42])?;
+            }
+            if matches!(
+                self.reply.get(),
+                Reply::Correct | Reply::Select | Reply::ReadOnly
+            ) {
+                let text = &self.text;
+                text.SetSelection(&[TS_SELECTION_ACP {
+                    acpStart: 0,
+                    acpEnd: end,
+                    style: TS_SELECTIONSTYLE {
+                        ase: TS_AE_END,
+                        ..Default::default()
+                    },
+                }])?;
+                if self.reply.get() != Reply::ReadOnly {
+                    return Ok(());
+                }
+                let mut start = 0;
+                let mut last = 0;
+                check(
+                    text.QueryInsert(0, end, 1, &mut start, &mut last)
+                        .err()
+                        .map(|e| e.code())
+                        == Some(TS_E_READONLY),
+                )?;
+                for flags in [TS_IAS_QUERYONLY, 0] {
+                    let result = text.InsertTextAtSelection(
+                        flags,
+                        &[33],
+                        &mut start,
+                        &mut last,
+                        &mut TS_TEXTCHANGE::default(),
+                    );
+                    check(result.err().map(|e| e.code()) == Some(TS_E_READONLY))?;
+                }
+                return text.SetText(0, 0, end, &[33]).map(|_| ());
+            }
             if flags == TS_LF_READWRITE {
                 self.text.SetText(0, end, end, &[33])?;
             }
@@ -225,8 +431,8 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
                     let result = self.text.RequestLock(TS_LF_READ.0 | TS_LF_SYNC)?;
                     check(result.is_ok() == (self.reply.get() == Reply::Read))
                 }
-                Reply::Reject => Err(E_FAIL.into()),
-                Reply::Normal => Ok(()),
+                Reply::Reject | Reply::ReadOnly => Err(E_FAIL.into()),
+                Reply::Normal | Reply::Correct | Reply::Select | Reply::Insert(_) => Ok(()),
             }
         }
     }
@@ -266,6 +472,139 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         )?;
     }
     Ok(sink)
+}
+
+#[test]
+fn seeded_service_can_redirect_a_split_character_without_moving_the_range() -> Result<()> {
+    let store = Store::new(HWND::default(), field());
+    store.select_span(2..2)?;
+    store.navigate(Motion::Home, true)?;
+    let text = store.to_interface::<ITextStoreACP>();
+    let sink = listen(&text)?;
+    sink.reply.set(Reply::Select);
+    let pending = Default::default();
+    let decode = |unit| exact_windows_editor::tsf::character(&pending, unit, &store);
+    // The first write reverses the active end. The second repeats it.
+    for expected in [None, Some('🦊')] {
+        assert_eq!(store.selection(), 0..2);
+        assert_eq!(decode(0xd83e), None);
+        unsafe { text.RequestLock(TS_LF_READWRITE.0)?.ok()? };
+        assert_eq!(store.selection(), 0..2);
+        assert_eq!(decode(0xdd8a), expected);
+    }
+    unsafe { text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>()) }
+}
+
+#[test]
+fn seeded_service_insertion_queries_agree_with_writes() -> Result<()> {
+    for (units, replacement, multiline) in [
+        (&[13][..], None, false),
+        (&[10], None, false),
+        (&[0xd83e], None, true),
+        (&[0xdd8a], None, false),
+        (&[13, 10], Some("\r\n"), true),
+        (&[0xd83e, 0xdd8a], Some("🦊"), false),
+        (&[], Some(""), false),
+    ] {
+        let mut doc = field().with_limit(3);
+        doc.select(1..2).unwrap();
+        let store = Store::open(HWND::default(), doc, multiline, None);
+        store.enable_history();
+        store.insert("Z")?;
+        assert!(store.undo()?);
+        assert_eq!(store.take_edits().len(), 2);
+        let text = store.to_interface::<ITextStoreACP>();
+        let sink = listen(&text)?;
+        sink.reply.set(Reply::Insert(units));
+        let expected = if replacement.is_some() {
+            S_OK
+        } else {
+            E_INVALIDARG
+        };
+        unsafe {
+            assert_eq!(text.RequestLock(TS_LF_READ.0)?, expected, "query {units:?}");
+            assert_eq!(store.value()?, "ab");
+            assert_eq!(store.selection(), 1..2);
+            assert_eq!(store.history_steps(), (false, true));
+            assert!(store.take_edits().is_empty());
+            assert_eq!(
+                text.RequestLock(TS_LF_READWRITE.0)?,
+                expected,
+                "write {units:?}"
+            );
+            text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>())?;
+        }
+        if let Some(inserted) = replacement {
+            assert_eq!(store.value()?, format!("a{inserted}"));
+            let end = 1 + units.len();
+            assert_eq!(store.selection(), end..end);
+            assert_eq!(store.take_edits().len(), 1);
+            assert!(store.undo()?);
+        } else {
+            assert!(store.take_edits().is_empty());
+        }
+        assert_eq!(store.value()?, "ab");
+        assert_eq!(store.selection(), 1..2);
+        assert!(!store.undo()?);
+        assert!(store.redo()?);
+        assert_eq!(store.value()?, format!("a{}", replacement.unwrap_or("Z")));
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_only_the_last_service_edit_takes_the_final_selection() -> Result<()> {
+    let store = Store::new(HWND::default(), field());
+    store.enable_history();
+    let text = store.to_interface::<ITextStoreACP>();
+    let sink = listen(&text)?;
+    unsafe {
+        sink.reply.set(Reply::Correct);
+        text.RequestLock(TS_LF_READWRITE.0)?.ok()?;
+        assert_eq!(store.selection(), 0..2);
+        store.navigate(Motion::Home, false)?;
+        assert!(store.undo()?);
+        assert_eq!(store.value()?, "Ab");
+        assert_eq!(store.selection(), 1..1);
+        sink.reply.set(Reply::Select);
+        text.RequestLock(TS_LF_READWRITE.0)?.ok()?;
+        assert_eq!(store.selection(), 0..2);
+        text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>())?;
+    }
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, "ab");
+    assert!(store.redo()?);
+    assert_eq!(store.selection(), 1..1);
+    assert!(store.redo()?);
+    assert_eq!(store.value()?, "AB");
+    assert_eq!(store.selection(), 0..2);
+    Ok(())
+}
+
+#[test]
+fn seeded_read_only_text_store_keeps_selection_under_a_write_lock() -> Result<()> {
+    let store = Store::read_only(HWND::default(), field(), false);
+    let text = store.to_interface::<ITextStoreACP>();
+    let sink = listen(&text)?;
+    sink.reply.set(Reply::ReadOnly);
+    unsafe {
+        assert_eq!(
+            text.GetStatus()?.dwDynamicFlags & TS_SD_READONLY,
+            TS_SD_READONLY
+        );
+        assert_eq!(text.RequestLock(TS_LF_READWRITE.0)?, TS_E_READONLY);
+        text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>())?;
+        let composition = store.to_interface::<ITfContextOwnerCompositionSink>();
+        assert!(!composition.OnStartComposition(None)?.as_bool());
+    }
+    assert!(store.submit_target().is_none());
+    assert_eq!(store.insert("X").unwrap_err().code(), TS_E_READONLY);
+    assert_eq!(store.delete(true).unwrap_err().code(), TS_E_READONLY);
+    assert_eq!(store.set_value("wrong").unwrap_err().code(), TS_E_READONLY);
+    assert_eq!(store.selected_text()?, "ab");
+    assert!(store.take_edits().is_empty());
+    assert_eq!(store.history_steps(), (false, false));
+    Ok(())
 }
 
 #[test]
@@ -683,6 +1022,10 @@ impl ITfEditSession_Impl for Session_Impl {
             let composition = owner.StartComposition(cookie, &range, &sink)?;
             range.SetText(cookie, 0, &[0x6771, 0x4eac])?;
             check(self.store.value()?.starts_with("東京"))?;
+            let service: ITfInsertAtSelection = self.context.cast()?;
+            let query = |units| service.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, units);
+            query(&[0xd83e, 0xdd8a])?;
+            check(query(&[13]).is_err())?;
             composition.EndComposition(cookie)?;
             let mut out = [0; 2];
             let mut read = 0;
@@ -703,6 +1046,47 @@ impl ITfEditSession_Impl for Session_Impl {
         }
         Ok(())
     }
+}
+
+#[path = "../src/tsf/line/device.rs"]
+mod device;
+
+#[test]
+fn seeded_failed_field_draw_retries_only_after_a_good_frame() {
+    let mut device = device::Device::default();
+    let first = device.acquire(|| Some(1));
+    let other_field = device.acquire(|| panic!("duplicate target"));
+    assert!(first.ptr_eq(&other_field));
+    assert!(device.finish(&first, true));
+    assert!(!device.finish(&first, false));
+    assert!(other_field.upgrade().is_none());
+    let replacement = device.acquire(|| Some(2));
+    assert_eq!(device.current(), Some(&2));
+    assert!(!device.finish(&replacement, false));
+    assert!(replacement.upgrade().is_none());
+    assert!(device.acquire(|| panic!("retry loop")).upgrade().is_none());
+
+    device.display_changed();
+    assert!(device.acquire(|| None).upgrade().is_none());
+    assert!(device.acquire(|| panic!("retry loop")).upgrade().is_none());
+    device.session_changed(true);
+    let retired = device.acquire(|| Some(3));
+    let drawing = retired.upgrade().unwrap();
+    device.session_changed(false);
+    device.display_changed();
+    assert!(device
+        .acquire(|| panic!("disconnected"))
+        .upgrade()
+        .is_none());
+    device.session_changed(true);
+    let live = device.acquire(|| Some(4));
+    assert!(!device.finish(&retired, true));
+    assert!(!device.finish(&retired, false));
+    assert!(device.finish(&live, true));
+    drop(drawing);
+    assert!(retired.upgrade().is_none());
+    device.display_changed();
+    assert!(live.upgrade().is_none());
 }
 
 #[path = "../src/tsf/line/caret.rs"]
@@ -802,6 +1186,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
                     .RequestEditSession(binding.client(), &session, TF_ES_SYNC | TF_ES_READWRITE)?
                     .ok()
             };
+            assert!(!binding.character(0xd83e)?);
             store.set_limit(2);
             write()?;
             assert!(read_back.replace(false));
@@ -813,6 +1198,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             assert_eq!(rejected[1].replaced, 0..2);
             assert!(rejected[1].inserted.is_empty());
             store.set_limit(4);
+            assert!(!binding.character(0xdd8a)?);
             write()?;
             assert_eq!(store.selection(), 2..2);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -869,6 +1255,70 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
 }
 
 #[test]
+fn seeded_text_reads_preserve_punctuation_and_whole_surrogates() -> Result<()> {
+    let rows = "track_1\t3.14,  ".repeat(256);
+    let middle = "🚆 Café ١٢٫٣٤ 3\u{202f}500\u{2009}kg\r\n発車🦊";
+    let text = format!("A{rows}{middle}{rows}B");
+    let units: Vec<_> = text.encode_utf16().collect();
+    let store = Store::multiline(HWND::default(), field().projection(&text).unwrap());
+    let range = 1..units.len() - 1;
+    assert!(store.span_text(range.clone(), -1)? == units[range.clone()]);
+    let mut length = rows.len();
+    for ch in middle.chars() {
+        for extra in 0..ch.len_utf16() {
+            let max = (length + extra) as i32;
+            let read = store.span_text(range.clone(), max)?;
+            assert_eq!(read.len(), length);
+            assert!(read == units[1..1 + length]);
+        }
+        length += ch.len_utf16();
+    }
+    Ok(())
+}
+
+#[test]
+fn seeded_text_search_checks_each_start_once_in_bounded_blocks() -> Result<()> {
+    let text = "e\u{301}🦊ab\n".repeat(8192);
+    let units: Vec<_> = text.encode_utf16().collect();
+    let store = Store::multiline(HWND::default(), field().projection(&text).unwrap());
+    let at = 4..units.len() - 1;
+    assert!(store
+        .span_find(at.clone(), 0, false, |_| unreachable!())
+        .is_err());
+    for width in [1, 7, 4096, 5000, at.len(), at.len() + 1] {
+        for backward in [false, true] {
+            let mut left = at.start..(at.end + 1 - width);
+            let found = store.span_find(at.clone(), width, backward, |block| {
+                let count = block.len() + 1 - width;
+                assert!((1..=4096.max(width)).contains(&count));
+                let start = if backward {
+                    left.end -= count;
+                    left.end
+                } else {
+                    left.start += count;
+                    left.start - count
+                };
+                assert_eq!(block, &units[start..start + block.len()]);
+                None
+            })?;
+            assert_eq!(found, None);
+            assert_eq!(left.start, left.end);
+        }
+    }
+    for backward in [false, true] {
+        let mut calls = 0;
+        let found = store.span_find(at.clone(), 3, backward, |block| {
+            calls += 1;
+            Some(if backward { block.len() - 3 } else { 0 })
+        })?;
+        let start = if backward { at.end - 3 } else { at.start };
+        assert_eq!(found, Some(start..start + 3));
+        assert_eq!(calls, 1);
+    }
+    Ok(())
+}
+
+#[test]
 fn seeded_live_ranges_follow_edits_at_both_edges() -> Result<()> {
     use exact_windows_editor::tsf::SpanUnit;
     let store = Store::new(HWND::default(), field());
@@ -899,6 +1349,20 @@ fn seeded_live_ranges_follow_edits_at_both_edges() -> Result<()> {
     store.insert("x")?;
     assert_eq!(full.range(), 0..1);
 
+    // The caret crosses the accent. The inserted text ends before it.
+    store.set_value("\u{301}z")?;
+    store.select_span(0..0)?;
+    let accent = store.track(Some(0..1))?;
+    store.insert("a")?;
+    assert_eq!(store.selection(), 2..2);
+    assert_eq!(accent.range(), 1..2);
+    assert_eq!(full.range(), 0..3);
+    assert!(store.undo()?);
+    assert_eq!(accent.range(), 0..1);
+    assert!(store.redo()?);
+    assert_eq!(accent.range(), 1..2);
+    assert_eq!(full.range(), 0..3);
+
     let mut doc = field();
     doc.replace(0..2, "e\u{301}\r\n🦊\n").unwrap();
     let notes = Store::multiline(HWND::default(), doc);
@@ -910,5 +1374,38 @@ fn seeded_live_ranges_follow_edits_at_both_edges() -> Result<()> {
         assert_eq!(notes.span_step(a, SpanUnit::Paragraph, true)?, b);
         assert_eq!(notes.span_step(b, SpanUnit::Paragraph, false)?, a);
     }
+    Ok(())
+}
+
+#[test]
+fn seeded_character_walk_stops_on_a_whole_grapheme() -> Result<()> {
+    let mut doc = field();
+    doc.replace(0..2, "a\u{301}👩🏽‍🚀\r\n🇯🇵🇺🇦किz").unwrap();
+    let notes = Store::multiline(HWND::default(), doc);
+    let stops = [0, 2, 9, 11, 15, 19, 21, 22];
+    for (i, &at) in stops.iter().enumerate() {
+        for count in [i32::MIN, -3, -1, 0, 1, 4, i32::MAX] {
+            for expand in [false, true] {
+                let last = stops.len() - 1 - usize::from(expand);
+                if i > last {
+                    continue;
+                }
+                let j = i.saturating_add_signed(count as isize).min(last);
+                assert_eq!(
+                    notes.span_characters(at, count, expand)?,
+                    (stops[j], j as i32 - i as i32)
+                );
+            }
+        }
+    }
+    assert_eq!(notes.span_characters(1, 2, false)?, (9, 2));
+    assert_eq!(notes.span_characters(10, -2, false)?, (2, -2));
+    assert!(notes.span_characters(3, 2, false).is_err());
+
+    let mut flags = field();
+    flags.replace(0..2, &"🇯🇵".repeat(2048)).unwrap();
+    let flags = Store::multiline(HWND::default(), flags);
+    assert_eq!(flags.span_characters(8192, -2, false)?, (8184, -2));
+    assert_eq!(flags.span_characters(8192, i32::MIN, false)?, (0, -2048));
     Ok(())
 }

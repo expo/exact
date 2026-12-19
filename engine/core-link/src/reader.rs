@@ -25,9 +25,7 @@ pub fn documents(
     let root = app
         .canonicalize()
         .map_err(|e| format!("{host} iframe app directory: {e}"))?;
-    let refuse = |reason: &str| {
-        format!("{host} iframe {reason}. Use a bundled HTML file or a data:text/html source in a native Core app.")
-    };
+    let refuse = |reason: &str| format!("{host} iframe {reason}.");
     if origin {
         return Err(refuse("requires native Core"));
     }
@@ -82,7 +80,7 @@ pub fn documents(
             )
         {
             return Err(refuse(
-                "requires a local HTML file inside the app directory",
+                "requires a local HTML file inside the app directory or a data:text/html source",
             ));
         }
         let file = root
@@ -113,7 +111,7 @@ fn frame<'a>(
     refuse: impl Fn(&str) -> String,
 ) -> Result<Frame<'a>, String> {
     let literal = |expr| {
-        exact_core_plan::direct(plan.read_code(plan.code(expr)).0, Opcode::Str)
+        exact_core_plan::direct(&plan.read_code_at(expr).0, Opcode::Str)
             .map(|id| plan.str(StrId(id)))
     };
     let mut messages = false;
@@ -121,10 +119,14 @@ fn frame<'a>(
     for id in node.handlers.iter() {
         match plan.handler(id).event {
             EventKind::Load => {}
-            _ if !interactive => return Err(refuse("cannot host guest event handlers")),
-            EventKind::Message => messages = true,
-            EventKind::Close => closes = true,
-            _ => return Err(refuse("has an unsupported event handler")),
+            EventKind::Message if interactive => messages = true,
+            EventKind::Close if interactive => closes = true,
+            event => {
+                return Err(refuse(&format!(
+                    "does not support the `{}=` handler. Remove it from the iframe",
+                    event.name()
+                )))
+            }
         }
     }
     let mut src = None;
@@ -161,17 +163,26 @@ fn frame<'a>(
     })
 }
 
-/// The bundled-page trial serves one literal entry. Only the host decides
-/// which sibling assets it may read. Reader admission stays separate.
-pub fn bundled_entry(plan: &Plan) -> Result<(usize, &str), String> {
-    let mut frames = plan
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.node_type == NodeType::WebView as u8);
-    let (Some((index, node)), None) = (frames.next(), frames.next()) else {
-        return Err("The bundled page requires one iframe declaration.".into());
-    };
+/// A slot can expand to several declarations of the same bundled page.
+/// Check each declaration before sharing the immutable files between them.
+pub fn bundled_entry(plan: &Plan) -> Result<(Vec<usize>, &str), String> {
+    let mut sites = Vec::new();
+    let mut entry = None;
+    for (index, node) in plan.nodes.iter().enumerate() {
+        if node.node_type != NodeType::WebView as u8 {
+            continue;
+        }
+        let src = bundled_source(plan, node)?;
+        if entry.is_some_and(|first| first != src) {
+            return Err("Bundled iframes must use the same entry.".into());
+        }
+        entry = Some(src);
+        sites.push(index + 1);
+    }
+    Ok((sites, entry.ok_or("The bundled page requires an iframe.")?))
+}
+
+fn bundled_source(plan: &Plan, node: exact_plan::NodesRow) -> Result<&str, String> {
     let page = frame(plan, node, true, |reason| {
         format!("Bundled iframe {reason}.")
     })?;
@@ -188,8 +199,6 @@ pub fn bundled_entry(plan: &Plan) -> Result<(usize, &str), String> {
     {
         return Err(r#"A bundled page needs sandbox="allow-scripts allow-same-origin", a message handler and no close handler."#.into());
     }
-    let src = page
-        .src
-        .ok_or("The bundled page requires a literal source.")?;
-    Ok((index + 1, src))
+    page.src
+        .ok_or_else(|| "The bundled page requires a literal source.".into())
 }

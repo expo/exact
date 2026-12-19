@@ -1,8 +1,12 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
-    precondition(
-      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-        .first!.path.hasPrefix(ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]!))
+    // Rust canonicalizes /tmp to /private/tmp. Compare the same directory on both sides.
+    let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]!)
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[
+      0]
+    let expected = home.resolvingSymlinksInPath().appendingPathComponent(
+      "Library/Application Support")
+    precondition(support.resolvingSymlinksInPath().path == expected.path)
     let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
     precondition((Bundle.main.infoDictionary?["LSBackgroundOnly"] as? Bool ?? false) == background)
     if background {
@@ -209,6 +213,13 @@ extension ExactMacAppDelegate {
       timer.accessibilityLabel() == "Timer duration", timer.segmentCount == 3,
       timer.selectedSegment == 0, timer !== picker
     else { fatalError("missing timer duration control") }
+    func checkTimerIdentifiers() {
+      let modes = timer.cell?.accessibilityChildren()?.compactMap {
+        ($0 as? NSAccessibilityProtocol)?.accessibilityIdentifier()
+      }
+      precondition(modes == ["mode-focus", "mode-short", "mode-long"], "timer segment identifiers")
+    }
+    checkTimerIdentifiers()
     if macCoreOffMain {
       until { macDraftReady(host) }
       let snapshot = host.snapshot!
@@ -228,6 +239,7 @@ extension ExactMacAppDelegate {
       precondition(timer.sendAction(timer.action, to: timer.target))
       until { host.snapshot?.text(find("timer-display")!) == display }
       precondition(timer.selectedSegment == selection && picker.selectedSegment == 0)
+      checkTimerIdentifiers()
     }
     for name in ["sidebar-size", "list-size"] {
       let range = host.views[find(name)!] as! SceneRangeView
@@ -352,7 +364,7 @@ extension ExactMacAppDelegate {
     let toolbar = MacToolbarHost(identifier: "Actions", host: host)
     let createSpec = MacToolbarHost.ItemSpec(
       identifier: "create", title: create.title, toolTip: add.toolTip, symbolName: nil,
-      nodeId: find("new-note-btn")!, enabled: true)
+      nodeId: find("new-note-btn")!, enabled: true, leading: false)
     toolbar.sync(items: [createSpec], showBack: false)
     guard let action = toolbar.toolbar.items.first, action.label == "New Note",
       action.toolTip == create.toolTip, action.view?.toolTip == create.toolTip
@@ -531,6 +543,11 @@ extension ExactMacAppDelegate {
     let pair = picture + "🌊" + picture
     scratch.applyControlledValue(pair)
     precondition(scratch.string == "\u{FFFC}🌊\u{FFFC}" && scratch.editSource == pair)
+    let visible = NSRange(location: 1, length: 2)
+    var raw = visible
+    precondition(scratch.sourceForSelection(&raw) == pair && raw.location == picture.utf16.count)
+    precondition(scratch.editorRange(forSourceRange: raw) == visible)
+    precondition(scratch.editorRange(forSourceRange: NSRange(location: 3, length: 1)) == nil)
     scratch.setSelectedRange(NSRange(location: 3, length: 1))
     MacMarkdownEditor.configure(scratch, NSFont.systemFont(ofSize: 14), .labelColor, enabled: false)
     precondition(scratch.string == pair && scratch.selectedRange().length == picture.utf16.count)

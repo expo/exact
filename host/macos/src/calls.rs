@@ -93,17 +93,17 @@ pub(crate) fn emit(
         .iter()
         .any(|name| name == "discardDraft");
     if selected.worker_engine {
-        header.push_str("bool exact_worker_draft_ready(void *);\n");
+        header.push_str("bool exact_worker_settled(void *, bool);\n");
         swift.push_str(
-            r#"@MainActor func macEditsSettled(_ host: SessionView) -> Bool {
+            r#"@MainActor func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool {
   guard let session = host.session else { return false }
-  return exact_worker_draft_ready(session)
+  return exact_worker_settled(session, includingModules)
 }
 "#,
         );
     } else {
         swift.push_str(
-            "@inline(__always) func macEditsSettled(_ host: SessionView) -> Bool { true }\n",
+            "@inline(__always) func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }\n",
         );
     }
     let store = selected.archive_plan.mac_store.is_some();
