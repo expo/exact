@@ -17,7 +17,7 @@ private func checkDisplayNoneOwnership() {
         rev.dialogs = [ExactSceneDialog(node: 3, commanded: 1)]
       })
     precondition(host.views[3]!.isHidden)
-    precondition(appOuterShadowCarriers(host, 3).allSatisfy { $0.superview == nil })
+    precondition(appOuterShadowCarriers(host, 3).isEmpty, "closed dialog forced a shadow pass")
   }
   update(0)
   let first = host.views[1]!

@@ -93,7 +93,7 @@ final class MacBoxShadowHost {
       retire(id)
       return
     }
-    let outerSpecs = parsed.filter { !$0.inset }
+    let outerSpecs = view.isHidden ? [] : parsed.filter { !$0.inset }
     let insetSpecs = parsed.filter { $0.inset }
 
     var entry = entries[id] ?? Carriers()
@@ -119,7 +119,7 @@ final class MacBoxShadowHost {
 
     // Outer shadow carriers live as sibling `NSView`s directly behind `view` inside `parentView`
     // so `overflow="hidden"` (`masksToBounds = true`) on `view` never clips outer shadows.
-    if !view.isHidden, let targetLayer, let parentView, !outerSpecs.isEmpty {
+    if let targetLayer, let parentView, !outerSpecs.isEmpty {
       let frame = view.frame
       for (idx, spec) in outerSpecs.reversed().enumerated() {
         let carrier = entry.outer[idx]
