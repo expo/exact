@@ -656,53 +656,6 @@ fn startup_carrier(sender: &str, launch: bool, transport: Transport) -> String {
     )
 }
 
-pub(crate) fn request_mount(template: &str, plan: &Plan) -> Result<String, String> {
-    let admission = if !plan.mutations.is_empty()
-        || plan.resources.iter().any(|row| {
-            !sources::platform(plan, row)
-                && !crate::world::resource(plan, row)
-                && !crate::app_data::esm::resource(plan, row)
-        }) {
-        "if(!r.isConnected)return 'OwnerGone';"
-    } else {
-        ""
-    };
-    let mounted = active::events::replace_once(template, "/*resource.mount*/", admission)?;
-    if plan.fetches.is_empty() || !reads_failure(plan) {
-        return Ok(mounted);
-    }
-
-    let mut runtime = if template.contains("/*request.decode*/") {
-        let message = "source+': HTTP '+reply.status+' from '+origin";
-        active::events::replace_once(
-            &mounted,
-            &format!("['error',{message},'']"),
-            &format!("httpFailure(reply.body,{message})"),
-        )?
-    } else {
-        active::events::replace_once(
-            &mounted,
-            "resource.failure=kind?",
-            "resource.failure=kind==='Status'&&!reply.kind?httpFailure(reply.body,''):kind?",
-        )?
-    };
-    runtime.push_str(include_str!("http-failure.js"));
-    Ok(runtime)
-}
-
-fn reads_failure(plan: &Plan) -> bool {
-    use exact_plan::Opcode::{FailureMoreResource, FailureMutation, FailureResource};
-    let readers = [FailureResource, FailureMutation, FailureMoreResource];
-    let mut reads = false;
-    plan.each_code(&mut |body| {
-        reads = reads
-            || exact_plan::bytecode::instructions(&plan.code_at(body))
-                .flatten()
-                .any(|i| readers.contains(&i.op));
-    });
-    reads
-}
-
 pub(crate) fn wire_transport(
     source: &str,
     launch: bool,
