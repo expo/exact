@@ -171,6 +171,8 @@ These are the system interface's own rules, from its guide to writing an app (`d
   - The app likewise gives the host what Back does when it has no step left. On the Flipper One the requests (the background, the keyboard) are HTTP's form over the socket in `FLIPCTL_SOCKET`, and live with the app, not the host (D7). An app started outside the interface has no socket: Back at its first screen ends it, and a field's keyboard is put away with nothing.
 - **D9. Pictures.** A session boots with the links that admit images. An image reaches the host as a box and the name of its source, and the app gives the picture for a source: pixels as scene colours, drawn over the box with each of the box's pixels taking the picture's nearest, so a picture the size of its box is drawn pixel for pixel. An app that draws (a graph, a spectrum, a camera's frame) wakes the loop when it has a new picture; the session asks for it as it settles, and a source that gives nothing keeps its last (`1231/pictures`).
 
+  Clip each picture row once. Measure source coordinates from the full box so cropping a scaled picture keeps the same samples. When the widths match, each visible column maps directly to its source column.
+
 - **D10. A keyboard to type on.**
   - A session says which keys its display's keyboard is: a keyboard to type on, which is how it boots, or a keypad (D4). Both arrive as Linux key codes.
   - A keyboard's key is named by the US key map copied from exact2's Linux host (`host/linux/src/keymap.rs`), with Shift as held. The modifiers are tracked by their own key codes, each side apart, so the names do not depend on the compositor's keymap. The keys held as the keyboard arrives at the app count, and all are let go as it leaves.
