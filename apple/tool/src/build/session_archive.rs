@@ -1,6 +1,7 @@
 //! Standalone sessions that need code outside the prebuilt catalogues.
 use super::{catalogue_flags, core_product, push_rustflags, rust_archive_in, swift_hooks};
 use crate::{run, Failure, Result};
+use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -37,8 +38,10 @@ impl SessionArchive {
         let archive = Self {
             // An update can introduce the first read of the installed build flavor.
             development: development_app.is_some_and(|app| {
-                exact_core_plan::host_facts::reads_production(plan)
-                    || app.join("delivery.json").is_file()
+                plan.resources.iter().any(|row| {
+                    plan.str(row.source) == "exactDelivery"
+                        && plan.field_index(row.ty, PRODUCTION).is_some()
+                }) || app.join("delivery.json").is_file()
             }),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,

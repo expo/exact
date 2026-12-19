@@ -428,26 +428,27 @@ type StyleOf<V> = fn(
     Option<crate::style_ir::named::NamedStyles>,
 ) -> Option<crate::style_ir::StyleValue>;
 
-/// Prepare only a complete leading run of scalar declarations. A border
-/// joins that run and needs the publisher to set its edge as well.
+/// A role writes scene metadata without observing or changing layout. A border
+/// needs the publisher to set its edge as well as its scalar value.
 fn prepare<V>(
     turn: &Turn<'_>,
     node: &Node<V>,
     read: StyleOf<V>,
+    through_roles: bool,
 ) -> Result<(InlineStyle, usize), CoreFault> {
     let mut inline = InlineStyle::default();
     let names = turn.session.layout.names();
     let len = node
         .fields
         .iter()
-        .take_while(|(f, _)| matches!(f, Field::Style(..)))
+        .take_while(|(f, _)| matches!(f, Field::Style(..)) || (through_roles && *f == Field::Role))
         .count();
     if matches!(node.fields.get(len), Some((Field::Border { .. }, _))) {
         return Ok(Default::default());
     }
     for &(field, ref value) in &node.fields[..len] {
         let Field::Style(property, written) = field else {
-            unreachable!()
+            continue;
         };
         let Some(typed) = value.as_ref().and_then(|v| read(property, v, names)) else {
             return Ok(Default::default());
@@ -474,7 +475,7 @@ fn initial_style<V>(
     let Some(first) = inserted.next() else {
         return Ok(Default::default());
     };
-    let (inline, n) = prepare(turn, first, read)?;
+    let (inline, n) = prepare(turn, first, read, false)?;
     let Some(second) = inserted.next() else {
         return Ok((inline, n));
     };
@@ -500,7 +501,8 @@ fn initial_style<V>(
     Ok((InlineStyle::Shared(Rc::from(values)), n))
 }
 
-/// A publisher can opt in when it sets literal inline styles directly.
+/// A publisher can opt in when it sets literal inline styles directly
+/// and writes roles independently of the computed style.
 /// Sharing their leading block keeps the field history and permits later
 /// writes or clears to change the inline declarations on one row.
 pub fn place_prepared<V: Clone>(
@@ -845,11 +847,18 @@ fn descend<V: Clone>(
                     .base();
                 if let [node] = nodes.as_mut_slice() {
                     let (inline, n) = match literals {
-                        Some(read) => prepare(turn, node, read)?,
+                        Some(read) => prepare(turn, node, read, true)?,
                         None => Default::default(),
                     };
                     skip = n;
                     populate_one(turn, base, node, text, &mut ids, inline)?;
+                    // The style was installed at mount. Keep every field in
+                    // its original position for subsequent updates.
+                    for (field, value) in &node.fields[..skip] {
+                        if *field == Field::Role {
+                            publish(*field, turn, ids[0], value.as_ref())?;
+                        }
+                    }
                 } else {
                     turn.populate(
                         base,

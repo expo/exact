@@ -179,15 +179,11 @@ fn project_record(plan: &Plan, ty: TypesId, read: impl Fn(&str) -> Option<Value>
     if record.kind != TypeKind::Record {
         return None;
     }
-    let fields = record
-        .fields
-        .iter()
-        .map(|index| {
-            let field = plan.field(index);
-            let value = read(plan.str(field.name))?;
-            value.conforms(plan, field.ty).then_some(value)
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let mut fields = Vec::with_capacity(record.fields.len as usize);
+    for index in record.fields.iter() {
+        let field = plan.field(index);
+        fields.push(read(plan.str(field.name)).filter(|v| v.conforms(plan, field.ty))?);
+    }
     Some(Value::record(fields))
 }
 
@@ -264,13 +260,7 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
     })
 }
 
-const PRODUCTION: &str = "production";
-
-pub fn reads_production(plan: &Plan) -> bool {
-    plan.resources.iter().any(|row| {
-        plan.str(row.source) == "exactDelivery" && plan.field_index(row.ty, PRODUCTION).is_some()
-    })
-}
+pub const PRODUCTION: &str = "production";
 
 fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value> {
     project_record(plan, ty, |name| {
