@@ -192,6 +192,12 @@ leaves a later send's failure standing. A failed request retains its previous va
 does not retry, and does not run `then`. A synchronous throw that refuses the sending
 action still rolls that action back; only an admitted request's failure persists.
 
+A mutation's last clause can be `on failed(e):` with an indented action body. It
+runs once for each admitted send that fails, with `e` bound to that `Failure`. It
+cannot send the same mutation, even through an action it calls. Static web
+publication refuses the clause; show the mutation's `failed(x)` and a retry
+button there.
+
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
 member; a dynamic argument must have a compatible declared enum type. Shapes may

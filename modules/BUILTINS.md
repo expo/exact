@@ -17,13 +17,14 @@ nothing.
 |---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | No | Accepted | Accepted | Accepted | Yes |
-| `openURL`, `share` | Yes | Yes | No | Yes | No |
+| `openURL` | Yes | Yes | Yes | Yes | No |
+| `share` | Yes | Yes | No | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | No | Yes | Accepted | Accepted | Accepted |
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | No | No | No | No |
+| `audio` element | Yes | Yes | No | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
 | Account sign-in | Yes | Yes | No | No | Yes |
 
@@ -248,11 +249,17 @@ it refuses [`wakelock`](#keep-the-screen-on).
 
 ## Play video and audio
 
-The `video` element plays a video. On the web and iOS, add `controls=true`
-to show playback controls; Android and macOS do not support `controls`. On
-iOS, macOS and Android, remote videos use `http` or `https` URLs, and
-bundled video files must be `.mp4` or `.m4v`. The `audio` element runs on
-the web only.
+The `video` element plays a video. On the web, iOS, Android and macOS, add
+`controls=true` to show playback controls. On macOS, `exact check` refuses
+a `controls` value other than `false` if the app declares an origin
+collection. On iOS, macOS and Android, remote videos use `http` or `https`
+URLs, and bundled video files must be `.mp4` or `.m4v`. The `audio`
+element runs on the web and plays in the foreground on iOS. On iOS it
+takes no event handlers and no `controls` other than `controls=false`, and
+of the playback attributes it accepts only `src`, `paused`, `autoplay`,
+`loop`, `muted`, `volume` and `playbackRate`. `exact check ios` refuses
+`audio` if `host.ios.backgroundModes` lists `audio`, and in the same apps
+where it refuses [`wakelock`](#keep-the-screen-on).
 
 ```contract
 component App:
