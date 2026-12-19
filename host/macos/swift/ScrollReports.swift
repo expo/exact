@@ -22,12 +22,10 @@ struct MacScrollPolicy: Equatable {
 
 struct MacWheelState {
   var unsentBegan: NSEvent?
-  var pendingBeganDecision: Bool { unsentBegan != nil }
   var dragging = false
   weak var parent: SceneScrollView?
   // A retired parent must not hand its remaining events to a different list.
   var parentIncarnation: UInt64?
-  var momentumChained: Bool { parentIncarnation != nil }
 }
 
 /// Sequence zero signals a gesture epoch. Sample the clip when sending the answer.

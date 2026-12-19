@@ -7,6 +7,7 @@ import QuartzCore
 ) {
   guard let scroll = view as? SceneScrollView else { return place() }
   let reuse = !extentDirty && scroll.measuredPort != .zero
+  if !reuse, scroll.deferredDisplays != nil { scroll.needsLayout = true }
   scroll.updateExtent(
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
@@ -86,13 +87,12 @@ final class FlippedDocumentView: NSView {
   }
 }
 
-extension NSView {
-  var sceneScrollOwner: SceneScrollView? {
-    for case let doc as FlippedDocumentView in sequence(first: self, next: { $0.superview }) {
-      if let owner = doc.scrollOwner { return owner }
-    }
-    return nil
-  }
+@MainActor func macScrollPath(_ view: NSView) -> some Sequence<NSView> {
+  sequence(first: view) { $0.enclosingScrollView }.dropFirst()
+}
+
+@MainActor func macScrollOwner(_ view: NSView) -> SceneScrollView? {
+  macScrollPath(view).first { $0 is SceneScrollView } as? SceneScrollView
 }
 
 extension NSClipView {
@@ -134,7 +134,7 @@ final class RangeClipView: NSClipView {
 }
 
 // Coalesce clip reports between run-loop callbacks (LLP 1172.002 E1, LLP 1252).
-final class SceneScrollView: NSScrollView {
+final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   var nodeId: UInt32
   var incarnation: UInt64 = 1
   weak var host: SessionView?
@@ -156,6 +156,8 @@ final class SceneScrollView: NSScrollView {
         inspectorReader = MacInspectorReader()
         stripReader.cancel()
       } else {
+        wheelLive = false
+        settleTimer?.invalidate()
         knob = nil
         pendingPosition = nil
         listAnchor?.liveStart = nil
@@ -217,7 +219,10 @@ final class SceneScrollView: NSScrollView {
 
   var wheelState = MacWheelState()
   private var quietReveal = false
-  private var revealTimer: Timer?
+  private var wheelLive = false
+  private var settleTimer: Timer?
+  var deferredDisplays: NSHashTable<NSView>?
+  var preparedBand = CGRect.null
   fileprivate var measuredPort: CGSize = .zero
   private struct ListPosition {
     let generation: UInt32
@@ -246,7 +251,9 @@ final class SceneScrollView: NSScrollView {
   /// A movement outside a gesture sent its epoch notice and awaits its report.
   fileprivate var movementNoticed = false
   private var roundedClip: (mask: CAShapeLayer, radius: CGFloat, border: NSEdgeInsets)?
-  private var axHidden = false
+  var axHidden = false {
+    didSet { if axHidden != oldValue { setAccessibilityElement(!axHidden) } }
+  }
   private var axLabel = ""
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -284,17 +291,10 @@ final class SceneScrollView: NSScrollView {
     preconditionFailure("create SceneScrollView programmatically")
   }
 
-  deinit {
-    NotificationCenter.default.removeObserver(self)
-  }
-
   override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
   func syncAccessibility(label: String, identifier: String, hidden: Bool) {
-    if axHidden != hidden {
-      axHidden = hidden
-      setAccessibilityElement(!hidden)
-    }
+    if axHidden != hidden { axHidden = hidden }
     if !axLabel.utf8.elementsEqual(label.utf8) {
       axLabel = label
       setAccessibilityLabel(label.isEmpty ? nil : label)
@@ -349,14 +349,21 @@ final class SceneScrollView: NSScrollView {
     let momentum = event.momentumPhase
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
-      return deliverWheel(
-        event, to: wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY))
+      if let target = wheelParent(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY) {
+        target.scrollWheel(with: event)
+        return
+      }
+      if !isLiveScrolling { handleWillStartLiveScroll(nil) }
+      super.scrollWheel(with: event)
+      if wheelLive { scheduleDeferredSettle(0.12) }
+      return
     }
     // After release only momentum can still use the saved parent.
-    if !wheelState.dragging && momentum.isEmpty && wheelState.momentumChained {
+    if !wheelState.dragging && momentum.isEmpty && wheelState.parentIncarnation != nil {
       wheelState = MacWheelState()
     }
-    // A drag may start with zero motion or arrive mid-gesture after a view moves.
+    // A zero-delta start carries no direction. The first movement can also
+    // reach this view without a start, for example after a hierarchy change.
     let firstMove = phase == .changed && !wheelState.dragging
     if phase == .began || firstMove {
       let began = firstMove ? wheelState.unsentBegan : nil
@@ -369,8 +376,8 @@ final class SceneScrollView: NSScrollView {
       let target = wheelParent(dx: dx, dy: dy)
       wheelState = MacWheelState(
         dragging: true, parent: target, parentIncarnation: target?.incarnation)
-      if let began { deliverWheel(began, to: target) }
-    } else if wheelState.pendingBeganDecision {
+      if let began { target?.scrollWheel(with: began) ?? super.scrollWheel(with: began) }
+    } else if wheelState.unsentBegan != nil {
       if phase == .ended || phase == .cancelled { wheelState = MacWheelState() }
       return
     }
@@ -389,22 +396,13 @@ final class SceneScrollView: NSScrollView {
     super.scrollWheel(with: event)
   }
 
-  private func deliverWheel(_ event: NSEvent, to target: SceneScrollView?) {
-    guard let target else { return super.scrollWheel(with: event) }
-    target.scrollWheel(with: event)
-  }
-
   private func wheelParent(dx: CGFloat, dy: CGFloat) -> SceneScrollView? {
-    let range = contentView.scrollRange
-    let origin = contentView.scrollPosition
     let vertical = abs(dy) >= abs(dx)
     let delta = vertical ? dy : dx
-    let offset = vertical ? origin.y : origin.x
-    let limit = vertical ? range.height : range.width
-    if limit <= 0.5 || (delta > 0 && offset <= 0.5) || (delta < 0 && offset >= limit - 0.5) {
-      return sceneScrollOwner
-    }
-    return nil
+    let origin = vertical ? contentView.scrollPosition.y : contentView.scrollPosition.x
+    let limit = vertical ? contentView.scrollRange.height : contentView.scrollRange.width
+    let atEdge = (delta > 0 && origin <= 0.5) || (delta < 0 && origin >= limit - 0.5)
+    return limit > 0.5 && !atEdge ? nil : macScrollOwner(self)
   }
 
   // Keep the document's toolbar credit independent of authored indicator margins.
@@ -567,6 +565,7 @@ final class SceneScrollView: NSScrollView {
     }
     super.layout()
     fitRoundedClip()
+    flushDeferredDisplays()
     if primary && !automaticallyAdjustsContentInsets {
       applyNavigationInsets(previous: documentPadding)
     } else {
@@ -710,20 +709,22 @@ final class SceneScrollView: NSScrollView {
     reflectScrolledClipView(contentView)
   }
 
-  @objc private func handleWillStartLiveScroll(_ notification: Notification) {
+  // A discrete wheel starts the gesture directly. A trackpad can continue it.
+  @objc private func handleWillStartLiveScroll(_ notification: Notification?) {
     guard host?.views[nodeId] === self else { return }
-    movedGeneration = nil
+    if !wheelLive { movedGeneration = nil }
     if host?.scrollReports.pending[nodeId]?.completed == true {
       host?.flushMacScrollReports(finishedOnly: true)
       guard host?.views[nodeId] === self else { return }
     }
-    revealTimer?.invalidate()
-    beginScrollGesture()
+    settleTimer?.invalidate()
+    if !wheelLive { beginScrollGesture() }
+    wheelLive = notification == nil
     let event = NSApp.currentEvent
     knob = event?.type == .leftMouseDown ? KnobPosition(self, event: event) : nil
   }
 
-  // Key repeat moves the clip in small steps without a live-scroll end notification.
+  // Key repeat and wheel steps have no matching live-scroll end notification.
   func revealPosition(_ point: CGPoint) {
     // Core needs an end crossing before the next append, even inside the quiet interval.
     quietReveal =
@@ -733,24 +734,35 @@ final class SceneScrollView: NSScrollView {
     reflectScrolledClipView(contentView)
     quietReveal = false
     guard !isLiveScrolling, let host, host.scrollReports.due[nodeId] == .quiet else { return }
-    let due = Date().addingTimeInterval(0.1)
-    if let revealTimer, revealTimer.isValid {
-      revealTimer.fireDate = due
+    scheduleDeferredSettle(0.1)
+  }
+
+  private func scheduleDeferredSettle(_ delay: TimeInterval) {
+    let due = Date().addingTimeInterval(delay)
+    if let settleTimer, settleTimer.isValid {
+      settleTimer.fireDate = due
       return
     }
     let timer = Timer(fire: due, interval: 0, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
-        guard let self, !self.isLiveScrolling, let host = self.host,
-          host.views[self.nodeId] === self, host.scrollReports.due[self.nodeId] == .quiet
-        else { return }
-        host.flushMacScrollSettled(self)
+        guard let self, let host = self.host, host.views[self.nodeId] === self else { return }
+        if self.wheelLive {
+          self.handleDidEndLiveScroll(nil)
+        } else if !self.isLiveScrolling, host.scrollReports.due[self.nodeId] == .quiet {
+          host.flushMacScrollSettled(self)
+        }
       }
     }
-    revealTimer = timer
+    settleTimer = timer
     RunLoop.main.add(timer, forMode: .common)
   }
 
   @objc private func handleBoundsDidChange(_ notification: Notification) {
+    if deferredDisplays != nil,
+      !preparedBand.contains(contentView.bounds.insetBy(dx: -60, dy: -120))
+    {
+      flushDeferredDisplays()
+    }
     sectionHeaders.position(self)
     if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
@@ -829,9 +841,7 @@ final class SceneScrollView: NSScrollView {
   private func readingShift(_ displacement: CGFloat) -> CGFloat {
     guard let listAnchor, nodeGeneration == listAnchor.generation else { return 0 }
     // A later change in toolbar clearance keeps the pin even after a keyed edit.
-    if let original = pendingPosition, original.following,
-      original.bottom != contentView.contentInsets.bottom
-    {
+    if let pin = pendingPosition, pin.following, pin.bottom != contentView.contentInsets.bottom {
       return 0
     }
     guard let start = listAnchor.liveStart else { return displacement }
@@ -848,7 +858,7 @@ final class SceneScrollView: NSScrollView {
     return displacement + (current.firstRow - start.insets.firstRow)
   }
 
-  @objc private func handleDidEndLiveScroll(_ notification: Notification) {
+  @objc private func handleDidEndLiveScroll(_ notification: Notification?) {
     guard isLiveScrolling else { return }
     let ownsView = host?.views[nodeId] === self
     if !ownsView || (movedGeneration != nil && movedGeneration != nodeGeneration) {
@@ -857,10 +867,10 @@ final class SceneScrollView: NSScrollView {
       isLiveScrolling = false
       return
     }
-    let shown = knob
-    knob = nil
     // Settlement owns a pending end. Restoring the knob first would cancel it.
-    if let shown, canRestoreKnob { moveClip(to: shown.target(contentView)) }
+    let target = canRestoreKnob ? knob?.target(contentView) : nil
+    knob = nil
+    if let target { moveClip(to: target) }
     finishScrollSettle(scripted: false)
   }
 
@@ -1023,9 +1033,7 @@ final class SceneScrollView: NSScrollView {
     {
       // The first spacer or row starts at the resolved top padding.
       let first = snapshot.firstChild(nodeId).flatMap { snapshot.node($0) }
-      if placement?.generation != generation {
-        placement = MacAppliedPlacement(generation: generation)
-      }
+      if placement?.generation != generation { placement = .init(generation: generation) }
       listAnchor = ListAnchor(
         generation: generation, top: CGFloat(first?.y ?? 0), endSlack: endSlack)
     } else {
@@ -1086,12 +1094,10 @@ final class SceneScrollView: NSScrollView {
         // Keep the unclamped destination and edge flags until navigation settles credit.
         beforeResize?.origin.y += correction
         if !primary || padding == 0 { shiftReadingRow(position, by: correction) }
-      } else if let end {
-        if isLiveScrolling {
-          pendingPosition = pendingPosition ?? end
-        } else {
-          moveToMeasuredEnd()
-        }
+      } else if isLiveScrolling {
+        pendingPosition = pendingPosition ?? end
+      } else if end != nil {
+        moveToMeasuredEnd()
       }
       let cur = contentView.bounds.origin
       let clamped = contentView.constrainBoundsRect(contentView.bounds).origin
@@ -1188,28 +1194,18 @@ final class SceneScrollView: NSScrollView {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
-    revealTimer?.invalidate()
-    host?.clearMacScrollReports(for: oldId)
-    rowImages = nil
-    sectionHeaders = MacSectionHeaders()
-    movedGeneration = nil
-    lastClipOffset = .zero
-    reportedRange = nil
-    lastReportedOffset = 0
-    measuredPort = .zero
-    listRowCount = 0
-    inspectorReader = MacInspectorReader()
-    listAnchor = nil
+    deferredDisplays = nil
     placement = nil
     movementNoticed = false
-    nodeId = newId
-    incarnation &+= 1
-    stripReader = MacStripReader()
-    reportAxis = 0
-    snapAxis = 0
+    host?.clearMacScrollReports(for: oldId)
     host?.deferredWrites.remove(self)
-    isLiveScrolling = false
-    wheelState = MacWheelState()
+    (rowImages, movedGeneration, reportedRange, listAnchor, appearance) = (nil, nil, nil, nil, nil)
+    (sectionHeaders, inspectorReader, stripReader, wheelState) = (
+      MacSectionHeaders(), MacInspectorReader(), MacStripReader(), MacWheelState()
+    )
+    (lastClipOffset, lastReportedOffset, measuredPort, listRowCount) = (.zero, 0, .zero, 0)
+    (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
+    incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)
     appearance = nil
     setScrollPolicy(nil)

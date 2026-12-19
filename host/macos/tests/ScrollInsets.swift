@@ -256,10 +256,6 @@ func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ view: NSView, _ po
     "transfer failed at \(heading.frame.minY)")
 }
 
-extension MacWheelState {
-  fileprivate var latchedToSelf: Bool { dragging && !momentumChained }
-}
-
 @MainActor private func checkRoundedScrollClip(_ root: NSView) {
   let scroll = SceneScrollView(nodeId: 101)
   let border = NSEdgeInsets(top: 2, left: 3, bottom: 4, right: 5)

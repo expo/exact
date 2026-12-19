@@ -244,7 +244,8 @@ final class Snapshot {
   var inertSet: Set<UInt32> = []
   var authored: [UInt32: ExactSceneAuthored] = [:]
   var all: [UInt32] = []
-  var hasHiddenRoots = false
+  var hiddenRoots = Set<UInt32>()
+  var hasHiddenRoots: Bool { !hiddenRoots.isEmpty }
   var scrollExtentCallCount = 0
   var childrenCallCount = 0
 
@@ -412,6 +413,7 @@ final class Snapshot {
 
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
+let macosHasRouter = false
 let macosHasDialogs = true
 func appOpenDialogsCount(_ host: SessionView) -> Int { 0 }
 let macosHasTestIdentifiers = false
@@ -532,6 +534,7 @@ enum MacImageResults {
 }
 
 enum MacParagraph {
+  static func reader(_ view: SceneTextView) -> NSView? { view.subviews.first }
   static func configure(_ t: SceneTextView, _ s: Snapshot, _ id: UInt32, _ e: Bool, _ p: Bool) {}
 }
 
@@ -542,7 +545,7 @@ final class MacRowImages {}
 class MacChoiceBox: SceneBoxView {}
 final class AppSceneControl: SceneControlView {}
 
-final class SceneTextView: SceneIdentifiedView {
+final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   struct Label { var runs = MacInlineRuns() }
   var label: Label?
   var configurations = 0
@@ -1000,12 +1003,42 @@ private func checkBoxLayerPixelParity() {
   control.needsDisplay = true
   let plainBezel = captureRGBA(control)
   control.setAccessibilitySelected(true)
-  _ = control.applyNativeButton(
+  let face = control.applyNativeButton(
     title: "Select", font: .systemFont(ofSize: 13), ink: nil, drawBezel: true,
     bezels: MacButtonBezels())
   control.needsDisplay = true
   let selectedPixels = captureRGBA(control)
   precondition(selectedPixels != plainBezel, "selected bezel must paint")
+  func pixels() -> CGImage {
+    face.updateLayer()
+    guard let image = face.layer?.contents else { fatalError("missing button bitmap") }
+    return image as! CGImage
+  }
+  let first = pixels()
+  face.needsDisplay = true
+  precondition(pixels() === first, "unchanged caption repainted")
+  _ = control.applyNativeButton(
+    title: "Remove", font: .systemFont(ofSize: 13), ink: nil, drawBezel: true,
+    bezels: MacButtonBezels())
+  let renamed = pixels()
+  precondition(renamed !== first, "reused the previous title")
+  control.setPressed(true)
+  control.updateLayer()
+  let down = pixels()
+  precondition(down !== renamed, "reused the released button")
+  control.setPressed(false)
+  control.updateLayer()
+  precondition(pixels() !== down, "button stayed pressed")
+  face.appearance = NSAppearance(named: .darkAqua)
+  let dark = pixels()
+  face.appearance = NSAppearance(named: .aqua)
+  precondition(pixels() !== dark, "reused a dark caption")
+  face.setFrameSize(NSSize(width: 140, height: 28))
+  let resized = pixels()
+  precondition(resized.width > first.width, "old bitmap stretched after resize")
+  root.scaleUnitSquare(to: NSSize(width: 2, height: 2))
+  precondition(pixels().width == 2 * resized.width, "button ignored page zoom")
+  root.scaleUnitSquare(to: NSSize(width: 0.5, height: 0.5))
   control.setAccessibilitySelected(false)
   control.clearNativeButton()
   control.needsDisplay = true
@@ -1432,6 +1465,8 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
       add(2, .text, 0, 4, 0, 40, 20, [])
     })
   precondition(horizontal.frame.minX == 4 && horizontal.axHidden && vertical.axHidden)
+  precondition(vertical.configurations == 3, "inertness reconfigured a stationary label")
+  checkInheritedState(host, &revNum)
 }
 
 MainActor.assumeIsolated {
