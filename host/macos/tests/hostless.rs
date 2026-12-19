@@ -836,8 +836,9 @@ component Detail:
     assert!(video.contains("$0 == \"..\""));
     assert!(video.contains("queuePlayer.observe(\\.currentItem"));
     assert!(!video.contains("natural.width / scale"));
-    assert!(scroll.contains("pendingBeganDecision"));
-    assert!(scroll.contains("momentumChained"));
+    assert!(scroll.contains("wheelState.unsentBegan != nil"));
+    assert!(scroll.contains("momentum.isEmpty && wheelState.parentIncarnation != nil"));
+    assert!(scroll.contains("target.incarnation == incarnation"));
     assert!(scroll.contains("horizontalScroller?.hitPart == .knob"));
     assert!(scroll.contains("verticalScroller?.hitPart == .knob"));
     assert!(scroll.contains("axis == .horizontal && range.width > 0"));
