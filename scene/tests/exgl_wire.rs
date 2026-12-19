@@ -448,6 +448,8 @@ fn exgl_visit_run_fonts_matches_decode_and_rejects_malformed() {
     long.source_text = "a".repeat(511) + "🌍" + &"b".repeat(1024);
     long.lines = vec![long.lines[0].clone(); 17];
     let long_raw = encode_v3(&long);
+    let mut long_v1 = Vec::new();
+    encode_v1(&long.lines, &mut long_v1);
     for raw in [
         v1_raw,
         v2_raw,
@@ -455,6 +457,8 @@ fn exgl_visit_run_fonts_matches_decode_and_rejects_malformed() {
         encode_v3(&v3_pad1),
         encode_v3(&v3_pad2),
         encode_v3(&sample_empty_v3_doc()),
+        long_v1,
+        encode_v2(&long),
         long_raw.clone(),
     ] {
         let wire = encode_base64(&raw);

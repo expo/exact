@@ -485,11 +485,16 @@ impl<'a> Base64Cursor<'a> {{
         }})
     }}
 
-    fn refill(&mut self) -> Result<(), &'static str> {{
+    fn refill(&mut self, n: usize) -> Result<(), &'static str> {{
         self.buf.copy_within(self.pos..self.end, 0);
         self.end -= self.pos;
         self.pos = 0;
-        let room = (self.buf.len() - self.end) / 3;
+        // During replay the next field can be followed by a large span of skipped glyphs.
+        let room = if self.replay {{
+            (n - self.end).div_ceil(3)
+        }} else {{
+            (self.buf.len() - self.end) / 3
+        }};
         let count = room.min(self.encoded.len() / 4 - 1);
         let (body, rest) = self.encoded.split_at(count * 4);
         for (src, dst) in body.chunks_exact(4).zip(self.buf[self.end..].chunks_exact_mut(3)) {{
@@ -531,7 +536,7 @@ impl Wire for Base64Cursor<'_> {{
             return Err("truncated u32");
         }}
         if self.end - self.pos < n {{
-            self.refill()?;
+            self.refill(n)?;
         }}
         let start = self.pos;
         self.pos += n;
