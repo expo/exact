@@ -220,46 +220,33 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse shorthand string-vocabulary enum `enum Sort = *"featured" | "price-asc" | ...`.
+    /// Parse shorthand string-vocabulary enum `enum Sort = *"featured" | "price-asc" | ...`,
+    /// inline or one `| "member"` per indented line, as `slate_enum_eq_decl` reads variants.
     /// Called when `=` follows `enum Name`.
     pub(super) fn parse_enum_vocab(&mut self, name: String, span: Span) -> R<()> {
         self.expect_punct("=")?;
         let mut values = Vec::new();
         let mut default = None;
-        loop {
-            let is_default = self.eat_punct("*");
-            let tok = self.next();
-            let TokenKind::Str(val) = tok.kind else {
-                return Err(SyntaxError {
-                    id: "syntax-enum",
-                    message: "shorthand `enum` members must be quoted strings (e.g. `enum Sort = *\"featured\" | \"price-asc\"`)".into(),
-                    span: tok.span,
-                });
-            };
-            if values.contains(&val) {
-                return Err(SyntaxError {
-                    id: "syntax-enum",
-                    message: format!("duplicate enum member `{val}`"),
-                    span: tok.span,
-                });
+        if matches!(self.peek_kind(), TokenKind::Newline)
+            && matches!(self.peek2(), TokenKind::Indent)
+        {
+            self.next();
+            self.next();
+            while self.block_more() {
+                self.eat_punct("|");
+                self.enum_vocab_member(&mut values, &mut default)?;
+                self.newline()?;
             }
-            if is_default {
-                if default.is_some() {
-                    return Err(SyntaxError {
-                        id: "syntax-enum",
-                        message: "a shorthand `enum` may mark at most one `*` default member"
-                            .into(),
-                        span: tok.span,
-                    });
+        } else {
+            self.eat_punct("|");
+            loop {
+                self.enum_vocab_member(&mut values, &mut default)?;
+                if !self.eat_punct("|") {
+                    break;
                 }
-                default = Some(val.clone());
             }
-            values.push(val);
-            if !self.eat_punct("|") {
-                break;
-            }
+            self.newline()?;
         }
-        self.newline()?;
         self.names.vnext_mut().enum_vocabs.insert(
             name,
             EnumVocab {
@@ -268,6 +255,41 @@ impl Parser<'_> {
                 span,
             },
         );
+        Ok(())
+    }
+
+    fn enum_vocab_member(
+        &mut self,
+        values: &mut Vec<String>,
+        default: &mut Option<String>,
+    ) -> R<()> {
+        let is_default = self.eat_punct("*");
+        let tok = self.next();
+        let TokenKind::Str(val) = tok.kind else {
+            return Err(SyntaxError {
+                id: "syntax-enum",
+                message: "shorthand `enum` members must be quoted strings (e.g. `enum Sort = *\"featured\" | \"price-asc\"`)".into(),
+                span: tok.span,
+            });
+        };
+        if values.contains(&val) {
+            return Err(SyntaxError {
+                id: "syntax-enum",
+                message: format!("duplicate enum member `{val}`"),
+                span: tok.span,
+            });
+        }
+        if is_default {
+            if default.is_some() {
+                return Err(SyntaxError {
+                    id: "syntax-enum",
+                    message: "a shorthand `enum` may mark at most one `*` default member".into(),
+                    span: tok.span,
+                });
+            }
+            *default = Some(val.clone());
+        }
+        values.push(val);
         Ok(())
     }
 

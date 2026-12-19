@@ -375,3 +375,19 @@ fn element_header_keeps_its_colon_before_continued_attributes() {
     assert!(slate.contains("min-height=0:\n"), "{slate}");
     assert_eq!(format_slate(&slate).unwrap(), slate);
 }
+
+#[test]
+fn a_string_enum_may_list_one_member_per_line() {
+    let inline = "enum Sort = *\"featured\" | \"price-asc\"\n";
+    let lines = "enum Sort =\n  | *\"featured\"\n  | \"price-asc\"\n";
+    let a = parse_source_partial_raw(inline, 0).unwrap();
+    let b = parse_source_partial_raw(lines, 0).expect("one member per line parses");
+    assert!(semantic_eq(a, b));
+    let slate = format_slate(lines).unwrap();
+    let after = parse_source_partial_raw(&slate, 0).unwrap();
+    assert!(
+        semantic_eq(parse_source_partial_raw(inline, 0).unwrap(), after),
+        "{slate}"
+    );
+    assert_eq!(format_slate(&slate).unwrap(), slate);
+}
