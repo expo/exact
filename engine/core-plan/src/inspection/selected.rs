@@ -102,6 +102,8 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         return b.id == vocab::PropId::TransformDragFor as u16;
     }
     match vocab::StyleId::from_bit(u32::from(b.id)) {
+        #[cfg(any(not(exact_core_product), exact_vectors))]
+        Some(Transform) => rule.is_some(),
         Some(
             ControlSize | ClipRule | FieldSizing | Resize | BackgroundImage | TransformOrigin
             | SymbolRendering | SymbolPalette | Rotate | RotateAxis | LayoutTransition,

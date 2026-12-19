@@ -14,7 +14,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     use alloc::collections::{BTreeMap, BTreeSet};
     use exact_core::style_ir::StylePropId as P;
     use exact_core::vm::KeyTable;
-    use exact_plan::{BindingsId, Code, NodesId, ResourcesId};
+    use exact_plan::{BindingsId, Code, EventKind as E, NodesId, ResourcesId};
     use vocab::{NodeType, PropId, StyleId};
     #[cfg(exact_native)]
     let native_tables = links.native.map_or(0, |unit| unit.mask());
@@ -272,15 +272,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
         });
     }
-    for (op, n) in Opcode::ALL.into_iter().zip(opcodes) {
-        if n != 0 {
-            record(&format!("opcode.{op:?}"), n);
-        }
+    for (op, n) in Opcode::ALL
+        .into_iter()
+        .zip(opcodes)
+        .filter(|&(_, n)| n != 0)
+    {
+        record(&format!("opcode.{op:?}"), n);
     }
-    for (f, n) in Stdlib::ALL.into_iter().zip(calls) {
-        if n != 0 {
-            record(&format!("stdlib.{}", f.name()), n);
-        }
+    for (f, n) in Stdlib::ALL.into_iter().zip(calls).filter(|&(_, n)| n != 0) {
+        record(&format!("stdlib.{}", f.name()), n);
     }
     if (p.surface == "terminal" && links.style_column != Some(StyleColumn::Terminal))
         || !matches!(p.surface.as_str(), "" | "gui" | "terminal")
@@ -1019,13 +1019,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         #[cfg(exact_native)]
         if SELECT & PROPERTY_WORDS != 0 && name == Some("TextInput") {
-            for id in n.bindings.iter() {
-                if binding(id).literal.is_some()
+            let bad = n.bindings.iter().filter(|&id| {
+                binding(id).literal.is_some()
                     && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
-                {
-                    a.count_str("value.prop.type", 1, true);
-                }
-            }
+            });
+            a.count_str("value.prop.type", bad.count(), true);
         }
         if clips.is_none() && sites::needs_clips(p, &n) {
             a.count_str("layout.clips-unlinked", 1, true);
@@ -1055,8 +1053,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             _ => (false, false),
         };
         for h in n.handlers.iter().map(|id| p.handler(id)) {
-            use exact_plan::EventKind as E;
-            let gap = match h.event {
+            if let Some(key) = match h.event {
                 E::Drop
                     if !n.bindings.iter().map(|id| p.binding(id)).any(|b| {
                         b.kind == BindingKind::Prop && b.id == PropId::DropAccept as u16
@@ -1085,8 +1082,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                     Some("handlers.refresh-target")
                 }
                 _ => None,
-            };
-            if let Some(key) = gap {
+            } {
                 a.count_str(key, 1, true);
             }
         }
@@ -1196,8 +1192,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 mark(location, "value.style.control_size", true);
             }
-            if is_style(StyleId::ClipRule) && !sites::literal_clip_rule(p, &n, &b) {
+            if is_style(StyleId::ClipRule)
+                && ((n.node_type != NodeType::Svg as u8 && !sites::svg_part(&n))
+                    || !literal_value(p, &b)
+                        .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd"))))
+            {
                 mark(location, "value.style.clip_rule", true);
+            }
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            if is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n)) {
+                mark(location, "value.style.transform", true);
             }
             if (is_style(StyleId::FieldSizing) || is_style(StyleId::Resize))
                 && rule.is_some()
@@ -1231,12 +1235,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                     && b.kind == BindingKind::Prop
                     && b.id == vocab::PropId::TransformDragFor as u16
             }) {
-                let failure = match check.photo {
+                if let Some((at, key)) = match check.photo {
                     Some(photo) => photo(p, node_id)
                         .map(|(n, b)| (AdmissionSite::NodeBinding(n, b), "value.style.rotate")),
                     None => Some((location, "style.value-unlinked")),
-                };
-                if let Some((at, key)) = failure {
+                } {
                     mark(at, key, true);
                 }
             }
@@ -1361,10 +1364,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         boxes.push(summary);
     }
-    for (ty, count) in node_counts.into_iter().enumerate() {
-        if count != 0 {
-            a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
-        }
+    for (ty, count) in node_counts.into_iter().enumerate().filter(|&(_, n)| n != 0) {
+        a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
     if !theme::contextual(links) {

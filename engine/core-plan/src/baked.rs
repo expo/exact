@@ -40,10 +40,9 @@ pub(crate) trait Operands {
 pub(crate) fn sheet_headers<const SELECT: u32>(
     styles: Option<&dyn Operands>,
 ) -> Option<&crate::tags::SheetHeaders> {
-    if SELECT & crate::MOUNTED_STYLE == 0 {
-        return None;
-    }
-    styles.and_then(|s| s.sheet_headers())
+    (SELECT & crate::MOUNTED_STYLE != 0)
+        .then(|| styles?.sheet_headers())
+        .flatten()
 }
 
 impl Operands for Mounted {
@@ -378,14 +377,11 @@ pub fn prepare_with<const SELECT: u32>(p: &Plan, links: Links) -> Option<Box<dyn
                 }
                 if let Some(forms) = crate::guarded_forms::<SELECT>(p, &b, unit.parse) {
                     for (v, d) in forms {
-                        let value = match d {
-                            Declaration::Clear if table_clear(&v).is_some() => None,
-                            _ => match selected_in(prop, &v, &d, unit.named) {
-                                Some(t) => Some(t),
-                                None => continue,
-                            },
-                        };
-                        table.store((prop, b.written), &v, value)?;
+                        if matches!(d, Declaration::Clear) && table_clear(&v).is_some() {
+                            table.store((prop, b.written), &v, None)?;
+                        } else if let Some(t) = selected_in(prop, &v, &d, unit.named) {
+                            table.store((prop, b.written), &v, Some(t))?;
+                        }
                     }
                 } else if (links.product.is_some() && unit.prepare(p, &b, false).is_none())
                     || !crate::computed::open_style_supported(prop)
