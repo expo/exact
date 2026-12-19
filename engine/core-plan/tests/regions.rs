@@ -1,4 +1,5 @@
 use exact_core_link::{admit, boot};
+use exact_core_plan::{AdmissionHost as Host, StyleColumn as Column};
 use exact_plan::{ActionsId, Plan};
 const EACH: &str = include_str!("fixtures/each.contract");
 const WHEN: &str = include_str!("fixtures/when.contract");
@@ -653,7 +654,6 @@ component Panel:
 
 #[test]
 fn virtual_list_padding_follows_the_presenter_with_shared_metrics() {
-    use exact_core_plan::{AdmissionHost as Host, StyleColumn as Column};
     let source = include_str!("fixtures/window-padding.contract");
     for (style, vertical) in [
         (r#"padding-top="max(12px, env(safe-area-inset-top))""#, true),
@@ -698,11 +698,11 @@ fn portable_window_padding_accepts_only_literal_zero_percent_on_horizontal_edges
     let source = include_str!("fixtures/window-padding.contract");
     let mut plan = compile(source);
     exact_core_link::emit(&plan).unwrap();
+    let links = exact_core_link::DYNAMIC.in_column(Column::Web);
     let gaps = |p: &Plan| {
         let plan = Plan::decode(&p.encode()).unwrap();
-        exact_core_link::DYNAMIC
-            .in_column(exact_core_plan::StyleColumn::Web)
-            .admit_on(exact_core_plan::AdmissionHost::Portable, &plan, |_, _| {})
+        links
+            .admit_on(Host::Portable, &plan, |_, _| {})
             .unwrap()
             .missing
     };
@@ -772,7 +772,6 @@ fn when_publishes_just_the_selected_arm() {
 
 #[test]
 fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
-    use exact_core_plan::AdmissionHost;
     use exact_plan::{BindingKind, BindingsRow};
     use exact_schema::PropId;
 
@@ -804,10 +803,7 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
     let end = source.replace(start, r#"scroll-start="end""#);
-    if matches!(
-        AdmissionHost::CURRENT,
-        AdmissionHost::AppKit | AdmissionHost::UIKit
-    ) {
+    if matches!(Host::CURRENT, Host::AppKit | Host::UIKit) {
         compile(&end);
     } else {
         refused(&contract::compile(&end).unwrap());
