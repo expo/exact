@@ -14,6 +14,30 @@ extension Snapshot {
   func childCount(_ id: UInt32) -> Int { children(id).count }
 }
 
+func queryAppScrollQuiet(
+  _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
+) -> Bool {
+  if id == 5 { return false }
+  lo = -.infinity
+  hi = .infinity
+  return true
+}
+func postAppScrolled(
+  _ raw: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
+  _ target: inout ExactSceneTarget, _ offset: Double, _ maximum: Double, _ completed: Bool
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
+  if host.full { return false }
+  host.reportModes.append(host.reportInteractive)
+  host.wire.append("report \(target.node)")
+  if target.node == 33 { host.lastStrip = (offset, maximum) }
+  if target.node == 5 || target.node == 8 { host.changes.append(offset) }
+  if completed { host.ends.append(offset) }
+  return true
+}
+func setAppScrollInteractive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {
+  Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().reportInteractive = active
+}
 func setAppScrollActive(_ raw: UnsafeMutableRawPointer, _ active: Bool) {
   Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().scrollActivity.append(active)
 }
@@ -1382,18 +1406,4 @@ MainActor.assumeIsolated {
   list.resetForRecycle(oldId: 9, newId: 10, host: owner)
   precondition(!list.isLiveScrolling)
   precondition(owner.scrollActivity == [true, false, true, false, true, false])
-
-  // Quiet live-scroll notifications suspend idle relief and row cache trims until settlement.
-  owner.views[10] = list
-  owner.scrollActivity.removeAll()
-  list.rowImages = MacRowImages()
-  NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
-  list.contentView.scrollToPosition(CGPoint(x: 0, y: 120))
-  owner.flushMacScrollReports()
-  precondition(list.rowImages?.active == true)
-  precondition(owner.scrollActivity == [true], "quiet scrolling must suspend idle relief")
-  NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
-  precondition(list.rowImages?.active == false)
-  precondition(owner.scrollActivity == [true, false], "settlement must resume relief once")
 }

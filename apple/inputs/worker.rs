@@ -1101,6 +1101,9 @@ pub unsafe extern "C" fn exact_worker_scroll_interactive(_raw: *mut c_void, _act
     }
 }
 
+/// A gesture can outlast a report batch or produce no reports at all.
+/// # Safety
+/// Main owns a live worker session and pairs each start with one end.
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_scroll_active(raw: *mut c_void, active: bool) {

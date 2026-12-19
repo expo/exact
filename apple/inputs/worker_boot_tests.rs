@@ -26,20 +26,37 @@ fn quiet_idle_relief_debounces_bursts_and_rearms() {
 
 #[test]
 fn quiet_scroll_reports_cannot_trigger_relief_during_a_gesture() {
-    let session = Arc::<Session>::default();
-    let relief = &mut session.0.lock().unwrap().idle_relief;
-    relief.activity(&session, true);
-    relief.scroll(&session, true);
-    relief.scroll(&session, true);
-    let due = relief.deadline.unwrap();
-    assert_eq!(relief.remaining(due), None);
-    relief.scroll(&session, false);
-    relief.activity(&session, true);
-    assert_eq!(relief.deadline, None);
-    relief.scroll(&session, false);
-    let resumed = relief.deadline.unwrap();
+    use super::super::{
+        exact_worker_scroll_active, exact_worker_scroll_interactive, WorkerSession,
+    };
+    let mut worker = WorkerSession::default();
+    let session = worker.meta.clone();
+    let raw = std::ptr::from_mut(&mut worker).cast();
+    let gesture = |active| unsafe { exact_worker_scroll_active(raw, active) };
+    let burst = || {
+        session
+            .0
+            .lock()
+            .unwrap()
+            .idle_relief
+            .activity(&session, true)
+    };
+    let deadline = || session.0.lock().unwrap().idle_relief.deadline;
+    let remaining = |now| session.0.lock().unwrap().idle_relief.remaining(now);
+    burst();
+    let due = deadline().unwrap();
+    gesture(true);
+    gesture(true);
+    assert_eq!(remaining(due), None);
+    gesture(false);
+    // A settled report from one view can arrive while the other is still live.
+    unsafe { exact_worker_scroll_interactive(raw, false) };
+    burst();
+    assert_eq!(deadline(), None);
+    gesture(false);
+    let resumed = deadline().unwrap();
     assert!(resumed >= due);
-    assert_eq!(relief.remaining(resumed), Some(Duration::ZERO));
+    assert_eq!(remaining(resumed), Some(Duration::ZERO));
 }
 
 #[test]

@@ -946,8 +946,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       state.gesture = false
       answerPlacement(state)
     }
-    guard let row: ExactSceneScrollPlacement = host?.snapshot?.row(nodeId, .scrollplacement),
-      row.sequence > state.sequence
+    guard let row = appListPlacementRow(host?.snapshot, nodeId), row.sequence > state.sequence
     else {
       state.end = .none
       state.deferred = nil
@@ -1212,7 +1211,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
     incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)
-    appearance = nil
     setScrollPolicy(nil)
     setNavigationInsets(primary: false, creditLimit: NSEdgeInsets())
     moveClip(to: .zero)

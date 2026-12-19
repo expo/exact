@@ -1078,6 +1078,11 @@ navigation applies the change once.
 
 #### Loading rows above the reader
 
+Link the placement row reader only with the list placement consumer.
+A plain scroll view can use a scene catalogue without that table.
+The AppKit parity test compiles the scroll view with the links from
+`apps/tier2-text` and no placement row type.
+
 When a keyed edit moves the first visible row, keep the same part of
 that row in view. Read the logical count and end tolerance from the
 direct session or the displayed worker frame. Read the cumulative
@@ -1756,6 +1761,8 @@ Each macOS worker schedules one allocator pass after three seconds of
 quiet following startup, a revision, a delivery, a route open or a resize.
 Input and acknowledgements postpone a pending pass. Live scrolling
 suspends relief even when a quiet interval suppresses scroll reports.
+Count gesture starts and ends separately from the interactive flag on
+each position report. A batch can finish while a gesture is still live.
 The last gesture to settle starts a fresh interval. The utility queue
 holds a weak reference to the session and releases the metadata lock
 before asking malloc to return empty pages. Relief applies to the process.

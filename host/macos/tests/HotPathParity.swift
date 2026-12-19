@@ -18,7 +18,6 @@ enum SceneTable: UInt32 {
   case authored = 12
   case label = 13
   case slop = 14
-  case scrollplacement = 15
   case site = 16
   case transform = 17
   case boxshadow = 18
@@ -136,11 +135,6 @@ struct ExactSceneScrollExtent {
   var node: UInt32 = 0
   var width: Float = 0
   var height: Float = 0
-}
-
-struct ExactSceneScrollPlacement {
-  var node, sequence, input_epoch, kind, run: UInt32
-  var total: Float
 }
 
 struct ExactSceneDialog {
@@ -802,14 +796,6 @@ func resolveMacFont(
   _ size: CGFloat, _ weight: UInt32, _ slant: UInt32, _ numeric: UInt32, _ family: UInt32
 ) -> NSFont { NSFont.systemFont(ofSize: size) }
 func macClippedRowImage(_ v: NSView) -> Bool { false }
-func appListRows(
-  _ s: UnsafeMutableRawPointer, _ id: UInt32, _ slack: UnsafeMutablePointer<Double>?
-) -> Int { 0 }
-func appListPlaced(
-  _ raw: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
-  _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32,
-  _ applied: Double, _ offset: Double, _ cancelled: Bool
-) -> Bool { true }
 func snapMacScrollTarget(_ h: SessionView, _ id: UInt32, _ sc: SceneScrollView, _ p: CGPoint)
   -> CGPoint
 { p }
@@ -818,7 +804,6 @@ func queryAppScrollQuiet(
   _ hi: UnsafeMutablePointer<Double>
 ) -> Bool { false }
 func setAppScrollInteractive(_ s: UnsafeMutableRawPointer, _ i: Bool) {}
-func setAppScrollActive(_ s: UnsafeMutableRawPointer, _ a: Bool) {}
 func postAppScrolled(
   _ s: UnsafeMutableRawPointer, _ sid: UInt64, _ gen: UInt32,
   _ target: UnsafeMutablePointer<ExactSceneTarget>, _ offset: Double, _ max: Double, _ done: Bool
