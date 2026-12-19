@@ -54,7 +54,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
-fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
+pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
     let out = Command::new(name)
         .args(args)
         .current_dir(dir)
@@ -209,7 +209,7 @@ pub(super) fn resource_app() -> (tempfile::TempDir, exact_plan::Plan) {
     (tmp, plan)
 }
 
-pub(super) fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra: &str) {
+fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: &str, extra: &str) {
     run(
         &root.join(format!("modules/{owner}/android")),
         "python3",
@@ -220,7 +220,7 @@ pub(super) fn aar(root: &Path, owner: &str, namespace: &str, file: &str, value: 
 import sys,zipfile
 namespace, path, value, extra = sys.argv[1:]
 with zipfile.ZipFile("widgets.aar","w") as z:
-    z.writestr("AndroidManifest.xml",'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="'+namespace+'">'+extra+'</manifest>')
+    z.writestr("AndroidManifest.xml",'<manifest package="'+namespace+'">'+extra+'</manifest>')
     z.writestr(path, value)
 "#,
             namespace,
