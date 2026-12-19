@@ -1252,8 +1252,11 @@ where
         };
         session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
         // An answer or reveal can retire placement without changing the core.
+        // Leave the withdrawal pending until the next frame can carry it.
         #[cfg(exact_native)]
-        let placing = self.view.places_lists.is_some() && session.placements_moved();
+        let placing = self.view.places_lists.is_some()
+            && !self.view.status.in_flight()
+            && session.placements_moved();
         #[cfg(not(exact_native))]
         let placing = false;
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing {

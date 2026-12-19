@@ -113,14 +113,18 @@ impl Lab {
 
     fn take(&mut self) -> Option<Revision> {
         let revision = self.engine.take_revision().unwrap()?;
-        self.snapshot.apply(&revision).unwrap();
+        self.present(&revision);
+        Some(revision)
+    }
+
+    fn present(&mut self, revision: &Revision) {
+        self.snapshot.apply(revision).unwrap();
         let h = revision.header;
         assert_eq!(
             self.engine
                 .acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
             Verdict::Accepted
         );
-        Some(revision)
     }
 
     fn row(&self) -> Option<ScrollPlacement> {
@@ -136,10 +140,14 @@ impl Lab {
     }
 
     fn press(&mut self, test_id: &str) {
+        self.run_press(test_id);
+        self.take();
+    }
+
+    fn run_press(&mut self, test_id: &str) {
         let node = self.find(test_id);
         assert_eq!(self.engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(self.engine.run(), Verdict::Accepted);
-        self.take();
     }
 
     /// A drag or its deceleration, then rest at `offset`.
@@ -267,6 +275,24 @@ fn prepends_publish_their_cumulative_displacement_until_answered() {
     assert_eq!(lab.row(), None);
     lab.scroll(560., 680.);
     assert_eq!(lab.row(), None, "the placement's echo started a placement");
+}
+
+#[test]
+fn an_answer_from_the_displayed_list_waits_for_the_frame_in_flight() {
+    let mut lab = Lab::boot("");
+    lab.drag_to(400., 600.);
+    lab.press("prepend");
+    let shift = lab.row().unwrap();
+
+    lab.run_press("add");
+    let next = lab.engine.take_revision().unwrap().unwrap();
+    lab.answer(shift, 80., 480.);
+    lab.present(&next);
+    assert_eq!(lab.row(), Some(shift));
+
+    lab.take().expect("withdraw the answered shift");
+    assert_eq!(lab.row(), None);
+    assert!(lab.take().is_none());
 }
 
 #[test]
