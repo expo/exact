@@ -1164,6 +1164,12 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "the outer reader moved when the inner editor had room",
         ),
         (
+            "floating_band",
+            "max(keys.maxY, exposed.minY)",
+            "keys.maxY",
+            "the caret stopped inside the clipped band",
+        ),
+        (
             "floating_mask",
             "guard port != nil || view.clipsToBounds else",
             "guard port != nil else",
