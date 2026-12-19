@@ -25,7 +25,14 @@ final class DeliverySheet: NSWindow {
   override var sheetParent: NSWindow? { presenter }
 }
 
+let macCoreOffMain = false
+
 final class SessionView: NSView {
+  var routeOwners = AppRouteOwners()
+  var takes = 0
+  var refreshed: [UInt32] = []
+  func take() { takes += 1 }
+
   let pageZoom = MacPageZoom()
   let retired = false
   let snapshot: Snapshot? = Snapshot()
@@ -34,6 +41,10 @@ final class SessionView: NSView {
   var result: Int32 = 1
   var received: [Float?] = []
   var samples: [ExactOwnerSample] = []
+}
+
+@MainActor func refreshNavigationInsets(_ host: SessionView, route: UInt32) {
+  host.refreshed.append(route)
 }
 
 func exact_session_update_owner(
@@ -180,5 +191,14 @@ func exact_session_update_owner(
   host.full = false
   reports.retry(host)
   precondition(host.received.count == count + 3 && host.received.last! == nil)
+
+  outer.presenter = host.window
+  host.result = 1
+  host.reportRoute(owner, content: other)
+  precondition(host.takes == 1 && host.refreshed.isEmpty)
+  host.result = 0
+  host.reportRoute(owner, content: nil)
+  host.reportRoute(owner, content: nil)
+  precondition(host.takes == 1 && host.refreshed == [owner.node])
 }
 MainActor.assumeIsolated { checkDelivery() }
