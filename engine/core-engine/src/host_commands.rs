@@ -192,11 +192,10 @@ where
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        let apple = cfg!(any(exact_host_appkit, target_os = "ios"));
         let drained = session.drain_command_overloads(|name, n| {
             matches!(name, "setScheme" | "focus" | "blur")
                 || (NATIVE_SHARE && name == "share")
-                || (apple
+                || (cfg!(any(exact_host_appkit, target_os = "ios"))
                     && (matches!(name, "selectText" | "setRangeText")
                         || (name == "openURL" && n == 1)
                         || (Self::HOST_REVEALS && name == "scrollBy" && n == 3)))

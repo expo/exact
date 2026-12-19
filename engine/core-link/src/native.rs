@@ -456,17 +456,20 @@ fn android_links_refuse_missing_canvas_effects() {
 }
 
 /// Check that the selected native target can present every admitted style and control.
-pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Result<(), String> {
+pub(super) fn require_presenters(
+    p: &Plan,
+    native_target: Option<NativeTarget>,
+) -> Result<(), String> {
     use exact_core_plan::presentation::rotates;
 
-    let scene = target.and_then(|t| t.scene_admission);
+    let scene = native_target.and_then(|target| target.scene_admission);
     if scene.is_none() && exact_core_plan::uses_text_selection(p) {
         return Err("selectable paragraphs require a native Apple text presenter".into());
     }
     if scene.is_none() && super::plan_uses_gradient(p) {
         return Err("linear backgrounds require a native LinearGradient presenter".into());
     }
-    let host = target.map(|t| t.host);
+    let host = native_target.map(|t| t.host);
     let android = host == Some(AdmissionHost::AndroidCanvas);
     if android {
         if let Some(issue) = android_style_refusals(p).next() {
