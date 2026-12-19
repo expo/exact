@@ -152,6 +152,10 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   var snapAxis: UInt32 = 0
   var isLiveScrolling = false {
     didSet {
+      if oldValue != isLiveScrolling, let session = host?.session {
+        setAppScrollActive(session, isLiveScrolling)
+      }
+      rowImages?.active = isLiveScrolling
       if isLiveScrolling {
         inspectorReader = MacInspectorReader()
         stripReader.cancel()
@@ -543,6 +547,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     // Attachment can reset automatic insets. Restore only an existing primary reader.
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
+    if window == nil && isLiveScrolling { isLiveScrolling = false }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
     if let host { host.scrollGeometry.schedule(host, node: nodeId) }
@@ -945,8 +950,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       state.gesture = false
       answerPlacement(state)
     }
-    guard let row: ExactSceneScrollPlacement = host?.snapshot?.row(nodeId, .scrollplacement),
-      row.sequence > state.sequence
+    guard let row = appListPlacementRow(host?.snapshot, nodeId), row.sequence > state.sequence
     else {
       state.end = .none
       state.deferred = nil
@@ -1211,7 +1215,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
     incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)
-    appearance = nil
     setScrollPolicy(nil)
     setNavigationInsets(primary: false, creditLimit: NSEdgeInsets())
     moveClip(to: .zero)
