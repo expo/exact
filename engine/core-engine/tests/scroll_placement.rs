@@ -1006,6 +1006,35 @@ fn a_one_port_prepend_preserves_the_next_live_step() {
 }
 
 #[test]
+fn a_measured_host_band_does_not_skip_measurement_of_a_short_landing() {
+    let mut lab = Lab::from_source(
+        r#"component App
+  state changed = false
+  derive rows = changed ? range(41).map(i => i - 15).concat(range(50).map(i => i + 400)).concat(range(174).map(i => i + 26)) : range(200)
+  action page
+    changed = true
+  view
+    column width="100%" height="100%"
+      button testId="page" press=page
+        text "Load history"
+      list id="feed" virtualized=true listStyle="none" estimated-item-height=40 testId="list" width="100%" height=200
+        for i in rows key=i
+          row testId=`item-${i}` width="100%" height=(i >= 400 ? 4 : 40)
+"#,
+        Some(0.),
+    );
+    lab.drag_to(400., 7800.);
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(1000., 7800.);
+    lab.press("page");
+    let row = lab.row().unwrap();
+    assert_eq!(row.total, 600.);
+    assert!(lab.mounted("item-10"), "physical clip");
+    assert!(lab.mounted("item-25"), "preserved reading row");
+    assert!(lab.mounted("item-439"), "bottom of the landing");
+}
+
+#[test]
 fn a_pending_page_of_short_rows_reaches_the_bottom_of_the_live_port() {
     let mut lab = Lab::with_screen(
         r#"component App

@@ -180,19 +180,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if list.placement.writes_top(self.requested_top(id)) {
             return None;
         }
+        let port = self.core.scroll_port(id)?;
+        let height = f64::from(port.height);
+        if height <= 0. || port.width <= 0. {
+            return None;
+        }
         let index = list.index.borrow();
         if list.placement.planner.from_end() {
-            let height = f64::from(self.core.scroll_port(id)?.height);
             let end = index.max_offset(height);
             let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
-            if height > 0. && !settled {
+            if !settled {
                 return Some(((end + index.leading()).max(0.), WindowTarget::PrepareEnd));
             }
         }
-        // Freshly inserted rows at the host can be shorter than their estimates.
-        let at = list.deferred_offset()?;
-        let band = index.host_band(at, list.port?.0).ok()?;
-        (!band.is_empty() && !index.range_measured(band)).then(|| list.prepare_current(&index))
+        // New rows can be shorter than estimated in either visible window.
+        let host = index.host_band(list.deferred_offset()?, height).ok()?;
+        let landing = index.window_band(list.offset, height, [0.; 2]).ok()?;
+        [host, landing]
+            .into_iter()
+            .any(|band| !band.is_empty() && !index.range_measured(band))
+            .then(|| list.prepare_current(&index))
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
