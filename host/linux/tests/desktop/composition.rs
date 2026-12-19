@@ -379,6 +379,34 @@ fn seeded_composition_submit_follows_the_current_hint() {
     window.close();
 }
 
+fn caret_window(
+    port: &gtk4::ScrolledWindow,
+    editor: &impl IsA<Widget>,
+    width: i32,
+    height: i32,
+) -> Window {
+    // A tiling compositor can size the window to show the whole document.
+    port.set_size_request(width, height);
+    let fixed = Fixed::new();
+    fixed.put(port, 0., 0.);
+    let window = Window::builder().child(&fixed).build();
+    window.present();
+    editor.grab_focus();
+    // Initial focus schedules its own reveal. Finish it before manual scrolling.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !editor.has_focus() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "editor did not receive focus"
+        );
+        wait_for_editor_frame(&window);
+    }
+    wait_for_editor_frame(&window);
+    settle_composition();
+    assert_eq!(port.vadjustment().page_size(), f64::from(height));
+    window
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
@@ -412,16 +440,8 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
                 travel: 220.,
             },
         );
-        // The compositor can tile the window across the whole display.
-        scroll.window.set_size_request(320, 160);
-        let fixed = Fixed::new();
-        fixed.put(&scroll.window, 0., 0.);
-        let window = Window::builder().child(&fixed).build();
-        window.present();
-        editor.grab_focus();
-        wait_for_editor_frame(&window);
+        let window = caret_window(&scroll.window, &editor, 320, 160);
         let axis = scroll.window.vadjustment();
-        assert_eq!(axis.page_size(), 160.);
         let cover = |offset| {
             axis.set_value(offset);
             wait_for_editor_frame(&window);
@@ -510,16 +530,11 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     list.window.set_size_request(240, 140);
     list.content.put(&native.widget, 420., 550.);
     outer.content.put(&list.window, 320., 300.);
-    let window = Window::builder().child(&outer.window).build();
-    window.set_default_size(300, 180);
-    window.present();
-    editor.grab_focus();
+    let window = caret_window(&outer.window, &editor, 300, 180);
     let layout = || {
         settle_composition();
-        outer.window.allocate(300, 180, -1, None);
-        settle_composition();
+        wait_for_editor_frame(&window);
     };
-    layout();
     let axis = list.window.vadjustment();
     let page = outer.window.vadjustment();
     let cover = |requested| {
