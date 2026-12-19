@@ -1254,6 +1254,18 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
             "content?.isOpaque = false",
         ),
         ("card", "if sidebarCard(host, card)", "if false"),
+        (
+            "inspector",
+            "return .secondarySystemGroupedBackground",
+            "return .white",
+        ),
+        ("detach", "host.views[id]?.backgroundColor = nil", "_ = id"),
+        ("recycle", "view.backgroundColor = nil", "_ = view"),
+        (
+            "replace",
+            "ancestors.contains(lists.inspectorScroll)",
+            "false",
+        ),
     ] {
         let changed = source.replacen(before, after, 1);
         assert_eq!(changed == source, name == "positive", "{name}");

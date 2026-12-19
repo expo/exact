@@ -89,7 +89,7 @@ final class SessionView: UIView {
   var backgrounds: [UInt32: UInt32] = [:]
   func style(_ id: UInt32) {
     var paint = ExactScenePaint()
-    adjustSidebarPaint(self, id, &paint)
+    if let color = adjustSidebarPaint(self, id, &paint) { views[id]?.backgroundColor = color }
     precondition(
       paint.background_light == 0 ? paint.background_dark == 0 : paint.background_dark == 2)
     backgrounds[id] = paint.background_light
@@ -222,6 +222,33 @@ final class SessionView: UIView {
       precondition(home.view.backgroundColor == .red && home.view.isOpaque)
       precondition(host.backgrounds == [1: 1, 9: 1, 10: 1])
       precondition(!host.views[5]!.isHidden && fill.sublayers?.count == 1)
+
+      // A single-row card has no separator layer. The view still needs a live system color.
+      scene.rows = [2]
+      host.layers[1] = nil
+      refreshInspectorCards(host, 9)
+      precondition(card.backgroundColor == .secondarySystemGroupedBackground)
+      precondition(host.views[2]?.backgroundColor == nil)
+      resetInspectorCard(host, 1, card)
+      precondition(card.backgroundColor == nil)
+      host.style(1)
+      precondition(card.backgroundColor == .secondarySystemGroupedBackground)
+      let attachedReads = scene.reads
+      refreshInspectorCards(host, 9)
+      painter.apply(host, scene, [9], [10])
+      precondition(scene.reads == attachedReads)
+      scene.marks.removeAll()
+      painter.apply(host, scene, [2], [9])
+      precondition(card.backgroundColor == nil && host.backgrounds[1] == 1)
+      scene.marks = [2: 1]
+      painter.apply(host, scene, [2], [9])
+      precondition(card.backgroundColor == .secondarySystemGroupedBackground)
+      refreshInspectorCards(host, 12)
+      precondition(card.backgroundColor == nil && host.backgrounds[1] == 1)
+      refreshInspectorCards(host, 9)
+      precondition(card.backgroundColor == .secondarySystemGroupedBackground)
+      refreshInspectorCards(host, 0)
+      precondition(card.backgroundColor == nil && host.backgrounds[1] == 1)
     }
     print("grouped rows passed")
   }

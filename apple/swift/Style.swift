@@ -505,14 +505,14 @@ extension SessionView {
       return
     }
     adjustInspectorPaint(self, id, &p)
-    adjustSidebarPaint(self, id, &p)
+    let card = adjustSidebarPaint(self, id, &p)
     #if COLOUR_SCOPES
-      let solidDirect = p.background_light == p.background_dark
+      let solidDirect = card != nil || p.background_light == p.background_dark
     #else
       let solidDirect = true
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
-      !separateTextPaint(self, view), view.layer.mask == nil,
+      !separateTextPaint(self, view), card != nil || view.layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -520,8 +520,13 @@ extension SessionView {
         && p.top_left_x == p.bottom_left_y
     {
       removePaintLayer(id)
-      let bg = packedColour(p.background_light, p.background_dark).cgColor
-      if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      if let card {
+        if view.backgroundColor != card { view.backgroundColor = card }
+        if view.layer.mask != nil { return }
+      } else {
+        let bg = packedColour(p.background_light, p.background_dark).cgColor
+        if view.layer.backgroundColor != bg { view.layer.backgroundColor = bg }
+      }
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       if view.layer.cornerRadius != r { view.layer.cornerRadius = r }
       if r > 0 {
@@ -856,7 +861,9 @@ private func borderStrokeHook<T: UIView>(
 private func adjustInspectorPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
 
 @inline(__always)
-private func adjustSidebarPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) {}
+private func adjustSidebarPaint<T: UIView>(_: T, _: UInt32, _: inout ExactScenePaint) -> UIColor? {
+  nil
+}
 
 @inline(__always) private func paintGroupedLines<T: UIView>(_: T, _: UInt32) {}
 

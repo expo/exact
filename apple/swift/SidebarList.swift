@@ -1,6 +1,8 @@
 import UIKit
 
 @MainActor final class SidebarLists {
+  fileprivate var inspectorScroll: UInt32 = 0
+  fileprivate var inspectorCards = Set<UInt32>()
   fileprivate var columns: [ObjectIdentifier: SidebarColumn] = [:]
 }
 
@@ -150,10 +152,47 @@ import UIKit
   }
 }
 
+// Only the compiler's card enclosing a marked row gets the system background.
+// Keep the color dynamic so UIKit can resolve it against the inspector material.
+@MainActor func refreshInspectorCards(
+  _ host: SessionView, _ scroll: UInt32, force: Bool = false
+) {
+  let lists = host.groupedLines.sidebars
+  guard force || lists.inspectorScroll != scroll else { return }
+  var cards = Set<UInt32>()
+  if scroll != 0, let scene = host.snapshot {
+    for section in scene.children(scroll) {
+      for card in scene.children(section) {
+        if scene.children(card).contains(where: { row in
+          guard let site: ExactSceneSite = scene.row(row, .site) else { return false }
+          return site.grouped_edges & 1 != 0
+        }) {
+          cards.insert(card)
+        }
+      }
+    }
+  }
+  let previous = lists.inspectorCards
+  lists.inspectorScroll = scroll
+  lists.inspectorCards = cards
+  for id in previous.symmetricDifference(cards) {
+    if previous.contains(id) { host.views[id]?.backgroundColor = nil }
+    host.style(id)
+  }
+}
+
+@MainActor func resetInspectorCard(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  if host.groupedLines.sidebars.inspectorCards.contains(id) { view.backgroundColor = nil }
+}
+
 @MainActor func updateSidebars(
   _ host: SessionView, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>
 ) {
-  for column in host.groupedLines.sidebars.columns.values {
+  let lists = host.groupedLines.sidebars
+  if lists.inspectorScroll != 0, ancestors.contains(lists.inspectorScroll) {
+    refreshInspectorCards(host, lists.inspectorScroll, force: true)
+  }
+  for column in lists.columns.values {
     guard let primary = column.primary else { continue }
     // Moving the viewport alone leaves the card contents and selection intact.
     let descendants = ancestors.contains(column.scroll)
@@ -171,9 +210,13 @@ import UIKit
 
 @MainActor func adjustSidebarPaint(
   _ host: SessionView, _ id: UInt32, _ paint: inout ExactScenePaint
-) {
-  if host.groupedLines.sidebars.columns.values.contains(where: { $0.fills.contains(id) }) {
+) -> UIColor? {
+  let lists = host.groupedLines.sidebars
+  if lists.columns.values.contains(where: { $0.fills.contains(id) }) {
     paint.background_light = 0
     paint.background_dark = 0
+  } else if lists.inspectorCards.contains(id) {
+    return .secondarySystemGroupedBackground
   }
+  return nil
 }

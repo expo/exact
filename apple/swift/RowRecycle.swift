@@ -66,6 +66,7 @@ extension SessionView {
     resetRecycledCommon(id, view)
     (view as? UIControl)?.isEnabled = true
     (view.isHidden, view.alpha) = (false, 1)
+    resetInspectorCard(self, id, view)
     (view.layer.zPosition, view.layer.mask, view.layer.backgroundColor) = (0, nil, nil)
     if view.layer.cornerRadius != 0 { view.layer.cornerRadius = 0 }
     view.removeFromSuperview()
@@ -247,3 +248,5 @@ private func resetPooledLayerScope<T>(_ layer: T) {}
 private func chromeOwnsReadoutView<T: UIView>(_: T, _: UInt32, _: UIView) -> Bool { false }
 @MainActor @inline(__always) private func cancelFoldViewAnimations<T: UIView>(_: T, _: UIView) {}
 @MainActor @inline(__always) private func cancelFoldPaintTree<T: UIView>(_: T, _: CALayer) {}
+
+@inline(__always) private func resetInspectorCard<T: UIView>(_: T, _: UInt32, _: UIView) {}
