@@ -806,6 +806,7 @@ pub(crate) fn call(
         }
         Back => format!("routeMove('back',{},'')", pop(stack)?),
         Stack => format!("{}.stack", pop(stack)?),
+        Depth => format!("{}.stack.length", pop(stack)?),
         Top => {
             let router = pop(stack)?;
             if router == "nav" {

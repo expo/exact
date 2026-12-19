@@ -1072,3 +1072,21 @@ component App:
     let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
     assert_ne!(build(&bad).verdict, Verdict::Pass);
 }
+
+// depth(nav) was refused as a router move the route shell does not lower.
+#[test]
+fn route_depth_reads_the_stack_length() {
+    let (_dir, req) = fixture(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  view:
+    text `${depth(nav)}` testId="depth"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"data-testid="depth">1<"#), "{html}");
+    assert!(html.contains("nav.stack.length"), "{html}");
+}
