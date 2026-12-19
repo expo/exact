@@ -21,12 +21,13 @@ extension ExactMacAppDelegate {
       let dialogs = host.dialogHostStorage as? MacDialogHost
     else { fatalError("missing status popover") }
     // AppKit may park a visible status window one row below the menu bar
-    // or at the screen's left edge before assigning its slot.
+    // or at either screen edge before assigning its slot.
     until("status button layout") {
       guard let owner = button.window, owner.isVisible, let screen = owner.screen else {
         return false
       }
-      return owner.frame.minX > screen.frame.minX && owner.frame.maxY == screen.frame.maxY
+      return owner.frame.minX > screen.frame.minX && owner.frame.maxX < screen.frame.maxX
+        && owner.frame.maxY == screen.frame.maxY
         && !button.visibleRect.isEmpty
     }
     guard !window.isVisible else { fatalError("unexpected visible primary window") }
