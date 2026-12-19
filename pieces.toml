@@ -1348,7 +1348,6 @@ grow = [
   [43, "Separate zero-fill from executable bytes and weak system runtime links from required framework peers (LLP 1172.006 E9 and LLP 1172.008.003)."],
   [7, "Link the grouped row's leading-symbol check only with the image records it reads."],
   [52, "Respect sheet insets and restore unguarded Back with a hidden bar (LLP 1263.001 D1 and D2)."],
-  [156, "Mount standalone iOS search inputs as UISearchTextField with LTR/RTL padding, clear-button policy, and closed-choice selection."],
   [86, "Encode empty options as null in Swift module records and check the generated bindings and provider replies (LLP 1172.008.003 D4)."],
   [22, "Continue the default inspector sheet color through UIKit safe bands (LLP 1263.001 D1)."],
   [8, "Sample the local horizontal size class with split viewport changes (LLP 1212.003 D1)."],
@@ -1397,6 +1396,8 @@ grow = [
   [-66, "Share native string lookups and transfer the saved lines to the AppKit Markdown reader (LLP 1186.005 D1)."],
   [288, "Link scene feedback and narrow the window mask in selected UIKit apps (LLP 1172.008.001 D3)."],
   [-6, "Share selection checks and generated tier rules while refreshing moved UIKit highlights (LLP 1172.023.000)."],
+  [61, "Resolve compiler-supplied grouped cards against UIKit inspector material and restore scene colors on release or reuse (LLP 1263.001)."],
+  [114, "Select the UIKit search editor and apply padding to its text, magnifier and clear button in both writing directions (LLP 1172.023.000 R3)."],
 ]
 
 [[piece]]
@@ -1475,6 +1476,7 @@ seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 63500
 grow = [
+  [9, "Keep measured content in controller coordinates across static ancestors and recheck its origin on attachment and withdrawal (LLP 1245.000 S3)."],
   [76, "Read ordered text commands and drain them independently of collection dialogs (LLP 1231.000 D22)."],
   [19, "Check the shown mount and pointer eligibility before a collection hover action writes (LLP 1231.000 D10)."],
   [61, "Share mounted focus listeners across native responders, shown fields and companion actions (LLP 1231.000 D27)."],
@@ -2152,7 +2154,6 @@ grow = [
   [7, "Keep a clipped vertical overflow out of horizontal strips while preserving short native documents (LLP 1172.023.000 §9)."],
   [16, "Expose the root state carry rule and resolve delivery checks only for the live GTK table (LLP 1231.000 D30)."],
   [-17, "Pass intrinsic width and height directly to the box solvers (LLP 1244 D2)."],
-  [1, "Publish FieldHints.search for authored search inputs."],
   [198, "Stage retained byte charges, cached field values, and observed reads when refreshing keyed leaf host styles."],
   [27, "Retire stale draw versions and publish the replacement backings together on a scale change (LLP 1231.000 D30)."],
   [3, "Retain the default paint flags for a compact inspector route (LLP 1263.001 D1)."],
@@ -2183,6 +2184,7 @@ grow = [
   [15, "Move changed scratch rows during the comparison and keep structural rows for installation (LLP 1250.003 D1)."],
   [85, "Preserve the cutoff and fire count across replies in an authored clock advance (LLP 1172.025.000 §1.1)."],
   [470, "Resolve committed orientation requests and share route visibility with wake (LLP 1172.008.001 D3)."],
+  [1, "Publish the current search input type independently of keyboard and return key hints (LLP 1172.023.000 R3)."],
 ]
 
 [[piece]]
@@ -4402,6 +4404,7 @@ grow = [
   [70, "Keep AppKit field materials behind their editors through appearance, size and order changes (LLP 1252 D3)."],
   [66, "Use the lines from the Apple snapshot reader to draw Markdown runs alone and inside paragraphs (LLP 1186.005 D1)."],
   [91, "Select a standalone AppKit wake reader and share one display assertion across visible windows (LLP 1172.008.001 D2)."],
+  [5, "Preserve inspector reading distance across local changes to either vertical inset (LLP 1263.001 D1)."],
 ]
 
 [[piece]]

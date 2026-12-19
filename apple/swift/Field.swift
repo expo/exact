@@ -253,7 +253,6 @@ extension SessionView: UITextFieldDelegate {
     ) -> Bool {
       permitsFieldEdit(field, continuingComposition: true)
     }
-    func textFieldShouldClear(_ field: UITextField) -> Bool { permitsFieldEdit(field) }
   #endif
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {
     guard let input = view as? TextInputView else { return }

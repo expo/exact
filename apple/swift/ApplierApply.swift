@@ -403,7 +403,6 @@ extension SessionView {
     #endif
     prepareRowRasterApply(
       self, snapshot, &touched, &gates, &geometry, &replaced, &reordered, &movedChildren, removed)
-    prepareFieldTypeSwap(self, snapshot, touched, &gates, &geometry, &replaced)
     var readoutRoutes = Set<UInt32>()
     let watchReadouts = chromeReadoutsEnabled(self)
     captureFoldPaint(self, enabled: prevAnim && !whole)
@@ -414,12 +413,14 @@ extension SessionView {
       let trackViews = watchReadouts
     #endif
     for id in touched {
+      let draft = prepareFieldTypeSwap(self, snapshot, id, &gates, &geometry, &replaced)
       let gated = gates.contains(id)
       #if SCROLL || NOTES
         if stableTree && !gated && translated.contains(id) { continue }
       #endif
       let prev = trackViews ? views[id] : nil
       update(id, skipAccess: gated)
+      if let draft { (views[id] as? UITextField)?.text = draft }
       guard trackViews, views[id] !== prev else { continue }
       #if COLOUR_SCOPES
         if appliesScopes && views[id] != nil { created.append(id) }
@@ -1429,8 +1430,8 @@ private func retireMaterial<T: UIView>(_: T, _: UInt32, _: UIView, keepingDispla
 @inline(__always) private func refreshTextSelection<T: UIView>(_: T) {}
 @inline(__always) private func isSystemPicker<T: UIView>(_: T, _: UIView) -> Bool { false }
 @inline(__always) private func prepareFieldTypeSwap<T: UIView>(
-  _: T, _: Snapshot, _: Set<UInt32>, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
-) {}
+  _: T, _: Snapshot, _: UInt32, _: inout Set<UInt32>, _: inout [UInt32], _: inout [UInt32]
+) -> String? { nil }
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {
   view.accessibilityTraits = traits

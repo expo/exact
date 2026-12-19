@@ -21,6 +21,7 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
       input type="search" value=query input=edit aria-label="Overridden search" enterkeyhint="done" inputmode="numeric" testId="override-search"
       input type="text" value=query input=edit aria-label="Text with search hints" enterkeyhint="search" inputmode="search" testId="text-search-hints"
       input type="search" appearance="none" value=query input=edit aria-label="Unstyled search" testId="appearance-none-search"
+      input type="search" background-color="transparent" value=query input=edit aria-label="Custom search" testId="painted-search"
       input type="search" padding-top=6 padding-right=12 padding-bottom=8 padding-left=16 value=query input=edit aria-label="Padded search" testId="padded-search"
       input type=(isSearch ? "search" : "text") value=query input=edit aria-label="Dynamic field" testId="dynamic-field"
       button "Toggle" press=toggle testId="toggle"
@@ -34,7 +35,7 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
             font: 16.0,
         },
         platform: Box::new(FixedMeasure),
-        column: StyleColumn::Web,
+        column: StyleColumn::Ios,
     };
     let mut engine = CoreEngine::new(plan, 1, host).unwrap();
     let mut snapshot = Snapshot::default();
@@ -51,6 +52,7 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
     let overridden = find(&mut engine, "override-search");
     let text_hints = find(&mut engine, "text-search-hints");
     let unstyled = find(&mut engine, "appearance-none-search");
+    let painted = find(&mut engine, "painted-search");
     let padded = find(&mut engine, "padded-search");
     let dynamic = find(&mut engine, "dynamic-field");
     let toggle = find(&mut engine, "toggle");
@@ -109,6 +111,9 @@ fn search_field_hint_carries_input_type_through_trait_overrides() {
         0,
         "appearance=none sets FIELDBARE so UIKit keeps the bare box"
     );
+
+    assert_eq!(hints(&snapshot, painted).search, 1);
+    assert_ne!(flags(&snapshot, painted) & exact_scene::flag::FIELDBARE, 0);
 
     let padded_h = hints(&snapshot, padded);
     assert_eq!(padded_h.search, 1);

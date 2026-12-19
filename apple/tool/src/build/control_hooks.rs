@@ -1,69 +1,50 @@
 use super::SwiftHooks;
 use std::fmt::Write;
 
-pub(super) const TEXT_INPUT_HINTS: &str = "  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {\n\
-    \x20   guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }\n\
-    \x20   let value = stringBytes { count in exact_snapshot_side_text(snapshot.raw, SceneTable.fieldhints.rawValue, UInt64(id), count) }\n\
-    \x20   let colour = r.coloured != 0 ? packedControlColour(r.light, r.dark) : nil\n\
-    \x20   input.textInputSetPlaceholder(value, colour: colour)\n\
-    \x20   var keyboard = field_keyboard(r.keyboard)\n\
-    \x20   var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default\n\
-    \x20   if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }\n\
-    \x20   return input.textInputApplyTraits(\n\
-    \x20     field_capitalization(r.capitalization),\n\
-    \x20     r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,\n\
-    \x20     field_returnkey(r.returnkey), fieldContent(r.content),\n\
-    \x20     correction, r.spelling_off != 0 ? .no : .default,\n\
-    \x20     r.secure != 0)\n\
-    \x20 }\n";
+pub(super) const TEXT_INPUT_HINTS: &str = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
+    guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
+    let value = stringBytes { count in exact_snapshot_side_text(snapshot.raw, SceneTable.fieldhints.rawValue, UInt64(id), count) }
+    let colour = r.coloured != 0 ? packedControlColour(r.light, r.dark) : nil
+    input.textInputSetPlaceholder(value, colour: colour)
+    var keyboard = field_keyboard(r.keyboard)
+    var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
+    if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
+    return input.textInputApplyTraits(
+      field_capitalization(r.capitalization),
+      r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
+      field_returnkey(r.returnkey), fieldContent(r.content),
+      correction, r.spelling_off != 0 ? .no : .default,
+      r.secure != 0)
+  }
+"#;
 
-pub fn standalone_search_hooks() -> String {
+pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
         field: true,
-        native_hints: true,
+        search_field: true,
+        padded_fields,
+        alerts: true,
         ..SwiftHooks::default()
     };
     let mut out = format!("import UIKit\nextension SessionView {{\n{TEXT_INPUT_HINTS}}}\n");
-    hooks.emit_search_field_hooks(&mut out);
     hooks.emit_control_hooks(&mut out);
     out
 }
 
-const SEARCH_FIELD_HOOKS: &str = "\
-@MainActor func singleLineFieldType(_ view: SessionView, _ id: UInt32, _ flags: UInt32) -> UIView.Type? {
-  if let held = view.views[id] as? UITextField,
-    Swift.type(of: held) != SessionView.PlatformTextField.self
-      && Swift.type(of: held) != SessionView.PlatformSearchField.self
-  {
-    return Swift.type(of: held)
-  }
-  if flags & SceneFlag.fieldBare == 0,
-    let r: ExactSceneFieldHints = view.snapshot?.row(id, .fieldhints), r.search != 0
-  {
-    return SessionView.PlatformSearchField.self
-  }
-  return SessionView.PlatformTextField.self
-}
-@MainActor func prepareFieldTypeSwap(
-  _ view: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>,
-  _ gates: inout Set<UInt32>, _ geometry: inout [UInt32], _ replaced: inout [UInt32]
-) {
-  for id in touched {
-    guard let held = view.views[id] as? UITextField, !nativeSearchField(held),
-      let n = snapshot.node(id), n.kind == SceneKind.field.rawValue,
-      n.flags & SceneFlag.fieldMultiline == 0,
-      let next = singleLineFieldType(view, id, n.flags), Swift.type(of: held) != next
-    else { continue }
-    gates.insert(id)
-    geometry.append(id)
-    replaced.append(id)
-  }
-}
-";
-
 impl SwiftHooks {
-    pub(super) fn emit_search_field_hooks(&self, out: &mut String) {
-        out.push_str(SEARCH_FIELD_HOOKS);
+    pub(crate) fn select_search_field(
+        &mut self,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
+        sources: &mut Vec<std::path::PathBuf>,
+    ) {
+        self.search_field = self.field && (reloadable || crate::selection::search_field(plan));
+        if self.search_field {
+            sources.push(crate::root().join("apple/swift/SearchField.swift"));
+            if self.padded_fields {
+                sources.push(crate::root().join("apple/swift/InsetSearchTextField.swift"));
+            }
+        }
     }
 
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
@@ -157,12 +138,21 @@ impl SwiftHooks {
                     "  if let area = child as? SceneTextArea { view.installTextArea(area) }\n",
                 );
             }
-            if self.native_hints {
-                types.push_str("    return singleLineFieldType(view, node.node, node.flags)\n");
+            out.push_str("}\n");
+            if self.search_field {
+                let prompt = if self.alerts {
+                    "adoptedPromptFields.contains(id)"
+                } else {
+                    "false"
+                };
+                let _ = writeln!(out, "extension SessionView {{\n  func isPromptField(_ id: UInt32) -> Bool {{ {prompt} }}\n}}");
+                if !self.padded_fields {
+                    out.push_str("extension SessionView { typealias PlatformSearchField = UISearchTextField }\n");
+                }
+                types.push_str("    return singleLineFieldType(view, node)\n");
             } else {
                 types.push_str("    return (view.views[node.node] as? UITextField).map { Swift.type(of: $0) } ?? SessionView.PlatformTextField.self\n");
             }
-            out.push_str("}\n");
         }
         if !types.is_empty() {
             let _ = writeln!(out, "@MainActor func selectedViewType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type? {{
@@ -203,46 +193,5 @@ fn only_content_sizing_selects_the_growing_editor() {
         }
         .emit(&mut hooks);
         assert_eq!(hooks.contains("GrowingTextArea.self"), enabled);
-    }
-}
-
-#[test]
-fn only_native_fields_emit_search_field_hooks() {
-    for (field, native_hints, padded_fields) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (true, true, false),
-        (true, true, true),
-    ] {
-        let mut hooks = String::new();
-        SwiftHooks {
-            field,
-            native_hints,
-            padded_fields,
-            ..SwiftHooks::default()
-        }
-        .emit(&mut hooks);
-        let expected = field && native_hints;
-        assert_eq!(
-            hooks.contains("func singleLineFieldType("),
-            expected,
-            "field={field} native_hints={native_hints}"
-        );
-        assert_eq!(
-            hooks.contains("return singleLineFieldType(view, node.node, node.flags)"),
-            expected,
-            "field={field} native_hints={native_hints}"
-        );
-        assert_eq!(
-            hooks.contains("func prepareFieldTypeSwap("),
-            expected,
-            "field={field} native_hints={native_hints}"
-        );
-        assert_eq!(
-            hooks.contains("typealias PlatformSearchField = UISearchTextField"),
-            field && !padded_fields,
-            "field={field} padded_fields={padded_fields}"
-        );
     }
 }

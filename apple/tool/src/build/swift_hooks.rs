@@ -186,6 +186,7 @@ pub(super) struct SwiftHooks {
     pub radio_segments: bool,
     pub field: bool,
     pub header_search: bool,
+    pub search_field: bool,
     pub padded_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
@@ -660,7 +661,7 @@ impl SwiftHooks {
         }
         if self.field {
             if !self.padded_fields {
-                out.push_str("  typealias PlatformTextField = UITextField\n  typealias PlatformSearchField = UISearchTextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+                out.push_str("  typealias PlatformTextField = UITextField\n  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
             }
             let listens = self.field_input
                 || self.development
@@ -984,9 +985,6 @@ impl SwiftHooks {
                 owners.join(" || ")
             );
         }
-        if self.field && self.native_hints {
-            self.emit_search_field_hooks(out);
-        }
         if self.field && self.textarea {
             out.push_str(
                 "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n",
@@ -996,6 +994,11 @@ impl SwiftHooks {
         self.emit_control_hooks(out);
         if self.switch_control {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
+        }
+        if self.vectors {
+            out.push_str(
+                "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n",
+            );
         }
         if self.video {
             out.push_str(

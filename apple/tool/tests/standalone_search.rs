@@ -1,138 +1,12 @@
 #![cfg(target_os = "macos")]
 
-//! Automated iOS Simulator + W1 verification for standalone `<input type="search">`:
-//! compiles the real production `exact_scene` C/Swift tables, `apple/swift/InsetTextField.swift`,
-//! `apple/swift/Field.swift`, and the generated search hooks for `iphonesimulator` and runs them on an
-//! iOS Simulator via `xcrun simctl spawn`, covering:
-//! 1. Standalone `input type="search"` mounts `UISearchTextField` (`InsetSearchTextField` when
-//!    padded, `UISearchTextField` when unpadded) with its leading magnifier and clear button even
-//!    when `inputmode="numeric"` and `enterkeyhint="done"` override keyboard and return key.
-//! 2. Standalone `input type="text" enterkeyhint="search" inputmode="search"` stays
-//!    `PlatformTextField` (not `UISearchTextField`).
-//! 3. `appearance="none"` (`SceneFlag.fieldBare`) keeps `PlatformTextField` so custom search chrome
-//!    is not covered by a second magnifier or native capsule.
-//! 4. Custom padding (`FieldInsets`) on `InsetSearchTextField` insets text, editing, placeholder,
-//!    magnifier, and clear-button rects identically to `UISearchTextField` on the inset bounds
-//!    without double-insetting.
-//! 5. Controlled edits (`value=query input=edit`), clear button (`textFieldShouldClear` +
-//!    `.editingChanged`), and `readonly` clear refusal work on standalone `UISearchTextField`.
-//! 6. Dynamic `FieldHints.search` toggles trigger `prepareFieldTypeSwap` while navigation-bar
-//!    `UISearchController` editors (`nativeSearchField`) and adopted prompt fields stay untouched.
-//! 7. Paired W1 negative controls verify mutating `r.search != 0` or dropping search insets fails.
+//! Compare standalone search editors with UIKit, including custom insets in both directions.
+//! The two mutations check that the probe detects a missing editor and ignored padding.
 
+use exact_apple_tool::{root, simulator::Simulator};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-struct SimulatorLease {
-    udid: String,
-    booted_by_us: bool,
-    _guard: std::sync::MutexGuard<'static, ()>,
-}
-
-static SIM_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-impl Drop for SimulatorLease {
-    fn drop(&mut self) {
-        if self.booted_by_us {
-            let _ = Command::new("xcrun")
-                .args(["simctl", "shutdown", &self.udid])
-                .output();
-        }
-    }
-}
-
-fn acquire_simulator() -> Option<SimulatorLease> {
-    let guard = SIM_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    if let Ok(udid) = std::env::var("EXACT_TEST_BOOTED_SIMULATOR") {
-        if !udid.is_empty() {
-            return Some(SimulatorLease {
-                udid,
-                booted_by_us: false,
-                _guard: guard,
-            });
-        }
-    }
-    let out = Command::new("xcrun")
-        .args(["simctl", "list", "devices", "available", "-j"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let devices = json.get("devices")?.as_object()?;
-    let mut runtimes: Vec<(&String, &serde_json::Value)> = devices
-        .iter()
-        .filter(|(rt, _)| rt.contains("iOS"))
-        .collect();
-    runtimes.sort_by(|a, b| b.0.cmp(a.0));
-    let mut fallback_iphone: Option<String> = None;
-    for (_, list) in runtimes {
-        let Some(arr) = list.as_array() else {
-            continue;
-        };
-        for dev in arr {
-            if !dev
-                .get("isAvailable")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-            {
-                continue;
-            }
-            let Some(udid) = dev.get("udid").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let state = dev.get("state").and_then(|v| v.as_str()).unwrap_or("");
-            let name = dev.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if state == "Booted" {
-                return Some(SimulatorLease {
-                    udid: udid.to_owned(),
-                    booted_by_us: false,
-                    _guard: guard,
-                });
-            }
-            if fallback_iphone.is_none() && name.contains("iPhone") {
-                fallback_iphone = Some(udid.to_owned());
-            }
-        }
-    }
-    let udid = fallback_iphone?;
-    let boot = Command::new("xcrun")
-        .args(["simctl", "boot", &udid])
-        .output()
-        .ok()?;
-    if !boot.status.success()
-        && !String::from_utf8_lossy(&boot.stderr)
-            .contains("Unable to boot device in current state: Booted")
-    {
-        return None;
-    }
-    let ready = Command::new("xcrun")
-        .args(["simctl", "bootstatus", &udid, "-b"])
-        .output()
-        .ok()?;
-    if !ready.status.success() {
-        let _ = Command::new("xcrun")
-            .args(["simctl", "shutdown", &udid])
-            .output();
-        return None;
-    }
-    Some(SimulatorLease {
-        udid,
-        booted_by_us: true,
-        _guard: guard,
-    })
-}
 
 fn sim_sdk() -> String {
     let out = Command::new("xcrun")
@@ -147,13 +21,6 @@ fn sim_target() -> String {
     let arch = std::env::consts::ARCH;
     let swift_arch = if arch == "aarch64" { "arm64" } else { "x86_64" };
     format!("{swift_arch}-apple-ios16.0-simulator")
-}
-
-fn run_on_sim(sim: &SimulatorLease, bin: &Path) -> std::process::Output {
-    Command::new("xcrun")
-        .args(["simctl", "spawn", &sim.udid, bin.to_str().unwrap()])
-        .output()
-        .expect("simctl spawn")
 }
 
 fn compile_swift(header: &Path, files: &[&Path], defines: &[&str], out_bin: &Path) {
@@ -261,9 +128,8 @@ private final class NativeSearchMarker {
 @MainActor func searchKeyboardDefaults(
     _ field: UITextField, _ keyboard: inout UIKeyboardType, _ correction: inout UITextAutocorrectionType
 ) {}
-var postedTexts: [(UInt32, String)] = []
 
-func postFieldText(
+@MainActor func postFieldText(
   _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
   _ identity: OpaquePointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
   _ capture: FieldCapture, _ queued: UnsafeMutablePointer<Bool>
@@ -271,7 +137,8 @@ func postFieldText(
   let text =
     bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
     ?? ""
-  postedTexts.append((target.pointee.node, text))
+  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
+  host.postedTexts.append((target.pointee.node, text))
   queued.pointee = true
   return true
 }
@@ -328,9 +195,11 @@ final class Snapshot {
 final class PromptTextField: UITextField {}
 
 final class SessionView: UIView {
-  var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
+  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
+  var postedTexts: [(UInt32, String)] = []
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  var adoptedPromptFields = Set<UInt32>()
   var fieldValues: [UInt32: String] = [:]
   var dirtyFields: [UInt32: String?] = [:]
   var changeDrafts: [UInt32: FieldChangeDraft] = [:]
@@ -338,7 +207,6 @@ final class SessionView: UIView {
   var postedRuns = 0
   var acknowledgement: CFRunLoopObserver?
 
-  deinit { session?.deallocate() }
   func worked(_ kind: String, _ id: UInt32) {}
   func listensToFieldEdits() -> Bool { true }
   func refuse(_ msg: String) {}
@@ -373,7 +241,6 @@ final class SessionView: UIView {
 #if UNPADDED
 extension SessionView {
   typealias PlatformTextField = UITextField
-  typealias PlatformSearchField = UISearchTextField
   @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}
   @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }
 }
@@ -600,11 +467,11 @@ struct Runner {
       searchField.actions(forTarget: host, forControlEvent: .editingChanged)?.contains("edit:")
         == true,
       "installField must register edit(_:) for .editingChanged on standalone UISearchTextField")
-    postedTexts.removeAll()
+    host.postedTexts.removeAll()
     searchField.text = "apple"
     host.edit(searchField)
     check(
-      postedTexts.last?.0 == 1 && postedTexts.last?.1 == "apple",
+      host.postedTexts.last?.0 == 1 && host.postedTexts.last?.1 == "apple",
       "typing in standalone UISearchTextField must post controlled edit")
     snap.texts[1] = "apple"
     host.fieldFace(1)
@@ -617,7 +484,7 @@ struct Runner {
     searchField.text = ""
     host.edit(searchField)
     check(
-      postedTexts.last?.0 == 1 && postedTexts.last?.1 == "",
+      host.postedTexts.last?.0 == 1 && host.postedTexts.last?.1 == "",
       "clearing standalone UISearchTextField must post empty edit")
     snap.texts[1] = ""
     host.fieldFace(1)
@@ -664,16 +531,28 @@ struct Runner {
     var gates = Set<UInt32>()
     var geometry: [UInt32] = []
     var replaced: [UInt32] = []
-    prepareFieldTypeSwap(host, snap, [2], &gates, &geometry, &replaced)
+    snap.nodes[2]!.flags &= ~SceneFlag.fieldComputed
+    textField.text = "local edit"
+    let draft = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
+    check(draft == "local edit", "a field without a value binding must keep its draft")
     check(
       gates.contains(2) && geometry.contains(2) && replaced.contains(2),
       "flipping FieldHints.search 0->1 must schedule field swap in gates/geometry/replaced")
+    textField.isSecureTextEntry = true
+    textField.text = "private"
+    let secure = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
+    check(secure == nil, "a secure draft must stay out of the search editor")
     let swapped = (selectedViewType(host, snap.nodes[2]!)!.init() as! UITextField)
     check(swapped is UISearchTextField, "flipped node 2 must mount UISearchTextField")
     host.views[2] = swapped
+    swapped.text = draft
+    snap.nodes[2]!.flags = baseFlags
     snap.hints[2]!.search = 0
-    gates.removeAll(); geometry.removeAll(); replaced.removeAll()
-    prepareFieldTypeSwap(host, snap, [2], &gates, &geometry, &replaced)
+    gates.removeAll()
+    geometry.removeAll()
+    replaced.removeAll()
+    let controlled = prepareFieldTypeSwap(host, snap, 2, &gates, &geometry, &replaced)
+    check(controlled == nil, "a bound field must use the scene value")
     check(
       gates.contains(2) && geometry.contains(2) && replaced.contains(2),
       "flipping FieldHints.search 1->0 must schedule field swap back to PlatformTextField")
@@ -692,8 +571,10 @@ struct Runner {
     check(
       navEditor.font == headerFont && !navEditor.adjustsFontForContentSizeCategory,
       "the header editor must keep its own font and scaling")
-    gates.removeAll(); geometry.removeAll(); replaced.removeAll()
-    prepareFieldTypeSwap(host, snap, [4], &gates, &geometry, &replaced)
+    gates.removeAll()
+    geometry.removeAll()
+    replaced.removeAll()
+    prepareFieldTypeSwap(host, snap, 4, &gates, &geometry, &replaced)
     check(
       gates.isEmpty && geometry.isEmpty && replaced.isEmpty && host.views[4] === navEditor,
       "navigation-bar UISearchController editor must never be replaced by prepareFieldTypeSwap")
@@ -703,14 +584,23 @@ struct Runner {
     snap.nodes[5] = makeNode(5, flags: baseFlags)
     snap.hints[5] = makeHints(5, keyboard: 7, returnkey: 4, search: 1)
     host.views[5] = prompt
+    host.adoptedPromptFields.insert(5)
     check(
       selectedViewType(host, snap.nodes[5]!) == PromptTextField.self,
       "adopted prompt field subclass must retain its class")
-    gates.removeAll(); geometry.removeAll(); replaced.removeAll()
-    prepareFieldTypeSwap(host, snap, [5], &gates, &geometry, &replaced)
+    gates.removeAll()
+    geometry.removeAll()
+    replaced.removeAll()
+    prepareFieldTypeSwap(host, snap, 5, &gates, &geometry, &replaced)
     check(
       gates.isEmpty && geometry.isEmpty && replaced.isEmpty,
       "adopted prompt field must not be swapped")
+
+    let plain = UITextField()
+    host.views[5] = plain
+    check(
+      selectedViewType(host, snap.nodes[5]!) == UITextField.self,
+      "a prompt that uses the standard field class must also keep its editor")
 
     _ = window
     print("STANDALONE_SEARCH_SIM_PASSED")
@@ -721,21 +611,29 @@ struct Runner {
 
 #[test]
 fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_edits() {
-    let root = repo_root();
+    let root = root();
     let field_src = format!(
         "{}\n{}",
         fs::read_to_string(root.join("apple/swift/Field.swift")).unwrap(),
         fs::read_to_string(root.join("apple/swift/SearchFont.swift")).unwrap()
     );
-    let insets_src = fs::read_to_string(root.join("apple/swift/InsetTextField.swift")).unwrap();
-    let hooks_src = exact_apple_tool::build::standalone_search_hooks();
+    let insets_src =
+        fs::read_to_string(root.join("apple/swift/InsetSearchTextField.swift")).unwrap();
+    let text_insets = root.join("apple/swift/InsetTextField.swift");
+    let search_src = fs::read_to_string(root.join("apple/swift/SearchField.swift")).unwrap();
+    let hooks = |padded| {
+        let links = exact_apple_tool::build::standalone_search_hooks(padded);
+        format!("{links}\n{search_src}")
+    };
+    let hooks_src = hooks(true);
 
     let tmp = tempfile::tempdir().unwrap();
     let header_path = tmp.path().join("Scene.h");
     let scene_path = tmp.path().join("Scene.swift");
     let field_path = tmp.path().join("Field.swift");
-    let insets_path = tmp.path().join("InsetTextField.swift");
+    let insets_path = tmp.path().join("InsetSearchTextField.swift");
     let hooks_path = tmp.path().join("SearchHooks.swift");
+    let plain_hooks = tmp.path().join("PlainSearchHooks.swift");
     let harness_path = tmp.path().join("Harness.swift");
 
     fs::write(&header_path, exact_scene::NATIVE_C_HEADER).unwrap();
@@ -743,6 +641,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     fs::write(&field_path, &field_src).unwrap();
     fs::write(&insets_path, &insets_src).unwrap();
     fs::write(&hooks_path, &hooks_src).unwrap();
+    fs::write(&plain_hooks, hooks(false)).unwrap();
     fs::write(&harness_path, HARNESS_SWIFT).unwrap();
 
     let defines = [
@@ -759,6 +658,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         &[
             &scene_path,
             &field_path,
+            &text_insets,
             &insets_path,
             &hooks_path,
             &harness_path,
@@ -779,7 +679,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
     let unpadded_bin = tmp.path().join("standalone_search_unpadded");
     compile_swift(
         &header_path,
-        &[&scene_path, &field_path, &hooks_path, &harness_path],
+        &[&scene_path, &field_path, &plain_hooks, &harness_path],
         &unpadded_defines,
         &unpadded_bin,
     );
@@ -795,6 +695,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         &[
             &scene_path,
             &field_path,
+            &text_insets,
             &insets_path,
             &seeded_hooks_path,
             &harness_path,
@@ -805,8 +706,8 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
 
     // W1 negative control 2: dropping search contentInsets must fail the padding check.
     let seeded_insets = insets_src.replacen(
-        "else if let inset = field as? InsetSearchTextField {\n      inset.contentInsets = insets",
-        "else if let inset = field as? InsetSearchTextField {\n      inset.contentInsets = .zero",
+        "contentInsets = fieldContentInsets(id)",
+        "contentInsets = .zero",
         1,
     );
     assert_ne!(seeded_insets, insets_src);
@@ -818,6 +719,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         &[
             &scene_path,
             &field_path,
+            &text_insets,
             &seeded_insets_path,
             &hooks_path,
             &harness_path,
@@ -826,13 +728,10 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         &seeded_insets_bin,
     );
 
-    let Some(sim) = acquire_simulator() else {
-        eprintln!("no iOS Simulator runtime available; verified compilation only");
-        return;
-    };
+    let mut sim = Simulator::named(&format!("standalone-search-{}", std::process::id())).unwrap();
 
     for (label, bin) in [("padded", &padded_bin), ("unpadded", &unpadded_bin)] {
-        let res = run_on_sim(&sim, bin);
+        let res = sim.run_probe(bin).unwrap();
         let stdout = String::from_utf8_lossy(&res.stdout);
         let stderr = String::from_utf8_lossy(&res.stderr);
         assert!(
@@ -843,7 +742,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         eprintln!("[{label}]\n{stdout}");
     }
 
-    let seed_type = run_on_sim(&sim, &seeded_search_bin);
+    let seed_type = sim.run_probe(&seeded_search_bin).unwrap();
     assert!(
         !seed_type.status.success(),
         "W1 negative control 1 (ignoring FieldHints.search) MUST fail"
@@ -854,7 +753,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         String::from_utf8_lossy(&seed_type.stderr)
     );
 
-    let seed_insets = run_on_sim(&sim, &seeded_insets_bin);
+    let seed_insets = sim.run_probe(&seeded_insets_bin).unwrap();
     assert!(
         !seed_insets.status.success(),
         "W1 negative control 2 (dropping InsetSearchTextField insets) MUST fail"
@@ -864,4 +763,5 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         "unexpected W1 insets seed stderr: {}",
         String::from_utf8_lossy(&seed_insets.stderr)
     );
+    sim.delete().unwrap();
 }

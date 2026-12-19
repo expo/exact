@@ -1205,6 +1205,7 @@ fn build_at(
             dynamic_core,
         );
         has_acceptance = hooks.has_acceptance();
+        hooks.select_search_field(&plan, reloadable, &mut sources);
         hooks.select_header_search(search && origin.is_none(), &mut sources);
         hooks.select_chrome_extras(nav_chrome, &plan, reloadable, &mut sources);
         hooks.select_menus(
