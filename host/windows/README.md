@@ -289,6 +289,13 @@ When a key needs the positions of wrapped lines, the field queues
 the key and following text while Windows measures the paragraph.
 The caret hides until the field paints. A drag can pause for layout.
 
+Paste a long paragraph of English words into Notes. Immediately
+press Home, then Ctrl+Shift+Left, and type X. Home goes to the start
+of the last wrapped line. The shortcut selects the preceding word.
+If the keys arrive while the paragraph is wrapping, the field should
+show the replacement without flashing the selection first. Press
+Ctrl+Z to restore the word and its selection.
+
 In a single-line input an arrow can move between simple letters in
 the same direction while layout runs. It can also cross numbers,
 spaces and punctuation within left-to-right text. Try pasting a long
@@ -307,6 +314,11 @@ Typing X should give “Xcole”. Undo should restore the letter with
 its accent. Try the first letter of “סֵפֶר” or “كُتب” with Left
 and Shift+Right. Check that replacing or restoring the letter also
 replaces or restores its vowel mark.
+
+Try a paragraph ending in “2048”. Press Ctrl+Left, Right and
+Shift+Left, then type X. Check for “X048”. Undo should restore
+“2048” with the 2 selected. Repeat with “٢٠٤٨” using the same
+arrows, even after Arabic text.
 
 Repeat with a separate first paragraph containing a direction
 override. The edit can still go through while the word wraps.
@@ -681,6 +693,18 @@ cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test
 cargo test -p exact-windows-form --features gpu-fields --test mixed device::seeded_device_field -- --ignored --nocapture
 cargo test --profile host-dev -p exact-windows-form --features gpu-fields --test mixed device::paired_field_copy_cost -- --ignored --nocapture
 cargo test --profile host-dev -p exact-windows-form --features gpu-fields --bin exact-windows-form seeded_display_change_recovers -- --ignored
+```
+
+For [wrapped color text](form/tests/desktop/device.rs), scroll down two
+rows and back. Repeat after one edit, then two. Undo should recover
+the earlier text, caret, visible ranges and pixels. The software test
+below and the hardware repaint test above check both a Korean paragraph
+with emoji and a longer one with Latin, Hebrew and Arabic. Both fresh
+paint tests also extend a selection from one emoji into a long line of
+mixed text at 100%, 125%, 150% and 200% scale.
+
+```powershell
+cargo test --profile host-dev -p exact-windows-form --test mixed device::seeded_reverse_scroll_reuses_wrapped_color_text -- --ignored
 ```
 
 ## Check the editor
