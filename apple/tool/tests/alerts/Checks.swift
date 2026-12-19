@@ -3,7 +3,6 @@ import UIKit
 final class AlertChecks {
   weak var host: SessionView?
   private var sheetStep = 0
-  private var parentSheet: UIViewController?
   private var presenterInsets: [(parent: CGFloat, child: CGFloat)] = [
     (0, 0), (0, 13), (23, 13), (11, 13), (11, 0),
   ]
@@ -142,8 +141,36 @@ final class AlertChecks {
       check(a.isEnabled == b.isEnabled, "action enabled")
     }
   }
-  private func checkPresenter(_ parent: UIViewController, _ host: SessionView) {
-    guard let child = parent.presentedViewController, child.presentingViewController === parent,
+  private func checkPresenter(_ host: SessionView) {
+    switch stage {
+    case 0:
+      press("Open sheet")
+    case 1:
+      press("Options")
+      presenterDeadline = CACurrentMediaTime() + 5
+    case 2:
+      if !presenterInsets.isEmpty {
+        compareInsets(host)
+        return
+      }
+      press("Done")
+    default:
+      check(
+        host.dialogues.controllers.values.allSatisfy { $0.presentingViewController == nil },
+        "sheets dismissed")
+      finish()
+      return
+    }
+    stage += 1
+    DispatchQueue.main.async { self.next() }
+  }
+
+  private func compareInsets(_ host: SessionView) {
+    guard
+      let parent = host.dialogues.controllers.values.first(where: {
+        $0.presentedViewController != nil
+      }),
+      let child = parent.presentedViewController, child.presentingViewController === parent,
       let scene = host.snapshot, let inset = presenterInsets.first
     else {
       check(false, "missing nested sheet")
@@ -188,6 +215,10 @@ final class AlertChecks {
       return
     }
     ticks = 0
+    if CommandLine.arguments.contains("--nested-sheet") {
+      checkPresenter(host)
+      return
+    }
     switch stage {
     case 0:
       guard let id = id("Remove"), var target = host.snapshot?.nativeTarget(id) else {
@@ -226,14 +257,8 @@ final class AlertChecks {
       check(alert()?.presentingViewController == nil, "request dismissed")
       press("Open sheet")
     case 8:
-      if let parent = parentSheet {
-        if !presenterInsets.isEmpty {
-          checkPresenter(parent, host)
-          return
-        }
-        parentSheet = nil
-      } else if let controller = host.dialogues.controllers.first(where: {
-        host.dialogues.row($0.key)?.kind == 1 && $0.value.presentingViewController != nil
+      if let controller = host.dialogues.controllers.first(where: {
+        host.dialogues.row($0.key)?.kind == 1
       })?.value {
         let reference = UIViewController()
         reference.modalPresentationStyle = .pageSheet
@@ -278,13 +303,6 @@ final class AlertChecks {
             controller.view.layoutIfNeeded()
           }
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.next() }
-          return
-        }
-        if argument("--applier-seed") == "control" {
-          parentSheet = controller
-          press("Options")
-          presenterDeadline = CACurrentMediaTime() + 5
-          DispatchQueue.main.async { self.next() }
           return
         }
       } else {

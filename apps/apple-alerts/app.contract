@@ -1,16 +1,6 @@
-type Rect = { x: number, y: number, width: number, height: number }
-type Insets = { top: number, right: number, bottom: number, left: number }
-type ChainEntry = { number: number?, relation: string?, kinds: string[], frame: Rect?, insets: Insets? }
-type Chain = { available: bool, generation: number, entries: ChainEntry[]? }
-fn top(e: ChainEntry) -> number = match e.insets { case some(i) => i.top, case none => -1 }
-fn entries(c: Chain) -> ChainEntry[] = match c.entries { case some(es) => es, case none => [] }
-fn presenting(e: ChainEntry) -> bool = match e.relation { case some(r) => r == "presenter", case none => false }
-fn ownerTop(c: Chain) -> number = match entries(c).at(0) { case some(e) => top(e), case none => -1 }
-fn presenterTop(c: Chain) -> number = match entries(c).filter(e => presenting(e)).at(0) { case some(e) => top(e), case none => -1 }
 routes nav:
   home "/"
 component App:
-  resource chain = exactNativeChain("nested-probe") as shape Chain
   state chosen = "none"
   state closes = 0
   state cancels = 0
@@ -64,14 +54,7 @@ component App:
         column:
           text "Edit item"
           input value="" aria-label="Item name" placeholder="Name"
-          button commandfor="options" command="show-modal":
-            text "Options"
           button press=resize:
             text "Resize"
         button commandfor="sheet" command="close" position="absolute" bottom=0 testId="close-sheet":
           text "Done"
-      dialog id="options" width=300 height=180:
-        column id="nested-probe" width=280 height=100:
-          text `Presenter ${round(presenterTop(chain))}, child ${round(ownerTop(chain))}`
-          button commandfor="options" command="close":
-            text "Back to edit"
