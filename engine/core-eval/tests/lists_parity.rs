@@ -70,6 +70,10 @@ fn sort_by_matches_reference_stable_order_across_edge_cases() {
         .map(|i| Value::Number(i as f64))
         .collect();
     assert_eq!(lists::sort_by(&str_xs, &str_keys, false).unwrap(), str_xs);
+    assert_eq!(
+        lists::sort_by(&str_xs, &str_keys, true).unwrap(),
+        [5, 4, 3, 1, 2, 0].map(|i| str_xs[i].clone())
+    );
     let rev_str_keys: Vec<Value> = str_keys.iter().rev().cloned().collect();
     assert_eq!(
         lists::sort_by(&str_xs, &rev_str_keys, true).unwrap(),

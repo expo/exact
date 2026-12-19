@@ -147,11 +147,9 @@ pub fn sum(xs: &[Value]) -> Option<f64> {
 fn sort_pairs<'a, T: Copy>(
     xs: &[Value],
     keys: &'a [Value],
-    descending: bool,
     get: impl Fn(&'a Value) -> Option<T>,
-    cmp: impl Fn(T, T) -> core::cmp::Ordering,
+    order: impl Fn(T, T) -> core::cmp::Ordering,
 ) -> Option<Vec<Value>> {
-    let order = |a, b| if descending { cmp(b, a) } else { cmp(a, b) };
     let mut prev = get(&keys[0])?;
     for key in &keys[1..] {
         let cur = get(key)?;
@@ -182,12 +180,24 @@ pub fn sort_by(xs: &[Value], keys: &[Value], descending: bool) -> Option<Vec<Val
     };
     if first.as_number().is_some() {
         let norm = |k: &Value| {
-            k.as_number()
-                .map(|n| if n.is_nan() || n == 0.0 { 0.0 } else { n })
+            let n = k.as_number()?;
+            Some(if n.is_nan() || n == 0.0 {
+                0.0
+            } else if descending {
+                -n
+            } else {
+                n
+            })
         };
-        sort_pairs(xs, keys, descending, norm, |a, b| a.total_cmp(&b))
+        sort_pairs(xs, keys, norm, |a, b| a.total_cmp(&b))
     } else if first.is_str() {
-        sort_pairs(xs, keys, descending, Value::as_str, crate::strings::order)
+        sort_pairs(xs, keys, Value::as_str, |a, b| {
+            if descending {
+                crate::strings::order(b, a)
+            } else {
+                crate::strings::order(a, b)
+            }
+        })
     } else {
         None
     }

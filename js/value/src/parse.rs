@@ -569,9 +569,10 @@ impl<'a> Parser<'a> {
         if zero {
             return Ok(Number::Float(if positive { 0.0 } else { -0.0 }));
         }
-        // Both operands are exact in this range, so one operation rounds just once.
+        // Both operands are exact in this range. Leave larger written exponents
+        // to exact_num, which saturates them before subtracting fractional digits.
         let exp10 = i64::from(signed_exponent) - frac_digits;
-        if !overflowed && significand <= (1u64 << 53) && (-22..=22).contains(&exp10) {
+        if !overflowed && significand <= (1u64 << 53) && signed_exponent <= 22 && exp10 >= -22 {
             let mut value = significand as f64;
             if exp10 > 0 {
                 value *= POW10[exp10 as usize];
