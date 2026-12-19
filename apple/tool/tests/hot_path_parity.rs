@@ -530,6 +530,9 @@ final class MeasuredScroll: UIScrollView {
   require(
     outer0.shadowPath != nil && inset0.shadowPath != nil,
     "both outer and inset paths must initialize")
+  require(
+    inset0.shadowOffset == CGSize(width: 0, height: 2) && inset0.shadowRadius == 3,
+    "late inset mount missed its offset or blur")
   require(abs(outer0.shadowOpacity - Float(0x80) / 255) < 0.001, "light outer opacity")
   let savedOuterPath = outer0.shadowPath!
   let savedInsetPath = inset0.shadowPath!

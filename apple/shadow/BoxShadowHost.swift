@@ -107,6 +107,20 @@ final class BoxShadowHost {
     let z = targetHostLayer?.zPosition ?? 0
     let targetTransform = targetHostLayer?.transform
 
+    func paintShadow(_ layer: CALayer, _ spec: ShadowLayer, initializing: Bool = false) {
+      if colorChanged || initializing {
+        let rgba = dark ? spec.darkRgba : spec.lightRgba
+        layer.shadowColor = CGColor(
+          srgbRed: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
+          blue: CGFloat((rgba >> 8) & 255) / 255, alpha: 1)
+        layer.shadowOpacity = Float(rgba & 255) / 255
+      }
+      if wireChanged || initializing {
+        layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
+        layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+      }
+    }
+
     // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
     for (idx, spec) in entry.outerSpecs.reversed().enumerated() {
       let layer = entry.outer[idx]
@@ -115,15 +129,7 @@ final class BoxShadowHost {
         layer.transform = targetTransform
       }
       if layer.zPosition != z { layer.zPosition = z }
-      if colorChanged {
-        let rgba = dark ? spec.darkRgba : spec.lightRgba
-        layer.shadowColor = Self.opaqueColor(rgba)
-        layer.shadowOpacity = Float(rgba & 255) / 255
-      }
-      if wireChanged {
-        layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
-        layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
-      }
+      paintShadow(layer, spec)
       if geometryChanged {
         let spread = CGFloat(spec.spread)
         let shadowBounds = CGRect(origin: .zero, size: frame.size).insetBy(dx: -spread, dy: -spread)
@@ -150,15 +156,7 @@ final class BoxShadowHost {
       for (layer, spec) in zip(entry.inset, entry.insetSpecs) {
         if sizeChanged || initInset { layer.frame = localBounds }
         if geometryChanged || initInset { layer.cornerRadius = clampedBase }
-        if colorChanged || initInset {
-          let rgba = dark ? spec.darkRgba : spec.lightRgba
-          layer.shadowColor = Self.opaqueColor(rgba)
-          layer.shadowOpacity = Float(rgba & 255) / 255
-        }
-        if wireChanged || initInset {
-          layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
-          layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
-        }
+        paintShadow(layer, spec, initializing: initInset)
         if geometryChanged || initInset {
           let spread = CGFloat(spec.spread)
           let pad = max(CGFloat(spec.blur) * 2 + abs(spread) + 16, 32)
@@ -198,11 +196,6 @@ final class BoxShadowHost {
   func refreshAppearance(on session: SessionView) {
     guard !entries.isEmpty else { return }
     for id in Array(entries.keys) { session.syncBoxShadow(id) }
-  }
-  private static func opaqueColor(_ rgba: UInt32) -> CGColor {
-    CGColor(
-      srgbRed: CGFloat((rgba >> 24) & 255) / 255, green: CGFloat((rgba >> 16) & 255) / 255,
-      blue: CGFloat((rgba >> 8) & 255) / 255, alpha: 1)
   }
   private static func clampedCorner(_ base: CGFloat, _ size: CGSize, _ spread: CGFloat) -> CGFloat {
     base <= 0 ? 0 : min(max(0, base + spread), min(size.width, size.height) * 0.5)
