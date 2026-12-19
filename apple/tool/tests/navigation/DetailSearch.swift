@@ -23,10 +23,12 @@ struct ExactSceneChromeItem {
   var flags: UInt32 = 4
   let results: UInt32
 }
-enum Table { case chrome, chromeitem }
+struct ExactSceneControllerMargins { let minimum: UInt32 }
+enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
   var entries = [ExactSceneEntry()]
   var fields: [UInt32] = [12]
+  var minimums = [UInt32: ExactSceneControllerMargins]()
   var target: UInt32 = 20
   var searchFlags: UInt32 = 4
   var generation: UInt32 = 1
@@ -35,6 +37,7 @@ final class Snapshot {
     ExactContentOwnerId(node: id, generation: generation)
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
+    if table == .controllermargins { return minimums[id] as? T }
     if table == .chrome { return ExactSceneChrome() as? T }
     return ExactSceneChromeItem(flags: searchFlags, results: target) as? T
   }
@@ -71,6 +74,7 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
+  let entryByNode: [UInt32: ExactSceneEntry] = [10: ExactSceneEntry()]
   var controllers = [UInt64: UIViewController]()
   var navigation = [UInt32: UINavigationController]()
   var views = [UInt32: UIView]()
@@ -101,7 +105,7 @@ final class Search: UISearchController {
 typealias ExactSceneNode = ExactContentOwnerId
 enum SceneKind: UInt32 { case field = 5 }
 enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2 }
-enum SceneTable: UInt32 { case node, chrome, chromeitem }
+enum SceneTable: UInt32 { case node, chrome, chromeitem, controllermargins }
 extension ExactContentOwnerId {
   var flags: UInt32 { SceneFlag.editable }
   var kind: UInt32 { SceneKind.field.rawValue }
@@ -118,6 +122,7 @@ struct Revision {
   struct Removal { let table: UInt32 }
   var header: (whole: UInt32, unused: UInt32) = (1, 0)
   var removals: [Removal] = []
+  var controller_margins: [ExactSceneControllerMargins] = []
   var chrome_items: [Int] = []
   var chrome: [Int] = []
 }
@@ -332,6 +337,33 @@ private final class EdgeChange {
   reportArrangedOwners(host)
   drain()
   precondition(host.reports.sorted() == expected, "window refresh skipped a pane")
+  let controller = results.next as! UIViewController
+  func setMinimum(_ value: UInt32?) {
+    let setting = value.map { ExactSceneControllerMargins(minimum: $0) }
+    host.snapshot?.minimums[20] = setting
+    var revision = Revision()
+    revision.header.whole = 0
+    if let setting {
+      revision.controller_margins = [setting]
+    } else {
+      revision.removals = [.init(table: SceneTable.controllermargins.rawValue)]
+    }
+    host.reports.removeAll()
+    syncControllerMargins(host, revision, false)
+    drain()
+  }
+  setMinimum(0)
+  precondition(controller.viewRespectsSystemMinimumLayoutMargins, "unset left results opted out")
+  precondition(host.reports == [20], "changed result minimum did not refresh its owner")
+  setMinimum(1)
+  precondition(host.reports.isEmpty, "unchanged minimum resampled results")
+  setMinimum(2)
+  precondition(!controller.viewRespectsSystemMinimumLayoutMargins, "search ignored a margin edit")
+  setMinimum(nil)
+  precondition(
+    controller.viewRespectsSystemMinimumLayoutMargins, "withdrawal left results opted out")
+  setMinimum(2)
+  precondition(!controller.viewRespectsSystemMinimumLayoutMargins, "search lost its margin edit")
 }
 
 @main
@@ -351,9 +383,15 @@ enum Probe {
       var geometry = [UInt32]()
       bindSearchPanes(host, scene, &geometry)
     }
+    scene.minimums[20] = ExactSceneControllerMargins(minimum: 2)
     bind()
     precondition(resultParent(host, 20)?.isHidden == false)
+    let resultController = resultParent(host, 20)?.next as! UIViewController
+    precondition(
+      !resultController.viewRespectsSystemMinimumLayoutMargins, "search ignored its root minimum")
     checkPaneEdges(host, resultParent(host, 20)!)
+    precondition(
+      source.viewRespectsSystemMinimumLayoutMargins, "results changed the source minimum")
     let detail = ExactSceneEntry(node: 40, visit: 2, column: 1)
     scene.entries.append(detail)
     bind()
@@ -362,6 +400,10 @@ enum Probe {
     scene.target = 21
     bind()
     precondition(coveredSearchRoots(host) == [21], "replacement leaked through a detail")
+    precondition(
+      resultParent(host, 21)?.next === resultController
+        && resultController.viewRespectsSystemMinimumLayoutMargins,
+      "replacement inherited the old minimum")
     precondition(resultParent(host, 21)?.isHidden == true, "replacement covered a push")
     scene.generation += 1
     precondition(replacedSearchRoot(host, scene))
