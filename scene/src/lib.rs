@@ -124,28 +124,7 @@ pub const ADMISSION_HEADERS: [(&str, &str); 2] =
     [scene_header_pair!("-admission"), scene_header_pair!("-images-admission")];
 
 #[cfg(feature = "native_headers")]
-pub const VECTORS_HEADERS: [(&str, &str); 4] = [
-    scene_header_pair!("-vectors"),
-    scene_header_pair!("-vectors-typography"),
-    scene_header_pair!("-vectors-native"),
-    scene_header_pair!("-vectors-admission"),
-];
-
-#[cfg(feature = "native_headers")]
-pub const TIER2_VECTORS_HEADERS: [(&str, &str); 4] = [
-    scene_header_pair!("-vectors-tier2"),
-    scene_header_pair!("-vectors-typography-tier2"),
-    scene_header_pair!("-vectors-native-tier2"),
-    scene_header_pair!("-vectors-admission-tier2"),
-];
-
-#[cfg(feature = "native_headers")]
-pub const TIER2_HEADERS: [(&str, &str); 4] = [
-    scene_header_pair!("-tier2"),
-    scene_header_pair!("-typography-tier2"),
-    scene_header_pair!("-native-tier2"),
-    scene_header_pair!("-admission-tier2"),
-];
+scene_catalogues!("");
 
 #[cfg(exact_native)]
 mod presented_stack;
