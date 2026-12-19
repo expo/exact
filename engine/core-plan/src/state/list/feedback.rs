@@ -588,9 +588,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             Some(_) => return None,
         };
         // A report inside the usual buffer can still retire a deferred anchor.
-        if self.handler(id, EventKind::Scroll).is_some()
-            || (PLACES && list.deferred_offset().is_some())
-        {
+        if self.handler(id, EventKind::Scroll).is_some() || list.deferred_offset().is_some() {
             return None;
         }
         let port = self.core.scroll_port(id)?;

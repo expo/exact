@@ -1046,12 +1046,9 @@ impl List {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
-                if const { PLACES } {
-                    if let Some(at) = self.deferred_offset() {
-                        host = index
-                            .cover_port(&mut window, at - index.leading(), port)
-                            .map_err(corrupt)?;
-                    }
+                if let Some(at) = self.deferred_offset() {
+                    let band = index.host_band(at, port).map_err(corrupt)?;
+                    host = index.cover(&mut window, band);
                 }
                 (window.segments, window.overscan)
             }

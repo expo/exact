@@ -133,7 +133,7 @@ impl Membership {
 #[derive(Debug, Clone, PartialEq)]
 /// The visible rows and the segments the host must mount.
 pub struct Window {
-    /// The contiguous geometric band before pins and zero-height omissions.
+    /// The destination band before pins, a deferred host band and zero-height omissions.
     pub overscan: Range<usize>,
     /// Sorted, nonempty, disjoint positive-height runs plus at most two pins.
     /// Interior zero-height rows are excluded unless explicitly pinned.
@@ -457,18 +457,21 @@ impl SizeIndex {
         );
         let extra = usize::from(pins[0].is_some()) + usize::from(pins[1].is_some());
         let mut segments = self.tree.positive_ranges(&overscan, extra);
-        for key in pins.into_iter().flatten() {
-            if let Some(i) = self.position(key) {
-                segments.push(i..i + 1);
+        if extra != 0 {
+            for key in pins.into_iter().flatten() {
+                if let Some(i) = self.position(key) {
+                    segments.push(i..i + 1);
+                }
             }
+            Self::merge_segments(&mut segments);
         }
-        Self::merge_segments(&mut segments);
         Ok(Window { overscan, segments })
     }
 
-    /// The host can move by a viewport before another report reaches core.
-    pub(crate) fn port_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
-        let at = self.clamp_offset(offset, viewport)?;
+    /// A host offset includes the leading inset. Allow a viewport of travel
+    /// on each side before another report reaches core.
+    pub(crate) fn host_band(&self, offset: f64, viewport: f64) -> Result<Range<usize>, IndexError> {
+        let at = self.clamp_offset(offset - self.leading(), viewport)?;
         Ok(self.band(
             (at - viewport).max(0.),
             (at + 2. * viewport).min(self.total_height()),
@@ -477,19 +480,15 @@ impl SizeIndex {
 
     /// Keep the host and destination bands separate. A large insertion
     /// must not mount or wait for measurements of the intervening rows.
-    pub(crate) fn cover_port(
-        &self,
-        window: &mut Window,
-        offset: f64,
-        viewport: f64,
-    ) -> Result<Range<usize>, IndexError> {
-        let band = self.port_band(offset, viewport)?;
-        if band.start >= window.overscan.start && band.end <= window.overscan.end {
-            return Ok(0..0);
+    /// Return only a band that needs a separate measurement check.
+    pub(crate) fn cover(&self, window: &mut Window, band: Range<usize>) -> Range<usize> {
+        if band.start < window.overscan.start || band.end > window.overscan.end {
+            window.segments.extend(self.tree.positive_ranges(&band, 0));
+            Self::merge_segments(&mut window.segments);
+            band
+        } else {
+            0..0
         }
-        window.segments.extend(self.tree.positive_ranges(&band, 0));
-        Self::merge_segments(&mut window.segments);
-        Ok(band)
     }
 
     fn merge_segments(segments: &mut Vec<Range<usize>>) {
