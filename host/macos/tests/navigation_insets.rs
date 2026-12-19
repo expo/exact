@@ -11,6 +11,24 @@ static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
 });
 
 #[test]
+fn bitmap_cache_links_only_for_scroll_or_shadow_plans() {
+    for (body, expected) in [
+        (r#"text "Plain""#, false),
+        ("scroll height=80", true),
+        (r#"column box-shadow="0 2px 6px black""#, true),
+    ] {
+        let plan = contract::compile(&format!("component App\n  view\n    {body}\n")).unwrap();
+        let cfg = MacosAppConfig::defaults_for("bitmaps");
+        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(
+            links.contains("class MacImageClockCache"),
+            expected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn authored_scroll_positions_select_the_writer_on_both_owners() {
     let positions = contract::compile(include_str!("mail/positions.contract")).unwrap();
     for worker in [true, false] {
