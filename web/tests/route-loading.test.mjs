@@ -22,12 +22,12 @@ const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
 // A press document imports its app's press loader once it is parsed.
 const press = "import(regionPress)";
 const clearPress = "press('removeEventListener')";
-let work, release, literal, automaticPublisher, publisher = process.env.EXACT_ROUTE_LOADING_PUBLISHER;
+let work, release, literal, publisher = process.env.EXACT_ROUTE_LOADING_PUBLISHER;
 
-function publish(app, name, cli = executable, dev = false, deferred = true, automatic = false) {
+function publish(app, name, cli = executable, {dev = false, deferred = true} = {}) {
   const out = join(work, name);
   const args = cli ? [cli, '--static-web', 'build', app, '--out', out, '--json'] :
-    [automatic ? automaticPublisher : publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'];
+    [publisher, 'route_loading_publication', '--ignored', '--exact', '--nocapture'];
   if (cli && dev) args.push('--dev');
   const env = {...process.env, EXACT_ROUTE_LOADING_BUILD:JSON.stringify([app, out, dev, deferred])};
   const run = Bun.spawnSync(args, {cwd:root, env});
@@ -42,21 +42,19 @@ function publish(app, name, cli = executable, dev = false, deferred = true, auto
 }
 
 beforeAll(async () => {
-  if (!executable) {
-    const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--test', 'form', '--no-run', '--message-format=json'], {
+  if (!executable && !publisher) {
+    const build = Bun.spawn(['cargo', 'test', '-p', 'exact-static-web', '--test', 'cold-entries', '--no-run', '--message-format=json'], {
       cwd: root, env: {...process.env, CARGO_INCREMENTAL: '0'}, stdout: 'pipe', stderr: 'inherit',
     });
     const messages = (await new Response(build.stdout).text()).trim().split('\n').map(line => JSON.parse(line));
     assert.equal(await build.exited, 0);
-    const binary = name => messages.find(message => message.target?.name === name && message.executable)?.executable;
-    publisher ??= binary('cold-entries');
-    automaticPublisher = binary('form');
-    assert.ok(publisher && automaticPublisher, 'Cargo built both route fixture publishers');
+    publisher = messages.find(message => message.target?.name === 'cold-entries' && message.executable)?.executable;
+    assert.ok(publisher, 'Cargo built the route fixture publisher');
   }
   work = realpathSync(mkdtempSync(join(root, 'target/route-loading-')));
   release = publish(fixture, 'release');
   const app = fixtureApp(join(work, 'literal-form'), literalForm(source));
-  literal = publish(app, 'literal-release', executable, false, true, true);
+  literal = publish(app, 'literal-release', executable, {deferred: null});
 }, 120000);
 afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
@@ -70,17 +68,17 @@ function selected(site) {
 test('the publisher selects the press through settled HTML anchors', () => selected(release));
 
 test.skipIf(!!executable)('the full entry carries its session without speculative template requests', () => {
-  const site = publish(fixture, 'full', undefined, false, false);
+  const site = publish(fixture, 'full', undefined, {deferred: false});
   assert.ok(html(site, '/').includes('function stamp('));
   assert.ok(!html(site, '/').includes(press));
   assert.equal(site.regions, undefined);
 });
 
-function variant(name, code, dev = false) {
+function variant(name, code, options) {
   const app = mkdtempSync(join(work, name + '-'));
   writeFileSync(join(app, 'app.contract'), code);
   writeFileSync(join(app, 'app.json'), readFileSync(join(fixture, 'app.json')));
-  return {app, ...publish(app, app.slice(work.length + 1) + '-site', executable, dev)};
+  return {app, ...publish(app, app.slice(work.length + 1) + '-site', executable, options)};
 }
 
 test('same-route, fragment anchors do not select the press', () => {
@@ -881,7 +879,11 @@ test('the retry check refuses a joined press with no click fallback', () =>
   /a failed press releases one click retry/), 10000);
 
 function manyRoutes(count, literalBuild = false) {
-  return variant('routes-' + count, manyRouteSource(source, count, literalBuild));
+  // Only automatic admission splits routes whose paths are all literals.
+  const site = variant('routes-' + count, manyRouteSource(source, count, literalBuild), {deferred: literalBuild ? null : true});
+  const item = literalBuild ? '/items/one' : '/items/:id';
+  assert.ok(site.routes.some(route => route.pattern === item), 'the press measurement publishes ' + item);
+  return {...site, literal: literalBuild};
 }
 
 async function countPress(size, site, seed) {
@@ -920,7 +922,7 @@ async function countPress(size, site, seed) {
     });
     await page.mouse.down();
     const counts = await page.evaluate(() => self.pressWork);
-    console.log(JSON.stringify({size, literal: html(site, '/').includes(literalDoorGuard), counts}));
+    console.log(JSON.stringify({size, literal: site.literal, counts}));
     assert.equal(counts.closest, 2, 'one anchor and one hidden-ancestor lookup per admitted press');
     assert.equal(counts.visibility, 1, 'one native visibility check per admitted press');
     assert.equal(counts.match, 0, 'the resolver searches no route rows');
@@ -1315,7 +1317,7 @@ async function firstRedirect(site, {reply, parallel = false} = {}) {
 }
 
 test('a navigate handler redirects the first link/development', () =>
-  firstRedirect(variant('redirect-dev', redirectSource, true)), 15000);
+  firstRedirect(variant('redirect-dev', redirectSource, {dev: true})), 15000);
 for (const routes of [3, 24]) {
   test(`a navigate handler redirects the first link/release/${routes}`, () => {
     const extra = Array.from({length:routes-3}, (_, i) => `  idle${i} "/idle/${i}" render=build\n`).join('');
@@ -1358,7 +1360,7 @@ component App:`).replace('  state count = 0', `  state count = 0
           case none:
             text "Waiting" testId="answer"`);
     try {
-      await drive('chromium', variant('send-live', app, development), async ({page, open, arrived}) => {
+      await drive('chromium', variant('send-live', app, {dev: development}), async ({page, open, arrived}) => {
         const before = await page.evaluate(() => self.sendDocument = crypto.randomUUID());
         await open.click();
         await arrived();
@@ -1423,9 +1425,9 @@ test('a repeated cancelled press can use the same fresh template', () =>
   }));
 
 test('development uses its original unsplit publication and shows the same route', async () => {
-  const dev = publish(fixture, 'development', executable, true);
+  const dev = publish(fixture, 'development', executable, {dev: true});
   if (baseline) {
-    const main = publish(fixture, 'development-control', baseline, true);
+    const main = publish(fixture, 'development-control', baseline, {dev: true});
     assertControlPublication('unsplit development', main.out, dev.out);
   }
   assert.ok(!html(dev, '/').includes(press));

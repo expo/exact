@@ -83,6 +83,11 @@ function installProbe() {
   function countPositionWrites() {
     const windowWrites = countWindowWrites();
     let paneWrites = 0;
+    const scroll = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (...args) {
+      paneWrites++;
+      return scroll.apply(this, args);
+    };
     for (const axis of ['scrollLeft', 'scrollTop']) {
       const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, axis);
       Object.defineProperty(Element.prototype, axis, {...descriptor, set(value) {
@@ -567,7 +572,11 @@ function unchangedBeforeReset(abort) {
       });
       click(abort ? 'other' : 'replace');
       const cancelled = abort ? await cancellation : false;
-      if (seed) node('shared-scroll').scrollTop = node('shared-scroll').scrollTop;
+      if (seed) {
+        const pane = node('shared-scroll');
+        if (abort) pane.scrollTo(pane.scrollLeft, pane.scrollTop);
+        else pane.scrollTop = pane.scrollTop;
+      }
       const after = snapshot(), placementWrites = writes();
       release();
       await settle();
