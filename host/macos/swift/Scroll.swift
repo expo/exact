@@ -256,7 +256,7 @@ final class SceneScrollView: NSScrollView {
   private var revealing = false
   private var wheelLive = false
   private var revealTimer: Timer?
-  var deferredDisplays = MacDeferredDisplays()
+  var deferredDisplays: NSHashTable<NSView>?
   fileprivate var measuredPort: CGSize = .zero
   private struct ListPosition {
     let generation: UInt32
@@ -616,7 +616,7 @@ final class SceneScrollView: NSScrollView {
     }
     super.layout()
     fitRoundedClip()
-    deferredDisplays.flush(in: self)
+    flushDeferredDisplays()
     if primary && !automaticallyAdjustsContentInsets {
       applyNavigationInsets(previous: documentPadding)
     } else {
@@ -832,7 +832,7 @@ final class SceneScrollView: NSScrollView {
   }
 
   private func handleBoundsDidChange() {
-    deferredDisplays.flush(in: self)
+    flushDeferredDisplays()
     sectionHeaders.position(self)
     if let knob {
       let event = NSApp.currentEvent
@@ -1222,7 +1222,7 @@ final class SceneScrollView: NSScrollView {
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
     revealTimer?.invalidate()
-    deferredDisplays.clear()
+    deferredDisplays?.removeAllObjects()
     host?.clearMacScrollReports(for: oldId)
     host?.deferredWrites.remove(self)
     (rowImages, movedGeneration, reportedRange, listAnchor, appearance) = (nil, nil, nil, nil, nil)
