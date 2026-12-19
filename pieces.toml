@@ -1434,6 +1434,7 @@ grow = [
   [6, "Distinguish active bar motion from previous geometry during display changes (LLP 1245.000 S3)."],
   [11, "Order a pending page measurement after its window resize while preserving the mount (LLP 1245.000 S3)."],
   [19, "Restore a fixed navigation outlet after a display resize publishes no new placement (LLP 1245.000 S3)."],
+  [3, "Set the wght axis of a variable bundled face in the UIKit font host instead of requesting a bold trait."],
 ]
 
 [[piece]]
@@ -3250,6 +3251,7 @@ grow = [
   [19, "Resolve each system weight and slant through Core Text (LLP 1186.003)."],
   [4, "Double late edit windows to retain nearby wraps within the retry budget (LLP 1186 E9, LLP 1197 D3)."],
   [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
+  [37, "Load a bundled face declared over a weight range at the requested wght axis value in Core Text."],
 ]
 
 [[piece]]

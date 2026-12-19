@@ -70,8 +70,9 @@ pub struct Fonts {
     custom_stacks: FastHashMap<u16, Vec<StackMember>>,
     /// Bundled font face sources keyed by declared family alias name (`Wave 5a B6`).
     bundled_families: FastHashMap<String, Vec<BundledFaceSpec>>,
-    /// Lazily loaded bundled font files keyed by relative resource path.
-    bundled_face_ids: FastHashMap<String, Option<u32>>,
+    /// Lazily loaded bundled faces keyed by relative resource path and, for a
+    /// face that declares a weight range, the `wght` value it was loaded at.
+    bundled_face_ids: FastHashMap<(String, u16), Option<u32>>,
     /// Lazily resolved `(stack_idx, italic, weight)` face indices for custom stacks.
     custom_resolved: FastHashMap<(u16, bool, u16), u32>,
     sized: FastHashMap<FontId, CtFont>,
@@ -167,21 +168,33 @@ impl Fonts {
             };
             slant_penalty + dist
         })?;
-        let source = best.source.clone();
-        if let Some(cached) = self.bundled_face_ids.get(&source) {
+        // A face declared over a weight range is a variable font: CSS picks the
+        // nearest weight in the range and sets the `wght` axis to it.
+        let axis =
+            (best.weight_max > best.weight).then(|| want_w.clamp(best.weight, best.weight_max));
+        let key = (best.source.clone(), axis.unwrap_or(0));
+        if let Some(cached) = self.bundled_face_ids.get(&key) {
             return cached.map(FontId);
         }
         let loaded = CtFont::main_bundle_resources_dir().and_then(|res| {
-            let rel = source.trim_start_matches("./").trim_start_matches('/');
-            let full = res.join(rel);
-            let bytes = std::fs::read(&full).ok()?;
-            let font = CtFont::from_bytes(&bytes, 16.)?;
-            let ps = font.postscript_name();
-            let id = self.push(if ps.is_empty() { source.clone() } else { ps }, font);
-            Some(id.0)
+            let rel = key.0.trim_start_matches("./").trim_start_matches('/');
+            let bytes = std::fs::read(res.join(rel)).ok()?;
+            Some(self.load_bundled_face(&key.0, &bytes, axis)?.0)
         });
-        self.bundled_face_ids.insert(source, loaded);
+        self.bundled_face_ids.insert(key, loaded);
         loaded.map(FontId)
+    }
+
+    fn load_bundled_face(
+        &mut self,
+        source: &str,
+        bytes: &[u8],
+        axis: Option<u16>,
+    ) -> Option<FontId> {
+        let face = CtFont::from_bytes(bytes, 16.)?;
+        let font = axis.and_then(|w| face.with_weight_axis(w)).unwrap_or(face);
+        let ps = font.postscript_name();
+        Some(self.push(if ps.is_empty() { source.into() } else { ps }, font))
     }
 
     /// Match a font by PostScript or family name via Core Text, returning its catalogue `FontId`
@@ -468,3 +481,7 @@ impl Fonts {
         metrics
     }
 }
+
+#[cfg(test)]
+#[path = "fonts_tests.rs"]
+mod tests;

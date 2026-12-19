@@ -528,10 +528,42 @@ impl CtFont {
             } else {
                 CfDictionary::new(&[weight])
             };
-            let attrs =
-                CfDictionary::new(&[(Ref::constant(kCTFontTraitsAttribute), traits.object())]);
+            self.with_attributes(kCTFontTraitsAttribute, traits.object())
+        }
+        .expect("a styled system font")
+    }
+    /// This variable face at a CSS `wght` axis value (OpenType `fvar`).
+    pub(crate) fn with_weight_axis(&self, weight: u16) -> Option<Self> {
+        let (axis, value) = (i32::from_be_bytes(*b"wght"), f64::from(weight));
+        // SAFETY: each number copies one value of the kind passed.
+        unsafe {
+            let tag = CfNumber::own(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberSInt32Type,
+                (&raw const axis).cast(),
+            ))?;
+            let value = CfNumber::own(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberFloat64Type,
+                (&raw const value).cast(),
+            ))?;
+            let variation = CfDictionary::new(&[(tag.object(), value.object())]);
+            self.with_attributes(kCTFontVariationAttribute, variation.object())
+        }
+    }
+    /// A copy of this face at its size with one descriptor attribute.
+    ///
+    /// # Safety
+    /// `key` is a Core Text font descriptor attribute and `value` is of the type it takes.
+    unsafe fn with_attributes(&self, key: CFTypeRef, value: Ref<'_>) -> Option<Self> {
+        // SAFETY: the dictionary retains its objects; the descriptor is live
+        // through the copy and released once. A zero size preserves the size.
+        unsafe {
+            let attrs = CfDictionary::new(&[(Ref::constant(key), value)]);
             let desc = CTFontDescriptorCreateWithAttributes(attrs.0.as_ptr());
-            assert!(!desc.is_null(), "a font descriptor");
+            if desc.is_null() {
+                return None;
+            }
             let font = Self::own(CTFontCreateCopyWithAttributes(
                 self.0.as_ptr(),
                 0.,
@@ -539,7 +571,7 @@ impl CtFont {
                 desc,
             ));
             CFRelease(desc);
-            font.expect("a styled system font")
+            font
         }
     }
     /// The system's emphasized interface font.

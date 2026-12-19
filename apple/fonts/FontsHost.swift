@@ -302,11 +302,26 @@ final class CustomFontsHost {
     return nil
   }
 
+  /// A variable face set to the CSS weight on its `wght` axis; Core Text clamps the value to the
+  /// axis's range. `nil` for a face without the axis, whose weight comes from its bold trait.
+  private static func weightAxis(_ font: CTFont, size: CGFloat, weight: UInt32) -> CTFont? {
+    let tag = NSNumber(value: UInt32(0x7767_6874))  // 'wght'
+    let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] ?? []
+    guard axes.contains(where: { $0[kCTFontVariationAxisIdentifierKey] as? NSNumber == tag })
+    else { return nil }
+    let value = NSNumber(value: weight == 0 ? 400 : weight)
+    let desc = CTFontDescriptorCreateWithAttributes(
+      [kCTFontVariationAttribute: [tag: value]] as CFDictionary)
+    return CTFontCreateCopyWithAttributes(font, size, nil, desc)
+  }
+
   private func applyCTTraits(_ font: CTFont, size: CGFloat, weight: UInt32, slant: UInt32) -> CTFont
   {
+    let varied = Self.weightAxis(font, size: size, weight: weight)
+    let font = varied ?? font
     var mask: CTFontSymbolicTraits = []
     if slant == 1 { mask.insert(.traitItalic) }
-    if weight >= 600 { mask.insert(.traitBold) }
+    if weight >= 600 && varied == nil { mask.insert(.traitBold) }
     guard !mask.isEmpty else { return font }
     return CTFontCreateCopyWithSymbolicTraits(font, size, nil, mask, mask) ?? font
   }
@@ -441,9 +456,11 @@ final class CustomFontsHost {
 
   private func applyTraits(to font: UIFont, size: CGFloat, weight: UInt32, slant: UInt32) -> UIFont
   {
+    let varied = Self.weightAxis(font, size: size, weight: weight) as UIFont?
+    let font = varied ?? font
     var traits = font.fontDescriptor.symbolicTraits
     if slant == 1 { traits.insert(.traitItalic) }
-    if weight >= 600 { traits.insert(.traitBold) }
+    if weight >= 600 && varied == nil { traits.insert(.traitBold) }
     if traits != font.fontDescriptor.symbolicTraits,
       let desc = font.fontDescriptor.withSymbolicTraits(traits)
     {
