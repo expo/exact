@@ -194,5 +194,8 @@ func exact_session_update_owner(
   precondition(!host.reportRoute(owner, content: other))
   precondition(host.samples.last!.safe_area.top == 17)
   precondition(host.takes == 2 && host.refreshed == [owner.node, owner.node])
+  precondition(host.reportRoute(owner, content: nil))
+  precondition(!host.reportRoute(owner, content: nil))
+  precondition(host.takes == 2 && host.refreshed == [owner.node, owner.node, owner.node])
 }
 MainActor.assumeIsolated { checkDelivery() }
