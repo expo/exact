@@ -184,7 +184,7 @@ impl Forest {
             [Value::List(reply), Value::List(places), _, _, Value::List(raw_runs)] => {
                 let row = &p.regions[region as usize];
                 let old_len = kept.unique_len(false)?;
-                if !Items::ptr_eq(&items, reply) || !own_item_only(p.code(row.key)) {
+                if !Items::ptr_eq(&items, reply) || !own_item_only(&p.code_at(row.key)) {
                     return None;
                 }
                 if raw_runs.len() % 3 != 0 {
@@ -206,6 +206,7 @@ impl Forest {
                     return None;
                 }
                 let mut keyed = Vec::with_capacity(places.len());
+                let mut scratch = Default::default();
                 for place in places.iter() {
                     let index = place.as_number()? as usize;
                     let item = items.get(index)?;
@@ -213,9 +214,9 @@ impl Forest {
                         frame: Item::row(scope, Some(region), item, index),
                         beyond: Default::default(),
                     };
-                    let raw = key.run(p, &mut frame).ok()?;
+                    let raw = key.run_with(&mut scratch, p, &mut frame).ok()?;
                     debug_assert!(!frame.beyond.get(), "a key read beyond its item");
-                    let identity = crate::typed(key.return_pc(), raw.clone()).ok()?;
+                    let identity = crate::typed(key.return_pc(), &raw).ok()?;
                     let collides_survivor = kept.identity_index(&identity).is_some_and(|old_idx| {
                         runs.iter()
                             .any(|&(o, _, l)| old_idx >= o && old_idx < o + l)

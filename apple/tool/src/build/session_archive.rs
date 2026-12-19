@@ -8,6 +8,7 @@ pub(super) struct SessionArchive {
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub select_control: bool,
+    pub switch_control: bool,
     pub key_routes: bool,
     pub wall_clock: bool,
     pub development: bool,
@@ -42,6 +43,7 @@ impl SessionArchive {
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             select_control: crate::selection::select_control(plan, false, false),
+            switch_control: crate::selection::switch_control(plan, false, false),
             key_routes: crate::selection::window_keys(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
         };
@@ -71,6 +73,7 @@ impl SessionArchive {
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
             (self.select_control, "-select", "exact_select_control"),
+            (self.switch_control, "-switch", "exact_switch_control"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
         ] {
             if needed {

@@ -262,6 +262,19 @@ pub fn physical(name: &str, writing: exact_layout::Writing) -> Option<String> {
     Some(format!("{prefix}{physical}"))
 }
 
+fn grid_placement(name: &str) -> bool {
+    matches!(
+        name,
+        "grid-area"
+            | "grid-column"
+            | "grid-row"
+            | "grid-column-start"
+            | "grid-column-end"
+            | "grid-row-start"
+            | "grid-row-end"
+    )
+}
+
 fn grid_line(value: &str) -> bool {
     let max = exact_layout_grid::MAX_GRID_TRACKS as u32;
     let parts = words(value);
@@ -370,8 +383,7 @@ fn canonical_value(name: &str, value: &str) -> String {
                 })
                 .collect()
         }
-        "grid-area" | "grid-column" | "grid-row" | "grid-column-start" | "grid-column-end"
-        | "grid-row-start" | "grid-row-end" => value
+        _ if grid_placement(name) => value
             .split('/')
             .map(|edge| {
                 edge.split_ascii_whitespace()
@@ -393,15 +405,32 @@ fn canonical_value(name: &str, value: &str) -> String {
     }
 }
 
-pub fn expand_static(name: &str, value: &str) -> Result<Declarations, String> {
+fn size_property(name: &str) -> bool {
     let dimension = name
         .strip_prefix("min-")
         .or_else(|| name.strip_prefix("max-"))
         .unwrap_or(name);
-    if matches!(dimension, "width" | "height" | "inline-size" | "block-size") {
-        // Chromium drops the unsupported fallback before the cascade, even
-        // when it is important. Scripted assignments have separate validation.
-        if value.eq_ignore_ascii_case("-moz-available") {
+    matches!(dimension, "width" | "height" | "inline-size" | "block-size")
+}
+
+pub fn expand_static(name: &str, value: &str) -> Result<Declarations, String> {
+    if grid_placement(name) {
+        // A bare span invalidates the entire declaration before the cascade.
+        // An unresolved substitution on another edge still needs validation.
+        let mut edges = value.split('/').map(|edge| edge.trim_matches(space));
+        let bare = |edge: &str| edge.eq_ignore_ascii_case("span");
+        if edges.clone().any(bare)
+            && edges.all(|edge| bare(edge) || grid_line(&edge.to_ascii_lowercase()))
+        {
+            return Ok(Vec::new());
+        }
+    }
+    if size_property(name) {
+        // Property names such as max-width are not sizing keywords.
+        // Drop invalid declarations before comparing priorities.
+        if size_property(&value.to_ascii_lowercase())
+            || value.eq_ignore_ascii_case("-moz-available")
+        {
             return Ok(Vec::new());
         }
         if value.eq_ignore_ascii_case("-webkit-fill-available") {
@@ -686,7 +715,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
     let valid = match name {
         "display" => one_of(
             value,
-            "none block flow-root inline inline-block flex inline-flex grid inline-grid contents",
+            "none block flow-root inline inline-block flex inline-flex grid inline-grid table contents",
         ),
         "position" => one_of(value, "static relative absolute fixed sticky"),
         "writing-mode" => {
@@ -697,6 +726,10 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         }
         "margin-trim" => margin_trim(value).is_ok(),
         "box-sizing" => one_of(value, "border-box content-box"),
+        "border-spacing" => {
+            (1..=2).contains(&words.len())
+                && words.iter().all(|s| dimension(s).is_some_and(|(v, unit)| v >= 0. && unit != "%"))
+        }
         "direction" => one_of(value, "ltr rtl"),
         "float" => one_of(value, "none left right inline-start inline-end"),
         "clear" => one_of(value, "none left right both inline-start inline-end"),
@@ -740,7 +773,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         "align-self" => alignment(value, "self-start self-end", "auto baseline"),
         "justify-items" => alignment(value, "self-start self-end left right", "baseline"),
         "justify-self" => alignment(value, "self-start self-end left right", "auto baseline"),
-        "grid-template-rows" | "grid-template-columns" => tracks(value, true),
+        "grid-template-rows" | "grid-template-columns" => value == "subgrid" || tracks(value, true),
         "grid-template-areas" => parse_grid_template_areas(value).is_some(),
         "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end" => {
             grid_line(value)
@@ -777,6 +810,8 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         ),
         "overflow-wrap" => one_of(value, "normal anywhere break-word"),
         "text-align" => one_of(value, "start end left right center justify"),
+        "text-orientation" => one_of(value, "mixed sideways"),
+        "caption-side" => one_of(value, "top bottom"),
         "vertical-align" => one_of(value, "baseline top bottom"),
         "background" | "background-color" | "color" => color(value),
         "content" => matches!(value, "''" | "\"\"" | "none" | "normal"),
@@ -914,20 +949,46 @@ pub struct Units {
     pub ahem: bool,
 }
 
+pub fn viewport_unit_px(unit: &str) -> Option<f32> {
+    let [width, height] = crate::VIEWPORT;
+    Some(match unit {
+        "px" => 1.,
+        "vw" => width / 100.,
+        "vh" => height / 100.,
+        "vmin" => width.min(height) / 100.,
+        "vmax" => width.max(height) / 100.,
+        _ => return None,
+    })
+}
+
 impl Units {
+    pub fn border_spacing(self, value: &str) -> Result<[f32; 2], String> {
+        let words = words(value);
+        let resolve = |s| -> Result<f32, String> {
+            let (n, unit) = dimension(s).ok_or("border-spacing")?;
+            let px = self.px(n, unit)?;
+            if px.fract() != 0. {
+                return Err("border-spacing".into());
+            }
+            Ok(px)
+        };
+        let across = resolve(words[0])?;
+        let down = words
+            .get(1)
+            .map(|s| resolve(s))
+            .transpose()?
+            .unwrap_or(across);
+        Ok([across, down])
+    }
+
     fn scale(self, unit: &str) -> Result<f32, String> {
         Ok(match unit {
-            "px" => 1.,
             "em" => self.em,
             "rem" => self.rem,
             "ch" if self.ahem => self.em,
             "ex" if self.ahem => self.em * 0.8,
             "ch" | "ex" => return Err("font".into()),
-            "vw" => crate::VIEWPORT[0] / 100.,
-            "vh" => crate::VIEWPORT[1] / 100.,
-            "vmin" => crate::VIEWPORT[0].min(crate::VIEWPORT[1]) / 100.,
-            "vmax" => crate::VIEWPORT[0].max(crate::VIEWPORT[1]) / 100.,
-            _ => return Err(format!("unit {unit}")),
+            _ => viewport_unit_px(unit).ok_or_else(|| format!("unit {unit}"))?,
         })
     }
 
