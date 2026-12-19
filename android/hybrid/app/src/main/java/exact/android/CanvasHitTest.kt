@@ -5,12 +5,6 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
-internal interface VideoTouch {
-    val accessibilityView: android.view.View? get() = null
-    fun hitsBar(fromBottomDp: Float): Boolean
-    fun tap()
-}
-
 internal data class CanvasHitResult(
     var pressableId: Int = 0,
     var pressableGen: Int = 0,

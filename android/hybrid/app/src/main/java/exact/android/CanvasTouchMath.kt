@@ -333,6 +333,12 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
     return reportOffset != before
 }
 
+internal interface VideoTouch {
+    val accessibilityView: android.view.View? get() = null
+    fun hitsBar(fromBottomDp: Float): Boolean
+    fun tap()
+}
+
 internal fun shouldFirePressOnUp(
     dragging: Boolean,
     downTargetId: Int,
