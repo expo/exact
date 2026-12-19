@@ -1006,6 +1006,19 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     let manifest = app.join("app.json");
     fs::write(&manifest, r#"{"worlds":{"world":"game"}}"#).unwrap();
     assert!(stage(&plan).unwrap_err().contains("command.openURL"));
+    for schemes in [
+        r#""sms""#,
+        r#"["sms",1]"#,
+        r#"["sms","1chat"]"#,
+        r#"["sms","é"]"#,
+        r#"["sms","bad:"]"#,
+    ] {
+        let json = format!(r#"{{"open_url":{{"schemes":{schemes}}}}}"#);
+        fs::write(&manifest, json).unwrap();
+        let error = stage(&plan).unwrap_err();
+        assert!(error.contains("open_url.schemes"), "{schemes}: {error}");
+        assert!(!out.exists());
+    }
     fs::write(&manifest, r#"{"open_url":{"schemes":["editor","sms"]}}"#).unwrap();
     let hello = contract::compile_path(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract"),
@@ -1016,7 +1029,7 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     fs::write(
         &manifest,
         r#"{
-        "open_url":{"schemes":["editor","sms"]},
+        "open_url":{"schemes":["Editor","sms","Tool+v2.alpha-beta"]},
         "protocol_handlers":[
             {"protocol":"own+app","url":"/item?url=%s"},
             {"protocol":"archive","url":"/item?url=%s","distribution_only":true}
@@ -1027,6 +1040,7 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     stage(&plan).unwrap();
     let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
     assert!(grants.contains("\"editor\"") && grants.contains("\"sms\""));
+    assert!(grants.contains("\"tool+v2.alpha-beta\""));
     let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(grants.contains("\"own+app\"") && !grants.contains("archive"));
     assert!(xml.contains("android:scheme=\"own+app\""));

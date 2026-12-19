@@ -1,4 +1,4 @@
-//! Project the scene into GTK widgets. Signal closures are bound to one shown target.
+//! Project the scene into GTK widgets. Each activation belongs to one shown target.
 pub(super) mod aim;
 use super::*;
 use exact_scene::{state, Role};
@@ -145,8 +145,9 @@ glib::wrapper! {
 
 #[derive(Default)]
 struct PressableData {
+    click: std::cell::OnceCell<Box<dyn Fn(&Button)>>,
     fill: Cell<u32>,
-    caption: RefCell<Option<(String, pango::AttrList)>>,
+    caption: RefCell<Option<(String, pango::AttrList, Option<text::Run>)>>,
 }
 
 #[glib::object_subclass]
@@ -154,16 +155,28 @@ impl ObjectSubclass for PressableData {
     const NAME: &'static str = "ExactDesktopPressable";
     type Type = Pressable;
     type ParentType = Button;
+
+    // The app draws the face. Keep native hover rules off this class.
+    fn class_init(class: &mut Self::Class) {
+        class.set_css_name("exact-pressable");
+    }
 }
 
 impl ObjectImpl for PressableData {}
-impl ButtonImpl for PressableData {}
+impl ButtonImpl for PressableData {
+    fn clicked(&self) {
+        self.parent_clicked();
+        if let Some(click) = self.click.get() {
+            click(self.obj().upcast_ref());
+        }
+    }
+}
 impl WidgetImpl for PressableData {
     #[allow(deprecated)]
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        let w = self.obj();
         let rgba = self.fill.get();
         if rgba & 255 != 0 {
-            let w = self.obj();
             let [r, g, b, a] = rgba.to_be_bytes().map(|v| f32::from(v) / 255.);
             snapshot.append_color(
                 &gdk::RGBA::new(r, g, b, a),
@@ -173,10 +186,9 @@ impl WidgetImpl for PressableData {
         self.parent_snapshot(snapshot);
         // Rows can leave the list before GTK draws them. Shape text only here.
         let caption = self.caption.borrow();
-        let Some((text, attrs)) = caption.as_ref() else {
+        let Some((text, attrs, _)) = caption.as_ref() else {
             return;
         };
-        let w = self.obj();
         let layout = w.create_pango_layout(Some(text));
         layout.set_attributes(Some(attrs));
         layout.set_ellipsize(pango::EllipsizeMode::End);
@@ -215,13 +227,14 @@ impl Pressable {
         if self.child().is_some() {
             self.set_child(None::<&Widget>);
         }
-        let attrs = text::attrs(c);
-        if !caption
-            .borrow()
-            .as_ref()
-            .is_some_and(|(s, a)| *s == c.title && *a == attrs)
-        {
-            caption.replace(Some((c.title.clone(), attrs)));
+        let run = c.runs.first().filter(|_| c.runs.len() == 1).copied();
+        let attrs = std::cell::OnceCell::new();
+        if !caption.borrow().as_ref().is_some_and(|(title, list, old)| {
+            *title == c.title
+                && (run.is_some() && run == *old || list == attrs.get_or_init(|| text::attrs(c)))
+        }) {
+            let attrs = attrs.into_inner().unwrap_or_else(|| text::attrs(c));
+            caption.replace(Some((c.title.clone(), attrs, run)));
             self.queue_draw();
         }
         true
@@ -412,6 +425,7 @@ struct GroupData {
     #[cfg(feature = "glass-trial")]
     surface: Cell<glass::Surface>,
     passive: Cell<bool>,
+    single: Cell<bool>,
 }
 
 #[glib::object_subclass]
@@ -496,14 +510,20 @@ pub(super) fn structure(role: Role) -> Option<Ar> {
     })
 }
 
+fn standalone_image(c: &Control) -> bool {
+    (c.graphic.is_some() || c.photo.is_some()) && !matches!(c.kind, Kind::Pressable | Kind::Button)
+}
+
+fn gesture_data(c: &Control) -> Option<&String> {
+    c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
+}
+
 fn role(c: &Control) -> Option<Ar> {
     #[cfg(feature = "canvas-trial")]
     if c.kind == Kind::Canvas {
         return Some(Ar::Group);
     }
-    if (c.graphic.is_some() || c.photo.is_some())
-        && !matches!(c.kind, Kind::Pressable | Kind::Button)
-    {
+    if standalone_image(c) {
         return Some(Ar::Img);
     }
     Some(match c.role {
@@ -641,24 +661,32 @@ pub(super) fn editor(w: &Widget) -> Option<TextView> {
     w.downcast_ref::<ScrolledWindow>()?.child()?.downcast().ok()
 }
 
-#[derive(Default)]
-pub(super) struct Siblings {
-    first: Option<Widget>,
-    pub tail: Vec<Widget>,
-}
+pub(super) type Siblings = HashMap<Fixed, (Widget, Vec<Widget>)>;
 
-impl Siblings {
-    pub fn push(&mut self, widget: Widget) {
-        if self.first.is_none() {
-            self.first = Some(widget);
-        } else {
-            self.tail.push(widget);
+// A lone bare button has no projected descendants to retire. If a later
+// sibling arrives this frame, the button still heads the physical children.
+pub(super) fn record(order: &mut Siblings, parent: &Fixed, child: &Widget) {
+    if let Some(group) = parent.downcast_ref::<Group>() {
+        let only = &group.imp().single;
+        if only.take() {
+            order.insert(parent.clone(), (parent.first_child().unwrap(), Vec::new()));
+        } else if child.is::<Pressable>()
+            && child.next_sibling().is_none()
+            && parent.first_child().as_ref() == Some(child)
+        {
+            only.set(true);
+            return;
         }
+    }
+    if let Some((_, rest)) = order.get_mut(parent) {
+        rest.push(child.clone());
+    } else {
+        order.insert(parent.clone(), (child.clone(), Vec::new()));
     }
 }
 
 pub(super) fn restack<'a>(
-    siblings: HashMap<Fixed, Siblings>,
+    siblings: Siblings,
     retired: impl IntoIterator<Item = &'a Widget, IntoIter: Clone>,
     root: &gtk4::Overlay,
     editors: &Editors,
@@ -672,25 +700,17 @@ pub(super) fn restack<'a>(
         if flags.is_empty() {
             continue;
         }
-        let mut ancestor = gone.parent();
-        while let Some(widget) = ancestor {
-            if let Some(parent) = widget.downcast_ref::<Fixed>() {
-                if siblings.contains_key(parent) {
-                    *pending.entry(parent.clone()).or_insert(Flags::empty()) |= flags;
-                    break;
-                }
-            }
-            ancestor = widget.parent();
+        if let Some(parent) = std::iter::successors(gone.parent(), WidgetExt::parent)
+            .filter_map(|w| w.downcast::<Fixed>().ok())
+            .find(|parent| siblings.contains_key(parent))
+        {
+            *pending.entry(parent).or_insert(Flags::empty()) |= flags;
         }
     }
     for (parent, flags) in pending {
         if flags == Flags::PRELIGHT {
-            parent.layout_manager().unwrap().allocate(
-                &parent,
-                parent.width(),
-                parent.height(),
-                parent.baseline(),
-            );
+            let layout = parent.layout_manager().unwrap();
+            layout.allocate(&parent, parent.width(), parent.height(), parent.baseline());
         }
     }
     for gone in retired {
@@ -698,16 +718,14 @@ pub(super) fn restack<'a>(
         let parent = gone.parent();
         if parent.as_ref() == Some(root.upcast_ref()) {
             root.remove_overlay(gone);
-            continue;
-        }
-        if let Some(parent) = parent.and_downcast::<Fixed>() {
+        } else if let Some(parent) = parent.and_downcast::<Fixed>() {
             parent.remove(gone);
         }
     }
     // A departing sibling can make every following child look out of order.
-    for (container, children) in siblings {
+    for (container, (first, children)) in siblings {
         let mut previous = None;
-        for child in children.first.iter().chain(&children.tail) {
+        for child in std::iter::once(&first).chain(&children) {
             if child.prev_sibling().as_ref() != previous {
                 child.insert_after(&container, previous);
             }
@@ -909,13 +927,11 @@ impl Editors {
 
 impl Native {
     pub fn container(&self) -> &Fixed {
-        if let Some(scroll) = &self.scroll {
-            &scroll.content
-        } else if let Some(child) = &self.content {
-            child
-        } else {
-            self.widget.downcast_ref().unwrap()
-        }
+        self.scroll
+            .as_ref()
+            .map(|scroll| &scroll.content)
+            .or(self.content.as_ref())
+            .unwrap_or_else(|| self.widget.downcast_ref().unwrap())
     }
 
     pub fn reusable(&self, c: &Control) -> bool {
@@ -935,14 +951,11 @@ impl Native {
         let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
-            && self.dataset.as_ref() == c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
+            && self.dataset.as_ref() == gesture_data(c)
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
             && self.kind == c.kind
             && self.role == c.role
-            && ((c.photo.is_some() || c.graphic.is_some())
-                && !canvas
-                && !matches!(c.kind, Kind::Pressable | Kind::Button))
-                == self.widget.is::<DrawingArea>()
+            && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
@@ -1014,11 +1027,7 @@ impl Native {
             }
             #[cfg(feature = "reader-trial")]
             Kind::WebView => reader.as_ref().unwrap().widget(),
-            _ if (c.photo.is_some() || c.graphic.is_some())
-                && !matches!(c.kind, Kind::Pressable | Kind::Button) =>
-            {
-                DrawingArea::new().upcast()
-            }
+            _ if standalone_image(c) => DrawingArea::new().upcast(),
             Kind::Scroll => scroll.as_ref().unwrap().window.clone().upcast(),
             Kind::Field if c.multiline => {
                 let field = hints::new();
@@ -1083,14 +1092,9 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                // The app draws the face. Avoid matching native hover rules on
-                // each pointer crossing, but keep the keyboard focus indicator.
                 let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
-                    let button: Button = glib::Object::builder::<Pressable>()
-                        .property("css-name", "exact-pressable")
-                        .property("has-frame", false)
-                        .build()
-                        .upcast();
+                    let button: Button = glib::Object::new::<Pressable>().upcast();
+                    button.set_has_frame(false);
                     let style = button_focus.get_or_init(|| {
                         let style = gtk4::CssProvider::new();
                         style.load_from_string(
@@ -1119,7 +1123,7 @@ impl Native {
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
-                button.connect_clicked(move |_button| {
+                let click = move |_button: &Button| {
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
                         return link.activate(_button, target, &tx);
@@ -1129,7 +1133,12 @@ impl Native {
                         None => Action::Press(target),
                     };
                     let _ = tx.send(action);
-                });
+                };
+                if let Some(bare) = button.downcast_ref::<Pressable>() {
+                    bare.imp().click.get_or_init(|| Box::new(click));
+                } else {
+                    button.connect_clicked(click);
+                }
                 button.upcast()
             }
         };
@@ -1171,12 +1180,7 @@ impl Native {
             drawing: raster::Drawing::default(),
             parent: c.parent,
             pose: None,
-            dataset: c
-                .meta
-                .dataset
-                .as_ref()
-                .filter(|_| c.meta.has_gesture)
-                .cloned(),
+            dataset: gesture_data(c).cloned(),
             kind: c.kind,
             menu: c.menu.clone(),
             #[cfg(all(feature = "commands", feature = "origin"))]
@@ -1200,6 +1204,7 @@ impl Native {
             #[cfg(feature = "glass-trial")]
             glass::apply(group, c);
             group.imp().passive.set(c.passive);
+            group.imp().single.set(false);
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if c.passive && !c.meta.height_owner {
                 gtk4::Overflow::Visible
@@ -1293,11 +1298,14 @@ impl Native {
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
-        if c.sticky.is_some() {
-            w.add_css_class("background");
-        } else {
-            w.remove_css_class("background");
-        }
+        let class = |name: &str, on| {
+            if on {
+                w.add_css_class(name)
+            } else {
+                w.remove_css_class(name)
+            }
+        };
+        class("background", c.sticky.is_some());
         w.set_size_request(c.rect.w, c.rect.h);
         #[cfg(feature = "reader-trial")]
         if let Some(reader) = &mut self.reader {
@@ -1309,10 +1317,7 @@ impl Native {
         } else {
             &c.name
         };
-        w.update_state(&[
-            State::Hidden(c.hidden),
-            State::Busy(c.state & state::BUSY != 0),
-        ]);
+        content::set_flags(w, c.hidden, c.state & state::BUSY != 0);
         // GTK 4.14 collapses several distinct roles in the AT-SPI bridge.
         // Changing a region's name must not replace the editors it contains.
         match c.role {
@@ -1361,16 +1366,8 @@ impl Native {
             }
             _ => {}
         }
-        for (class, on) in [
-            ("suggested-action", selected || checked || pressed),
-            ("destructive-action", c.meta.destructive),
-        ] {
-            if on {
-                w.add_css_class(class)
-            } else {
-                w.remove_css_class(class)
-            }
-        }
+        class("suggested-action", selected || checked || pressed);
+        class("destructive-action", c.meta.destructive);
         #[cfg(feature = "commands")]
         if let (Some(picker), Some(field)) = (&self.picker, &c.picker) {
             picker.update(c, field);
@@ -1383,10 +1380,8 @@ impl Native {
             self.applying.set(false);
         }
         if pressable.is_some_and(|button| button.update_caption(c)) {
-            w.update_property(&[Property::Label(name)]);
-            return;
-        }
-        if c.kind == Kind::Button
+            // The button draws this caption itself. It still needs its name below.
+        } else if c.kind == Kind::Button
             && !c.title.is_empty()
             && (c.symbol.is_some() || c.graphic.is_some())
         {
@@ -1479,14 +1474,11 @@ impl Native {
             if let Some(icon) = c.symbol {
                 button.set_icon_name(icon);
             } else {
-                let text = button
-                    .child()
-                    .and_then(|child| child.downcast::<Label>().ok())
-                    .unwrap_or_else(|| {
-                        let text = label(gtk4::Align::Center);
-                        button.set_child(Some(&text));
-                        text
-                    });
+                let text = button.child().and_downcast::<Label>().unwrap_or_else(|| {
+                    let text = label(gtk4::Align::Center);
+                    button.set_child(Some(&text));
+                    text
+                });
                 text.set_text(&c.title);
                 text::apply(&text, c);
             }
@@ -1495,6 +1487,6 @@ impl Native {
             text::apply(text, c);
         }
         // Setting a label's text can replace its accessible name.
-        w.update_property(&[Property::Label(name)]);
+        content::set_name(w, name);
     }
 }
