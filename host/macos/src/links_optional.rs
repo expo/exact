@@ -9,6 +9,35 @@ use crate::links::swift_link;
 use contract_types::url::{allowed_schemes, UrlSink};
 
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
+    if selected.wheel {
+        swift.push_str(
+            r#"class MacTextBase: SceneIdentifiedView {
+  var wheelNode: UInt32?
+  var acceptsWheel: Bool { wheelNode != nil && NSApp?.currentEvent?.type == .scrollWheel }
+}
+@MainActor func applyMacTextWheel(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {
+  guard let text = view as? SceneTextView else { return }
+  let row: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
+  text.wheelNode = (row?.wheel ?? 0) != 0 && snapshotEffectRow(snapshot, id)?.interactive != 0 ? id : nil
+}
+"#,
+        );
+    } else {
+        swift.push_str(
+            r#"typealias MacTextBase = SceneIdentifiedView
+extension SceneTextView {
+  @inline(__always) var acceptsWheel: Bool { false }
+}
+"#,
+        );
+        if !selected.pointer {
+            return;
+        }
+        swift.push_str("@inline(__always) func applyMacTextWheel(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}\n");
+        if selected.history_swipe {
+            swift.push_str("extension SceneTextView { var wheelNode: UInt32? { nil } }\n");
+        }
+    }
     if !selected.wheel && !selected.history_swipe {
         swift.push_str(r#"struct MacWheelInput {
   @inline(__always) func route(_ host: SessionView, _ event: NSEvent, _ window: NSWindow?) -> Bool { false }
@@ -733,10 +762,10 @@ struct AppRouteOwners {
   var backAllowed: Bool { false }
   var backRoute: UInt32? { nil }
   @inline(__always) func contains(_ node: UInt32) -> Bool { false }
+  @inline(__always) func hides(_ node: UInt32) -> Bool { false }
   @inline(__always) func update(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) -> Set<UInt32> { [] }
 }
 extension SessionView {
-  @inline(__always) func syncEntryVisibility(in snapshot: Snapshot) {}
   @inline(__always) func performNavigationBack() -> Bool { false }
 }
 "#,

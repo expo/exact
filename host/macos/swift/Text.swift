@@ -551,7 +551,7 @@ struct MacLabel: Hashable {
 }
 
 // Drawing uses the retained label so scrolling never needs a snapshot read.
-final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
+final class SceneTextView: MacTextBase, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   var backgroundTransition = MacBackground()
   private(set) var label: MacLabel?
@@ -707,10 +707,9 @@ final class SceneTextView: SceneIdentifiedView, MacBorderSurface {
     if macCoreOffMain || scale != cachedScale { invalidateImage() }
   }
 
-  var wheelNode: UInt32?
   override func hitTest(_ point: NSPoint) -> NSView? {
     if let link = inlineHits.link(in: self, at: point) { return link }
-    if wheelNode != nil, NSApp?.currentEvent?.type == .scrollWheel { return super.hitTest(point) }
+    if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
