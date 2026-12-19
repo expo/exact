@@ -250,6 +250,7 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
     let bytes = exact_vector::bake(&p).unwrap();
     assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 5);
     assert_eq!(bytes, exact_vector::bake_uikit(&p).unwrap());
+    assert_eq!(bytes, exact_vector::bake_android(&p).unwrap());
     let fixture = include_str!("../../apps/apple-vectors/app.contract");
     let exported = fixture.replace("path d=", "path clip-rule=\"evenodd\" d=");
     assert_ne!(fixture, exported);
@@ -294,6 +295,7 @@ fn paint_only_catalogues_refuse_each_bound_shape_property() {
         .unwrap();
         exact_vector::bake_uikit(&p).expect(shape);
         let refusal = exact_vector::bake(&p).expect_err(shape);
+        assert_eq!(refusal, exact_vector::bake_android(&p).expect_err(shape));
         assert!(
             refusal.contains(&format!("a dynamic {property};")) && refusal.contains("literal"),
             "{shape}: {refusal}"
