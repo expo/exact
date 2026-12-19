@@ -50,6 +50,7 @@ pub(crate) enum Attachment {
     LayoutPan,
     Gesture,
     Reorder,
+    Window,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lowered {
@@ -116,7 +117,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
         E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
-        E::Beforeunload => Disposition::Refused("beforeunload needs its own web delivery mechanism"),
+        E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Wheel, attachment: Attachment::Listener }),
         E::Drop => Disposition::Refused("drop needs its own web delivery mechanism"),
         E::Resize => Disposition::Lowered(Lowered { dom: "resize", inline: false, carried: Carried::Resize, attachment: Attachment::Resize }),
@@ -685,6 +686,10 @@ fn runtime_for(
     }
     if pointers {
         out.push_str("if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}");
+    }
+    if rows.iter().any(|r| r.attachment == Attachment::Window) {
+        // The window outlives the node, so its listener goes once the node is gone.
+        out.push_str("if(row.event[1]==='Window'){const h=e=>{if(!n.isConnected){removeEventListener(row.event[0],h);return;}run(e)};addEventListener(row.event[0],h);return;}");
     }
     if kinds.contains(&EventKind::Intersect) {
         out.push_str("if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}");

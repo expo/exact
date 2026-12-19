@@ -137,6 +137,13 @@ test('wheel actions preserve units and cancel only handled zooms', async () => {
       }
       ready();
     })`);
+    // The page keeps itself open only while its zoom is changed.
+    const unload = () => evaluate(`(() => {
+      const event = new Event('beforeunload', {cancelable:true});
+      dispatchEvent(event);
+      return [event.defaultPrevented, document.querySelector('[data-testid=left]').textContent];
+    })()`);
+    expect(await unload()).toEqual([false, '1']);
     const send = async options => evaluate(`(() => {
       const event = new WheelEvent('wheel', {bubbles:true, cancelable:true, clientX:${point.x},
         clientY:${point.y}, deltaX:-0.5, deltaY:1.25, ...${JSON.stringify(options)}});
@@ -165,6 +172,7 @@ test('wheel actions preserve units and cancel only handled zooms', async () => {
     await call('Input.dispatchMouseEvent', {type:'mouseWheel', ...point, deltaX:0, deltaY:60});
     await evaluate('new Promise(done => { function moved(){if(scrollY>0)done();else requestAnimationFrame(moved)}moved() })');
     expect(await evaluate("document.querySelector('[data-testid=zoom]').textContent")).toBe('-224 8');
+    expect(await unload()).toEqual([true, '2']);
   } finally {
     await close();
   }
