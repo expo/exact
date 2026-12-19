@@ -108,7 +108,7 @@ func exact_session_update_owner(
   snapshot.generation += 1
   host.routeOwners.retainMounted(snapshot)
   retry()
-  precondition(update(nil) == nil)
+  precondition(update(nil) == nil && update(420) == nil)
   owner = snapshot.node(7)!
   host.routeOwners.mounts[owner.node] = .init(generation: owner.generation, pane: pane)
   precondition(update(420) == 1)
@@ -180,12 +180,18 @@ func exact_session_update_owner(
   retry()
   precondition(host.received.count == count + 3 && host.received.last! == nil)
 
-  // An inset change can refresh the clip without publishing a new scene.
+  // A session refusal must leave the same measurement eligible for delivery.
   outer.presenter = host.window
   host.routeOwners.mounts[owner.node] = .init(generation: owner.generation, pane: other)
+  host.result = -1
+  precondition(host.reportRoute(owner, content: other))
+  precondition(host.received.count == count + 4)
+  precondition(host.takes == 1 && host.refreshed == [owner.node])
   host.result = 1
   precondition(host.reportRoute(owner, content: other))
   precondition(host.takes == 2 && host.refreshed == [owner.node])
+
+  // An inset change can refresh the clip without publishing a new scene.
   host.result = 0
   other.additionalSafeAreaInsets.top = 17
   precondition(host.routeOwners.topInsetChanged(owner.node))
