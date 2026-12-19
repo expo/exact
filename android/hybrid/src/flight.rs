@@ -57,6 +57,31 @@ impl FlightState {
 }
 
 impl Session {
+    #[cfg(any(exact_android_open_url, exact_list_reveals))]
+    fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
+        use exact_core_engine::HostCommand::*;
+        let commands = match shown {
+            Some(ack) => self.engine.take_acknowledged_host_commands(ack),
+            None => self.engine.take_host_commands(),
+        };
+        #[cfg(exact_android_open_url)]
+        {
+            let epoch = self.engine.seen_auth_epoch();
+            if self.open_urls.0 != epoch {
+                self.open_urls = (epoch, Vec::new());
+            }
+        }
+        for command in commands {
+            match command {
+                #[cfg(exact_android_open_url)]
+                OpenUrl(url) => self.open_urls.1.push(url),
+                #[cfg(exact_list_reveals)]
+                Reveal(..) | RevealInsets(..) => self.reveals.push(command),
+                _ => {}
+            }
+        }
+    }
+
     /// Current publication flight state (`LLP 1247.000` D1).
     #[inline]
     pub fn flight_state(&self) -> FlightState {
@@ -137,6 +162,8 @@ impl Session {
             if self.engine.acknowledge(ack) != Verdict::Accepted {
                 return false;
             }
+            #[cfg(any(exact_android_open_url, exact_list_reveals))]
+            self.queue_commands(Some(ack));
         }
         self.flight = FlightState::Idle;
         self.need_whole_delta = false;
@@ -253,10 +280,14 @@ impl Session {
                         {
                             self.snapshot_auth_epoch = self.engine.seen_auth_epoch();
                         }
-                        chosen = Some(rev);
+                        chosen = Some((rev, ack));
                         break;
                     }
-                    Ok(None) => break,
+                    Ok(None) => {
+                        #[cfg(any(exact_android_open_url, exact_list_reveals))]
+                        self.queue_commands(None);
+                        break;
+                    }
                     Err(err) => {
                         self.error = err;
                         return None;
@@ -265,21 +296,8 @@ impl Session {
             }
             chosen
         };
-        let hdr = self.snapshot.header;
-        let ack = Acknowledgement::new(hdr.session, hdr.revision, hdr.generation);
-        #[cfg(exact_list_reveals)]
-        {
-            use exact_core_engine::HostCommand::{Reveal, RevealInsets};
-            // Present the addressed row and its window together. A mounted row can
-            // also be requested without any change to the scene.
-            self.reveals = match rev {
-                Some(_) => self.engine.take_acknowledged_host_commands(ack),
-                None => self.engine.take_host_commands(),
-            };
-            self.reveals
-                .retain(|c| matches!(c, Reveal(..) | RevealInsets(..)));
-        }
-        let Some(rev) = rev else {
+        let Some((rev, ack)) = rev else {
+            let hdr = self.snapshot.header;
             if self.roots.is_empty() {
                 return None;
             }
@@ -300,6 +318,8 @@ impl Session {
             self.loan(whole, true);
             return Some(&self.delta_buf);
         };
+        #[cfg(exact_list_reveals)]
+        self.engine.take_list_reveals(ack, &mut self.reveals);
         let renewed = self.engine_mut().take_renewed_views();
         #[cfg(all(exact_native, exact_dialogs))]
         {
