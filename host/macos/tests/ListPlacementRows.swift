@@ -1,5 +1,18 @@
 import AppKit
 
+extension SessionView {
+  /// Publish a placement request for `node`, as core's scene table carries it. Without an
+  /// epoch it follows every gesture the host began.
+  func publish(_ node: UInt32, kind: UInt32, total: Double = 0, epoch: UInt32 = .max) {
+    guard let snapshot else { return }
+    sequence += 1
+    let row = ExactSceneScrollPlacement(
+      node: node, sequence: sequence, input_epoch: epoch, kind: kind, run: kind == 1 ? run : 0,
+      total: Float(total))
+    snapshot.placements[node] = (snapshot.generation, row)
+  }
+}
+
 // The session records each answer and gesture notice as the host sends it.
 func appListPlaced(
   _ raw: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
@@ -285,6 +298,101 @@ MainActor.assumeIsolated {
   host.views.removeValue(forKey: 8)
   host.views[9] = list
   precondition(answers().isEmpty, "a recycled view answered for its old node")
+}
+
+// Let the worker finish the reader's last report before applying the
+// displacement in an older snapshot, even when the worker returns no scene.
+@MainActor func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool {
+  !host.workerBusy
+}
+
+MainActor.assumeIsolated {
+  enum Outcome: CaseIterable {
+    case returned, finalStep, lateStep, retained, refused, nextDrag, recycled
+  }
+  for outcome in Outcome.allCases {
+    let host = SessionView()
+    let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 0, 320, 200))
+    list.host = host
+    host.views[8] = list
+    host.rowCount = 400
+    let size = CGSize(width: 320, height: 8000)
+    func move(_ offset: CGFloat) { list.contentView.scrollToPosition(CGPoint(x: 0, y: offset)) }
+    func offset() -> Double { list.mainAxis().offset }
+    func retire() {
+      host.snapshot?.placements[8] = nil
+      host.snapshot?.header.revision += 1
+      list.updateExtent(size)
+    }
+    list.updateExtent(size)
+    move(1800)
+    host.flushMacScrollReports()
+    list.beginScrollGesture()
+    if outcome == .finalStep { move(1950) }
+    host.flushMacScrollReports()
+    host.anchorShift = 3040
+    list.updateExtent(size)
+    switch outcome {
+    case .returned:
+      move(2001)
+      host.enqueueMacScroll(list, allowQuiet: false, interactive: true)
+      host.flushMacScrollReports()
+      move(1800)
+    case .finalStep:
+      // Core started the correction at 1800, before the host received it.
+      move(2050)
+      host.onTake = { if host.changes.last == 2050 { retire() } }
+    default:
+      move(1840)
+    }
+    host.full = outcome == .refused
+    host.workerBusy = outcome != .finalStep
+    let reader = offset()
+    host.placed.removeAll()
+    list.finishScrollSettle()
+    host.onTake = nil
+    precondition(offset() == reader, "\(outcome) applied a stale displacement at \(offset())")
+    if outcome == .finalStep {
+      precondition(!list.isLiveScrolling && host.changes.last == reader)
+      continue
+    }
+    precondition(list.isLiveScrolling)
+    if host.full {
+      host.full = false
+      flushAppScrollReports(host)
+    }
+    precondition(host.changes.last == reader && host.reportModes.last == true)
+    switch outcome {
+    case .returned: retire()
+    case .lateStep:
+      move(2050)
+      host.onTake = { if host.changes.last == 2050 { retire() } }
+    case .nextDrag: list.beginScrollGesture()
+    case .recycled:
+      list.resetForRecycle(oldId: 8, newId: 9, host: host)
+      host.views.removeValue(forKey: 8)
+    default: break
+    }
+    host.workerBusy = false
+    let deadline = Date().addingTimeInterval(2)
+    repeat {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    } while list.isLiveScrolling && outcome != .nextDrag && Date() < deadline
+    host.onTake = nil
+    if outcome == .nextDrag {
+      precondition(list.isLiveScrolling && offset() == reader)
+    } else if outcome == .recycled {
+      precondition(!list.isLiveScrolling && host.placed.allSatisfy { $0.sequence == 0 })
+    } else {
+      let cancelled = outcome == .returned || outcome == .lateStep
+      let expected = outcome == .lateStep ? 2050 : (cancelled ? reader : reader + 3040)
+      precondition(
+        !list.isLiveScrolling && offset() == expected, "\(outcome) rested at \(offset())")
+      host.flushMacScrollReports()
+      let replies = host.placed.filter { $0.sequence != 0 }
+      precondition(replies.count == (cancelled ? 0 : 1))
+    }
+  }
 }
 
 enum ScenePresentation: UInt32 { case inspector = 1 }

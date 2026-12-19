@@ -170,6 +170,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         stripReader.cancel()
       } else {
         wheelLive = false
+        pendingRest = nil
         settleTimer?.invalidate()
         settleTimer = nil
         knob = nil
@@ -236,6 +237,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   private var quietReveal = false
   private var wheelLive = false
   private var settleTimer: Timer?
+  private var pendingRest: (generation: UInt32, scripted: Bool)?
   var deferredDisplays: NSHashTable<NSView>?
   var preparedBand = CGRect.null
   fileprivate var measuredPort: CGSize = .zero
@@ -380,7 +382,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         target.scrollWheel(with: event)
         return
       }
-      if !isLiveScrolling { handleWillStartLiveScroll(nil) }
+      if !isLiveScrolling || pendingRest != nil { handleWillStartLiveScroll(nil) }
       super.scrollWheel(with: event)
       if wheelLive { scheduleDeferredSettle(0.12) }
       return
@@ -785,7 +787,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         guard let self else { return }
         self.settleTimer = nil
         guard let host = self.host, host.views[self.nodeId] === self else { return }
-        if self.wheelLive {
+        if self.pendingRest != nil {
+          self.resumeScrollSettle()
+        } else if self.wheelLive {
           self.handleDidEndLiveScroll(nil)
         } else if !self.isLiveScrolling, host.scrollReports.due[self.nodeId] == .quiet {
           host.flushMacScrollSettled(self)
@@ -913,6 +917,48 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   /// A scripted settlement can request alignment even without a live gesture.
   func finishScrollSettle(scripted: Bool = true) {
+    guard pendingRest == nil else { return }
+    if isLiveScrolling, placement?.deferred != nil, let generation = nodeGeneration, let host {
+      // Core knows where the edit began. The last live position can
+      // retire the displacement even if it looks safe in this snapshot.
+      pendingRest = (generation, scripted)
+      wheelLive = false
+      settleTimer?.invalidate()
+      host.enqueueMacScroll(self, allowQuiet: false, interactive: true)
+      host.flushMacScrollReports()
+      resumeScrollSettle()
+    } else {
+      applyScrollSettle(scripted)
+    }
+  }
+
+  private func resumeScrollSettle() {
+    guard let rest = pendingRest else { return }
+    guard let host, host.views[nodeId] === self, host.session != nil,
+      rest.generation == nodeGeneration
+    else {
+      isLiveScrolling = false
+      return
+    }
+    // A final clip movement inside the quiet interval can follow mouse-up.
+    if host.scrollReports.due[nodeId] == .quiet && mainAxis().offset != lastReportedOffset {
+      host.enqueueMacScroll(self, allowQuiet: false, interactive: true)
+      host.flushMacScrollReports()
+      guard pendingRest != nil else { return }
+    }
+    guard host.scrollReports.pending[nodeId] == nil,
+      !host.scrollReports.answers.contains(where: { $0.node == nodeId }),
+      macEditsSettled(host, includingModules: false)
+    else {
+      // A quiet take has no wake. Check again without blocking the main thread.
+      scheduleDeferredSettle(1.0 / 60)
+      return
+    }
+    pendingRest = nil
+    applyScrollSettle(rest.scripted)
+  }
+
+  private func applyScrollSettle(_ scripted: Bool) {
     let placed = takePlacement(resting: true)
     let shift = readingShift(placed.shift)
     let align = scripted || movedGeneration != nil || shift != 0
@@ -1015,6 +1061,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   // Only live gestures need a separate rest notice for their input epoch.
   @discardableResult func beginScrollGesture(live: Bool = true) -> Bool {
+    pendingRest = nil
     if live { isLiveScrolling = true }
     guard listAnchor != nil, var state = placement, state.generation == nodeGeneration else {
       return false

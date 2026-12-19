@@ -430,6 +430,7 @@ let macosHasSceneAdmission = false
 let macosHasVisualEffects = false
 let macosHasSnap = false
 let macCoreOffMain = false
+func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool { true }
 let macHasTabRanks = false
 let macGroupedLineInset: CGFloat = 10
 let macValuedMask: UInt32 = 1
