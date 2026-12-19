@@ -1409,11 +1409,10 @@ pub fn migrate(request: &Request) -> Outcome {
     let from_exact2 = request.flag("from-exact2");
     let general = [
         "contract: this checklist is read-only. On a copy, run `contract migrate <file.contract>` for retired syntax and record copies, then `contract check <file.contract> --fix` for local repairs.",
-        "data-layer: on web, iOS, Android, macOS and Linux, declare HTTP requests in Contract `source` blocks. Replace the `answer` dispatcher with one named export per app source in `app.ts`. Run `exact check <host>` for each target.",
-        "account: web uses same-origin cookies. The iOS account build fills `{secret:name}` headers. Linux limits account requests to GET /api/me at the issuer. Android and macOS refuse account reads.",
+        "data-layer: on all five hosts, replace `answer` with one named export per app source in `app.ts`. Declare HTTP requests in Contract `source` blocks. For account reads, web uses same-origin cookies, iOS account builds fill `{secret:name}` headers and Linux allows only GET /api/me at the issuer. Android and macOS refuse account reads.",
         "collection: macOS and Linux admit local rows. iOS and Linux admit account rows. Web and Android refuse collections. Local iOS rows require a qualification build.",
         "streams: web supports declared SSE via `event_streams` (LLP 1016.000). WebSocket actors are planned for web, iOS and Android (LLP 1209.001 D3).",
-        "packages: web supports selected standard package calls. On iOS, Android, macOS and Linux only the `writeText` statement from `@exact/clipboard` runs. Broader mobile support is planned (LLP 1209.003 D1).",
+        "packages: run `exact check <host>` for each target. Web supports selected standard package calls. On iOS, Android, macOS and Linux only the `writeText` statement from `@exact/clipboard` runs. Broader mobile support is planned (LLP 1209.003 D1).",
         "persist: declare root settings on web, iOS, Android and macOS. Linux resets them at launch. Exact 2 migration by declaration is planned (LLP 1209.008 D4).",
         "secret.keep: allow for sign-in again. Preserving Exact 2 credentials under the same app ID in Apple Keychain and Android Keystore is planned (LLP 1209.008 D4).",
         "storage.fs: no host copies Exact 2 files automatically. Copying by key before activation is planned (LLP 1209.008 D4).",
