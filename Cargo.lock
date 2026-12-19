@@ -1527,6 +1527,7 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-media",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -2966,6 +2967,7 @@ name = "exact-module-schema"
 version = "0.1.0"
 dependencies = [
  "contract-syntax",
+ "exact-grants",
  "exact-plan",
  "serde",
  "serde_json",
