@@ -266,6 +266,17 @@ Every structural bottleneck observed in exact2's AppKit host is prevented by des
      already claimed through either lookup cannot be claimed again.
      The AppKit wire and reuse test claims one of 32 siblings through
      the other parent and takes the other 31 in order.
+   - **First mount.** Assemble new subtrees from the leaves up in sibling
+     order. On a whole revision into an empty host this already gives the
+     final paint order unless a nonzero z rank, an outer shadow or a
+     material can interleave views. In those cases run the usual ordering
+     pass. Only newly allocated views can rely on AppKit defaults.
+     The cold mount window compares pixels and accessibility with a full
+     refresh and checks focus after moving a field and opening a modal.
+     With 664 list rows in `ColdMount.contract` (2,016 views), the median
+     time from the first apply through layout, display and Core Animation
+     flush fell from 56.8 to 48.9 ms across 12 alternating pairs of fresh
+     offscreen release processes.
    - **Detached leaves.** After matching rows, keep up to 128 plain boxes,
      128 static labels and 128 glyph views per session. Reuse only detached
      leaves whose drawing, input and accessibility state the host can reset.
@@ -1193,6 +1204,10 @@ A burst of scripted reveals inside the quiet range reports the final offset once
   1. Async HTTP transport via reused `apple/transport/Carrier.swift` + `EXLS`/`EXKP` kept answers (single `transport`/`inputs` archive).
   2. Shared CoreGraphics/ImageIO `ImageDiskCache` / `ImageDecodeScheduler` core (cleanly factored out of `apple/image-pipeline/` without touching `apple/swift/`), `CGImage` image layers + `exact_session_image_sizes` intrinsic sizing, `SceneVectorLayer` (`exact_vector::bake`), and route `Entry` stack/tab switching.
      A vector paint row with no resolved colour uses the current appearance’s label colour (LLP 1177.019 §6). An explicit zero RGBA value is transparent. The bitmap cache skips drawings that depend on the system label colour.
+     Defer the first paint until display so the window supplies the scale
+     and appearance. Put a cached image directly on the backing layer.
+     Build the shape layers only on a cache miss and release them once
+     the image is cached. Snapshot capture also flushes pending vector paint.
   3. `exact dev macos` (`MacosRunner` backed by a fast-reloading dynamic-core macOS host so `.contract` edits do not trigger a fat-LTO Rust relink, updating `cli/tables/operations.toml`, `help_bytes`, and `cli/REFERENCE.md`).
   4. **Measured Slice 1c Apps:** `apps/apple-list` (against local fixture server), `apps/notes`, and `apps/shop`.
 

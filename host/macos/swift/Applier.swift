@@ -229,9 +229,9 @@ extension SessionView {
     }
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged = whole || !removed.isEmpty || macTabRanksChanged(revision)
-    var inertRoots: [UInt32] = []
-    var accessibilityRoots: [UInt32] = []
-    var reorderedParents: [UInt32] = []
+    var inertRoots = [UInt32]()
+    var accessibilityRoots = [UInt32]()
+    var reorderedParents = [UInt32]()
     var placementSet = Set<UInt32>()
     var placementOnly = Set<UInt32>()
     var movedParents = Set<UInt32>()
@@ -496,15 +496,14 @@ extension SessionView {
     }
     defer { detachDemotedViews() }
 
-    if whole || views.count + updates.count > views.capacity {
-      views.reserveCapacity(views.count + updates.count)
-    }
+    let firstMount = whole && views.isEmpty
+    if firstMount { views.reserveCapacity(updates.count) }
+    // Postorder preserves sibling order unless a z rank or a companion view changes it.
+    var inOrder = firstMount && subviews.isEmpty && !macosHasMaterial
     let orderedUpdates =
       !whole && !pool.isEmpty
       ? orderedSubtree(updates, bottomUp: false, in: snapshot, revision: revision) : updates
-    var hasNonZeroZ = false
-    var fonts = resolvedFonts
-    defer { resolvedFonts = fonts }
+    var fonts = MacUpdateFonts()
     for id in orderedUpdates {
       guard let node = snapshot.node(id) else { continue }
       let projected = node.kind == SceneKind.field.rawValue && isAppToolbarChromeNode(snapshot, id)
@@ -535,7 +534,7 @@ extension SessionView {
       if previous == nil { newlyMountedIds.append(id) }
       let nextZ = try configureView(
         view, id: id, node: node, snapshot: snapshot, fonts: &fonts, fresh: fresh)
-      if nextZ != 0 { hasNonZeroZ = true }
+      if nextZ != 0 { inOrder = false }
       if !whole && (previous !== view || (checkGlass && glass !== macGlassContent(view))) {
         movedParents.insert(id)
       }
@@ -591,21 +590,6 @@ extension SessionView {
       )
     }
     var placedCount = 0
-    var deferredRoots: [(NSView, NSView, UInt32)] = []
-    var freshOrder = whole && !hasNonZeroZ && !macosHasMaterial && subviews.isEmpty
-    func flushDeferred() {
-      for (parent, root, id) in deferredRoots {
-        parent.addSubview(root)
-        if let box = root as? SceneBoxView {
-          applyAppBoxShadow(box, id, snapshot, self)
-          if !appOuterShadowCarriers(self, id).isEmpty {
-            freshOrder = false
-            markDirtyParent(parent)
-          }
-        }
-      }
-      deferredRoots.removeAll(keepingCapacity: true)
-    }
     for id in placementIds {
       guard let view = views[id], let node = snapshot.node(id) else { continue }
       placedCount += 1
@@ -621,40 +605,22 @@ extension SessionView {
       var attachedOrMoved = false
       var placedBeforeAttachment = false
       if view.superview !== targetParent {
-        if let oldParent = view.superview {
-          markDirtyParent(oldParent)
-          freshOrder = false
-        }
+        if let oldParent = view.superview { markDirtyParent(oldParent) }
         placedBeforeAttachment = placeNewMacNativeView(view, snapped, id, snapshot)
         if !placedBeforeAttachment && view.superview == nil && !isMacScrollView(view) {
           _ = placeMacView(view, snapped, id, snapshot)
           placedBeforeAttachment = true
         }
-        if view.superview == nil && targetParent.window != nil
-          && node.kind != SceneKind.field.rawValue
-        {
-          deferredRoots.append((targetParent, view, id))
-        } else {
-          // Attach earlier siblings before a field joins a live window in document order.
-          if freshOrder && !deferredRoots.isEmpty && targetParent.window != nil {
-            flushDeferred()
-          }
-          // Keep existing responders in the window before moving them into a new container.
-          if view.superview != nil && targetParent.window == nil && !deferredRoots.isEmpty {
-            flushDeferred()
-          }
-          targetParent.addSubview(view)
-        }
-        if targetParent.window != nil || targetParent.superview != nil || targetParent === self
-          || (view.layer?.zPosition ?? 0) != 0
-          || !appOuterShadowCarriers(self, id).isEmpty || fieldMaterials[id] != nil
+        targetParent.addSubview(view)
+        if !whole
+          && (targetParent.window != nil || targetParent.superview != nil
+            || targetParent === self || (view.layer?.zPosition ?? 0) != 0
+            || fieldMaterials[id] != nil)
         {
           markDirtyParent(targetParent)
         }
         focusTopologyChanged = true
         attachedOrMoved = true
-      } else {
-        freshOrder = false
       }
       updateAppScrollExtent(
         view, snapshot.scrollExtent(id), revision: revision, paneSize: snapped.size,
@@ -664,24 +630,15 @@ extension SessionView {
           attachedOrMoved = true
         }
       }
-      if node.kind == SceneKind.field.rawValue {
-        fieldMaterials.place(view, node, snapshot)
-        if fieldMaterials[id] != nil {
-          freshOrder = false
-          if let parent = view.superview { markDirtyParent(parent) }
-        }
-      }
-      if let box = view as? SceneBoxView, box.superview != nil,
-        attachedOrMoved || whole || touched.contains(id)
-      {
+      if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
+      if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)
         if !appOuterShadowCarriers(self, id).isEmpty {
-          freshOrder = false
-          if let parent = box.superview { markDirtyParent(parent) }
+          inOrder = false
+          if !whole && attachedOrMoved { markDirtyParent(targetParent) }
         }
       }
     }
-    flushDeferred()
     pool.detachUnclaimed { self.detachView($0, recycle: recycle && $1, unlink: $1) }
     detachDemotedViews()
     placementScale = grid.scale
@@ -697,7 +654,7 @@ extension SessionView {
     }
 
     lastApplyReorderParentCount =
-      freshOrder
+      inOrder
       ? 0
       : reorderSubviews(
         in: snapshot, revision: revision, onlyParents: whole ? nil : dirtyParentViews)
@@ -1174,7 +1131,8 @@ extension SessionView {
       let pane = sheets && routeOwners.pane(pid, pn.generation) != nil
       let origin =
         pane ? routeOwners.localOrigin(pid, pn.generation, pn.frame.origin) : pn.frame.origin
-      absOrigin = CGPoint(x: absOrigin.x + origin.x, y: absOrigin.y + origin.y)
+      absOrigin.x += origin.x
+      absOrigin.y += origin.y
       if pane { break }
       at = snapshot.parent(pid)
     }
@@ -1211,8 +1169,9 @@ extension SessionView {
       var desired: [NSView] = []
       desired.reserveCapacity(orderedNodes.count)
       for (nid, v) in orderedNodes {
-        desired.append(
-          contentsOf: appOuterShadowCarriers(self, nid).filter { $0.superview === parent })
+        for carrier in appOuterShadowCarriers(self, nid) where carrier.superview === parent {
+          desired.append(carrier)
+        }
         if let background = fieldMaterials[nid] { desired.append(background) }
         desired.append(v)
       }
@@ -1275,8 +1234,7 @@ extension SessionView {
   func refreshAppearances<IDs: Sequence>(in ids: IDs) where IDs.Element == UInt32 {
     guard let snapshot else { return }
     let ap = window?.appearance ?? appearance
-    var fonts = resolvedFonts
-    defer { resolvedFonts = fonts }
+    var fonts = MacUpdateFonts()
     func refresh(_ view: NSView, _ node: ExactSceneNode) {
       do {
         try configureView(view, id: node.node, node: node, snapshot: snapshot, fonts: &fonts)
@@ -1344,14 +1302,15 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .code: axGroup("AXCodeStyleGroup"),
 ]
 
-// Session-scoped system font cache (P12). Custom faces belong to the window registry.
+// Keep only the first few system faces for this update. Custom faces belong to the window.
 struct MacUpdateFonts {
-  private struct Key: Hashable {
+  private struct Face {
     let size: CGFloat
     let weight, slant, numeric, family: UInt32
+    let font: NSFont
   }
 
-  private var faces: [Key: NSFont] = [:]
+  private var faces: [Face] = []
 
   @MainActor mutating func textFont(
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32,
@@ -1359,8 +1318,10 @@ struct MacUpdateFonts {
   ) -> NSFont {
     let heading: ExactSceneHeading? = snapshot.row(id, .heading)
     let size = CGFloat(heading?.size ?? snapshot.font(id) ?? Float(NSFont.systemFontSize))
-    let (weight, family) = (row?.weight ?? heading?.weight ?? 0, style?.family ?? 0)
-    let (slant, numeric) = (style?.slant ?? 0, style?.numeric ?? 0)
+    let (weight, family, slant, numeric) = (
+      row?.weight ?? heading?.weight ?? 0, style?.family ?? 0, style?.slant ?? 0,
+      style?.numeric ?? 0
+    )
     return resolveMacCustomFont(host, family, size, weight, slant, numeric)
       ?? resolve(size: size, weight: weight, slant: slant, numeric: numeric, family: family)
   }
@@ -1369,11 +1330,18 @@ struct MacUpdateFonts {
     size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32, family: UInt32 = 0,
     using lookup: (CGFloat, UInt32, UInt32, UInt32, UInt32) -> NSFont = resolveMacFont
   ) -> NSFont {
-    let key = Key(size: size, weight: weight, slant: slant, numeric: numeric, family: family)
-    if let hit = faces[key] { return hit }
-    if faces.count >= 64 { faces.removeAll(keepingCapacity: true) }
+    for face in faces
+    where face.size == size && face.weight == weight
+      && face.family == family && face.numeric == numeric && face.slant == slant
+    {
+      return face.font
+    }
     let font = lookup(size, weight, slant, numeric, family)
-    faces[key] = font
+    if faces.count < 8 {
+      faces.append(
+        Face(size: size, weight: weight, slant: slant, numeric: numeric, family: family, font: font)
+      )
+    }
     return font
   }
 }

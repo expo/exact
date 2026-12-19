@@ -18,14 +18,14 @@ final class SessionView: NSView {
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   lazy var buttonBezels = MacButtonBezels()
-  var resolvedFonts = MacUpdateFonts()
   var views: [UInt32: NSView] = [:]
   var retiredViews = MacRetiredViews()
   var testIdSlots: [UInt32: UInt32] = [:]
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
-  weak var firstContentStop, lastContentStop: NSView?
+  weak var firstContentStop: NSView?
+  weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
@@ -36,19 +36,28 @@ final class SessionView: NSView {
   var originStartupStorage, toolbarHostStorage, controlServerStorage: AnyObject?
   var menuHostStorage, dialogHostStorage, dragDropHostStorage: AnyObject?
   var workspaceStorage, boxShadowHostStorage: AnyObject?
-  var glassBackdrops = MacGlassBackdrops(), fieldMaterials = MacFieldMaterials()
-  let routeRoots = AppRouteRoots(), scrollGeometry = MacScrollGeometry()
-  let routeSheets = AppRouteSheets(), readerPreparation = AppReaderPreparation()
-  var routeOwners = AppRouteOwners(), windowUpdates = AppWindowUpdates()
-  var openingKeys = AppOpeningKeys(), shortcutInput = AppShortcutInput()
-  var deferredWrites = MacDeferredWrites(), externalLinks = AppExternalLinks()
+  var glassBackdrops = MacGlassBackdrops()
+  var fieldMaterials = MacFieldMaterials()
+  let routeRoots = AppRouteRoots()
+  var routeOwners = AppRouteOwners()
+  let scrollGeometry = MacScrollGeometry()
+  var deferredWrites = MacDeferredWrites()
+  let routeSheets = AppRouteSheets()
+  var windowUpdates = AppWindowUpdates()
+  var openingKeys = AppOpeningKeys()
+  var shortcutInput = AppShortcutInput()
+  let readerPreparation = AppReaderPreparation()
+  var externalLinks = AppExternalLinks()
   var installedColourScopes: Set<UInt32> = []
   var lastContextMenuItems:
     [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
   let appHandle: UnsafeMutableRawPointer?
   let sessionId: UInt64
-  let isPrimaryWindow, rootedWindow: Bool
-  var keyListeners = MacKeyListeners(), editorKeys = MacEditorKeys(), editorIdle = AppEditorIdle()
+  let isPrimaryWindow: Bool
+  let rootedWindow: Bool
+  var keyListeners = MacKeyListeners()
+  var editorKeys = MacEditorKeys()
+  var editorIdle = AppEditorIdle()
   var isWindowKey = false {
     didSet {
       if !isWindowKey {
@@ -136,7 +145,6 @@ final class SessionView: NSView {
     cancelAppScrollReports(self)
     fieldStorage = nil
     retiredViews = MacRetiredViews()
-    resolvedFonts = MacUpdateFonts()
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
     closeClipboardWriter(self)
@@ -334,8 +342,10 @@ final class SessionView: NSView {
   }
 
   private(set) var textScale: CGFloat = 1
-  let sharing = MacShare(), fades = MacFades()
-  var layoutViewport = MacLayoutViewport(), placementScale: CGFloat = 1
+  let sharing = MacShare()
+  let fades = MacFades()
+  var layoutViewport = MacLayoutViewport()
+  var placementScale: CGFloat = 1
 
   private func updateWindowTextScale() {
     guard let window, let macSetTextScale else { return }
