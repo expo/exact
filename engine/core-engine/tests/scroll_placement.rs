@@ -292,23 +292,24 @@ fn a_host_that_does_not_place_lists_receives_no_request() {
     assert_eq!(lab.row(), None);
 }
 
-/// Check the portable host explicitly even when these tests run on iOS or AppKit.
 #[test]
-fn only_placing_hosts_admit_a_list_that_starts_at_its_end() {
+fn opening_at_the_end_requires_a_placement_consumer() {
+    use exact_core_plan::AdmissionHost::*;
     let plan = contract::compile(&source(r#"scroll-start="end""#, 20)).unwrap();
     assert!(exact_core_link::admit_ios(&plan, false)
         .unwrap()
         .missing
         .is_empty());
     exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
-    let portable = exact_core_link::DYNAMIC
-        .admit_on(exact_core_plan::AdmissionHost::Portable, &plan, |_, _| {})
-        .unwrap();
-    assert!(
-        portable.missing.contains_key("list.window-policy"),
-        "{:?}",
-        portable.missing
-    );
+    for host in [Portable, AndroidCanvas, AppKit, AndroidHybrid] {
+        let admission = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            admission.missing.contains_key("list.window-policy"),
+            matches!(host, Portable | AndroidCanvas)
+        );
+    }
 }
 
 /// A short drag whose live reports the host suppressed breaks the pin: its

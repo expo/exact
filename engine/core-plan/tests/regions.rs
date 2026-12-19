@@ -86,18 +86,8 @@ fn each_keeps_handles_and_disambiguates_repeated_keys() {
         "state rows = [\"a\", \"b\", \"c\"]",
         "state rows = [\"c\", \"a\", \"new\"]",
     ));
-    assert_eq!(
-        visible(&s),
-        visible(
-            &boot(
-                &cold,
-                2,
-                Default::default(),
-                exact_core_plan::StyleColumn::Web
-            )
-            .unwrap()
-        )
-    );
+    let expected = boot(&cold, 2, Default::default(), Column::Web).unwrap();
+    assert_eq!(visible(&s), visible(&expected));
     s.action(ActionsId(1), &[]).unwrap();
     let repeated = s.reader().child_order(next.node_at(0).unwrap().id);
     assert_eq!(visible(&s), ["a", "a"]);
@@ -756,18 +746,8 @@ fn when_publishes_just_the_selected_arm() {
     s.action(ActionsId(0), &[]).unwrap();
     assert_eq!(visible(&s), ["shown"]);
     let cold = compile(&WHEN.replace("state visible = false", "state visible = true"));
-    assert_eq!(
-        visible(&s),
-        visible(
-            &boot(
-                &cold,
-                2,
-                Default::default(),
-                exact_core_plan::StyleColumn::Web
-            )
-            .unwrap()
-        )
-    );
+    let expected = boot(&cold, 2, Default::default(), Column::Web).unwrap();
+    assert_eq!(visible(&s), visible(&expected));
 }
 
 #[test]
@@ -802,11 +782,18 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
             .missing;
         assert_eq!(missing.get("list.window-policy"), Some(&1), "{missing:?}");
     };
-    let end = source.replace(start, r#"scroll-start="end""#);
-    if matches!(Host::CURRENT, Host::AppKit | Host::UIKit) {
-        compile(&end);
-    } else {
-        refused(&contract::compile(&end).unwrap());
+    let end = contract::compile(&source.replace(start, r#"scroll-start="end""#)).unwrap();
+    let places = matches!(
+        Host::CURRENT,
+        Host::UIKit | Host::AppKit | Host::AndroidHybrid
+    );
+    assert_eq!(exact_core_link::emit(&end).is_ok(), places);
+    assert_eq!(
+        exact_core_link::emit_module_development(&end, false, false).is_ok(),
+        places
+    );
+    if !places {
+        refused(&end);
     }
     for option in [
         r#"scroll-start="start" scroll-restoration="manual""#,
@@ -902,18 +889,8 @@ fn nested_keyed_arms_share_the_parent_in_document_order() {
             .replace("[\"a\", \"b\"]", "[\"b\", \"a\"]")
             .replace("visible = true", "visible = false"),
     );
-    assert_eq!(
-        visible(&s),
-        visible(
-            &boot(
-                &cold,
-                2,
-                Default::default(),
-                exact_core_plan::StyleColumn::Web
-            )
-            .unwrap()
-        )
-    );
+    let expected = boot(&cold, 2, Default::default(), Column::Web).unwrap();
+    assert_eq!(visible(&s), visible(&expected));
 }
 
 #[test]
