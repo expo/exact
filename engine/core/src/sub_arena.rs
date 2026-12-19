@@ -369,7 +369,6 @@ impl SubArenaTable {
         }
         let next_epoch = session.reader().epoch().saturating_add(1);
         let mut undo = core::mem::take(&mut self.undo_scratch);
-        undo.clear();
         let result = session.turn(|turn| {
             let mut scoped = SubArenaTurn {
                 table: self,
@@ -555,7 +554,6 @@ impl SubArenaTable {
                             usage.slot_pos = entry.slots.len() as u32;
                             entry.slots.push(slot);
                         }
-                        let _ = self.slot_usage.insert(slot, usage);
                         entry.live_slots = entry.live_slots.saturating_add(1);
                         entry.bytes_used = entry.bytes_used.saturating_add(restored_bytes);
                         if let Some(epoch) = quarantined_epoch {
@@ -575,9 +573,10 @@ impl SubArenaTable {
                             self.aggregate_sandboxed_slots =
                                 self.aggregate_sandboxed_slots.saturating_add(1);
                         }
-                    } else {
-                        let _ = self.slot_usage.insert(slot, usage);
                     }
+                    self.slot_usage
+                        .insert(slot, usage)
+                        .expect("removed slot still has its page");
                 }
                 SubArenaUndo::QuotaChanged { arena, prev_quota } => {
                     if let Some(entry) = self.arenas.get_mut(&arena) {
@@ -717,7 +716,7 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
         let entry = self
             .table
             .arenas
-            .get(&self.arena)
+            .get_mut(&self.arena)
             .ok_or(CoreFault::StaleScope)?;
         if entry.live_slots >= entry.quota.max_slots {
             return Err(CoreFault::BudgetExceeded);
@@ -731,24 +730,23 @@ impl<'a, 'b> SubArenaTurn<'a, 'b> {
             return Err(CoreFault::BudgetExceeded);
         }
         self.undo.try_reserve(1)?;
+        entry.slots.try_reserve(1)?;
         let id = self.turn.create_text(text)?;
-        self.table.slot_usage.rows.ensure(id.slot)?;
-        let entry = self
-            .table
-            .arenas
-            .get_mut(&self.arena)
-            .ok_or(CoreFault::StaleScope)?;
         let slot_pos = entry.slots.len() as u32;
         let mut lengths = [0u32; LIVE_BYTE_FIELDS];
         lengths[0] = bytes_u32;
-        self.table.slot_usage.insert(
-            id,
-            SlotUsage {
-                owner: self.arena,
-                slot_pos,
-                lengths,
-            },
-        )?;
+        // The text is already staged. A refused usage page must refuse its turn
+        // even when the caller handles the error.
+        self.turn.guarded(|_| {
+            self.table.slot_usage.insert(
+                id,
+                SlotUsage {
+                    owner: self.arena,
+                    slot_pos,
+                    lengths,
+                },
+            )
+        })?;
         entry.live_slots += 1;
         entry.bytes_used += bytes;
         entry.slots.push(id);
@@ -1054,5 +1052,30 @@ mod tests {
         table.advance_ack(ep2);
         assert!(table.quarantined.is_empty());
         assert_eq!(table.aggregate_sandboxed_slots(), 0);
+    }
+
+    #[test]
+    fn a_refused_usage_page_cannot_publish_an_unowned_slot() {
+        let mut session = CoreSession::new(903);
+        let mut table = SubArenaTable::default();
+        let arena = SubArenaId(2);
+        let profile = SubArenaProfile::Sandboxed;
+        table
+            .register(arena, profile, SubArenaQuota::SANDBOXED_DEFAULT)
+            .unwrap();
+        table.slot_usage.rows.refuse_page = true;
+        let result = table.run_turn(&mut session, arena, profile, |t| {
+            assert_eq!(t.create_text("row"), Err(CoreFault::AllocationRefused));
+            Ok(())
+        });
+        assert_eq!(
+            result,
+            Err(CoreVerdict::Refused(crate::RefusalCause::Fault(
+                CoreFault::AllocationRefused
+            )))
+        );
+        assert_eq!(session.reader().len(), 0);
+        assert_eq!(table.aggregate_sandboxed_slots(), 0);
+        assert!(session.take_revision().is_none());
     }
 }

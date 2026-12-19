@@ -617,36 +617,21 @@ impl ReaderProjection {
         let mut texts = Vec::new();
         let mut pending: Vec<_> = root.into_iter().collect();
         while let Some(id) = pending.pop() {
-            let leaf = self
-                .nodes
-                .at(id.slot, |h| {
-                    let row = self.nodes.read_row(h);
-                    if row.id != id {
-                        return Ok::<_, CoreFault>(None);
+            // The role callback can advance the session while this snapshot stays live.
+            let row = self.get(id).ok_or(CoreFault::StaleSlot)?;
+            match role(row.id) {
+                Some(TextQuery::Text) => texts.push(row.text.try_string()?),
+                Some(TextQuery::Field { mask }) => {
+                    if let Some(value) = row.properties.string(StringProperty::Value) {
+                        let text = match mask.filter(|_| value != "") {
+                            Some(mask) => owned_text(mask)?,
+                            None => value.try_string()?,
+                        };
+                        texts.push(text);
                     }
-                    match role(row.id) {
-                        Some(TextQuery::Text) => {
-                            texts.push(row.text.try_string()?);
-                            Ok(Some(false))
-                        }
-                        Some(TextQuery::Field { mask }) => {
-                            if let Some(value) = row.properties.string(StringProperty::Value) {
-                                let text = match mask.filter(|_| value != "") {
-                                    Some(mask) => owned_text(mask)?,
-                                    None => value.try_string()?,
-                                };
-                                texts.push(text);
-                            }
-                            Ok(Some(true))
-                        }
-                        None => Ok(Some(false)),
-                    }
-                })
-                .transpose()?
-                .flatten()
-                .ok_or(CoreFault::StaleSlot)?;
-            if leaf {
-                continue;
+                    continue;
+                }
+                None => {}
             }
             if let Some(order) = self.orders.get(id.bits()) {
                 let start = pending.len();
@@ -1265,7 +1250,9 @@ impl crate::CoreSession {
     /// creates, removes or moves a node, which only a walk of the head can publish.
     pub fn pending_updates(&self) -> Option<alloc::vec::Vec<TextNode>> {
         let pending = &self.scene.pending;
-        if pending.children.as_ref().is_some_and(|t| t.len() != 0) {
+        if pending.updates != pending.edits.len()
+            || pending.children.as_ref().is_some_and(|t| t.len() != 0)
+        {
             return None;
         }
         let mut updates = alloc::vec::Vec::with_capacity(pending.edits.len() as usize);
@@ -1310,31 +1297,23 @@ impl crate::CoreSession {
     /// A root change or promotion returns `None`. The first `false` stops the visit.
     pub fn visit_pending(&self, mut visit: impl FnMut(PendingItem<'_>) -> bool) -> Option<bool> {
         let pending = &self.scene.pending;
-        let mut outcome = Some(true);
-        pending.edits.for_each_while(|record| {
-            if record.promoted {
-                outcome = None;
-                return false;
-            }
-            let keep = match &record.edit {
+        // A visitor may release a frozen delta that shares these directory pools.
+        let mut edits = pending.edits.iter();
+        while let Some((edit, directed, promoted)) =
+            edits.next_mapped(|r| (r.edit.clone(), r.directed, r.promoted))
+        {
+            let keep = match edit {
+                _ if promoted => return None,
                 StoredEdit::Updated(node) => node.read(|n| visit(PendingItem::Updated(n))),
-                StoredEdit::Created(node) if record.directed => {
+                StoredEdit::Created(node) if directed => {
                     node.read(|n| visit(PendingItem::Created(n)))
                 }
-                StoredEdit::Removed(id) if record.directed => visit(PendingItem::Removed(*id)),
-                StoredEdit::Created(_) | StoredEdit::Removed(_) => {
-                    outcome = None;
-                    return false;
-                }
+                StoredEdit::Removed(id) if directed => visit(PendingItem::Removed(id)),
+                StoredEdit::Created(_) | StoredEdit::Removed(_) => return None,
             };
             if !keep {
-                outcome = Some(false);
-                return false;
+                return Some(false);
             }
-            true
-        });
-        if outcome != Some(true) {
-            return outcome;
         }
         let created = |id: SlotId| {
             pending
@@ -1344,20 +1323,15 @@ impl crate::CoreSession {
                 })
                 .unwrap_or(false)
         };
-        for t in pending.children.iter() {
-            t.for_each_while(|splices| {
-                let parent = splices.parent();
+        if let Some(children) = &pending.children {
+            let mut cursor = children.iter();
+            while let Some(parent) = cursor.next_mapped(PendingSplices::parent) {
                 if self.scene.reader.current(parent.slot) == Some(parent)
                     && !created(parent)
                     && !visit(PendingItem::Parent(parent))
                 {
-                    outcome = Some(false);
-                    return false;
+                    return Some(false);
                 }
-                true
-            });
-            if outcome != Some(true) {
-                return outcome;
             }
         }
         Some(true)

@@ -498,3 +498,50 @@ fn dialog_targets_use_the_first_matching_id_before_testing_its_role() {
         })
         .unwrap();
 }
+
+#[test]
+fn text_query_keeps_its_snapshot_while_the_session_advances() {
+    let mut session = crate::CoreSession::new(74);
+    let id = session.turn(|t| t.create_text("held")).unwrap();
+    let held = session.reader();
+    let texts = held
+        .texts(Some(id), |slot| {
+            session.turn(|t| t.set_text(slot, "new")).unwrap();
+            true
+        })
+        .unwrap();
+    assert_eq!(texts, ["held"]);
+    assert!(session.reader().get(id).unwrap().text == "new");
+}
+
+#[test]
+fn a_removal_visitor_can_release_the_previous_revision() {
+    use crate::layout_seam::{Constraints, LayoutKind};
+    let mut session = crate::CoreSession::new(75);
+    session.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let child = session
+        .turn(|t| {
+            let space = Constraints::new(6400, 6400);
+            let root = t.layout_node("", None, LayoutKind::Container, space, Default::default())?;
+            t.layout_node(
+                "child",
+                Some(root),
+                LayoutKind::Text,
+                space,
+                Default::default(),
+            )
+        })
+        .unwrap();
+    let mut held = session.take_revision();
+    session.turn(|t| t.remove(child)).unwrap();
+    assert_eq!(
+        session.visit_pending(|item| {
+            assert!(matches!(item, PendingItem::Removed(id) if id == child));
+            drop(held.take().unwrap());
+            false
+        }),
+        Some(false)
+    );
+}
