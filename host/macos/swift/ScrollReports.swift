@@ -116,18 +116,6 @@ func flushAppScrollReports(_ host: SessionView, beforeDrop: Bool = false) -> Boo
   return reports.pending.isEmpty && reports.answers.isEmpty
 }
 
-/// Count displacement once per node generation (LLP 1172.002.001 D2, D3).
-struct MacAppliedPlacement {
-  let generation: UInt32
-  var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
-  var total = 0.0
-  var gesture = false
-  enum DeferredEnd { case none, held, left }
-  var end = DeferredEnd.none
-  /// The clip offset when a gesture deferred a displacement.
-  var deferred: (run: UInt32, offset: CGFloat)?
-}
-
 extension SessionView {
   var scrollReports: MacScrollReports {
     if let existing = scrollReportsStorage as? MacScrollReports { return existing }

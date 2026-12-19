@@ -1,13 +1,10 @@
 import ObjectiveC
 import UIKit
 
-/// What a list's scroll view applied, per node generation: a reused node starts afresh.
-@MainActor private final class AppliedPlacement {
-  let generation: UInt32
-  var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
-  var total: Double = 0
-  var gesture = false
-  var deferred: (run: UInt32, offset: Double)?
+typealias ListPlacementRow = ExactSceneScrollPlacement
+
+/// Keep UIKit's content range and mounted rows stable until the request settles.
+private final class UIKitPlacement: AppliedPlacement {
   var pendingHeight: CGFloat?
   private var shifted: [(layer: CALayer, y: CGFloat)] = []
 
@@ -43,8 +40,6 @@ import UIKit
     pendingHeight = nil
     scroll.contentSize.height = height
   }
-
-  init(_ generation: UInt32) { self.generation = generation }
 }
 
 /// The UIKit consumer of windowed lists' placement requests (LLP 1172.002.001 D2, D3),
@@ -54,7 +49,7 @@ import UIKit
 /// anchor corrections until rest.
 @MainActor private final class ListPlacementHost {
   // Kept sorted by node id so per-frame application iterates without allocating or sorting keys.
-  var entries: [(id: UInt32, state: AppliedPlacement)] = []
+  var entries: [(id: UInt32, state: UIKitPlacement)] = []
   var resting = Set<UInt32>()
 
   // Both a newer revision and a successful empty take have seen the last
@@ -77,15 +72,15 @@ import UIKit
     }
     return lo
   }
-  func existingState(_ id: UInt32) -> AppliedPlacement? {
+  func existingState(_ id: UInt32) -> UIKitPlacement? {
     let i = index(id)
     return i < entries.count && entries[i].id == id ? entries[i].state : nil
   }
-  func state(_ id: UInt32, _ generation: UInt32) -> AppliedPlacement {
+  func state(_ id: UInt32, _ generation: UInt32) -> UIKitPlacement {
     let i = index(id)
     let found = i < entries.count && entries[i].id == id
     if found && entries[i].state.generation == generation { return entries[i].state }
-    let fresh = AppliedPlacement(generation)
+    let fresh = UIKitPlacement(generation)
     if found { entries[i].state = fresh } else { entries.insert((id, fresh), at: i) }
     return fresh
   }
@@ -153,8 +148,7 @@ extension SessionView {
     let host = ListPlacementHost.on(snapshot)
     host.resting.remove(id)
     let state = host.state(id, node.generation)
-    state.epoch &+= 1
-    state.gesture = true
+    state.beginGesture()
     answer(session, snapshot, scroll, state)
   }
 
@@ -194,50 +188,40 @@ extension SessionView {
       guard let scroll = views[id] as? UIScrollView,
         let node = snapshot.node(id), state.generation == node.generation
       else { continue }
-      guard let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement) else {
-        state.deferred = nil
-        state.settle(scroll)
-        continue
-      }
-      guard row.sequence > state.sequence else { continue }
-      if staging {
-        if row.kind == 1 { state.shiftRows(scroll, self, by: -state.remainder(row)) }
+      let row: ListPlacementRow? = snapshot.row(id, .scrollplacement)
+      if staging, let row {
+        if row.sequence > state.sequence && row.kind == 1 {
+          state.shiftRows(scroll, self, by: -state.remainder(row))
+        }
         continue
       }
       // A resting touch has no drag-end callback to retry a deferred request.
-      let live =
-        state.gesture || scroll.isDragging || scroll.isDecelerating || host.resting.contains(id)
-      let stale = row.kind == 0 && row.input_epoch < state.epoch
-      if state.deferred?.run != row.run { state.deferred = nil }
-      if live && !stale {
-        guard row.kind == 1 else { continue }
-        state.deferred = state.deferred ?? (row.run, mainAxis(scroll).offset)
+      guard
+        let placed = state.take(
+          row,
+          live: state.gesture || scroll.isDragging || scroll.isDecelerating
+            || host.resting.contains(id),
+          offset: mainAxis(scroll).offset, viewport: Double(scroll.bounds.height))
+      else {
+        if row == nil { state.settle(scroll) }
         continue
       }
-      // Measure travel from the same adjusted origin as the report.
-      let travel = state.deferred.map { mainAxis(scroll).offset - $0.offset } ?? 0
-      state.deferred = nil
-      let cancelled = stale || (row.kind == 1 && abs(travel) > Double(scroll.bounds.height))
-      let target = scroll.contentOffset.y + state.remainder(row)
+      let requested = scroll.contentOffset.y + CGFloat(placed.shift)
       // UIKit can call the delegate synchronously while resizing or moving the port.
       let applying = reports.applying
       reports.applying = true
       defer { reports.applying = applying }
       state.settle(scroll)
-      if !cancelled {
+      if !placed.cancelled {
         let inset = scroll.adjustedContentInset
-        let start = -inset.top
-        let end = max(start, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
-        let y = row.kind == 0 ? end : min(max(target, start), end)
-        if scroll.contentOffset.y != y {
+        let end = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
+        let y = placed.end ? end : min(end, max(-inset.top, requested))
+        if y != scroll.contentOffset.y {
           scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
-        if row.kind == 1 {
-          (state.run, state.total) = (row.run, Double(row.total))
-        }
       }
-      state.sequence = row.sequence
-      answer(session, snapshot, scroll, state, sequence: row.sequence, cancelled: cancelled)
+      answer(
+        session, snapshot, scroll, state, sequence: state.sequence, cancelled: placed.cancelled)
       answered = true
     }
     if answered {

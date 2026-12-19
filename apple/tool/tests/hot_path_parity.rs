@@ -84,6 +84,7 @@ fn apple_host_hot_path_parity_and_edge_cases() {
             .arg(&scene_swift_path)
             .arg(root.join("swift/Style.swift"))
             .arg(root.join("list-placement/ListPlacement.swift"))
+            .arg(root.join("list-placement/AppliedPlacement.swift"))
             .arg(root.join("scroll-edge/ScrollEdgeHost.swift"))
             .arg(root.join("border/BorderPatterns.swift"))
             .arg(root.join("shadow/BoxShadowHost.swift"))

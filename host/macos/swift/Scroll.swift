@@ -264,7 +264,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
   }
   private var listAnchor: ListAnchor?
-  private var placement: MacAppliedPlacement?
+  private var placement: AppliedPlacement?
   /// A movement outside a gesture sent its epoch notice and awaits its report.
   fileprivate var movementNoticed = false
   private var roundedClip: (mask: CAShapeLayer, radius: CGFloat, border: NSEdgeInsets)?
@@ -959,8 +959,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         moveToMeasuredEnd()
       }
     } else if original != nil || shift != 0 {
-      let position = contentView.scrollPosition
-      moveReadingRow(x: position.x, y: (original?.offset ?? position.y) + shift)
+      shiftReadingRow(contentView.scrollPosition, by: shift, from: original?.offset)
     }
     if align && macosHasSnap && snapAxis != 0, let host {
       let cur = contentView.scrollPosition
@@ -1007,62 +1006,37 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   private func takePlacement(resting: Bool = false, leavingEnd: Bool? = nil) -> (
     shift: Double, end: Bool
   ) {
-    guard var state = placement, state.generation == nodeGeneration else { return (0, false) }
-    defer { placement = state }
+    guard let state = placement, state.generation == nodeGeneration else { return (0, false) }
     if resting && state.gesture {
       state.gesture = false
       answerPlacement(state)
     }
-    guard let row = appListPlacementRow(host?.snapshot, nodeId), row.sequence > state.sequence
-    else {
-      state.end = .none
-      state.deferred = nil
-      return (0, false)
-    }
-    let stale = row.kind == 0 && row.input_epoch < state.epoch
-    if state.deferred?.run != row.run { state.deferred = nil }
-    if isLiveScrolling && !resting && leavingEnd == nil && !stale {
-      if row.kind != 0 { state.end = .none } else if state.end == .none { state.end = .held }
-      if row.kind == 1, state.deferred == nil {
-        state.deferred = (row.run, contentView.scrollPosition.y)
-      }
-      return (0, false)
-    }
-    // A reader already at the start when the rows arrived should see the new first row.
-    let keepStart = state.deferred.map { $0.offset <= 0 } ?? false
-    let left = leavingEnd ?? (state.end == .left)
-    let distance = state.deferred.map { abs(contentView.scrollPosition.y - $0.offset) } ?? 0
-    let cancelled = row.kind == 0 ? stale || left : distance > contentView.bounds.height
-    state.deferred = nil
-    state.end = .none
-    var shift = 0.0
-    if !cancelled && row.kind != 0 {
-      shift = Double(row.total) - (state.run == row.run ? state.total : 0)
-      (state.run, state.total) = (row.run, Double(row.total))
-    }
-    state.sequence = row.sequence
-    answerPlacement(state, sequence: row.sequence, cancelled: cancelled)
-    return (keepStart ? 0 : shift, !cancelled && row.kind == 0)
+    guard
+      let placed = state.take(
+        appListPlacementRow(host?.snapshot, nodeId),
+        live: isLiveScrolling && !resting && leavingEnd == nil,
+        offset: contentView.scrollPosition.y, viewport: contentView.bounds.height,
+        leavingEnd: leavingEnd)
+    else { return (0, false) }
+    answerPlacement(state, sequence: state.sequence, cancelled: placed.cancelled)
+    return (placed.shift, placed.end)
   }
 
   // Only live gestures need a separate rest notice for their input epoch.
   @discardableResult func beginScrollGesture(live: Bool = true) -> Bool {
     pendingRest = nil
     if live { isLiveScrolling = true }
-    guard listAnchor != nil, var state = placement, state.generation == nodeGeneration else {
+    guard listAnchor != nil, let state = placement, state.generation == nodeGeneration else {
       return false
     }
-    state.epoch &+= 1
-    state.gesture = live
-    state.end = .none
-    placement = state
+    state.beginGesture(live: live)
     answerPlacement(state)
     return true
   }
 
   /// Answer after acceptance of the revision, before reporting the clip it moved.
   private func answerPlacement(
-    _ state: MacAppliedPlacement, sequence: UInt32 = 0, cancelled: Bool = false
+    _ state: AppliedPlacement, sequence: UInt32 = 0, cancelled: Bool = false
   ) {
     host?.scrollReports.answers.append(
       MacPlacementAnswer(
@@ -1071,6 +1045,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         run: sequence == 0 ? 0 : state.run, applied: sequence == 0 ? 0 : state.total,
         cancelled: cancelled))
     host?.armMacScrollFlush()
+  }
+
+  private func shiftReadingRow(_ position: CGPoint, by shift: Double, from offset: CGFloat? = nil) {
+    let y = offset ?? position.y
+    if y > 0 { moveReadingRow(x: position.x, y: y + shift) }
   }
 
   private func moveReadingRow(x: CGFloat, y: CGFloat) {
@@ -1101,7 +1080,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     {
       // The first spacer or row starts at the resolved top padding.
       let first = snapshot.firstChild(nodeId).flatMap { snapshot.node($0) }
-      if placement?.generation != generation { placement = .init(generation: generation) }
+      if placement?.generation != generation { placement = AppliedPlacement(generation) }
       listAnchor = ListAnchor(
         generation: generation, top: CGFloat(first?.y ?? 0), endSlack: endSlack)
     } else {
@@ -1161,9 +1140,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       if correction != 0 {
         // Keep the unclamped destination and edge flags until navigation settles credit.
         beforeResize?.origin.y += correction
-        if position.y > 0, !primary || padding == 0 {
-          moveReadingRow(x: position.x, y: position.y + correction)
-        }
+        if !primary || padding == 0 { shiftReadingRow(position, by: correction) }
       } else if isLiveScrolling {
         pendingPosition = pendingPosition ?? end
       } else if end != nil {
