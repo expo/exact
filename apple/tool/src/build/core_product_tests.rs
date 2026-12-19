@@ -984,7 +984,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
             false,
             false,
             &mut sources,
-            &mut own,
+            &own,
         )
         .unwrap();
         for (file, linked) in [
@@ -1368,7 +1368,7 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
             false,
             false,
             &mut sources,
-            &mut own,
+            &own,
         )
         .unwrap();
         own.register(
