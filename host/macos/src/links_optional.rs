@@ -283,9 +283,7 @@ func macTabRanksChanged(_ revision: Revision) -> Bool {
   exact_snapshot_row(snapshot.raw, SceneTable.advisorytitle.rawValue, UInt64(id)) != nil
 }
 func macAdvisoryTitle(_ snapshot: Snapshot, _ id: UInt32) -> String? {
-  let text = stringBytes {
-    exact_snapshot_side_text(snapshot.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0)
-  }
+  let text = snapshot.sideText(id, .advisorytitle)
   return text.isEmpty ? nil : text
 }
 @MainActor func applyMacTitle(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {
@@ -498,6 +496,7 @@ struct MacSectionHeaders {
     swift_link!(swift, selected.scroll && selected.reveal, "Reveal", "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 ");
     if selected.scroll {
+        swift.push_str(include_str!("../swift/StripReader.swift"));
         swift.push_str(
             r#"@MainActor func macScrollIsLive(_ view: NSView) -> Bool { (view as? SceneScrollView)?.isLiveScrolling == true }
 func isMacScrollView(_ view: NSView) -> Bool { view is SceneScrollView }
@@ -754,7 +753,7 @@ extension SessionView {
     swift_link!(swift, selected.open_url, "OpenURL", "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
     swift.push_str(if hrefs {
         r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
-  stringBytes { exact_snapshot_side_text(snapshot.raw, SceneTable.href.rawValue, UInt64(id), $0) }
+  snapshot.sideText(id, .href)
 }
 private func appExternalURL(_ snapshot: Snapshot, _ id: UInt32) -> URL? {
   AppExternalLinks.destination(appHrefValue(snapshot, id))
@@ -889,16 +888,8 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
     let enabled = (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
-    let spec = menu.map { _ in
-      decodeLenPrefixed3(stringBytes {
-        exact_snapshot_side_text(snapshot.raw, SceneTable.menucommand.rawValue, UInt64(id), $0)
-      })
-    }
-    let keys = shortcut.map { _ in
-      stringBytes {
-        exact_snapshot_side_text(snapshot.raw, SceneTable.shortcut.rawValue, UInt64(id), $0)
-      }
-    } ?? spec?.1 ?? ""
+    let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }
+    let keys = shortcut.map { _ in snapshot.sideText(id, .shortcut) } ?? spec?.1 ?? ""
     let chords = keys.split(whereSeparator: \.isWhitespace).compactMap { MacKeyChord.parse(String($0)) }
     var item: MacProjectedMenuItem?
     if let menu, let (placement, _, title) = spec, let destination = macMenuPlacement(placement) {
@@ -1157,10 +1148,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
         enabled: snapshot.acceptsTarget(id, generation: node.generation), leading: false)
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
-    let raw = stringBytes {
-      exact_snapshot_side_text(snapshot.raw, SceneTable.chromeitem.rawValue, UInt64(id), $0)
-    }
-    let (title, symbol, label) = decodeLenPrefixed3(raw)
+    let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
     let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.
@@ -1226,7 +1214,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let owner = sheet.toolbarStorage as? MacToolbarHost
       ?? MacToolbarHost(identifier: "exact.sheet.\(ObjectIdentifier(sheet).hashValue)", host: host)
     sheet.toolbarStorage = owner
-    let title = stringBytes { exact_snapshot_side_text(snapshot.raw, SceneTable.chrome.rawValue, UInt64(route), $0) }
+    let title = snapshot.sideText(route, .chrome)
     if sheet.title != title { sheet.title = title }
     installMacToolbar(host, snapshot, sheet, th, owner, [route], sheet.pushed, sheet.pushed ? route : nil)
   }

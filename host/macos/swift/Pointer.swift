@@ -28,11 +28,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     box.pointerTarget = MacPointerTarget(touch: touch)
     return
   }
-  let name = stringBytes {
-    exact_snapshot_side_text(snapshot.raw, SceneTable.pointertarget.rawValue, UInt64(id), $0)
-  }
   let cursor: NSCursor?
-  switch name {
+  switch snapshot.sideText(id, .pointertarget) {
   case "col-resize", "ew-resize": cursor = .resizeLeftRight
   case "row-resize", "ns-resize": cursor = .resizeUpDown
   case "e-resize": cursor = .resizeRight
