@@ -1026,10 +1026,11 @@ extension SessionView {{
     let report = sidebar.find("@MainActor func reportTabOwners(").unwrap();
     let text = format!(
         r#"{text}
+{}
 @MainActor
 {}
 @MainActor func arrangedPane(_ host: SessionView) -> UIViewController {{
-  MeasuredPane(host, 30, 1)
+  MeasuredPane(host, 30, 1, mounted: arrangedParent)
 }}
 @MainActor private struct Arrangements {{
   let roots: [UInt32: MeasuredPane]
@@ -1040,6 +1041,7 @@ extension SessionView {{
 }}
 {}
 "#,
+        include_str!("../../swift/ContentPane.swift"),
         &arrangement[pane..end],
         &sidebar[report..]
     );
