@@ -257,7 +257,10 @@ private final class SearchPanes {
         if pane.root != 0 && scene.node(pane.root) != nil { geometry.append(pane.root) }
         pane.root = root
         pane.generation = generation
-        if root != 0 { geometry.append(root) }
+        if root != 0 {
+          _ = applyControllerMinimum(host, root, pane)
+          geometry.append(root)
+        }
       }
       state.panes[entry.visit] = pane
       if root != 0 { state.roots[root] = pane }
@@ -347,6 +350,18 @@ func layoutSearchPanes(_ host: SessionView) {
   guard let state = SearchPanes.installed(host) else { return }
   let frames = state.frames(host)
   for pane in state.panes.values { pane.layout(frames) }
+}
+
+@inline(__always) private func applyControllerMinimum(
+  _: some UIView, _: UInt32, _: UIViewController
+) -> Bool { false }
+
+@MainActor
+func syncSearchMinimums(_ host: SessionView) {
+  guard let state = SearchPanes.installed(host) else { return }
+  for (root, pane) in state.roots where applyControllerMinimum(host, root, pane) {
+    pane.report()
+  }
 }
 
 @MainActor
