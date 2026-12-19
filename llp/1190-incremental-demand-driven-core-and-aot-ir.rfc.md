@@ -802,6 +802,8 @@ To prove that a press cue is silent, admission can use only guard calls that the
 
 Two keyed loops can set the same property with different expressions. A scalar value needs no lookup in the keyed row. When a computed value needs its binding, look it up by node declaration, property and written flag. A later literal on that declaration removes the earlier computed binding. A design change replays each non-keyed style through its own prepared binding and publishes any diagnostics when the turn commits.
 
+If a live style value refuses a turn, retain its plan binding before rolling back the row. The Apple input error names the property, binding number and literal test ID when present. Omit the computed value because it can contain app data (`refused_style_names_the_binding_without_its_value`).
+
 A `display` guard can convert a value to a string when building a lookup key. For example, a card ID and a numeric visit ID together identify the lifted copy of a card. The conversion belongs to the condition. It cannot supply a display keyword (`display_membership_keeps_the_same_card_on_another_visit`).
 
 A `display` guard may test a string’s prefix with `startsWith`, its suffix with `endsWith`, or a substring or list member with `includes`. It may also compare the result of `indexOf` with a number. The first match gives a zero-based UTF-16 offset in a string or an element index in a list. A miss gives −1. These calls read only their arguments. Admission checks every possible display keyword before the guard runs. The product must link both the guard and its evaluator body.

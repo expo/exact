@@ -85,11 +85,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
+        let refused_style = crate::field::RefusedStyle::default();
         let publish_row = crate::field::repeated::<SELECT>(
             &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_deref(),
             state.region.as_ref().and_then(|r| r.descriptions),
+            &refused_style,
         );
         let mut refusal = None;
         let mut turn_did_reset = false;
@@ -530,16 +532,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
                         return Err(CoreFault::InvalidPlan);
                     }
-                    Destination::Style(ref style) => style.2.publish(
-                        &self.plan,
-                        paint_rows,
-                        turn,
-                        style.0,
-                        style.1,
-                        value.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                        &mut journal,
-                        style.3,
-                    )?,
+                    Destination::Style(ref style) => style
+                        .2
+                        .publish(
+                            &self.plan,
+                            paint_rows,
+                            turn,
+                            style.0,
+                            style.1,
+                            value.as_ref().ok_or(CoreFault::TypeMismatch)?,
+                            &mut journal,
+                            style.3,
+                        )
+                        .inspect_err(|&fault| refused_style.record(style.4, fault))?,
                     Destination::Derive(slot, ty, id) => {
                         let v = value.ok_or(CoreFault::TypeMismatch)?;
                         check_derive(&self.plan, ty, id, &v, steps.last().map_or(0, |s| s.pc))
@@ -814,6 +819,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             self.core.turn(publish)
         };
+        if let Some(error) = refused_style.error() {
+            refusal = Some(error);
+        }
         if let (Some(cap), Some(data)) = (cap, state.data.as_mut()) {
             if matches!(result, Ok(_) | Err(CoreVerdict::Refused(_))) {
                 let cause = result.as_ref().err().map(|verdict| {
@@ -823,6 +831,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             | ActionError::NonFiniteValue { name },
                         ) => format!("NonFiniteValue {{ name: {name:?} }}"),
                         Some(ActionError::Trap(trap)) => trap.request_message(&self.plan),
+                        Some(ActionError::MalformedStyle { binding }) => {
+                            crate::style_refusal(&self.plan, *binding)
+                        }
                         Some(other) => format!("{other:?}"),
                         None => match verdict {
                             CoreVerdict::Refused(exact_core::RefusalCause::Fault(

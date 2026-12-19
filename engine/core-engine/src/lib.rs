@@ -749,6 +749,26 @@ where
         self.log.action_refusal(turn)
     }
 
+    /// Display a refused input after rollback, even when the host has no turn inspector.
+    pub fn turn_error(&self, verdict: Verdict) -> String {
+        if const { SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0 }
+            && verdict == Verdict::CommitRefused
+        {
+            let last = self
+                .log
+                .turns
+                .last()
+                .and_then(|t| self.action_refusal(t.index));
+            if let Some(exact_core_plan::ActionError::MalformedStyle { binding }) =
+                last.map(|r| &r.error)
+            {
+                let detail = exact_core_plan::style_refusal(&self.plan, *binding);
+                return format!("turn {verdict:?}. {detail}");
+            }
+        }
+        format!("turn {verdict:?}; inspect the engine record")
+    }
+
     /// The index the next recorded turn takes.
     fn recorded(&self) -> u64 {
         self.log.next_index()
