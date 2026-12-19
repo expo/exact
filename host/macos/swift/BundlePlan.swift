@@ -37,32 +37,41 @@ private func matchesPlan(_ data: NSData, digest: String) -> Bool {
   }
 }
 
-private func mapPlan(_ url: URL, _ n: Int, _ hex: String, _ id: (dev_t, ino_t)? = nil) -> NSData? {
-  let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+private func mapPlan(_ fd: Int32, length: Int) -> NSData? {
+  guard let addr = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, 0), addr != MAP_FAILED
+  else { return nil }
+  return NSData(bytesNoCopy: addr, length: length) { p, n in munmap(p, n) }
+}
+
+private func readPlan(_ url: URL, length: Int, digest: String) -> NSData? {
+  let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
   guard fd >= 0 else { return nil }
   defer { close(fd) }
   var st = stat()
-  guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size == off_t(n),
-    st.st_mode & 0o222 == 0, let addr = mmap(nil, n, PROT_READ, MAP_PRIVATE, fd, 0),
-    addr != MAP_FAILED
+  guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size == length,
+    st.st_mode & 0o222 == 0, let mapped = mapPlan(fd, length: length),
+    matchesPlan(mapped, digest: digest)
   else { return nil }
-  let mapped = NSData(bytesNoCopy: addr, length: n) { p, _ in munmap(p, n) }
-  return id.map { $0 == (st.st_dev, st.st_ino) } == true || matchesPlan(mapped, digest: hex)
-    ? mapped : nil
+  return mapped
 }
 
-private func writePlan(_ decoded: NSData, to cacheURL: URL) -> (dev_t, ino_t)? {
-  let dir = cacheURL.deletingLastPathComponent()
+private func writePlan(_ decoded: NSData, to url: URL) -> NSData? {
+  let dir = url.deletingLastPathComponent()
+  let files = FileManager.default
+  guard (try? files.createDirectory(at: dir, withIntermediateDirectories: true)) != nil
+  else { return nil }
+  // Map the descriptor that received the verified bytes, even if another launch replaces the path.
   let tmp = dir.appendingPathComponent(UUID().uuidString)
-  var st = stat()
-  if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
-    (try? decoded.write(to: tmp, options: .withoutOverwriting)) != nil,
-    chmod(tmp.path, 0o444) == 0, lstat(tmp.path, &st) == 0, rename(tmp.path, cacheURL.path) == 0
-  {
-    return (st.st_dev, st.st_ino)
+  let fd = open(tmp.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o444)
+  guard fd >= 0 else { return nil }
+  defer { close(fd) }
+  guard write(fd, decoded.bytes, decoded.length) == decoded.length,
+    fsync(fd) == 0, fchmod(fd, 0o444) == 0, rename(tmp.path, url.path) == 0
+  else {
+    unlink(tmp.path)
+    return nil
   }
-  unlink(tmp.path)
-  return nil
+  return mapPlan(fd, length: decoded.length)
 }
 
 func loadBundledPlan(_ rawData: NSData, cacheDirectory: URL? = nil, digest: String? = nil)
@@ -82,13 +91,12 @@ func loadBundledPlan(_ rawData: NSData, cacheDirectory: URL? = nil, digest: Stri
         return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
           .appendingPathComponent(id, isDirectory: true)
       })?.appendingPathComponent("exact-plan.expl")
-    if let url, let mapped = mapPlan(url, length, expected) { return mapped }
+    if let url, let mapped = readPlan(url, length: length, digest: expected) { return mapped }
     return autoreleasepool {
       guard let decoded = decompressPlan(raw, length: length),
         matchesPlan(decoded, digest: expected)
       else { return nil }
-      guard let url, let inode = writePlan(decoded, to: url) else { return decoded }
-      return mapPlan(url, length, expected, inode) ?? decoded
+      return url.flatMap { writePlan(decoded, to: $0) } ?? decoded
     }
   }
 }
