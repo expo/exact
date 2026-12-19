@@ -149,6 +149,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DialogSheetTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/GradientCanvasTest.kt"));
     let full_cp = std::env::join_paths([&android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
         kotlinc()
@@ -255,6 +256,7 @@ object PlainStubParityTest {
             "plain stub build must not retire video under rounded cover inside translucent group"
         }
         check(!s.isOverflowAncestor(1)) { "plain stub build disables overflow ancestry" }
+        check(!s.gradients.hasGradient(1) && !s.gradients.isOpaque(1)) { "plain stub build disables gradients" }
         val btn = SceneNode(4).apply {
             parentId = 1
             kind = KIND_BUTTON
@@ -535,6 +537,17 @@ object PlainStubParityTest {
     assert!(
         wall_clock_stdout.contains("WallClockTest passed"),
         "unexpected WallClockTest output: {wall_clock_stdout}"
+    );
+    let gradient_stdout = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.GradientCanvasTest"),
+        "java GradientCanvasTest",
+    );
+    assert!(
+        gradient_stdout.contains("GradientCanvasTest: all 6 suites passed"),
+        "unexpected GradientCanvasTest output: {gradient_stdout}"
     );
     let video_controls_stdout = run_checked(
         jdk.command("java")
