@@ -133,6 +133,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
@@ -196,6 +197,7 @@ object PlainStubParityTest {
     fun main(args: Array<String>) {
         check(!ROOT_SETTINGS)
         check(!EXACT_NATIVE_VIEWS_ENABLED) { "stub build must compile with EXACT_NATIVE_VIEWS_ENABLED=false" }
+        check(!EXACT_FIELD_SIZING_ENABLED) { "stub build must compile with EXACT_FIELD_SIZING_ENABLED=false" }
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         val s = SceneState()
@@ -336,7 +338,9 @@ object PlainStubParityTest {
     assert!(!android.join("SettingsNative.class").exists());
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
-        assert_eq!(host.join("OpenUrlNative.class").exists(), selected);
+        for name in ["GrowingEditText.class", "OpenUrlNative.class"] {
+            assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
+        }
         // Source maps name the inline stub even when no instruction calls it.
         let activity = run_checked(
             jdk.command("javap")
@@ -346,7 +350,7 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        let app = fs::read(classes.join("exact/android/ExactApplication.class")).unwrap();
+        let app = fs::read(host.join("ExactApplication.class")).unwrap();
         for name in ["SettingsKt", "createApp", "getSharedPreferences"] {
             let present = app.windows(name.len()).any(|part| part == name.as_bytes());
             assert_eq!(present, selected, "{name} in {classes:?}");
@@ -355,6 +359,7 @@ object PlainStubParityTest {
     for facade in [
         "exact/android/ExactNativeViewHostStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
+        "exact/android/GrowingFieldStubKt.class",
     ] {
         let path = stub_classes.join(facade);
         if path.exists() {
@@ -407,6 +412,11 @@ object PlainStubParityTest {
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
         fs::remove_file(&stub_video_facade).unwrap();
+    }
+    let stub_video_growing_facade =
+        stub_video_classes.join("exact/android/GrowingFieldStubKt.class");
+    if stub_video_growing_facade.exists() {
+        fs::remove_file(&stub_video_growing_facade).unwrap();
     }
     let stub_video_run_cp = std::env::join_paths([
         &stub_android_classes,
