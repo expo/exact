@@ -496,7 +496,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A host with asynchronous viewport feedback needs a complete first
     /// band before publication. Never simulate a scroll or a reach handler.
     /// Return the first offset and the authored top, if it owns this preparation.
-    pub fn window_preparation(&self, id: SlotId) -> Option<(f64, Option<f64>)> {
+    pub fn window_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
         let list = self.list(id)?;
         let port = self.core.scroll_port(id)?;
         let index = list.index.borrow();
@@ -518,10 +518,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some(top) = scroll_offset(&row.properties, exact_schema::PropId::ScrollTop) {
                 let top = f64::from(top);
                 let offset = top.clamp(0., physical_max(&index, &port));
-                return Some((offset, Some(top)));
+                return Some((offset, WindowTarget::Prepare(Some(top))));
             }
         }
-        Some(((list.offset + index.leading()).max(0.), None))
+        Some(list.prepare_current(&index))
     }
 
     /// The event names the authored key, never an index identity or an overscan row.

@@ -90,24 +90,16 @@ where
     }
 
     fn prepare_list_viewport(&mut self, id: SlotId, placing: bool) -> Result<(), Verdict> {
-        let Some(session) = self.session.as_mut() else {
-            return Ok(());
-        };
+        let session = self.session.as_mut().ok_or(Verdict::Ended)?;
         // Read the initial scrollTop before marking it as a reveal that supersedes the end.
-        let preparation = session.window_preparation(id);
+        let mut preparation = session.window_preparation(id);
         if placing {
             #[cfg(exact_host_appkit)]
             session.note_list_top(id);
-            if let Some((at, end)) = session.list_preparation(id) {
-                // A deferred delta also needs a measured host window.
-                use WindowTarget::{Prepare, PrepareEnd};
-                let target = if end { PrepareEnd } else { Prepare(None) };
-                self.scroll_window(id, target, at, &mut Vec::new())?;
-                return Ok(());
-            }
+            preparation = session.list_preparation(id).or(preparation);
         }
-        if let Some((offset, top)) = preparation {
-            self.scroll_window(id, WindowTarget::Prepare(top), offset, &mut Vec::new())?;
+        if let Some((offset, target)) = preparation {
+            self.scroll_window(id, target, offset, &mut Vec::new())?;
         }
         Ok(())
     }
@@ -168,11 +160,10 @@ where
         for &id in &lists {
             self.prepare_list_viewport(id, true)?;
         }
+        let session = self.session.as_mut().ok_or(Verdict::Ended)?;
         let mut moved = false;
         for id in lists {
-            if let Some(session) = self.session.as_mut() {
-                moved |= session.publish_list(id, pixel, offer_end);
-            }
+            moved |= session.publish_list(id, pixel, offer_end);
         }
         Ok(moved)
     }

@@ -1,6 +1,7 @@
 //! A windowed list's scroll placement (LLP 1172.002.001): the planner's inputs
 //! from each turn and host report, and the request the scene publishes.
 use super::*;
+use crate::lists::WindowTarget;
 use exact_scroll_placement::{
     Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
@@ -82,6 +83,11 @@ impl Placement {
 }
 
 impl List {
+    pub(super) fn prepare_current(&self, index: &SizeIndex) -> (f64, WindowTarget) {
+        let offset = (self.offset + index.leading()).max(0.);
+        (offset, WindowTarget::Prepare(None))
+    }
+
     /// A gesture may begin after preparation but before the host applies
     /// the first request. Cover that position even on an idle edit.
     pub(super) fn deferred_offset(&self) -> Option<f64> {
@@ -160,9 +166,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(f32::to_bits)
     }
 
-    /// The offset to measure before publication and whether to track the moving end.
+    /// Which offset to measure before publication and how to follow its movement.
     /// Settling the destination measures the deferred host band in the same pass.
-    pub fn list_preparation(&self, id: SlotId) -> Option<(f64, bool)> {
+    pub fn list_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
         if !PLACES && !self.hostless_lists() {
             return None;
         }
@@ -180,14 +186,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let end = index.max_offset(height);
             let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
             if height > 0. && !settled {
-                return Some(((end + index.leading()).max(0.), true));
+                return Some(((end + index.leading()).max(0.), WindowTarget::PrepareEnd));
             }
         }
         // Freshly inserted rows at the host can be shorter than their estimates.
         let at = list.deferred_offset()?;
         let band = index.host_band(at, list.port?.0).ok()?;
-        (!band.is_empty() && !index.range_measured(band))
-            .then(|| ((list.offset + index.leading()).max(0.), false))
+        (!band.is_empty() && !index.range_measured(band)).then(|| list.prepare_current(&index))
     }
 
     fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
