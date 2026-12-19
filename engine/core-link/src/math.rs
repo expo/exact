@@ -247,6 +247,17 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
             *edge as u8,
             fallback.map(f32::from_bits),
         )),
+        Node::Env(EnvTerm::Inline(source, end, fallback)) => {
+            use exact_kernel_style::style::env::InlineInset;
+            let edge = if *end { 5 } else { 4 };
+            Some(match source {
+                InlineInset::SafeArea => Op::LocalInset(edge),
+                InlineInset::Region(r) => Op::LocalRegion(*r as u8, edge),
+                InlineInset::Window { screen } => {
+                    Op::WindowInset(*screen, edge, fallback.map(f32::from_bits))
+                }
+            })
+        }
         Node::Env(EnvTerm::Bar(end)) => Some(Op::Bar(*end)),
         Node::Env(EnvTerm::KeyboardBottom) => Some(Op::KeyboardBottom),
         Node::Env(EnvTerm::TitleBar(var)) => Some(Op::TitleBar(*var as u8, None)),
