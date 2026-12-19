@@ -44,7 +44,7 @@ extension TextReplacement {
     let area = editor as? SceneTextAreaView
     var selected = editor.selectedRange()
     let source = area?.sourceForSelection(&selected) ?? editor.string
-    let project = area?.editorRange(forSourceRange:) ?? { $0 }
+    let project = area?.editorRange(forSourceRange:) ?? { @MainActor range in range }
     guard let edit = ranges(in: source, selected: selected), let target = project(edit.target)
     else { return false }
     editor.breakUndoCoalescing()
