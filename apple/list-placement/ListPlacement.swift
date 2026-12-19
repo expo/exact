@@ -30,10 +30,6 @@ private final class UIKitPlacement: AppliedPlacement {
     shifted.removeAll(keepingCapacity: true)
   }
 
-  func remainder(_ row: ExactSceneScrollPlacement) -> CGFloat {
-    CGFloat(Double(row.total) - (run == row.run ? total : 0))
-  }
-
   func settle(_ scroll: UIScrollView) {
     restoreRows()
     guard let height = pendingHeight else { return }
@@ -149,7 +145,7 @@ extension SessionView {
     host.resting.remove(id)
     let state = host.state(id, node.generation)
     state.beginGesture()
-    answer(session, snapshot, scroll, state)
+    answer(session, snapshot, scroll, state.gestureAnswer)
   }
 
   /// Deliver rest after the last report. The same scroll view can start another drag
@@ -172,7 +168,7 @@ extension SessionView {
         self.flushReports(finishedOnly: !report.interactive)
       }
       guard atRest(), let session = self.session, host.resting.insert(id).inserted else { return }
-      if state.gesture { self.answer(session, snapshot, scroll, state) }
+      if state.gesture { self.answer(session, snapshot, scroll, state.gestureAnswer) }
       self.take()
     }
   }
@@ -191,7 +187,7 @@ extension SessionView {
       let row: ListPlacementRow? = snapshot.row(id, .scrollplacement)
       if staging, let row {
         if row.sequence > state.sequence && row.kind == 1 {
-          state.shiftRows(scroll, self, by: -state.remainder(row))
+          state.shiftRows(scroll, self, by: -CGFloat(state.remainder(row)))
         }
         continue
       }
@@ -212,7 +208,7 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = applying }
       state.settle(scroll)
-      if !placed.cancelled {
+      if !placed.answer.cancelled {
         let inset = scroll.adjustedContentInset
         let end = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
         let y = placed.end ? end : min(end, max(-inset.top, requested))
@@ -220,8 +216,7 @@ extension SessionView {
           scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
       }
-      answer(
-        session, snapshot, scroll, state, sequence: state.sequence, cancelled: placed.cancelled)
+      answer(session, snapshot, scroll, placed.answer)
       answered = true
     }
     if answered {
@@ -234,18 +229,17 @@ extension SessionView {
 
   private func answer(
     _ session: UnsafeMutableRawPointer, _ snapshot: Snapshot, _ scroll: UIScrollView,
-    _ state: AppliedPlacement, sequence: UInt32 = 0, cancelled: Bool = false
+    _ reply: AppliedPlacement.Answer
   ) {
     let h = snapshot.header
     var target = ExactSceneTarget(
-      revision: h.revision, node: UInt32(clamping: scroll.tag), generation: state.generation)
+      revision: h.revision, node: UInt32(clamping: scroll.tag), generation: reply.generation)
     // The offset a report of this position carries, so its echo is recognised.
     let axis = mainAxis(scroll)
     let offset = max(0, min(axis.maximum, axis.offset))
     if !exact_session_placed(
-      session, h.session, h.generation, &target, sequence, state.epoch,
-      sequence == 0 ? 0 : state.run,
-      sequence == 0 ? 0 : state.total, offset, cancelled)
+      session, h.session, h.generation, &target, reply.sequence, reply.epoch, reply.run,
+      reply.applied, offset, reply.cancelled)
     {
       refuse(sessionError())
     }

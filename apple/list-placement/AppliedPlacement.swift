@@ -2,14 +2,32 @@
 /// applied in each displacement run (LLP 1172.002.001 D2, D3).
 @MainActor class AppliedPlacement {
   let generation: UInt32
-  private(set) var sequence: UInt32 = 0, run: UInt32 = 0, epoch: UInt32 = 0
-  private(set) var total = 0.0
+  private(set) var epoch: UInt32 = 0
+  private(set) var sequence: UInt32 = 0
+  private var run: UInt32 = 0
+  private var total = 0.0
   var gesture = false
   enum DeferredEnd { case none, held, left }
   var end = DeferredEnd.none
   private(set) var deferred: (run: UInt32, offset: Double)?
 
   init(_ generation: UInt32) { self.generation = generation }
+
+  /// A placement or a gesture can be queued behind a newer edit. Freeze its
+  /// identity and cumulative total now. Sample the clip at delivery.
+  struct Answer {
+    let generation, epoch, sequence, run: UInt32
+    let applied: Double
+    let cancelled: Bool
+  }
+
+  var gestureAnswer: Answer {
+    Answer(generation: generation, epoch: epoch, sequence: 0, run: 0, applied: 0, cancelled: false)
+  }
+
+  func remainder(_ row: ListPlacementRow) -> Double {
+    Double(row.total) - (run == row.run ? total : 0)
+  }
 
   func beginGesture(live: Bool = true) {
     epoch &+= 1
@@ -23,7 +41,7 @@
     _ row: ListPlacementRow?, live: @autoclosure () -> Bool,
     offset: @autoclosure () -> Double, viewport: @autoclosure () -> Double,
     leavingEnd: Bool? = nil
-  ) -> (shift: Double, end: Bool, cancelled: Bool)? {
+  ) -> (shift: Double, end: Bool, answer: Answer)? {
     guard let row, row.sequence > sequence else {
       end = .none
       deferred = nil
@@ -48,9 +66,14 @@
     end = .none
     deferred = nil
     sequence = row.sequence
-    guard !cancelled, !toEnd else { return (0, !cancelled && toEnd, cancelled) }
-    let shift = Double(row.total) - (run == row.run ? total : 0)
-    (run, total) = (row.run, Double(row.total))
-    return (shift, false, false)
+    var shift = 0.0
+    if !cancelled && !toEnd {
+      shift = remainder(row)
+      (run, total) = (row.run, Double(row.total))
+    }
+    let answer = Answer(
+      generation: generation, epoch: epoch, sequence: sequence, run: run,
+      applied: total, cancelled: cancelled)
+    return (shift, !cancelled && toEnd, answer)
   }
 }

@@ -1009,7 +1009,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     guard let state = placement, state.generation == nodeGeneration else { return (0, false) }
     if resting && state.gesture {
       state.gesture = false
-      answerPlacement(state)
+      answerPlacement(state.gestureAnswer)
     }
     guard
       let placed = state.take(
@@ -1018,7 +1018,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         offset: contentView.scrollPosition.y, viewport: contentView.bounds.height,
         leavingEnd: leavingEnd)
     else { return (0, false) }
-    answerPlacement(state, sequence: state.sequence, cancelled: placed.cancelled)
+    answerPlacement(placed.answer)
     return (placed.shift, placed.end)
   }
 
@@ -1030,20 +1030,13 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       return false
     }
     state.beginGesture(live: live)
-    answerPlacement(state)
+    answerPlacement(state.gestureAnswer)
     return true
   }
 
   /// Answer after acceptance of the revision, before reporting the clip it moved.
-  private func answerPlacement(
-    _ state: AppliedPlacement, sequence: UInt32 = 0, cancelled: Bool = false
-  ) {
-    host?.scrollReports.answers.append(
-      MacPlacementAnswer(
-        view: self, node: nodeId, generation: state.generation, sequence: sequence,
-        epoch: state.epoch,
-        run: sequence == 0 ? 0 : state.run, applied: sequence == 0 ? 0 : state.total,
-        cancelled: cancelled))
+  private func answerPlacement(_ reply: AppliedPlacement.Answer) {
+    host?.scrollReports.answers.append(MacPlacementAnswer(view: self, node: nodeId, reply: reply))
     host?.armMacScrollFlush()
   }
 

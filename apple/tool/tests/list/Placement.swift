@@ -106,13 +106,13 @@ final class Snapshot {
     finishListRestHook(self)
   }
 }
-var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
+var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]()
 @MainActor func exact_session_placed(
   _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ generation: UInt32,
   _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32,
   _ applied: Double, _ offset: Double, _ cancelled: Bool
 ) -> Bool {
-  answers.append((sequence, offset, cancelled))
+  answers.append((sequence, run, offset, cancelled))
   return true
 }
 
@@ -263,6 +263,20 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   move(0, 40, by: -90, expected: 235)
   move(40, 0, by: -110, expected: 190)
   move(0, 40, by: -100, expected: 225)
+
+  // A synchronous delegate can present another edit before the first write returns.
+  view.snapshot = Snapshot()
+  scroll.contentOffset.y = 200
+  scroll.didScroll = {
+    scroll.didScroll = nil
+    place(2, kind: 1, run: 5)
+  }
+  let recorded = answers.count
+  place(1, kind: 1, run: 4)
+  let replies = answers.dropFirst(recorded).sorted { $0.sequence < $1.sequence }
+  check(replies.map(\.sequence) == [1, 2], "the newer edit replaced an outstanding answer")
+  check(replies.map(\.run) == [4, 5], "an answer named the wrong displacement run")
+  check(scroll.contentOffset.y == 250, "a nested placement lost a correction")
 }
 exercise()
 
