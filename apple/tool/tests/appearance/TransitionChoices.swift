@@ -39,7 +39,8 @@ extension SessionView {
     }
     update(1, 0.5, 3)
     update(0.5, 0.11, 0)
-    sample(0.055, 0.75, "press")
+    sample(-0.001, 1, "frame before press")
+    sample(0.056, 0.75, "press")
     update(0.5, 0.5, 3)
     sample(0.0275, 0.625, "changed timing")
     update(0.5, 0, 0)
@@ -72,7 +73,6 @@ extension SessionView {
     update(1, 0.5, 3)
     sample(0.05, 0.5, "release delay")
     update(0.5, 0.11, 0)
-    check(
-      layer.animation(forKey: "exact.opacity") == nil, "a reversal during the delay kept a clock")
+    check(layer.animation(forKey: "exact.opacity") == nil, "reversal kept a delayed clock")
   }
 }
