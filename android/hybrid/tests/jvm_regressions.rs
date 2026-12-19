@@ -357,6 +357,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.

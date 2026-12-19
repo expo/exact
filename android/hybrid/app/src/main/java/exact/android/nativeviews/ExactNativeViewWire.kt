@@ -1216,6 +1216,16 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
         )
     }
 
+    private fun drawBackdropFill(canvas: Canvas, layer: NativeViewProjection.BackdropLayer) {
+        if ((layer.color ushr 24) != 0) drawLayerShape(canvas, layer, bgPaint)
+        if (!EXACT_GRADIENTS_ENABLED) return
+        val gradient = layer.gradient ?: return
+        // The matrix maps the original gradient box from (0, 0) into the container.
+        gradient.withPaint(bgPaint, layer.rightDp * backdropDensity, layer.bottomDp * backdropDensity) {
+            drawLayerShape(canvas, layer, bgPaint, applyColor = false)
+        }
+    }
+
     private fun drawBackdropGroupChildren(
         canvas: Canvas,
         children: List<NativeViewProjection.BackdropLayer>,
@@ -1231,8 +1241,8 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                 canvas.restoreToCount(gs)
             } else if (child.isClear) {
                 drawLayerShape(canvas, child, cutoutPaint, applyColor = false)
-            } else if ((child.color ushr 24) != 0) {
-                drawLayerShape(canvas, child, bgPaint)
+            } else {
+                drawBackdropFill(canvas, child)
             }
         }
     }
@@ -1278,7 +1288,7 @@ internal class ExactNativeContainer(context: Context) : FrameLayout(context) {
                         )
                         openedLayers++
                     }
-                    if ((layer.color ushr 24) != 0) drawLayerShape(canvas, layer, bgPaint)
+                    drawBackdropFill(canvas, layer)
                 }
             }
         }

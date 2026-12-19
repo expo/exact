@@ -56,6 +56,7 @@ internal class NativeViewProjection(
         val isClear: Boolean = false,
         val groupChildren: List<BackdropLayer> = emptyList(),
         val clipOut: List<BackdropLayer> = emptyList(),
+        val gradient: BackdropGradient? = null,
     ) {
         fun withClipOut(extra: List<BackdropLayer>): BackdropLayer = BackdropLayer(
             alpha = alpha,
@@ -71,11 +72,13 @@ internal class NativeViewProjection(
             isClear = isClear,
             groupChildren = groupChildren,
             clipOut = if (clipOut.isEmpty()) extra else clipOut + extra,
+            gradient = gradient,
         )
 
         fun sameAs(other: BackdropLayer): Boolean =
             alpha == other.alpha &&
                 color == other.color &&
+                gradient === other.gradient &&
                 fullCoverage == other.fullCoverage &&
                 isClear == other.isClear &&
                 leftDp == other.leftDp &&

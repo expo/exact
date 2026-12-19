@@ -323,7 +323,51 @@ object GradientCanvasTest {
         scene.applyDelta(buildDeltaFrame(3L, false, scene.roots, emptyList(), tail = invisible))
         requireEquals(CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL, nativeHit(), "transparent gradient")
         requireEquals(1, tappedView(), "transparent gradient passes taps through")
+        checkGradientBackdrop(ancestor = true)
+        checkGradientBackdrop(ancestor = false)
         checkGradientCutout()
+    }
+
+    private fun checkGradientBackdrop(ancestor: Boolean) {
+        val scene = SceneState().apply { trackNativeViews = true }
+        val roots = if (ancestor) intArrayOf(1) else intArrayOf(1, 2)
+        val boxes = listOf(TestBoxSpec(1, 200f, 120f), TestBoxSpec(2, 60f, 40f))
+        fun ramp(color: Int) = TestGradientRow(1, 0f, 0f, 1f, 0f, listOf(0f to color, 1f to 0x800000FF.toInt()))
+        val tail = encodeExgrTail(whole = true, upserts = listOf(ramp(0x80FF0000.toInt())))
+        scene.applyDelta(buildDeltaFrame(1L, true, roots, boxes, tail = tail))
+        if (ancestor) scene.nodes[1]!!.children = intArrayOf(2)
+        scene.nodes[2]!!.apply {
+            kind = KIND_NATIVE_VIEW
+            parentId = if (ancestor) 1 else 0
+            x = 40f
+            y = 20f
+        }
+        val cached = OcclusionSyncCache()
+        fun backdrop(): NativeViewProjection.BackdropLayer {
+            val layers = resolveNativeBackdropPlan(scene, 2).layers
+            requireEquals(1, layers.size, "gradient behind native view, ancestor=$ancestor")
+            val layer = layers.single()
+            requireTrue(layer.sameAs(resolveNativeBackdropPlan(scene, 2, cache = cached).layers.single())) {
+                "the cached backdrop must include the same translucent gradient"
+            }
+            requireEquals(200f, layer.rightDp, "gradient uses the original box width")
+            requireEquals(120f, layer.bottomDp, "gradient uses the original box height")
+            requireEquals(-40f, layer.relMatrix?.get(2), "gradient x in the native view")
+            requireEquals(-20f, layer.relMatrix?.get(5), "gradient y in the native view")
+            return layer
+        }
+        val first = backdrop()
+        val seq = scene.nativeViewLayoutSeq
+        val changed = encodeExgrTail(whole = false, upserts = listOf(ramp(0x8000FF00.toInt())))
+        scene.applyDelta(buildDeltaFrame(2L, false, roots, emptyList(), tail = changed))
+        requireTrue(scene.nativeViewLayoutSeq != seq && !first.sameAs(backdrop())) {
+            "a stop change without a coverage change must repaint the native backdrop"
+        }
+        val removed = encodeExgrTail(whole = false, removals = intArrayOf(1))
+        scene.applyDelta(buildDeltaFrame(3L, false, roots, emptyList(), tail = removed))
+        requireTrue(resolveNativeBackdropPlan(scene, 2, cache = cached).layers.isEmpty()) {
+            "removing the gradient must clear the backdrop"
+        }
     }
 
     private fun checkGradientCutout() {
@@ -334,22 +378,34 @@ object GradientCanvasTest {
             TestBoxSpec(1, 100f, 100f),
             TestBoxSpec(2, 100f, 100f, bgColor = 0xFF0000FF.toInt()),
             TestBoxSpec(3, 50f, 100f),
+            TestBoxSpec(4, 100f, 100f),
+            TestBoxSpec(5, 100f, 100f, bgColor = 0xFFFFFFFF.toInt()),
         )
         val tail = encodeExgrTail(whole = true, upserts = listOf(cover))
-        scene.applyDelta(buildDeltaFrame(1L, true, intArrayOf(1), boxes, tail = tail))
+        scene.applyDelta(buildDeltaFrame(1L, true, intArrayOf(5), boxes, tail = tail))
+        scene.nodes[5]!!.children = intArrayOf(1)
         scene.nodes[1]!!.apply {
+            parentId = 5
             opacity = 0.5f
-            children = intArrayOf(2, 3)
+            children = intArrayOf(2, 3, 4)
         }
         scene.nodes[2]!!.apply {
             kind = KIND_NATIVE_VIEW
             parentId = 1
         }
         scene.nodes[3]!!.parentId = 1
+        scene.nodes[4]!!.apply {
+            kind = KIND_NATIVE_VIEW
+            parentId = 1
+        }
         fun checkCutouts(expected: Int) {
             for (cache in listOf(null, OcclusionSyncCache())) {
                 val plan = resolveNativeBackdropPlan(scene, 2, cache = cache)
                 requireEquals(expected, plan.finalCutouts.size, "gradient cutout with cache=${cache != null}")
+                // Looking through the second native view, the first must stay hidden behind the ramp.
+                val layers = resolveNativeBackdropPlan(scene, 4, cache = cache).layers
+                val clear = layers.takeWhile { it.alpha >= 0.999f }.single { it.isClear }
+                requireEquals(expected, clear.clipOut.size, "gradient clips the earlier native view")
                 if (expected == 1) {
                     val cut = plan.finalCutouts.single()
                     requireTrue(cut.leftDp == 0f && cut.rightDp == 50f && cut.bottomDp == 100f) {

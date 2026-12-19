@@ -1139,6 +1139,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             tools::diagnostic(&test_status.stderr)
         );
 
+        std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
+            .unwrap();
         let cp = std::env::join_paths([
             &test_classes,
             &prod_classes,
