@@ -234,6 +234,7 @@ pub(super) struct SwiftHooks {
     pub scroll_touch: bool,
     pub pinned_headers: bool,
     pub grouped_rows: bool,
+    pub delete_rows: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub viewport: bool,
@@ -1007,6 +1008,11 @@ impl SwiftHooks {
         self.emit_control_hooks(out);
         if self.switch_control {
             out.push_str(&super::swift_link::switch_hooks(self.colour_scopes));
+        }
+        if self.vectors {
+            out.push_str(
+                "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n",
+            );
         }
         if self.video {
             out.push_str(

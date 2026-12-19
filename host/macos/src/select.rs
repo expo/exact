@@ -117,6 +117,7 @@ selection_flags! {
         bound_path: true,
         date_picker: true,
         select_control: false,
+        switch_control: false,
         wall_clock: false,
         button_metrics: false,
         root_settings: false,
@@ -591,11 +592,7 @@ pub(crate) fn select_with_modules(
     let ibex_carrier = (!config.store || !config.store_sources.is_empty())
         && exact_core_plan::has_app_sources(plan);
     let bound_path = vectors
-        && plan
-            .nodes
-            .iter()
-            .enumerate()
-            .any(|(i, _)| exact_vector::lower::has_bound_path(plan, i as u32));
+        && (0..plan.nodes.len() as u32).any(|i| exact_vector::lower::has_bound_path(plan, i));
     let mut archive_plan = CoreArchivePlan {
         target: macos_target_triple().to_owned(),
         deployment_target: Some(config.minimum_os.clone()),
@@ -633,6 +630,7 @@ pub(crate) fn select_with_modules(
         bound_path,
         date_picker: selection::date_picker(plan, false, false),
         select_control: false,
+        switch_control: false,
         wall_clock: false,
         button_metrics: false,
         root_settings: plan.root_settings_required(),
