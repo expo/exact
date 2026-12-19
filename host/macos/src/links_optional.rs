@@ -442,21 +442,12 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
     } else if selected.scroll {
         swift.push_str("@inline(__always) func setAppScrollActive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}\n");
     }
-    swift.push_str(if selected.worker_engine {
-        r#"@MainActor func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? {
-  guard label.text.utf8.count <= 64, let list = view.enclosingScrollView as? SceneScrollView else { return draw() }
-  let images = list.rowImages ?? MacRowImages(active: list.isLiveScrolling)
-  if list.rowImages == nil { list.rowImages = images }
-  return images.image(
-    label, ink, view.bounds.size, scale, space,
-    inlineDark: label.runs.joined != nil && macViewIsDark(view),
-    admitLarge: list.isLiveScrolling
-      || list.contentView.bounds.intersects(view.convert(view.bounds, to: list.contentView)), draw)
-}
-"#
-    } else {
-        "@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?) -> CGImage? { draw() }\n"
-    });
+    if selected.scroll || (selected.box_shadow && selected.native_hints) {
+        swift.push_str(include_str!("../swift/BitmapCache.swift"));
+    }
+    if !selected.scroll {
+        swift.push_str("@inline(__always) func appRowImage(_ view: NSView, _ label: MacLabel, _ ink: CGColor, _ scale: CGFloat, _ space: CGColorSpace, _ draw: () -> CGImage?, centered: Bool = false) -> CGImage? { draw() }\n");
+    }
     if selected.grouped_rows {
         let metric = exact_schema::metrics::named("-exact-grouped-separator-end").unwrap();
         let exact_schema::MetricValue::Number(end) = metric.macos else {

@@ -64,7 +64,8 @@ struct MacPageZoom {
   // Keep scroll offsets and native child frames in document coordinates.
   host.setBoundsSize(host.pageZoom.logical(host.frame.size))
   zoomMacPresentations(host)
-  for view in host.views.values where view.window === host.window {
+  for (id, view) in host.views where view.window === host.window {
+    for carrier in appOuterShadowCarriers(host, id) { carrier.needsDisplay = true }
     view.needsDisplay = true
     view.needsLayout = true
     (view as? SceneLinkTextView)?.textView.needsDisplay = true
