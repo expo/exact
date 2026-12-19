@@ -332,10 +332,12 @@ release window and a virtualized list on the worker.
      The AppKit wire and reuse test claims one of 32 siblings through
      the other parent and takes the other 31 in order.
    - **First mount.** Assemble new subtrees from the leaves up in sibling
-     order. On a whole revision into an empty host this already gives the
-     final paint order unless a nonzero z rank, an outer shadow or a
-     material can interleave views. In those cases run the usual ordering
-     pass. Only newly allocated views can rely on AppKit defaults.
+     order. A whole revision then places every retained view, even when
+     all containers survived a refused update. In an empty host, sibling
+     order already gives the final paint order unless a nonzero z rank,
+     an outer shadow or a material can interleave views. In those cases
+     run the usual ordering pass. Only newly allocated views can rely on
+     AppKit defaults.
      The cold mount window compares pixels and accessibility with a full
      refresh and checks focus after moving a field and opening a modal.
      With 664 list rows in `ColdMount.contract` (2,016 views), the median
@@ -1249,10 +1251,6 @@ Select `setPageZoom` through the window command drain (LLP 1021, LLP 1047.001). 
 
 Keep window chrome and separate sheets in window points. Divide the content frame and safe edges by the factor to report one logical viewport (LLP 1123). Use the same bounds transform for hit testing, accessibility, native children and overlays. Give a page popover its own matching transform and keep its content in logical points during native resize. Leave menu bar popovers in window points. Keep the clip origin in document coordinates, subject to backing pixel alignment (LLP 1057.001.000). Multiply the display scale by the factor for text and raster placement without changing the window backing scale. Refresh that scale even when a simultaneous window resize preserves the logical viewport.
 
-When replacing a native child, check its frame with the grid and parent
-from the same placement the host will apply. A sheet can have a different
-scale from the zoomed document.
-
 For a primary scroll view on a zoomed page, divide the session’s safe edges by the zoom factor before subtracting the distance from each page edge to the list. Then include the list’s own additional insets. At 200% a 32-point title bar covers 16 page points. A list starting 8 page points down needs 8 more. Give that local inset to AppKit for automatic adjustment and to the same credit calculation when document padding pays part of the inset (LLP 1263.000 D5.1). Keep AppKit’s own safe area at actual size and in a separate window.
 
 A split and its inspector use the same page coordinates. Apply each container’s additional insets after intersecting its frame with the inherited band. Extending past a parent cannot add to that band. Read the scroll view’s native safe area on every request so AppKit can invalidate the clip when the parent’s insets change at fixed size.
@@ -1260,6 +1258,8 @@ A split and its inspector use the same page coordinates. Apply each container’
 A zoom command can change the session bounds before the next scene supplies a new column rectangle. Compare the acknowledged rectangle with the mounted split even when the bounds have already settled. In `zoomed_inspector`, a 1440-point window at 125% has 1152 page points. The inspector ends at 1152. A 52-point toolbar and 12 points of local clearance put the first row at 67 window points. Check both delivery paths, a change to local clearance, 50% and reset.
 
 Preserve the content frame when the toolbar changes and use it to size new windows. Snap each page and its descendants to the presenting window’s pixel grid. Recompute their edges on a change of grid even when the page origin stays fixed. The raw hierarchy in LLP 1263.000 D6 reports window points independently of the logical viewport.
+
+Before mounting a replacement native child, compare the container’s frame with the rectangle snapped on that grid in the target parent’s coordinates. On 1× and 2× sheets, `page_zoom` checks that a matching container stays attached in a document shifted by 8 points and that one with the page’s zero-width frame detaches.
 
 The `page_zoom` tests exercise selection, two independent windows, toolbar and auxiliary window sizing, sheet placement, raw insets, pointer conversion, native child geometry, scroll position and reset. At 150% zoom, `status_popover_follows_its_button` checks that the same 240-point popover stays 240 points wide on the menu bar and spans 360 points on the page, including after a resize.
 
