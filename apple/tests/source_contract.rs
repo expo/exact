@@ -469,7 +469,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "OriginStartup.swift",
         "LaunchMark.swift",
         "WallClock.swift",
-        "AutomationList.swift",
         "AutomationScroll.swift",
         "GestureScroll.swift",
         "ScrollTouch.swift",
@@ -490,7 +489,6 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
     for presenter in [
         "Chrome.swift",
         "Style.swift",
-        "RowRecycle.swift",
         "Button.swift",
         "Href.swift",
         "DragLinks.swift",

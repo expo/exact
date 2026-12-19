@@ -128,15 +128,6 @@ final class RowRasterHost {
     objc_setAssociatedObject(view, assocKey(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
-  static func setScrolling(_ view: SessionView, scrolling: Bool) {
-    guard let host = attached(to: view) else { return }
-    if !scrolling { host.activeScrollers.removeAll() }
-    host.shelf.isScrolling = scrolling
-    if !scrolling {
-      host.shelf.trimRestingTo(targetBytes: host.shelf.maxBytes / 4)
-    }
-  }
-
   static func setScrollerActive(_ view: SessionView, scrollId: UInt32, active: Bool) {
     guard let host = attached(to: view) else { return }
     if active {
