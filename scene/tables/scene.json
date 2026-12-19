@@ -3662,6 +3662,14 @@
     {
       "name": "ScrollExtent",
       "rows": "scroll_extents",
+      "native_fields": [
+        [
+          "drag_start",
+          "u32",
+          [0, 1],
+          "Report the start of a user drag on this scroller (LLP 1172.002 E7)."
+        ]
+      ],
       "presented": true,
       "key": [
         "node"
@@ -5404,8 +5412,8 @@
       "strikethroughStyle"
     ]
   },
-  "native_version": 243,
-  "admission_version": 244,
+  "native_version": 245,
+  "admission_version": 246,
   "field_traits": {
     "content": [
       [
@@ -5860,11 +5868,15 @@
     [
       "intrinsic-size",
       39
+    ],
+    [
+      "scroll-drag-start",
+      40
     ]
   ],
   "geometry_events": [
-    ["resize", 40],
-    ["intersect", 41]
+    ["resize", 41],
+    ["intersect", 42]
   ],
   "native_field_events": [],
   "native_commands": {
@@ -6037,8 +6049,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 239,
-  "admission_vector_version": 240,
+  "native_vector_version": 247,
+  "admission_vector_version": 248,
   "vector_kinds": [
     {
       "name": "Svg",
