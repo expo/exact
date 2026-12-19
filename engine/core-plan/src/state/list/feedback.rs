@@ -4,7 +4,7 @@
 //! measured height first: a row's height can follow either. After a change of body
 //! alone the mounted wrappers are then measured, since they stand at the new body.
 use super::*;
-use crate::lists::{index::Window, scroll_offset};
+use crate::lists::{index::Window, scroll_offset, WindowTarget};
 
 const APPKIT_OPENING_RESERVE: f64 = 0.125;
 // Two 600 point clip movements can arrive before the first reply (LLP 1270.005).
@@ -148,7 +148,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn virtualized_list_slots(&self) -> Vec<SlotId> {
         match self.window_reader() {
             Some(WindowReader::Single(parent, ..)) => alloc::vec![parent],
-            Some(WindowReader::Forest(windows)) => windows.mounted_slots(),
+            Some(WindowReader::Forest(windows)) => windows.slots().collect(),
             None => Vec::new(),
         }
     }
@@ -244,17 +244,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         )
     }
 
-    pub fn list_placement(&self, id: SlotId) -> Option<crate::ListPlacement> {
+    pub fn list_rows(&self, id: SlotId) -> Option<crate::ListRows> {
         let list = self.list(id)?;
-        Some(crate::ListPlacement {
+        let slack = crate::lists::index::END_SLACK;
+        Some(crate::ListRows {
             count: list.len(),
-            shift: list.anchor_shift,
-            end_slack: if list.options.follow_end {
-                crate::lists::index::END_SLACK
-            } else {
-                0.
-            },
+            end_slack: if list.options.follow_end { slack } else { 0. },
         })
+    }
+
+    /// The reading row's cumulative displacement across keyed edits and measurements.
+    pub fn list_shift(&self, id: SlotId) -> Option<f64> {
+        self.list(id).map(|list| list.anchor_shift)
     }
 
     /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.
@@ -397,7 +398,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let Some(at) = target(self) else {
                 return Ok(());
             };
-            let frame = self.measure_window(id, at, false)?;
+            let frame = self.measure_window(id, at, WindowTarget::Prepare(None))?;
             if frame.measured && !self.hostless_lists() {
                 return Ok(());
             }
@@ -475,11 +476,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let list = self.list(id)?;
         let port = self.core.scroll_port(id)?;
         let index = list.index.borrow();
+        // Android has no separate measurement callback for a changed row.
+        let remeasure = cfg!(exact_android_canvas) && crate::PLACES && list.remeasure;
         let height = f64::from(port.height);
         if list.len() == 0
             || port.width <= 0.
             || height <= 0.
-            || (list.port == Some((height, row_width(&port), self.core.body_font()))
+            || (!remeasure
+                && list.port == Some((height, row_width(&port), self.core.body_font()))
                 && index.leading() == f64::from(port.padding[0])
                 && index.trailing() == f64::from(port.padding[2]))
         {
@@ -667,7 +671,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         id: SlotId,
         offset: f64,
     ) -> Result<WindowFeedback, ActionError> {
-        self.measure_window(id, offset, true)
+        self.measure_window(id, offset, WindowTarget::Anchor)
     }
 
     /// Preparation measures the rows without reporting a position or consuming an edge.
@@ -675,8 +679,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         id: SlotId,
         offset: f64,
-        report: bool,
+        target: WindowTarget,
     ) -> Result<WindowFeedback, ActionError> {
+        let report = !matches!(target, WindowTarget::Prepare(_) | WindowTarget::PrepareEnd);
         let fault = |f| ActionError::Core(CoreVerdict::Refused(exact_core::RefusalCause::Fault(f)));
         let (old, live) = WindowReader::new(self.state.as_ref())
             .and_then(|w| w.get(id))
@@ -712,7 +717,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let shift_at_edges = cfg!(exact_host_appkit) && free_edges;
         // A run of nearest reveals can cross the fling threshold while
         // advancing one row at a time inside the quiet interval.
-        let reveal = next.placement.take_mac_reveal() && step.abs() < height
+        let reveal = core::mem::take(&mut next.placement.nearest) && step.abs() < height
             || same_landing && matches!(old.jump_buffer, Some(JumpBuffer::Reveal));
         next.jump_buffer = if reveal
             && shift_at_edges
@@ -822,7 +827,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if !anchor.follows_end && offset <= previous_leading {
                 next.offset = (offset.max(0.0) - leading).min(index.max_offset(height));
             } else {
-                next.apply_anchor(index.restore_anchor(&anchor, height, Some)?);
+                let restored = index.restore_anchor(&anchor, height, Some)?;
+                if matches!(target, WindowTarget::NativeEnd { .. }) {
+                    // Use the restored row to select the next window. Sending its
+                    // displacement to AppKit would override the end on release.
+                    next.offset = restored.0;
+                } else {
+                    next.apply_anchor(restored);
+                }
             }
             if report {
                 next.observed_offset = (next.offset + leading).max(0.);
@@ -880,11 +892,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if measure().is_err() {
             return Err(fault(CoreFault::InvalidPlan));
         }
+        let refused_style = crate::field::RefusedStyle::default();
         let publish_row = crate::field::repeated::<SELECT>(
             &self.plan,
             state.columns::<SELECT>(),
             self.styles.as_deref(),
             region.descriptions,
+            &refused_style,
         );
         let program = rows::Program::new(
             state,
@@ -981,6 +995,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             })
         });
         let (change, feedback, journal) = result.map_err(|verdict| {
+            if let Some(exact_plan::BindingsId(binding)) = refused_style.get() {
+                return ActionError::MalformedStyle { binding };
+            }
             diagnostic.map_or(ActionError::Core(verdict), |trap| {
                 super::super::settlement::region_refusal(&self.plan, trap)
             })

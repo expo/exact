@@ -6,6 +6,8 @@ use std::{collections::BTreeSet, path::Path};
 mod admission_tests;
 #[path = "code_pool_tests.rs"]
 mod code_pool_tests;
+#[path = "computed_tests.rs"]
+mod computed_tests;
 #[path = "../../core-link/src/style.rs"]
 mod dynamic_style;
 #[path = "../../core-link/src/grid.rs"]
@@ -27,7 +29,7 @@ fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::new(u32::MAX, true),
+    decoder: Decoder::with_failures(u32::MAX, true),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -82,6 +84,7 @@ pub(crate) const DYNAMIC: Links = Links {
     data: Some(
         &SOURCES
             .with_members()
+            .with_failures()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -543,8 +546,12 @@ component App:
     hidePopover("options")
   action changed:
     count = count + 1
+  action measure(w: number, h: number):
+    count = w + h
+  action observe(e: IntersectionObserverEntry):
+    count = e.intersectionRatio
   view:
-    column:
+    column resize=measure intersect=observe:
       button id="anchor" press=show:
         text "Open"
       column id="options" popover="auto" toggle=changed:
@@ -557,12 +564,14 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
-    let popover_keys = [
+    let appkit_keys = [
         "command.showPopover",
         "command.hidePopover",
         "handlers.event.toggle",
+        "handlers.event.resize",
+        "handlers.event.intersect",
     ];
-    for key in popover_keys {
+    for key in appkit_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
@@ -582,6 +591,7 @@ component App:
             .map(|op| format!("opcode.{op:?}")),
     );
     positive.insert("opcode.Call".into());
+    positive.insert("table.mutation_failures".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -624,15 +634,13 @@ component App:
         }
         if !apple {
             assert!(matches!(lookup("style.transition"), Some(Lower::Metadata)));
-            let key = "style.background_image";
-            assert!(expected.remove(key), "{key}");
-            assert!(lookup(key).is_none(), "{key}");
         } else {
             expected.extend(pan.map(String::from));
             assert!(matches!(lookup("style.transition"), Some(Lower::Paint(_))));
         }
         if matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) {
             for key in [
+                "style.background_image",
                 "style.field_sizing",
                 "style.layout_transition",
                 "style.rotate",
@@ -646,7 +654,11 @@ component App:
                 lookup("style.field_sizing"),
                 Some(Lower::Style(StylePropId::FIELD_SIZING))
             ));
-            for key in ["style.layout_transition", "style.rotate"] {
+            for key in [
+                "style.background_image",
+                "style.layout_transition",
+                "style.rotate",
+            ] {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             }
             assert!(matches!(lookup("style.rotate_axis"), Some(Lower::Metadata)));
@@ -656,7 +668,11 @@ component App:
                 lookup("style.press_haptic"),
                 Some(Lower::Metadata)
             ));
-            for key in ["style.filter", "style.control_size"] {
+            for key in [
+                "style.filter",
+                "style.control_size",
+                "style.scroll_snap_stop",
+            ] {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
@@ -665,12 +681,18 @@ component App:
                 lookup("style.control_size"),
                 Some(Lower::Style(StylePropId::CONTROL_SIZE))
             ));
+            assert!(matches!(
+                lookup("style.scroll_snap_stop"),
+                Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
+            ));
         }
         if !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk) {
             assert!(expected.remove("style.caret_color"));
         }
         if host != AdmissionHost::AppKit {
-            for key in popover_keys {
+            assert!(expected.remove("stdlib.rangeFrame"));
+            assert!(lookup("stdlib.rangeFrame").is_none());
+            for key in appkit_keys {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
@@ -719,6 +741,8 @@ fn image_errors_require_a_provider_and_an_image_target() {
         (AdmissionHost::AppKit, DYNAMIC),
         (AdmissionHost::Gtk, DYNAMIC),
         (AdmissionHost::Portable, driver),
+        (AdmissionHost::AndroidCanvas, images),
+        (AdmissionHost::AndroidCanvas, driver),
     ] {
         let inspect = |plan: &Plan| links.admit_on(host, plan, |_, _| {}).unwrap();
         let accepted = inspect(&image);
@@ -733,12 +757,17 @@ fn image_errors_require_a_provider_and_an_image_target() {
     for (host, links) in [
         (AdmissionHost::Portable, DYNAMIC),
         (AdmissionHost::Portable, images),
-        (AdmissionHost::AndroidCanvas, DYNAMIC),
-        (AdmissionHost::AndroidCanvas, driver),
     ] {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
     }
+    let android = DYNAMIC
+        .admit_on(AdmissionHost::AndroidCanvas, &image, |_, _| {})
+        .unwrap();
+    assert_eq!(
+        android.missing.contains_key("handlers.event.error"),
+        !IMAGE_NODES
+    );
 }
 
 #[test]
@@ -748,9 +777,8 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
     for n in [8, 64] {
         p.bindings.to_mut().resize(n, one);
         p.nodes.to_mut()[0].bindings.len = n as u32;
-        // For I instructions across referenced bodies and B in mapped binding
-        // rows, the census and literal check decode I+B after Plan::validate.
-        // Translation adds the N instructions attached to emitted nodes.
+        // The census recognizes a scalar directly. Only the literal check walks
+        // its two instructions per binding. Translation walks them once more.
         let mut scan = code::Scan::default();
         let probes = std::cell::Cell::new(0);
         let lookup = |key: &str| {
@@ -769,13 +797,13 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             "{} probes for {n} bindings",
             probes.get()
         );
-        let within_admission = |scan: &code::Scan| scan.instructions <= 2 + 2 * n;
+        let within_admission = |scan: &code::Scan| scan.instructions <= 2 * n;
         assert!(within_admission(&scan));
-        assert_eq!(scan.instructions, 2 + 2 * n);
+        assert_eq!(scan.instructions, 2 * n);
         p.each_code(&mut |c| scan.walk(p.code(c), |_| {}));
         assert!(
             !within_admission(&scan),
-            "a second census of every body exceeds distinct code + B"
+            "walking every scalar again exceeds the binding budget"
         );
         let mut scan = code::Scan::default();
         translate::with_support(
@@ -786,7 +814,7 @@ fn census_and_lowering_counts_charge_each_reference_to_a_shared_body() {
             DYNAMIC,
         )
         .unwrap();
-        assert_eq!(scan.instructions, 2 + 4 * n);
+        assert_eq!(scan.instructions, 4 * n);
     }
 }
 
