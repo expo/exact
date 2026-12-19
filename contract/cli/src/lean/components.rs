@@ -62,6 +62,7 @@ fn is_action(t: &Option<TypeExpr>) -> bool {
 
 impl Emitter<'_> {
     fn components(&self, name: &str) -> Result<String, CompileError> {
+        self.check_mutations()?;
         let checked: &Checked = self.checked;
         let file = checked.file;
         let mut o = String::new();

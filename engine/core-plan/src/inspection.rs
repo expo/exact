@@ -240,8 +240,10 @@ fn inspect_rows<const DATA: bool, const SELECT: u32>(
                         record("send.signature", count);
                     }
                 }
-                let scheduled = mutation
-                    .is_some_and(|m| m.then.is_some() || m.mode == exact_plan::MutationMode::Queue);
+                let scheduled = p.failure_action(i.operand as usize).is_some()
+                    || mutation.is_some_and(|m| {
+                        m.then.is_some() || m.mode == exact_plan::MutationMode::Queue
+                    });
                 record("send.scheduled", if scheduled { count } else { 0 });
                 if links.data.is_none_or(|d| !d.sends) {
                     record("send.unlinked", count);

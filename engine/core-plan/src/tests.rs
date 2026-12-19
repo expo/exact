@@ -27,7 +27,7 @@ fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::new(u32::MAX, true),
+    decoder: Decoder::with_failures(u32::MAX, true),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -82,6 +82,7 @@ pub(crate) const DYNAMIC: Links = Links {
     data: Some(
         &SOURCES
             .with_members()
+            .with_failures()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -549,6 +550,7 @@ component App:
             .map(|op| format!("opcode.{op:?}")),
     );
     positive.insert("opcode.Call".into());
+    positive.insert("table.mutation_failures".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
