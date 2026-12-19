@@ -1,14 +1,14 @@
 #![cfg(target_os = "macos")]
 
 //! Automated end-to-end iOS Simulator test for `LLP 1238.000` (`RowRasterHost.swift`,
-//! `RowRasterShelf.swift`, `RowRasterPainter.swift`, `SessionView`, and `Accessibility.swift`):
+//! `RowRasterShelf.swift`, `RowRasterPainter.swift`, `SessionView`, and the flat accessibility list):
 //! compiles the real Apple Swift session + row-raster sources against an in-memory `Session.h`
 //! C fixture and verifies on iOS Simulator:
 //! 1. Fail-closed eligibility (`1238.000/fail-closed-eligibility`): static `.box`+`.text` and
 //!    pressable-card rows admit; `editable`, `href` side-table, and `gesture` side-table rows
 //!    stay on native `RowRecycle` views.
 //! 2. Atomic off-main swap + non-interactive static `RasterRowHostView` + per-descendant
-//!    `Accessibility.swift` projection & object identity (`1238.000/atomic-handoff-and-a11y`).
+//!    accessibility projection & object identity (`1238.000/atomic-handoff-and-a11y`).
 //! 3. Synchronous stale-tile native restore before revision acknowledgement when a tiled row
 //!    mutates (`1238.000/presentation-epoch-and-stale-restore`).
 //! 4. Clean teardown via `SessionView.dispose()`.
@@ -400,22 +400,8 @@ func collectRasterHostViews(in root: UIView) -> [RasterRowHostView] {
   return result
 }
 
-func flattenAccessibilityLabels(_ elements: [Any]) -> [(label: String, obj: AnyObject)] {
-  var out: [(String, AnyObject)] = []
-  func walk(_ items: [Any]) {
-    for item in items {
-      let obj = item as AnyObject
-      if let label = (item as? NSObject)?.accessibilityLabel, !label.isEmpty {
-        out.append((label, obj))
-      }
-      if let children = (item as? NSObject)?.accessibilityElements {
-        walk(children)
-      }
-    }
-  }
-  walk(elements)
-  return out
-}
+// The list contains a pressable, so select the flat presenter's caption filter.
+func hasButtonCaptions(_: Snapshot) -> Bool { true }
 
 @main
 struct RowRasterHostSimTests {
@@ -444,7 +430,8 @@ struct RowRasterHostSimTests {
 
     setNode(
       20, kind: .pressable, flags: SceneFlag.pressable | SceneFlag.focusable,
-      frame: CGRect(x: 0, y: 72, width: 390, height: 72), parent: 2
+      frame: CGRect(x: 0, y: 72, width: 390, height: 72), parent: 2,
+      role: .button, text: "Pressable Card"
     )
     setNode(
       21, kind: .text, frame: CGRect(x: 16, y: 92, width: 358, height: 24),
@@ -522,25 +509,25 @@ struct RowRasterHostSimTests {
     check(pressableTile!.isUserInteractionEnabled, "pressable card tile must accept taps on committed hit rects")
     check(pressableTile!.point(inside: CGPoint(x: 20, y: 20), with: nil), "pressable tile must hit inside card bounds")
 
+    func tileStops() -> [UIAccessibilityElement] {
+      (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
+        .filter { $0.isAccessibilityElement }
+    }
     // UIKit can release the array before it queries an element.
-    weak var previous: AnyObject?
+    weak var previous: UIAccessibilityElement?
     autoreleasepool {
-      let labels = flattenAccessibilityLabels(view.accessibilityElements ?? [])
-      previous = labels.first { $0.label == "Static Row Title" }?.obj
+      previous = tileStops().first
     }
     check(previous != nil, "the tiled row must retain its text element between accessibility reads")
-    let a11y = flattenAccessibilityLabels(view.accessibilityElements ?? [])
-    let staticElem = a11y.first { $0.label == "Static Row Title" }
-    let cardElem = a11y.first { $0.label == "Pressable Card" }
-    check(staticElem != nil, "rasterized static row text MUST remain accessible")
-    check(cardElem != nil, "rasterized pressable card text MUST remain accessible")
-    check(previous === staticElem?.obj, "a second read must return the same text element")
-    let stops = (view.accessibilityElements ?? []).compactMap { $0 as? UIAccessibilityElement }
-      .filter { $0.isAccessibilityElement }
+    let stops = tileStops()
     check(stops.map { $0.accessibilityLabel } == ["Static Row Title", "Pressable Card"],
-      "the tiled list must expose both labels in order without an empty stop for the row")
-    check((staticElem!.obj as? UIAccessibilityIdentification)?.accessibilityIdentifier == "11", "static row text element must preserve node id 11")
-    check((cardElem!.obj as? UIAccessibilityIdentification)?.accessibilityIdentifier == "21", "pressable card text element must preserve node id 21")
+      "the tiled list must expose the text and button once each without an empty row stop")
+    check(stops.map { $0.accessibilityIdentifier } == ["11", "20"],
+      "the button must speak its own caption after the static text")
+    check(previous === stops.first, "a second read must return the same text element")
+    let automation = view.accessibleContent(nil, forAutomation: true)
+    check(automation.contains { ($0 as? UIAccessibilityElement)?.accessibilityIdentifier == "21" },
+      "automation must still expose the button's text node")
 
     // 4. Synchronous stale-tile native restore BEFORE revision acknowledgement when Row 10 mutates!
     setNode(
@@ -566,14 +553,13 @@ struct RowRasterHostSimTests {
     check(test_scene_ack_calls() == 2 && test_scene_last_ack_revision() == 2, "revision 2 must ack")
     let tilesAfterReRaster = collectRasterHostViews(in: view)
     check(tilesAfterReRaster.count == 2, "updated row 10 must re-rasterize off-main")
-    let a11yUpdated = flattenAccessibilityLabels(view.accessibilityElements ?? [])
-    check(a11yUpdated.first { $0.label == "Updated Row Title" }?.obj === previous,
+    let updated = tileStops().first
+    check(updated === stops[0] && updated?.accessibilityLabel == "Updated Row Title",
       "repainting the same generation must refresh its label and preserve its element")
     setNode(11, gen: 2, kind: .text, frame: CGRect(x: 16, y: 20, width: 358, height: 24),
       parent: 10, role: .text, text: "Next Row Title")
-    let next = flattenAccessibilityLabels(view.accessibilityElements ?? [])
-    let replacement = next.first { $0.label == "Next Row Title" }
-    check(replacement != nil && replacement?.obj !== previous,
+    let replacement = tileStops().first
+    check(replacement !== stops[0] && replacement?.accessibilityLabel == "Next Row Title",
       "a new generation must get a new accessibility element")
 
     let saved = view.views[2]
