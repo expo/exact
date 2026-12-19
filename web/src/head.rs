@@ -7,9 +7,45 @@ pub(crate) fn field(id: PropId) -> Option<&'static str> {
     Some(match id {
         PropId::HeadTitle => "title",
         PropId::HeadDescription => "description",
+        PropId::HeadImage => "image",
+        PropId::HeadCanonical => "canonical",
+        PropId::HeadRobots => "robots",
         PropId::HeadStatus => "status",
         _ => return None,
     })
+}
+/// The head fields past title and description that `head.js` writes as a
+/// tag: the field, the element, the attribute and value that find it, and the
+/// attribute that carries the field. A page pays only for the rows it uses.
+const TAGS: [(PropId, &str); 3] = [
+    (
+        PropId::HeadImage,
+        r#"["image","meta","property","og:image","content"]"#,
+    ),
+    (
+        PropId::HeadCanonical,
+        r#"["canonical","link","rel","canonical","href"]"#,
+    ),
+    (
+        PropId::HeadRobots,
+        r#"["robots","meta","name","robots","content"]"#,
+    ),
+];
+/// The cold document's head tags, as `head.js` writes them after a move.
+pub(crate) fn tags(head: &exact_plan_kernel_helpers::head::Head) -> String {
+    let escape = crate::projection::escape;
+    let mut tags = String::new();
+    for (field, value) in head.fields().into_iter().skip(1) {
+        let Some(value) = value else { continue };
+        let value = escape(value);
+        tags.push_str(&match field {
+            "description" => format!(r#"<meta name="description" content="{value}">"#),
+            "image" => format!(r#"<meta property="og:image" content="{value}">"#),
+            "canonical" => format!(r#"<link rel="canonical" href="{value}">"#),
+            _ => format!(r#"<meta name="robots" content="{value}">"#),
+        });
+    }
+    tags
 }
 pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.nodes
@@ -20,15 +56,27 @@ pub(crate) fn helper(plan: &Plan, census: &crate::census::Census) -> String {
     if patch_end(plan, census).is_empty() {
         return String::new();
     }
-    format!(
-        "const headDefault={};{}",
-        crate::resource::quote(&census.title),
-        crate::routes::select_template(
-            include_str!("head.js"),
-            "split-top",
-            crate::routes::split::selected(plan),
-        )
-    )
+    let tags = TAGS
+        .iter()
+        .filter(|tag| {
+            plan.view_bindings()
+                .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == tag.0 as u16)
+        })
+        .map(|tag| tag.1)
+        .collect::<Vec<_>>();
+    let template = crate::routes::select_template(
+        include_str!("head.js"),
+        "split-top",
+        crate::routes::split::selected(plan),
+    );
+    let mut helper = format!(
+        "const headDefault={};",
+        crate::resource::quote(&census.title)
+    );
+    if !tags.is_empty() {
+        helper.push_str(&format!("const headTags=[{}];", tags.join(",")));
+    }
+    helper + &crate::routes::select_template(&template, "head-tags", !tags.is_empty())
 }
 
 pub(crate) fn patch_end(plan: &Plan, census: &crate::census::Census) -> &'static str {

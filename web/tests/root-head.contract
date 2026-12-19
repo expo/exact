@@ -21,7 +21,7 @@ component App:
         head title="Outer" description="Outer description"
       if top(nav).name == "home":
         section:
-          head title="Home & room"
+          head title="Home & room" image="https://example.com/home.png" canonical="https://example.com/" robots="noindex"
           button press=change testId="change":
             text "Change"
           if changed:

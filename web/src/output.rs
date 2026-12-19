@@ -160,12 +160,7 @@ pub(crate) fn open_document(
     };
     let mode = crate::window_mode::attribute(&page.root_mode);
     let title = page.head.title.as_deref().unwrap_or(title);
-    let description = if let Some(text) = &page.head.description {
-        let text = escape(text);
-        format!(r#"<meta name="description" content="{text}">"#)
-    } else {
-        String::new()
-    };
+    let description = crate::head::tags(&page.head);
     let launch = &page.request_head.html;
     let (markup, scripts) = if launch.is_empty() {
         (page.html.as_str(), "")

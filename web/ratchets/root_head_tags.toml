@@ -1,0 +1,4 @@
+# The same updater on a page whose heads set an image, a canonical URL and robots.
+[root_head_tags]
+raw = 1062
+brotli = 450

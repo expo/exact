@@ -289,7 +289,7 @@ fn root_document_head_cases() {
             runner.host_go(url).unwrap();
         }
         let head = runner.head();
-        frames.push(serde_json::json!({"url":url,"press":press,"title":head.title,"description":head.description,"status":head.status}));
+        frames.push(serde_json::json!({"url":url,"press":press,"title":head.title,"description":head.description,"image":head.image,"canonical":head.canonical,"robots":head.robots,"status":head.status}));
     }
     let mut pages = serde_json::Map::new();
     for (url, file, title) in [
@@ -329,31 +329,49 @@ fn root_document_head_cases() {
     assert_eq!(embedded.exit_code, 0, "{:?}", embedded.findings);
     let fragment = std::fs::read_to_string(embedded_out.join("index.html")).unwrap();
     assert!(!fragment.contains("documentHead"));
-    let (before, options) = include_str!("../src/head.js")
-        .split_once("/*split-top{*/")
-        .unwrap();
-    let (_, default) = options.split_once("/*}else{*/").unwrap();
-    let (selector, after) = default.split_once("/*}split-top*/").unwrap();
-    let head = format!("{before}{selector}{after}");
-    let helper = format!("const headDefault=\"Hello\";{head}if(parent===r)documentHead();");
-    assert!(pages["/"].as_str().unwrap().contains(&head));
+    // The page drops the split-top arm; the head-tags arm follows the fields it sets.
+    let select = |tags: bool| {
+        let mut head = include_str!("../src/head.js").trim_end().to_owned();
+        while let Some((before, options)) = head.split_once("/*") {
+            let (choice, options) = options.split_once("{*/").unwrap();
+            let (selected, default) = options.split_once("/*}else{*/").unwrap();
+            let (unselected, after) = default.split_once(&format!("/*}}{choice}*/")).unwrap();
+            let kept = if tags && choice == "head-tags" {
+                selected
+            } else {
+                unselected
+            };
+            head = format!("{before}{kept}{after}");
+        }
+        head
+    };
+    let tags = r#"const headTags=[["image","meta","property","og:image","content"],["canonical","link","rel","canonical","href"],["robots","meta","name","robots","content"]];"#;
+    let home = pages["/"].as_str().unwrap();
+    assert!(home.contains(tags) && home.contains(&select(true)));
     let limits: toml::Value = recorded::ratchets();
     use std::io::Write;
-    let mut compressed = Vec::new();
-    {
-        let mut encoder = brotli::CompressorWriter::new(&mut compressed, 4096, 11, 22);
-        encoder.write_all(helper.as_bytes()).unwrap();
+    for (row, helper) in [
+        (
+            "root_head",
+            format!("const headDefault=\"Hello\";{}", select(false)),
+        ),
+        (
+            "root_head_tags",
+            format!("const headDefault=\"Hello\";{tags}{}", select(true)),
+        ),
+    ] {
+        let helper = format!("{helper}if(parent===r)documentHead();");
+        let mut compressed = Vec::new();
+        {
+            let mut encoder = brotli::CompressorWriter::new(&mut compressed, 4096, 11, 22);
+            encoder.write_all(helper.as_bytes()).unwrap();
+        }
+        for (key, size) in [("raw", helper.len()), ("brotli", compressed.len())] {
+            let limit = limits[row][key].as_integer().unwrap() as usize;
+            assert!(size <= limit, "{row} {key} {size} exceeds {limit}");
+        }
+        println!("{row}={}/{} raw/Brotli", helper.len(), compressed.len());
     }
-    for (key, size) in [("raw", helper.len()), ("brotli", compressed.len())] {
-        let limit = limits["root_head"][key].as_integer().unwrap() as usize;
-        assert!(size <= limit, "head {key} {size} exceeds {limit}");
-        assert!(!(limit < limit));
-    }
-    println!(
-        "HEAD_HELPER={}/{} raw/Brotli",
-        helper.len(),
-        compressed.len()
-    );
     if let Ok(path) = std::env::var("EXACT_ROOT_HEAD") {
         std::fs::write(
             path,

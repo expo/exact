@@ -131,8 +131,8 @@ test('document head follows runner depth, order, navigation and removal in Chrom
           await fixtureReady(p,'head movement',`location.pathname===${JSON.stringify(f.url)}`);
           await p.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
           expect(await p.evaluate('self.headDocument'),'same document').toBe('retained');
-          const actual=await p.evaluate(`({title:document.title,description:document.head.querySelector('meta[name="description"]')?.content??null})`);
-          expect(actual).toEqual({title:f.title??'Hello',description:f.description});
+          const actual=await p.evaluate(`({title:document.title,description:document.head.querySelector('meta[name="description"]')?.content??null,image:document.head.querySelector('meta[property="og:image"]')?.content??null,canonical:document.head.querySelector('link[rel="canonical"]')?.href??null,robots:document.head.querySelector('meta[name="robots"]')?.content??null})`);
+          expect(actual).toEqual({title:f.title??'Hello',description:f.description,image:f.image,canonical:f.canonical,robots:f.robots});
         }
       });
     }
