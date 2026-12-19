@@ -611,6 +611,24 @@ Read that metric on the host (LLP 1263.004 D5). In the R83 release case the SE a
 
 On the 402-point phone on iOS 26.5 the separate UIKit table still places the label four points farther in. The table uses 20 for its outer margin. The contract follows the controller minimum of 16 (LLP 1263.004 D6). Changing the inner inset to compensate would misalign the cell with its own card.
 
+### R86. Which native list matches a full-width grouped section?
+
+In the pushed list check, push Detail and place a UIKit collection view with an inset-grouped list layout in the same controller at the same frame. Give a list cell its default text configuration. Compare the card width with the cell width, the text inset with the cell’s content margin and both the first label and its heading with the cell’s text edge. Check the opening scroll offset and navigation bar separately.
+
+These measurements in points agreed within half a point in both release and development builds.
+
+| Simulator | iOS | Card width | Inner inset | Heading and row start |
+|---|---|---:|---:|---:|
+| SE | 26.5 | 343 | 16 | 32 |
+| 17 Pro | 26.5 | 370 | 16 | 32 |
+| 17 Pro | 27.2 | 370 | 20 | 36 |
+| Duo folded | 27.1 | 362 | 20 | 40 |
+| Duo open | 27.1 | 847 | 20 | 40 |
+
+On the 402-point phone on iOS 26.5 the collection list and the reference agree. The table in R84 has a different outer margin. Forcing `cardInset=20` in the pushed case narrowed the card to 362 points and moved both labels to 36. The check rejected all three changes and accepted the unchanged 16-point inner inset.
+
+Keep the controller minimum for the full-width case (LLP 1263.004 D6). A partially inset list needs a separate comparison. On the same phone on iOS 27.2, moving each edge of a native collection list inward by eight points kept its label at 36. Moving each edge inward by 16 points placed the label at 44. The two Duo measurements cover settled postures.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
