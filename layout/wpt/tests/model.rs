@@ -5,8 +5,7 @@ use crate::{
     input::Files,
     model_names::{
         align_name, atomic, bidi_name, blockify, browser_css, clear_name, display_from, flex,
-        float_name, grid, heading, inline, intrinsic_keyword, keyword_css, overflow_name,
-        size_keyword,
+        float_name, grid, heading, inline, intrinsic_keyword, overflow_name, size_keyword,
     },
     parity,
     replaced::{self, ReplacedInfo},
@@ -25,6 +24,7 @@ mod controls;
 mod definite;
 mod fieldset;
 mod first_line;
+mod flex_percentages;
 mod flow;
 mod grid_labels;
 mod grid_tracks;
@@ -93,6 +93,7 @@ struct Resolved {
     margin_trim: Option<exact_layout_block::BlockMarginTrim>,
     size_containment: Option<SizeContainment>,
     flex_item_keywords: FlexItemKeywords,
+    stretch_basis: bool,
     size_keywords: [Option<SizeKeyword>; 2],
     min_size_keywords: [Option<SizeKeyword>; 2],
     max_size_keywords: [Option<SizeKeyword>; 2],
@@ -112,6 +113,7 @@ mod trim;
 
 pub struct Case {
     tree: SimpleTree,
+    quirks_percentage_heights: bool,
     buttons: BTreeMap<NodeKey, bool>,
     pub unverified_rows: Vec<usize>,
     pub nodes: Vec<NodeKey>,
@@ -167,6 +169,7 @@ fn compute(
                 margin_trim: None,
                 size_containment: None,
                 flex_item_keywords: FlexItemKeywords::default(),
+                stretch_basis: false,
                 size_keywords: [None; 2],
                 min_size_keywords: [None; 2],
                 max_size_keywords: [None; 2],
@@ -410,22 +413,7 @@ fn compute(
                 _ => unreachable!(),
             },
         );
-        if matches!(name, "body" | "p" | "figure" | "pre") || heading.is_some() {
-            for (index, side) in ["top", "right", "bottom", "left"].into_iter().enumerate() {
-                let key = format!("margin-{side}");
-                if !rules.contains_key(&key) {
-                    let value = match name {
-                        "body" => "8px".into(),
-                        "figure" if index % 2 == 1 => "40px".into(),
-                        _ if index % 2 == 0 => {
-                            format!("{}px", size * heading.map_or(1., |(_, margin)| margin))
-                        }
-                        _ => "0px".into(),
-                    };
-                    emit(&key, &value);
-                }
-            }
-        }
+        flow::default_margins(name, doc.quirks, size, &rules, &mut emit);
         if name == "pre" && get("white-space").is_none() {
             emit("white-space", "pre");
         }
@@ -462,6 +450,7 @@ fn compute(
         }
         let mut margin_trim = None;
         let mut flex_item_keywords = FlexItemKeywords::default();
+        let mut stretch_basis = false;
         let mut size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut min_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
         let mut max_size_keywords: [Option<SizeKeyword>; 2] = [None; 2];
@@ -575,46 +564,25 @@ fn compute(
                 }
                 "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height"
                 | "flex-basis" => {
-                    if value == "stretch" && name != "flex-basis" {
+                    if let Some(keyword) = size_keyword(value) {
                         let axis =
                             usize::from(name.ends_with("height")) ^ usize::from(mode.is_vertical());
-                        if name.starts_with("min-") {
-                            min_size_keywords[axis] = Some(SizeKeyword::Stretch);
-                        } else if name.starts_with("max-") {
-                            max_size_keywords[axis] = Some(SizeKeyword::Stretch);
-                        } else {
-                            size_keywords[axis] = Some(SizeKeyword::Stretch);
-                        }
-                        reading_extras.push_str(&format!("{name}:stretch;"));
-                        continue;
-                    }
-                    if let Some(kw) = intrinsic_keyword(value) {
                         if name == "flex-basis" {
                             if !in_flow_flex_item {
                                 return Err(format!("value {name}"));
                             }
-                            flex_item_keywords.set_basis(Some(kw));
-                            reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
-                            continue;
-                        }
-                        if in_flow_flex_item && matches!(name.as_str(), "width" | "height") {
-                            let axis =
-                                usize::from(name == "height") ^ usize::from(mode.is_vertical());
-                            flex_item_keywords.set_preferred(axis, Some(kw));
-                            reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
-                            continue;
-                        }
-                        let skw = size_keyword(value).unwrap();
-                        let axis =
-                            usize::from(name.ends_with("height")) ^ usize::from(mode.is_vertical());
-                        if name.starts_with("min-") {
-                            min_size_keywords[axis] = Some(skw);
+                            stretch_basis = keyword == SizeKeyword::Stretch;
+                            flex_item_keywords.set_basis(intrinsic_keyword(keyword));
+                        } else if name.starts_with("min-") {
+                            min_size_keywords[axis] = Some(keyword);
                         } else if name.starts_with("max-") {
-                            max_size_keywords[axis] = Some(skw);
+                            max_size_keywords[axis] = Some(keyword);
+                        } else if in_flow_flex_item && keyword.is_intrinsic() {
+                            flex_item_keywords.set_preferred(axis, intrinsic_keyword(keyword));
                         } else {
-                            size_keywords[axis] = Some(skw);
+                            size_keywords[axis] = Some(keyword);
                         }
-                        reading_extras.push_str(&format!("{name}:{};", keyword_css(kw)));
+                        reading_extras.push_str(&format!("{name}:{value};"));
                         continue;
                     }
                 }
@@ -853,6 +821,7 @@ fn compute(
             margin_trim,
             size_containment,
             flex_item_keywords,
+            stretch_basis,
             size_keywords,
             min_size_keywords,
             max_size_keywords,
@@ -931,6 +900,9 @@ pub fn convert_with_overrides(
         style.style.float = styles[index].float;
         style.style.clear = styles[index].clear;
         style.style.flex_item_keywords = styles[index].flex_item_keywords;
+        if styles[index].stretch_basis {
+            style.style.flex_basis = LengthValue::Keyword(SizeKeyword::Stretch);
+        }
         for a in 0..2 {
             if let Some(kw) = styles[index].size_keywords[a] {
                 style.style.size[a] = LengthValue::Keyword(kw);
@@ -1006,9 +978,12 @@ pub fn convert_with_overrides(
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated)?;
     let mut independent_text = controls::prepare(doc, &styles, &mut computed, generated)?;
+    flex_percentages::prepare(doc, &styles, &computed, &mut independent_text)?;
     independent_text.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
     if formatted.lines.is_empty() {
         independent_text.extend(flow::labels(doc, &styles, &computed, generated)?);
+    } else {
+        independent_text.extend(formatted.labels);
     }
     let mut nodes = vec![NodeKey::default(); styles.len()];
     let mut glyphs = BTreeMap::new();
@@ -1071,6 +1046,7 @@ pub fn convert_with_overrides(
     });
     Ok(Case {
         tree,
+        quirks_percentage_heights: doc.quirks,
         buttons,
         unverified_rows,
         nodes,
@@ -1173,11 +1149,13 @@ impl Build<'_, '_, '_> {
         let verified_font = style.font.ready(self.doc);
         let local_scroll =
             node.name == "body" && !maintained_space && self.local_scroll_checks(index);
-        let mut independent_labels = self.independent_text.contains(&index);
-        // An in-flow inline box takes part in its line with its own font's
-        // metrics, even when it is empty. Replaced inline elements are atomic inlines.
+        let mut independent_labels = self.independent_text.contains(&index)
+            || (node.name == "body" && self.anonymous_body_lines(index));
+        // Even an empty inline contributes its font's metrics. An unmeasured
+        // paragraph must cover both the parent line and every inline in it.
         if !style.hidden
             && !verified_font
+            && !independent_labels
             && style.display == Display::Inline
             && style.replaced.is_none()
             && node.name != "br"
@@ -1190,7 +1168,7 @@ impl Build<'_, '_, '_> {
                 LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
             );
             let mut has_inline_atom = false;
-            let mut has_inline_box = false;
+            let mut needs_inline_font = false;
             let mut atom_dominates = true;
             for child in &node.children {
                 if let Child::Element(id) = child {
@@ -1203,7 +1181,8 @@ impl Build<'_, '_, '_> {
                         && !is_br
                     {
                         if cs.display == Display::Inline && cs.replaced.is_none() {
-                            has_inline_box = true;
+                            needs_inline_font |=
+                                !independent_labels || !self.independent_text.contains(id);
                         } else {
                             has_inline_atom = true;
                             if !(cs.font.ready(self.doc) && cs.font.size >= style.font.size) {
@@ -1215,7 +1194,7 @@ impl Build<'_, '_, '_> {
             }
             // Even an empty atom shares a line with its parent's strut.
             // Floats and wrapping can turn its height into a horizontal shift.
-            if has_inline_box || (has_inline_atom && self.checks_sticky_offset) {
+            if needs_inline_font || (has_inline_atom && self.checks_sticky_offset) {
                 return Err("font".into());
             }
             if has_inline_atom && !self.independent_text.is_empty() {
@@ -1422,6 +1401,9 @@ impl Case {
         registry.register_measured_leaves();
         exact_layout_columns::register_columns(&mut registry);
         exact_layout_flex::register_flex(&mut registry);
+        if self.quirks_percentage_heights {
+            registry.flex = exact_layout_flex::quirks_flex_factory;
+        }
         exact_layout_grid::register_grid(&mut registry);
         registry.table = registry.grid;
         let (flex, grid) = (registry.flex, registry.grid);
@@ -1430,6 +1412,7 @@ impl Case {
             Solver::Block => Some(Ok(Box::new(
                 exact_layout_block::BlockFrame::new(&question.kind)
                     .with_block_alignment()
+                    .with_quirks_percentage_heights(self.quirks_percentage_heights)
                     .with_font_services(Box::new(metrics.clone())),
             ))),
             Solver::Flex => controls::frame(&self.buttons, question, flex),

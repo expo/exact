@@ -39,7 +39,7 @@ impl Selectors {
     /// The first check can append a classless div with ID "log". Each
     /// selector must end in a class or a different ID so later checks
     /// visit the same elements. The reading also adds classes for ::before.
-    pub fn grid_check(source: &str) -> Option<Self> {
+    pub fn stable_check(source: &str) -> Option<Self> {
         static TARGET: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(&format!(r"[.#]{IDENT}$")).unwrap());
         let selectors = Self::parse(source).ok()?;
@@ -146,6 +146,21 @@ impl Selectors {
 
     pub fn reads_attributes(&self) -> bool {
         self.reads_attributes
+    }
+
+    // In quirks mode Chrome folds ASCII case in ID and class selectors.
+    // The checker can append a log before reading the boxes.
+    pub fn quirks_safe(&self) -> bool {
+        use scraper::selector::ToCss;
+        !self.reads_later_siblings
+            && !self.reads_attributes
+            && self.parts.iter().all(|(subject, selector, _)| {
+                *subject == Subject::Element
+                    && !selector
+                        .to_css_string()
+                        .bytes()
+                        .any(|b| b.is_ascii_uppercase())
+            })
     }
 
     fn specificity(&self, element: ElementRef<'_>, subject: Subject) -> Option<Specificity> {
@@ -281,11 +296,11 @@ impl Rule {
             .any(|(subject, _, _)| matches!(subject, Subject::FirstLine | Subject::FirstLetter))
     }
 
-    pub fn unchanged_except_width(
+    pub fn unchanged_except(
         &self,
         old: ElementRef<'_>,
         new: ElementRef<'_>,
-        target: bool,
+        property: Option<&str>,
     ) -> bool {
         if self.0.specificity(old, Subject::Before) != self.0.specificity(new, Subject::Before) {
             return false;
@@ -293,16 +308,21 @@ impl Rule {
         if self.0.specificity(old, Subject::Element) == self.0.specificity(new, Subject::Element) {
             return true;
         }
-        target
-            && self.1.as_ref().is_ok_and(|declarations| {
+        property.is_some_and(|property| {
+            self.1.as_ref().is_ok_and(|declarations| {
                 declarations
                     .iter()
-                    .all(|d| !d.important && d.expanded.iter().all(|(name, _)| name == "width"))
+                    .all(|d| !d.important && d.expanded.iter().all(|(name, _)| name == property))
             })
+        })
     }
 
     pub fn reads_id(&self) -> bool {
         self.0.parts.iter().any(|(_, _, (ids, _, _))| *ids != 0)
+    }
+
+    pub fn quirks_safe(&self) -> bool {
+        self.0.quirks_safe()
     }
 
     pub fn reads_attributes(&self) -> bool {
@@ -442,7 +462,14 @@ pub fn sheet(source: &str) -> Result<(bool, Vec<Rule>), String> {
         ahem = true;
     }
     let mut rules = Rules::default();
-    for parsed in StyleSheetParser::new(&mut parser, &mut rules) {
+    let mut sheet = StyleSheetParser::new(&mut parser, &mut rules);
+    while let Some(parsed) = sheet.next() {
+        // CSS Syntax §5.4.3 discards a qualified rule without a block
+        // at EOF. Earlier semicolons can be part of the next prelude.
+        if matches!(&parsed, Err((_, tail, _)) if tail.trim_matches(space) == ";" && sheet.input.is_exhausted())
+        {
+            break;
+        }
         parsed.map_err(|(error, source, _)| match error.kind {
             cssparser::ParseErrorKind::Custom(reason) => reason,
             _ => format!(

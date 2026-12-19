@@ -461,3 +461,71 @@ component App:
     println!("numeric rows allocations ten={few} hundred={many}");
     assert!(many <= few + 6 * 90, "ten rows {few}, one hundred {many}");
 }
+
+#[cfg(not(exact_core_no_std))]
+#[test]
+fn display_metadata_reads_role_tokens_without_copying_each_one() {
+    let source = r#"component App:
+  view:
+    column:
+      column(role="log", testId="direct")
+      column(role="region log", testId="second")
+      column(role="region catalog", testId="other")
+      for i in range(96) key=i:
+        button(height=24):
+          text(`Select ${i}`)
+"#;
+    let mut bare = open(source);
+    let mut display = open(source);
+    ALLOCATIONS.with(|c| c.set(Some(0)));
+    let baseline = bare.take_revision().unwrap().unwrap();
+    let scene = ALLOCATIONS.with(|c| c.replace(Some(0))).unwrap();
+    let (revision, metadata) = display.take_revision_with_display(None).unwrap().unwrap();
+    let both = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+    assert_eq!(
+        Tables::of(&revision).unwrap(),
+        Tables::of(&baseline).unwrap()
+    );
+    let log = |id| {
+        metadata
+            .nodes
+            .values()
+            .find(|m| m.test_id.as_deref() == Some(id))
+            .unwrap()
+            .role_log
+    };
+    assert!(log("direct") && log("second") && !log("other"));
+    let count = metadata.nodes.len();
+    assert!(count >= 192);
+    assert!(
+        both <= scene + count / 3,
+        "{both} with display, {scene} without, {count} nodes"
+    );
+}
+
+#[test]
+fn replacements_without_listitem_roles_skip_pairing_allocations() {
+    use exact_scene::{row_pairs::collect_from_revision, Acknowledgement, Authored, Role};
+    let held = rows(32);
+    let mut next = held.clone();
+    next.items[1].node.generation += 1;
+    next.sides.roles.insert(
+        2,
+        (Authored::new(2, Role::Dialog as u32, 0, 0), String::new()),
+    );
+    let mut producer = Producer::new(1, 1).unwrap();
+    producer.next(held.clone()).unwrap().unwrap();
+    producer
+        .acknowledge(&Acknowledgement::new(1, 1, 1))
+        .unwrap();
+    let delta = producer.next(next).unwrap().unwrap();
+    assert_eq!(
+        (delta.nodes.len(), delta.removals.len(), delta.roles.len()),
+        (1, 1, 1)
+    );
+    ALLOCATIONS.with(|c| c.set(Some(0)));
+    let pairs = collect_from_revision(&held, &delta, &[1], None);
+    let allocated = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+    assert!(pairs.is_empty());
+    assert_eq!(allocated, 0);
+}

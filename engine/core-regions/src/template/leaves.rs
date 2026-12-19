@@ -1,9 +1,6 @@
 //! A direct, stateless style leaf keeps the fields whose only inputs
 //! are its unchanged item and position in the collection (LLP 1190 C9.2).
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use alloc::collections::BTreeSet;
 
 pub struct Styles<'a> {

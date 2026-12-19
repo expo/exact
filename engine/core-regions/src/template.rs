@@ -1,9 +1,7 @@
 //! Document-ordered nodes and regions in the lexical frame that owns them.
 use super::Budget;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use alloc::rc::Rc;
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::cell::RefCell;
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
@@ -679,7 +677,6 @@ fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsI
     marked
 }
 
-/// The keyed region that is a group's only child.
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {
     match tree.children(group) {
         [only] => Some(only.unpack()),
@@ -694,6 +691,7 @@ fn single_node(forest: &Forest, group: Group) -> Option<u32> {
     }
 }
 
+/// The keyed region that is a group's only child.
 fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
     match only_site(tree, group)? {
         Site::Branch(i) if p.regions[i as usize].kind == RegionKind::Each => Some(i),
