@@ -15,6 +15,7 @@ pub struct LinkSelection {
     pub companion: bool,
     pub accessible: bool,
     pub navigation: bool,
+    pub dialog_sheet: bool,
     pub core_in_app: bool,
     pub styled: bool,
     pub worker: bool,
@@ -95,6 +96,7 @@ impl CapturedInputs {
             companion,
             accessible,
             navigation,
+            dialog_sheet,
             core_in_app,
             styled,
             worker,
@@ -162,13 +164,13 @@ impl CapturedInputs {
             ("update_controller", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *"),
             ("set_modal_bounds", "void *, uint32_t, float, float"),
         ] {
-            emit(navigation, name, "int32_t", args);
+            emit(navigation || (dialog_sheet && matches!(name, "update_owner" | "update_controller")), name, "int32_t", args);
         }
         for (name, args) in [
             ("update_controller_chain", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *, const ExactNativeBand *, size_t"),
             ("update_controller_regions", "void *, ExactContentOwnerId, const ExactOwnerSample *, float, float, const float *, const ExactLayoutRegions *"),
         ] {
-            emit(navigation && native, name, "int32_t", args);
+            emit((navigation || dialog_sheet) && native, name, "int32_t", args);
         }
         emit(
             navigation,
