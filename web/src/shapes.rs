@@ -27,6 +27,7 @@ pub(crate) struct Shapes {
 #[derive(Default)]
 pub(crate) struct ViewFunctions {
     bodies: Vec<String>,
+    interned: std::collections::HashMap<(String, String), String>,
     retained: bool,
 }
 
@@ -43,14 +44,56 @@ impl ViewFunctions {
     }
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
+        let key = (params.to_owned(), body.to_owned());
+        if let Some(existing) = self.interned.get(&key) {
+            return existing.clone();
+        }
         let name = format!("j{}", self.bodies.len());
         self.declare_named(&name, params, body);
+        self.interned.insert(key, name.clone());
         name
     }
 
     pub fn declare_named(&mut self, name: &str, params: &str, body: &str) {
         self.bodies
             .push(format!("function {name}({params}){{{body}}}"));
+    }
+
+    /// Hoist an action body to one shared `jN(...)` helper that takes only the
+    /// row's names the body reads: the event and its extras, the arguments, the
+    /// row key and the enclosing environment.
+    pub fn hoist_action(
+        &mut self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        handler: &exact_plan::HandlersRow,
+        body: &str,
+        extras: &[&str],
+    ) -> String {
+        let arguments = match plan.view_event_name(handler) {
+            Some(_) => plan.action(handler.action).params.len,
+            None => handler.args.len,
+        };
+        let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+        let reads = |name: &str| {
+            body.match_indices(name).any(|(at, _)| {
+                !body[..at]
+                    .bytes()
+                    .last()
+                    .is_some_and(|b| ident(b) || b == b'.')
+                    && !body[at + name.len()..].bytes().next().is_some_and(ident)
+            })
+        };
+        let mut params: Vec<String> = Vec::new();
+        let names = extras.iter().map(|&name| name.to_owned());
+        let names = names.chain((0..arguments).map(|i| format!("p{i}")));
+        for name in names.chain(["k".into()]).chain(environment(plan, scope)) {
+            if !name.is_empty() && reads(&name) && !params.contains(&name) {
+                params.push(name);
+            }
+        }
+        let params = params.join(",");
+        format!("{}({params});", self.declare(&params, body))
     }
 
     pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {

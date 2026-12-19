@@ -1366,11 +1366,13 @@ fn seeded_mapped_range_builds_only_the_result() {
         .split_once("};")
         .unwrap()
         .0;
+    // Both buttons run one hoisted body rather than a copy each.
+    assert_eq!(page.matches("((p0)=>{j0(p0);})(").count(), 2);
     let rows = page
-        .split_once("((p0)=>{")
+        .split_once("function j0(p0){")
         .unwrap()
         .1
-        .split_once("})(10)")
+        .split_once("}function ")
         .unwrap()
         .0;
     let script = r#"

@@ -776,6 +776,11 @@ fn nested(
                 mounted_action = Some(shapes.action(&h, &body, mode_arg));
                 "shapeDoor".into()
             } else {
+                if scope.flat && body.len() > 64 {
+                    let extras = ["e", mode_arg, if captures_row { "$ids" } else { "" }];
+                    let functions = &mut census.view_functions;
+                    body = functions.hoist_action(plan, &action_scope, &h, &body, &extras);
+                }
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 if !(census.development || transactional(plan)) {
                     if scope.guarded_resource
