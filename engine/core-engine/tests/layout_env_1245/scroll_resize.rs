@@ -494,6 +494,49 @@ fn check_late_binding(plan: Plan) {
     );
 }
 
+#[cfg(exact_native)]
+#[test]
+fn snap_stop_changes_without_moving_the_area() {
+    let plan = compile(
+        r#"
+component App
+  state skip = false
+  action toggle
+    skip = !skip
+  view
+    column
+      scroll width=300 height=100 scroll-snap-type="x mandatory" overflow-x="auto" overflow-y="hidden"
+        row width=600 height=100
+          column width=300 scroll-snap-align="start" testId="first"
+          column width=300 scroll-snap-align="start" scroll-snap-stop=(skip ? "normal" : "always") testId="next"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let mut inputs = host(sample_at(300., 640.).viewport());
+    inputs.column = exact_kernel_style::style::metrics::Column::Ios;
+    let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let first = node_id(&mut engine, "first");
+    let next = node_id(&mut engine, "next");
+    let toggle = node_id(&mut engine, "toggle");
+    let area = |scene: &Snapshot, id| scene.row::<exact_scene::SnapArea>(id).unwrap().0;
+    assert_eq!(area(&scene, first).stop_always, 0);
+    let mut expected = area(&scene, next);
+    assert_eq!(
+        (expected.stop_always, expected.x_align, expected.x),
+        (1, 1, 300.)
+    );
+    for stop in [0, 1] {
+        engine.post(exact_engine_api::Event::Press { node: toggle });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        expected.stop_always = stop;
+        assert_eq!(area(&scene, next), expected);
+    }
+}
+
 #[test]
 fn horizontal_snap_reports_the_selected_page_with_or_without_explicit_overflow() {
     use exact_engine_api::{scroll_observation, Event};
@@ -600,6 +643,95 @@ component App
         engine.post(exact_engine_api::Event::Press { node: toggle });
         assert_eq!(engine.run(), Verdict::Accepted);
         sync_snapshot(&mut engine, &mut scene);
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn scroll_drag_start_delivers_only_to_the_live_listener() {
+    use exact_engine_api::{Event, ScrollMotion, ShownInputs};
+    use exact_scene::{NativeEvent, Target};
+
+    let plan = compile(
+        r#"component App:
+  state count = 0
+  action grab(step: number):
+    count = count + step
+  view:
+    column:
+      scroll height=120 testId="port" scrolldragstart=grab(1):
+        text "Today"
+      list height=120 testId="list" scrolldragstart=grab(10):
+        for i in range(12) key=i:
+          text `Day ${i}` height=40
+      scroll height=120 testId="plain":
+        text "Plain"
+      scroll height=120 testId="disabled" disabled=true scrolldragstart=grab(100):
+        text "Disabled"
+      scroll height=120 testId="blocked" inert=true scrolldragstart=grab(100):
+        text "Inert"
+      text `Grabs ${count}` testId="status"
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(402., 874.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let status = node_id(&mut engine, "status");
+    let list = node_id(&mut engine, "list");
+    engine.post(Event::Scroll {
+        node: list,
+        motion: ScrollMotion::Offset(50.),
+        position: None,
+    });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(scene.row::<Text>(status).unwrap().1, "Grabs 0");
+    let kind = NativeEvent::ScrollDragStart;
+    for (name, stale, expected) in [
+        ("plain", false, None),
+        ("blocked", false, None),
+        ("disabled", false, None),
+        ("port", true, None),
+        ("port", false, Some("Grabs 1")),
+        ("list", false, Some("Grabs 11")),
+    ] {
+        let owner = mounted(&mut engine, &scene, name);
+        let extent = scene.row::<exact_scene::ScrollExtent>(owner.node);
+        assert_eq!(
+            extent.is_some_and(|(e, _)| e.drag_start != 0),
+            name != "plain"
+        );
+        assert_eq!(extent.map_or(0, |(e, _)| e.report_axis), 0);
+        let generation = owner.generation + u32::from(stale);
+        let revision = scene.header.revision;
+        let event = |request, value: &str| Event::Native {
+            target: Target::new(revision, owner.node, generation),
+            kind,
+            request,
+            value: value.into(),
+        };
+        let identity = engine.shown_identity();
+        if name == "port" && !stale {
+            for malformed in [event(1, ""), event(0, "50")] {
+                assert_eq!(
+                    engine.post_shown(identity, revision, generation, malformed),
+                    Verdict::AppRefused
+                );
+            }
+        }
+        assert_eq!(
+            engine.post_shown(identity, revision, generation, event(0, "")),
+            Verdict::Queued
+        );
+        if let Some(text) = expected {
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(scene.row::<Text>(status).unwrap().1, text);
+        } else {
+            assert_eq!(engine.run(), Verdict::Dropped);
+            assert!(engine.take_revision().unwrap().is_none());
+        }
     }
 }
 
