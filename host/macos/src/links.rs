@@ -299,7 +299,7 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
             let mut alias = |name: &str| {
                 swift.push_str(&format!("let exact_session_{name} = exact_worker_{name}\n"));
             };
-            if selected.route_sheets {
+            if selected.route_sheets || selected.dialog_sheets {
                 header.push_str("int32_t exact_worker_update_owner(void *, ExactContentOwnerId, const ExactOwnerSample *);\n");
                 alias("update_owner");
             }
@@ -342,7 +342,7 @@ func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: F
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                dialog_sheet: false,
+                dialog_sheet: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,

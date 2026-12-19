@@ -128,6 +128,7 @@ enum MacSheetHeight {
 final class MacDialogOpening {
   let node, generation, kind: UInt32
   weak var surface: NSView?
+  var detach: (() -> Void)?
   var height: MacSheetHeight = .automatic
 
   init(node: UInt32, generation: UInt32, kind: UInt32) {
@@ -526,7 +527,7 @@ final class MacDialogHost {
       return
     }
     // Keep the scene's flipped coordinates and layer backing when AppKit installs the sheet.
-    let container = MacSheetContainerView(frame: frame)
+    let container = MainActor.assumeIsolated { dialogPane(host, opening, frame) }
     container.wantsLayer = true
     container.autoresizingMask = [.width, .height]
     content.removeFromSuperview()
@@ -552,6 +553,7 @@ final class MacDialogHost {
         }
         done()
       }
+      sheetWin.contentView?.needsLayout = true
       if let content { refreshSheetSubtreeDisplay(content) }
     }
   }
@@ -602,6 +604,7 @@ final class MacDialogHost {
     let popover = openPopovers.removeValue(forKey: dialogId)
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
+    stack.first { $0.node == dialogId }?.detach?()
     sheetWin?.makeFirstResponder(nil)
     if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
@@ -653,6 +656,12 @@ final class MacDialogHost {
       host.take()
     }
   }
+}
+
+private func dialogPane<T: NSView>(_ host: T, _ opening: MacDialogOpening, _ frame: NSRect)
+  -> NSView
+{
+  MacSheetContainerView(frame: frame)
 }
 
 private final class MacSheetContainerView: NSView {
