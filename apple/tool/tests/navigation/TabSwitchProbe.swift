@@ -168,6 +168,25 @@ struct TabSwitchMain {
       window.check(probes.allSatisfy { $0.passes > 0 }, "resize: missing child layout")
       probes.forEach { $0.removeFromSuperview() }
       checkShown("resize")
+
+      // Seed the frame UIKit can leave when the bar changes edges.
+      let bar = tbc.tabBar
+      if let parent = bar.superview {
+        let original = bar.frame
+        let covering = parent.convert(tbc.view.bounds, from: tbc.view)
+        bar.frame = covering
+        window.check(!tbc.view.layer.needsLayout(), "resize: pending layout before recovery")
+        session.layoutTabBarHost()
+        window.check(tbc.view.layer.needsLayout(), "resize: stranded full-size bar")
+        window.check(bar.frame == covering, "resize: overrode the native bar frame")
+        window.check(window.barCalls.isEmpty, "resize: changed bar visibility")
+        bar.frame = original
+        tbc.view.layoutIfNeeded()
+        session.layoutTabBarHost()
+        window.check(!tbc.view.layer.needsLayout(), "resize: invalidated a settled bar")
+      } else {
+        window.check(false, "resize: unmounted bar")
+      }
     }
 
     // 3. A tab switch moves the stack into the selected slot before UIKit shows it.
