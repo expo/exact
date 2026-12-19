@@ -80,11 +80,12 @@ component App:
           await page.reload();
           expect(await draft.inputValue()).toBe('New revision');
           await stale.getByRole('button', { name: 'Enlarge' }).click();
-          await page.reload();
+          // A reload can restore the browser's form value over the saved draft.
+          await page.goto(url.href);
           expect(await draft.inputValue()).toBe('New revision');
           expect(await page.getByRole('button', { name: 'Shrink' }).count()).toBe(1);
 
-          const fits = 'a'.repeat((slots?.draft ? 16384 : 65536) - 2);
+          const fits = slots?.draft ? 'a'.repeat(16384 - 2) : 'é'.repeat(65536 - 2);
           await draft.fill(fits);
           await draft.fill(fits + 'b');
           const encodings = await draft.evaluate(field => {
@@ -100,7 +101,8 @@ component App:
           });
           expect(encodings).toBe(0);
           await draft.fill('"' + fits.slice(1));
-          await page.reload();
+          if (slots?.draft) await draft.fill('é' + fits.slice(1));
+          await page.goto(url.href);
           expect(await draft.inputValue()).toBe(fits);
           expect(await page.getByRole('button', { name: 'Enlarge' }).count()).toBe(1);
         });
