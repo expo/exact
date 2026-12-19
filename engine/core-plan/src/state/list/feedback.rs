@@ -451,7 +451,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         for id in self.virtualized_list_slots() {
             let Some(list) = self.list(id) else { continue };
             if list.port.is_none() {
-                if self.list_end_pending(id).is_none() {
+                if self.list_preparation(id).is_none() {
                     continue;
                 }
                 self.settle_window(id, |s| s.window_position(id).map(|(_, max)| max))?;

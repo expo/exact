@@ -4,6 +4,10 @@ use super::*;
 use exact_core_plan::lists::WindowTarget;
 use exact_plan::EventKind::{Reachend, Reachstart, Scroll, Scrollend};
 
+fn finite(field: &str) -> Option<f64> {
+    field.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 #[derive(Clone, Copy)]
 struct ScrollOutcome {
     position: ScrollPosition,
@@ -98,13 +102,11 @@ where
         if placing {
             #[cfg(exact_host_appkit)]
             session.note_list_top(id);
-            if let Some(end) = session.list_end_pending(id) {
-                // A refusal is recorded. The planner waits for a measured end.
-                let _ = self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new());
-                return Ok(());
-            }
-            if let Some(at) = session.list_deferred_pending(id) {
-                let _ = self.scroll_window(id, WindowTarget::Prepare(None), at, &mut Vec::new());
+            if let Some((at, end)) = session.list_preparation(id) {
+                // A refusal is recorded and leaves the planner waiting for measurements.
+                use WindowTarget::{Prepare, PrepareEnd};
+                let target = if end { PrepareEnd } else { Prepare(None) };
+                let _ = self.scroll_window(id, target, at, &mut Vec::new());
                 return Ok(());
             }
         }
@@ -190,19 +192,14 @@ where
     /// A host report of a list's position, in core's frame: the host has not yet
     /// applied every displacement core published.
     #[cfg(exact_native)]
-    fn report_list(&mut self, node: u32, offset: f64, maximum: Option<f64>) -> f64 {
+    fn report_list(&mut self, node: u32, offset: f64, maximum: Option<f64>) -> Option<f64> {
         if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 } {
-            return offset;
+            return None;
         }
-        let live = self.view.scroll_live;
-        if let (Some(pixel), Some(maximum), Some(session)) =
-            (self.view.places_lists, maximum, self.session.as_mut())
-        {
-            if let Some(id) = self.view.numbers.resolve(&session.reader(), node) {
-                return session.report_list(id, offset, maximum, live, pixel);
-            }
-        }
-        offset
+        let (pixel, max) = (self.view.places_lists?, maximum?);
+        let session = self.session.as_mut()?;
+        let id = self.view.numbers.resolve(&session.reader(), node)?;
+        Some(session.report_list(id, offset, max, self.view.scroll_live, pixel))
     }
 
     /// A host's answer to a list's placement request, as
@@ -215,7 +212,7 @@ where
             return Verdict::Dropped;
         }
         let mut fields = text.split(' ');
-        let mut next = || fields.next()?.parse::<f64>().ok().filter(|n| n.is_finite());
+        let mut next = || finite(fields.next()?);
         let (Some(sequence), Some(epoch), Some(run), Some(applied), Some(offset), Some(cancelled)) =
             (next(), next(), next(), next(), next(), next())
         else {
@@ -739,7 +736,6 @@ where
         text: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let finite = |s: &str| s.parse::<f64>().ok().filter(|x| x.is_finite());
         let (offset, maximum) = match text.split_once('/') {
             Some((value, range)) => {
                 let Some(maximum) = finite(range).filter(|m| *m >= 0.) else {
@@ -754,7 +750,9 @@ where
         };
         let completed = record.phase == exact_scene::Phase::Completed as u32;
         #[cfg(exact_native)]
-        let offset = self.report_list(record.node, offset, maximum);
+        let offset = self
+            .report_list(record.node, offset, maximum)
+            .unwrap_or(offset);
         let range = maximum.map(|limit| (limit, completed));
         match self.scroll(record.node, ScrollMotion::Offset(offset), range, writes) {
             Ok(Some(_)) => {}
@@ -871,27 +869,22 @@ pub(crate) fn placement_row<const SELECT: u32>(
     core: &exact_core_plan::paint::Reader<'_>,
     id: exact_core::SlotId,
 ) {
+    use exact_core_plan::PlacementPayload;
+    use exact_scene::ScrollPlacement;
     if const { !exact_core_plan::PLACES || SELECT & exact_core_plan::WINDOWS == 0 }
         || kind != Kind::Scroll
     {
         return;
     }
-    let Some(request) = core.list_request(id) else {
+    let Some(row) = core.list_request(id) else {
         return;
     };
-    let (kind, run, total) = match request.payload {
-        exact_core_plan::PlacementPayload::End => (0, 0, 0.),
-        exact_core_plan::PlacementPayload::Delta { run, total } => (1, run, total as f32),
+    let (kind, run, total) = match row.payload {
+        PlacementPayload::End => (0, 0, 0.),
+        PlacementPayload::Delta { run, total } => (1, run, total as f32),
     };
-    let row = exact_scene::ScrollPlacement::new(
-        node,
-        request.sequence,
-        request.input_epoch,
-        kind,
-        run,
-        total,
-    );
-    crate::publication::side(sides, row);
+    let placement = ScrollPlacement::new(node, row.sequence, row.input_epoch, kind, run, total);
+    crate::publication::side(sides, placement);
 }
 
 #[cfg(all(test, exact_native))]

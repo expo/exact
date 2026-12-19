@@ -149,31 +149,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(f32::to_bits)
     }
 
-    /// Rows inserted while a placement is deferred can be shorter than
-    /// their estimates. Settle the host's band before publishing the edit.
-    pub fn list_deferred_pending(&self, id: SlotId) -> Option<f64> {
-        let list = self.list(id)?;
-        let at = list.deferred_offset()?;
-        let index = list.index.borrow();
-        let band = index.host_band(at, list.port?.0).ok()?;
-        (!band.is_empty() && !index.range_measured(band))
-            .then(|| (list.offset + index.leading()).max(0.))
-    }
-
-    /// The host offset at which to settle the list's window before publication:
-    /// its end, while the planner holds the end and the window there is unsettled.
-    pub fn list_end_pending(&self, id: SlotId) -> Option<f64> {
+    /// The offset to measure before publication and whether to track the moving end.
+    /// Settling the destination measures the deferred host band in the same pass.
+    pub fn list_preparation(&self, id: SlotId) -> Option<(f64, bool)> {
         if !PLACES && !self.hostless_lists() {
             return None;
         }
         let list = self.list(id)?;
-        let height = f64::from(self.core.scroll_port(id)?.height);
-        // A reveal moved the window this turn; it supersedes the end.
-        if !list.placement.planner.from_end()
-            || list.placement.revealed
-            || list.len() == 0
-            || height <= 0.
-        {
+        if list.placement.revealed || list.len() == 0 {
             return None;
         }
         #[cfg(all(exact_android_canvas, exact_android_placement))]
@@ -181,16 +164,34 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         let index = list.index.borrow();
-        let end = index.max_offset(height);
-        let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
-        (!settled).then(|| (end + index.leading()).max(0.))
+        if list.placement.planner.from_end() {
+            let height = f64::from(self.core.scroll_port(id)?.height);
+            let end = index.max_offset(height);
+            let settled = list.port.is_some() && list.offset == end && end_measured(&index, height);
+            if height > 0. && !settled {
+                return Some(((end + index.leading()).max(0.), true));
+            }
+        }
+        // Freshly inserted rows at the host can be shorter than their estimates.
+        let at = list.deferred_offset()?;
+        let band = index.host_band(at, list.port?.0).ok()?;
+        (!band.is_empty() && !index.range_measured(band))
+            .then(|| ((list.offset + index.leading()).max(0.), false))
+    }
+
+    fn placing_mut(&mut self, id: SlotId) -> Option<&mut List> {
+        if const { !PLACES } {
+            return None;
+        }
+        Some(self.window_mut(id)?.0)
     }
 
     /// A visible target can leave the clip still. Mark its lists for the
     /// next projection so it can withdraw any published requests.
     pub fn reveal_list_ancestors(&mut self, mut target: SlotId) {
         while let Some(id) = self.core.layout_output(target).and_then(|row| row.parent) {
-            if let Some(placement) = self.placement_mut(id) {
+            if let Some(list) = self.placing_mut(id) {
+                let placement = &mut list.placement;
                 placement.resume_at_clip |= placement.planner.gesture_epoch().is_some();
                 placement.reveal(false);
             }
@@ -207,7 +208,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let port = self.core.scroll_port(id);
         #[cfg(all(exact_android_canvas, exact_android_placement))]
         let top = self.requested_top(id);
-        let Some((list, _)) = self.window_mut(id) else {
+        let Some(list) = self.placing_mut(id) else {
             return false;
         };
         if let Some(port) = port {
@@ -270,13 +271,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.window_reader()?.request(id)
     }
 
-    fn placement_mut(&mut self, id: SlotId) -> Option<&mut Placement> {
-        if const { !PLACES } {
-            return None;
-        }
-        self.window_mut(id).map(|(list, _)| &mut list.placement)
-    }
-
     /// Record a host's report of a list's position and return that offset in
     /// core's frame, which already holds every published displacement.
     pub fn report_list(
@@ -287,10 +281,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         live: bool,
         pixel: f64,
     ) -> f64 {
-        if const { !PLACES } {
-            return offset;
-        }
-        let Some((list, _)) = self.window_mut(id) else {
+        let Some(list) = self.placing_mut(id) else {
             return offset;
         };
         let placement = &mut list.placement;
@@ -310,32 +301,31 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         placement.nearest &= origin == Origin::Directed;
         placement.directed = false;
         placement.resume_at_clip = false;
-        let previous = placement.planner.host_offset();
-        let before = placement.planner.unapplied();
-        placement.planner.report(Report {
+        let planner = &mut placement.planner;
+        let before = planner.unapplied();
+        let previous = planner.host_offset();
+        planner.report(Report {
             epoch: 0,
             offset,
             maximum,
             live,
             origin,
         });
-        // After dropping a displacement, measure the reader's step
-        // from the last host position in the same coordinate system.
-        if before != 0. && placement.planner.unapplied() == 0. {
-            if let Some(at) = previous {
-                list.offset = at - list.index.borrow().leading();
-            }
+        // When the reader leaves an anchor, compare host positions in the same frame.
+        if let Some(at) = previous.filter(|_| before != 0. && planner.unapplied() == 0.) {
+            list.offset = at - list.index.borrow().leading();
         }
-        placement.planner.observed(offset)
+        planner.observed(offset)
     }
 
     /// Record a host's answer to a request, or with sequence 0 the input epoch
     /// a gesture began or ended in. Return whether the request changed and
     /// the window offset to prepare when the reveal left the clip still.
     pub fn acknowledge_list(&mut self, id: SlotId, ack: Ack) -> (bool, Option<f64>) {
-        let Some(placement) = self.placement_mut(id) else {
+        let Some(list) = self.placing_mut(id) else {
             return (false, None);
         };
+        let placement = &mut list.placement;
         let before = placement.planner.pending();
         if !placement.planner.accepts(&ack) {
             return (false, None);
