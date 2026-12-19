@@ -39,25 +39,13 @@ impl Job {
 
     pub(crate) fn encode(&self) -> Result<Vec<u8>, Refusal> {
         let mut bytes = Vec::new();
-        self.span
-            .prefix
-            .write(&mut bytes)
-            .map_err(|_| Refusal::DamagedStore)?;
-        self.span
-            .lo
-            .write(&mut bytes)
-            .map_err(|_| Refusal::DamagedStore)?;
-        self.span
-            .hi
-            .write(&mut bytes)
-            .map_err(|_| Refusal::DamagedStore)?;
-        self.displaced
-            .write(&mut bytes)
-            .map_err(|_| Refusal::DamagedStore)?;
+        let damaged = |_| Refusal::DamagedStore;
+        self.span.prefix.write(&mut bytes).map_err(damaged)?;
+        self.span.lo.write(&mut bytes).map_err(damaged)?;
+        self.span.hi.write(&mut bytes).map_err(damaged)?;
+        self.displaced.write(&mut bytes).map_err(damaged)?;
         if self.cursor != Cursor::default() {
-            self.cursor
-                .write(&mut bytes)
-                .map_err(|_| Refusal::DamagedStore)?;
+            self.cursor.write(&mut bytes).map_err(damaged)?;
         }
         Ok(bytes)
     }
