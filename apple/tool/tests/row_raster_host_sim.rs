@@ -354,8 +354,8 @@ final class TestScroll: CompletionScroll {
   override var isDragging: Bool { simulatedDrag }
 }
 
-@MainActor func listGestureHook(_ view: SessionView, _ id: UInt32) -> Bool {
-  (view.views[id] as? TestScroll)?.listGesture == true
+@MainActor func listGestureHook(_ view: SessionView, _ id: UInt32, _ generation: UInt32) -> Bool {
+  generation == 1 && (view.views[id] as? TestScroll)?.listGesture == true
 }
 
 @_silgen_name("test_scene_reset")
