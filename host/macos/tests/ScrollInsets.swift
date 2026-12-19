@@ -1,8 +1,11 @@
 let macosHasSnap = true
+
 let macosHasVisualEffects = false
 final class MacRowImages {}
 final class SceneTextView: NSView {}
-struct MacPointerTarget { let listens = false }
+struct MacPointerTarget {
+  let listens = false
+}
 func macClippedRowImage(_ view: NSView) -> Bool { false }
 final class SceneBoxView: NSView {
   var visits = 0
