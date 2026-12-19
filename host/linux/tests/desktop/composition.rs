@@ -412,16 +412,19 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
                 travel: 220.,
             },
         );
-        let window = Window::builder().child(&scroll.window).build();
-        window.set_default_size(320, 160);
+        // The compositor can tile the window across the whole display.
+        scroll.window.set_size_request(320, 160);
+        let fixed = Fixed::new();
+        fixed.put(&scroll.window, 0., 0.);
+        let window = Window::builder().child(&fixed).build();
         window.present();
         editor.grab_focus();
-        settle_composition();
+        wait_for_editor_frame(&window);
         let axis = scroll.window.vadjustment();
+        assert_eq!(axis.page_size(), 160.);
         let cover = |offset| {
             axis.set_value(offset);
-            scroll.window.allocate(320, 160, -1, None);
-            settle_composition();
+            wait_for_editor_frame(&window);
             assert_eq!(axis.value(), offset);
         };
         let move_cursor = |offset| {
