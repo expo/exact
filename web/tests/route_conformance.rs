@@ -643,8 +643,11 @@ component NotFound
     // Extract actual emitted JS snippets from the real built sites!
     let rich_codec_and_win =
         extract_between(&rich_js, "const {routeRows,", "function routeFocus()");
-    let rich_win_block =
-        extract_between(&rich_js, "const routeWinPolicies=", "function patch(parent,rows)");
+    let rich_win_block = extract_between(
+        &rich_js,
+        "const routeWinPolicies=",
+        "function patch(parent,rows)",
+    );
     let rich_guards_block = {
         let start = rich_js.find("const routeGuards=").expect("routeGuards");
         let rest = &rich_js[start..];
