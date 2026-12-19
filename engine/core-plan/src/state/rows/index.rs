@@ -1,7 +1,7 @@
 //! Each kept occurrence's position, by identity. The index is persistent: a turn stages
 //! the positions it leaves beside those that stand, copying only the paths it writes, and
 //! installing them is a move.
-use alloc::{rc::Rc, string::String};
+use alloc::rc::Rc;
 use core::ops::Index;
 use exact_core::Ordered;
 
@@ -27,23 +27,9 @@ impl PositionMap {
     }
 }
 
-impl Index<&str> for PositionMap {
+impl<K: AsRef<str> + ?Sized> Index<&K> for PositionMap {
     type Output = usize;
-    fn index(&self, key: &str) -> &usize {
-        self.get(key).expect("indexed occurrence")
-    }
-}
-
-impl Index<&Rc<str>> for PositionMap {
-    type Output = usize;
-    fn index(&self, key: &Rc<str>) -> &usize {
-        self.get(&**key).expect("indexed occurrence")
-    }
-}
-
-impl Index<&String> for PositionMap {
-    type Output = usize;
-    fn index(&self, key: &String) -> &usize {
-        self.get(key.as_str()).expect("indexed occurrence")
+    fn index(&self, key: &K) -> &usize {
+        self.get(key.as_ref()).expect("indexed occurrence")
     }
 }

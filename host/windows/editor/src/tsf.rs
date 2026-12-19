@@ -16,7 +16,7 @@ mod wheel;
 mod word;
 pub use crate::Decoration;
 use crate::{Document, Edit, Refused};
-pub use binding::{character, Binding};
+pub use binding::{character, Binding, PendingChar};
 #[cfg(feature = "gpu-fields")]
 pub use line::FieldDevice;
 pub use line::{field_offscreen, Contrast, Line};
@@ -39,6 +39,18 @@ use windows_core::{
 };
 
 const VIEW: u32 = 1;
+
+fn utf16(line: ropey::RopeSlice<'_>, map: impl Fn(u16) -> u16 + Copy) -> Vec<u16> {
+    let mut text = Vec::with_capacity(line.len_utf16_cu());
+    for chunk in line.chunks() {
+        if chunk.is_ascii() {
+            text.extend(chunk.bytes().map(u16::from).map(map));
+        } else {
+            text.extend(chunk.encode_utf16().map(map));
+        }
+    }
+    text
+}
 
 #[derive(Clone, Copy)]
 pub enum Motion {
@@ -79,6 +91,7 @@ enum Reveal {
 #[derive(PartialEq)]
 pub struct EditTarget {
     revision: u64,
+    composition: Option<Range<usize>>,
     selection: Range<usize>,
     style: TS_SELECTIONSTYLE,
     trailing: bool,
@@ -358,15 +371,20 @@ impl Store {
     /// Text services can move the active end without changing the range
     /// while a clipboard request or visual movement is outstanding.
     pub fn edit_target(&self) -> Option<EditTarget> {
-        (self.lock.get() == 0 && !self.is_composing()).then(|| {
-            let doc = self.document.borrow();
-            EditTarget {
-                revision: doc.revision(),
-                selection: doc.selection(),
-                style: self.style.get(),
-                trailing: self.trailing.get(),
-            }
-        })
+        (self.lock.get() == 0)
+            .then(|| self.input_target())
+            .filter(|target| target.composition.is_none())
+    }
+
+    fn input_target(&self) -> EditTarget {
+        let doc = self.document.borrow();
+        EditTarget {
+            revision: doc.revision(),
+            composition: doc.composition(),
+            selection: doc.selection(),
+            style: self.style.get(),
+            trailing: self.trailing.get(),
+        }
     }
 
     pub fn submit_target(&self) -> Option<(crate::Field, u64)> {
@@ -471,17 +489,7 @@ impl Store {
     }
 
     fn service_write(&self, apply: impl FnOnce() -> Result<()>) -> Result<()> {
-        let state = || {
-            let doc = self.document.borrow();
-            (
-                doc.revision(),
-                doc.selection(),
-                doc.composition(),
-                self.target.borrow().clone(),
-                self.style.get(),
-                self.trailing.get(),
-            )
-        };
+        let state = || (self.input_target(), self.conversion_target());
         let before = state();
         let result = apply();
         if before != state() {

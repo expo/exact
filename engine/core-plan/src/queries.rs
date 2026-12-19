@@ -53,6 +53,17 @@ pub fn needs_dialogs(plan: &Plan) -> bool {
         })
 }
 
+/// Name the command or status field that requires a linked update checker.
+pub fn delivery_check_key(plan: &Plan) -> Option<&'static str> {
+    if any_command(plan, |name, _| name == crate::DELIVERY_CHECK) {
+        return Some(crate::DELIVERY_CHECK_KEY);
+    }
+    plan.resources.iter().find(|row| {
+        plan.str(row.source) == "exactDelivery" && plan.field_index(row.ty, "checkStatus").is_some()
+    })?;
+    Some("resource.exactDelivery")
+}
+
 pub fn root_font_command_required(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == crate::support::ROOT_FONT_COMMAND)
 }
@@ -60,7 +71,8 @@ pub fn root_font_command_required(plan: &Plan) -> bool {
 /// Select the native dialog action carrier from executable plan rows.
 pub fn dialog_commands_required(plan: &Plan) -> bool {
     any_command(plan, |name, argc| {
-        name == "showModal" || (name == "close" && argc != 0)
+        matches!(name, "showModal" | "showPopover" | "hidePopover")
+            || (name == "close" && argc != 0)
     })
 }
 
@@ -143,6 +155,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
         ok
     });
     plan.timers.is_empty()
+        && plan.mutation_failures.is_empty()
         && plan
             .mutations
             .iter()

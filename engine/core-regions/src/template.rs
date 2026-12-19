@@ -49,7 +49,6 @@ pub struct Forest {
     calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
     scoped_arms: Vec<u64>,
-    empty_props: Rc<[Value]>,
 }
 type Lower = fn(&[u8]) -> Result<Body, String>;
 /// An occurrence of a keyed region: its identity among the region's keys, its item, the
@@ -122,6 +121,7 @@ struct ComponentCall<'a> {
     path: String,
     frame: super::ComponentFrame<'a>,
     link: ComponentLink<'a>,
+    can_split: bool,
 }
 
 struct ComponentLink<'a> {
@@ -262,7 +262,7 @@ pub trait Sole {
     /// that supplies a panel gate or a component scope.
     fn keeps(&self, plan: &Plan, region: u32, needs_parent: bool) -> bool;
     fn tracks_owned(&self) -> bool;
-    /// A window can keep the first style that reads cells separately from its children.
+    /// A window can check bindings that read cells in the row frame before rendering its children.
     fn row_style(&mut self, _region: u32) -> Option<&mut Option<RowStyle>> {
         None
     }
@@ -328,7 +328,8 @@ pub fn within<T>(
         None => f(scope),
         Some((e, rest)) => {
             if let Some(call) = &e.lazy {
-                let mut frame = call.frame(e.region, &e.context, scope, false, None, Vec::new());
+                let mut frame =
+                    call.frame(e.region, &e.context, scope, false, None, &mut Vec::new());
                 return within(rest, &mut frame, f);
             }
             let mut item = super::Item {
@@ -369,6 +370,14 @@ pub fn address(path: &str, key: &str) -> String {
     out
 }
 
+/// Frame address for a single ASCII tag followed by a decimal index (e.g. `u12` or `s0`).
+pub(super) fn address_tag(path: &str, tag: u8, id: u32) -> String {
+    let mut buf = [0u8; 21];
+    let at = decimal_digits(&mut buf, u64::from(id)) - 1;
+    buf[at] = tag;
+    address(path, core::str::from_utf8(&buf[at..]).unwrap())
+}
+
 /// Enclosing identities in order. An identity may contain path delimiters.
 pub fn occurrences(mut address: &str) -> impl Iterator<Item = &str> {
     core::iter::from_fn(move || {
@@ -387,67 +396,47 @@ pub fn occurrences(mut address: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+fn decimal_digits(buf: &mut [u8; 21], mut n: u64) -> usize {
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            return at;
+        }
+    }
+}
+
 /// `n` in decimal, appended to `out`.
-pub(crate) fn push_decimal(out: &mut String, n: usize) {
+fn push_decimal(out: &mut String, n: usize) {
     push_u64(out, n as u64);
 }
 
-pub(crate) fn push_u64(out: &mut String, mut n: u64) {
-    let mut digits = [b'0'; 20];
-    let mut at = digits.len();
-    loop {
-        at -= 1;
-        digits[at] += (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    out.extend(digits[at..].iter().map(|&d| char::from(d)));
+pub(super) fn push_u64(out: &mut String, n: u64) {
+    let mut buf = [0u8; 21];
+    let at = decimal_digits(&mut buf, n);
+    out.push_str(core::str::from_utf8(&buf[at..]).unwrap());
 }
 
-pub(crate) fn address_numbered(path: &str, occ: usize, key: &str) -> String {
-    if occ == 0 {
-        address(path, key)
-    } else {
-        address(path, &format!("d{occ}:{key}"))
-    }
-}
-
-/// One direct binding of a window row, before theme resolution.
+/// Reactive bindings and conditions of a window row, before theme resolution.
+#[derive(Default)]
 pub struct RowStyle {
-    body: u32,
-    value: Value,
+    pub(super) checks: Vec<(ExecBody, Value)>,
     pub reads: alloc::collections::BTreeSet<usize>,
 }
 
 impl RowStyle {
-    // Keep these reads separate until the rest of the row has run. A later
-    // field or branch can read the same cell independently.
-    fn capture(slot: &mut Option<Self>, scope: &mut dyn Scope, body: u32, value: &Value) {
-        let reads = scope.reads().unwrap();
-        if !reads.is_empty() {
-            *slot = Some(Self {
-                body,
-                value: value.clone(),
-                reads: core::mem::take(reads),
-            });
-        }
-    }
-
     /// A different branch may return the same value but read different cells.
     pub fn unchanged(
         &self,
-        forest: &Forest,
         p: &Plan,
         scope: &mut dyn Scope,
+        scratch: &mut exact_core_eval::Scratch,
         site: &SoleSite,
         item: &Value,
         index: usize,
     ) -> bool {
-        let Some(body) = forest.bodies.borrow().body_clone(self.body) else {
-            return false;
-        };
         let Some(reads) = scope.reads() else {
             return false;
         };
@@ -457,11 +446,15 @@ impl RowStyle {
             track_owned: true,
             ..super::Item::row(scope, Some(site.region), item, index)
         };
-        let value = body.run(p, &mut frame);
+        let matched = self.checks.iter().all(|(steps, expected)| {
+            steps
+                .run_with(scratch, p, &mut frame)
+                .is_ok_and(|v| exact_core_eval::equivalent(expected, &v))
+        });
         let reads = scope.reads().unwrap();
-        let same = *reads == self.reads;
+        let same = matched && *reads == self.reads;
         *reads = earlier;
-        same && value.is_ok_and(|v| exact_core_eval::equivalent(&self.value, &v))
+        same
     }
 }
 
@@ -645,7 +638,6 @@ impl Template {
             calls: RefCell::default(),
             initializers,
             scoped_arms,
-            empty_props: Rc::from([]),
         })
     }
 }
@@ -655,19 +647,21 @@ impl Template {
 fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)]) -> Vec<u64> {
     let mut marked = Vec::new();
     let len = p.arms.len();
-    for &(arm, _) in initializers {
-        store::mark_bit(&mut marked, len, arm as usize);
-    }
-    let roots = (p.nodes.iter())
+    let roots = p
+        .nodes
+        .iter()
         .filter(|n| !n.handlers.is_empty())
         .filter_map(|n| n.arm)
         .chain(
-            (p.component_uses.iter().zip(scopes))
+            p.component_uses
+                .iter()
+                .zip(scopes)
                 .filter(|(_, s)| s.slot_arm.is_some())
                 .filter_map(|(c, _)| c.arm),
         )
         .chain(
-            (p.component_use_frames.iter())
+            p.component_use_frames
+                .iter()
                 .filter(|f| f.action_args.len > 0)
                 .filter_map(|f| p.component_use(f.use_id).arm),
         );
@@ -677,6 +671,10 @@ fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsI
                 break;
             }
         }
+    }
+    // Mark local owners last so an owner cannot stop a handler's ancestor walk.
+    for &(arm, _) in initializers {
+        store::mark_bit(&mut marked, len, arm as usize);
     }
     marked
 }
@@ -768,8 +766,16 @@ impl Forest {
         if !delivered::own(&p.code_at(p.regions[region as usize].key)) {
             return Ok(None);
         }
+        let mut budget = Budget(bytes);
         program
-            .append_keys(suffix, key, p, scope, region, kept, len, Budget(bytes))
+            .end_keys(suffix, key, p, scope, region, kept, len, &mut budget)
+            .map(|keyed| {
+                keyed.map(|keyed| Occurrences {
+                    len: len + suffix.len(),
+                    keyed,
+                    runs: (!suffix.is_empty()).then(|| vec![(0, 0, len)]),
+                })
+            })
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
