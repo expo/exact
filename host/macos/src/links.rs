@@ -149,16 +149,15 @@ func workerTextFrame(
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
     emit_font_links(selected, &mut swift);
-    if selected.archive_plan.geometry_observers {
+    let observers = selected.archive_plan.geometry_observers;
+    if observers {
         swift.push_str(if selected.worker_engine && !selected.origin {
             "func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"
         } else {
             "func geometryCanDefer(_ scene: Snapshot) -> Bool { false }\n"
         });
-        swift.push_str(include_str!("../swift/GeometryObservers.swift"));
-    } else {
-        swift.push_str(
-            r#"
+    }
+    swift_link!(swift, observers, "GeometryObservers" => r#"
 typealias SessionViewBase = NSView
 extension SessionView {
   @inline(__always) var geometryObservers: SessionView { self }
@@ -167,9 +166,7 @@ extension SessionView {
   @inline(__always) func applied(_ host: SessionView, _ revision: Revision, _ accepted: Bool) {}
   @inline(__always) func moved(_ host: SessionView, _ root: UInt32) {}
 }
-"#,
-        );
-    }
+"#);
     if selected.page_zoom && !selected.origin {
         swift.push_str(include_str!("../swift/PageZoom.swift"));
         swift_link!(swift, selected.dialogs && selected.native_hints, "PagePopovers" => "@inline(__always) func zoomMacPresentations(_: SessionView) {}\n");
@@ -613,6 +610,7 @@ func postAppWake(_ session: UnsafeMutableRawPointer, _ token: OpaquePointer?, _ 
 
 fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
     selected.emit_swift_flags(swift);
+    swift_link!(swift, selected.native_hints || selected.tier2 || selected.archive_plan.images, "SideText" => "");
     swift_link!(swift, selected.scroll && !selected.transform && !selected.pinned_headers, "DocumentMotion" => r#"extension PixelGrid {
   @inline(__always) func snapRect(_ frame: CGRect, origin: CGPoint, in parent: NSView) -> CGRect {
     snapRect(frame, origin: origin)

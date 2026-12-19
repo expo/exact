@@ -466,6 +466,9 @@ admission! {
     }
 }
 
+// Only a signed UIKit product or a live GTK presenter has an updater.
+const DELIVERY_CHECK: &str = "deliveryCheck";
+
 const APPKIT_WHEEL_EVENTS: &[&str] = &[
     "handlers.event.wheel",
     "handlers.event.historyswipe",
