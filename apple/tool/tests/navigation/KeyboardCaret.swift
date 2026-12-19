@@ -86,23 +86,28 @@
       body.views[10] = page
       body.scrollInsets.applied[10] = .init()
       let offset = page.contentOffset
+      func unchanged() -> Bool {
+        list.contentOffset == before && page.contentOffset == offset
+      }
       page.simulatedDrag = true
       KeyboardHost.revealInsertionPoint(note, in: body)
-      check(list.contentOffset == before, "the docked editor moved during its parent's drag")
+      check(unchanged(), "the docked editor moved during its parent's drag")
       KeyboardHost.revealCaret(in: list, owner: body, previous: 336, clearance: 662)
-      check(list.contentOffset == before, "a keyboard resize interrupted the parent's drag")
+      check(unchanged(), "a keyboard resize interrupted the parent's drag")
       page.simulatedDrag = false
+      body.scrollInsets.applied[8] = nil
       list.simulatedDeceleration = true
       KeyboardHost.revealInsertionPoint(note, in: body)
-      check(page.contentOffset == offset, "a selection moved the page during inner deceleration")
+      check(unchanged(), "a selection moved the page during inner deceleration")
       KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
-      check(page.contentOffset == offset, "a keyboard resize interrupted inner deceleration")
+      check(unchanged(), "a keyboard resize interrupted inner deceleration")
       list.simulatedDeceleration = false
-      KeyboardHost.revealInsertionPoint(note, in: body)
-      check(caretVisible() && page.contentOffset == offset, "the inner list failed to resume")
-      list.contentOffset = before
       KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
       check(page.contentOffset != offset, "the outer list failed to resume")
+      page.contentOffset = offset
+      body.scrollInsets.applied[8] = .init()
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(caretVisible() && page.contentOffset == offset, "the inner list failed to resume")
       body.addSubview(list)
       page.removeFromSuperview()
       body.views[10] = nil
