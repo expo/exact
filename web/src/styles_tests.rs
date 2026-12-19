@@ -119,6 +119,21 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
                 "repeating-linear-gradient(90deg, black 0px, transparent 18px)",
             ),
         ]),
+        TextShadow => return quoted(&["none", "1px 2px 3px #555555", "0px 0px 4px red"]),
+        FontVariationSettings => {
+            return pairs(&[
+                ("\"normal\"", "normal"),
+                (r#""'wght' 500""#, r#""wght" 500"#),
+                (r#""'wdth' 80, 'wght' 300""#, r#""wdth" 80, "wght" 300"#),
+            ])
+        }
+        FontFeatureSettings => {
+            return pairs(&[
+                ("\"normal\"", "normal"),
+                (r#""'liga' 0""#, r#""liga" 0"#),
+                (r#""'tnum', 'smcp'""#, r#""tnum", "smcp""#),
+            ])
+        }
         BoxShadow => {
             return quoted(&[
                 "none",

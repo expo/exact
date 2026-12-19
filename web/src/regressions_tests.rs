@@ -1072,3 +1072,25 @@ component App:
     let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
     assert_ne!(build(&bad).verdict, Verdict::Pass);
 }
+
+// text-shadow, font-variation-settings and font-feature-settings were
+// refused though each prints as the CSS the style table compares in Chrome.
+#[test]
+fn text_shadow_and_font_settings_print_as_css() {
+    let (_dir, req) = fixture(
+        r#"component App:
+  view:
+    text "Hi" text-shadow="1px 2px 3px #555555" font-variation-settings="'wght' 500" font-feature-settings="'liga' 0"
+"#,
+    );
+    let result = build(&req);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
+    for css in [
+        "text-shadow:1px 2px 3px #555555ff;",
+        "font-variation-settings:&quot;wght&quot; 500;",
+        "font-feature-settings:&quot;liga&quot; 0;",
+    ] {
+        assert!(html.contains(css), "{css}");
+    }
+}

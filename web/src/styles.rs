@@ -669,7 +669,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::BorderRadiusTopRight | S::BorderRadiusBottomRight | S::BorderRadiusBottomLeft => Print(Length),
         S::LineHeight => Print(LineHeight),
         S::FontVariantNumeric => Print(Bits),
-        S::ClipPath | S::CornerShape | S::BoxShadow | S::BackdropFilter | S::Filter | S::BackgroundImage | S::MaskImage => Print(Text),
+        S::ClipPath | S::CornerShape | S::BoxShadow | S::TextShadow | S::BackdropFilter | S::Filter | S::BackgroundImage | S::MaskImage
+        | S::FontVariationSettings | S::FontFeatureSettings => Print(Text),
         S::FontFamily => Print(FontStack),
 
         S::LocalInsetTop | S::LocalInsetRight | S::LocalInsetBottom | S::LocalInsetLeft => Print(Length),
@@ -727,9 +728,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Translate | S::TranslateZ => NotYet("only planar translations have a static printer"),
         S::AnimationTimeline | S::AnimationRange | S::TimelineScope | S::AnimationTrigger
         | S::ScrollTimelineName | S::ViewTimelineName | S::ViewTimelineInset => NotYet("timeline values need an animated target and scroll-driven browser cases"),
-        S::ShapeOutside
-        | S::TextShadow
-        | S::FontVariationSettings | S::FontFeatureSettings => NotYet(UNUSED),
+        S::ShapeOutside => NotYet(UNUSED),
     }
 }
 
@@ -948,6 +947,9 @@ pub(crate) fn value(
             clip.css()
         }
         (Printer::Text, RowValue::Filter(v)) => v.css(),
+        (Printer::Text, RowValue::TextShadow(v)) => v.css(),
+        (Printer::Text, RowValue::FontVariations(v)) => v.css(),
+        (Printer::Text, RowValue::FontFeatures(v)) => v.css(),
         (Printer::Text, RowValue::BoxShadow(v)) => {
             for shadow in v.shadows() {
                 if ![shadow.offset.x, shadow.offset.y, shadow.blur, shadow.spread]
