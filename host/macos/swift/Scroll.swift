@@ -946,8 +946,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       state.gesture = false
       answerPlacement(state)
     }
-    guard let row: ExactSceneScrollPlacement = host?.snapshot?.row(nodeId, .scrollplacement),
-      row.sequence > state.sequence
+    guard let row = appListPlacementRow(host?.snapshot, nodeId), row.sequence > state.sequence
     else {
       state.end = .none
       state.deferred = nil

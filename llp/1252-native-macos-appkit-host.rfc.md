@@ -1078,6 +1078,11 @@ navigation applies the change once.
 
 #### Loading rows above the reader
 
+Link the placement row reader only with the list placement consumer.
+A plain scroll view can use a scene catalogue without that table.
+The AppKit parity test compiles the scroll view with the links from
+`apps/tier2-text` and no placement row type.
+
 When a keyed edit moves the first visible row, keep the same part of
 that row in view. Read the logical count and end tolerance from the
 direct session or the displayed worker frame. Read the cumulative

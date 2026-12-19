@@ -71,6 +71,9 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { Int(id) }
   func inert(_ id: UInt32) -> Bool { false }
 }
+func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {
+  snapshot?.row(id, .scrollplacement)
+}
 func appListRows(
   _ raw: UnsafeMutableRawPointer, _ id: UInt32, _ endSlack: UnsafeMutablePointer<Double>?
 ) -> Int {
