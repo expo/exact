@@ -608,27 +608,6 @@ pub(super) fn parse(
             .is_finite()
             .then(|| PaintOp::press_scale(patch.press_scale.to_bits()));
     }
-    if f == PaintField::PressBackgroundColor {
-        let pair = match patch.press_background_color {
-            ColorValue::Fixed(c) => [c.0; 2],
-            ColorValue::LightDark(l, d) => [l.0, d.0],
-            ColorValue::Role(role) => super::resolve_role_pair(p, role)?,
-            ColorValue::Platform(pid) => {
-                match exact_kernel_style::style::roles::platform(pid)?.fallback {
-                    ColorValue::Fixed(c) => [c.0; 2],
-                    ColorValue::LightDark(l, d) => [l.0, d.0],
-                    _ => return None,
-                }
-            }
-            ColorValue::Wide(_) => match patch.press_background_color.fallback() {
-                ColorValue::Fixed(c) => [c.0; 2],
-                ColorValue::LightDark(l, d) => [l.0, d.0],
-                _ => return None,
-            },
-            _ => return None,
-        };
-        return Some(PaintOp::press_background_color(pair));
-    }
     match (f, patch.get(k)) {
         (PaintField::ForegroundBlur, RowValue::Filter(filters)) => {
             let radius = foreground_blur_radius(filters)?;
@@ -661,47 +640,28 @@ pub(super) fn parse(
         }
         (PaintField::Border(i), RowValue::Enum("currentcolor")) => Some(PaintOp::border_current(i)),
         (field, RowValue::ColorValue(colour)) => {
-            if let ColorValue::Role(role) = colour {
-                if allow_roles && matches!(field, PaintField::Background | PaintField::Border(_)) {
-                    return Some(PaintOp::role(field, role + 1));
+            let role_paint =
+                allow_roles && matches!(field, PaintField::Background | PaintField::Border(_));
+            let literal = match colour {
+                ColorValue::Role(role) if role_paint => {
+                    return Some(PaintOp::role(field, role + 1))
                 }
-                if !matches!(field, PaintField::Background | PaintField::Border(_)) {
-                    return None;
+                ColorValue::Platform(_) if role_paint => return None,
+                ColorValue::Platform(pid) => {
+                    exact_kernel_style::style::roles::platform(pid)?.fallback
                 }
-                let pair = super::resolve_role_pair(p, role)?;
-                return match field {
-                    PaintField::Background => Some(PaintOp::background(pair)),
-                    PaintField::Border(i) => Some(PaintOp::border(i, pair)),
-                    _ => None,
-                };
-            }
-            if let ColorValue::Platform(pid) = colour {
-                if allow_roles || !matches!(field, PaintField::Background | PaintField::Border(_)) {
-                    return None;
-                }
-                let pair = match exact_kernel_style::style::roles::platform(pid)?.fallback {
-                    ColorValue::Fixed(c) => [c.0; 2],
-                    ColorValue::LightDark(a, b) => [a.0, b.0],
-                    _ => return None,
-                };
-                return match field {
-                    PaintField::Background => Some(PaintOp::background(pair)),
-                    PaintField::Border(i) => Some(PaintOp::border(i, pair)),
-                    _ => None,
-                };
-            }
-            let pair = match colour {
+                ColorValue::Wide(_) => colour.fallback(),
+                other => other,
+            };
+            let pair = match literal {
                 ColorValue::Fixed(c) => [c.0; 2],
                 ColorValue::LightDark(a, b) => [a.0, b.0],
-                ColorValue::Wide(_) => match colour.fallback() {
-                    ColorValue::Fixed(c) => [c.0; 2],
-                    ColorValue::LightDark(a, b) => [a.0, b.0],
-                    _ => return None,
-                },
+                ColorValue::Role(role) => super::resolve_role_pair(p, role)?,
                 _ => return None,
             };
             match field {
                 PaintField::Background => Some(PaintOp::background(pair)),
+                PaintField::PressBackgroundColor => Some(PaintOp::press_background_color(pair)),
                 PaintField::Border(i) => Some(PaintOp::border(i, pair)),
                 _ => None,
             }

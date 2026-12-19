@@ -46,18 +46,27 @@ fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
     }
 }
 
-/// A wide-gamut background or border paints its sRGB clip on UIKit, as text colour does,
-/// instead of refusing the product.
 #[test]
-fn wide_gamut_paint_bakes_its_srgb_clip_on_uikit() {
-    let src = "component App:\n  view:\n    view width=10 height=10 background-color=\"color(display-p3 0 1 0)\" border=\"1px solid color(display-p3 1 0 0)\"\n";
+fn wide_gamut_paint_bakes_both_appearances_on_apple_hosts() {
+    let src = r#"component App:
+  view:
+    view(
+      background-color="light-dark(color(display-p3 0 1 0), oklch(0.7 0.1 200 / 50%))",
+      border="1px solid color(display-p3 1 0 0)"
+    )
+"#;
     let plan = contract::compile(src).unwrap();
-    let links = emit_uikit(&plan, false, false, true, false).unwrap();
-    assert!(links.contains("PaintOp::background([16711935, 16711935])"));
-    for side in 0..4 {
-        assert!(links.contains(&format!(
-            "PaintOp::border({side}, [4278190335, 4278190335])"
-        )));
+    admit_ios(&plan, false).unwrap();
+    assert!(!crate::plan_uses_colour_roles(&plan));
+    let background = [0x00ff_00ff_u32, 0x40b1_b780];
+    let border = [0xff00_00ff_u32; 2];
+    for emit in [emit_uikit, emit_appkit] {
+        let links = emit(&plan, false, false, true, false).unwrap();
+        assert!(!links.contains("parse_scalar_open"));
+        assert!(links.contains(&format!("PaintOp::background({background:?})")));
+        for side in 0..4 {
+            assert!(links.contains(&format!("PaintOp::border({side}, {border:?})")));
+        }
     }
 }
 
