@@ -4,11 +4,9 @@ use super::{
     address, address_tag, push_decimal, Enclosing, Forest, Hook, Keyed, Link, Rendered, ScopePath,
     Sole,
 };
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::no_std_prelude::*;
 use crate::{Item, Run};
 use alloc::borrow::Cow;
+use alloc::{string::String, vec::Vec};
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::schedule::{Group, Site};
 use exact_core::keyed::tree::Node;

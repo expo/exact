@@ -2,21 +2,7 @@
 #![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use alloc::{format, string::String, vec, vec::Vec};
 pub mod template;
 use exact_core_eval::{Scope, Step, Trap};
 use exact_plan::{Plan, Value};
