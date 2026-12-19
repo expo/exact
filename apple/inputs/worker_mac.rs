@@ -251,7 +251,7 @@ pub(super) fn apply_window(
     core.requests.geometry(result);
     let now = core.loaded.now();
     core.loaded.settle(now);
-    core.refresh_meta(matches!(result, Verdict::Accepted | Verdict::Queued));
+    core.note_burst(matches!(result, Verdict::Accepted | Verdict::Queued));
     result
 }
 
@@ -1243,7 +1243,7 @@ pub unsafe extern "C" fn exact_worker_native(
                 exact_scene::NativeEvent::SelectionChange | exact_scene::NativeEvent::RangeReplacement,
             ..
         }) if !s.frame_value(|frame| frame.revision == target.revision) => false,
-        Ok(input) => s.queue_input(*target, *identity, input, queued),
+        Ok(input) => s.queue_input(*target, identity, input, queued),
         Err(error) => {
             s.error = error;
             false
@@ -1262,12 +1262,8 @@ pub unsafe extern "C" fn exact_worker_submit(
     queued: *mut bool,
 ) -> bool {
     let s = &mut *raw.cast::<WorkerSession>();
-    s.queue_input(
-        *target,
-        *identity,
-        Event::Submit { target: *target },
-        queued,
-    )
+    let target = *target;
+    s.queue_input(target, identity, Event::Submit { target }, queued)
 }
 
 /// # Safety

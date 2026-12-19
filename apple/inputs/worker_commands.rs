@@ -2,30 +2,8 @@ use super::WorkerCore;
 #[cfg(any(feature = "clipboard-writer", exact_delivery_check))]
 use super::WorkerSession;
 
+#[cfg(any(feature = "clipboard-writer", exact_delivery_check, exact_wakelock))]
 use std::ffi::c_void;
-
-/// C wake callback (`ctx`, `wake_fn`, `drop_fn`), invoked off-main when the worker publishes.
-pub(super) struct HostWake {
-    pub(super) ctx: usize,
-    pub(super) wake: Option<unsafe extern "C" fn(*mut c_void)>,
-    pub(super) drop_fn: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
-impl HostWake {
-    pub(super) fn call(&self) {
-        if let Some(f) = self.wake {
-            unsafe { f(self.ctx as *mut c_void) };
-        }
-    }
-}
-
-impl Drop for HostWake {
-    fn drop(&mut self) {
-        if let Some(d) = self.drop_fn {
-            unsafe { d(self.ctx as *mut c_void) };
-        }
-    }
-}
 
 impl WorkerCore {
     pub(super) fn publish_host_commands(&mut self) -> bool {
