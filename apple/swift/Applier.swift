@@ -902,7 +902,12 @@ final class SessionView: UIView {
         #endif
         let mode = Int(scrollRow?.keyboard_dismissal ?? 0)
         let dismissal = UIScrollView.KeyboardDismissMode(rawValue: mode) ?? .none
-        if scroll.keyboardDismissMode != dismissal { scroll.keyboardDismissMode = dismissal }
+        if scroll.keyboardDismissMode != dismissal {
+          scroll.keyboardDismissMode = dismissal
+          // UIKit needs a drag even when the content fits.
+          let bounce = dismissal != .none || hasRefreshControl(self, scroll)
+          if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
+        }
         var size = snapshot.scrollExtent(id)
         // Fit a short document to the pixel-aligned port. Authored margins
         // extend travel even when the document fits before applying them.
@@ -930,6 +935,7 @@ final class SessionView: UIView {
   #endif
 }
 private func appliedScrollMarginWidth(_: some UIView, _: UInt32) -> CGFloat { 0 }
+private func hasRefreshControl(_: some UIView, _: UIScrollView) -> Bool { false }
 private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 
 // Concrete hooks in Links.swift outrank these fallbacks. Only selected hosts need storage.
