@@ -63,8 +63,8 @@ impl Lab {
         Self::from_source(&source(options, count), pixel)
     }
 
-    fn from_source(app: &str, pixel: Option<f64>) -> Self {
-        let plan = contract::compile(app).unwrap();
+    fn from_source(source: &str, pixel: Option<f64>) -> Self {
+        let plan = contract::compile(source).unwrap();
         assert!(exact_core_link::admit(&plan).unwrap().missing.is_empty());
         let host = HostInputs {
             viewport: Viewport {
@@ -270,6 +270,28 @@ fn prepends_publish_their_cumulative_displacement_until_answered() {
 }
 
 #[test]
+fn the_first_and_resized_ports_fill_before_any_scroll_report() {
+    let list = source("initial-item-count=1", 200).replace("height=200", "height=\"50%\"");
+    let mut lab = Lab::from_source(&list, Some(0.));
+    assert!(lab.mounted("item-4"));
+    assert!(!lab.mounted("item-14"));
+
+    assert_eq!(
+        lab.engine.resize(Viewport {
+            width: 320.,
+            height: 1200.,
+            font: 16.,
+        }),
+        Verdict::Accepted
+    );
+    lab.take().unwrap();
+    assert!(lab.mounted("item-14"));
+    assert!(!lab.mounted("item-199"));
+    assert_eq!(lab.row(), None);
+    assert!(lab.take().is_none());
+}
+
+#[test]
 fn a_host_that_does_not_place_lists_receives_no_request() {
     let mut lab = Lab::boot_with("scrollFollowEnd=true", 20, None);
     lab.drag_to(600., 600.);
@@ -280,22 +302,23 @@ fn a_host_that_does_not_place_lists_receives_no_request() {
     assert_eq!(lab.row(), None);
 }
 
-/// Check the portable host explicitly even when these tests run on iOS.
 #[test]
-fn only_ios_admits_a_list_that_starts_at_its_end() {
+fn opening_at_the_end_requires_a_placement_consumer() {
+    use exact_core_plan::AdmissionHost::*;
     let plan = contract::compile(&source(r#"scroll-start="end""#, 20)).unwrap();
     assert!(exact_core_link::admit_ios(&plan, false)
         .unwrap()
         .missing
         .is_empty());
-    let portable = exact_core_link::DYNAMIC
-        .admit_on(exact_core_plan::AdmissionHost::Portable, &plan, |_, _| {})
-        .unwrap();
-    assert!(
-        portable.missing.contains_key("list.window-policy"),
-        "{:?}",
-        portable.missing
-    );
+    for host in [Portable, AndroidCanvas, AppKit, AndroidHybrid] {
+        let admission = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            admission.missing.contains_key("list.window-policy"),
+            host != AndroidHybrid
+        );
+    }
 }
 
 /// A short drag whose live reports the host suppressed breaks the pin: its
