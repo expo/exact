@@ -53,7 +53,8 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
         }
         press(&mut state, "show");
         let pending = take_before_reopen.then(|| take(&mut state));
-        let reopen = state.handle(Op::Reopen(state.checkpoint())).unwrap();
+        let checkpoint = state.checkpoint();
+        let reopen = state.handle(Op::Reopen(checkpoint.clone())).unwrap();
         assert!(matches!(reopen, Answer::Url(_)));
         let replacement = take(&mut state);
         assert_eq!(replacement.header.whole, 1);
@@ -88,6 +89,12 @@ fn replayed_dialog_effects_do_not_reach_the_new_presenter() {
         assert!(presenter
             .row::<exact_scene::Dialog>(commands[0].target)
             .is_some());
+
+        // The wait must take the new scene even if replay froze the previous one.
+        let reopen = state.handle(Op::Reopen(checkpoint)).unwrap();
+        assert!(matches!(reopen, Answer::Url(_)));
+        state.holds(&Until::Presented(None)).unwrap();
+        assert_eq!(state.seen.presented, replacement.header.revision);
     }
 }
 
