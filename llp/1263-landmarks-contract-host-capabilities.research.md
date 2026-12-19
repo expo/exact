@@ -615,6 +615,8 @@ On the 402-point phone on iOS 26.5 the separate UIKit table still places the lab
 
 In the pushed list check, push Detail and place a UIKit collection view with an inset-grouped list layout in the same controller at the same frame. Give a list cell its default text configuration. Compare the card width with the cell width, the text inset with the cell’s content margin and both the first label and its heading with the cell’s text edge. Check the opening scroll offset and navigation bar separately.
 
+In both the grouped list and plain scroll view, the content must fit in the window but overflow the space below the bar. Otherwise a misplaced initial scroll position can go undetected. Size the plain content from the viewport height. The list requires a finite set of row heights, so choose one by window height. Check both inequalities after layout.
+
 These measurements in points agreed within half a point in both release and development builds.
 
 | Simulator | iOS | Card width | Inner inset | Heading and row start |
