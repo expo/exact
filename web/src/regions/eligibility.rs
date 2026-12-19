@@ -291,18 +291,7 @@ fn router_operation(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool
 pub(crate) fn changes_router(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
     writes_router(plan, op)
         || op.op == Opcode::Call
-            && matches!(
-                Stdlib::from_wire(op.args[0] as u8),
-                Some(
-                    Stdlib::Push
-                        | Stdlib::Replace
-                        | Stdlib::Go
-                        | Stdlib::Open
-                        | Stdlib::Select
-                        | Stdlib::Back
-                        | Stdlib::Reset
-                )
-            )
+            && Stdlib::from_wire(op.args[0] as u8).is_some_and(crate::routes::moves_router)
 }
 
 pub(super) fn writes_router(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {

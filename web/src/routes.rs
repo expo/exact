@@ -25,7 +25,7 @@ mod fragments;
 mod moves;
 use fragments::fragment_href;
 pub(crate) use fragments::fragment_link;
-pub(crate) use moves::{operations, Operations};
+pub(crate) use moves::{moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_split.rs"]
