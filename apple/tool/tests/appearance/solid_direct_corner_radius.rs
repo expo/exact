@@ -31,11 +31,10 @@ fn target(catalyst: bool) -> String {
 }
 
 fn compile_swift(files: &[&Path], out: &Path, catalyst: bool) {
-    let scene = (exact_scene::C_HEADER, exact_scene::SWIFT);
-    compile_scene(files, out, catalyst, scene);
+    compile_scene(files, out, catalyst, false);
 }
 
-fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, catalogue: (&str, &str)) {
+fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, native: bool) {
     let platform = if catalyst {
         "macosx"
     } else {
@@ -52,8 +51,13 @@ fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, catalogue: (&str, 
     let target = target(catalyst);
     let header = out.with_extension("h");
     let scene = out.with_extension("swift");
-    fs::write(&header, catalogue.0).unwrap();
-    fs::write(&scene, catalogue.1).unwrap();
+    let (c, swift) = if native {
+        (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT)
+    } else {
+        (exact_scene::C_HEADER, exact_scene::SWIFT)
+    };
+    fs::write(&header, c).unwrap();
+    fs::write(&scene, swift).unwrap();
     let mut cmd = Command::new("xcrun");
     cmd.args([
         "swiftc",
@@ -70,6 +74,9 @@ fn compile_scene(files: &[&Path], out: &Path, catalyst: bool, catalogue: (&str, 
         cmd.arg("-Fsystem")
             .arg(ios.join("System/Library/Frameworks"));
         cmd.arg("-L").arg(ios.join("usr/lib"));
+    }
+    if native {
+        cmd.arg("-DAPPEARANCE");
     }
     cmd.args(["-DBOX_PAINT", "-import-objc-header"])
         .arg(header)
@@ -100,11 +107,17 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
+  #if APPEARANCE
+    var materials: [UInt32: ExactSceneMaterial] = [:]
+  #endif
   var accents: [UInt32: ExactSceneBorderPattern] = [:]
   var pattern: ExactSceneBorderPattern?
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    #if APPEARANCE
+      case .material: return materials[id] as? T
+    #endif
     case .cliprect: return clips[id] as? T
     case .paint: return paints[id] as? T
     case .borderpattern: return (pattern?.node == id ? pattern : accents[id]) as? T
@@ -202,6 +215,35 @@ struct SolidDirectCornerMain {
   }
 }
 "#;
+
+#[test]
+fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
+    let temp = tempfile::tempdir().unwrap();
+    let harness = temp.path().join("Probe.swift");
+    fs::write(
+        &harness,
+        [BOX_HOST, include_str!("GlassScrollProbe.swift")].concat(),
+    )
+    .unwrap();
+    let bin = temp.path().join("glass_scroll");
+    compile_scene(
+        &[
+            &root().join("apple/swift/Style.swift"),
+            &root().join("apple/glass/GlassHost.swift"),
+            &root().join("apple/glass/ButtonConfiguration.swift"),
+            &harness,
+        ],
+        &bin,
+        true,
+        true,
+    );
+    let run = Command::new(bin).output().unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
 
 #[test]
 fn native_clip_uses_published_size_before_placement() {
@@ -324,8 +366,8 @@ fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
     compile_swift(&[&style_path, &harness_path], &bin, false);
 
     let seeded_style = style_src.replacen(
-        "clipBoxCorners(id, nil, fallbackRadius: r)",
-        "clipBoxCorners(id, nil)",
+        "clipBoxCorners(id, fallbackRadius: r)",
+        "clipBoxCorners(id)",
         1,
     );
     assert_ne!(
@@ -499,11 +541,10 @@ fn accent_paint_follows_the_tint_of_its_view_and_refuses_the_seed() {
     let style_path = tmp.path().join("Style.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let reader = root().join("apple/accent/AccentPaint.swift");
-    let native = (exact_scene::NATIVE_C_HEADER, exact_scene::NATIVE_SWIFT);
     let bin = tmp.path().join("accent_paint");
     fs::write(&style_path, &style_src).unwrap();
     fs::write(&harness_path, [BOX_HOST, ACCENT_HARNESS].concat()).unwrap();
-    compile_scene(&[&style_path, &reader, &harness_path], &bin, false, native);
+    compile_scene(&[&style_path, &reader, &harness_path], &bin, false, true);
 
     let seeded_style = style_src.replacen("    dimAccent(self, id, &p)\n", "", 1);
     assert_ne!(seeded_style, style_src, "W1 accent anchor must exist");
@@ -514,7 +555,7 @@ fn accent_paint_follows_the_tint_of_its_view_and_refuses_the_seed() {
         &[&seeded_path, &reader, &harness_path],
         &seeded_bin,
         false,
-        native,
+        true,
     );
 
     let sim = Simulator::named("accent-paint").expect("pinned simulator");
