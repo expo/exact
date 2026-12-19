@@ -69,7 +69,7 @@ fn settle_composition() {
     while context.iteration(false) {}
 }
 
-fn wait_for_editor_frame(window: &Window) {
+pub(super) fn wait_for_editor_frame(window: &Window) {
     let clock = window.frame_clock().unwrap();
     let frame = clock.frame_counter();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -115,7 +115,7 @@ fn seeded_stationary_pointer_can_pick_the_replacement_at_unmap() {
             at_unmap.set(Some(target.as_ref() == Some(editor.upcast_ref())));
         });
         native::restack(
-            HashMap::from([(fixed.clone(), vec![field.clone().upcast()])]),
+            semantics::siblings(&fixed, vec![field.clone().upcast()]),
             [old.upcast_ref()],
             &overlay,
             &editors,
@@ -1203,7 +1203,7 @@ fn seeded_stationary_pointer_survives_a_retiring_row_in_either_order() {
                 retiring.reverse();
             }
             native::restack(
-                HashMap::from([(list.clone(), vec![new.clone().upcast()])]),
+                semantics::siblings(&list, vec![new.clone().upcast()]),
                 retiring,
                 &overlay,
                 &editors,
