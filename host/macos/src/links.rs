@@ -891,7 +891,8 @@ func deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) {
         );
         swift.push_str(if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
-    MacMarkdownEditor.configure(area, font, color, enabled: (row?.markdown ?? 0) != 0)
+    MacMarkdownEditor.configure(
+      area, font, color, enabled: (row?.markdown ?? 0) != 0, paragraphs: row?.markdown == 2)
 "#
         } else {
             r#"    if area.font != font { area.font = font }

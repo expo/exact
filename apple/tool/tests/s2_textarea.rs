@@ -123,6 +123,10 @@ func exact_mac_markdown(
     return strdup("{\"replacements\":[[2,2,\"**\"],[5,5,\"**\"]],\"selection\":[4,7]}")
   case ("bold", 1, 5):
     return strdup("{\"replacements\":[[1,1,\"**\"],[5,5,\"**\"]],\"selection\":[3,7]}")
+  case ("newline", 4, 6):
+    return strdup("{\"selection\":[3,3],\"replacements\":[[2,8,\"\\n\"]]}")
+  case ("paragraph", 7, 7):
+    return strdup("{\"selection\":[9,9],\"replacements\":[[7,7,\"\\n\\n\"]]}")
   default: return nil
   }
 }
@@ -651,12 +655,16 @@ struct TextAreaProbeMain {
       "IME markedTextRange != nil MUST block engine overwrite during composition; got \(String(describing: area.text))"
     )
     // Ending composition via unmarkText + selection change releases the postponed engine value.
-    area.unmarkText()
-    host.textViewDidChangeSelection(area)
-    let deadline = Date().addingTimeInterval(2)
-    while host.composingFields[2] != nil && Date() < deadline {
-      RunLoop.main.run(mode: .default, before: deadline)
+    func endComposition(_ editor: UITextView) {
+      editor.unmarkText()
+      host.textViewDidChangeSelection(editor)
+      let deadline = Date().addingTimeInterval(2)
+      while host.composingFields[UInt32(editor.tag)] != nil && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.composingFields[UInt32(editor.tag)] == nil, "composition did not settle")
     }
+    endComposition(area)
     check(
       area.text == "EngineOverwrite",
       "after IME composition ends, postponed engine value must settle; got \(String(describing: area.text))"
@@ -714,7 +722,7 @@ struct TextAreaProbeMain {
     check(area.isEditable == false && area.isUserInteractionEnabled == false, "disabled textarea must disable editing and interaction")
 
     // Only the current, writable source editor adds formatting to the system menu.
-    let sourceEditor = SceneTextArea(frame: area.frame)
+    let sourceEditor = MarkdownTextArea(frame: area.frame)
     sourceEditor.tag = 4
     host.views[4] = sourceEditor
     host.addSubview(sourceEditor)
@@ -766,6 +774,10 @@ struct TextAreaProbeMain {
       print("Split", sourceEditor.selectedRanges, sourceEditor.selectedRange)
       check(sourceEditor.selectedRanges == split && sourceEditor.selectedRange == word, "selection did not split")
       check(menu() == nil, "multiple selections gained a format menu")
+      s.hints[4] = ExactSceneFieldHints(markdown: 2)
+      check(sourceEditor.keyCommands?.contains { $0.input == "\r" && $0.modifierFlags == .shift } != true,
+            "a split selection claimed Shift-Return")
+      s.hints[4] = ExactSceneFieldHints(markdown: 1)
       sender.sendAction(command)
       print("After saved Bold", sourceEditor.textInputText, "posts", g_posted_texts.count - beforeFormat)
       check(sourceEditor.text == originalSource, "stale command formatted an unselected gap")
@@ -812,10 +824,49 @@ struct TextAreaProbeMain {
     sourceEditor.selectedRange = word
     sourceEditor.setMarkedText("apt", selectedRange: NSRange(0..<3))
     check(sourceEditor.markedTextRange != nil && menu() == nil, "composition gained a format menu")
-    sourceEditor.unmarkText()
+    endComposition(sourceEditor)
     sourceEditor.selectedRange = word
     sourceEditor.isEditable = false
     check(menu() == nil, "read-only source editor permitted a command")
+    sourceEditor.isEditable = true
+    check(sourceEditor.becomeFirstResponder(), "Markdown editor did not focus")
+    for (mode, soft): (UInt32, Bool) in [(1, false), (2, false), (2, true), (0, false)] {
+      sourceEditor.text = "🎵 note"
+      sourceEditor.selectedRange = NSRange(location: 7, length: 0)
+      s.hints[4] = ExactSceneFieldHints(markdown: mode)
+      let before = g_posted_texts.count
+      if soft {
+        let shift = sourceEditor.keyCommands?.first { $0.input == "\r" && $0.modifierFlags == .shift }
+        guard let action = shift?.action, shift?.wantsPriorityOverSystemBehavior == true,
+          sourceEditor.target(forAction: action, withSender: shift) as? UIView === sourceEditor
+        else { fatalError("Shift-Return did not reach the editor") }
+        // simctl spawn runs without a UIApplication. Invoke the command UIKit chose.
+        _ = sourceEditor.perform(action)
+      } else {
+        sourceEditor.insertText("\n")
+      }
+      let expected = mode == 2 && !soft ? "🎵 note\n\n" : "🎵 note\n"
+      check(sourceEditor.text == expected, "the live field mode must decide Return")
+      check(sourceEditor.selectedRange.location == expected.utf16.count, "lost caret after Return")
+      check(g_posted_texts.count == before + 1, "Return must be one native edit")
+      host.settleFields()
+    }
+
+    s.hints[4] = ExactSceneFieldHints(markdown: 1)
+    sourceEditor.text = "A **🌊** B"
+    sourceEditor.selectedRange = NSRange(location: 4, length: 2)
+    sourceEditor.undoManager?.removeAllActions()
+    let beforeReturn = g_posted_texts.count
+    sourceEditor.insertText("\n")
+    check(sourceEditor.text == "A \n B", "Return left literal delimiters")
+    check(sourceEditor.selectedRange == NSRange(location: 3, length: 0), "Return lost its caret")
+    check(g_posted_texts.count == beforeReturn + 1, "Return must be one native edit")
+    sourceEditor.undoManager?.undo()
+    check(sourceEditor.text == "A **🌊** B", "Undo must restore both delimiters")
+    sourceEditor.undoManager?.redo()
+    check(sourceEditor.text == "A \n B", "Redo must remove both delimiters")
+    host.settleFields()
+    check(sourceEditor.resignFirstResponder(), "Markdown editor did not blur")
     sourceEditor.removeFromSuperview()
 
     // 6. Change-only textarea (id=3): edits stage draft without immediate post, then flush on blur.
@@ -980,7 +1031,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         include_str!("../../selection/MarkdownEdit.swift"),
         include_str!("../../swift/MarkdownMenu.swift")
     );
-    let area_src = format!("{area_src}\n{menu}");
+    let area_src = format!("{area_src}\ntypealias MarkdownTextAreaBase = GrowingTextArea\n{menu}");
 
     let tmp = tempfile::tempdir().unwrap();
     let field_path = tmp.path().join("Field.swift");

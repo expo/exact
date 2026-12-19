@@ -209,6 +209,7 @@ pub(super) struct SwiftHooks {
     pub field_keys: bool,
     pub textarea: bool,
     pub growing_textarea: bool,
+    pub markdown: bool,
     pub native_hints: bool,
     pub vectors: bool,
     pub hrefs: bool,
