@@ -31,6 +31,39 @@ fn refused(request: &Build, feature: &str) -> Diagnostic {
 }
 
 #[test]
+fn web_admits_the_photo_picker_and_refuses_library_access_at_the_call() {
+    let picker = include_str!("../../modules/packages/photos/tests/picker.contract");
+    let (_temp, request) = fixture(picker);
+    let entry = request.app.join("app.contract");
+    let plan = contract::compile_path(&entry).unwrap();
+    let packages: Vec<_> = plan.package_extensions().into_values().collect();
+    let manifest = |grants: &[&str]| {
+        let value = json!({
+            "app": {"id": "dev.exact.test", "name": "Test"},
+            "packages": packages,
+            "grants": grants
+        });
+        std::fs::write(request.app.join("app.json"), value.to_string()).unwrap();
+    };
+    manifest(&[]);
+    assert!(check_source(&entry, picker).is_empty());
+
+    manifest(&["photos.library"]);
+    let query = picker
+        .replace("pickMedia,", "queryLibrary as browse,")
+        .replace("pickMedia()", "browse()");
+    let findings = check_source(&entry, &query);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let error = &findings[0];
+    assert_eq!(error.id, "contract-module-target-unsupported");
+    assert!(error.message.contains("queryLibrary") && error.message.contains("pickMedia"));
+    let at = error.range.as_ref().unwrap();
+    assert_eq!(at.file, "app.contract");
+    assert_eq!(at.start, query.find("browse()").unwrap());
+    assert_eq!(&query[at.start..at.end], "browse");
+}
+
+#[test]
 fn routed_share_target_reaches_the_linked_web_manifest() {
     let (_temp, mut request) = fixture(
         r#"routes nav:
@@ -117,6 +150,28 @@ component App:
     refused(&manifest, "share_target.params");
     manifest["share_target"]["params"] = json!({"title": "data", "text": "data"});
     refused(&manifest, "distinct names");
+}
+
+#[test]
+fn svg_references_publish_ids_that_css_escapes() {
+    let html = crate::expr_tests::build(
+        r#"component References:
+  view:
+    column:
+      svg width=40 height=20:
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+          marker-end="url('#arrow head')" mask="url('#soft mask')"
+"#,
+    )
+    .unwrap();
+    for css in [
+        r"fill:url(#soft\20 shade)",
+        r"stroke:url(#edge\(ink) currentcolor",
+        r"marker-end:url(#arrow\20 head)",
+        r"mask:url(#soft\20 mask)",
+    ] {
+        assert!(html.contains(css), "{css} in {html}");
+    }
 }
 
 #[test]
