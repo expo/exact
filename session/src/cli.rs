@@ -156,11 +156,8 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
             refused.failures.push(why);
             (refused, vec![])
         });
-        let inputs: Vec<_> = result
-            .turns
-            .into_iter()
-            .map(|turn| turn.input.to_string())
-            .collect();
+        let turns = result.turns.into_iter();
+        let inputs: Vec<_> = turns.map(|turn| turn.input.to_string()).collect();
         let hits: Vec<_> = result
             .hits
             .into_iter()
@@ -175,11 +172,16 @@ fn run_tests(request: &Request, build: Option<AppBuilder>) -> Outcome {
             finding.severity = exact_diag::Severity::Warning;
             findings.push(finding);
         }
-        for why in &result.failures {
+        // A launch preference can fail at the initial checkpoint, before any input.
+        let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
+        for (index, why) in result.failures.iter().enumerate() {
             let mut finding = explain(ids::VERIFY_FALSE, why);
-            if let Some(checkpoint) = &result.checkpoint {
-                let at = format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
-                finding = finding.lost("The test failed.").actual(at);
+            if let Some(checkpoint) = end {
+                finding = finding.lost("The test failed.");
+                if index == 0 {
+                    let trace = format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
+                    finding = finding.actual(trace);
+                }
             }
             findings.push(finding);
         }
