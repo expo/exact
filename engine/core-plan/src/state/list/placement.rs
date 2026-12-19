@@ -5,9 +5,8 @@ use exact_scroll_placement::{
     Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
 
-/// AppKit has its own bridge. Only windowed Android products link the consumer.
-pub const PLACES: bool = !cfg!(exact_host_appkit)
-    && !cfg!(target_family = "wasm")
+/// UIKit and AppKit consume scene requests. Android links the consumer for windowed products.
+pub const PLACES: bool = !cfg!(target_family = "wasm")
     && (!cfg!(exact_android_canvas) || cfg!(all(exact_native, exact_android_placement)));
 
 /// Points per physical pixel when the host does not say: a 2x display.
@@ -20,10 +19,14 @@ pub(super) struct Placement {
     published: Option<Request>,
     /// A reveal ran since the planner's last turn.
     pub(super) revealed: bool,
-    /// A reveal ran since the last host report. AppKit tracks only nearest alignment.
+    /// A reveal ran since the last host report.
     directed: bool,
     /// An element reveal may leave a prepared window ahead of the clip.
     resume_at_clip: bool,
+    /// AppKit can reuse mounted rows when it measures the next nearest reveal.
+    pub(super) nearest: bool,
+    #[cfg(exact_host_appkit)]
+    top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
     echo: Option<f64>,
     #[cfg(all(exact_android_canvas, exact_android_placement))]
@@ -47,6 +50,9 @@ impl Placement {
             revealed: false,
             directed: false,
             resume_at_clip: false,
+            nearest: false,
+            #[cfg(exact_host_appkit)]
+            top: None,
             echo: None,
             #[cfg(all(exact_android_canvas, exact_android_placement))]
             requested_top: None,
@@ -60,11 +66,8 @@ impl Placement {
 
     pub(super) fn reveal(&mut self, nearest: bool) {
         self.revealed = true;
-        self.directed = !cfg!(exact_host_appkit) || nearest;
-    }
-
-    pub(super) fn take_mac_reveal(&mut self) -> bool {
-        cfg!(exact_host_appkit) && core::mem::take(&mut self.directed)
+        self.directed = true;
+        self.nearest = cfg!(exact_host_appkit) && nearest;
     }
 }
 
@@ -107,6 +110,20 @@ fn end_measured(index: &SizeIndex, viewport: f64) -> bool {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// A top that AppKit will write after placement supersedes a competing end.
+    #[cfg(exact_host_appkit)]
+    pub fn note_list_top(&mut self, id: SlotId) {
+        let top = self.reader().get(id).and_then(|row| {
+            crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
+        });
+        if let Some((list, _)) = self.window_mut(id) {
+            let p = &mut list.placement;
+            if core::mem::replace(&mut p.top, top) != top && top.is_some() && !p.revealed {
+                p.reveal(false);
+            }
+        }
+    }
+
     // Compare the authored coordinates at wire precision. A repeated top
     // must not take control again after the reader moves away.
     #[cfg(all(exact_android_canvas, exact_android_placement))]
@@ -156,7 +173,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// Run the planner and record the request this projection carries.
     /// Return whether it changed since the previous projection.
-    pub fn publish_list(&mut self, id: SlotId, pixel: f64) -> bool {
+    pub fn publish_list(&mut self, id: SlotId, pixel: f64, offer_end: bool) -> bool {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
             return false;
         }
@@ -183,7 +200,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 extent: index.scroll_extent() + index.leading(),
                 viewport: height,
                 insets: [index.leading(), index.trailing()],
-                end_measured: list.port.is_some() && end_measured(&index, height),
+                // The first fill can precede a report of the empty viewport.
+                end_measured: list.len() == 0
+                    || (list.port.is_some() && end_measured(&index, height)),
             };
             list.placement.planner.set_pixel(pixel);
             list.placement.planner.turn(Turn {
@@ -191,22 +210,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 displacement: core::mem::take(&mut list.displacement),
                 reveal: core::mem::take(&mut list.placement.revealed),
             });
+            if offer_end {
+                list.placement.planner.publish_end(true);
+            }
         }
         // An acknowledgement can clear the request even without a measured port.
         let pending = list.placement.planner.pending();
         core::mem::replace(&mut list.placement.published, pending) != pending
     }
 
-    /// A reveal can supersede a request even on a turn with no layout changes.
-    pub fn placements_moved(&self) -> bool {
+    /// Whether a request changed or AppKit needs one to resolve an element reveal.
+    pub fn placements_moved(&self, offer_end: bool) -> bool {
         if const { !PLACES || SELECT & crate::WINDOWS == 0 } {
             return false;
         }
         self.virtualized_list_slots().into_iter().any(|id| {
             self.list(id).is_some_and(|list| {
-                let placement = &list.placement;
-                placement.planner.pending() != placement.published
-                    || (placement.revealed && self.core.scroll_port(id).is_some())
+                let p = &list.placement;
+                p.planner.pending() != p.published
+                    || (p.revealed && self.core.scroll_port(id).is_some())
+                    || (offer_end && p.planner.measured_end_wanted())
             })
         })
     }
@@ -248,6 +271,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             Origin::Layout
         };
+        placement.nearest &= origin == Origin::Directed;
         placement.directed = false;
         placement.resume_at_clip = false;
         placement.planner.report(Report {
@@ -271,9 +295,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !placement.planner.accepts(&ack) {
             return (false, None);
         }
-        let resume = (ack.sequence == 0
-            && placement.planner.gesture_epoch() == Some(ack.epoch)
-            && core::mem::take(&mut placement.resume_at_clip))
+        let resume = (ack.supersedes_end(before)
+            || (ack.sequence == 0
+                && placement.planner.gesture_epoch() == Some(ack.epoch)
+                && core::mem::take(&mut placement.resume_at_clip)))
         .then(|| placement.planner.observed(ack.offset));
         if ack.sequence != 0 {
             placement.echo = Some(ack.offset);

@@ -281,7 +281,7 @@ impl CapturedInputs {
             ),
             (
                 "update_scroll_geometry",
-                "void *, uint64_t, ExactContentOwnerId, const ExactSafeAreaInsets *",
+                "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *",
             ),
             (
                 "resize_placed",
@@ -309,7 +309,7 @@ impl CapturedInputs {
         emit(
             native,
             "next_scroll_geometry",
-            "bool",
+            "uint8_t",
             "void *, size_t *, ExactContentOwnerId *",
         );
         for (name, output) in [

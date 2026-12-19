@@ -300,11 +300,11 @@ where
         }
     }
 
-    /// Mark mounted element targets before publishing any placement rows.
-    /// The host can apply the current snapshot at rest before it takes another.
+    /// UIKit can apply the current snapshot at rest before taking another.
+    /// AppKit instead needs the pending end to answer it at the clip's offset.
     pub(super) fn prepare_host_commands(&mut self) {
         self.collect_host_commands(None);
-        #[cfg(exact_native)]
+        #[cfg(all(exact_native, target_os = "ios"))]
         if const { exact_core_plan::PLACES && SELECT & exact_core_plan::WINDOWS != 0 } {
             if self.view.places_lists.is_none() {
                 return;

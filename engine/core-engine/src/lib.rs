@@ -1251,12 +1251,16 @@ where
             return Ok(None);
         };
         session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
+        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+        let offer_end = self.window.reveals_element();
+        #[cfg(all(exact_native, any(not(exact_host_appkit), exact_core_no_std)))]
+        let offer_end = false;
         // An answer or reveal can retire placement without changing the core.
         // Leave the withdrawal pending until the next frame can carry it.
         #[cfg(exact_native)]
         let placing = self.view.places_lists.is_some()
             && !self.view.status.in_flight()
-            && session.placements_moved();
+            && session.placements_moved(offer_end);
         #[cfg(not(exact_native))]
         let placing = false;
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
@@ -1284,7 +1288,7 @@ where
         }
         #[cfg(exact_native)]
         let moved = self
-            .place_lists()
+            .place_lists(offer_end)
             .map_err(|v| format!("list viewport measurement refused: {v:?}"))?;
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.refresh_orientation();

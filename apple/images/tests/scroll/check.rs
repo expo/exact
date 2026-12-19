@@ -1031,7 +1031,7 @@ fn an_image_list_keeps_a_reveal_when_the_image_tables_do_not_change() {
     );
 }
 
-// AppKit has a separate placement bridge and does not publish this table.
+// UIKit answers a placement through the image publisher.
 #[cfg(all(exact_native, not(exact_host_appkit)))]
 #[test]
 fn image_placement_answers_and_gestures_follow_the_displayed_revision() {
