@@ -1153,8 +1153,13 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             {
                 mark(location, "value.style.control_size", true);
             }
-            if is_style(StyleId::ClipRule) && !sites::literal_clip_rule(p, &n, &b) {
-                mark(location, "value.style.clip_rule", true);
+            if is_style(StyleId::ClipRule) {
+                let svg = n.node_type == vocab::NodeType::Svg as u8 || sites::svg_part(&n);
+                let valid = literal_value(p, &b)
+                    .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")));
+                if !svg || !valid {
+                    mark(location, "value.style.clip_rule", true);
+                }
             }
             #[cfg(any(not(exact_core_product), exact_vectors))]
             if is_style(StyleId::Transform) && (checked.literal.is_none() || !sites::svg_part(&n)) {

@@ -10,16 +10,6 @@ pub(super) fn svg_part(n: &exact_plan::NodesRow) -> bool {
     NodeType::from_wire(n.node_type).is_some_and(|ty| ty == NodeType::SvgGroup || ty.is_svg_shape())
 }
 
-pub(super) fn literal_clip_rule(
-    p: &Plan,
-    n: &exact_plan::NodesRow,
-    b: &exact_plan::BindingsRow,
-) -> bool {
-    (n.node_type == NodeType::Svg as u8 || svg_part(n))
-        && crate::literal_value(p, b)
-            .is_some_and(|v| matches!(v.as_str(), Some("nonzero" | "evenodd")))
-}
-
 /// Whole minutes since midnight for a canonical HH:mm control value.
 pub fn clock_minutes(value: &str) -> Option<u16> {
     let [a @ b'0'..=b'2', b @ b'0'..=b'9', b':', c @ b'0'..=b'5', d @ b'0'..=b'9'] =
@@ -669,9 +659,7 @@ fn may_emit_none(mut code: &[u8]) -> bool {
 /// overflow declaration on any node.
 pub fn needs_clips(p: &Plan, n: &exact_plan::NodesRow) -> bool {
     use crate::vocab::{NodeType, StyleId};
-    NodeType::ALL
-        .iter()
-        .any(|ty| *ty as u16 == u16::from(n.node_type) && ty.scrolls_by_default())
+    NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default)
         || n.bindings.iter().map(|id| p.binding(id)).any(|b| {
             b.kind == BindingKind::Style
                 && (b.id == StyleId::OverflowX as u16 || b.id == StyleId::OverflowY as u16)
@@ -951,15 +939,10 @@ fn horizontal_port<const LISTS: bool>(p: &Plan, id: NodesId, all_ltr: &mut Optio
 /// Resolve the two authored axes with the kernel rule and the scroll node's default.
 pub(super) fn clip_axes(p: &Plan, n: &exact_plan::NodesRow) -> [bool; 2] {
     use crate::vocab::{NodeType, Overflow, StyleId};
-    let scroll = NodeType::from_wire(n.node_type).is_some_and(|ty| ty.scrolls_by_default());
-    let mut axes = [
-        Overflow::Visible,
-        if scroll {
-            Overflow::Auto
-        } else {
-            Overflow::Visible
-        },
-    ];
+    let mut axes = [Overflow::Visible; 2];
+    if NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default) {
+        axes[1] = Overflow::Auto;
+    }
     for id in n.bindings.iter() {
         let b = p.binding(id);
         if b.kind != BindingKind::Style
