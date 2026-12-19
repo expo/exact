@@ -1,10 +1,8 @@
 //! Settlement selects a prepared declaration for closed alternatives. Only open
 //! bindings parse their evaluated values at runtime.
 use crate::code::guarded_values;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 use exact_core::{
     style_ir::{literal, StyleOperand, StylePropId as P, StyleValue},
     CoreFault, SlotId, Turn,
@@ -280,6 +278,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::POINTER_EVENTS
                 | P::SCROLLBAR_WIDTH
                 | P::SCROLL_SNAP_TYPE
+                | P::SCROLL_SNAP_STOP
                 | P::SCROLL_SNAP_ALIGN
                 | P::ASPECT_RATIO
                 | P::LINE_CLAMP
@@ -838,7 +837,7 @@ impl BoundStyle for DynamicStyle {
                             .map(Declaration::Set)
                     })
                 })
-                .ok_or(CoreFault::InvalidPlan)?
+                .ok_or(CoreFault::MalformedStyle)?
         };
         if let Some((id, height)) = self.tracked {
             let scalar = choice_scalar(&d, height)?;

@@ -306,6 +306,12 @@ extension FrameObserver {
       }),
         let parent = nav.view.superview, let top = nav.topViewController?.view
       {
+        if #available(iOS 27.0, *), let item = nav.topViewController?.navigationItem {
+          let bar = item.navigationBarMinimization
+          reading["barPolicy"] = [
+            bar.minimizationBehavior.rawValue, bar.safeAreaAdjustment.rawValue,
+          ]
+        }
         if let port = nav.topViewController?.contentScrollView(for: .top) {
           let adjusted = port.adjustedContentInset
           let track = port.verticalScrollIndicatorInsets
@@ -1256,7 +1262,7 @@ extension FrameObserver {
         field.text = secret
         field.sendActions(for: .editingChanged)
       }
-      if let name = step["keyboard-return"] { try walkFieldReturn(name, step, h) }
+      try walkFieldKeys(step, h)
     #endif
     #if CLOCK
       if step["wake"] != nil { wakeClock() }

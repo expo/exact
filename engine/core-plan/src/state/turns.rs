@@ -1,9 +1,7 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
 use super::{Demand, Session};
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
+use alloc::{boxed::Box, string::String, vec::Vec};
 use exact_core::layout_seam::Constraints;
 use exact_core::{CoreSession, SlotId};
 
@@ -558,8 +556,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()
             .and_then(|s| s.live_times.as_mut())
             .map(|lt| {
-                lt.context_changed = lt.context != next_ctx;
-                core::mem::replace(&mut lt.context, next_ctx)
+                lt.context_changed = *lt.context != next_ctx;
+                core::mem::replace(&mut lt.context, next_ctx.into())
             });
         let result = self.settle(
             &Default::default(),
@@ -594,7 +592,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(lt) = state.live_times.as_deref() else {
             return Ok(false);
         };
-        if lt.context == next_ctx {
+        if *lt.context == next_ctx {
             return Ok(false);
         }
         let mut names = self.mounted.names.clone();

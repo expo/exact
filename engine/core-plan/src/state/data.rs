@@ -1,7 +1,4 @@
 use super::*;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use exact_core_data::{
     cell, Capability, Events, Issued, IssuedHttp, MutationEffects, Question, TicketState,
 };
@@ -96,7 +93,7 @@ pub(super) fn failure_readers(plan: &Plan) -> Vec<usize> {
     plan.each_code(&mut |row| {
         crate::code::Scan::default().walk(&plan.code_at(row), |step| {
             if step.op == Opcode::FailureResource {
-                readers.insert(step.operand as usize);
+                readers.insert(step.args[0] as usize);
             }
         });
     });

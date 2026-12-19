@@ -1,5 +1,60 @@
 #if SCROLL
   extension KeyboardResizeMain {
+    static func checkGuides(_ root: FakeRootView, openRect: CGRect) {
+      let sheet = UIView(frame: CGRect(x: 20, y: 120, width: 280, height: 410))
+      root.addSubview(sheet)
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      check(
+        KeyboardHost.keyboardGuide(in: sheet)?.0 == 1,
+        "resting guide must ignore the home indicator")
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
+      let docked = KeyboardHost.keyboardGuide(in: sheet)
+      check(
+        docked?.0 == 2 && docked?.1 == openRect.offsetBy(dx: -20, dy: -120),
+        "a nested guide retains the portion below the sheet")
+      let prior = root.fakeKeyboard.overrideFrame
+      let floated = CGRect(x: 40, y: 310, width: 290, height: 220)
+      root.fakeKeyboard.overrideFrame = floated
+      postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: floated)
+      check(
+        KeyboardHost.keyboardGuide(in: sheet)?.0 == 3 && openKeyboardMinY(in: root) == nil,
+        "a settled floating guide inherited the old docked height")
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: floated)
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: floated)
+      postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: floated)
+      check(
+        KeyboardHost.keyboardGuide(in: sheet)?.1 == floated.offsetBy(dx: -20, dy: -120),
+        "the first pinch hid an on-screen floating guide")
+      postKeyboard(
+        UIResponder.keyboardWillHideNotification,
+        screenRect: floated.offsetBy(dx: 0, dy: root.bounds.height))
+      check(KeyboardHost.keyboardGuide(in: sheet)?.0 == 1, "offscreen dismissal left a stale guide")
+      root.fakeKeyboard.overrideFrame = prior
+      for x: CGFloat in [-90, 70] {
+        let rect = CGRect(x: x, y: 604, width: 320, height: 240)
+        postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: rect)
+        let guide = KeyboardHost.keyboardGuide(in: sheet)
+        check(
+          guide?.0 == 3 && guide?.1 == rect.offsetBy(dx: -20, dy: -120),
+          "floating guide must follow motion outside the sheet")
+      }
+      // A pinch can report the resting bottom line before the end notification.
+      let line = CGRect(x: 0, y: root.bounds.maxY, width: root.bounds.width, height: 0)
+      for x: CGFloat in [80, 30] {
+        let live = CGRect(x: x, y: 240, width: 240, height: 210)
+        root.fakeKeyboard.overrideFrame = live
+        postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: line)
+        check(
+          KeyboardHost.keyboardGuide(in: sheet)?.1 == live.offsetBy(dx: -20, dy: -120),
+          "a resting line masked a floating keyboard guide")
+      }
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
+      check(KeyboardHost.keyboardGuide(in: sheet)?.1 == .zero, "dismissal must clear the guide")
+      root.fakeKeyboard.overrideFrame = prior
+      sheet.removeFromSuperview()
+      check(KeyboardHost.keyboardGuide(in: sheet) == nil, "detached guide must be absent")
+    }
+
     static func checkCarets(_ root: FakeRootView, openRect: CGRect) {
       // A tall editor can straddle both edges. UIKit owns the insertion point.
       let noteController = ScreenController()
@@ -12,6 +67,7 @@
       let body = SessionView(frame: panel.bounds, identity: 4)
       panel.addSubview(body)
       noteController.sessions = [body]
+      checkGuides(panel, openRect: openRect)
       final class ActiveNote: UITextView {
         var selecting = false
         override var isTracking: Bool { selecting || super.isTracking }
@@ -370,8 +426,95 @@
       check(
         outer.contentOffset == anchor,
         "the parent tried to fix a caret hidden inside a fixed clip")
+      // The inner list can scroll beyond the keyboard edge to clear the
+      // clipped band. Place the caret just outside each edge in turn.
+      list.isScrollEnabled = true
+      mask.bounds.origin = .zero
+      mask.frame = outer.bounds.insetBy(dx: 100, dy: 90)
+      list.frame = mask.bounds.insetBy(dx: -80, dy: -80)
+      list.contentSize = CGSize(width: 900, height: 1200)
+      note.frame.origin.x = 400
+      let opening = mask.convert(mask.bounds, to: panel)
+      for (dx, dy): (CGFloat, CGFloat) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+        let target = CGPoint(
+          x: opening.midX + dx * (opening.width - hidden.width) / 2,
+          y: opening.midY + dy * (opening.height - hidden.height) / 2)
+        let start = cursor()
+        list.contentOffset = CGPoint(
+          x: list.contentOffset.x + start.midX - target.x - dx * 50,
+          y: list.contentOffset.y + start.midY - target.y - dy * 50)
+        let covered = cursor()
+        let floating = CGRect(
+          x: covered.midX - 100 + dx * 75, y: covered.midY - 56 + dy * 30,
+          width: 200, height: 112)
+        check(floating.contains(covered) && !opening.intersects(floating), "invalid clipped band")
+        floatKeys(floating)
+        check(
+          opening.contains(cursor()) && abs(cursor().midX - target.x) < 1
+            && abs(cursor().midY - target.y) < 1 && outer.contentOffset == anchor,
+          "the caret stopped inside the clipped band")
+      }
       phone.isHidden = true
       phone.rootViewController = nil
+    }
+  }
+#endif
+
+#if VIEWPORT
+  extension KeyboardResizeMain {
+    static func checkSearchSelection(
+      _ session: SessionView, _ nav: UINavigationController, _ binding: SearchEvents,
+      _ search: SearchEditor
+    ) {
+      func replaceEditor(
+        markedSource: Bool = false, markedDestination: Bool = false, focusedCaret: Int? = nil
+      ) -> String? {
+        let next = SearchEditor()
+        session.addSubview(next)
+        defer {
+          next.removeFromSuperview()
+          binding.editor = search
+          session.views[binding.id] = search
+          search.marked = nil
+          search.editingNow = true
+        }
+        next.editingNow = false
+        search.editingNow = true
+        search.text = "🌲Alps"
+        next.text = search.text
+        // Both fields select two letters. Only an unmarked move may replace "ps" with "Al".
+        for (field, offset) in [(search, 2), (next, 4)] {
+          let start = field.position(from: field.beginningOfDocument, offset: offset)!
+          let end = field.position(from: start, offset: 2)!
+          field.selectedTextRange = field.textRange(from: start, to: end)
+        }
+        if markedSource { search.marked = search.selectedTextRange }
+        if markedDestination { next.marked = next.selectedTextRange }
+        preserveSidebarEdit(nav)
+        search.editingNow = false
+        binding.editor = next
+        session.views[binding.id] = next
+        if let focusedCaret {
+          let caret = next.position(from: next.beginningOfDocument, offset: focusedCaret)!
+          next.selectedTextRange = next.textRange(from: caret, to: caret)
+          next.editingNow = true
+        }
+        finishQueuedWork()
+        if focusedCaret != nil { check(next.attempts == 0, "focused replacement took focus twice") }
+        check(next.editingNow && !search.editingNow, "replacement field lost the edit")
+        return next.selectedTextRange.flatMap { next.text(in: $0) }
+      }
+      check(
+        replaceEditor(markedSource: false, markedDestination: false) == "Al",
+        "replacement field lost the selection")
+      check(
+        replaceEditor(markedSource: true, markedDestination: false) == "ps",
+        "copied a selection from marked text")
+      check(
+        replaceEditor(markedSource: false, markedDestination: true) == "ps",
+        "overwrote the new composition")
+      check(replaceEditor(focusedCaret: 6) == "Al", "expanding search lost the selection")
+      check(replaceEditor(focusedCaret: 3) == "", "expanding search replaced a new caret")
     }
   }
 #endif

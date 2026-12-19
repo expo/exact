@@ -2,21 +2,14 @@
 #![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-pub(crate) mod no_std_prelude {
-    pub use alloc::{
-        borrow::ToOwned,
-        boxed::Box,
-        format,
-        string::{String, ToString},
-        vec,
-        vec::Vec,
-    };
-}
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use no_std_prelude::*;
+use alloc::{
+    borrow::ToOwned,
+    boxed::Box,
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 
 #[cfg(not(exact_core_no_std))]
 pub mod app;
@@ -57,17 +50,9 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 }
-#[cfg(all(
-    feature = "development",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
+#[cfg(exact_engine_development)]
 mod canonical;
-#[cfg(all(
-    feature = "development",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
+#[cfg(exact_engine_development)]
 pub use canonical::{CanonicalCore, CanonicalCoreOptions};
 #[cfg(all(feature = "ssr", not(exact_core_no_std), not(exact_core_product)))]
 pub mod style_snapshot;
@@ -77,21 +62,13 @@ pub use style_snapshot::{
     DevStyleSnapshot, PlanIndex, SsrCollection, SsrCollectionRow, SsrEvalOutcome, SsrInstanceStep,
     SsrNode, SsrViewId,
 };
-#[cfg(all(
-    feature = "development",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
+#[cfg(exact_engine_development)]
 mod development;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
-#[cfg(all(
-    feature = "development",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
+#[cfg(exact_engine_development)]
 pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
@@ -150,12 +127,7 @@ pub use carried::Offered;
 pub use reorder::ReorderPart;
 #[cfg(any(exact_orientationlock, exact_wakelock, feature = "development"))]
 mod screen;
-#[cfg(all(
-    test,
-    feature = "development",
-    not(exact_core_no_std),
-    not(exact_core_product)
-))]
+#[cfg(all(test, exact_engine_development))]
 mod screen_tests;
 #[cfg_attr(exact_core_no_std, path = "stacking_absent.rs")]
 mod stacking;
@@ -197,7 +169,7 @@ use alloc::collections::VecDeque;
 use exact_core::layout_seam::{Constraints, LayoutRefusalKey, LayoutRetirement, SessionInputs};
 use exact_core::style_ir::BodyFont;
 use exact_core::{CoreFault, CoreVerdict, RefusalCause};
-use exact_core_plan::{Admitted, IntoPlan, Links, Session};
+use exact_core_plan::{ActionError, Admitted, IntoPlan, Links, Session};
 use exact_engine_api::*;
 use exact_location::Reason;
 use exact_plan::Plan;
@@ -305,7 +277,10 @@ pub struct CoreEngine<
 
 pub use data::SurfaceMessage;
 #[cfg(not(exact_core_no_std))]
-pub use state::{HostCommand, ReplacementSelection, RevealPosition, ShareRequest, TextReplacement};
+pub use state::{
+    HostCommand, RangeMode, ReplacementSelection, RevealPosition, ShareRequest, TextRange,
+    TextReplacement,
+};
 
 /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).
 /// Installed only by Apple list constructors so `CoreEngine` never statically references
@@ -749,6 +724,26 @@ where
         self.log.action_refusal(turn)
     }
 
+    /// Display a refused input after rollback, even when the host has no turn inspector.
+    pub fn turn_error(&self, verdict: Verdict) -> String {
+        let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
+        if (styles || cfg!(not(exact_literal_timers))) && verdict == Verdict::CommitRefused {
+            let last = self.action_refusal(self.recorded().saturating_sub(1));
+            match last.map(|r| &r.error) {
+                Some(ActionError::MalformedStyle { binding }) if styles => {
+                    let detail = exact_core_plan::style_refusal(&self.plan, *binding);
+                    return format!("turn {verdict:?}. {detail}");
+                }
+                #[cfg(not(exact_literal_timers))]
+                Some(ActionError::TaskInterval) => {
+                    return "TaskInterval: use a whole delay from 1 through 4294967295 ms".into();
+                }
+                _ => {}
+            }
+        }
+        format!("turn {verdict:?}; inspect the engine record")
+    }
+
     /// The index the next recorded turn takes.
     fn recorded(&self) -> u64 {
         self.log.next_index()
@@ -908,7 +903,7 @@ where
         {
             self.host.image_intrinsics.clear();
             self.calls.reset();
-            #[cfg(all(feature = "development", not(exact_core_product)))]
+            #[cfg(exact_engine_development)]
             if let Some(dev) = &mut self.inspect.dev {
                 dev.opened();
             }
@@ -1050,11 +1045,7 @@ where
         };
         #[cfg(exact_native)]
         let secure = queued.secure || self.secure(input);
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
+        #[cfg(exact_engine_development)]
         let dev_aimed = self.dev_aim_input(input);
         #[cfg(exact_back_fence_active)]
         if let Some(want) = back_fence {
@@ -1085,11 +1076,7 @@ where
         #[cfg(exact_core_no_std)]
         let arrival = None;
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
+        #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {
             #[cfg(exact_native)]
             let dev_secure = secure;
@@ -1130,7 +1117,7 @@ where
             Question::Text { node } => self.texts(node).map(Answered::Texts),
             #[cfg(not(exact_core_no_std))]
             Question::Sources => {
-                #[cfg(all(feature = "development", not(exact_core_product)))]
+                #[cfg(exact_engine_development)]
                 if self.inspect.dev.is_some() {
                     return Ok(Answered::Texts(self.dev_sources()));
                 }
@@ -1145,7 +1132,7 @@ where
             Question::Sources => Ok(Answered::Texts(Vec::new())),
             #[cfg(not(exact_core_no_std))]
             Question::Site { node } => {
-                #[cfg(all(feature = "development", not(exact_core_product)))]
+                #[cfg(exact_engine_development)]
                 if self.inspect.dev.is_some() {
                     return self
                         .dev_site(node)
@@ -1172,17 +1159,9 @@ where
             }
             #[cfg(exact_core_no_std)]
             Question::Site { .. } => Err(Verdict::AppRefused),
-            #[cfg(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            ))]
+            #[cfg(exact_engine_development)]
             Question::SetToken { name, value } => self.edit_design_token(name, value),
-            #[cfg(not(all(
-                feature = "development",
-                not(exact_core_no_std),
-                not(exact_core_product)
-            )))]
+            #[cfg(not(exact_engine_development))]
             Question::SetToken { .. } => Err(Verdict::AppRefused),
             // A product that binds no `wakelock` links no holders to answer from.
             Question::Wakelock => Err(Verdict::AppRefused),
@@ -1241,7 +1220,7 @@ where
         // any visible state. Mount it before testing whether a scene is due.
         #[cfg(not(exact_core_no_std))]
         if Self::HOST_REVEALS && !self.view.status.in_flight() {
-            self.collect_host_commands(None);
+            self.prepare_host_commands();
         }
         #[cfg(all(exact_native, not(exact_core_no_std)))]
         let dialog_ready = self.has_pending_dialog_commands() && !self.view.status.in_flight();
@@ -1251,9 +1230,16 @@ where
             return Ok(None);
         };
         session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
-        // An answer can retire a list's placement request without changing the core.
+        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+        let offer_end = self.window.reveals_element();
+        #[cfg(all(exact_native, any(not(exact_host_appkit), exact_core_no_std)))]
+        let offer_end = false;
+        // An answer or reveal can retire placement without changing the core.
+        // Leave the withdrawal pending until the next frame can carry it.
         #[cfg(exact_native)]
-        let placing = session.placements_moved();
+        let placing = self.view.places_lists.is_some()
+            && !self.view.status.in_flight()
+            && session.placements_moved(offer_end);
         #[cfg(not(exact_native))]
         let placing = false;
         if !self.view.status.ready(session.core()) && !dialog_ready && !placing {
@@ -1281,7 +1267,7 @@ where
         }
         #[cfg(exact_native)]
         let moved = self
-            .place_lists()
+            .place_lists(offer_end)
             .map_err(|v| format!("list viewport measurement refused: {v:?}"))?;
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.refresh_orientation();
@@ -1323,17 +1309,9 @@ where
 
     fn forget_turns(&mut self, before: u64) {
         let forgotten = self.log.forget(before);
-        #[cfg(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        ))]
+        #[cfg(exact_engine_development)]
         self.forget_dev_details(forgotten);
-        #[cfg(not(all(
-            feature = "development",
-            not(exact_core_no_std),
-            not(exact_core_product)
-        )))]
+        #[cfg(not(exact_engine_development))]
         let _ = forgotten;
         if let Some(session) = &mut self.session {
             session.forget_outcomes();

@@ -333,6 +333,7 @@ class SceneState : PlacementOwner() {
     var gesturesChanged: Boolean = true
     var gesturesVersion: Int = 0
     var entriesChanged: Boolean = true
+    internal var videoControls: ((Int) -> VideoTouch?)? = null
     var videoTailHook: ((ByteBuffer) -> Unit)? = null
     var videoClearHook: ((Boolean) -> Unit)? = null
     var dialogTailHook: ((ByteBuffer) -> Unit)? = null
@@ -350,9 +351,7 @@ class SceneState : PlacementOwner() {
     internal fun rootUnderlayStackZ(): Map<Int, Float> {
         if (!EXACT_NATIVE_VIEWS_ENABLED) return emptyMap()
         val cur = cachedRootUnderlayZ
-        if (cur != null && cachedRootUnderlayZSeq == nativeViewTopologySeq) {
-            return cur
-        }
+        if (cur != null && cachedRootUnderlayZSeq == nativeViewTopologySeq) return cur
         val computed = computeUnderlayStackZ(this, rootOverride = 0)
         cachedRootUnderlayZ = computed
         cachedRootUnderlayZSeq = nativeViewTopologySeq
@@ -594,6 +593,7 @@ class SceneState : PlacementOwner() {
             val oldX = node.x
             val oldY = node.y
             val oldW = node.width
+            val oldHints = node.fieldHints
             val oldH = node.height
             val oldBg = node.bgColor
             val oldBT = node.borderTop
@@ -779,13 +779,13 @@ class SceneState : PlacementOwner() {
                 if (DATE_PICKERS) removePicker(id)
                 node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
-                    1 -> FieldHints(buf.int, buf.int)
+                    1, 3, 5, 6 -> buf.readFieldHints(tag)
                     2 -> {
                         check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
                         readPicker(node, buf)
                         null
                     }
-                    3 -> FieldHints(buf.int, buf.int, buf.float, buf.float, buf.float, buf.float)
+                    4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
                     else -> error("unexpected field_hints tag $tag")
                 }
             }
@@ -901,7 +901,10 @@ class SceneState : PlacementOwner() {
                 scrollableTopologyChanged = true
             }
 
-            val textStyleChanged =
+            val textChanged =
+                oldText != node.text ||
+                (node.kind == KIND_TEXT && oldHints != node.fieldHints) ||
+                oldTextColor != node.textColor ||
                 oldFontSize != node.fontSize ||
                 oldFontWeight != node.fontWeight ||
                 oldFontFamily != node.fontFamily ||
@@ -911,9 +914,7 @@ class SceneState : PlacementOwner() {
                 oldTextAlign != node.textAlign
             if (isNew ||
                 (INLINE_PARAGRAPHS && childrenChanged && node.kind == KIND_TEXT) ||
-                oldText != node.text ||
-                textStyleChanged ||
-                oldTextColor != node.textColor ||
+                textChanged ||
                 oldW != node.width
             ) {
                 node.cachedLayout = null
@@ -956,8 +957,7 @@ class SceneState : PlacementOwner() {
                 oldRTR != node.radiusTR ||
                 oldRBR != node.radiusBR ||
                 oldRBL != node.radiusBL ||
-                oldTextColor != node.textColor ||
-                textStyleChanged ||
+                textChanged ||
                 oldOpacity != node.opacity ||
                 oldObjectFit != node.objectFit ||
                 oldClipEnabled != node.clipEnabled ||
@@ -967,7 +967,6 @@ class SceneState : PlacementOwner() {
                 oldClipH != node.clipH ||
                 oldInert != node.inert ||
                 (childrenChanged && !node.isScrollable) ||
-                oldText != node.text ||
                 oldUrl != node.imageUrl
 
             if (visualChanged) {
@@ -1233,7 +1232,7 @@ class SceneState : PlacementOwner() {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
         dialogTailHook?.invoke(buf)
-        val reveals = if (LIST_REVEALS) readListReveals(buf) else null
+        val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewTailHook?.invoke(buf, whole)
@@ -1253,7 +1252,7 @@ class SceneState : PlacementOwner() {
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
-        return reveals
+        return commands
     }
 
     internal fun isOverflowAncestor(id: Int): Boolean =

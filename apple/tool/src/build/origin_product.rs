@@ -64,55 +64,53 @@ pub fn build_target_origin_archive(
     images: bool,
     literal_colours: bool,
 ) -> Result<(PathBuf, String, String)> {
-    build_target_origin_archive_with_options(
-        out,
-        target,
-        deployment_target,
-        envelope,
-        timer,
-        catalogue,
+    let plan = CoreArchivePlan {
+        target: target.into(),
+        deployment_target: deployment_target.map(str::to_owned),
+        catalogue: catalogue.into(),
         images,
         literal_colours,
-        false,
-        false,
-    )
+        ..Default::default()
+    };
+    build_target_origin_archive_with_options(out, envelope, timer, &plan)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn build_target_origin_archive_with_options(
     out: &Path,
-    target: &str,
-    deployment_target: Option<&str>,
     envelope: &[u8],
     timer: bool,
-    catalogue: &str,
-    images: bool,
-    literal_colours: bool,
-    debug_info: bool,
-    appkit_host: bool,
+    plan: &CoreArchivePlan,
 ) -> Result<(PathBuf, String, String)> {
     let selected = OriginArchive::for_envelope(envelope)?;
     let mut flags = Vec::new();
-    catalogue_flags(&mut flags, catalogue, images);
-    if literal_colours {
+    catalogue_flags(&mut flags, &plan.catalogue, plan.images);
+    if plan.literal_colours {
         flags.extend(["--cfg", "exact_no_scene_colours"]);
     }
-    if appkit_host {
+    if plan.appkit_host {
         flags.extend(["--cfg", "exact_host_appkit"]);
         if flags.contains(&"exact_native") {
             flags.extend(["--cfg", "exact_mac_markdown"]);
         }
     }
-    let dir_suffix = if flags.is_empty() && !debug_info {
+    if plan.geometry_observers {
+        flags.extend(["--cfg", "exact_geometry_observers"]);
+    }
+    let dir_suffix = if flags.is_empty() && !plan.debug_info {
         String::new()
     } else {
         format!(
-            "-{}{}{}{}{}",
-            catalogue,
-            if images { "-img" } else { "" },
-            if literal_colours { "-lit" } else { "" },
-            if appkit_host { "-mac" } else { "" },
-            if debug_info { "-dbg" } else { "" }
+            "-{}{}{}{}{}{}",
+            plan.catalogue,
+            if plan.images { "-img" } else { "" },
+            if plan.literal_colours { "-lit" } else { "" },
+            if plan.appkit_host { "-mac" } else { "" },
+            if plan.geometry_observers {
+                "-geometry"
+            } else {
+                ""
+            },
+            if plan.debug_info { "-dbg" } else { "" }
         )
     };
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
@@ -128,20 +126,21 @@ pub fn build_target_origin_archive_with_options(
     let dir_str = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
-    let mut args = rust_archive_in(target, dir_str, "exact-apple-origin");
+    let mut args = rust_archive_in(&plan.target, dir_str, "exact-apple-origin");
     args.extend(strings(selected.collection.features()));
     if timer {
         args.extend(strings(&["--features", "timer"]));
     }
-    if debug_info {
+    if plan.debug_info {
         args.push("--config".into());
         args.push("profile.release.debug=\"line-tables-only\"".into());
     }
+    flags.extend_from_slice(macos_release_flags(&plan.target, plan.development));
     push_rustflags(&mut args, &flags);
     args.push("--message-format=json-render-diagnostics".into());
     let mut cargo = catalogue::device_cargo(&root(), Path::new(dir_str), &mut args)?;
     select_code(&mut cargo, selected.paged_code);
-    if let Some(deploy) = deployment_target {
+    if let Some(deploy) = &plan.deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
     }
     let messages = catalogue::run_recipe_command(&root(), cargo, "cargo", &args)?;
@@ -166,10 +165,11 @@ pub(super) fn product_archive(
     piece: &str,
     (probe, origin, timer): (bool, &origin::Origin, bool),
     updates: bool,
+    development: bool,
 ) -> Result<PathBuf> {
     let selected = origin.archive.with_updates(updates);
     match origin.account {
-        Some(_) => super::account_origin::archive(target, selected.paged_code),
+        Some(_) => super::account_origin::archive(target, selected.paged_code, development),
         None => archive(out, target, catalogue, piece, (probe, selected, timer)),
     }
 }
@@ -218,7 +218,7 @@ pub(super) fn command(
     Ok((cargo, args))
 }
 
-fn archive_directory(
+pub(super) fn archive_directory(
     out: &Path,
     private: Option<&Path>,
     probe: bool,
@@ -239,42 +239,6 @@ fn archive_directory(
         Some(private) => private.join(name),
         None if probe => product_directory("simulator-notebook-origin-probes").join(name),
         None => out.join(name),
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn origin_archives_have_distinct_directories_under_a_shared_target() {
-    let target = Path::new("shared");
-    let out = Path::new("product");
-    for (probe, timer, flat, projected) in [
-        (false, false, "rust-origin", "rust-origin-projected"),
-        (
-            true,
-            false,
-            "rust-origin-probes",
-            "rust-origin-projected-probes",
-        ),
-        (
-            false,
-            true,
-            "rust-origin-timer",
-            "rust-origin-projected-timer",
-        ),
-    ] {
-        assert_eq!(
-            archive_directory(out, Some(target), probe, (OriginCollection::Flat, timer)),
-            target.join(flat)
-        );
-        assert_eq!(
-            archive_directory(
-                out,
-                Some(target),
-                probe,
-                (OriginCollection::Projected, timer)
-            ),
-            target.join(projected)
-        );
     }
 }
 

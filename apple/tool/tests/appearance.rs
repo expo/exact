@@ -24,17 +24,32 @@ fn appearance_lease() -> Result<fs::File> {
     Ok(file)
 }
 
+// The shared fixture also runs on hosts that refuse scroll-snap-stop.
+const PAGING_FIXTURE: &str = concat!(
+    include_str!("../../../apps/apple-appearance/app.contract"),
+    r#"      scroll width=100 height=40 flex-shrink=0 scroll-snap-type="x mandatory" overflow-x="auto" overflow-y="hidden":
+        row width=500 height=40:
+          for i in range(5) key=i:
+            column width=100 height=40 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop=(stage == 0 || (stage == 1 && (i == 1 || i == 3)) ? "always" : "normal")
+"#
+);
+
 #[test]
 fn appearance_fixture_retires_the_four_style_refusals() {
-    let p = contract::compile_path(&root().join("apps/apple-appearance/app.contract")).unwrap();
-    assert!(exact_apple_tool::selection::appearance_effects(&p));
-    assert!(exact_apple_tool::selection::style_refusals(&p).is_empty());
+    for plan in [
+        contract::compile_path(&root().join("apps/apple-appearance/app.contract")).unwrap(),
+        contract::compile(PAGING_FIXTURE).unwrap(),
+    ] {
+        assert!(exact_apple_tool::selection::appearance_effects(&plan));
+        assert!(exact_apple_tool::selection::style_refusals(&plan).is_empty());
+    }
 }
 #[test]
 #[ignore = "compares UIKit appearance and snap delegates on an owned simulator"]
 fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result<()> {
     let _lease = appearance_lease()?;
     hourly::catalogue(true)?;
+    let path = appearance_source(PAGING_FIXTURE)?;
     let cases = [
         ("control", ""),
         ("css-alpha", "stage 0 alpha"),
@@ -54,13 +69,14 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
             (false, "release", &cases[..1]),
             (true, "development", &cases[..]),
         ] {
-            let product = build::build_app(
+            let product = build::build_app_from(
                 Options {
                     simulator: true,
                     development,
                     reference: false,
                 },
                 "apple-appearance",
+                &path,
             )?;
             device.install(&product)?;
             for &(seed, expected) in cases {
@@ -77,8 +93,14 @@ fn authored_appearance_matches_native_controls_and_refuses_mutations() -> Result
                     row["comparisons"],
                     failures.len()
                 );
+                if seed == "css-snap" {
+                    for destination in [100, 300] {
+                        let wrong = format!("stage 0 page at {destination}.0 expected 200.0");
+                        assert!(failures.iter().any(|failure| failure == &wrong), "{row}");
+                    }
+                }
                 if expected.is_empty() {
-                    assert_eq!(row["comparisons"], 129, "{row}");
+                    assert_eq!(row["comparisons"], 141, "{row}");
                     assert!(failures.is_empty(), "{row}");
                 } else {
                     assert!(
@@ -161,7 +183,7 @@ fn styled_labels_keep_their_hover_gate() -> Result<()> {
 #[ignore = "checks the UIKit hit target over a Tier-2 button label"]
 fn glyph_text_passes_hits_to_its_button_with_hover_and_visual_style() -> Result<()> {
     let _lease = appearance_lease()?;
-    let path = hover_source(include_str!("appearance/hover-button.contract"))?;
+    let path = appearance_source(include_str!("appearance/hover-button.contract"))?;
     let product = build::build_app_from(
         Options {
             simulator: true,
@@ -197,14 +219,17 @@ fn glyph_text_passes_hits_to_its_button_with_hover_and_visual_style() -> Result<
 }
 
 fn styled_hover_source() -> Result<PathBuf> {
-    hover_source(include_str!("appearance/hover.contract"))
+    appearance_source(include_str!("appearance/hover.contract"))
 }
 
-fn hover_source(fixture: &str) -> Result<PathBuf> {
-    let source = root().join("target/lane/styled-hover");
+fn appearance_source(fixture: &str) -> Result<PathBuf> {
+    let source = root().join("target/lane/appearance");
     fs::create_dir_all(&source).map_err(|error| error.to_string())?;
-    fs::copy(root().join("apps/hello/app.json"), source.join("app.json"))
-        .map_err(|error| error.to_string())?;
+    fs::copy(
+        root().join("apps/apple-appearance/app.json"),
+        source.join("app.json"),
+    )
+    .map_err(|error| error.to_string())?;
     let path = source.join("app.contract");
     fs::write(&path, fixture).map_err(|error| error.to_string())?;
     Ok(path)
@@ -240,7 +265,18 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 "#;
     let stubs_c = r#"#include "HitProbe.h"
 const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, size_t *n) {
-    (void)s; (void)t; (void)k; *n = 0; return (const uint8_t *)"";
+    (void)t;
+    if (k == 90 && *(const uint8_t *)s == 1) {
+        static const uint8_t links[] = "4:8:https://example.org/peak\n0:3:file:///tmp\n3:9876543210:https://example.org/\n";
+        *n = sizeof(links) - 1;
+        return links;
+    }
+    if (k == 90 && *(const uint8_t *)s == 2) {
+        static const uint8_t next[] = "4:8:https://example.org/trail\n";
+        *n = sizeof(next) - 1;
+        return next;
+    }
+    *n = 0; return (const uint8_t *)"";
 }
 "#;
     let id = "org.exact.scene-content-hit-probe".to_string();
@@ -278,6 +314,7 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
 
 typealias SceneScrollBase = SceneTapScroll
+typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
@@ -401,11 +438,10 @@ final class Snapshot {
     }
 }
 
-// The fixture presents the sheet directly, outside the route stack.
-struct ProbeSheets {
+final class ProbeSheets {
     func group(of nav: UINavigationController) -> UInt32? { nil }
     let dismissalOwners: [UInt32: (UInt64, UInt32, UInt32)] = [:]
-    let navigation: [UInt32: UINavigationController] = [:]
+    var navigation: [UInt32: UINavigationController] = [:]
 }
 
 final class DialogStub {
@@ -617,13 +653,30 @@ final class SessionView: UIView {
             s.reader = nil
             views.removeValue(forKey: id)
         }
-        style(id)
+        func showLinks(_ revision: UInt8) {
+            s.raw.storeBytes(of: revision, as: UInt8.self)
+            style(id)
+        }
+        func destination() -> String? {
+            (reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) as? URL)?.absoluteString
+        }
+        showLinks(1)
         check(!reader.isEditable && reader.isSelectable && !reader.isScrollEnabled, "unexpected editor or scroll owner")
         check(reader.contentInsetAdjustmentBehavior == .never && reader.textContainerInset == .zero
               && reader.textContainer.lineFragmentPadding == 0, "reader inset its own lines")
+        check(destination() == "https://example.org/peak", "missing reader link")
+        check(reader.textStorage.attribute(.link, at: 0, effectiveRange: nil) == nil, "unsafe reader link")
         reader.selectedRange = NSRange(location: 4, length: 8)
         style(id)
         check(reader.selectedTextRange.flatMap { reader.text(in: $0) } == "mountain", "restyle dropped the selected word")
+        showLinks(2)
+        check(destination() == "https://example.org/trail", "reader kept the old destination")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "changing the link lost selection")
+        showLinks(0)
+        check(destination() == nil, "reader kept a link after opt-out")
+        check(reader.selectedRange == NSRange(location: 4, length: 8), "opting out lost selection")
+        showLinks(1)
+        check(destination() == "https://example.org/peak", "reader did not restore the link")
         reader.isAccessibilityElement = false
         reader.accessibilityTraits = []
         resetRecycledParagraph(self, reader)
@@ -633,6 +686,7 @@ final class SessionView: UIView {
         reader.selectedRange = NSRange(location: 4, length: 8)
         s.readerText = "Two lakes"
         style(id)
+        check(reader.textStorage.attribute(.link, at: 4, effectiveRange: nil) == nil, "stale link")
         check(reader.text == "Two lakes" && reader.selectedRange.length == 0 && reader.frame == frame,
               "replacing text kept the old range or moved the reader")
     }
@@ -1160,12 +1214,17 @@ final class SessionView: UIView {
         sheetContent.tag = 20
         sheetContent.backgroundColor = .systemBackground
         sheetVC.view = sheetContent
-        sheetVC.modalPresentationStyle = .pageSheet
+        let sheet = UINavigationController(rootViewController: sheetVC)
+        sheet.setNavigationBarHidden(true, animated: false)
+        sheet.modalPresentationStyle = .pageSheet
+        modals.navigation[1] = sheet
         s.add(20, parent: -1, kind: .box, flags: 0, frame: bounds)
         let (sBtn, sField, sLink, sUnder, sHover, _, sRestored) = mountControls(in: sheetContent, base: 20, s: s)
 
-        rootVC.present(sheetVC, animated: false) {
+        check(published().contains(rBtn), "an unpresented sheet hid the route")
+        rootVC.present(sheet, animated: false) {
             window.layoutIfNeeded()
+            check(published().isEmpty, "the sheet exposed its presenter to accessibility")
             check(!sheetContent.isDescendant(of: self), "sheet setup: expected sheet outside SessionView")
             let hitSheetBtn = window.hitTest(self.center(of: sBtn, in: window), with: nil)
             check(hitSheetBtn === sBtn || hitSheetBtn?.isDescendant(of: sBtn) == true,
@@ -1182,7 +1241,10 @@ final class SessionView: UIView {
             let hitSheetRestored = window.hitTest(self.center(of: sRestored, in: window), with: nil)
             check(hitSheetRestored === sRestored || hitSheetRestored?.isDescendant(of: sRestored) == true,
                   "sheet pointer-events:auto child unhittable: got \(String(describing: hitSheetRestored))")
-            self.writeResult(failures)
+            sheet.dismiss(animated: false) {
+                check(published().contains(rBtn), "the dismissed sheet hid the route")
+                self.writeResult(failures)
+            }
         }
     }
 
@@ -1264,6 +1326,14 @@ final class SessionView: UIView {
                 .to_string(),
             root()
                 .join("apple/swift/ScrollButton.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphStorage.swift")
+                .display()
+                .to_string(),
+            root()
+                .join("apple/selection/ParagraphLinks.swift")
                 .display()
                 .to_string(),
             root()

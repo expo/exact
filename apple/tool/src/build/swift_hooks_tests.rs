@@ -460,9 +460,9 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
     for editor in [&plain, &wired] {
         assert!(!editor.contains("func retireTextArea("));
         assert!(!editor.contains("func disposeTextArea("));
-        assert!(editor.contains("func applyTextInputHints(_ id: UInt32"));
-        assert!(editor.contains("func textInputAlignmentFor(_ id: UInt32"));
-        assert!(editor.contains("func applyTextInputDirection(_ id: UInt32"));
+        assert!(editor.contains(super::TEXT_INPUT_HINTS));
+        assert!(editor.contains(super::TEXT_INPUT_ALIGNMENT));
+        assert!(editor.contains(super::TEXT_INPUT_DIRECTION));
     }
     assert!(wired.contains("view is UITextView"));
 
@@ -731,10 +731,8 @@ fn only_dynamic_padding_selects_clearance_without_a_new_scene() {
 fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);
-    assert!(
-        !plain.contains("KeyboardHost"),
-        "P9: default Links.swift must not mention KeyboardHost"
-    );
+    assert!(!plain.contains("KeyboardHost"));
+    assert!(!plain.contains("func animatingKeyboardResize("));
     assert!(!plain.contains("func prepareKeyboardHost("));
     assert!(!plain.contains("func recordKeyboardLayout("));
     assert!(!plain.contains("func observedKeyboardOverlap("));
@@ -755,6 +753,7 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
     ] {
         let mut wired = String::new();
         hooks.emit(&mut wired);
+        assert!(wired.contains("KeyboardHost.animatingResize(view)"));
         assert!(wired.contains("func prepareKeyboardHost(_ screen: ScreenController)"));
         assert!(wired.contains(
             "func recordKeyboardLayout(_ screen: ScreenController, _ base: CGRect, _ minY: CGFloat?)"
@@ -1016,7 +1015,7 @@ component App:
             window_host: true,
             ..Default::default()
         };
-        hooks.select_header_search(crate::selection::header_search(&plan), &mut sources);
+        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
         hooks.emit(&mut links);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("HeaderSearch.swift")),
@@ -1063,7 +1062,7 @@ component App:
             ..Default::default()
         };
         let mut sources = Vec::new();
-        hooks.select_header_search(crate::selection::header_search(&plan), &mut sources);
+        hooks.select_editors(crate::selection::header_search(&plan), true, &mut sources);
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(
@@ -1116,7 +1115,7 @@ component App:
             ..Default::default()
         };
         let mut sources = Vec::new();
-        hooks.select_header_search(false, &mut sources);
+        hooks.select_editors(false, false, &mut sources);
         assert_eq!(
             sources.iter().any(|p| p.ends_with("Inspector.swift")),
             selected
@@ -1348,6 +1347,7 @@ fn reorder_reads_applied_credit_only_with_scroll_padding() {
             .emit(&mut out);
             let active = scroll && viewport && padding && (snap || (gestures && handle));
             assert_eq!(out.contains("struct SnapAreas {"), snap);
+            assert_eq!(out.contains("typealias SnapScrollBase = "), snap);
             assert_eq!(out.contains("func reorderCredit("), gestures || snap);
             assert_eq!(out.contains("scrollInsets.applied["), active);
             assert_eq!(out.contains("let edges: UIEdgeInsets"), active);
