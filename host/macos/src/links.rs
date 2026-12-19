@@ -169,6 +169,7 @@ extension SessionView {
 "#);
     if selected.page_zoom && !selected.origin {
         swift.push_str(include_str!("../swift/PageZoom.swift"));
+        swift_link!(swift, selected.navigation_scroll, "ZoomScroll" => "");
         swift_link!(swift, selected.dialogs && selected.native_hints, "PagePopovers" => "@inline(__always) func zoomMacPresentations(_: SessionView) {}\n");
     } else {
         swift.push_str(include_str!("../swift/ActualSize.swift"));

@@ -1396,5 +1396,8 @@ mod wheel;
 #[path = "scroll_publish_tests.rs"]
 mod scroll_publish_tests;
 
+#[path = "tests/retention.rs"]
+mod retention;
+
 #[path = "deliver_batch_tests.rs"]
 mod deliver_batch_tests;
