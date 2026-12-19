@@ -119,6 +119,7 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   let view = SessionView()
   let scroll = view.views[7] as! UIScrollView
   let snapshot = view.snapshot!
+  func hasGesture() -> Bool { listGestureHook(view, 7, snapshot.mounted!.generation) }
   func place(_ sequence: UInt32, kind: UInt32 = 0, run: UInt32 = 1) {
     view.snapshot!.row = ExactSceneScrollPlacement(
       sequence: sequence, kind: kind, input_epoch: 0, run: run)
@@ -126,17 +127,17 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
     applyListPlacementsHook(view)
   }
 
-  check(!listGestureHook(view, 7), "idle prefetch lost its lead")
+  check(!hasGesture(), "idle prefetch lost its lead")
   scroll.isDragging = true
   beginListGestureHook(view, scroll)
-  check(listGestureHook(view, 7), "travel before the first request included prefetch lead")
+  check(hasGesture(), "travel before the first request included prefetch lead")
   place(1, kind: 1)
   check(scroll.contentOffset.y == 0, "a drag must defer the correction")
   scroll.isDragging = false
   resumeListPlacementsHook(view, scroll)
-  check(listGestureHook(view, 7), "the final drag sample included prefetch lead")
+  check(hasGesture(), "the final drag sample included prefetch lead")
   snapshot.mounted = Snapshot.Node(generation: 2)
-  check(!listGestureHook(view, 7), "a replacement inherited the previous drag")
+  check(!hasGesture(), "a replacement inherited the previous drag")
   place(1)
   check(scroll.contentOffset.y == 500, "a reused node inherited a stale gesture epoch")
 
@@ -151,7 +152,7 @@ var answers = [(sequence: UInt32, offset: Double, cancelled: Bool)]()
   check(answers.count == started, "a previous gesture ended the active one")
   resumeListPlacementsHook(view, scroll)
   DispatchQueue.main.drain()
-  check(!listGestureHook(view, 7), "a completed drag still held back prefetch")
+  check(!hasGesture(), "a completed drag still held back prefetch")
   check(answers.count == started + 1, "the active gesture never ended")
 
   view.snapshot = Snapshot()

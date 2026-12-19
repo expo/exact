@@ -138,12 +138,10 @@ extension SessionView {
 
   /// A final native tick can arrive after UIKit clears isDragging and before
   /// the gesture ends. Its report must still measure the reader's travel.
-  func hasListGesture(_ id: UInt32) -> Bool {
+  func hasListGesture(_ id: UInt32, _ generation: UInt32) -> Bool {
     guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
-    else {
-      return false
-    }
-    return state.gesture && state.generation == snapshot.node(id)?.generation
+    else { return false }
+    return state.gesture && state.generation == generation
   }
 
   /// A gesture begins a new input epoch for its list, which core stamps on later requests.
@@ -185,19 +183,12 @@ extension SessionView {
     }
   }
 
-  /// A successful empty take has seen the result of the last scroll report.
-  func finishListRest() {
-    guard let snapshot, ListPlacementHost.existing(on: snapshot)?.releaseRest() == true else {
-      return
-    }
-    applyListPlacements()
-  }
-
-  /// Stage rows during layout and defer the native offset until acknowledgement and rest.
-  func applyListPlacements(staging: Bool = false) {
+  /// An empty take only has work if a gesture was waiting for its last report.
+  func applyListPlacements(staging: Bool = false, afterEmptyTake: Bool = false) {
     guard let session, let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       !host.entries.isEmpty
     else { return }
+    if afterEmptyTake && !host.releaseRest() { return }
     var answered = false
     for (id, state) in host.entries {
       guard let scroll = views[id] as? UIScrollView,
@@ -213,24 +204,20 @@ extension SessionView {
         if row.kind == 1 { state.shiftRows(scroll, self, by: -state.remainder(row)) }
         continue
       }
-      let epoch = state.epoch
       // A resting touch has no drag-end callback to retry a deferred request.
       let live =
         state.gesture || scroll.isDragging || scroll.isDecelerating || host.resting.contains(id)
-      let stale = row.kind == 0 && row.input_epoch < epoch
+      let stale = row.kind == 0 && row.input_epoch < state.epoch
       if state.deferred?.run != row.run { state.deferred = nil }
       if live && !stale {
         guard row.kind == 1 else { continue }
         state.deferred = state.deferred ?? (row.run, mainAxis(scroll).offset)
         continue
       }
-      // Measure from UIKit’s adjusted origin at both ends, as in a scroll report.
-      let departed =
-        state.deferred.map {
-          abs(mainAxis(scroll).offset - $0.offset) > Double(scroll.bounds.height)
-        } ?? false
+      // Measure travel from the same adjusted origin as the report.
+      let travel = state.deferred.map { mainAxis(scroll).offset - $0.offset } ?? 0
       state.deferred = nil
-      let cancelled = stale || (row.kind == 1 && departed)
+      let cancelled = stale || (row.kind == 1 && abs(travel) > Double(scroll.bounds.height))
       let target = scroll.contentOffset.y + state.remainder(row)
       state.settle(scroll)
       if !cancelled {
