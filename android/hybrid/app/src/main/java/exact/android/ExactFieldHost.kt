@@ -52,9 +52,9 @@ internal class ExactFieldHost(
     private val context: Context,
     private val packageName: String,
     private val rootLayout: FrameLayout,
-    private val scene: SceneState,
+    @JvmField internal val scene: SceneState,
     private val canvasView: ExactCanvasView?,
-    private val isSurfaceActive: () -> Boolean = { canvasView?.isAnnouncementSurfaceActive?.invoke() != false },
+    @JvmField internal val isSurfaceActive: () -> Boolean = { canvasView?.isAnnouncementSurfaceActive?.invoke() != false },
     private val fonts: ExactFontRegistry? = null,
     private val onDispatchText: FieldDispatch<String>,
     private val onDispatchSubmit: FieldDispatch<String?>,
@@ -65,7 +65,7 @@ internal class ExactFieldHost(
         hasFocus: Boolean,
     ) -> Unit,
     private val suppressFocusRestore: () -> Boolean = { false },
-) {
+) : FieldCommandHost() {
     internal data class SavedFieldFocus(
         val nodeId: Int,
         val generation: Int,
@@ -73,8 +73,8 @@ internal class ExactFieldHost(
         val selectionEnd: Int,
     )
 
-    private val bindings = HashMap<Int, FieldBinding>(4)
-    private val savedFocusByScope = HashMap<Long, SavedFieldFocus>(4)
+    @JvmField internal val bindings = HashMap<Int, FieldBinding>(4)
+    @JvmField internal val savedFocusByScope = HashMap<Long, SavedFieldFocus>(4)
     private var predictiveBackFrame: ExactPredictiveBack.StackFrame? = null
     private var predictiveBackOutgoingRootId: Int = 0
     private var predictiveBackOutAbsXPx: Float = 0f
@@ -169,7 +169,7 @@ internal class ExactFieldHost(
         }
     }
 
-    private inner class FieldBinding(val view: ExactEditText, val defaultKeyListener: KeyListener?) : FieldSettlement {
+    internal inner class FieldBinding(val view: ExactEditText, val defaultKeyListener: KeyListener?) : FieldSettlement {
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -381,15 +381,12 @@ internal class ExactFieldHost(
         }
     }
 
-    // A command may arrive before the mounted editor gets window focus or runs its posted work.
-    private var focusCommand = 0L
-
     private fun autofocus(id: Int) {
         val command = focusCommand
         val binding = bindings.getValue(id)
         val generation = binding.generation
         val edit = binding.view
-        fun current() = command == focusCommand &&
+        fun current() = (!FIELD_COMMANDS || command == focusCommand) &&
             bindings[id] === binding && binding.generation == generation &&
             scene.nodes[id]?.generation == generation && !binding.isDisabled &&
             !binding.isReadonly && !binding.isAxHidden && edit.isShown && edit.hasWindowFocus() &&
@@ -1213,37 +1210,6 @@ internal class ExactFieldHost(
             if (selection != null) edit.setSelection(selection.first, selection.second)
         } finally {
             binding.suppressWatch = false
-        }
-    }
-
-    fun applyFieldCommand(id: Int) {
-        if (!FIELD_COMMANDS || !isSurfaceActive()) return
-        if (id == 0) {
-            focusCommand++
-            val edit = bindings.values.firstOrNull { it.view.isFocused }?.view ?: return
-            edit.clearFocus()
-            context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(edit.windowToken, 0)
-            return
-        }
-        val binding = bindings[id] ?: return
-        val node = scene.nodes[id] ?: return
-        val generation = node.generation
-        val edit = binding.view
-        // A shown dialog has a view root before its first traversal attaches the editor.
-        if (binding.generation != generation || node.inert || node.isCovered || node.isDisabled ||
-            node.isReadonlyField || !edit.isShown || !edit.requestFocus()
-        ) return
-        val command = ++focusCommand
-        savedFocusByScope.remove(scene.enclosingEntryVisit(id))
-        // Let Android attach the input connection first. A later command in the
-        // same action may already have moved focus or closed this editor.
-        if (edit.showSoftInputOnFocus) edit.postWithWindowFocus {
-            if (command == focusCommand && isSurfaceActive() && bindings[id] === binding &&
-                binding.generation == generation && scene.nodes[id]?.generation == generation &&
-                edit.hasWindowFocus() && edit.isFocused && edit.showSoftInputOnFocus
-            ) {
-                context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
-            }
         }
     }
 

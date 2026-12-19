@@ -1054,6 +1054,9 @@ compile_host() {
     if [ "$has_field_commands" = 0 ]; then
         rm -f "$stage/classes/exact/android/FieldCommandsStubKt.class"
     fi
+    if [ "$has_field_commands$has_list_reveals" = "00" ]; then
+        rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
+    fi
     if [ "$has_list_reveals" = 0 ]; then
         rm -f "$stage/classes/exact/android/ListRevealsStubKt.class"
     fi
