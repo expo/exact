@@ -860,6 +860,17 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         args.push("--config".into());
         args.push(format!("env.EXACT_CORE_LINKS={links:?}"));
     }
+    for cfg in host_cfgs(plan, links) {
+        flags.extend(["--cfg", cfg]);
+    }
+    if !plan.development && plan.target.ends_with("-darwin") {
+        // Keep the speed profile for engine, layout and UTF-8 validation.
+        flags.extend([
+            "-Cpasses=mergefunc",
+            "-Cllvm-args=-mergefunc-use-aliases",
+            "-Cllvm-args=-tail-merge-size=2",
+        ]);
+    }
     push_rustflags(&mut args, &flags);
     args
 }
@@ -1036,14 +1047,6 @@ impl CoreArchivePlan {
     }
 }
 
-/// Merge identical functions and tail blocks on macOS release archives without altering
-/// hot `-O3` crates.
-const MACOS_RELEASE_RUSTFLAGS: [&str; 3] = [
-    "-Cpasses=mergefunc",
-    "-Cllvm-args=-mergefunc-use-aliases",
-    "-Cllvm-args=-tail-merge-size=2",
-];
-
 /// Build the exact `cargo rustc` arguments for a single Apple Core-product staticlib
 /// archive (`session`, `shown`, `inputs`, or `transport`), shared by iOS and macOS (`P11`).
 pub fn core_archive_recipe(
@@ -1062,6 +1065,10 @@ pub fn core_archive_recipe(
             "profile.release.debug=\"line-tables-only\"",
         ]));
     }
+    Ok(args)
+}
+
+fn host_cfgs(plan: &CoreArchivePlan, links_path: Option<&str>) -> Vec<&'static str> {
     let mut extra_cfgs = Vec::new();
     if plan.mac_store.is_some() {
         extra_cfgs.push("exact_mac_store");
@@ -1088,26 +1095,7 @@ pub fn core_archive_recipe(
             extra_cfgs.push("exact_mac_calls");
         }
     }
-    let mut extra_flags: Vec<&str> = extra_cfgs.into_iter().flat_map(|c| ["--cfg", c]).collect();
-    if !plan.development && plan.target.ends_with("-darwin") {
-        extra_flags.extend(MACOS_RELEASE_RUSTFLAGS);
-    }
-    if !extra_flags.is_empty() {
-        let extra = extra_flags
-            .iter()
-            .map(|flag| format!("'{flag}'"))
-            .collect::<Vec<_>>()
-            .join(",");
-        if let Some(last) = args
-            .last_mut()
-            .filter(|a| a.starts_with("build.rustflags=["))
-        {
-            *last = format!("{},{extra}]", last.trim_end_matches(']'));
-        } else {
-            args.extend(["--config".into(), format!("build.rustflags=[{extra}]")]);
-        }
-    }
-    Ok(args)
+    extra_cfgs
 }
 
 /// Build a stampable dynamic-core staticlib archive for a target (`aarch64-apple-darwin` on macOS)
@@ -1159,15 +1147,7 @@ fn archive_command(
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {
-            package.link(
-                out,
-                &plan.target,
-                plan.deployment_target.as_deref(),
-                !plan.development,
-                plan.debug_info,
-                &mut cargo,
-                &mut args,
-            )?;
+            package.link(out, plan, &mut cargo, &mut args)?;
         }
         cargo
             .env("EXACT_MAC_STORE", store)
