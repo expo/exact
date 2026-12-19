@@ -3,7 +3,6 @@ package exact.android
 import android.content.Context
 import android.view.InputDevice
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -49,19 +48,7 @@ internal class FieldFocus(private val id: Int, private val generation: Int) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal class FieldScrollLayout(context: Context) : FrameLayout(context) {
-    // The canvas exposes each bar under its video. Listing it here too lets
-    // TalkBack scroll past the player before reaching the bar.
-    override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
-        val start = outChildren.size
-        super.addChildrenForAccessibility(outChildren)
-        if (EXACT_VIDEO_CONTROLS_ENABLED) {
-            for (i in outChildren.lastIndex downTo start) {
-                if (outChildren[i] is VideoControlsOverlay) outChildren.removeAt(i)
-            }
-        }
-    }
-
+internal open class FieldScrollLayout(context: Context) : FrameLayout(context) {
     private class Contact(
         val edit: EditText,
         val scene: SceneState,
