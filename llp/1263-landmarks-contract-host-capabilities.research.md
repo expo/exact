@@ -603,6 +603,14 @@ The controller minimum was 16 in all four cases. On the wider phone, switching r
 
 The fixed 20-point row inset in LLP 1263.004 D5 misses the SE label by four points on iOS 26.5. Using 16 throughout iOS 26.5 would still leave the wider table's outer margin unresolved. A fresh inset-grouped `UITableView` reported the measured inner distance in `separatorInset.left` before attachment at widths 0, 375 and 402. Its unattached layout margins did not predict the card edge. Check the two distances independently when replacing the fixed inset. Preserve authored padding and measure the mounted table separately from the controller minimum.
 
+### R85. Measure the cell separately from the controller
+
+Repeat R84 with the inset-grouped table inside a child controller and then as a subview of an ordinary view. Both arrangements gave the same label origins as the table controller. The separator inset of a fresh table predicted the inner margin in each case.
+
+Read that metric on the host (LLP 1263.004 D5). In the R83 release case the SE assertion at 32 points failed at 36 with the fixed inset. With the host reading, Location began at 32 on both iOS 26.5 phones and 36 on the 402-point phone on iOS 27.2. The map kept its authored padding and began at 36 throughout. A cancelled dismissal preserved the label frame. All three label origins match the reference.
+
+On the 402-point phone on iOS 26.5 the separate UIKit table still places the label four points farther in. The table uses 20 for its outer margin. The contract follows the controller minimum of 16 (LLP 1263.004 D6). Changing the inner inset to compensate would misalign the cell with its own card.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.
