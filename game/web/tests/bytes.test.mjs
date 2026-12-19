@@ -1219,7 +1219,7 @@ describe('delivery JavaScript bundling and minification', () => {
     }
   }, 120_000);
 
-  test('development build ships unbundled source modules and refuses a seeded bundled list', async () => {
+  test('development build ships unbundled source modules and honors --no-timestamps', async () => {
     assert.throws(() => assertUnbundledDev(['fixture.wasm', 'index.html', 'host.mjs', 'worker.mjs'], ['host.mjs', 'ring/ring.mjs']), /must stay unbundled; missing: ring\/ring\.mjs/);
     const dev = await runBuild(['--game', 'drift', '--development']);
     try {
@@ -1235,6 +1235,10 @@ describe('delivery JavaScript bundling and minification', () => {
         .replaceAll('EXACT_GPU_TIMESTAMPS', 'true')
         .replace(/\/\* WARMUP \*\/.*?\/\* WARMUP_END \*\/\s*/gs, '');
       assert.equal(await readFile(join(dev.dir, 'ring/ring.mjs'), 'utf8'), ring);
+      const off = await runBuild(['--game', 'drift', '--development', '--no-timestamps'], false, dev.dir);
+      assert.equal(off.code, 0, off.err);
+      const { gpuTimestamps } = await import(join(dev.dir, 'ring/ring.mjs'));
+      assert.equal(gpuTimestamps, false);
     } finally {
       await rm(dev.dir, { recursive: true, force: true });
     }
