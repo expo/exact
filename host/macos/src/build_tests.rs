@@ -298,29 +298,36 @@ fn seeded_swift_bundle_plan_decoder() {
 
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("decoder");
-    let text = "repeated text ".repeat(4096);
+    let source = include_str!("../tests/bound_vectors.contract");
     fs::write(
         dir.path().join("app.contract"),
-        format!("component App:\n  view:\n    text \"{text}\"\n"),
+        source.replace("Dynamic icon", &"repeated text ".repeat(4096)),
     )
     .unwrap();
     let compiled = super::compile_presented_app(dir.path(), None).unwrap();
     let raw = compiled.plan.encode();
-    let frame = compiled.plan_bytes;
     let config = super::MacosAppConfig::defaults_for("reader");
     let dedicated = super::select_for_plan(&compiled.plan, &config, true);
-    let (_, fixed) = crate::links::emit_with_updates(
-        &dedicated,
-        false,
-        false,
-        frame.starts_with(crate::bundle_plan::MAGIC),
-    );
+    let (_, fixed) = crate::links::emit_with_updates(&dedicated, false, false, compiled.framed());
     let (_, reusable) = super::emit_links(&dynamic_dev_selection(&config.minimum_os));
     for links in [fixed, reusable] {
         assert_eq!(links.matches(crate::bundle_plan::READER).count(), 1);
     }
-    fs::write(dir.path().join("plain"), &raw).unwrap();
-    fs::write(dir.path().join("plan.bin"), frame).unwrap();
+    let resources = dir.path().join("Resources");
+    fs::create_dir(&resources).unwrap();
+    compiled
+        .stage(dir.path(), dir.path(), &config, dedicated.vectors)
+        .unwrap();
+    assert_eq!(
+        fs::read(resources.join("vectors.bin")).unwrap(),
+        exact_vector::bake_uikit(&compiled.plan).unwrap()
+    );
+    let plist = fs::read_to_string(dir.path().join("Info.plist")).unwrap();
+    assert!(plist.contains(&format!(
+        "<key>ExactPlanSHA256</key><string>{}</string>",
+        compiled.plan_digest
+    )));
+    fs::write(resources.join("plain"), &raw).unwrap();
     assert!(Command::new("xcrun")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -334,11 +341,11 @@ fn seeded_swift_bundle_plan_decoder() {
         .unwrap()
         .success());
     assert!(Command::new(bin)
-        .current_dir(dir.path())
+        .current_dir(&resources)
         .status()
         .unwrap()
         .success());
-    let cached_bytes: &'static [u8] = fs::read(dir.path().join("plan-cache/exact-plan.expl"))
+    let cached_bytes: &'static [u8] = fs::read(resources.join("plan-cache/exact-plan.expl"))
         .unwrap()
         .leak();
     assert_eq!(cached_bytes, raw.as_slice());

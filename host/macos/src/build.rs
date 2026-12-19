@@ -395,6 +395,53 @@ struct PresentedApp {
     resources: crate::resources::Resources,
 }
 
+impl PresentedApp {
+    fn framed(&self) -> bool {
+        self.plan_bytes.starts_with(crate::bundle_plan::MAGIC)
+    }
+
+    // Both builders write into a private bundle before signing and publication.
+    fn stage(
+        &self,
+        app: &Path,
+        contents: &Path,
+        config: &MacosAppConfig,
+        vectors: bool,
+    ) -> Result<(), String> {
+        let dir = contents.join("Resources");
+        let write = |name: &str, bytes: &[u8]| {
+            fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
+        };
+        if let Some(envelope) = &self.origin_envelope {
+            write("origin.plan", envelope)?;
+        } else {
+            write("plan.bin", &self.plan_bytes)?;
+        }
+        if vectors {
+            let bytes = exact_vector::bake_uikit(&self.plan)
+                .map_err(|e| format!("bake vectors.bin: {e}"))?;
+            write("vectors.bin", &bytes)?;
+        }
+        let fonts =
+            self.origin_envelope.is_none() && exact_core_link::plan_uses_custom_fonts(&self.plan);
+        if fonts {
+            if let Some(json) = exact_core_link::serialize_custom_font_stacks(&self.plan) {
+                write("font-stacks.json", &json)?;
+            }
+        }
+        copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
+        self.resources.stage(contents)?;
+        let plist = render_plan_plist(
+            config,
+            fonts && dir.join("assets/fonts").is_dir(),
+            &self.plan,
+            &self.packages,
+            self.framed().then_some(&self.plan_digest),
+        )?;
+        fs::write(contents.join("Info.plist"), plist).map_err(|e| e.to_string())
+    }
+}
+
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
@@ -483,32 +530,22 @@ fn build_compiled(
     app_dir: &Path,
     mut config: MacosAppConfig,
     options: &MacosBuildOptions,
-    PresentedApp {
-        plan,
-        plan_bytes,
-        plan_digest,
-        origin_envelope,
-        packages,
-        resources,
-    }: PresentedApp,
+    compiled: PresentedApp,
     release: &ReleaseOptions<'_>,
     generation: Option<u64>,
     documents: Vec<(usize, String)>,
     mut decision: Option<(&Path, serde_json::Value)>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), String> {
+    let plan = &compiled.plan;
+    let origin = compiled.origin_envelope.as_deref();
+    let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    config.validate_workspace(&plan)?;
+    config.validate_workspace(plan)?;
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
-    let ibc = crate::calls::compile(
-        &plan,
-        app_dir,
-        &config,
-        origin_envelope.is_some(),
-        options.release,
-    )?;
+    let ibc = crate::calls::compile(plan, app_dir, &config, origin.is_some(), options.release)?;
     config.url_schemes = packages.url_schemes();
     let mut selected = select::select_with_modules(
-        &plan,
+        plan,
         &config,
         options.release,
         packages.local_views(),
@@ -518,7 +555,7 @@ fn build_compiled(
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package = crate::calls::store_package(app_dir, use_pack)?;
     }
-    if origin_envelope.is_some() {
+    if origin.is_some() {
         selected.origin = true;
         selected.archive_plan.ibex_carrier = false;
         selected.no_std = false;
@@ -533,22 +570,11 @@ fn build_compiled(
         selected.custom_fonts = false;
     }
 
-    let baked_vectors = if selected.vectors {
-        Some(exact_vector::bake_uikit(&plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
-    } else {
-        None
-    };
-    let font_stacks_json = if selected.custom_fonts && !selected.origin {
-        exact_core_link::serialize_custom_font_stacks(&plan)
-    } else {
-        None
-    };
-
     let mut out_dir = options
         .out_dir
         .clone()
         .unwrap_or_else(|| app_dir.join(".exact/build/macos"));
-    resources.check_output(&out_dir)?;
+    compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
     let work_dir = compiler_work_dir(&out_dir)?;
     if let Some(id) = generation {
@@ -571,7 +597,7 @@ fn build_compiled(
         app_dir,
         &mut delivery_header,
         &mut delivery_sources,
-        &packages,
+        packages,
     )
     .map_err(|e| format!("configure Mac updates: {e:?}"))?;
     if delivery_json.is_some() && selected.origin {
@@ -622,7 +648,7 @@ fn build_compiled(
         Shared { core: PathBuf, links: String },
     }
     let mut layers = None;
-    let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = &origin_envelope {
+    let (archive, origin_reg_h, origin_reg_swift) = if let Some(envelope) = origin {
         let (arc, rh, rs) = build_target_origin_archive_with_options(
             &work_dir,
             macos_target_triple(),
@@ -644,7 +670,7 @@ fn build_compiled(
             exact_core_link::emit_appkit
         };
         let mut links_source = emit(
-            &plan,
+            plan,
             selected.archive_plan.images,
             selected.archive_plan.tier2,
             selected.native_hints,
@@ -703,7 +729,7 @@ fn build_compiled(
 
     // 2. Write matching Scene.h / Scene.swift, Links.h / Links.swift, and Bridge.h.
     let ws = root();
-    let framed = plan_bytes.starts_with(crate::bundle_plan::MAGIC);
+    let framed = compiled.framed();
     let (mut links_h, mut links_swift) =
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
     links_h.push_str(&delivery_header);
@@ -851,38 +877,26 @@ fn build_compiled(
 
     drop(layers);
     let dsym_archive = if options.release {
-        let digest_prefix = &plan_digest[..plan_digest.len().min(12)];
+        let digest_prefix = &compiled.plan_digest[..12];
         let dsym_dir = stage_root.join(format!("{exec_name}-{digest_prefix}.app.dSYM"));
-        let _ = fs::remove_dir_all(&dsym_dir);
-        let dsym_out = Command::new("/usr/bin/dsymutil")
-            .arg(&stage_exec)
-            .arg("-o")
-            .arg(&dsym_dir)
-            .output()
-            .map_err(|e| format!("invoke dsymutil: {e}"))?;
-        if !dsym_out.status.success() || !dsym_dir.is_dir() {
-            return Err(format!(
-                "dsymutil failed ({}): {}",
-                dsym_out.status,
-                String::from_utf8_lossy(&dsym_out.stderr).trim()
-            ));
+        package::checked(
+            Command::new("/usr/bin/dsymutil")
+                .arg(&stage_exec)
+                .arg("-o")
+                .arg(&dsym_dir),
+            "dsymutil failed",
+        )?;
+        if !dsym_dir.is_dir() {
+            return Err("dsymutil produced no symbol bundle".into());
         }
         let zip_path = stage_root.join(format!("{exec_name}-{digest_prefix}.dSYM.zip"));
-        let _ = fs::remove_file(&zip_path);
-        let ditto = Command::new("/usr/bin/ditto")
-            .args(["-c", "-k", "--keepParent"])
-            .arg(&dsym_dir)
-            .arg(&zip_path)
-            .output()
-            .map_err(|e| format!("archive dSYM: {e}"))?;
-        let _ = fs::remove_dir_all(&dsym_dir);
-        if !ditto.status.success() {
-            return Err(format!(
-                "ditto dSYM archive failed ({}): {}",
-                ditto.status,
-                String::from_utf8_lossy(&ditto.stderr).trim()
-            ));
-        }
+        package::checked(
+            Command::new("/usr/bin/ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(&dsym_dir)
+                .arg(&zip_path),
+            "ditto dSYM archive failed",
+        )?;
         // Strip both DWARF debugging symbols (`-S`) and local symbols (`-x`) after `dsymutil`
         // extracts the sidecar bundle, checking exit status (`P13`, `LLP 1258.002` D3).
         let strip = Command::new("/usr/bin/strip")
@@ -901,17 +915,12 @@ fn build_compiled(
         None
     };
 
-    // 4. Write Resources (`plan.bin` or `origin.plan`, `vectors.bin`, `font-stacks.json`, `assets/`).
-    if let Some(envelope) = origin_envelope {
-        fs::write(resources_dir.join("origin.plan"), envelope).map_err(|e| e.to_string())?;
-    } else {
-        fs::write(resources_dir.join("plan.bin"), &plan_bytes).map_err(|e| e.to_string())?;
-    }
+    compiled.stage(app_dir, &contents_dir, &config, selected.vectors)?;
     delivery::record(
         &resources_dir,
         delivery_json.as_deref(),
         "plan.bin",
-        &plan_bytes,
+        &compiled.plan_bytes,
         ibc.as_deref(),
         None,
     )
@@ -919,49 +928,24 @@ fn build_compiled(
     if let Some(bytes) = &ibc {
         fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
     }
-    if let Some(vec_bytes) = baked_vectors {
-        fs::write(resources_dir.join("vectors.bin"), vec_bytes).map_err(|e| e.to_string())?;
-    }
-    if let Some(font_json) = font_stacks_json {
-        fs::write(resources_dir.join("font-stacks.json"), font_json).map_err(|e| e.to_string())?;
-    }
-    let assets_src = app_dir.join("assets");
-    if assets_src.is_dir() {
-        copy_dir_recursive(&assets_src, &resources_dir.join("assets"))?;
-    }
-    resources.stage(&contents_dir)?;
-    let has_bundled_fonts = selected.custom_fonts && resources_dir.join("assets/fonts").is_dir();
-    let plist_xml = render_plan_plist(
-        &config,
-        has_bundled_fonts,
-        &plan,
-        &packages,
-        framed.then_some(&plan_digest),
-    )?;
-    fs::write(contents_dir.join("Info.plist"), plist_xml).map_err(|e| e.to_string())?;
-
-    let mut hardened_runtime = false;
-    let signed = if !options.unsigned {
-        let mut sign_cmd = Command::new("/usr/bin/codesign");
-        let identity = options
-            .signing_identity
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+    let signed = !options.unsigned;
+    let identity = options
+        .signing_identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let hardened_runtime = signed && identity.is_some();
+    if signed {
+        let identity = identity.unwrap_or("-");
         exact_apple_tool::build::native_views::sign_frameworks(
             &contents_dir,
-            identity.unwrap_or("-"),
-            identity.is_some(),
+            identity,
+            hardened_runtime,
         )?;
-        if let Some(identity) = identity {
-            sign_cmd.args([
-                "--force",
-                "--options",
-                "runtime",
-                "--timestamp",
-                "--sign",
-                identity,
-            ]);
+        let mut sign_cmd = Command::new("/usr/bin/codesign");
+        sign_cmd.args(["--force", "--sign", identity]);
+        if hardened_runtime {
+            sign_cmd.args(["--options", "runtime", "--timestamp"]);
             if !packages.purposes.is_empty() {
                 let entitlements = local_work.join("ModuleEntitlements.plist");
                 fs::write(
@@ -971,17 +955,8 @@ fn build_compiled(
                 .map_err(|e| e.to_string())?;
                 sign_cmd.arg("--entitlements").arg(entitlements);
             }
-            hardened_runtime = true;
-        } else {
-            sign_cmd.args(["--force", "--sign", "-"]);
         }
         package::checked(sign_cmd.arg(&stage_bundle), "codesign failed")?;
-        true
-    } else {
-        false
-    };
-
-    if signed {
         package::verify(&stage_bundle)?;
     }
     if let Some(profile) = release.notary_profile {
@@ -1001,7 +976,7 @@ fn build_compiled(
         dsym_archive,
         executable_bytes,
         bundle_bytes,
-        plan_digest,
+        plan_digest: compiled.plan_digest,
     };
     let mut image = release
         .dmg
@@ -1136,7 +1111,7 @@ pub fn build_dev_generation_observing(
         .canonicalize()
         .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
 
-    let config = MacosAppConfig::load(&app_dir)?;
+    let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs).map_err(|e| e.to_string())?;
     let plan = &compiled.plan;
     let origin_envelope = &compiled.origin_envelope;
@@ -1169,14 +1144,8 @@ pub fn build_dev_generation_observing(
     let current = templates.join(".dynamic-template");
     let template_bundle = current.join("ExactDevHost.template.app");
     let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
-    // Prepare baked resources before mutating any destination bundle (`P13`).
-    let baked_vectors = if selection::native(plan, "Svg") {
-        Some(exact_vector::bake_uikit(plan).map_err(|e| format!("bake vectors.bin: {e}"))?)
-    } else {
-        None
-    };
-    let font_json = exact_core_link::serialize_custom_font_stacks(plan);
-
+    let vectors = selection::native(plan, "Svg");
+    config.name = "ExactDevHost".to_owned();
     let name = match generation {
         Some(id) => format!("ExactDevHost.app.gen-{id}"),
         None => "ExactDevHost.app".to_owned(),
@@ -1185,35 +1154,13 @@ pub fn build_dev_generation_observing(
     let prepare = || {
         let stage = package::private_stage(cache_dir, ".stage-dev-")?;
         let candidate_bundle = stage.path().join(&name);
-        let binaries = candidate_bundle.join("Contents/MacOS");
+        let contents = candidate_bundle.join("Contents");
+        let binaries = contents.join("MacOS");
         fs::create_dir_all(&binaries).map_err(|e| e.to_string())?;
         // Rust's macOS copy clones on APFS and falls back to a regular copy.
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
-        let res_dir = candidate_bundle.join("Contents/Resources");
-        fs::create_dir_all(&res_dir).map_err(|e| e.to_string())?;
-        fs::write(res_dir.join("plan.bin"), &compiled.plan_bytes).map_err(|e| e.to_string())?;
-        if let Some(vec_bytes) = &baked_vectors {
-            fs::write(res_dir.join("vectors.bin"), vec_bytes).map_err(|e| e.to_string())?;
-        }
-        if let Some(json) = &font_json {
-            fs::write(res_dir.join("font-stacks.json"), json).map_err(|e| e.to_string())?;
-        }
-        let assets_dst = res_dir.join("assets");
-        copy_dir_recursive(&app_dir.join("assets"), &assets_dst)?;
-        let mut stamped_cfg = config.clone();
-        stamped_cfg.name = "ExactDevHost".to_owned();
-        let has_bundled_fonts =
-            exact_core_link::plan_uses_custom_fonts(plan) && assets_dst.join("fonts").is_dir();
-        let framed = compiled.plan_bytes.starts_with(crate::bundle_plan::MAGIC);
-        let stamped_plist = render_plan_plist(
-            &stamped_cfg,
-            has_bundled_fonts,
-            plan,
-            &compiled.packages,
-            framed.then_some(&compiled.plan_digest),
-        )?;
-        fs::write(candidate_bundle.join("Contents/Info.plist"), stamped_plist)
-            .map_err(|e| e.to_string())?;
+        fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
+        compiled.stage(&app_dir, &contents, &config, vectors)?;
         package::checked(
             Command::new("/usr/bin/codesign")
                 .args(["--force", "--sign", "-"])
