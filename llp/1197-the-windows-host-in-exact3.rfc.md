@@ -2375,6 +2375,12 @@ composition or conversion target. Compare the count across replay so
 the host's own edits can advance the caret. Preserve the queue for
 reads, unchanged selections and refused replacements.
 
+Include the service change count in each saved input target. Two
+completed requests can move the caret and restore it before the host
+resumes. [Discard the pending drag, paste and queued typing](../host/windows/form/tests/desktop/actions.rs)
+even when the final selection matches. [Reject a split character](../host/windows/editor/tests/tsf.rs)
+if the two UTF-16 units arrived on opposite sides of these requests.
+
 [Test the draft](../host/windows/form/tests/desktop/reflow.rs) on a separate
 desktop. Paste a long paragraph, press Up and Home, then send two
 presses of an edit key in one message and type 🦊. Check Backspace and
@@ -4834,6 +4840,28 @@ tree and replaces identities on revision changes. It cannot establish
 incremental cost, stable identity for surviving nodes or Narrator support.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
+
+The private [Notes document](../apps/notes/document/app.contract) uses
+one fixed textarea. A build with `documents` can load a companion plan
+named after the executable. Only the path chosen at launch can supply
+the document. The plan has no file operations. Admit a regular UTF-8
+Markdown file of at most 16 MiB without nulls, or a new path. Reject
+another editor holding the same sidecar lock. Load the field before
+its first frame and retain its mount across saves.
+
+The [form worker](../host/windows/form/src/desktop/save.rs) starts a
+400 ms timer at the first unsaved edit. Further edits share the deadline.
+At the next opportunity, flush a sibling file, check the original content
+and replace the file. Keep a displaced version if it changed during
+replacement. A new file must still be absent. Only a successful write
+acknowledges the field revision. Finish queued input before closing.
+On failure, keep the draft available for copying and retry on close.
+Discard requires an explicit choice.
+
+[Check](../host/windows/form/tests/document.rs) Unicode edits, restart,
+a second writer, conflicting content and invalid input. A process exit
+can lose work since the last successful save. Collection storage, power
+loss and signed update qualification remain open.
 
 1. **Durable-storage gate and opt-in update store (`LLP 1172.014` E1, E9; `LLP 1115.004` D15):**
    - Qualify durable storage on Windows (atomic renames under antivirus/indexer locks, crash recovery) before enabling an update store.

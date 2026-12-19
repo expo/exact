@@ -569,6 +569,8 @@ On the iOS 27.2 Duo simulator, open `card-1016`, tap Info and leave Map selected
 
 The reference returned to the start. The port kept the reader at the end in both presentations. To distinguish restoration from following the end, repeat with a 69 point scroll. The inspector could show 33 points of travel. Folding restored all 69. Repeat once more and scroll back 26 points in the inspector. Both the sheet and inspector then showed 7 points of travel. A new choice supersedes the saved distance (LLP 1263.001 D1).
 
+On a 3× Duo simulator running iOS 27.2, start 69 points down the sheet and open a column with 49⅔ points of travel. Fold without scrolling and the sheet returns to 69. Repeat and scroll back one physical pixel in the column. The map starts six points below the list’s top in both the column and the returning sheet. Relative to the resting position of 55⅓ points, that retains 49⅓ points of scroll. Treating half a point as rounding restored 69 and put the map 13⅔ points above the top.
+
 The picker in the port measured 44 points high in both presentations, compared with 34.3 in the reference. Tap 21 points above and below the center of each segment before folding, in the sheet and after reopening. Each tap switched the visible list. These checks cover settled positions and touch targets on the simulator. They do not measure the transition on hardware.
 
 ### R83. Does the list move with the sheet?
@@ -827,6 +829,12 @@ The taller pane also enlarged the photo by 17 points. For this full-height galle
 On the SE simulator from R108, scroll to the last row. The badge toggle kept its 48 by 46 frame at (298, 605). The caption behind it filled a 196 by 66 rectangle at (238, 601). XCTest reported the button as unhittable. Dragging just that strip sideways by 200½ points restored the hit. Tapping the button's center worked in both positions.
 
 Order the existing automation entries using the window hit (LLP 1172.015). With the same app plan and bytecode, XCTest found one hittable toggle at launch, at the last row, after opening badges and after closing them. Check the button by identifier at each stop. This measures automation. The container test checks the accessibility list separately.
+
+### R110. Can AppKit observe the map in a release build?
+
+Search for Fuji in Landmarks and select Map. In a stripped release with conditional Swift runtime records, AppKit started tracking the scroll separator as the map entered the window. Objective-C could not find the class for the map subclass's metaclass and aborted. The development build opened the map.
+
+With LLP 1258.002 D3, the signed release opened both the main map and the map in Mount Fuji's Info pane. At 900 by 700, scroll the gallery by 435 points, resize to 390 by 550 and return. The gallery captures before and after matched byte for byte. Repeat the resize with Activities selected in Info. Those captures matched too. These checks cover settled content. They do not measure the animation between sizes.
 
 ## Confidence and exit criteria
 
