@@ -329,14 +329,7 @@ impl Session {
                 }
             }
             #[cfg(all(exact_native, exact_android_placement))]
-            {
-                touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
-                for removed in &rev.removals {
-                    if removed.table == Table::ScrollExtent as u32 {
-                        touched_scrolls.insert(removed.key as u32);
-                    }
-                }
-            }
+            touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
             let mut feedback = std::mem::take(&mut self.prev_quiet);
             for (&id, previous) in &mut feedback {
                 let current = self.scroll_feedback(id);
@@ -569,6 +562,8 @@ impl Session {
                     Some(Table::Authored) => MASK_GEOM,
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
+                    #[cfg(all(exact_native, exact_android_placement))]
+                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM

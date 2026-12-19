@@ -33,10 +33,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("Java_exact_android_WallClockNative_create", wall_clock),
         ("Java_exact_android_WallClockNative_refresh", wall_clock),
     ] {
-        let exported = symbols
-            .lines()
-            .filter_map(parse_nm_symbol_line)
-            .any(|(ty, symbol)| matches!(ty, 'T' | 'W') && symbol == name);
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        let exported = exports.any(|(ty, symbol)| matches!(ty, 'T' | 'W') && symbol == name);
         if exported != required {
             return Err(format!("JNI export {name} mismatch (required={required})"));
         }

@@ -7,9 +7,8 @@ impl Session {
     /// The mounted children can end before the list's trailing padding.
     pub(crate) fn list_extent_height(&self, id: u32) -> Option<f32> {
         self.engine.list_placement(id)?;
-        self.snapshot
-            .row::<ScrollExtent>(id)
-            .map(|(row, _)| row.height)
+        let (extent, _) = self.snapshot.row::<ScrollExtent>(id)?;
+        Some(extent.height)
     }
 
     /// Include the mount even before its first request. A drag on a start-aligned
@@ -30,15 +29,11 @@ impl Session {
             buf.extend_from_slice(&id.to_le_bytes());
             buf.extend_from_slice(&item.node.generation.to_le_bytes());
             if let Some((row, _)) = self.snapshot.row::<ScrollPlacement>(id) {
-                for word in [
-                    row.sequence,
-                    row.input_epoch,
-                    row.kind,
-                    row.run,
-                    row.total.to_bits(),
-                ] {
-                    buf.extend_from_slice(&word.to_le_bytes());
-                }
+                buf.extend_from_slice(&row.sequence.to_le_bytes());
+                buf.extend_from_slice(&row.input_epoch.to_le_bytes());
+                buf.extend_from_slice(&row.kind.to_le_bytes());
+                buf.extend_from_slice(&row.run.to_le_bytes());
+                buf.extend_from_slice(&row.total.to_le_bytes());
             } else {
                 buf.extend_from_slice(&0u32.to_le_bytes());
             }
