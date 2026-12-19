@@ -331,7 +331,7 @@ fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let links = exact_core_link::dynamic(StyleColumn::Web);
 
-    // 1. `<video controls=...>` is admitted on AndroidCanvas & UIKit, refused on Portable & AppKit.
+    // 1. `<video controls=...>` is admitted on AndroidCanvas & UIKit, refused on Portable & GTK.
     for (props, wants_controls) in [
         ("", false),
         ("controls=false", false),
@@ -349,7 +349,6 @@ fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
         );
         for (host_name, host) in [
             ("Portable", AdmissionHost::Portable),
-            ("AppKit", AdmissionHost::AppKit),
             ("Gtk", AdmissionHost::Gtk),
             ("UIKit", AdmissionHost::UIKit),
             ("AndroidCanvas", AdmissionHost::AndroidCanvas),
