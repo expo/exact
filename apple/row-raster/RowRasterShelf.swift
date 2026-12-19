@@ -19,20 +19,16 @@ public enum RowRasterNodeKind: UInt8, Sendable {
 /// Fail-closed eligibility input captured from one committed scene node.
 public struct RowRasterEligibilityInput: Sendable {
   public let kind: RowRasterNodeKind
-  public let hasDisqualifyingFlag: Bool
-  public let hasDisqualifyingSideTable: Bool
-  public let hasUnsupportedPaintOrTypography: Bool
+  public let hasDisqualifyingFlag, hasDisqualifyingSideTable, hasUnsupportedPaintOrTypography: Bool
 
   public init(
-    kind: RowRasterNodeKind,
-    hasDisqualifyingFlag: Bool = false,
-    hasDisqualifyingSideTable: Bool = false,
-    hasUnsupportedPaintOrTypography: Bool = false
+    kind: RowRasterNodeKind, hasDisqualifyingFlag: Bool = false,
+    hasDisqualifyingSideTable: Bool = false, hasUnsupportedPaintOrTypography: Bool = false
   ) {
-    self.kind = kind
-    self.hasDisqualifyingFlag = hasDisqualifyingFlag
-    self.hasDisqualifyingSideTable = hasDisqualifyingSideTable
-    self.hasUnsupportedPaintOrTypography = hasUnsupportedPaintOrTypography
+    (
+      self.kind, self.hasDisqualifyingFlag, self.hasDisqualifyingSideTable,
+      self.hasUnsupportedPaintOrTypography
+    ) = (kind, hasDisqualifyingFlag, hasDisqualifyingSideTable, hasUnsupportedPaintOrTypography)
   }
 }
 
@@ -77,27 +73,17 @@ public struct RowRasterKey: Hashable, Sendable {
 
 /// Host-local presentation stamp validating off-main completions (zero runner capability minting).
 public struct RowRasterStamp: Equatable, Sendable {
-  public let sessionId: UInt64
-  public let ownerEpoch: UInt64
-  public let jobId: UInt64
-  public let node: UInt32
-  public let nodeGeneration: UInt32
+  public let sessionId, ownerEpoch, jobId: UInt64
+  public let node, nodeGeneration: UInt32
   public let key: RowRasterKey
 
   public init(
-    sessionId: UInt64,
-    ownerEpoch: UInt64,
-    jobId: UInt64,
-    node: UInt32,
-    nodeGeneration: UInt32,
+    sessionId: UInt64, ownerEpoch: UInt64, jobId: UInt64, node: UInt32, nodeGeneration: UInt32,
     key: RowRasterKey
   ) {
-    self.sessionId = sessionId
-    self.ownerEpoch = ownerEpoch
-    self.jobId = jobId
-    self.node = node
-    self.nodeGeneration = nodeGeneration
-    self.key = key
+    (self.sessionId, self.ownerEpoch, self.jobId, self.node, self.nodeGeneration, self.key) = (
+      sessionId, ownerEpoch, jobId, node, nodeGeneration, key
+    )
   }
 }
 

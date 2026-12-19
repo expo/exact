@@ -5,16 +5,9 @@ import os
 
 /// Premultiplied sRGB color record for pure off-main painting (zero UIKit types).
 public struct RowRasterRGBA: Hashable, Sendable {
-  public let r: CGFloat
-  public let g: CGFloat
-  public let b: CGFloat
-  public let a: CGFloat
-
+  public let r, g, b, a: CGFloat
   public init(r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat = 1) {
-    self.r = r
-    self.g = g
-    self.b = b
-    self.a = a
+    (self.r, self.g, self.b, self.a) = (r, g, b, a)
   }
 }
 
@@ -29,91 +22,47 @@ public enum RowRasterImageContentMode: Int, Equatable, Sendable {
 public struct RowRasterBorderSide: Equatable, Sendable {
   public let width: CGFloat
   public let color: RowRasterRGBA?
-
   public init(width: CGFloat = 0, color: RowRasterRGBA? = nil) {
-    self.width = width
-    self.color = color
+    (self.width, self.color) = (width, color)
   }
 }
 
 /// Styled typography attributes captured from `Table::TextStyle` (`LLP 1250.002` D1).
 public struct RowRasterTextStyle: Equatable, Sendable {
-  public let weight: UInt32
-  public let italic: Bool
-  public let alignment: UInt8
-  public let clamp: UInt32
-  public let ellipsis: Bool
-  public let tabularNums: Bool
-  public let lineHeight: CGFloat?
-  public let rtl: Bool
-  public let monospace: Bool
+  public let weight, clamp: UInt32
+  public let italic, ellipsis, tabularNums, rtl, monospace: Bool
   /// CSS `WhiteSpace` enum ordinal matching `kernel/tables/schema.json`:
   /// `0 = normal`, `1 = pre-wrap`, `2 = nowrap`, `3 = pre-line`, `4 = pre`.
-  public let whiteSpace: UInt8
+  public let alignment, whiteSpace: UInt8
+  public let lineHeight: CGFloat?
 
   public init(
-    weight: UInt32 = 0,
-    italic: Bool = false,
-    alignment: UInt8 = 0,
-    clamp: UInt32 = 0,
-    ellipsis: Bool = false,
-    tabularNums: Bool = false,
-    lineHeight: CGFloat? = nil,
-    rtl: Bool = false,
-    monospace: Bool = false,
-    whiteSpace: UInt8 = 0
+    weight: UInt32 = 0, italic: Bool = false, alignment: UInt8 = 0, clamp: UInt32 = 0,
+    ellipsis: Bool = false, tabularNums: Bool = false, lineHeight: CGFloat? = nil,
+    rtl: Bool = false, monospace: Bool = false, whiteSpace: UInt8 = 0
   ) {
-    self.weight = weight
-    self.italic = italic
-    self.alignment = alignment
-    self.clamp = clamp
-    self.ellipsis = ellipsis
-    self.tabularNums = tabularNums
-    self.lineHeight = lineHeight
-    self.rtl = rtl
-    self.monospace = monospace
-    self.whiteSpace = whiteSpace
+    (self.weight, self.italic, self.alignment, self.clamp, self.ellipsis) = (
+      weight, italic, alignment, clamp, ellipsis
+    )
+    (self.tabularNums, self.lineHeight, self.rtl, self.monospace, self.whiteSpace) = (
+      tabularNums, lineHeight, rtl, monospace, whiteSpace
+    )
   }
 }
 
 /// Draw item inside an immutable `RowRasterSnapshot`.
 public enum RowRasterDrawItem: Sendable {
   case box(
-    rect: CGRect,
-    fill: RowRasterRGBA?,
-    borderColor: RowRasterRGBA?,
-    borderWidth: CGFloat,
-    cornerRadius: CGFloat
-  )
+    rect: CGRect, fill: RowRasterRGBA?, borderColor: RowRasterRGBA?, borderWidth: CGFloat,
+    cornerRadius: CGFloat)
   case styledBox(
-    rect: CGRect,
-    fill: RowRasterRGBA?,
-    top: RowRasterBorderSide,
-    right: RowRasterBorderSide,
-    bottom: RowRasterBorderSide,
-    left: RowRasterBorderSide,
-    cornerRadius: CGFloat
-  )
-  case text(
-    rect: CGRect,
-    text: String,
-    fontSize: CGFloat,
-    bold: Bool,
-    color: RowRasterRGBA
-  )
+    rect: CGRect, fill: RowRasterRGBA?, top: RowRasterBorderSide, right: RowRasterBorderSide,
+    bottom: RowRasterBorderSide, left: RowRasterBorderSide, cornerRadius: CGFloat)
+  case text(rect: CGRect, text: String, fontSize: CGFloat, bold: Bool, color: RowRasterRGBA)
   case styledText(
-    rect: CGRect,
-    text: String,
-    fontSize: CGFloat,
-    style: RowRasterTextStyle,
-    color: RowRasterRGBA
-  )
+    rect: CGRect, text: String, fontSize: CGFloat, style: RowRasterTextStyle, color: RowRasterRGBA)
   case image(
-    rect: CGRect,
-    cgImage: CGImage,
-    cornerRadius: CGFloat,
-    contentMode: RowRasterImageContentMode
-  )
+    rect: CGRect, cgImage: CGImage, cornerRadius: CGFloat, contentMode: RowRasterImageContentMode)
   case pushClip(rect: CGRect, cornerRadius: CGFloat)
   case popClip
 }
@@ -127,17 +76,11 @@ public struct RowRasterSnapshot: Sendable {
   public let items: [RowRasterDrawItem]
 
   public init(
-    key: RowRasterKey,
-    sizePt: CGSize,
-    scale: CGFloat,
-    isOpaque: Bool,
-    items: [RowRasterDrawItem]
+    key: RowRasterKey, sizePt: CGSize, scale: CGFloat, isOpaque: Bool, items: [RowRasterDrawItem]
   ) {
-    self.key = key
-    self.sizePt = sizePt
-    self.scale = scale
-    self.isOpaque = isOpaque
-    self.items = items
+    (self.key, self.sizePt, self.scale, self.isOpaque, self.items) = (
+      key, sizePt, scale, isOpaque, items
+    )
   }
 }
 
@@ -294,26 +237,20 @@ public enum RowRasterPainter {
   fileprivate static func makeAttributes(
     font: CTFont, color: CGColor?, paragraph: CTParagraphStyle?
   ) -> CFDictionary {
-    var keys: [UnsafeRawPointer?] = [
-      UnsafeRawPointer(Unmanaged.passUnretained(kCTFontAttributeName as AnyObject).toOpaque())
-    ]
-    var vals: [UnsafeRawPointer?] = [
-      UnsafeRawPointer(Unmanaged.passUnretained(font as AnyObject).toOpaque())
-    ]
+    @inline(__always) func ptr(_ o: AnyObject) -> UnsafeRawPointer? {
+      UnsafeRawPointer(Unmanaged.passUnretained(o).toOpaque())
+    }
+    var keys: [UnsafeRawPointer?] = [ptr(kCTFontAttributeName as AnyObject)]
+    var vals: [UnsafeRawPointer?] = [ptr(font)]
     if let color {
-      keys.append(
-        UnsafeRawPointer(
-          Unmanaged.passUnretained(kCTForegroundColorAttributeName as AnyObject).toOpaque()))
-      vals.append(UnsafeRawPointer(Unmanaged.passUnretained(color as AnyObject).toOpaque()))
+      keys.append(ptr(kCTForegroundColorAttributeName as AnyObject))
+      vals.append(ptr(color))
     }
     if let paragraph {
-      keys.append(
-        UnsafeRawPointer(
-          Unmanaged.passUnretained(kCTParagraphStyleAttributeName as AnyObject).toOpaque()))
-      vals.append(UnsafeRawPointer(Unmanaged.passUnretained(paragraph as AnyObject).toOpaque()))
+      keys.append(ptr(kCTParagraphStyleAttributeName as AnyObject))
+      vals.append(ptr(paragraph))
     }
-    var kcb = kCFTypeDictionaryKeyCallBacks
-    var vcb = kCFTypeDictionaryValueCallBacks
+    var (kcb, vcb) = (kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks)
     return CFDictionaryCreate(kCFAllocatorDefault, &keys, &vals, keys.count, &kcb, &vcb)!
   }
 
@@ -355,17 +292,9 @@ public enum RowRasterPainter {
     let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | alphaInfo.rawValue
     guard
       let context = CGContext(
-        data: nil,
-        width: widthPx,
-        height: heightPx,
-        bitsPerComponent: 8,
-        bytesPerRow: bytesPerRow,
-        space: colorSpace,
-        bitmapInfo: bitmapInfo
-      )
-    else {
-      return nil
-    }
+        data: nil, width: widthPx, height: heightPx, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+        space: colorSpace, bitmapInfo: bitmapInfo)
+    else { return nil }
     if !snapshot.isOpaque {
       context.clear(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
     }
@@ -447,16 +376,9 @@ public enum RowRasterPainter {
   }
 
   private static func drawStyledBox(
-    in context: CGContext,
-    rect: CGRect,
-    fill: RowRasterRGBA?,
-    top: RowRasterBorderSide,
-    right: RowRasterBorderSide,
-    bottom: RowRasterBorderSide,
-    left: RowRasterBorderSide,
-    cornerRadius: CGFloat,
-    colorSpace: CGColorSpace,
-    cache: RowRasterRenderCache?,
+    in context: CGContext, rect: CGRect, fill: RowRasterRGBA?, top: RowRasterBorderSide,
+    right: RowRasterBorderSide, bottom: RowRasterBorderSide, left: RowRasterBorderSide,
+    cornerRadius: CGFloat, colorSpace: CGColorSpace, cache: RowRasterRenderCache?,
     scratch: inout LocalScratch
   ) {
     guard rect.width > 0, rect.height > 0 else { return }
@@ -551,37 +473,23 @@ public enum RowRasterPainter {
       let hi = min(8, lo + 1)
       weightTrait = weightStops[lo] + (weightStops[hi] - weightStops[lo]) * (p - CGFloat(lo))
     }
-    let base: CTFont?
-    if style.monospace {
-      base =
-        CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil)
-        ?? CTFontCreateUIFontForLanguage(.system, size, nil)
-    } else {
-      base = CTFontCreateUIFontForLanguage(.system, size, nil)
-    }
+    let base =
+      (style.monospace ? CTFontCreateUIFontForLanguage(.userFixedPitch, size, nil) : nil)
+      ?? CTFontCreateUIFontForLanguage(.system, size, nil)
     guard let base else { return nil }
-    if weightTrait == 0 && !style.italic && !style.tabularNums {
-      return base
-    }
+    if weightTrait == 0 && !style.italic && !style.tabularNums { return base }
     var traits: [CFString: Any] = [:]
-    if weightTrait != 0 {
-      traits[kCTFontWeightTrait] = weightTrait
-    }
-    if style.italic {
-      traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue
-    }
-    var attrs: [CFString: Any] = [:]
-    if !traits.isEmpty {
-      attrs[kCTFontTraitsAttribute] = traits
-    }
+    if weightTrait != 0 { traits[kCTFontWeightTrait] = weightTrait }
+    if style.italic { traits[kCTFontSymbolicTrait] = CTFontSymbolicTraits.traitItalic.rawValue }
+    var attrs: [CFString: Any] = traits.isEmpty ? [:] : [kCTFontTraitsAttribute: traits]
     if style.tabularNums {
-      let feat: [[CFString: Any]] = [
+      attrs[kCTFontFeatureSettingsAttribute] = [
         [kCTFontFeatureTypeIdentifierKey: 6, kCTFontFeatureSelectorIdentifierKey: 0]
+          as [CFString: Any]
       ]
-      attrs[kCTFontFeatureSettingsAttribute] = feat
     }
-    let desc = CTFontDescriptorCreateWithAttributes(attrs as CFDictionary)
-    return CTFontCreateCopyWithAttributes(base, size, nil, desc)
+    return CTFontCreateCopyWithAttributes(
+      base, size, nil, CTFontDescriptorCreateWithAttributes(attrs as CFDictionary))
   }
 
   fileprivate static func buildParagraphStyle(_ style: RowRasterTextStyle) -> CTParagraphStyle {
@@ -594,8 +502,7 @@ public enum RowRasterPainter {
     default: ctAlign = .natural
     }
     var baseDir: CTWritingDirection = style.rtl ? .rightToLeft : .natural
-    var minLH: CGFloat = style.lineHeight ?? 0
-    var maxLH: CGFloat = style.lineHeight ?? 0
+    var (minLH, maxLH): (CGFloat, CGFloat) = (style.lineHeight ?? 0, style.lineHeight ?? 0)
     return withUnsafePointer(to: &ctAlign) { alignPtr in
       withUnsafePointer(to: &baseDir) { dirPtr in
         withUnsafePointer(to: &minLH) { minPtr in
@@ -608,12 +515,11 @@ public enum RowRasterPainter {
                 value: dirPtr),
             ]
             if style.lineHeight != nil {
+              let sz = MemoryLayout<CGFloat>.size
               settings.append(
-                CTParagraphStyleSetting(
-                  spec: .minimumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: minPtr))
+                CTParagraphStyleSetting(spec: .minimumLineHeight, valueSize: sz, value: minPtr))
               settings.append(
-                CTParagraphStyleSetting(
-                  spec: .maximumLineHeight, valueSize: MemoryLayout<CGFloat>.size, value: maxPtr))
+                CTParagraphStyleSetting(spec: .maximumLineHeight, valueSize: sz, value: maxPtr))
             }
             return CTParagraphStyleCreate(settings, settings.count)
           }
@@ -715,15 +621,9 @@ public enum RowRasterPainter {
   }
 
   private static func drawStyledText(
-    in context: CGContext,
-    rect: CGRect,
-    text rawText: String,
-    fontSize: CGFloat,
-    style: RowRasterTextStyle,
-    color: RowRasterRGBA,
-    colorSpace: CGColorSpace,
-    cache: RowRasterRenderCache?,
-    scratch: inout LocalScratch
+    in context: CGContext, rect: CGRect, text rawText: String, fontSize: CGFloat,
+    style: RowRasterTextStyle, color: RowRasterRGBA, colorSpace: CGColorSpace,
+    cache: RowRasterRenderCache?, scratch: inout LocalScratch
   ) {
     let text = normalizeWhitespace(rawText, whiteSpace: style.whiteSpace)
     guard !text.isEmpty else { return }
@@ -888,27 +788,20 @@ public enum RowRasterPainter {
   }
 
   private static func drawImage(
-    in context: CGContext,
-    rect: CGRect,
-    cgImage: CGImage,
-    cornerRadius: CGFloat,
+    in context: CGContext, rect: CGRect, cgImage: CGImage, cornerRadius: CGFloat,
     contentMode: RowRasterImageContentMode
   ) {
     let dest: CGRect
     if contentMode == .fill {
       dest = rect
     } else {
-      let srcW = CGFloat(cgImage.width)
-      let srcH = CGFloat(cgImage.height)
+      let (srcW, srcH) = (CGFloat(cgImage.width), CGFloat(cgImage.height))
       let scale =
         contentMode == .aspectFit
-        ? min(rect.width / srcW, rect.height / srcH)
-        : max(rect.width / srcW, rect.height / srcH)
-      let w = srcW * scale
-      let h = srcH * scale
+        ? min(rect.width / srcW, rect.height / srcH) : max(rect.width / srcW, rect.height / srcH)
+      let (w, h) = (srcW * scale, srcH * scale)
       dest = CGRect(
-        x: rect.minX + (rect.width - w) * 0.5,
-        y: rect.minY + (rect.height - h) * 0.5,
+        x: rect.minX + (rect.width - w) * 0.5, y: rect.minY + (rect.height - h) * 0.5,
         width: w, height: h)
     }
     context.saveGState()
