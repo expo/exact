@@ -1173,3 +1173,56 @@ export async function offline() {
     rmSync(app, { recursive: true, force: true });
   }
 }, 30000);
+
+test('a pull at the scroll origin refreshes once and waits for the app to finish', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-refresh-'));
+  let browser;
+  try {
+    copyFileSync('apps/hello/app.json', join(app, 'app.json'));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state busy = false
+  state count = 0
+  action reload:
+    count = count + 1
+    busy = true
+  action done:
+    busy = false
+  view:
+    column:
+      scroll refresh=reload refreshing=busy height=200:
+        text \`Refresh \${count}\` height=500
+      button "Done" press=done
+`);
+    browser = await suiteBrowser();
+    const page = await publishedPage(app, join(app, 'site'), browser);
+    const list = page.locator('[data-exact-refreshing]');
+    const pull = (dy, options = {}) => list.evaluate((el, {dy, dx = 0, y = 0, cancel = false}) => {
+      el.scrollTop = y;
+      if (el.scrollTop !== y) throw Error('fixture does not scroll');
+      const target = el.firstElementChild;
+      function send(name, x, y) {
+        const touch = new Touch({identifier: 2, target, clientX: x, clientY: y});
+        const touches = name === 'touchstart' || name === 'touchmove' ? [touch] : [];
+        target.dispatchEvent(new TouchEvent(name, {bubbles: true, cancelable: true, touches, changedTouches: [touch]}));
+      }
+      send('touchstart', 20, 20);
+      send('touchmove', 20 + dx, 20 + dy);
+      send(cancel ? 'touchcancel' : 'touchend', 20 + dx, 20 + dy);
+    }, {dy, ...options});
+    await pull(100, {y: 50});
+    await pull(100, {dx: 140});
+    await pull(20);
+    await pull(100, {cancel: true});
+    expect(await list.textContent()).toBe('Refresh 0');
+    await pull(100);
+    await pull(100);
+    expect(await list.textContent()).toBe('Refresh 1');
+    expect(await list.getAttribute('data-exact-refreshing')).toBe('true');
+    await page.getByText('Done').click();
+    await pull(100);
+    expect(await list.textContent()).toBe('Refresh 2');
+  } finally {
+    await browser?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);

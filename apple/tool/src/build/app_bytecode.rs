@@ -4,7 +4,7 @@ use exact_js_ts_build::{app_bytecode, BuildMode};
 use exact_plan::Plan;
 use std::{fs, path::Path};
 
-/// Neither origin archive can answer an app source, even with precompiled bytecode.
+/// Refuse unbound app calls and loose sidecars on collection builds.
 pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
     let refusal = |reason: String, remedy: &str, range: Option<Range>| {
         let mut finding =
@@ -24,14 +24,14 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });
         findings.push(refusal(
-            format!("The app source `{name}` needs `app.ibc`. iOS origin and account-origin products do not carry `app.ibc` yet."),
+            format!("The app source `{name}` needs `app.ibc`. An iOS account collection needs app.ts beside app.contract."),
             "Remove the call or build without an origin collection to use app sources.",
             range,
         ));
     }
     if map.compiled_app_root().join("app.ibc").is_file() {
         findings.push(refusal(
-            "iOS origin and account-origin products do not carry bundled `app.ibc`.".into(),
+            "An iOS collection cannot use a loose `app.ibc`.".into(),
             "Remove `app.ibc` or build without an origin collection.",
             None,
         ));

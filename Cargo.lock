@@ -1278,6 +1278,8 @@ dependencies = [
  "exact-auth-oauth",
  "exact-auth-test-idp",
  "exact-engine-api",
+ "exact-js-ibex",
+ "exact-js-ibex-compile",
  "exact-plan",
  "exact-scene",
  "exact-secrets",
@@ -1528,6 +1530,7 @@ dependencies = [
  "exact-pkg-background",
  "exact-pkg-clipboard",
  "exact-pkg-media",
+ "exact-pkg-notifications",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -3433,6 +3436,7 @@ dependencies = [
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
+ "exact-js-value",
  "exact-kernel-style",
  "exact-location",
  "exact-op",
@@ -3457,6 +3461,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]

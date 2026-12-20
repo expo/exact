@@ -49,93 +49,65 @@ pub(crate) fn can_share_class(plan: &Plan, site: NodesId, census: &crate::census
         && !(census.split_regions && crate::active::in_region(plan, plan.node(site)))
 }
 
-/// Whether all style bindings on `site` are compile-time static literals (safe for
-/// 1:1 SSR HTML and JS `row.attrs` class hoisting without dynamic style mismatch).
-pub(crate) fn can_hoist_site(
-    plan: &Plan,
-    site: usize,
-    tag: &str,
-    pointer: &viewport_pointer::Sheet,
-) -> bool {
-    let node = plan.node(NodesId(site as u32));
-    for id in node.bindings.iter() {
-        let b = plan.binding(id);
-        if b.kind != BindingKind::Style {
-            continue;
-        }
-        if crate::mode::pin(&b) {
-            continue;
-        }
-        if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
-            continue;
-        }
-        if pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag) {
-            return false;
-        }
-        if !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)) {
-            return false;
-        }
-    }
-    true
+#[derive(PartialEq)]
+pub(crate) enum Hoist {
+    None,
+    Site,
+    Prefix,
 }
 
-/// Whether `site`'s static CSS prefix can be hoisted to a `.e<id>` class while keeping
-/// its dynamic style declarations in inline `style="..."`.
-pub(crate) fn can_hoist_prefix(
+/// The animation shorthand resets both longhands. Keep them in the ordered
+/// suffix when the shorthand can change or development keeps source order.
+pub(crate) fn follows_animation(plan: &Plan, site: usize, style: StyleId) -> bool {
+    matches!(style, StyleId::AnimationTimeline | StyleId::AnimationRange)
+        && crate::mode::style(plan, &plan.node(NodesId(site as u32)), StyleId::Animation)
+            .is_some_and(|b| {
+                plan.facts.development || !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+            })
+}
+
+/// Compute the same class boundary for initial HTML and live templates.
+/// Even omitted rows can prevent a shorthand from absorbing a live edge.
+pub(crate) fn class_split(
     plan: &Plan,
     site: usize,
     tag: &str,
     pointer: &viewport_pointer::Sheet,
-) -> bool {
-    if crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1 {
-        return false;
-    }
-    let mut has_dynamic = false;
+) -> (BTreeSet<StyleId>, Hoist) {
+    let mut excluded = BTreeSet::new();
+    let mut hoist = Hoist::Site;
     let node = plan.node(NodesId(site as u32));
     for id in node.bindings.iter() {
         let b = plan.binding(id);
         if b.kind != BindingKind::Style || crate::mode::pin(&b) {
             continue;
         }
-        if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
-            continue;
-        }
-        if pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag) {
-            return false;
-        }
-        if !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)) {
-            has_dynamic = true;
-        }
-    }
-    has_dynamic
-}
-
-/// Return the set of `StyleId`s that are dynamic or pointer-owned on `site` and
-/// must never be folded into a 4-edge shorthand.
-pub(crate) fn dynamic_style_ids(
-    plan: &Plan,
-    site: usize,
-    tag: &str,
-    pointer: &viewport_pointer::Sheet,
-) -> BTreeSet<StyleId> {
-    let mut out = BTreeSet::new();
-    let node = plan.node(NodesId(site as u32));
-    for id in node.bindings.iter() {
-        let b = plan.binding(id);
-        if b.kind != BindingKind::Style || crate::mode::pin(&b) {
-            continue;
-        }
-        let Some(sid) = StyleId::from_bit(b.id as u32) else {
+        let Some(style) = StyleId::from_bit(b.id.into()) else {
             continue;
         };
-        if pointer.binding(id.0)
-            || crate::resource::link_color(plan, &b, tag)
-            || !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+        let separate = pointer.binding(id.0) || crate::resource::link_color(plan, &b, tag);
+        if !separate
+            && exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+            && !follows_animation(plan, site, style)
         {
-            out.insert(sid);
+            continue;
+        }
+        excluded.insert(style);
+        if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
+            continue;
+        }
+        if separate {
+            hoist = Hoist::None;
+        } else if hoist == Hoist::Site {
+            hoist = Hoist::Prefix;
         }
     }
-    out
+    if hoist == Hoist::Prefix
+        && (crate::mode::retained(plan) || exact_plan_kernel_helpers::bridge::tuples(plan) > 1)
+    {
+        hoist = Hoist::None;
+    }
+    (excluded, hoist)
 }
 
 fn split_declarations(css: &str) -> Vec<(&str, &str)> {
@@ -336,6 +308,9 @@ pub(crate) struct Sheet {
     current_doc: usize,
     index: BTreeMap<String, usize>,
     entries: Vec<Entry>,
+    /// Token ids from sheets projected on other threads (`merge`).
+    base: usize,
+    aliases: BTreeMap<usize, usize>,
 }
 
 impl Sheet {
@@ -391,6 +366,48 @@ impl Sheet {
         self.current_doc += 1;
     }
 
+    /// Reserve four high bits for up to eight workers and the publication.
+    /// A vector of entries spans fewer than the remaining bits can address.
+    pub(crate) fn for_thread(&self, index: usize) -> Self {
+        Self {
+            enabled: self.enabled,
+            mark: self.mark,
+            slot: self.slot.clone(),
+            base: (index + 1) << (usize::BITS - 4),
+            ..Self::default()
+        }
+    }
+
+    /// Adds the entries of a sheet projected on another thread, whose documents
+    /// follow `doc_offset` documents, so its tokens resolve without rewriting.
+    pub(crate) fn merge(&mut self, other: Self, doc_offset: usize) {
+        self.enabled &= other.enabled;
+        for (local, entry) in other.entries.into_iter().enumerate() {
+            let docs = entry.docs.iter().map(|doc| doc_offset + doc);
+            let id = match self.index.get(&entry.css) {
+                Some(&id) => {
+                    self.entries[id].uses += entry.uses;
+                    self.entries[id].docs.extend(docs);
+                    id
+                }
+                None => {
+                    self.index.insert(entry.css.clone(), self.entries.len());
+                    self.entries.push(Entry {
+                        docs: docs.collect(),
+                        ..entry
+                    });
+                    self.entries.len() - 1
+                }
+            };
+            self.aliases.insert(other.base + local, id);
+        }
+        self.current_doc = self.current_doc.max(doc_offset + other.current_doc);
+    }
+
+    fn entry_id(&self, token: usize) -> usize {
+        self.aliases.get(&token).copied().unwrap_or(token)
+    }
+
     fn intern(&mut self, css: &str) -> Option<usize> {
         if !self.enabled
             || css.is_empty()
@@ -404,7 +421,7 @@ impl Sheet {
                 self.entries[id].uses += 1;
                 self.entries[id].docs.insert(self.current_doc);
             }
-            return Some(id);
+            return Some(self.base + id);
         }
         if self.finalized {
             return None;
@@ -419,7 +436,7 @@ impl Sheet {
             class_name: None,
         });
         self.index.insert(css.to_owned(), id);
-        Some(id)
+        Some(self.base + id)
     }
 
     pub(crate) fn html_attr(&mut self, css: &str) -> String {
@@ -542,10 +559,10 @@ impl Sheet {
                 .first()
                 .and_then(|p| serde_json::from_str::<String>(p).ok())
                 .unwrap_or_default();
-            let excluded = dynamic_style_ids(plan, id, tag, &census.pointer);
+            let (excluded, hoist) = class_split(plan, id, tag, &census.pointer);
             let normalized = normalize_css(&prefix_str, &body_str, &excluded);
             let share = can_share_class(plan, NodesId(id as u32), census);
-            if live_styles.is_empty() && share && can_hoist_site(plan, id, tag, &census.pointer) {
+            if live_styles.is_empty() && share && hoist == Hoist::Site {
                 if !normalized.is_empty() {
                     attrs.push(
                         census
@@ -556,7 +573,7 @@ impl Sheet {
             } else if !live_styles.is_empty()
                 && !normalized.is_empty()
                 && share
-                && can_hoist_prefix(plan, id, tag, &census.pointer)
+                && hoist == Hoist::Prefix
             {
                 let live = fold_js_style_parts(live_styles);
                 let prefix_tok = census
@@ -616,7 +633,7 @@ impl Sheet {
     }
 
     fn tokens<'a>(
-        &self,
+        &'a self,
         text: &'a str,
     ) -> impl Iterator<Item = (std::ops::Range<usize>, u8, usize)> + 'a {
         let mut marks = text.match_indices(self.mark);
@@ -629,7 +646,7 @@ impl Sheet {
             let kind @ (b'H' | b'J' | b'P' | b'Q') = *token.as_bytes().first()? else {
                 return None;
             };
-            Some((range, kind, token[1..].parse().ok()?))
+            Some((range, kind, self.entry_id(token[1..].parse().ok()?)))
         })
     }
 

@@ -126,6 +126,49 @@ In Contract, gate a derived request on `!pending(input) && !failed(input)`.
 This lets an empty file reach the script once the read succeeds.
 Use `refresh` on the failed resource to retry the same arguments.
 
+## Ask a local model
+
+Build [Local Chat](../../apps/local-chat/app.contract) to send a single
+question to Ollama on this PC.
+
+```powershell
+cargo build --release -p exact-windows --features local-chat --bin exact-local-chat
+.\target\release\exact-local-chat.exe
+```
+
+Start Ollama separately. Choose **Connect** to request its
+[model list](https://docs.ollama.com/api/tags). Any program
+listening on 127.0.0.1 port 11434 can answer. Choose a service
+and model you trust before sharing text.
+
+Choose a model, write a message and select **Review**. Check the
+model name, port and message. **Send once** submits that question
+without conversation history. A change in the editor cancels
+review. The editor keeps the draft while the reply arrives.
+Ctrl+A selects the draft for replacement. Each question starts
+a new exchange. Closing the window discards the exchange.
+
+A slow model can exceed the 15-second request limit. If the app
+cannot confirm a complete reply, the service may have received
+your message. Only review and send again if you want another request.
+
+### Declare a local request
+
+Enable `loopback` for a fixed GET. Declare a no-argument source and
+call it from a button using `send`. Give `LocalGet` the same URL
+and the packaged app.json with an exact `net.fetch` origin grant.
+Use 127.0.0.1, an explicit decimal port and path segments made of
+ASCII letters, digits, hyphens or underscores.
+
+For a transient question, enable `local-form`. Put a permanent
+input or textarea in the view. Give [LocalForm](chat/local.rs)
+the read endpoint and one distinct POST URL on the same origin.
+Declare `body json` with typed parameters. Keep encoded requests
+within 64 KiB and responses within 8 MiB. A single press can start
+one exchange while the window is idle. The host refuses automatic
+loads, query strings, credentials and custom headers. It cannot
+recover or replay a submission after interruption.
+
 ## Read a conversation offline
 
 Build [Chat history](../../apps/chat/app.contract) with the same TypeScript
@@ -225,6 +268,11 @@ the destination **B2:B3** below the grid. Choose **Apply 2 cells**.
 Undo restores both quantities. A blank cell clears the old value.
 Sheet keeps formula references exactly as entered.
 Apply stays disabled when the whole destination matches the draft.
+
+You can also select the destination first. Select B3, hold Shift
+and press Up. The same two values fill B2 and B3 from top to bottom.
+The draft must have exactly as many rows and columns as the selection.
+Press Escape to return to one starting cell.
 
 Paste a rectangle that fits in the grid. Each row needs the same
 number of columns. One final line break ends the last row. The
@@ -330,7 +378,14 @@ From the keyboard, select the file with the arrows, press Tab to reach
 **Preview** and press Enter. Escape or **Hide** closes the preview.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
-Only the preview command requests file contents.
+
+Choose **Photos** to see up to four pictures from the filtered page.
+Start at a selected picture or the first match. Use Left and Right
+to select a picture, then Enter to preview it. Page Up and Page Down
+switch groups. Escape closes the preview, then returns to the list
+at the selected file. Changing the filter also closes Photos.
+An unavailable picture keeps its name and place. Choose **Preview**
+to try reading it again. Files skips offline data in a chosen folder.
 
 To support a single image preview in a packaged app, enable
 `picture-preview`. Give each window a [PicturePreview](src/picture.rs)
@@ -342,6 +397,15 @@ Bind the key to one `image` with explicit dimensions and
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
 when reopening the preview.
+
+For groups of up to four thumbnails, call `begin_thumbnails` with
+`Answer::key()` before dispatch. On the serial worker, call
+`thumbnails` with the same key, distinct file IDs and a function
+that checks the grant and limits each read to 8 MiB. The reply lists
+sources in order. Show a fallback for an empty source. Set
+`Calls::cancellable` to true and forward retired keys to
+`cancel_thumbnails`. Pass `None` on close. See the
+[Files worker](files/main.rs) and [view](../../apps/files/app.contract).
 
 For embedded pictures, enable `embedded-pictures` and declare a native
 source in the [document binding](script_file.rs). Use
@@ -436,11 +500,13 @@ Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.
 
-If a save fails, automatic saving pauses. Copy the draft to a safe
-place. After resolving a file lock, press Ctrl+S to retry. A successful
-save resumes automatic saving. If another program changed the file,
-the editor refuses to overwrite it. Closing retries the save and asks
-before discarding unsaved text.
+If a save fails, automatic saving pauses. Choose **Yes** to save
+under a new name. Pick an unused Markdown path. After saving, the
+window shows the new name and automatic saving continues there.
+Choose **No** to keep editing the draft. Press Ctrl+S to retry
+after resolving a file lock. If another program changed the file,
+the editor refuses to overwrite it. Closing retries the save and
+asks before discarding unsaved text.
 An interruption can lose changes since the last save. The document
 preview works offline and independently of the Notes account.
 
@@ -1453,10 +1519,11 @@ cargo test -p exact-windows-form --test mixed seeded_japanese -- --ignored
 
 Run the emoji picker check alone on an unlocked Windows 11 test desktop
 at 100% scale with the US English keyboard active. Leave the keyboard
-idle. The test opens the system picker with Windows + period and selects
-the Emoji tab. It searches for a fox and invokes the 🦊 item through UI
-Automation. It replaces a selection, checks undo and redo, then repeats
-with a shorter field limit. Windows can add the fox to recent emoji.
+idle. The test opens the system picker with Windows + period and searches
+for `fox` in the first pane. It selects 🦊 through UI Automation and checks
+that the emoji replaces the selection. It checks undo and redo at the
+length limit and rollback one unit over. Windows can add the fox to recent
+emoji.
 
 ```powershell
 cargo test -p exact-windows --test emoji -- --ignored

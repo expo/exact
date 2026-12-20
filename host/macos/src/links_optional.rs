@@ -180,7 +180,7 @@ func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrol
             };
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
-                 typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; } ExactWindowFrames;\n"
+                 typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; } ExactWindowFrames;\n"
             );
             header.push_str(&format!(
                 "int32_t {prefix}{entry}(void *, float, float, float, ExactSafeAreaInsets, bool, ExactSafeAreaInsets, bool, ExactSafeAreaInsets, const ExactWindowFrames *{flags});\n"
@@ -512,13 +512,14 @@ func macScrollDocumentNode(_ view: NSView) -> UInt32? {
 @MainActor func deferAppScrollOrder(_ parent: NSView, _ desired: [NSView]) -> Bool {
   macCoreOffMain && (parent as? FlippedDocumentView)?.deferOrder(desired) == true
 }
-func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
+@MainActor func configureMacScrollView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ axHidden: Bool) -> Bool {
   guard let scroll = view as? SceneScrollView else { return false }
   scroll.host = host
   let extent: ExactSceneScrollExtent? = snapshot.row(id, .scrollextent)
   scroll.reportAxis = extent?.report_axis ?? 0
 "#,
         );
+        swift_sources!(swift; selected.refresh => ["  MacRefreshControl.sync(scroll, id, snapshot)\n"]);
         swift_sources!(swift; selected.scroll_policy => [r#"  let policy: ExactSceneScrollPolicy? = snapshot.row(id, .scrollpolicy)
   scroll.setScrollPolicy(policy.map { row in
     MacScrollPolicy(

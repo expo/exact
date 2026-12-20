@@ -55,6 +55,9 @@ fn seeded_navigation_hooks_refuse_missing_and_duplicate_anchors() {
     for anchor in [
         "/*action*/",
         "/*owner*/",
+        "/*native-link*/",
+        "/*raw-hash*/",
+        "/*stack-hash*/",
         "/*listener*/",
         "/*startup*/",
         "/*fragment*/\n",
@@ -489,4 +492,9 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
         routes_rs.contains("document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal')"),
         "embedded routeArrive must check host top-layer dialog:modal before focusing background pane"
     );
+}
+
+#[test]
+fn seeded_workspace_tables_agree_on_canonical_paths() {
+    codec::tests::check_workspace_tables(false);
 }

@@ -227,8 +227,8 @@ fn resolve_packages(
         .into_values()
         .filter(|id| id.starts_with("local/"))
     {
-        let mut provider =
-            local::apple_provider(app, target, plan, id, &root(), exact_pkg_media::schema)?;
+        let schemas = (exact_pkg_media::schema, exact_pkg_notifications::schema);
+        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID
@@ -252,8 +252,11 @@ fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut bindings =
-            codegen::generate_swift6(&schema, &schema.slices[0].name, "ExactModules")?.content;
+        let mut bindings = String::new();
+        for slice in &schema.slices {
+            bindings
+                .push_str(&codegen::generate_swift6(&schema, &slice.name, "ExactModules")?.content);
+        }
         bindings.push_str("import Foundation\nimport ExactAppModules\n");
         writeln!(
             bindings,
@@ -479,6 +482,12 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(in crate::build) fn push_notifications(&self) -> bool {
+        self.operations
+            .iter()
+            .any(|op| op.module == "ExactNotifications" && op.name == "subscribePush")
+    }
+
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {
         self.providers.iter().any(|p| p.module == name)
     }
