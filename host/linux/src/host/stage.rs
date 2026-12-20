@@ -57,6 +57,23 @@ where
         Ok(host)
     }
 
+    #[cfg(feature = "desktop-audio")]
+    pub fn audio_event(
+        &mut self,
+        track: &crate::AudioTrack,
+        event: crate::AudioEvent,
+    ) -> Result<(), String> {
+        self.engine.audio_event(track, event)?;
+        self.settle()
+    }
+
+    /// Receive committed writes from the first turn of a press.
+    /// The embedding must still verify its grant and foreground window.
+    #[cfg(feature = "copy-output")]
+    pub fn on_copy(&mut self, write: impl Fn(&str) + 'static) {
+        self.copy = Some(Box::new(write));
+    }
+
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {
         let field = self.focus.filter(|&focus| self.editable(focus));
         let ring = self.focus.filter(|_| self.ring).or(field);
