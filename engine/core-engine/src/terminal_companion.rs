@@ -161,6 +161,10 @@ pub struct TerminalNodeMeta {
     pub preferences: Option<Box<FieldPreferences>>,
     pub destructive: bool,
     pub popover: Option<Box<terminal_menus::Popover>>,
+    #[cfg(feature = "shortcut-menu")]
+    pub context_popover: Option<String>,
+    #[cfg(feature = "shortcut-menu")]
+    pub auto_menu: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -348,6 +352,12 @@ fn carried_metadata(row: &TextNode, meta: &mut TerminalNodeMeta) -> bool {
         return false;
     }
     meta.controls = carried_str(row, PropId::AccessibilityControls);
+    #[cfg(feature = "shortcut-menu")]
+    {
+        meta.context_popover = carried_str(row, PropId::ContextPopover);
+        meta.auto_menu = row.properties.has_role_token("menu")
+            && carried_str(row, PropId::Popover).as_deref() == Some("auto");
+    }
     meta.live = carried_str(row, PropId::AccessibilityLive);
     meta.dataset = carried_str(row, PropId::Dataset);
     meta.height_drag = carried_str(row, PropId::HeightDragFor).is_some();
@@ -693,6 +703,18 @@ where
         modal_node: Option<u32>,
         chord: &str,
     ) -> Result<bool, String> {
+        self.dispatch_display_key(node, modal_node, chord, None)
+    }
+
+    /// Desktop input has a key name, separate Shift, Control, Alt and Meta
+    /// states, and a repeat flag. A terminal supplies one encoded chord.
+    pub fn dispatch_display_key(
+        &mut self,
+        node: Option<u32>,
+        modal_node: Option<u32>,
+        key: &str,
+        stroke: Option<([bool; 4], bool)>,
+    ) -> Result<bool, String> {
         let Some(session) = self.session.as_mut() else {
             return Ok(false);
         };
@@ -737,8 +759,11 @@ where
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
         let changed = session
-            .dispatch_terminal_key(slot, chord, || {
-                crate::carried::keyboard_event(chord, None).1
+            .dispatch_terminal_key(slot, key, || match stroke {
+                Some((held, repeat)) => {
+                    crate::carried::keyboard_record(key, held, ("", repeat, false))
+                }
+                None => crate::carried::keyboard_event(key, None).1,
             })
             .map_err(|e| format!("key dispatch failed: {e:?}"))?;
         let routed = ROUTES && self.plan.router.is_some_and(|s| changed.contains(&s));
@@ -979,6 +1004,10 @@ where
             }
         }
         Ok(())
+    }
+
+    pub fn terminal_context_menu(&mut self, node: u32) -> Result<(), String> {
+        self.companion_event(node, exact_plan::EventKind::Contextmenu, None)
     }
 
     pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
