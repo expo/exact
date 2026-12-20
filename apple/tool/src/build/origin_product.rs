@@ -189,6 +189,8 @@ pub(super) fn product_archive(
                 images: origin.account_images,
                 sources: origin.account_sources,
                 files: origin.account_files,
+                clipboard: origin.account_clipboard,
+                gestures: origin.account_gestures,
             }),
             development,
         ),
