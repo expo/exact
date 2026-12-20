@@ -406,7 +406,8 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         .unwrap()
         .path();
     assert_eq!(fs::read(&slot).unwrap(), b"1");
-    for (size, text) in [(16384, "Count 1"), (16385, "Count 0")] {
+    let limit = 256 * 1024;
+    for (size, text) in [(limit, "Count 1"), (limit + 1, "Count 0")] {
         fs::write(&slot, format!("{:<size$}", 1)).unwrap();
         in_dir("A", false, Ok(text));
     }
