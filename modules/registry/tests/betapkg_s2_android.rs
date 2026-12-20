@@ -150,6 +150,11 @@ const KOTLIN_TESTS: &[(&str, &str, &str)] = &[
         "exact.modules.exact_oauth.ExactOAuthIdTokenTest",
     ),
     (
+        "oauth",
+        "android/test/ExactOAuthSignOutTest.kt",
+        "exact.modules.exact_oauth.ExactOAuthSignOutTest",
+    ),
+    (
         "sign-in",
         "android/test/ExactSignInDestroyTest.kt",
         "exact.modules.exact_sign_in.ExactSignInDestroyTest",
@@ -492,7 +497,7 @@ fn mutated(mut source: String, edits: &[(&str, &str)]) -> String {
     source
 }
 
-const KOTLIN_TEST_COUNT: usize = 42;
+const KOTLIN_TEST_COUNT: usize = 45;
 
 #[test]
 #[ignore = "needs a JDK, a Kotlin compiler, Robolectric and Android 15's instrumented platform"]
@@ -516,6 +521,30 @@ struct Seed {
 }
 
 const SEEDS: &[Seed] = &[
+    Seed {
+        tag: "oauth-access-revocation",
+        dir: "oauth",
+        edits: &[("refreshToken ?: fallbackAccessToken", "refreshToken")],
+        test: "signOutRevokesTheRefreshOrAccessTokenOnce",
+        message: "two sign-outs must revoke exactly one token",
+        failures: 1,
+    },
+    Seed {
+        tag: "oauth-empty-replacement",
+        dir: "oauth",
+        edits: &[("!outcome.refreshToken.isNullOrEmpty()", "outcome.refreshToken != null")],
+        test: "anEmptyReplacementKeepsTheRefreshTokenForRevocation",
+        message: "an empty replacement refresh token displaced the stored one",
+        failures: 1,
+    },
+    Seed {
+        tag: "oauth-empty-revocation",
+        dir: "oauth",
+        edits: &[("!snapshot.token.isNullOrEmpty()", "snapshot.token != null")],
+        test: "signOutWithNoTokenSendsNothing",
+        message: "a sign-out with no token sent a revocation",
+        failures: 1,
+    },
     // An ID token is accepted whatever issuer it names.
     Seed {
         tag: "oauth-id-token-issuer",
@@ -579,8 +608,8 @@ const SEEDS: &[Seed] = &[
         tag: "oauth-refused-refresh-stores",
         dir: "oauth",
         edits: &[(
-            "                if (original != null && idClaims != null) requireSameLogin(original, idClaims)\n                if (outcome.refreshToken != null) {\n                    refreshToken = outcome.refreshToken\n                }\n",
-            "                if (outcome.refreshToken != null) {\n                    refreshToken = outcome.refreshToken\n                }\n                if (original != null && idClaims != null) requireSameLogin(original, idClaims)\n",
+            "                if (original != null && idClaims != null) requireSameLogin(original, idClaims)\n                if (!outcome.refreshToken.isNullOrEmpty()) {\n                    refreshToken = outcome.refreshToken\n                }\n",
+            "                if (!outcome.refreshToken.isNullOrEmpty()) {\n                    refreshToken = outcome.refreshToken\n                }\n                if (original != null && idClaims != null) requireSameLogin(original, idClaims)\n",
         )],
         test: "aRefreshedIdTokenIsHeldToItsLoginsSubjectAndAudiences",
         message: "a refused refresh changed the session",
