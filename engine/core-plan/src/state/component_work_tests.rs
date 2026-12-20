@@ -278,7 +278,7 @@ fn press_supplies_the_mouse_record_after_resolving_the_component_action() {
     let source = r#"component App:
   state chosen = "no"
   action pick(id: string, e: MouseEvent):
-    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString()
+    chosen = id + (e.metaKey ? "M" : "") + (e.shiftKey ? "S" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + e.clientX.toString() + "/" + e.clientY.toString() + "/" + e.detail.toString()
   action plain(id: string):
     chosen = id
   view:
@@ -298,25 +298,45 @@ component Choice(id: string, choose: action):
         let mut live = boot_components(&plan);
         let one = live.target("one").unwrap();
         let two = live.target("two").unwrap();
-        let record = Value::record(vec![
-            Value::Bool(true),
-            Value::Bool(false),
-            Value::Bool(false),
-            Value::Bool(true),
-            Value::Number(17.5),
-            Value::Number(9.),
-        ]);
-        live.dispatch(one, EventKind::Press, Some(record.clone()))
-            .unwrap();
-        assert_eq!(
-            live.slot_by_name("chosen"),
-            Some(&Value::str("oneMS17.5/9"))
-        );
-        live.dispatch(two, EventKind::Press, Some(record)).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        for (flags, expected) in [(9, "oneMS17.5/9/2"), (6, "oneCA17.5/9/2")] {
+            let record = mouse_record(flags, 17.5, 9., 2.);
+            live.dispatch(one, EventKind::Press, Some(record.clone()))
+                .unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str(expected)));
+            live.dispatch(two, EventKind::Press, Some(record)).unwrap();
+            assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("two")));
+        }
         live.dispatch(one, EventKind::Press, None).unwrap();
-        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0")));
+        assert_eq!(live.slot_by_name("chosen"), Some(&Value::str("one0/0/0")));
     }
+}
+
+#[test]
+#[cfg(not(exact_core_no_std))]
+fn a_bound_chord_only_action_skips_the_keyboard_record() {
+    let source = r#"component App:
+  state last = ""
+  action hear(prefix: string, k: string):
+    last = prefix + k
+  view:
+    column:
+      Pad(id="one", listen=hear("first "))
+      Pad(id="two", listen=hear("second "))
+      text last
+component Pad(id: string, listen: action(string)):
+  view:
+    button "Key" keydown=listen testId=id
+"#;
+    let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let mut live = boot_components(&plan);
+    let target = live.target("two").unwrap();
+    live.dispatch_terminal_key(target, "Control+c", || panic!("unused keyboard record"))
+        .unwrap();
+    assert_eq!(
+        live.slot_by_name("last"),
+        Some(&Value::str("second Control+c"))
+    );
 }
 
 #[test]

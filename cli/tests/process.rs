@@ -2,6 +2,9 @@
 //! verb, `--json` prints one envelope on stdout, and a refusal for a
 //! terminal goes to stderr (LLP 1172.010 E6).
 
+#[path = "support/android.rs"]
+mod android;
+
 use std::process::Command;
 
 #[test]
@@ -445,7 +448,7 @@ fn offline_images_report_each_mounted_source_once() {
       button "Toggle" press=toggle testId="toggle"
 "#;
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
-    for offline in [false, true] {
+    let cases = [false, true].map(|offline| {
         let (first, next, remounted, message) = if offline {
             (2, 3, 4, "error")
         } else {
@@ -469,20 +472,123 @@ fn offline_images_report_each_mounted_source_once() {
 "#
         );
         std::fs::write(dir.path().join("app.test.contract"), test).unwrap();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
-        cmd.env_remove("EXACT_TEST_OFFLINE_IMAGES");
-        if offline {
-            cmd.env("EXACT_TEST_OFFLINE_IMAGES", "1");
-        }
-        let out = cmd
-            .current_dir(dir.path())
+        let outputs = ["test", "verify"].map(|verb| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
+            cmd.env_remove("EXACT_TEST_OFFLINE_IMAGES");
+            if offline {
+                cmd.env("EXACT_TEST_OFFLINE_IMAGES", "1");
+            }
+            cmd.current_dir(dir.path())
+                .args([verb, "--json"])
+                .output()
+                .unwrap()
+        });
+        (offline, outputs)
+    });
+    let closed = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(dir.path())
+        .arg("close")
+        .output()
+        .unwrap();
+    for (offline, outputs) in cases {
+        let [tested, verified] = outputs.map(|out| {
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(out.status.success(), "offline={offline}: {report}");
+            report
+        });
+        let test = &tested["result"]["tests"][0];
+        let claim = &verified["result"]["properties"][0];
+        assert_eq!(test["carrier_asks"], 0);
+        assert_eq!(claim["fact"], "unavailable image");
+        assert_eq!(claim["verdict"], "held");
+        assert_eq!(claim["evidence"]["walk"]["fixed"], test["inputs"]);
+    }
+    assert!(closed.status.success());
+}
+
+#[test]
+#[cfg(unix)]
+fn hostless_tests_check_record_order_in_the_declared_rust_module() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let duo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/duo-lab");
+    fs::create_dir_all(app.join("rust/src")).unwrap();
+    for file in [
+        "app.json",
+        "rust/Cargo.toml",
+        "rust/src/lib.rs",
+        "rust/answers.json",
+    ] {
+        fs::copy(duo.join(file), app.join(file)).unwrap();
+    }
+    let source = r#"type Item = { id: number, title: string, summary: string, body: string[] }
+type ImageRow = { id: number, asset: string, caption: string }
+type Block = { id: number, text: string }
+type Document = { blocks: Block[] }
+type FeedRow = { id: number, who: string, body: string }
+type KeyboardRow = { id: number }
+component App:
+  resource items = items() as shape Item[]
+  resource rows = imageRows() as shape ImageRow[]
+  resource doc = document() as shape Document
+  resource feed = feed() as shape FeedRow[]
+  resource keys = keyboardRows() as shape KeyboardRow[]
+  view:
+    text items.length.toString() testId="count"
+"#;
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "Read the Rust records":
+  before data
+  expect text "count" == "0"
+  clock data
+  expect text "count" == "24"
+  expect state items.0.title == "The division region"
+  expect state doc.blocks.0.id == 0
+  expect no failures
+test "Fail one query":
+  fail call "items" as unavailable times 1
+  clock settle
+  expect text "count" == "0"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let run = |source: &str| {
+        fs::write(app.join("app.contract"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app)
             .args(["test", "--json"])
             .output()
             .unwrap();
-        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert!(out.status.success(), "offline={offline}: {report}");
-        assert_eq!(report["result"]["tests"][0]["carrier_asks"], 0);
-    }
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code().unwrap(), report["exit_code"]);
+        report
+    };
+    let report = run(source);
+    assert_eq!(report["exit_code"], 0, "{}", report["findings"]);
+    assert_eq!(report["result"]["tests"][0]["carrier_asks"], 5);
+    assert_eq!(report["result"]["tests"][1]["carrier_asks"], 4);
+    let refuse = |source, reason: &str| {
+        let report = run(source);
+        assert_eq!(report["exit_code"], 1);
+        assert!(
+            report["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{report}"
+        );
+    };
+    let swapped = source.replace(
+        "title: string, summary: string",
+        "summary: string, title: string",
+    );
+    refuse(&swapped, "field order");
+    fs::write(app.join("rust/src/lib.rs"), "").unwrap();
+    refuse(source, "Rust inputs changed");
 }
 
 #[test]
@@ -650,14 +756,16 @@ fn web_check_uses_the_selected_entry_and_unsaved_source() {
 #[test]
 fn android_setup_and_build_use_the_selected_sdk_platform() {
     let scratch = tempfile::tempdir().unwrap();
-    let sdk = scratch.path().join("sdk");
+    let sdk = scratch.path().join("Android SDK");
     std::fs::create_dir(&sdk).unwrap();
     let command = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
         command
             .current_dir(scratch.path())
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env("ANDROID_HOME", &sdk)
             .args(args);
+        android::configure(&mut command, scratch.path());
         command
     };
     let run = |args: &[&str]| {
@@ -705,9 +813,29 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         r#"{"name":"Test","app":{"id":"com.exact.test","name":"Test"}}"#,
     )
     .unwrap();
+    let (status, build) = run(&["build", "android", "--release"]);
+    assert_eq!(status, 3);
+    assert_eq!(build["findings"][0]["id"], "build.host-unavailable");
     let platform = sdk.join("platforms/android-36");
     std::fs::create_dir_all(&platform).unwrap();
     std::fs::write(platform.join("android.jar"), []).unwrap();
+    let tools = android::install(scratch.path(), &sdk);
+    let installed = |bin: &str| {
+        let output = command(&["setup", "--check", "--json"])
+            .env("EXACT_TOOLCHAIN_ROOT", scratch.path())
+            .env("PATH", scratch.path().join(bin))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let mut setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        setup["result"]["targets"]["android"].take()
+    };
+    let missing_zip = installed("empty");
+    assert_eq!(missing_zip["ready"], false, "{missing_zip}");
+    let remedy = missing_zip["remedy"].as_str().unwrap();
+    assert!(remedy.contains("install zip"), "{remedy}");
+    assert_eq!(installed("bin")["ready"], true);
+    android_builder_prerequisites(scratch.path(), &tools, &run);
     assert_eq!(
         run(&["setup", "--check"]).1["result"]["targets"]["android"]["ready"],
         true
@@ -715,9 +843,82 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert!(terminal()
         .lines()
         .any(|line| line.trim() == "android ready (local-android-sdk)"));
-    let (status, build) = run(&["build", "android", "--plan"]);
+    let prepared = || {
+        let (status, build) = run(&["build", "android", "--plan"]);
+        assert_eq!(status, 0);
+        assert_eq!(build["result"]["build_mode"], "local-android-sdk");
+        assert_eq!(build["result"]["state"], "prepared");
+    };
+    prepared();
+    std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
+    prepared();
+    assert!(!scratch.path().join("jdk/invoked").exists());
+}
+
+/// Lays out what the Android builder resolves, as executables that fail if run.
+/// With one piece missing at a time, setup names it with its fix, and a build
+/// refuses before it compiles anything.
+fn android_builder_prerequisites(
+    root: &std::path::Path,
+    tools: &[(std::path::PathBuf, &str)],
+    run: &dyn Fn(&[&str]) -> (i32, serde_json::Value),
+) {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    let pin: toml::Value = toml::from_str(include_str!("../../rust-toolchain.toml")).unwrap();
+    let channel = pin["toolchain"]["channel"].as_str().unwrap();
+    let arch = std::env::consts::ARCH;
+    let host = if cfg!(windows) {
+        "pc-windows-msvc"
+    } else if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else {
+        "unknown-linux-gnu"
+    };
+    let toolchain = root.join(format!("rustup/toolchains/{channel}-{arch}-{host}"));
+    for name in ["cargo", "rustc"] {
+        android::executable(&toolchain.join("bin").join(name));
+    }
+    let remedy = || {
+        let (status, setup) = run(&["setup", "--check"]);
+        assert_eq!(status, 0);
+        let android = &setup["result"]["targets"]["android"];
+        assert_eq!(android["ready"], false, "{android}");
+        android["remedy"].as_str().unwrap().to_owned()
+    };
+    let cargo = remedy();
+    assert!(cargo.contains("install cargo"), "{cargo}");
+    android::executable(&root.join("bin/cargo"));
+    let target = format!("rustup target add --toolchain {channel} aarch64-linux-android");
+    let missing = remedy();
+    assert!(missing.contains(&target), "{missing}");
+    let (status, plan) = run(&["build", "android", "--plan"]);
     assert_eq!(status, 0);
-    assert_eq!(build["result"]["build_mode"], "local-android-sdk");
+    assert_eq!(plan["result"]["state"], "blocked");
+    assert_eq!(plan["result"]["build_mode"], serde_json::Value::Null);
+    assert_eq!(plan["result"]["blockers"], serde_json::json!([missing]));
+    let (status, build) = run(&["build", "android", "--profile", "app-drop"]);
+    assert_eq!(status, 3);
+    let finding = &build["findings"][0];
+    assert_eq!(finding["id"], "build.host-unavailable");
+    assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
+    assert_eq!(finding["message"], missing);
+    assert!(!root.join(".exact").exists());
+    let android_std = toolchain.join("lib/rustlib/aarch64-linux-android/lib/libstd-x.rlib");
+    std::fs::create_dir_all(android_std.parent().unwrap()).unwrap();
+    std::fs::write(android_std, "").unwrap();
+    for (path, fix) in tools {
+        #[cfg(windows)]
+        std::fs::rename(path, path.with_extension("off")).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let remedy = remedy();
+        assert!(remedy.contains(*fix), "{remedy}");
+        #[cfg(windows)]
+        std::fs::rename(path.with_extension("off"), path).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 #[test]
@@ -1001,4 +1202,67 @@ fn web_checks_the_saved_or_overlaid_contract_against_the_typescript_export() {
         );
         assert_eq!(warning["findings"][0]["severity"], "warning");
     }
+}
+
+#[test]
+fn authored_request_stays_on_the_selected_loopback_server() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App:\n  view:\n    text \"OK\"\n",
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let run = |server: &str, path: &str, status: u16| {
+        std::fs::write(dir.path().join("app.test.contract"), format!(
+            "test \"seed\":\n  request POST \"{path}\" {{\"title\":\"Bread\"}} as shopper expect {status}\n  expect no requests\n"
+        )).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(dir.path())
+            .env("EXACT_TEST_SERVER", server)
+            .env("EXACT_TEST_PERSONAS", r#"{"shopper":"fixture-shopper"}"#)
+            .arg("test")
+            .output()
+            .unwrap()
+    };
+    for (server, path) in [
+        ("", "/items"),
+        ("https://example.invalid", "/items"),
+        (origin.as_str(), "//example.invalid/items"),
+        (&origin, "https://example.invalid/items"),
+    ] {
+        let out = run(server, path, 201);
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("fixture-shopper"));
+    }
+    let answer = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(&conn);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(r.read_line(&mut headers).unwrap(), 0);
+        }
+        let mut body = [0; 17];
+        r.read_exact(&mut body).unwrap();
+        conn.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        (headers, body)
+    });
+    let out = run(&origin, "/items", 409);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (headers, body) = answer.join().unwrap();
+    assert!(headers.starts_with("POST /items HTTP/1.1"));
+    assert!(headers
+        .to_ascii_lowercase()
+        .contains("authorization: bearer fixture-shopper\r\n"));
+    assert_eq!(&body, br#"{"title":"Bread"}"#);
 }

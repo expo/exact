@@ -55,6 +55,8 @@ pub struct Options {
     pub built: Built,
     /// The CLI supplies the development bundler for app.ts imports.
     pub build: Option<exact_session::cli::AppBuilder>,
+    /// Simulate remote image failures only in the authored tests.
+    pub offline_images: bool,
     /// When true, Stage 2 VM lowering validation fails closed (`Outcome::Unknown`) on any body
     /// outside the validated fragment (`LLP 1196` D5a). Real mismatches always fail closed.
     pub strict_lowering: bool,
@@ -73,6 +75,7 @@ impl Default for Options {
             merge: Merge::Key,
             built: Built::Development,
             build: None,
+            offline_images: false,
             strict_lowering: false,
             modeled_protocols: BTreeMap::new(),
             seed: None,
@@ -205,7 +208,8 @@ pub fn verify(
         Built::Host(build) => Some(build),
         Built::Development => None,
     };
-    let suite = SuitePlan::verification(compiled.plan(), map, options.build, host);
+    let suite = SuitePlan::verification(compiled.plan(), map, options.build, host)
+        .with_offline_images(options.offline_images);
     walked(app, &compiled, options, carrying, answers, &suite)
 }
 
@@ -270,24 +274,28 @@ fn walked(
         (true, Some(answers)) => World::new(Some(answers)),
         (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
             Some(worker) => World::new(Some(Box::new(move |source: &str, args: &[u8]| {
-                worker.call(source.to_owned(), args.to_vec())
+                worker(source.to_owned(), args.to_vec())
             }))),
             None => World::new(Some(Box::new(Process::start(carrying(app)?())?))),
         },
     };
     let program = verification_program(app);
-    let sym_ctx = program.as_ref().map(|(file, _)| {
+    let sidecar_props = properties::read_sidecar(app)?;
+    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
+    if let Some((file, expanded)) = &program {
+        use contract_syntax::{PropertyForm, PropertyKind};
         let has_collection = plan.sources.iter().any(|s| {
             let n = plan.str(s.name);
             n.contains("collection") || n.contains("Collection")
         });
         let report = symmetry::analyze_file(file, !calls, has_collection);
         let id_slots = collect_id_slots(file);
-        walk::SymmetryContext { report, id_slots }
-    });
-    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
-    if let Some(sym) = sym_ctx {
-        context = context.with_symmetry(sym);
+        context.symmetry = Some(walk::SymmetryContext { report, id_slots });
+        context.after = properties::declarations(file, expanded, &sidecar_props)
+            .filter(|(_, p)| p.lines.iter().any(|line| matches!(line.form, PropertyForm::Expr(_))))
+            .map(|(_, p)| &p.kind)
+            .filter(|k| matches!(k, PropertyKind::After(_) | PropertyKind::Clock))
+            .collect();
     }
     let walk = match (calls, options.seed, options.built) {
         (_, _, Built::Host(build)) => {
@@ -308,9 +316,9 @@ fn walked(
         Some(source) => Refusal::Unanswered(source),
         None => Refusal::Failed(error),
     })?;
-    let sessions = TestApp { path: app, carrying: &carrying, suite: Some(suite) };
+    let sessions = TestApp { suite: Some(suite), ..TestApp::new(app, &carrying) };
     let replay = |path: &[walk::Input], panics| {
-        replay::replay(sessions, (path, panics), (&router, &journal), options.seed, |_| Ok(()))
+        replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
     let requests = walk.requests.claim(&walk, &replay, sessions, &context, calls);
@@ -320,7 +328,6 @@ fn walked(
     claims.push(facts::termination(termination, app, options.seed));
     let mut props: Vec<Claim<String>> =
         tests.iter().map(|t| authored::check(t, sessions, supplied && calls, &journal)).collect();
-    let sidecar_props = properties::read_sidecar(app)?;
     let engine = match options.built {
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
         Built::Host(_) => "a host's engine, built from the delivered plan with the links its registry selects, at a 390 x 844 viewport, text measured by the host's platform",

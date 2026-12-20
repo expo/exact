@@ -19,6 +19,16 @@ struct Product {
     links: &'static str,
 }
 
+macro_rules! fixture {
+    ($name:literal) => {
+        Product {
+            name: $name,
+            contract: include_str!(concat!("fixtures/products/", $name, ".contract")),
+            links: include_str!(concat!("fixtures/products/", $name, ".expr")),
+        }
+    };
+}
+
 const PRODUCTS: [Product; 19] = [
     Product {
         name: "state",
@@ -26,102 +36,34 @@ const PRODUCTS: [Product; 19] = [
         links: include_str!("fixtures/body.expr"),
     },
     // Its bodies call nine standard functions and no other.
-    Product {
-        name: "calls",
-        contract: include_str!("fixtures/products/calls.contract"),
-        links: include_str!("fixtures/products/calls.expr"),
-    },
-    Product {
-        name: "style",
-        contract: include_str!("fixtures/products/style.contract"),
-        links: include_str!("fixtures/products/style.expr"),
-    },
+    fixture!("calls"),
+    fixture!("style"),
     Product {
         name: "colour",
         contract: include_str!("fixtures/colour.contract"),
         links: include_str!("fixtures/products/colour.expr"),
     },
-    Product {
-        name: "scroll",
-        contract: include_str!("fixtures/products/scroll.contract"),
-        links: include_str!("fixtures/products/scroll.expr"),
-    },
-    Product {
-        name: "link",
-        contract: include_str!("fixtures/products/link.contract"),
-        links: include_str!("fixtures/products/link.expr"),
-    },
-    Product {
-        name: "flex",
-        contract: include_str!("fixtures/products/flex.contract"),
-        links: include_str!("fixtures/products/flex.expr"),
-    },
-    Product {
-        name: "field",
-        contract: include_str!("fixtures/products/field.contract"),
-        links: include_str!("fixtures/products/field.expr"),
-    },
-    Product {
-        name: "source",
-        contract: include_str!("fixtures/products/source.contract"),
-        links: include_str!("fixtures/products/source.expr"),
-    },
-    Product {
-        name: "fetch",
-        contract: include_str!("fixtures/products/fetch.contract"),
-        links: include_str!("fixtures/products/fetch.expr"),
-    },
-    Product {
-        name: "branch",
-        contract: include_str!("fixtures/products/branch.contract"),
-        links: include_str!("fixtures/products/branch.expr"),
-    },
-    Product {
-        name: "keyed",
-        contract: include_str!("fixtures/products/keyed.contract"),
-        links: include_str!("fixtures/products/keyed.expr"),
-    },
-    Product {
-        name: "grid",
-        contract: include_str!("fixtures/products/grid.contract"),
-        links: include_str!("fixtures/products/grid.expr"),
-    },
-    Product {
-        name: "send",
-        contract: include_str!("fixtures/products/send.contract"),
-        links: include_str!("fixtures/products/send.expr"),
-    },
-    Product {
-        name: "queued",
-        contract: include_str!("fixtures/products/queued.contract"),
-        links: include_str!("fixtures/products/queued.expr"),
-    },
+    fixture!("scroll"),
+    fixture!("link"),
+    fixture!("flex"),
+    fixture!("field"),
+    fixture!("source"),
+    fixture!("fetch"),
+    fixture!("branch"),
+    fixture!("keyed"),
+    fixture!("grid"),
+    fixture!("send"),
+    fixture!("queued"),
     // Its one node is a text marked as a grid: a measured leaf, which no grid solver lays out.
-    Product {
-        name: "textgrid",
-        contract: include_str!("fixtures/products/textgrid.contract"),
-        links: include_str!("fixtures/products/textgrid.expr"),
-    },
+    fixture!("textgrid"),
     // A text that carries two properties as columns, one of them bound.
-    Product {
-        name: "carried",
-        contract: include_str!("fixtures/products/carried.contract"),
-        links: include_str!("fixtures/products/carried.expr"),
-    },
+    fixture!("carried"),
     // A painted box and a conditional box that declare `content-visibility`, a row of the
     // admission table with no unit.
-    Product {
-        name: "unread",
-        contract: include_str!("fixtures/products/unread.contract"),
-        links: include_str!("fixtures/products/unread.expr"),
-    },
+    fixture!("unread"),
     // A routed page whose panels are shown by the route's top entry: the guard of their
     // `display` calls `top`, which the admission table's `guards` block admits.
-    Product {
-        name: "panel",
-        contract: include_str!("fixtures/products/panel.contract"),
-        links: include_str!("fixtures/products/panel.expr"),
-    },
+    fixture!("panel"),
 ];
 
 /// A family is the sections whose symbol path starts with `path`; a one-segment
@@ -149,6 +91,8 @@ const SESSIONS: &[&str] = &[
     "state", "calls", "colour", "link", "field", "source", "fetch", "branch", "keyed", "send",
     "queued", "carried", "unread", "panel",
 ];
+
+const FLEX_RESUME: &[&str] = &["exact_layout_flex", "resume"];
 
 const FAMILIES: &[Family] = &[
     // The admission table's `guards` block: the function that knows its rows, and the
@@ -404,13 +348,10 @@ const FAMILIES: &[Family] = &[
         users: &["flex", "panel"],
         bound: Some(67_183),
     },
-    // The reader of the layout a column kept: what an earlier turn saved, read when its
-    // frame is asked again. Only a plan a flex container of which may be a column links it:
-    // the panel product's panels are, and the flex product's is a row, which
-    // `seed_flex_columns` links it to.
+    // Block and flex can both read SavedChildren. Only a flex column needs this solver.
     Family {
-        path: &["exact_layout", "incremental", "children"],
-        named: &["SavedChildren"],
+        path: FLEX_RESUME,
+        named: &[],
         users: &["panel"],
         bound: None,
     },
@@ -516,9 +457,14 @@ const FAMILIES: &[Family] = &[
         users: &["branch", "keyed", "unread", "panel"],
         bound: None,
     },
-    // Each walk over a node's style bindings, where work for a row with no unit is
-    // inlined and no symbol of its own names it: the paint walk and the region's shape,
-    // each bound at its reading in a product whose plan declares no such row (`OWN`).
+    // Only the unread plan passes this predicate to Template::declared.
+    Family {
+        path: &["exact_core_plan", "regions", "unread"],
+        named: &[],
+        users: &["unread"],
+        bound: None,
+    },
+    // Keep the paint and template bounds for work inlined into their walks.
     Family {
         path: &["exact_core_plan", "paint", "prepare"],
         named: &[],
@@ -749,16 +695,20 @@ fn names_a_named_style(s: &Section) -> bool {
     s.of(&module) || resolved::names(&s.name, &module)
 }
 
-/// Destruction of the concrete evaluator state, including generic owners of it.
-fn state_drop(map: &Map) -> u64 {
+/// Destructors can be emitted in the product's object under a generic owner.
+fn drop_bytes(map: &Map, ty: &str) -> u64 {
     map.sections
         .iter()
         .filter(|s| {
             (s.name.contains("9drop_glue") || s.name.contains("13drop_in_place"))
-                && s.name.contains("5state5State")
+                && s.name.contains(ty)
         })
         .map(|s| s.size)
         .sum()
+}
+
+fn state_drop(map: &Map) -> u64 {
+    drop_bytes(map, "5state5State")
 }
 
 fn holds_whole_line_hash(map: &Map) -> bool {
@@ -855,8 +805,17 @@ fn report(name: &str, map: &Map) {
 }
 
 #[test]
+fn product_fixtures_match_emitted_links() {
+    check_products(false);
+}
+
+#[test]
 #[ignore = "builds release products; the hourly row runs it"]
 fn each_product_links_only_what_its_plan_uses() {
+    check_products(true);
+}
+
+fn check_products(relink: bool) {
     let mut failures = Vec::new();
     for p in &PRODUCTS {
         let compiled = plan(p.contract);
@@ -877,6 +836,9 @@ fn each_product_links_only_what_its_plan_uses() {
             ));
             continue;
         }
+        if !relink {
+            continue;
+        }
         let map = product(&format!("product_{}", p.name), &compiled.encode());
         report(p.name, &map);
         failures.extend(refusals(p.name, &map));
@@ -893,9 +855,8 @@ fn step_held(map: &Map, step: &call_steps::Step) -> bool {
     step.modules().iter().any(held)
 }
 
-/// The conditional product with the keyed region link: the check refuses its kept rows by
-/// the family's name. The link by its public name shapes an arm with every row with no
-/// unit, which no symbol names: the shape's own bound refuses that.
+/// The public keyed link brings both kept rows and the unread style predicate
+/// into a conditional plan. Refuse both even if the template fits its byte bound.
 #[test]
 #[ignore = "builds a release product; the hourly row runs it"]
 fn the_conditional_product_with_kept_rows_is_refused() {
@@ -904,14 +865,10 @@ fn the_conditional_product_with_kept_rows_is_refused() {
     report("seeded branch", &map);
     let refused = refusals("branch", &map);
     println!("seed refused: {refused:#?}");
-    assert!(
-        refused
-            .iter()
-            .any(|r| r.contains("holds exact_core_plan::state::rows")),
-        "{refused:#?}"
-    );
-    let shape = "B of exact_core_regions::template naming declared, over its bound";
-    assert!(refused.iter().any(|r| r.contains(shape)), "{refused:#?}");
+    for family in ["state::rows", "regions::unread"] {
+        let held = format!("branch holds exact_core_plan::{family} ");
+        assert!(refused.iter().any(|r| r.starts_with(&held)), "{refused:#?}");
+    }
 }
 
 /// Measured-leaf products link no raw scanner, and state links no whole-line hashing.
@@ -990,10 +947,8 @@ fn a_raw_text_scan_in_a_measured_product_is_refused() {
     }
 }
 
-/// The row-only product with the flex driver that lays a column out again from the layout it
-/// kept: the check refuses the reader of that layout by the family's name, and the product
-/// links none of it. Nor does the product of a row over a text declared a flex column: a
-/// measured leaf, whose plan emits the links of the row alone.
+/// A row and a row with a measured leaf both omit the flex column solver.
+/// Adding that solver to the same plan must trigger a refusal by name.
 #[test]
 #[ignore = "builds a release product; the hourly row runs it"]
 fn the_row_only_product_with_the_column_solver_is_refused() {
@@ -1001,35 +956,23 @@ fn the_row_only_product_with_the_column_solver_is_refused() {
     let bytes = plan(flex.contract).encode();
     let whole = product("product_flex", &bytes);
     let columns = product("seed_flex_columns", &bytes);
-    let reader = ["exact_layout", "incremental", "children"];
-    let reads = |map: &Map| {
-        let named = map.sections.iter().filter(|s| s.of(&reader));
-        named
-            .filter(|s| s.names_item("SavedChildren"))
-            .map(|s| s.size)
-            .sum::<u64>()
-    };
+    let reads = |map: &Map| map.family(FLEX_RESUME);
+    let held = format!("flex holds {} ", FLEX_RESUME.join("::"));
     println!(
-        "the kept-column reader: {} B in the row-only product, {} B in the seed",
+        "the kept-column solver: {} B in the row-only product, {} B in the seed",
         reads(&whole),
         reads(&columns)
     );
-    assert!(refusals("flex", &whole)
-        .iter()
-        .all(|r| !r.contains("SavedChildren")));
     assert_eq!(reads(&whole), 0);
+    assert!(!refusals("flex", &whole)
+        .iter()
+        .any(|r| r.starts_with(&held)));
     let leaves = plan(include_str!("fixtures/products/leaves.contract"));
     assert_eq!(exact_core_link::emit(&leaves).unwrap(), flex.links);
     let leaves = product("product_flex", &leaves.encode());
-    println!("the kept-column reader: {} B over a leaf", reads(&leaves));
     assert_eq!(reads(&leaves), 0);
     let refused = refusals("flex", &columns);
-    assert!(
-        refused
-            .iter()
-            .any(|r| r.contains("holds exact_layout::incremental::children naming SavedChildren")),
-        "{refused:#?}"
-    );
+    assert!(refused.iter().any(|r| r.starts_with(&held)), "{refused:#?}");
 }
 
 /// The state product with the scroll view's clip lowering linked in: the same
@@ -1248,6 +1191,11 @@ fn the_source_and_router_free_engine_product_links_neither_family() {
     let fetch = PRODUCTS.iter().find(|p| p.name == "fetch").unwrap();
     let requesting = product("product_fetch", &plan(fetch.contract).encode());
     assert!(requesting.family(&["exact_core_eval", "op", "load_resource"]) > 0);
+    assert_eq!(
+        drop_bytes(&requesting, "16exact_core_route6Routes"),
+        0,
+        "scalar fetch links the route table destructor"
+    );
     let member_bytes = |map: &Map| -> u64 {
         map.sections
             .iter()

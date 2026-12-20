@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 #[path = "expr_day_tests.rs"]
-mod days;
+pub(crate) mod days;
 
 #[test]
 fn an_unclosed_condition_cannot_release_a_refresh() {
@@ -767,6 +767,8 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     let mut failures = vec![];
     let mut instructions = reached(&source);
     instructions.extend(reached(&days::source()));
+    instructions.extend(reached(days::TIMESTAMP_BUTTON));
+    instructions.extend(reached(crate::regressions_tests::DECIMAL_COUNTER));
     let ops: Vec<_> = Opcode::ALL
         .iter()
         .map(|o| O(*o))
@@ -899,7 +901,7 @@ fn seeded_wrong_lowerings_and_an_unused_helper_are_refused() {
     );
 }
 
-fn helper_rows() -> [(&'static str, &'static str); 11] {
+fn helper_rows() -> [(&'static str, &'static str); 13] {
     use super::expr::Helper::*;
     [
         ("equal", Equal),
@@ -907,6 +909,8 @@ fn helper_rows() -> [(&'static str, &'static str); 11] {
         ("$num", Number),
         ("$parsed", Parsed),
         ("$fixed", Fixed),
+        ("$decimal", Decimal),
+        ("$styled", Styled),
         ("$range", Range),
         ("$time", Time),
         ("$date", Date),
@@ -1363,11 +1367,14 @@ fn seeded_mapped_range_builds_only_the_result() {
         .split_once("};")
         .unwrap()
         .0;
+    let (_, small) = page.split_once("((p0)=>{").unwrap();
+    let (load, _) = small.split_once("(p0);})(10)").unwrap();
+    assert!(page.contains(&format!("((p0)=>{{{load}(p0);}})(1000)")));
     let rows = page
-        .split_once("((p0)=>{")
+        .split_once(&format!("function {load}(p0){{"))
         .unwrap()
         .1
-        .split_once("})(10)")
+        .split_once("}function ")
         .unwrap()
         .0;
     let script = r#"

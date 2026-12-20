@@ -526,6 +526,8 @@ fn expand_prepared(
         arms: Vec::new(),
         gates: Vec::new(),
         binders: Vec::new(),
+        first_root: true,
+        declared_router: routes::declared_router(file).map(|r| r.slot.as_str()),
         tabs: false,
         next_tag: 1,
         region_instances: BTreeMap::new(),
@@ -536,6 +538,7 @@ fn expand_prepared(
         sibling_captures: BTreeMap::new(),
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
+        extra_tasks: Vec::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         route_entry: None,
@@ -594,6 +597,7 @@ fn expand_prepared(
     }
     root.resources.extend(ctx.extra_resources);
     root.mutations.extend(ctx.extra_mutations);
+    root.tasks.extend(ctx.extra_tasks);
     calls::resolve(
         &mut root.actions,
         &records,
@@ -657,6 +661,9 @@ struct Ctx<'a> {
     gates: Vec<Option<Expr>>,
     /// The names the enclosing view `match` arms bind.
     binders: Vec<String>,
+    /// The first emitted element or region consumes the app's root position.
+    first_root: bool,
+    declared_router: Option<&'a str>,
     /// Whether the current site lies between a navigation root and its
     /// routes, where a `tabpanel` is a tab built when first selected.
     tabs: bool,
@@ -676,6 +683,8 @@ struct Ctx<'a> {
     extra_resources: Vec<ResourceDecl>,
     /// Component-owned `mutation`s lifted into the root (`owned`).
     extra_mutations: Vec<MutationDecl>,
+    /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
+    extra_tasks: Vec<crate::ast::Task>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
@@ -728,8 +737,49 @@ struct Fill {
 }
 
 impl Ctx<'_> {
+    fn retained(&self, name: &str, span: crate::Span) -> bool {
+        self.compiled.is_some_and(|set| set.contains(name))
+            && self
+                .compiled_sites
+                .is_none_or(|sites| sites.contains(&(name.to_owned(), span)))
+    }
+
+    // A framed child owns its state. An inlined child needs the arms around
+    // `children` on the stack when we lift its state (LLP 1017 P4c).
+    fn lifts_state(&self, children: &[Node]) -> bool {
+        if children.is_empty() {
+            return false;
+        }
+        let mut pending = vec![children];
+        let mut seen = BTreeSet::new();
+        while let Some(nodes) = pending.pop() {
+            for node in Node::walk(nodes) {
+                match node {
+                    Node::Use { name, span, .. } if !self.retained(name, *span) => {
+                        let Some(&index) = self.component_index.get(name.as_str()) else {
+                            continue;
+                        };
+                        if seen.insert(index) {
+                            let c = &self.file.components[index];
+                            if !c.states.is_empty() {
+                                return true;
+                            }
+                            pending.push(&c.view);
+                        }
+                    }
+                    Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
+                        return true
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     /// A fresh region tag.
     fn tag(&mut self) -> u32 {
+        self.first_root = false;
         let tag = self.next_tag;
         self.region_instances.insert(tag, self.instance);
         self.next_tag += 1;
@@ -863,12 +913,21 @@ fn inline_each(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
+    let list = subst_expr(list, subst);
+    let tabs = ctx.tabs;
+    if ctx
+        .declared_router
+        .is_some_and(|slot| routes::is_stack_list(&list, slot))
+    {
+        ctx.tabs = false;
+    }
     let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(body, subst, ctx));
+    ctx.tabs = tabs;
     out.push(Node::Each {
         tag,
         var: var.to_string(),
         index: index.cloned(),
-        list: subst_expr(list, subst),
+        list,
         key: subst_expr(key, subst),
         body: body?,
         span,
@@ -925,11 +984,7 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.compiled.is_some_and(|set| set.contains(name))
-                && ctx
-                    .compiled_sites
-                    .is_none_or(|sites| sites.contains(&(name.clone(), *span))) =>
-            {
+            } if ctx.retained(name, *span) && !ctx.lifts_state(children) => {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {
@@ -1033,6 +1088,18 @@ fn inline_nodes(
     Ok(out)
 }
 
+pub(crate) fn renamed_values(attrs: &[Attr], map: &BTreeMap<String, String>) -> Vec<Attr> {
+    attrs
+        .iter()
+        .map(|a| Attr {
+            name: a.name.clone(),
+            value: renamed_locals(&a.value, map),
+            span: a.span,
+            written: a.written,
+        })
+        .collect()
+}
+
 // View binders must differ from lifted declarations as well as parent names:
 // a substituted derive or provider still reads its component's scope.
 // Borrow renamed strings directly; subst_expr retains each reference's span.
@@ -1079,15 +1146,7 @@ fn rename_nodes(
                 span,
             } => Node::Use {
                 name: name.clone(),
-                args: args
-                    .iter()
-                    .map(|a| Attr {
-                        name: a.name.clone(),
-                        value: renamed_locals(&a.value, map),
-                        span: a.span,
-                        written: a.written,
-                    })
-                    .collect(),
+                args: renamed_values(args, map),
                 // A fill no one renders is not copied; one placeholder keeps the
                 // span `syntax-no-slot` names for a slotless component.
                 children: if discarded_slots.contains(name) {
@@ -1213,7 +1272,8 @@ fn rename_nodes(
 
 // Class names, surface names and transfer constructors are syntax. Share only their values.
 enum AttrValue<'a> {
-    ClassChoice(&'a Expr, &'a Expr, &'a Expr, crate::Span),
+    /// A `class=` choice tree; only its conditions are values (`crate::class`).
+    ClassChoice(&'a Expr),
     AttributeCall(&'a str, &'a [Expr], crate::Span),
     Syntax,
     Value(&'a Expr),
@@ -1221,9 +1281,7 @@ enum AttrValue<'a> {
 
 fn attr_value(a: &Attr) -> AttrValue<'_> {
     match (a.name.as_str(), &a.value) {
-        ("class", Expr::Ternary(cond, yes, no, span)) => {
-            AttrValue::ClassChoice(cond, yes, no, *span)
-        }
+        ("class", Expr::Ternary(..)) => AttrValue::ClassChoice(&a.value),
         ("surface" | "dataTransfer", Expr::Call(name, args, span)) => {
             AttrValue::AttributeCall(name, args, *span)
         }
@@ -1233,22 +1291,23 @@ fn attr_value(a: &Attr) -> AttrValue<'_> {
 }
 
 /// Expressions read by an attribute, excluding syntax such as class names.
-pub fn attribute_values(a: &Attr) -> &[Expr] {
-    match attr_value(a) {
-        AttrValue::ClassChoice(value, ..) | AttrValue::Value(value) => std::slice::from_ref(value),
+pub fn attribute_values(a: &Attr) -> impl Iterator<Item = &Expr> {
+    let mut conditions = Vec::new();
+    let values: &[Expr] = match attr_value(a) {
+        AttrValue::ClassChoice(tree) => {
+            crate::class::for_each_cond(tree, &mut |cond| conditions.push(cond));
+            &[]
+        }
+        AttrValue::Value(value) => std::slice::from_ref(value),
         AttrValue::AttributeCall(_, args, _) => args,
         AttrValue::Syntax => &[],
-    }
+    };
+    values.iter().chain(conditions)
 }
 
 fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
     match attr_value(a) {
-        AttrValue::ClassChoice(cond, yes, no, span) => Expr::Ternary(
-            Box::new(f(cond)),
-            Box::new(yes.clone()),
-            Box::new(no.clone()),
-            span,
-        ),
+        AttrValue::ClassChoice(tree) => crate::class::map_conds(tree, &mut f),
         AttrValue::AttributeCall(name, args, span) => {
             let fields = args.iter().map(|arg| match arg {
                 Expr::NamedArg(key, value, at) if a.name == "dataTransfer" => {

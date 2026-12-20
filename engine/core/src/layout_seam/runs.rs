@@ -38,7 +38,7 @@ pub fn run_decorations(style: &ComputedStyle) -> u8 {
 
 #[cfg(exact_markdown_runs)]
 impl crate::Turn<'_> {
-    pub fn set_markdown(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
+    pub(super) fn set_markdown_runs(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
         self.stage(|s| {
             let Some(row) = s.layout.rows.get(id) else {
                 return Ok(());
@@ -105,7 +105,7 @@ impl LayoutSeam {
             };
             let next = row.next;
             if is_text_slot(row.kind) {
-                if row.first.is_some() {
+                if row.first.is_some() && !row.formatted_time {
                     self.collect_descendant_runs(child, para_color, out)?;
                 } else if row.kind == LayoutKind::Text {
                     let style = row.style.get();
@@ -167,6 +167,9 @@ impl LayoutSeam {
         was_child_of: Option<SlotId>,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
+        if cfg!(exact_text_root) {
+            return Ok(());
+        }
         let Some(para) = was_child_of
             .and_then(|p| self.paragraph_root(p))
             .or_else(|| self.paragraph_root(slot))
@@ -191,7 +194,7 @@ impl LayoutSeam {
         }
         let para_color = prow.style.get().color;
         let mut runs = Vec::new();
-        if prow.first.is_some() {
+        if prow.first.is_some() && !prow.formatted_time {
             self.collect_descendant_runs(para, para_color, &mut runs)?;
         }
         let payload = (!runs.is_empty()).then(|| runs.into_boxed_slice());
