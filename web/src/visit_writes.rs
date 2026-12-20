@@ -451,92 +451,34 @@ impl Graph {
                 }
             }
             let id = op.args[0] as usize;
-            let mut carries = true;
-            let arity = match op.op {
-                Number | Bool | Str | None | Unit => {
-                    stack.push(self.clean);
-                    continue;
+            let (arity, produces) = plan.stack_effect(&op).ok_or_else(shape)?;
+            let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
+            let args = &stack[start..];
+            let mut value = self.clean;
+            match op.op {
+                LoadSlot => value = id,
+                LoadDerive => value = self.derives + id,
+                LoadParam => value = params + id,
+                LoadItem | LoadBound => {
+                    value = match action {
+                        std::option::Option::Some(action) => self.capture(action, id),
+                        _ => self.frame_at(frame, id),
+                    };
                 }
-                LoadSlot => {
-                    stack.push(id);
-                    continue;
-                }
-                LoadDerive => {
-                    stack.push(self.derives + id);
-                    continue;
-                }
-                LoadResource | PendingResource | FailedResource | FailureResource
-                | CurrentResource | HasMoreResource | CappedResource | FailedMoreResource
-                | FailureMoreResource | PendingMoreResource | PendingMutation | FailedMutation
-                | FailureMutation => {
-                    stack.push(self.clean);
-                    continue;
-                }
-                LoadParam => {
-                    stack.push(params + id);
-                    continue;
-                }
-                LoadItem | LoadIndex | LoadBound => {
-                    stack.push(if op.op == LoadIndex {
-                        self.clean
-                    } else if let std::option::Option::Some(action) = action {
-                        self.capture(action, id)
-                    } else {
-                        self.frame_at(frame, id)
-                    });
-                    continue;
-                }
-                LoadLocal => {
-                    stack.push(*locals.get(id).ok_or_else(shape)?);
-                    continue;
-                }
-                BindLocal => {
-                    locals.push(pop(&mut stack)?);
-                    continue;
-                }
+                LoadLocal => value = *locals.get(id).ok_or_else(shape)?,
+                BindLocal => locals.push(args[0]),
                 DropLocal => {
                     pop(&mut locals)?;
-                    continue;
                 }
-                Pop => {
-                    pop(&mut stack)?;
-                    continue;
-                }
-                Return | Refresh | MoreResource | RetryResource => continue,
-                Some | Unwrap | Field | Neg => 1,
-                Not => {
-                    carries = false;
-                    1
-                }
-                Add | Sub | Mul | Div | Rem | Concat => 2,
-                Eq | Ne | Lt | Le | Gt | Ge => {
-                    carries = false;
-                    2
-                }
-                Call => {
-                    let function = Stdlib::from_wire(id as u8).ok_or_else(shape)?;
-                    carries = address_check::carries(function);
-                    function.arity()
-                }
-                Record => plan.types[id].fields.len as usize,
-                List => id,
-                NativeProps => id * 2,
                 CallActionProp => {
-                    let arity = op.args[1] as usize;
                     if arity != plan.actions[id].params.len as usize {
                         return Err(shape());
                     }
-                    let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
-                    for (i, value) in stack.drain(start..).enumerate() {
-                        self.edge(value, self.actions[id].params + i);
+                    for (i, &arg) in args.iter().enumerate() {
+                        self.edge(arg, self.actions[id].params + i);
                     }
-                    continue;
                 }
                 Command => {
-                    let start = stack
-                        .len()
-                        .checked_sub(op.args[1] as usize)
-                        .ok_or_else(shape)?;
                     let name = StrId(id as u32);
                     if let std::option::Option::Some(action) = action {
                         let sink = Sink::Command {
@@ -545,35 +487,29 @@ impl Graph {
                             name,
                         };
                         match plan.str(name) {
-                            "openURL" => self.sink(sink, [*stack.get(start).ok_or_else(shape)?]),
-                            "share" => self.sink(sink, [*stack.get(start + 2).ok_or_else(shape)?]),
+                            "openURL" => self.sink(sink, [*args.first().ok_or_else(shape)?]),
+                            "share" => self.sink(sink, [*args.get(2).ok_or_else(shape)?]),
                             _ => {}
                         }
                     }
-                    stack.truncate(start);
-                    continue;
                 }
                 StoreSlot => {
-                    let value = pop(&mut stack)?;
                     if let std::option::Option::Some(action) = action.filter(|_| {
                         plan.router == std::option::Option::Some(exact_plan::SlotsId(id as u32))
                     }) {
-                        self.sink(Sink::Route { action, pc: op.pc }, [value]);
+                        self.sink(Sink::Route { action, pc: op.pc }, [args[0]]);
                     } else {
-                        self.edge(value, id);
+                        self.edge(args[0], id);
                     }
-                    continue;
                 }
                 Send => {
-                    let count = op.args[2] as usize;
-                    let start = stack.len().checked_sub(count).ok_or_else(shape)?;
                     let source = StrId(op.args[1] as u32);
-                    if let (std::option::Option::Some(action), std::option::Option::Some(args)) =
+                    if let (std::option::Option::Some(action), std::option::Option::Some(indices)) =
                         (action, self.url_args.get(&source))
                     {
-                        let values = args
+                        let values = indices
                             .iter()
-                            .map(|i| stack[start..].get(*i).copied().ok_or_else(shape))
+                            .map(|i| args.get(*i).copied().ok_or_else(shape))
                             .collect::<Result<Vec<_>, _>>()?;
                         self.sink(
                             Sink::Mutation {
@@ -584,8 +520,6 @@ impl Graph {
                             values,
                         );
                     }
-                    stack.truncate(start);
-                    continue;
                 }
                 JumpIfFalse | JumpIfNone => {
                     let tested = pop(&mut stack)?;
@@ -631,15 +565,16 @@ impl Graph {
                     locals.extend([list, self.clean]);
                     continue;
                 }
-            };
-            let start = stack.len().checked_sub(arity).ok_or_else(shape)?;
-            let value = if carries {
-                self.value(stack.drain(start..))
-            } else {
-                stack.truncate(start);
-                self.clean
-            };
-            stack.push(value);
+                Not | Eq | Ne | Lt | Le | Gt | Ge => {}
+                Call if !address_check::carries(Stdlib::from_wire(id as u8).ok_or_else(shape)?) => {
+                }
+                _ if produces && arity > 0 => value = self.value(args.iter().copied()),
+                _ => {}
+            }
+            stack.truncate(start);
+            if produces {
+                stack.push(value);
+            }
         }
         if !callbacks.is_empty() || !branches.is_empty() || stack.len() > 1 {
             return Err(shape());
