@@ -358,6 +358,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
     let grid_guard = styles.and_then(|unit| unit.grid?.guard_in_scope);
     #[cfg(not(exact_core_no_std))]
     let rotations = styles.and_then(|unit| unit.paint?.rotation);
+    #[cfg(not(exact_core_no_std))]
+    let check_angles = apple || preview;
     let binding_gap = |paint: bool, closed: bool| {
         if SELECT & BOUND_STYLE == 0 || links.product.is_none() {
             "style-binding.computed"
@@ -442,9 +444,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         }
         #[cfg(not(exact_core_no_std))]
         // Android checks the angle on the node because only a painted leaf can move.
-        if (apple || host == AdmissionHost::AndroidCanvas)
+        if (check_angles || host == AdmissionHost::AndroidCanvas)
             && presentation::rotates(&b)
-            && rotations.is_none_or(|check| apple && !(check.binding)(p, &b, host))
+            && rotations.is_none_or(|check| check_angles && !(check.binding)(p, &b, host))
         {
             emit(&format!("value.{key}"));
         }
@@ -1172,7 +1174,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             }
             #[cfg(not(exact_core_no_std))]
             if let Some(check) = rotations.filter(|_| {
-                uikit
+                (uikit || preview)
                     && b.kind == BindingKind::Prop
                     && b.id == vocab::PropId::TransformDragFor as u16
             }) {
@@ -1185,7 +1187,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 }
             }
             #[cfg(not(exact_core_no_std))]
-            if (apple || android_motion)
+            if (check_angles || android_motion)
                 && presentation::rotates(&b)
                 && rotations.zip(styles).is_some_and(|(check, unit)| {
                     !*rotation.get_or_insert_with(|| (check.node)(p, &n, host, unit.parse))
