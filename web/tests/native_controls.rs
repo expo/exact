@@ -113,6 +113,19 @@ fn a_press_cue_selects_feedback_only_when_a_control_can_play_it() {
         select value="a" aria-label="New" -exact-press-haptic="selection"
           option "Alpha" value="a"
 "#;
+    let commanded = r#"component App:
+  state count = 0
+  action save:
+    haptic(count > 0 ? "error" : "success")
+    count = count + 1
+  view:
+    column:
+      button "Save" testId="save" press=save
+      text `${count}` testId="count"
+"#;
+    let html = publish("haptic-command", commanded, false);
+    assert!(html.contains("browserCommands.push([hapticCue,"));
+    assert!(!html.contains("data-exact-press-haptic"));
     let html = publish_one("mounted-press-cue", late, false);
     assert!(html.contains("navigator.vibrate"));
     for (guard, cue) in [

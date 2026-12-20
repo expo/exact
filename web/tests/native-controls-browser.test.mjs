@@ -190,6 +190,19 @@ test('press feedback is delivered on the primary down before the action', async 
     expect(await state()).toEqual([[5,12,12],'2']);
   });
 });
+test('a haptic command vibrates its kind after the action commits', async () => {
+  await page('haptic-command', async (evaluate, send) => {
+    await evaluate("window.cues=[];navigator.vibrate=p=>{cues.push(p);return true}");
+    const state=()=>evaluate("[cues.slice(),document.querySelector('[data-testid=count]').textContent]");
+    await pointer(evaluate,send,'[data-testid=save]');
+    expect(await state()).toEqual([[[12,60,12]],'1']);
+    await pointer(evaluate,send,'[data-testid=save]');
+    expect(await state()).toEqual([[[12,60,12],[12,60,12,60,12]],'2']);
+    await evaluate("navigator.vibrate=undefined");
+    await pointer(evaluate,send,'[data-testid=save]');
+    expect(await state()).toEqual([[[12,60,12],[12,60,12,60,12]],'3']);
+  });
+});
 test('time uses local dates and updates an inline age at its next minute',async()=>{
   await page('time',async(e,send)=>{
     await e(`globalThis.epochNow=59980;Date.now=()=>epochNow;
