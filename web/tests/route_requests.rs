@@ -1,3 +1,5 @@
+#[path = "support/activation.rs"]
+mod activation;
 use exact_static_web::{build, Build};
 use sha2::{Digest, Sha256};
 use std::{
@@ -372,17 +374,17 @@ fn check_bytes(
     measure: bool,
     failures: &mut Vec<String>,
 ) {
+    let location = site.display();
     let mut selected = 0;
     for file in files.as_array().unwrap() {
         let name = file["file"].as_str().unwrap();
         if !name.ends_with(".html") {
             continue;
         }
-        let carries_receipt = fs::read_to_string(site.join(name))
-            .unwrap()
-            .contains("function routePop({key}){");
+        let carries_receipt =
+            activation::document(site, name).contains("function routePop({key}){");
         let cap = limits.get(name);
-        assert_eq!(carries_receipt, cap.is_some(), "{} {name}", site.display());
+        assert_eq!(carries_receipt, cap.is_some(), "{location} {name}");
         let Some(cap) = cap else { continue };
         selected += 1;
         if !measure {
@@ -392,18 +394,14 @@ fn check_bytes(
             let count = file[key].as_u64().unwrap();
             let limit = cap[index].as_integer().unwrap() as u64;
             if count > limit {
-                failures.push(format!(
-                    "{} {name} {key}: {count} exceeds {limit}",
-                    site.display()
-                ));
+                failures.push(format!("{location} {name} {key}: {count} exceeds {limit}"));
             }
         }
     }
     assert_eq!(
         selected,
         limits.len(),
-        "{} publishes each ratcheted document",
-        site.display()
+        "{location} publishes each ratcheted document"
     );
 }
 
