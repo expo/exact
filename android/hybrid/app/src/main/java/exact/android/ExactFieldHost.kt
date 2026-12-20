@@ -153,30 +153,28 @@ internal class ExactFieldHost(
         }
 
         fun postWithWindowFocus(task: Runnable) {
-            pendingWindowFocus = task
-            if (!hasWindowFocus()) return
-            if (FIELD_COMMANDS) post {
-                if (pendingWindowFocus !== task || !hasWindowFocus()) return@post
-                pendingWindowFocus = null
-                task.run()
-            } else {
-                pendingWindowFocus = null
-                post(task)
-            }
-        }
-
-        // Wait for Android to attach the input connection. A later command may dismiss it.
-        inline fun showKeyboardIf(crossinline current: () -> Boolean) {
-            if (showSoftInputOnFocus) postWithWindowFocus {
-                if (current() && isFocused && hasWindowFocus() && showSoftInputOnFocus) {
-                    context.getSystemService(InputMethodManager::class.java)?.showSoftInput(this, 0)
+            if (!hasWindowFocus()) {
+                pendingWindowFocus = task
+            } else if (FIELD_COMMANDS) {
+                // A named blur can still cancel this request after it enters the UI queue.
+                pendingWindowFocus = task
+                post {
+                    if (pendingWindowFocus !== task || !hasWindowFocus()) return@post
+                    pendingWindowFocus = null
+                    task.run()
                 }
+            } else {
+                post(task)
             }
         }
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
             super.onWindowFocusChanged(hasWindowFocus)
-            if (hasWindowFocus) pendingWindowFocus?.let(::postWithWindowFocus)
+            if (hasWindowFocus) {
+                val task = pendingWindowFocus ?: return
+                pendingWindowFocus = null
+                postWithWindowFocus(task)
+            }
         }
 
         override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -415,7 +413,14 @@ internal class ExactFieldHost(
             if (!current()) return@Runnable
             val focused = rootLayout.findFocus()
             if (focused !== edit && focused?.onCheckIsTextEditor() == true) return@Runnable
-            if (edit.requestFocus()) edit.showKeyboardIf { current() }
+            if (edit.requestFocus() && edit.showSoftInputOnFocus) {
+                // Android establishes the input connection after the focus change.
+                edit.postWithWindowFocus {
+                    if (current() && edit.isFocused && edit.showSoftInputOnFocus) {
+                        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
+                    }
+                }
+            }
         }
         edit.postWithWindowFocus(focus)
     }

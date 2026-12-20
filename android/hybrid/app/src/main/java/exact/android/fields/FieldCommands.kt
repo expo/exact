@@ -35,9 +35,13 @@ internal fun ExactFieldHost.applyFieldCommand(id: Int, blur: Boolean) {
     ) return
     val command = ++focusCommand
     savedFocusByScope.remove(scene.enclosingEntryVisit(id))
-    edit.showKeyboardIf {
-        command == focusCommand && isSurfaceActive() && bindings[id] === binding &&
-            binding.generation == generation && scene.nodes[id]?.generation == generation
+    if (edit.showSoftInputOnFocus) edit.postWithWindowFocus {
+        if (command == focusCommand && isSurfaceActive() && bindings[id] === binding &&
+            binding.generation == generation && scene.nodes[id]?.generation == generation &&
+            edit.isFocused && edit.showSoftInputOnFocus
+        ) {
+            edit.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(edit, 0)
+        }
     }
 }
 
