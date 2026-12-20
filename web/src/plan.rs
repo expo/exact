@@ -105,6 +105,7 @@ pub(crate) struct ViewIndex {
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
+    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
     pub(crate) row_labels:
         OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
@@ -238,7 +239,6 @@ pub(crate) struct Facts {
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
-    pub(crate) constant_guards: Rc<OnceCell<BTreeMap<u32, usize>>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Reads>>,
     pub(crate) route_options: crate::routes::codec::Options,
@@ -460,9 +460,6 @@ impl<'p> Plan<'p> {
         let mut plan = Plan::new(self.plan);
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
-        plan.facts
-            .constant_guards
-            .clone_from(&self.facts.constant_guards);
         plan.facts.url_input.clone_from(&self.facts.url_input);
         plan.facts
             .viewport_reads

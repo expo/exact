@@ -1,7 +1,7 @@
 use super::{lower_checked, Entry, Scope};
 use crate::plan::Plan;
 use exact_plan::{ArmsId, Code, Opcode, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 // Root writes already go through the turn journal. Private rows and the router write directly,
 // so delay them when a later read (including an inlined let) can see the edit.
@@ -146,29 +146,32 @@ pub(crate) fn id_text(plan: &Plan, code: Code, scope: &Scope) -> Option<super::I
         .id_text()
 }
 
-/// Add each constant guard's arm. The guards are read on the unselected plan
-/// once per publication, so every route shares one evaluation.
-pub(crate) fn constant_guards(plan: &Plan, arms: &mut BTreeMap<u32, usize>, preserve: bool) {
-    let guards = plan.facts.constant_guards.get_or_init(|| {
-        let mut failures = vec![None; plan.regions.len()];
-        let when = plan.regions.iter().enumerate();
-        let when = when.filter(|(_, region)| region.kind == exact_plan::RegionKind::When);
-        when.filter_map(|(id, region)| {
-            let scope = crate::projection::enclosing_region_arm(plan, &region)
-                .map(|a| Scope::with_arm_cache(plan, a, &mut failures))
-                .unwrap_or_default();
-            let Some(Value::Bool(yes)) = constant(plan, region.subject, &scope) else {
-                return None;
-            };
-            Some((id as u32, usize::from(!yes)))
-        })
-        .collect()
-    });
-    for (&id, &arm) in guards {
-        if !preserve || !arms.contains_key(&id) {
-            arms.insert(id, arm);
+/// Only the unselected plan can prove a guard for every document.
+/// Keep lowering effects on the temporary plan and share just the answers.
+pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
+    plan.facts.view.constant_guards.get_or_init(|| {
+        #[cfg(all(test, debug_assertions))]
+        if let Some(work) = &plan.facts.publication_work.routing {
+            work.guard_scans
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-    }
+        let plan = &plan.unselected();
+        let mut failures = vec![None; plan.regions.len()];
+        plan.regions
+            .iter()
+            .enumerate()
+            .filter(|(_, region)| region.kind == exact_plan::RegionKind::When)
+            .filter_map(|(id, region)| {
+                let scope = crate::projection::enclosing_region_arm(plan, &region)
+                    .map(|a| Scope::with_arm_cache(plan, a, &mut failures))
+                    .unwrap_or_default();
+                let Some(Value::Bool(yes)) = constant(plan, region.subject, &scope) else {
+                    return None;
+                };
+                Some((id as u32, usize::from(!yes)))
+            })
+            .collect()
+    })
 }
 
 impl Scope {

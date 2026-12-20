@@ -76,36 +76,22 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
     }
 }
 
-// Each routed document selects tab keys on its own unselected copy; the
-// constant guards they read are evaluated once for the publication.
 #[test]
-fn route_copies_share_one_constant_guard_evaluation() {
+fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
     let compiled = contract::compile(
         r#"component App:
-  state key = ""
-  action remember(value: string):
-    key = value
   view:
     column:
-      if true:
+      if false:
         row role="tablist":
-          button role="tab" keyup=remember:
-            text key
+          button "One" role="tab"
+          button "Two" role="tab"
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
-    let first = select_arms(&plan, BTreeMap::new());
-    let shared = plan
-        .facts
-        .constant_guards
-        .get()
-        .expect("the route copy shares its guards");
-    assert_eq!(shared.values().collect::<Vec<_>>(), [&0]);
-    let second = select_arms(&plan, BTreeMap::from([(0, 0)]));
-    assert_eq!(second.script, first.script);
-    assert!(std::ptr::eq(
-        shared,
-        plan.facts.constant_guards.get().unwrap()
-    ));
+    assert_eq!(select_arms(&plan, BTreeMap::new()).script, None);
+    let selected = BTreeMap::from([(0, 0)]);
+    assert_eq!(select_arms(&plan, selected).script, Some(Script::Tabs));
+    assert_eq!(select_arms(&plan, BTreeMap::new()).script, None);
 }
