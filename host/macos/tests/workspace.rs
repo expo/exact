@@ -156,7 +156,11 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let (_, plain) = emit_links(&selected);
     let scroll_links = plain
         .lines()
-        .filter(|line| line.contains("func appList") || line.contains("func setAppScrollActive("))
+        .filter(|line| {
+            line.contains("func appList")
+                || line.contains("func setAppScrollActive(")
+                || line.contains("typealias MacGeometryClip")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     let host = include_str!("../swift/SessionView.swift");

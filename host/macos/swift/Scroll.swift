@@ -120,7 +120,7 @@ extension NSClipView {
 }
 
 /// Clamp only subpixel drift at either native limit, preserving elastic overscroll.
-final class RangeClipView: NSClipView {
+final class RangeClipView: MacGeometryClip {
   override func scroll(to newOrigin: NSPoint) {
     guard documentView != nil else { return super.scroll(to: newOrigin) }
     let eps = scrollPixel
