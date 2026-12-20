@@ -1149,11 +1149,7 @@ fn policy(request: &Request) -> Outcome {
             (Ok(r), Ok(c)) => (r, c),
             (Err(e), _) | (_, Err(e)) => {
                 return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, e)
-                    .fix(Fix::command(
-                        "Show OTA manifest options",
-                        Applicability::None,
-                        ["exact", "help", "push"],
-                    ))]);
+                    .fix(push_help("Show OTA manifest options"))]);
             }
         };
         let check = match (rec, cand) {
@@ -1182,11 +1178,7 @@ fn policy(request: &Request) -> Outcome {
                         ids::PUSH_EVOLUTION_REFUSED,
                         format!("The candidate failed the compatibility check: {refusal}"),
                     )
-                    .fix(Fix::command(
-                        "Show OTA check options",
-                        Applicability::None,
-                        ["exact", "help", "push"],
-                    )),
+                    .fix(push_help("Show OTA check options")),
                 );
                 return out;
             }
@@ -1230,14 +1222,14 @@ pub fn push(request: &Request) -> Outcome {
     }
 }
 
+fn push_help(title: &str) -> Fix {
+    Fix::command(title, Applicability::None, ["exact", "help", "push"])
+}
+
 fn refuse(message: String) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(ids::PUSH_UPDATE_REFUSED, message)
         .lost("No update was staged or published.")
-        .fix(Fix::command(
-            "Inspect the check and stage inputs",
-            Applicability::None,
-            ["exact", "help", "push"],
-        ))])
+        .fix(push_help("Inspect the check and stage inputs"))])
 }
 
 fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanCheck>) -> Outcome {

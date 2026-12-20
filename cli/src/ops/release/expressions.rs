@@ -1,10 +1,9 @@
 //! Delivery preflight for one archived iOS executable (LLP 1172.014 E2, E7).
 use super::*;
 use exact_apple_tool::build::delivery::{LinkedExpressions, EXPRESSION_RECORD};
-use exact_delivery::{
-    encode_hex,
-    prepare::{self, PlanCheck},
-};
+use exact_core_plan::{needs_session, AdmissionHost::UIKit};
+use exact_delivery::encode_hex;
+use exact_delivery::prepare::{open_input, PlanCheck};
 use exact_trust::sha256_bytes;
 use sha2::{Digest, Sha256};
 use std::{cell::Cell, io::Read};
@@ -25,31 +24,27 @@ impl Build {
             .filter(|p| p.file_name().is_some())
             .ok_or("Supply the executable inside the archived .app.")?;
         let path = bundle.with_file_name(EXPRESSION_RECORD);
-        let restore =
-            |p: &Path, e| format!("Restore {} from the release build ({e}).", p.display());
+        let open = |p: &Path| {
+            open_input(p)
+                .map_err(|e| format!("Restore {} from the release build ({e}).", p.display()))
+        };
         let mut raw = Vec::new();
-        prepare::open_input(&path)
-            .map_err(|e| restore(&path, e))?
+        open(&path)?
             .read_to_end(&mut raw)
             .map_err(|e| e.to_string())?;
         let digest = sha256_bytes(&raw);
         if encode_hex(digest) != pin {
-            return Err(
-                "Record digest mismatch. Restore the record named in the build receipt.".into(),
-            );
+            return Err("Record digest mismatch. Restore the original record.".into());
         }
         let links: LinkedExpressions = serde_json::from_slice(&raw)
             .map_err(|e| format!("Invalid expression record ({e}). Restore the build record."))?;
         if links.version != 1 || links.target != "ios-arm64" || !links.bodies.is_sorted() {
             return Err("Use a version 1 iOS expression record from the release build.".into());
         }
-        let mut file = prepare::open_input(&executable).map_err(|e| restore(&executable, e))?;
         let mut hash = Sha256::new();
-        std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
+        std::io::copy(&mut open(&executable)?, &mut hash).map_err(|e| e.to_string())?;
         if links.executable_sha256 != encode_hex(hash.finalize().into()) {
-            return Err(
-                "Executable digest mismatch. Use the executable archived with this record.".into(),
-            );
+            return Err("Executable digest mismatch. Restore the original app.".into());
         }
         Ok(Self {
             links,
@@ -57,67 +52,7 @@ impl Build {
             missing: Cell::new(0),
         })
     }
-}
 
-impl PlanCheck for Build {
-    fn record_sha256(&self) -> [u8; 32] {
-        self.digest
-    }
-
-    fn verify(&self, bootstrap_sha256: &str, bytes: &[u8]) -> Result<(), String> {
-        if self.links.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
-            return Err(
-                "iOS expressions not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
-            );
-        }
-        let plan = exact_plan::Plan::decode(bytes)
-            .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
-        // A plan with only static text needs no evaluator, even for its string operands.
-        let admission = exact_core_link::DYNAMIC.admit_on(
-            exact_core_plan::AdmissionHost::UIKit,
-            &plan,
-            |_, _| {},
-        )?;
-        if !exact_core_plan::needs_session(&plan, &admission.used, |_| true) {
-            return Ok(());
-        }
-        let mut missing = 0;
-        let mut offsets = Vec::new();
-        plan.each_code(&mut |row| {
-            if row.len == 0 {
-                return;
-            }
-            let key = plan.code_at(row);
-            if self
-                .links
-                .bodies
-                .binary_search_by(|b| b.as_slice().cmp(&key))
-                .is_err()
-            {
-                missing += 1;
-                if offsets.len() < 4 && !offsets.contains(&row.offset) {
-                    offsets.push(row.offset);
-                }
-            }
-        });
-        if missing != 0 {
-            self.missing.set(missing);
-            let noun = if missing == 1 { "use" } else { "uses" };
-            return Err(format!(
-                "evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?} for executable {}. Ship a new binary or revert the edit.",
-                self.links.executable_sha256
-            ));
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn unchecked(mut out: Outcome) -> Outcome {
-    out.result = json!({"ios_expressions":{"status":"not checked"},"plan_decoding":"pending"});
-    out
-}
-
-impl Build {
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
         if out.result.is_null() && self.missing.get() == 0 {
             return unchecked(out);
@@ -149,4 +84,54 @@ impl Build {
         out.text.push_str(&format!(" iOS hello.plan expression coverage {status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
         out
     }
+}
+
+impl PlanCheck for Build {
+    fn record_sha256(&self) -> [u8; 32] {
+        self.digest
+    }
+
+    fn verify(&self, bootstrap_sha256: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.links.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
+            return Err(
+                "iOS expressions not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
+            );
+        }
+        let plan = exact_plan::Plan::decode(bytes)
+            .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
+        // A plan with only static text needs no evaluator, even for its string operands.
+        let admission = exact_core_link::DYNAMIC.admit_on(UIKit, &plan, |_, _| {})?;
+        if !needs_session(&plan, &admission.used, |_| true) {
+            return Ok(());
+        }
+        let bodies = &self.links.bodies;
+        let mut missing = 0;
+        let mut offsets = Vec::new();
+        plan.each_code(&mut |row| {
+            if row.len == 0 {
+                return;
+            }
+            let key = plan.code_at(row);
+            if bodies.binary_search_by(|b| b.as_slice().cmp(&key)).is_err() {
+                missing += 1;
+                if offsets.len() < 4 && !offsets.contains(&row.offset) {
+                    offsets.push(row.offset);
+                }
+            }
+        });
+        if missing != 0 {
+            self.missing.set(missing);
+            let noun = if missing == 1 { "use" } else { "uses" };
+            return Err(format!(
+                "evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?} for executable {}. Ship a new binary or revert the edit.",
+                self.links.executable_sha256
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn unchecked(mut out: Outcome) -> Outcome {
+    out.result = json!({"ios_expressions":{"status":"not checked"},"plan_decoding":"pending"});
+    out
 }
