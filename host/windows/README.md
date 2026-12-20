@@ -252,8 +252,9 @@ cargo run -p contract --bin contract -- build apps/notes/document/app.contract -
 Keep the executable and plan together. Choose a local `.md` file or
 type a new name. You can also drop a file onto the executable. Use
 test copies. The editor saves automatically, including on close.
-A dot before the file name means a save is pending. Closing another
-window lets you reopen the same file. The empty `.exact-lock` file
+A dot before the file name means a save is pending. Press Ctrl+S
+in the note to save immediately. Close the first
+window before reopening the same file. The empty `.exact-lock` file
 can stay beside the note.
 
 Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
@@ -264,8 +265,11 @@ Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.
 
-If another program changes your file, copy the draft before closing.
-The editor retries on close and asks before discarding unsaved text.
+If a save fails, automatic saving pauses. Copy the draft to a safe
+place. After resolving a file lock, press Ctrl+S to retry. A successful
+save resumes automatic saving. If another program changed the file,
+the editor refuses to overwrite it. Closing retries the save and asks
+before discarding unsaved text.
 An interruption can lose changes since the last save. The document
 preview works offline and independently of the Notes account.
 
