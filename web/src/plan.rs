@@ -234,6 +234,7 @@ pub(crate) struct Facts {
     pub(crate) transition_css: Cell<bool>,
     pub(crate) local_insets: Cell<u32>,
     pub(crate) container_units: Cell<bool>,
+    pub(crate) multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,

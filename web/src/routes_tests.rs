@@ -552,3 +552,83 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
 fn seeded_workspace_tables_agree_on_canonical_paths() {
     codec::tests::check_workspace_tables(false);
 }
+
+#[test]
+fn routed_arm_is_emitted_once_per_document_regardless_of_local_slot_count() {
+    for count in [2, 16] {
+        let mut source = String::from(
+            r#"routes nav:
+  home "/":
+    detail "/studio/:id"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+"#,
+        );
+        for i in 0..count {
+            source.push_str(&format!("        Counter{i}()\n"));
+        }
+        for i in 0..count {
+            source.push_str(&format!(
+                r#"component Counter{i}:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button count.toString() press=add
+"#
+            ));
+        }
+        let (_temp, request) = crate::regressions_tests::fixture(&source);
+        let mut census = Census::default();
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        for path in ["index.html", "routes/1.html"] {
+            let html = std::str::from_utf8(&site.files[path]).unwrap();
+            assert_eq!(html.matches("routeWrite(").count(), count + 1, "{path}");
+        }
+        assert_eq!(
+            census.publication_work.arm_emissions.get(),
+            4,
+            "two arms in two documents with {count} local slots"
+        );
+    }
+}
+
+#[test]
+fn release_buttons_scan_for_multiple_handlers_once_per_plan() {
+    for count in [4, 32] {
+        let mut source = String::from(
+            r#"routes nav:
+  tab home "/"
+  tab other "/other"
+component App:
+  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=top(nav).id.toString():
+"#,
+        );
+        for i in 0..count {
+            source.push_str(&format!(
+                r#"      button "Pick {i}" press=pick("other")
+"#
+            ));
+        }
+        source.push_str("      text top(nav).url\n");
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let mut census = Census::default();
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(
+            html.matches("press:e=>{e.stopPropagation();turn(").count(),
+            count
+        );
+        let visits = census.publication_work.handler_node_visits.get();
+        let nodes = 2 * count + 2;
+        assert_eq!(visits, nodes, "{count} buttons");
+    }
+}
