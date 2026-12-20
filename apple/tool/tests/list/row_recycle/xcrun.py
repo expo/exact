@@ -146,21 +146,21 @@ edit(
     "ApplierTake.swift",
     [
         (
-            "      #else\n        autofocus = try apply(revision)",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }",
             "      #else\n"
             "        if rowRecycleChecks?.interceptRevision(self, revision) == true {\n"
             "          take()\n"
             "          return\n"
             "        }\n"
-            "        autofocus = try apply(revision)",
+            "        autofocus = try withHatchApply(self) { try apply(revision) }",
         )
     ],
 )
 
 reports_edits = [
     (
-        "    reports.pending.removeValue(forKey: id)",
-        "    reports.pending.removeValue(forKey: id)\n"
+        "    scroll.delegate = delegate\n    reports.retire(id)",
+        "    scroll.delegate = delegate\n    reports.retire(id)\n"
         "    rowRecycleChecks?.recordAfterScrollReset(scroll)",
     ),
     (

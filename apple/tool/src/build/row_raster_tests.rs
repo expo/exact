@@ -25,6 +25,8 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     assert!(opted_in.contains("RowRasterHost.detach(from: view)"));
     assert!(opted_in.contains("coordinateImageDecodedBudget"));
     assert!(opted_in.contains("trimImageDecodedCache"));
+    assert!(opted_in.contains("func reportNaturalImageSize("));
+    assert!(opted_in.contains("func reportImageFailure("));
 
     let mut typo = String::new();
     SwiftHooks {
@@ -42,6 +44,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     assert!(!typo.contains("row.family <= 4"));
     assert!(!typo.contains("monospace: row.family == 4"));
     assert!(!typo.contains("rowRasterHeadingSpec"));
+    assert!(!typo.contains("func reportNaturalImageSize("));
 
     let mut full = String::new();
     SwiftHooks {

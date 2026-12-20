@@ -25,38 +25,6 @@ extension SessionView {
     #endif
   }
 
-  func reportImageFailure(id: UInt32, generation: UInt32, kind: UInt32, source: String) {
-    guard let applied = snapshot, let mounted = applied.node(id), mounted.generation == generation,
-      currentImageSource(applied, id) == source,
-      let row: ExactSceneImageSource = applied.row(id, .imagesource), row.kind == kind
-    else { return }
-    notifyImageFailedHook(self, id, generation, kind, source, nil)
-  }
-
-  func reportNaturalImageSize(
-    id: UInt32, generation: UInt32, kind: UInt32, source: String, size: CGSize?
-  ) {
-    guard let applied = self.snapshot, let mounted = applied.node(id),
-      mounted.generation == generation
-    else { return }
-    guard self.currentImageSource(applied, id) == source else { return }
-    let current: ExactSceneImageSource? = applied.row(id, .imagesource)
-    guard current?.kind == kind else { return }
-    let r = ExactSceneNaturalImageSize(
-      session: applied.header.session, revision: applied.header.revision, node: id,
-      generation: mounted.generation, width: Float(size?.width ?? 0),
-      height: Float(size?.height ?? 0), source_offset: 0, source_count: 0)
-    self.pendingImageSizes[id] = (r, source)
-    if !self.imageSizePosted {
-      self.imageSizePosted = true
-      DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
-    }
-    syncImageLoadSourceHook(self, id, generation, kind, source)
-    if let size, size.width > 0, size.height > 0 {
-      notifyImageLoadedHook(self, id, generation, kind, source, nil)
-    }
-  }
-
   func scheduleImagePriorityRebalance() {
     let hasDeferred = views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
     guard !imageLoader.flights.isEmpty || hasDeferred, !imageLoader.priorityRebalancePending else {
@@ -113,19 +81,14 @@ extension SessionView {
 
   private func imageTint(_ style: ExactSceneImageStyle?) -> UIColor? {
     if let ink = symbolForeground(style) { return ink }
+    guard let style, style.tint == 1 else { return nil }
     #if COLOUR_SCOPES
-      return style.flatMap { style in
-        guard style.tint == 1 else { return nil }
-        return packedControlColour(style.light, style.dark)
-      }
+      return packedControlColour(style.light, style.dark)
     #else
-      let value = traitCollection.userInterfaceStyle == .dark ? style?.dark : style?.light
-      return style?.tint == 1
-        ? value.map { n in
-          UIColor(
-            red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
-            blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
-        } : nil
+      let n = traitCollection.userInterfaceStyle == .dark ? style.dark : style.light
+      return UIColor(
+        red: CGFloat(n >> 24 & 255) / 255, green: CGFloat(n >> 16 & 255) / 255,
+        blue: CGFloat(n >> 8 & 255) / 255, alpha: CGFloat(n & 255) / 255)
     #endif
   }
 
@@ -152,9 +115,10 @@ extension SessionView {
     #if !CANVAS
       let revision = snapshot.header.revision
     #endif
+    let frame = row?.kind == 0 ? snapshot.pixelRect(n.frame, in: snapshot.parent(id)) : n.frame
     let initialSize =
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
-      ? n.frame.size : nil
+      ? frame.size : nil
     view.recycledImage = false
     let lazy = n.flags & SceneFlag.imageLazy != 0
     let frameInHost = view.window != nil ? view.convert(view.bounds, to: self) : n.frame
@@ -164,13 +128,9 @@ extension SessionView {
       lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
     syncImageLoadSourceHook(self, id, n.generation, row?.kind ?? 0, source)
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
-    if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {
-      view.listSymbol = true
-      view.preferredSymbolConfiguration = paint.map { list.applying($0) } ?? list
-    } else {
-      view.listSymbol = false
-      view.preferredSymbolConfiguration = paint
-    }
+    let list = row?.kind == 2 ? listSymbolConfiguration(snapshot, id) : nil
+    view.listSymbol = list != nil
+    view.preferredSymbolConfiguration = paint.map { list?.applying($0) ?? $0 } ?? list
     view.imageEdges = style?.extend ?? 0
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
@@ -226,7 +186,7 @@ extension SessionView {
       return refusal
     }
   #endif
-  private func reportImageSizes(onRefusal: (String) -> Void = { _ in }) {
+  func reportImageSizes(onRefusal: (String) -> Void = { _ in }) {
     imageSizePosted = false
     #if CANVAS
       guard acknowledgement == nil, let snapshot else { return }
@@ -262,13 +222,13 @@ extension SessionView {
   }
 }
 
-@MainActor private func syncImageLoadSourceHook(
+@MainActor func syncImageLoadSourceHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String
 ) {}
-@MainActor private func notifyImageLoadedHook(
+@MainActor func notifyImageLoadedHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
 ) {}
-@MainActor private func notifyImageFailedHook(
+@MainActor func notifyImageFailedHook(
   _: some UIView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
 ) {}
 @MainActor private func refreshChromeImage(_: some UIView, _: UInt32, _: UInt32) {}
