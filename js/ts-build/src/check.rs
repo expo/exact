@@ -48,7 +48,7 @@ pub fn types(
                 "ES2023.Array", "DOM"
             ]
         },
-        "files": [req.entry_file, "app.contract.d.ts", crate::HTTP_TYPES, "__exact_check.ts"]
+        "files": [req.entry_file, "app.contract.d.ts", "__exact_check.ts"]
     });
     let small = work.small(req.contract_dts.len(), harness.len());
     fs::write(stage.join("__exact_check.ts"), harness)?;

@@ -107,6 +107,7 @@ fn esm(id: &str, source: &str) -> ResolvedModule {
 pub struct BundleInput<'a> {
     source: &'a str,
     range: Range<usize>,
+    http: bool,
 }
 
 impl<'a> BundleInput<'a> {
@@ -125,7 +126,17 @@ impl<'a> BundleInput<'a> {
         for (_, local) in bindings {
             check_forbidden_globals(local)?;
         }
-        Ok(Self { source, range })
+        Ok(Self {
+            source,
+            range,
+            http: false,
+        })
+    }
+
+    /// Resolve the external `exact:http` import retained by the bundler.
+    pub fn with_http(mut self) -> Self {
+        self.http = true;
+        self
     }
 }
 
@@ -145,7 +156,7 @@ pub fn compile_bundle(
     if expected_range != input.range {
         return Err(invalid_export_range());
     }
-    if input.source.contains("\"exact:http\"") {
+    if input.http {
         return compile_http_bundle(module_name, input.source);
     }
     let opts = CompileOptions {
