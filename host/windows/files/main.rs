@@ -76,17 +76,11 @@ impl Page {
 
 impl Folder {
     fn open(path: &Path) -> Result<Self, String> {
-        let mut options = File::options();
-        options.read(true);
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows::Win32::Storage::FileSystem::{
-                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            };
-            options.custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0);
-        }
-        let root = options.open(path).map_err(|e| e.to_string())?;
+        let root = exact_fs::documents::open_local_directory(path)
+            .map_err(|e| format!("Choose a local folder without links or junctions. {e}"))?;
+        #[cfg(not(windows))]
+        let root = File::open(path).map_err(|e| e.to_string())?;
         if !root.metadata().map_err(|e| e.to_string())?.is_dir() {
             return Err("Choose a folder.".into());
         }
