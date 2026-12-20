@@ -122,7 +122,7 @@ pub(crate) fn script(
                     && (r.kind != exact_plan::RegionKind::When
                         || crate::routes::joined(plan)
                         || plan.facts.binding_graph.get()
-                        || census.data_regions && crate::regions::route_test(plan, id).is_some())
+                        || census.route_targets.contains(id))
             }));
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
