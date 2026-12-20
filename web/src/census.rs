@@ -144,9 +144,9 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
-    /// Each conditional the view emitted that selects a route by name, as its test's text and
-    /// the arm it calls, with the route: what alone the data split moves a view by.
-    pub(crate) route_selectors: BTreeMap<(String, String), String>,
+    pub(crate) route_targets: crate::regions::RouteTargets,
+    /// The region that emitted each (test, arm function) pair.
+    pub(crate) route_selectors: BTreeMap<(String, String), usize>,
     pub(crate) shared_region_url: bool,
     pub(crate) region_template: bool,
     #[cfg(test)]
@@ -250,7 +250,7 @@ pub(crate) struct WorkerCensusConfig {
     webpage_origin: Option<String>,
     scheme_cookie: Option<crate::commands::SchemeCookie>,
     pointer: crate::viewport_pointer::Sheet,
-    css_sheet_enabled: bool,
+    css_sheet: crate::css_sheet::Sheet,
     edit_scheme: &'static str,
     mixed: bool,
     use_activation_cache: bool,
@@ -285,7 +285,7 @@ impl WorkerCensusConfig {
         local.webpage_origin = self.webpage_origin.clone();
         local.scheme_cookie = self.scheme_cookie.clone();
         local.pointer = self.pointer.clone();
-        local.css_sheet = crate::css_sheet::Sheet::for_thread(thread, self.css_sheet_enabled);
+        local.css_sheet = self.css_sheet.for_thread(thread);
         local.edit_scheme = self.edit_scheme;
         local.mixed = self.mixed;
         if self.use_activation_cache {
@@ -308,7 +308,7 @@ pub(crate) struct WorkerCensusDelta {
     mode_children: bool,
     editable_button_layout: bool,
     emitted_handlers: usize,
-    route_selectors: BTreeMap<(String, String), String>,
+    route_selectors: BTreeMap<(String, String), usize>,
     refusals: BTreeMap<(String, String, Option<CommandSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
     row_tables: BTreeSet<u32>,
@@ -389,7 +389,7 @@ impl Census {
             webpage_origin: self.webpage_origin.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
             pointer: self.pointer.clone(),
-            css_sheet_enabled: self.css_sheet.enabled,
+            css_sheet: self.css_sheet.for_thread(0),
             edit_scheme: self.edit_scheme,
             mixed: self.mixed,
             use_activation_cache: self.activation_cache.is_some(),

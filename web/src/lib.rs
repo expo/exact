@@ -858,11 +858,11 @@ fn prepare_inner(
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !client_shell && !plan.facts.replies.enabled();
-    let full_documents = can_split
-        && options.fragment.is_none()
-        && census.embed.is_none()
-        && snapshot.is_none()
-        && !routes::split::selected(&plan);
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    let cache_session =
+        client_shell && standalone && !options.development && !plan.facts.replies.enabled();
+    let full_documents =
+        can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
     let literal_regions = supports_regions
         && routed
@@ -915,17 +915,10 @@ fn prepare_inner(
     census.route_launch =
         !account && options.fragment.is_none() && census.embed.is_none() && snapshot.is_none();
     #[cfg(not(test))]
-    {
-        census.activation_cache = Some(std::rc::Rc::new(std::cell::RefCell::new(
-            Default::default(),
-        )));
-    }
+    let cache = true;
     #[cfg(test)]
-    if !census.publication_work.disable_activation_cache {
-        census.activation_cache = Some(std::rc::Rc::new(std::cell::RefCell::new(
-            Default::default(),
-        )));
-    }
+    let cache = !census.publication_work.disable_activation_cache;
+    census.activation_cache = cache.then(Default::default);
     census.css_sheet.init_for_build(
         &plan,
         options,
@@ -950,6 +943,7 @@ fn prepare_inner(
         pointer_local_insets,
         edit_measure,
         client_shell,
+        cache_session,
         routed,
         drag,
         literal_mode,
@@ -1004,14 +998,20 @@ fn prepare_inner(
         control_needs,
         elements,
         region_links,
-        mut data_activations,
+        mut activations,
         mut region_scripts,
         long_list_hints,
         tx_docs,
     } = out;
-    census
-        .css_sheet
-        .finalize_files(&mut files, &mut region_scripts, &mut data_activations);
+    census.css_sheet.finalize_files(
+        &document_files,
+        &mut files,
+        &mut region_scripts,
+        &mut activations,
+    );
+    if cache_session {
+        output::cache_session(&mut files, &activations);
+    }
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(|e| refusal(INPUT, e, "Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1023,7 +1023,7 @@ fn prepare_inner(
         &region_links,
         &region_scripts,
         &tx_docs,
-        &data_activations,
+        &activations,
         &all_tabs,
         &mut tabs_by_document,
         &mut document_files,

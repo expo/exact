@@ -104,8 +104,15 @@ to an ID and set `paused` explicitly. Handle `ended` and `error` in Contract.
 Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 `MediaPlayPause`, `MediaTrackPrevious` or `MediaTrackNext` to a button's
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
-in a `keydown` action to set the state directly. Player does not register
-with the system transport panel. Video and seeking remain unsupported.
+in a `keydown` action to set the state directly.
+
+Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
+the window. Where Windows offers media controls, try Pause and Play in
+Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
+Opt in only if other apps on the account may observe playback status.
+The panel uses the title “Player” for every track. Next and Previous
+remain window commands. Playback still works without the panel.
+Video and seeking remain unsupported.
 
 ## Read a conversation offline
 
@@ -176,6 +183,13 @@ Select B2 and enter `=20+20` in **New value or formula**. Press Tab
 and Enter or click **Apply to B2**. D2 becomes 140. Press End to see
 426.5 after fees. The input keeps the last replacement. Select its
 contents to type another. An empty input offers to clear the cell.
+
+To average the prices in the sample, select C8 and apply
+`=AVERAGE(C1:C7)`. The heading in C1 is skipped. Try `=MIN(C2:C7)`,
+`=MAX(C2:C7)`, `=COUNT(C2:C7)` or `=SUM(C2:C7)` in the same cell.
+Each function takes one rectangular range. Labels and blanks are
+ignored. Zeroes count and formula errors carry through. An empty
+range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
 To change several cells, select one starting cell. Replace the input
 with tab-separated rows or type a column using Enter between rows.
@@ -262,12 +276,26 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
 Only folders allow **Open folder**. Files cannot change your files.
 
-Select a file and choose **Preview** to read UTF-8 text up to 12 KiB.
+Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
+or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
+8,192 pixels per side and 4,194,304 pixels in total. The dimensions
+above the preview include rotation and describe the original image.
 From the keyboard, select the file with the arrows, press Tab to reach
 **Preview** and press Enter. Escape or **Hide** closes the preview.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 Only the preview command requests file contents.
+
+To support a single image preview in a packaged app, enable
+`picture-preview`. Give each window a [PicturePreview](src/picture.rs)
+through `Sources::preview`. Clone it for that window's serial worker.
+After checking the file grant and read limit, call `publish` on the
+worker. Return the source key and dimensions in a resource reply.
+Bind the key to one `image` with explicit dimensions and
+`object-fit="contain"`, as in [Files](../../apps/files/app.contract).
+Each publication replaces any unclaimed snapshot. The painter holds
+the displayed picture until it unmounts. Ask for a fresh snapshot
+when reopening the preview.
 
 Use Up and Down to select a row. Home and End jump to the first and
 last rows on the page. Enter opens the selected folder or clears a
@@ -335,9 +363,11 @@ cargo run -p contract --bin contract -- build apps/notes/document/app.contract -
 .\target\release\Notes.exe
 ```
 
-Keep the executable and plan together. Choose a local `.md` file or
-type a new name. You can also drop a file onto the executable. Use
-test copies. The editor saves automatically, including on close.
+Keep the executable and plan together. Choose up to eight local
+`.md` files or type a new name. You can also drop the files onto
+the executable. Each opens in its own window. For example, to edit
+two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+Use test copies. The editor saves automatically, including on close.
 A dot before the file name means a save is pending. Press Ctrl+S
 in the note to save immediately. Close the first
 window before reopening the same file. The empty `.exact-lock` file

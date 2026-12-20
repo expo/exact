@@ -25,6 +25,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) pointer_local_insets: u32,
     pub(crate) edit_measure: bool,
     pub(crate) client_shell: bool,
+    pub(crate) cache_session: bool,
     pub(crate) routed: bool,
     pub(crate) drag: bool,
     pub(crate) literal_mode: bool,
@@ -52,7 +53,7 @@ pub(crate) struct Out {
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
     pub(crate) elements: BTreeMap<String, exact_diag::Range>,
     pub(crate) region_links: BTreeMap<String, Vec<String>>,
-    pub(crate) data_activations: BTreeMap<String, std::ops::Range<usize>>,
+    pub(crate) activations: BTreeMap<String, std::ops::Range<usize>>,
     pub(crate) region_scripts: BTreeMap<String, regions::Document>,
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
@@ -99,6 +100,7 @@ pub(crate) fn project(
         pointer_local_insets,
         edit_measure,
         client_shell,
+        cache_session,
         routed,
         drag,
         literal_mode,
@@ -133,7 +135,7 @@ pub(crate) fn project(
         control_needs,
         elements,
         region_links,
-        data_activations,
+        activations,
         region_scripts,
         long_list_hints,
         tx_docs,
@@ -180,6 +182,9 @@ pub(crate) fn project(
                             census.record(format!("resource {id}"), "build");
                         }
                     }
+                }
+                if census.data_regions {
+                    census.route_targets.observe(&plan, &runner);
                 }
                 let route_draws = plan.facts.drawings.on_route(&plan, &runner)
                     || plan.facts.worlds.on_route(&plan, &runner);
@@ -359,9 +364,11 @@ pub(crate) fn project(
         }
         let viewport = if page.viewport_activation {
             resource::sources::paint_guard(
-                &plan,
                 census.fragment.is_none(),
-                page.viewport_reads.as_ref(),
+                page.viewport_reads
+                    .as_ref()
+                    .unwrap_or_else(|| plan.viewport_reads()),
+                page.autofocus,
             )
             .map_err(|why| {
                 refusal(
@@ -459,10 +466,6 @@ pub(crate) fn project(
         } else if let Some(root) = &options.fragment {
             embed_build::fragment_document(root, scheme, &mode_css, &layout_css, &page.html)
         } else {
-            // Keep the reader inline so the published policy includes its script digest.
-            if client_shell && !options.development && !plan.facts.replies.enabled() {
-                output::cache_session(&mut page, files);
-            }
             output::open_document(
                 title,
                 lang,
@@ -500,8 +503,8 @@ pub(crate) fn project(
         if !page.region_links.is_empty() {
             region_links.insert(file.clone(), page.region_links);
         }
-        if page.activation_module && !page.activation.is_empty() {
-            data_activations.insert(file.clone(), html.len() - page.activation.len()..html.len());
+        if (page.activation_module || cache_session) && !page.activation.is_empty() {
+            activations.insert(file.clone(), html.len() - page.activation.len()..html.len());
         }
         if census.split_regions {
             if let Some(view) = page.activation_view {
@@ -580,6 +583,7 @@ pub(crate) fn threads(
         || census.paint.is_some()
         || census.shadow_edit.is_some()
         || census.shared_region_url
+        || census.data_regions
         || plan.facts.drawings.enabled()
         || shared.viewport_meta.is_err();
     if sequential {
@@ -681,7 +685,7 @@ impl Out {
         self.control_needs.extend(part.control_needs);
         self.elements.extend(part.elements);
         self.region_links.extend(part.region_links);
-        self.data_activations.extend(part.data_activations);
+        self.activations.extend(part.activations);
         self.region_scripts.extend(part.region_scripts);
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);
