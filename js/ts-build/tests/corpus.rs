@@ -848,6 +848,36 @@ export function load(): string { return "exact:http"; }"#,
 }
 
 #[test]
+fn data_actor_refuses_the_stateless_http_import() {
+    if resolve_tools_or_skip("actor_http").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"export const grants = "net.fetch https://api.example.test";
+import { fetch as post } from "exact:http";
+export function save(): string { return post("https://api.example.test", "POST"); }"#,
+    )
+    .unwrap();
+    let result = exact_js_ts_build::calls::compile_app(
+        app.path(),
+        "export interface TypeScriptSources { save(): string }",
+        &["save".into()],
+        false,
+        &Default::default(),
+        Some("save"),
+    );
+    let Err(message) = result else {
+        panic!("dataActor accepted the exact:http import");
+    };
+    assert!(
+        message.contains("dataActor") && message.contains("exact:http"),
+        "{message}"
+    );
+}
+
+#[test]
 fn hoisted_local_imports_follow_runtime_edges_and_ignore_installed_namesakes() {
     use exact_js_ts_build::{build_with_hoisted_packages, watch_hoisted_inputs};
     use std::fs;

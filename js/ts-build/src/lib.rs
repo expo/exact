@@ -306,6 +306,12 @@ fn app_bytecode_with_env(
     build_app(&request, env)
         .and_then(|bundle| {
             if actor {
+                if bundle.fetch.is_some() {
+                    return Err(BuildError::new(
+                        "contract-ts-admission",
+                        "dataActor cannot load `exact:http`. Await a declared native operation instead.",
+                    ));
+                }
                 exact_js_admit::check_actor_globals(&bundle.bundle_mjs)
                     .map_err(|why| BuildError::new("contract-ts-admission", why))?;
             }
