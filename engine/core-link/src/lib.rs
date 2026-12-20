@@ -1121,6 +1121,10 @@ fn style_entries(
                 continue;
             }
         }
+        if exact_core_plan::native_tables::rectangle_dimension(p, &b) {
+            painted_edges.insert(b.id);
+            open_edge = true;
+        }
         let edge = style_operand(id)
             .is_some_and(|p| p.border_width_side().is_some() || p.border_style_side().is_some());
         let forms = exact_core_plan::guarded_forms::<STYLE_CHOICES>;
