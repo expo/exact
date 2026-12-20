@@ -275,18 +275,23 @@ fn root_chain(
     commit(r, result)
 }
 
-/// The index of the retained tab `name`, seeding it at its root, in
-/// declaration order, when it is a declared tab a rooted launch left out.
-fn seated(table: &Table, r: &mut Router, name: &str) -> Result<usize, Refusal> {
+/// Locate a retained tab or prepare a missing tab in declaration order.
+/// The caller publishes it only after all visit IDs have been assigned.
+fn seat(
+    table: &Table,
+    tabs: &[Tab],
+    name: &str,
+    next: &mut u64,
+) -> Result<(usize, Option<Tab>), Refusal> {
     let unknown = || refusal(format!("unknown tab {name}"));
-    if let Some(index) = r.tabs.iter().position(|t| t.name == name) {
-        return r.tabs[index]
+    if let Some(index) = tabs.iter().position(|t| t.name == name) {
+        return tabs[index]
             .stack
             .is_empty()
             .then(unknown)
-            .map_or(Ok(index), Err);
+            .map_or(Ok((index, None)), Err);
     }
-    if r.tabs.is_empty() {
+    if tabs.is_empty() {
         return Err(unknown());
     }
     let order = table.tab_names();
@@ -302,9 +307,8 @@ fn seated(table: &Table, r: &mut Router, name: &str) -> Result<usize, Refusal> {
         tab: route.name.clone(),
         params: table.empty_params(),
     };
-    let entry = mint(&mut r.next, d)?;
-    let index = r
-        .tabs
+    let entry = mint(next, d)?;
+    let index = tabs
         .iter()
         .position(|t| {
             order
@@ -312,15 +316,12 @@ fn seated(table: &Table, r: &mut Router, name: &str) -> Result<usize, Refusal> {
                 .position(|o| *o == t.name)
                 .is_some_and(|k| k > rank)
         })
-        .unwrap_or(r.tabs.len());
-    r.tabs.insert(
-        index,
-        Tab {
-            name: name.to_owned(),
-            stack: vec![entry],
-        },
-    );
-    Ok(index)
+        .unwrap_or(tabs.len());
+    let tab = Tab {
+        name: name.to_owned(),
+        stack: vec![entry],
+    };
+    Ok((index, Some(tab)))
 }
 
 /// The selected stack, root first. An empty/uninitialized value reads empty.
@@ -405,16 +406,16 @@ fn open_chain(
     let Some(target) = chain.first().map(|d| d.tab.clone()) else {
         return (r, Some(no_match(location)));
     };
-    let leaf = chain.len() - 1;
-    if r.tabs.is_empty() {
-        let orig_next = r.next;
-        let result = (|| {
+    let result = (|| {
+        let mut next = r.next;
+        let mut roots_to_seed = Vec::new();
+        if r.tabs.is_empty() {
             if check {
                 table.check().map_err(|e| refusal(e.message))?;
             }
             let roots = launch.map_or_else(|| table.roots(), |_| Vec::new());
             let root_slice = launch.map_or(roots.as_slice(), |launch| &launch.roots);
-            r.tabs.reserve(root_slice.len());
+            roots_to_seed.reserve(root_slice.len());
             for (root_pos, &root) in root_slice.iter().enumerate() {
                 let route = &table.routes[root];
                 // The location's own tab is seeded at its chain's root visit,
@@ -433,104 +434,24 @@ fn open_chain(
                             .map_or_else(|| table.empty_params(), |launch| launch.params.clone()),
                     },
                 };
-                let entry = mint(&mut r.next, d)?;
-                r.tabs.push(Tab {
+                let entry = mint(&mut next, d)?;
+                roots_to_seed.push(Tab {
                     name: route.name.clone(),
                     stack: vec![entry],
                 });
             }
-            let index = seated(table, &mut r, &target)?;
-            let mut entries = Vec::with_capacity(chain.len());
-            for (position, d) in chain.into_iter().enumerate() {
-                let mut entry = match r.tabs[index]
-                    .stack
-                    .get(position)
-                    .filter(|old| old.url == d.url)
-                {
-                    Some(old) => Entry {
-                        id: old.id,
-                        name: d.name,
-                        url: d.url,
-                        tab: d.tab,
-                        params: d.params,
-                        fragment: old.fragment.clone(),
-                    },
-                    None => mint(&mut r.next, d)?,
-                };
-                if position == leaf {
-                    entry.fragment = fragment_of(location);
-                }
-                entries.push(entry);
-            }
-            r.tabs[index].stack = entries;
-            r.tab = target;
-            Ok(())
-        })();
-        return match result {
-            Ok(()) => (r, None),
-            Err(err) => (
-                Router {
-                    tab: String::new(),
-                    tabs: Vec::new(),
-                    next: orig_next,
-                },
-                Some(err),
-            ),
+        }
+        let tabs = if r.tabs.is_empty() {
+            &mut roots_to_seed
+        } else {
+            &mut r.tabs
         };
-    }
-    let existing = r.tabs.iter().position(|t| t.name == target);
-    if let Some(index) = existing {
-        if r.tabs[index].stack.is_empty() {
-            return (r, Some(refusal(format!("unknown tab {target}"))));
-        }
-        let needed = chain
-            .iter()
-            .enumerate()
-            .filter(|(pos, d)| {
-                r.tabs[index]
-                    .stack
-                    .get(*pos)
-                    .is_none_or(|old| old.url != d.url)
-            })
-            .count() as u64;
-        if r.next.saturating_add(needed) > (1u64 << 53) - 1 {
-            return (r, Some(refusal("router entry ids exhausted")));
-        }
-        let old_stack = core::mem::take(&mut r.tabs[index].stack);
-        let mut entries = Vec::with_capacity(chain.len());
-        let mut old_iter = old_stack.into_iter();
-        for (position, d) in chain.into_iter().enumerate() {
-            let old = old_iter.next();
-            let mut entry = match old.filter(|old| old.url == d.url) {
-                Some(old) => Entry {
-                    id: old.id,
-                    name: d.name,
-                    url: d.url,
-                    tab: d.tab,
-                    params: d.params,
-                    fragment: old.fragment,
-                },
-                None => mint(&mut r.next, d).expect("entry id headroom checked"),
-            };
-            if position == leaf {
-                entry.fragment = fragment_of(location);
-            }
-            entries.push(entry);
-        }
-        r.tabs[index].stack = entries;
-        r.tab = target;
-        return (r, None);
-    }
-    let result = (|| {
-        let mut out = r.clone();
-        let index = seated(table, &mut out, &target)?;
+        let (index, new_tab) = seat(table, tabs, &target, &mut next)?;
+        let old = new_tab.as_ref().unwrap_or_else(|| &tabs[index]);
+        let leaf = chain.len() - 1;
         let mut entries = Vec::with_capacity(chain.len());
         for (position, d) in chain.into_iter().enumerate() {
-            let mut entry = match out.tabs[index]
-                .stack
-                .get(position)
-                .filter(|old| old.url == d.url)
-            {
+            let mut entry = match old.stack.get(position).filter(|old| old.url == d.url) {
                 Some(old) => Entry {
                     id: old.id,
                     name: d.name,
@@ -539,18 +460,25 @@ fn open_chain(
                     params: d.params,
                     fragment: old.fragment.clone(),
                 },
-                None => mint(&mut out.next, d)?,
+                None => mint(&mut next, d)?,
             };
             if position == leaf {
                 entry.fragment = fragment_of(location);
             }
             entries.push(entry);
         }
-        out.tabs[index].stack = entries;
-        out.tab = target;
-        Ok(out)
+        if let Some(tab) = new_tab {
+            tabs.insert(index, tab);
+        }
+        tabs[index].stack = entries;
+        if r.tabs.is_empty() {
+            r.tabs = roots_to_seed;
+        }
+        r.next = next;
+        r.tab = target;
+        Ok(())
     })();
-    commit(r, result)
+    (r, result.err())
 }
 
 /// Append one fresh visit to the selected stack, regardless of its declared
@@ -761,10 +689,13 @@ pub fn dismiss(
 /// A declared tab a rooted launch left out is seeded at its root.
 /// An unknown tab leaves the entire value unchanged and reports one refusal.
 pub fn select(table: &Table, mut r: Router, name: &str) -> (Router, Option<Refusal>) {
-    let index = match seated(table, &mut r, name) {
-        Ok(index) => index,
+    let (index, new_tab) = match seat(table, &r.tabs, name, &mut r.next) {
+        Ok(seat) => seat,
         Err(refusal) => return (r, Some(refusal)),
     };
+    if let Some(tab) = new_tab {
+        r.tabs.insert(index, tab);
+    }
     if r.tab == name {
         r.tabs[index].stack.truncate(1);
     } else {

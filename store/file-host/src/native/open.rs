@@ -3,7 +3,7 @@
 //! selector is unrecorded; a durable reader head for a synced copied group. Other unclean
 //! ends recover into a fresh log, certified before retiring the replaced file.
 use super::log::{Chained, Log, Tail, FLOOR_RESERVE};
-use super::volume::{opened, own_name, Contents, Volume};
+use super::volume::{opened, own_name, Contents, RootSync, Volume};
 use super::*;
 use exact_store_files::NativeNames;
 
@@ -103,9 +103,13 @@ impl Volume {
         };
         #[cfg(any(test, feature = "observe"))]
         if self.seeded("UnsyncedCertification") {
-            return self.write_root_inner(root, None, false, false);
+            return self.write_root_inner(root, None, RootSync::Neither);
         }
-        self.write_root_inner(root, None, true, sync_head)
+        if sync_head {
+            self.write_root(root, None)
+        } else {
+            self.write_root_inner(root, None, RootSync::RootOnly)
+        }
     }
     /// A zero-tailed chain whose end the newer head certifies under the selected root.
     /// No segment lost a record during engine validation.

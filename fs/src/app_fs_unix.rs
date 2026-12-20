@@ -34,19 +34,13 @@ pub(crate) fn with_cstr_bytes<R>(
     bytes: &[u8],
     f: impl FnOnce(&CStr) -> io::Result<R>,
 ) -> io::Result<R> {
-    if bytes.contains(&0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
-    }
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "NUL in path");
     if bytes.len() < 256 {
         let mut buf = [0u8; 256];
         buf[..bytes.len()].copy_from_slice(bytes);
-        // SAFETY: `bytes` contains no NUL and `buf[bytes.len()] == 0`.
-        let c = unsafe { CStr::from_bytes_with_nul_unchecked(&buf[..=bytes.len()]) };
-        return f(c);
+        return f(CStr::from_bytes_with_nul(&buf[..=bytes.len()]).map_err(|_| invalid())?);
     }
-    let c = CString::new(bytes)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"))?;
-    f(&c)
+    f(&CString::new(bytes).map_err(|_| invalid())?)
 }
 
 pub(super) fn with_cstr<R>(s: &str, f: impl FnOnce(&CStr) -> io::Result<R>) -> io::Result<R> {
@@ -466,18 +460,11 @@ impl AppDirectories {
         index: usize,
         parts: &[&'a str],
     ) -> Result<(RootFd<'_>, &'a str), FsError> {
-        let (leaf, parents) = parts
-            .split_last()
-            .ok_or_else(|| error("operation needs a path below the app root"))?;
-        let root = self.root_ref(index)?;
-        let Some((first, rest)) = parents.split_first() else {
-            return Ok((RootFd::Borrowed(root), leaf));
-        };
-        let mut dir = directory(root, first).map_err(io_error)?;
-        for part in rest {
-            dir = directory(&dir, part).map_err(io_error)?;
+        if parts.is_empty() {
+            return Err(error("operation needs a path below the app root"));
         }
-        Ok((RootFd::Owned(dir), leaf))
+        let (dir, leaf) = document_parent(self.root_ref(index)?, parts).map_err(io_error)?;
+        Ok((dir, leaf.expect("nonempty app path")))
     }
 
     pub(crate) fn open_parent(&self, path: &str) -> Result<(File, String), FsError> {
@@ -601,27 +588,10 @@ impl AppDirectories {
             if read {
                 check(false, path)?;
             }
-            if op.takes_second_path() {
-                let to = destination.ok_or_else(|| error("operation needs destination"))?;
-                return self.with_parsed(to, |to_index, to_parts| {
-                    check(true, to)?;
-                    if op == FsOp::Rename {
-                        check(true, path)?;
-                    }
-                    let src = Below {
-                        root: RootFd::Borrowed(self.root_ref(index)?),
-                        parts: BelowParts::Borrowed(parts),
-                        name: "app",
-                    };
-                    let dst = Below {
-                        root: RootFd::Borrowed(self.root_ref(to_index)?),
-                        parts: BelowParts::Borrowed(to_parts),
-                        name: "app",
-                    };
-                    run_below(locks, op, src, Some(dst), data.unwrap_or(&[]))
-                });
+            if op.takes_second_path() && destination.is_none() {
+                return Err(error("operation needs destination"));
             }
-            if write {
+            if write && !op.takes_second_path() {
                 check(true, path)?;
             }
             if op == FsOp::Realpath {
@@ -640,12 +610,31 @@ impl AppDirectories {
                     out
                 }));
             }
-            let src = Below {
-                root: RootFd::Borrowed(self.root_ref(index)?),
-                parts: BelowParts::Borrowed(parts),
-                name: "app",
+            let source = || -> Result<Below<'_>, FsError> {
+                Ok(Below {
+                    root: RootFd::Borrowed(self.root_ref(index)?),
+                    parts: BelowParts::Borrowed(parts),
+                    name: "app",
+                })
             };
-            run_below(locks, op, src, None, data.unwrap_or(&[]))
+            let data = data.unwrap_or_default();
+            let Some(to) = destination else {
+                return run_below(locks, op, source()?, None, data);
+            };
+            self.with_parsed(to, |to_index, to_parts| {
+                if op.takes_second_path() {
+                    check(true, to)?;
+                    if op == FsOp::Rename {
+                        check(true, path)?;
+                    }
+                }
+                let target = Below {
+                    root: RootFd::Borrowed(self.root_ref(to_index)?),
+                    parts: BelowParts::Borrowed(to_parts),
+                    name: "app",
+                };
+                run_below(locks, op, source()?, Some(target), data)
+            })
         })
     }
 }
@@ -864,18 +853,17 @@ fn at_parent(
     leaf: &str,
     data: &[u8],
 ) -> Result<FsResult, FsError> {
-    let mut c_stack = [0u8; 256];
-    let c_owned;
-    let c: &CStr = if leaf.as_bytes().contains(&0) {
-        return Err(error("a NUL in a path"));
-    } else if leaf.len() < c_stack.len() {
-        c_stack[..leaf.len()].copy_from_slice(leaf.as_bytes());
-        // SAFETY: `leaf` contains no NUL and `c_stack[leaf.len()] == 0`.
-        unsafe { CStr::from_bytes_with_nul_unchecked(&c_stack[..=leaf.len()]) }
-    } else {
-        c_owned = CString::new(leaf).map_err(|_| error("a NUL in a path"))?;
-        &c_owned
-    };
+    with_cstr(leaf, |c| Ok(at_parent_raw(locks, op, parent, c, data)))
+        .map_err(|_| error("a NUL in a path"))?
+}
+
+fn at_parent_raw(
+    locks: Option<&LockTable>,
+    op: FsOp,
+    parent: &File,
+    c: &CStr,
+    data: &[u8],
+) -> Result<FsResult, FsError> {
     let fd = parent.as_raw_fd();
     let last = |r: libc::c_int| {
         if r == 0 {
@@ -1257,39 +1245,29 @@ pub struct Staged {
 
 impl AppDirectories {
     pub fn stage(&self, grants: &GrantSet, path: &str) -> Result<Staged, FsError> {
-        self.with_parsed(path, |index, parts| {
-            crate::admit(grants, &Operation::FsWrite { path: path.into() })?;
-            let (parent, leaf) = self.open_parent_parts(index, parts)?;
-            match open_at(parent.as_file(), leaf, libc::O_RDONLY | libc::O_NONBLOCK) {
-                Ok(file) if !file.metadata().map_err(io_error)?.is_file() => {
-                    return Err(error("write needs a regular file"))
-                }
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_error(e)),
-                _ => {}
+        let AtomicTarget { parent, leaf } = self.prepare_atomic(grants, path)?;
+        match open_at(&parent, &leaf, libc::O_RDONLY | libc::O_NONBLOCK) {
+            Ok(file) if !file.metadata().map_err(io_error)?.is_file() => {
+                return Err(error("write needs a regular file"))
             }
-            let mut bytes = [0; 16];
-            crate::random_bytes(&mut bytes).map_err(io_error)?;
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            let mut name_buf = [0u8; 47];
-            name_buf[..7].copy_from_slice(b".exact-");
-            for (i, &b) in bytes.iter().enumerate() {
-                name_buf[7 + i * 2] = HEX[(b >> 4) as usize];
-                name_buf[8 + i * 2] = HEX[(b & 0xF) as usize];
-            }
-            name_buf[39..47].copy_from_slice(b".partial");
-            let temp = std::str::from_utf8(&name_buf).unwrap().to_owned();
-            let file = open_at(
-                parent.as_file(),
-                &temp,
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-            )
-            .map_err(io_error)?;
-            Ok(Staged {
-                parent: parent.into_owned()?,
-                leaf: leaf.to_owned(),
-                temp,
-                file: Some(file),
-            })
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_error(e)),
+            _ => {}
+        }
+        let name = create::temporary_name().map_err(io_error)?;
+        let mut temp = String::with_capacity(name.len() + ".partial".len());
+        temp.push_str(std::str::from_utf8(&name).unwrap());
+        temp.push_str(".partial");
+        let file = open_at(
+            &parent,
+            &temp,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        )
+        .map_err(io_error)?;
+        Ok(Staged {
+            parent,
+            leaf,
+            temp,
+            file: Some(file),
         })
     }
 }

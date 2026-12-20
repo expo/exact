@@ -41,18 +41,12 @@ impl Volume {
     }
     /// A barrier on log file `n` after its open group's copy.
     pub(super) fn cover_file(&mut self, n: u32) -> io::Result<()> {
-        with_log_entry(
-            &mut self.files,
-            &mut self.names,
-            n,
-            |l, file, names, synced| {
-                l.cover(file, names)?;
-                names.barrier(file)?;
-                l.settled();
-                *synced = true;
-                Ok(())
-            },
-        )
+        let (log, file, synced) = open_log(&mut self.files, &mut self.names, n)?;
+        log.cover(file, &mut self.names)?;
+        self.names.barrier(file)?;
+        log.settled();
+        *synced = true;
+        Ok(())
     }
     /// `root` naming the segments of the engine's `logs`: each one's file, its identity,
     /// its frame, first commit and epoch, and a frozen segment's end where it lies in
@@ -252,9 +246,8 @@ impl Volume {
         if self.log(live).is_some_and(|l| l.stream.open()) {
             self.cover_file(live)?;
         }
-        seg.frame = with_log_entry(&mut self.files, &mut self.names, live, |l, f, nm, _| {
-            l.segment(f, nm, data)
-        })?;
+        let (log, file, _) = open_log(&mut self.files, &mut self.names, live)?;
+        seg.frame = log.segment(file, &mut self.names, data)?;
         self.segs.insert(n, seg);
         Ok(())
     }
@@ -317,9 +310,8 @@ impl Volume {
         if let Some(retired) = retired {
             self.drop_segment(retired)?;
         }
-        let frame = with_log_entry(&mut self.files, &mut self.names, n, |l, file, names, _| {
-            l.segment(file, names, data)
-        })?;
+        let (log, file, _) = open_log(&mut self.files, &mut self.names, n)?;
+        let frame = log.segment(file, &mut self.names, data)?;
         debug_assert_eq!(frame, UNIT as u64);
         Ok(())
     }
@@ -485,24 +477,16 @@ impl Volume {
         }
         let seg = self.segs.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
         let data = (!seg.framed).then(|| seg.frame_data(n)).transpose()?;
-        with_log_entry(
-            &mut self.files,
-            &mut self.names,
-            seg.file,
-            |l, file, names, synced| {
-                *synced = false;
-                if let Some(data) = data {
-                    if l.segment(file, names, data)? != seg.frame {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "a segment's frame is not where its root names it",
-                        ));
-                    }
-                    seg.framed = true;
-                }
-                l.append(seg, file, names, at, b)
-            },
-        )
+        let (log, file, synced) = open_log(&mut self.files, &mut self.names, seg.file)?;
+        *synced = false;
+        if let Some(data) = data {
+            if log.segment(file, &mut self.names, data)? != seg.frame {
+                let why = "a segment's frame is not where its root names it";
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
+            seg.framed = true;
+        }
+        log.append(seg, file, &mut self.names, at, b)
     }
     /// The engine retires log `n` once a root no longer names it: its segment's bytes are
     /// dead, and its file is retired once no segment it holds is the engine's.
@@ -523,13 +507,12 @@ impl Volume {
     }
 }
 
-/// Runs `f` on log file `n`, its descriptor, names and sync flag, arming first if named.
-fn with_log_entry<R>(
-    files: &mut BTreeMap<u32, Entry>,
+/// Arm the write if a published root can already name the file.
+fn open_log<'a>(
+    files: &'a mut BTreeMap<u32, Entry>,
     names: &mut Names,
     n: u32,
-    f: impl FnOnce(&mut Log, &File, &mut Names, &mut bool) -> io::Result<R>,
-) -> io::Result<R> {
+) -> io::Result<(&'a mut Log, &'a File, &'a mut bool)> {
     let e = files.get_mut(&n).ok_or(io::ErrorKind::NotFound)?;
     let file = opened(&e.file, &e.path)?;
     let Contents::Log(l) = &mut e.contents else {
@@ -538,5 +521,5 @@ fn with_log_entry<R>(
     if e.named {
         names.arm();
     }
-    f(l, file, names, &mut e.synced)
+    Ok((l, file, &mut e.synced))
 }

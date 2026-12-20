@@ -21,7 +21,7 @@ impl Table {
         let mut seen = BTreeSet::new();
         for route in &self.routes {
             if !route.notfound {
-                for name in names_in(&route.pattern) {
+                for name in pattern_params(&route.pattern) {
                     if seen.insert(name) {
                         names.push(name);
                     }
@@ -104,26 +104,11 @@ impl Table {
                 }
             }
             if let Some(first_parent) = route.parent {
-                let mut seen_stack = [0usize; 16];
-                seen_stack[0] = i;
-                let mut seen_len = 1usize;
-                let mut seen_heap = Vec::new();
+                let mut seen = Seen::default();
+                seen.insert(i);
                 let mut parent = Some(first_parent);
                 while let Some(p) = parent {
-                    let unique = if seen_len < seen_stack.len() {
-                        let dup = seen_stack[..seen_len].contains(&p);
-                        if !dup {
-                            seen_stack[seen_len] = p;
-                            seen_len += 1;
-                        }
-                        !dup
-                    } else {
-                        if seen_heap.is_empty() {
-                            seen_heap.extend_from_slice(&seen_stack);
-                        }
-                        first(&mut seen_heap, p)
-                    };
-                    let Some(ancestor) = self.routes.get(p).filter(|_| unique) else {
+                    let Some(ancestor) = self.routes.get(p).filter(|_| seen.insert(p)) else {
                         return Err(reject(
                             "route-parent-param",
                             i,
@@ -632,12 +617,8 @@ impl LaunchIndex {
         let params = table.empty_params();
         let mut binding_offsets = Vec::with_capacity(table.routes.len() + 1);
         let mut bindings = Vec::new();
-        let mut last_route = 0usize;
         let patterns = table.build_index(&mut visit, |i, parts| {
-            while last_route <= i {
-                binding_offsets.push(bindings.len() as u32);
-                last_route += 1;
-            }
+            binding_offsets.resize(i + 1, bindings.len() as u32);
             for (segment, part) in parts.iter().enumerate() {
                 if let Some(name) = part.strip_prefix(':') {
                     let slot = params.index_of(name).expect("checked parameter name");
@@ -645,10 +626,7 @@ impl LaunchIndex {
                 }
             }
         });
-        while last_route <= table.routes.len() {
-            binding_offsets.push(bindings.len() as u32);
-            last_route += 1;
-        }
+        binding_offsets.resize(table.routes.len() + 1, bindings.len() as u32);
         let roots: Box<[usize]> = table.roots().into_boxed_slice();
         let root_urls: Box<[Box<str>]> = roots
             .iter()
@@ -754,14 +732,27 @@ fn names_in(pattern: &str) -> Vec<&str> {
     pattern_params(pattern).collect()
 }
 
-/// Whether `item` is new to `seen`, adding it. A table's names, a pattern's
-/// parameters and a route's ancestors are few: a scan, not a tree's code.
-fn first<T: PartialEq>(seen: &mut Vec<T>, item: T) -> bool {
-    let new = !seen.contains(&item);
-    if new {
-        seen.push(item);
+/// Most routes have few parameters and ancestors. Only longer lists allocate.
+#[derive(Default)]
+struct Seen<T> {
+    inline: [T; 16],
+    len: usize,
+    rest: Vec<T>,
+}
+
+impl<T: PartialEq> Seen<T> {
+    fn insert(&mut self, item: T) -> bool {
+        if self.inline[..self.len].contains(&item) || self.rest.contains(&item) {
+            return false;
+        }
+        if self.len < self.inline.len() {
+            self.inline[self.len] = item;
+            self.len += 1;
+        } else {
+            self.rest.push(item);
+        }
+        true
     }
-    new
 }
 
 fn is_dot_segment(segment: &str) -> bool {
@@ -784,9 +775,7 @@ fn valid_pattern(pattern: &str) -> bool {
     if pattern == "/" {
         return true;
     }
-    let mut stack_names = [""; 16];
-    let mut stack_len = 0usize;
-    let mut heap_names = Vec::new();
+    let mut names = Seen::default();
     pattern[1..].split('/').all(|segment| {
         if let Some(name) = segment.strip_prefix(':') {
             let mut chars = name.chars();
@@ -795,22 +784,7 @@ fn valid_pattern(pattern: &str) -> bool {
                 .next()
                 .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '$'))
                 && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'));
-            if !valid_id {
-                return false;
-            }
-            if stack_len < stack_names.len() {
-                if stack_names[..stack_len].contains(&name) {
-                    return false;
-                }
-                stack_names[stack_len] = name;
-                stack_len += 1;
-                true
-            } else {
-                if heap_names.is_empty() {
-                    heap_names.extend_from_slice(&stack_names);
-                }
-                first(&mut heap_names, name)
-            }
+            valid_id && names.insert(name)
         } else {
             !segment.is_empty()
                 && !segment.chars().any(|c| {
@@ -927,14 +901,14 @@ fn is_shadowed(patterns: &Patterns, parts: &[&str], allowed: Option<&[String]>) 
         return patterns.first(parts, &mut || {}).is_some();
     }
     let Some(allowed) = allowed else {
-        return patterns.first_unconstrained(parts).is_some();
+        return patterns.first_unconstrained(parts, &mut || {}).is_some();
     };
     let canon_values = canonical_allowed_set(allowed);
     if canon_values.is_empty() {
         // Empty closed domain matches zero URLs; it is unreachable, not shadowed by an earlier route.
         return false;
     }
-    if patterns.first_unconstrained(parts).is_some() {
+    if patterns.first_unconstrained(parts, &mut || {}).is_some() {
         return true;
     }
     // Check whether every concrete path in the finite Cartesian product is already matched.
@@ -1079,56 +1053,15 @@ impl Patterns {
             .push((row as u32, allowed));
     }
 
-    fn first_unconstrained(&self, parts: &[&str]) -> Option<usize> {
-        let mut stack_buf = [(0usize, 0usize); 16];
-        let mut stack_len = 1usize;
-        let mut overflow = Vec::new();
-        let mut first = None;
-        loop {
-            let (current, depth) = if let Some(top) = overflow.pop() {
-                top
-            } else if stack_len > 0 {
-                stack_len -= 1;
-                stack_buf[stack_len]
-            } else {
-                break;
-            };
-            let node = &self.nodes[current];
-            let Some(&head) = parts.get(depth) else {
-                if let Some(row) = node.row {
-                    let row = row as usize;
-                    first = Some(first.map_or(row, |best: usize| best.min(row)));
-                }
-                continue;
-            };
-            if let Some(child) = node.parameter.filter(|_| !head.is_empty()) {
-                let item = (child as usize, depth + 1);
-                if stack_len < stack_buf.len() {
-                    stack_buf[stack_len] = item;
-                    stack_len += 1;
-                } else {
-                    overflow.push(item);
-                }
-            }
-            if !head.starts_with(':') {
-                if let Some(child) = node.get_literal(head) {
-                    let item = (child, depth + 1);
-                    if stack_len < stack_buf.len() {
-                        stack_buf[stack_len] = item;
-                        stack_len += 1;
-                    } else {
-                        overflow.push(item);
-                    }
-                }
-            }
-        }
-        first
-    }
-
     fn first(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
         if self.has_constrained {
             return self.first_constrained(parts, visit);
         }
+        self.first_unconstrained(parts, visit)
+    }
+
+    // A pattern's :name cannot be a literal edge, so this also checks shadowing.
+    fn first_unconstrained(&self, parts: &[&str], visit: &mut impl FnMut()) -> Option<usize> {
         let mut stack = [(0u32, 0u32); 8];
         let mut sp = 0usize;
         let mut overflow = Vec::new();
@@ -1203,14 +1136,8 @@ impl Patterns {
                 let lit = node.get_literal(head);
                 match (lit, param) {
                     (Some(lit_child), Some(param_child)) => {
-                        let mut param_cap = if self.has_constrained {
-                            captured.clone()
-                        } else {
-                            Captured::default()
-                        };
-                        if self.has_constrained {
-                            param_cap.push(depth);
-                        }
+                        let mut param_cap = captured.clone();
+                        param_cap.push(depth);
                         let item = (param_child, depth + 1, param_cap);
                         if stack_len < stack_buf.len() {
                             stack_buf[stack_len] = item;
@@ -1228,9 +1155,7 @@ impl Patterns {
                         continue;
                     }
                     (None, Some(param_child)) => {
-                        if self.has_constrained {
-                            captured.push(depth);
-                        }
+                        captured.push(depth);
                         current = param_child;
                         depth += 1;
                         continue;

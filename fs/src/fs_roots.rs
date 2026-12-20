@@ -75,7 +75,7 @@ fn known_parts(path: &str) -> Option<(&'static str, &str)> {
     .find_map(|name| Some((name, path.strip_prefix(name)?.strip_prefix(":/")?)))
 }
 
-fn parts(rest: &str) -> Result<Vec<String>, FsError> {
+fn parts<'a, T: From<&'a str>>(rest: &'a str) -> Result<Vec<T>, FsError> {
     rest.split('/')
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -84,7 +84,7 @@ fn parts(rest: &str) -> Result<Vec<String>, FsError> {
                     "TypeError: path has a . or .. part or NUL".into(),
                 ))
             } else {
-                Ok(part.to_owned())
+                Ok(T::from(part))
             }
         })
         .collect()
@@ -231,92 +231,32 @@ fn resolve_root(resolver: &KnownFolderResolver, name: &str) -> Result<KnownFolde
 }
 
 #[cfg(unix)]
-fn parse_slices(rest: &str) -> Result<Vec<&str>, FsError> {
-    rest.split('/')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            if matches!(part, "." | "..") || part.contains('\0') {
-                Err(FsError::OutsideRoot(
-                    "TypeError: path has a . or .. part or NUL".into(),
-                ))
-            } else {
-                Ok(part)
-            }
-        })
-        .collect()
-}
-
-#[cfg(unix)]
 type Namespaced<'a> = (&'static str, KnownFolder, Vec<&'a str>);
 
 #[cfg(unix)]
-fn validate_namespaced(roots: &FsRoots, path: &str) -> Result<(), FsError> {
-    let (namespace, rest) = match path.strip_prefix("home:/") {
-        Some(rest) => ("home", rest),
-        None => match path.strip_prefix("bundle:/") {
-            Some(rest) => ("bundle", rest),
-            None => return Ok(()),
-        },
-    };
-    let has_root = match namespace {
-        "home" => roots.home.is_some(),
-        _ => roots.bundle.is_some(),
-    };
-    if !has_root {
+fn namespaced<'a>(roots: &FsRoots, path: &'a str) -> Result<Namespaced<'a>, FsError> {
+    if let Some((name, rest)) = known_parts(path) {
+        let resolver = roots
+            .known_folder
+            .as_ref()
+            .ok_or_else(|| FsError::Unavailable(UNSUPPORTED.into()))?;
+        return Ok((name, resolve_root(resolver, name)?, parts(rest)?));
+    }
+    let (name, root, rest) = if let Some(rest) = path.strip_prefix("home:/") {
+        ("home", &roots.home, rest)
+    } else if let Some(rest) = path.strip_prefix("bundle:/") {
+        ("bundle", &roots.bundle, rest)
+    } else {
         return Err(FsError::Unavailable(format!(
-            "unsupported: no {namespace}: directory here"
+            "unsupported: not a home: or bundle: path: {path}"
         )));
-    }
-    if rest
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .any(|part| part == ".." || part == "." || part.contains('\0'))
-    {
-        return Err(FsError::OutsideRoot(format!(
-            "TypeError: path has a . or .. part: {path}"
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn namespaced<'a>(roots: &FsRoots, path: &'a str) -> Option<Result<Namespaced<'a>, FsError>> {
-    let (namespace, rest) = match path.strip_prefix("home:/") {
-        Some(rest) => ("home", rest),
-        None => match path.strip_prefix("bundle:/") {
-            Some(rest) => ("bundle", rest),
-            None => {
-                let (name, rest) = known_parts(path)?;
-                return Some((|| {
-                    let resolver = roots
-                        .known_folder
-                        .as_ref()
-                        .ok_or_else(|| FsError::Unavailable(UNSUPPORTED.into()))?;
-                    let root = resolve_root(resolver, name)?;
-                    Ok((name, root, parse_slices(rest)?))
-                })());
-            }
-        },
     };
-    let root = match namespace {
-        "home" => roots.home.as_ref(),
-        _ => roots.bundle.as_ref(),
-    };
-    Some((|| {
-        let root = root.ok_or_else(|| {
-            FsError::Unavailable(format!("unsupported: no {namespace}: directory here"))
-        })?;
-        let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
-        if parts
-            .iter()
-            .any(|part| *part == ".." || *part == "." || part.contains('\0'))
-        {
-            return Err(FsError::OutsideRoot(format!(
-                "TypeError: path has a . or .. part: {path}"
-            )));
-        }
-        Ok((namespace, root.clone().into(), parts))
-    })())
+    let root = root
+        .as_ref()
+        .ok_or_else(|| FsError::Unavailable(format!("unsupported: no {name}: directory here")))?;
+    let parts = parts(rest)
+        .map_err(|_| FsError::OutsideRoot(format!("TypeError: path has a . or .. part: {path}")))?;
+    Ok((name, root.clone().into(), parts))
 }
 
 #[cfg(unix)]
@@ -325,9 +265,15 @@ pub(crate) fn below<'a>(
     path: &'a str,
     need_native: bool,
 ) -> Result<(crate::app_fs::Below<'a>, PathBuf), FsError> {
-    let (name, root, parts) = namespaced(roots, path).ok_or_else(|| {
-        FsError::Unavailable(format!("unsupported: not a home: or bundle: path: {path}"))
-    })??;
+    open_below(path, namespaced(roots, path)?, need_native)
+}
+
+#[cfg(unix)]
+fn open_below<'a>(
+    path: &str,
+    (name, root, parts): Namespaced<'a>,
+    need_native: bool,
+) -> Result<(crate::app_fs::Below<'a>, PathBuf), FsError> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     {
@@ -354,9 +300,7 @@ pub(crate) fn below<'a>(
         ),
     };
     if need_native {
-        for part in &parts {
-            native.push(part);
-        }
+        native.push(parts.join("/"));
     }
     Ok((
         crate::app_fs::Below {
@@ -385,9 +329,9 @@ pub(crate) fn run_namespaced(
         ));
     }
     #[cfg(unix)]
-    for p in [Some(path), destination].into_iter().flatten() {
-        validate_namespaced(roots, p)?;
-    }
+    let source = namespaced(roots, path)?;
+    #[cfg(unix)]
+    let target = destination.map(|to| namespaced(roots, to)).transpose()?;
     let (needs_read, needs_write) = op.required();
     let written = match destination {
         Some(to) => [Some(to), (op == FsOp::Rename).then_some(path)],
@@ -406,13 +350,14 @@ pub(crate) fn run_namespaced(
     #[cfg(unix)]
     {
         let need_native = op == FsOp::Realpath;
-        let (source, native) = below(roots, path, need_native)?;
+        let (source, native) = open_below(path, source, need_native)?;
         if need_native {
             source.open()?;
             return Ok(FsResult::Text(native.display().to_string()));
         }
         let target = destination
-            .map(|d| below(roots, d, false))
+            .zip(target)
+            .map(|(to, target)| open_below(to, target, false))
             .transpose()?
             .map(|(b, _)| b);
         crate::app_fs::run_below(locks, op, source, target, data.unwrap_or(&[]))
@@ -494,7 +439,7 @@ pub(crate) fn run_known(
     {
         let (name, rest) =
             known_parts(target).ok_or_else(|| FsError::InvalidArgument(target.into()))?;
-        let parts = parts(rest)?;
+        let parts = parts::<String>(rest)?;
         for part in &parts {
             crate::windows_path::validate_name(part).map_err(|e| FsError::failed(e.to_string()))?;
         }

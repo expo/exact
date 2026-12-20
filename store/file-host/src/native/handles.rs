@@ -363,12 +363,14 @@ impl Volume {
 
 /// Fills each of `outs` in turn from `file`'s bytes at `at`, with one vectored positioned
 /// read where the system reads them whole; the end of the file before the last byte is an
-/// `UnexpectedEof`. A gather names at most 64 buffers, within every system's vector limit.
+/// `UnexpectedEof`. Each system call takes at most 64 buffers.
 pub(super) fn read_vectored_at(file: &File, outs: &mut [&mut [u8]], mut at: u64) -> io::Result<()> {
     if let [only] = outs {
         return file.read_exact_at(only, at);
     }
-    let (mut first, mut done) = (0, 0);
+    // An all-empty first chunk would make preadv return zero before reaching any data.
+    let mut first = outs.iter().take_while(|out| out.is_empty()).count();
+    let mut done = 0;
     while first < outs.len() {
         let (head, tail) = outs[first..].split_at_mut(1);
         let mut stack = std::array::from_fn::<_, 64, _>(|_| io::IoSliceMut::new(&mut []));

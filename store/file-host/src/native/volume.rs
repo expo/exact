@@ -3,6 +3,13 @@ use super::log::{Log, Seg};
 use super::*;
 use std::os::unix::fs::MetadataExt;
 
+pub(super) enum RootSync {
+    Both,
+    RootOnly,
+    #[cfg(any(test, feature = "observe"))]
+    Neither,
+}
+
 pub(super) enum Contents {
     Empty,
     /// A run file, with format 1's header a read of its first bytes answers where format 1
@@ -638,21 +645,23 @@ impl Volume {
         };
         self.naming(root, logs)
     }
-    /// Writes `root` to the older of the two root slots not holding the anchor and syncs,
-    /// then its first head to the head slot not holding the anchor's first head and syncs:
-    /// the root is then the anchor (LLP 1172.026.004.002.001 §1).
-    /// A seeded certification: root and head written, neither synced.
+    /// Sync the older non-anchor root slot before publishing and syncing its first
+    /// head. The pair becomes the new anchor (LLP 1172.026.004.002.001 §1).
     pub(super) fn write_root(&mut self, root: Slot, layout: Option<&Layout>) -> io::Result<()> {
-        self.write_root_inner(root, layout, true, true)
+        self.write_root_inner(root, layout, RootSync::Both)
     }
-    /// As `write_root`; root and head sync barriers are controlled individually.
     pub(super) fn write_root_inner(
         &mut self,
         root: Slot,
         layout: Option<&Layout>,
-        sync_root: bool,
-        sync_head: bool,
+        sync: RootSync,
     ) -> io::Result<()> {
+        let (sync_root, sync_head) = match sync {
+            RootSync::Both => (true, true),
+            RootSync::RootOnly => (true, false),
+            #[cfg(any(test, feature = "observe"))]
+            RootSync::Neither => (false, false),
+        };
         self.require_resolved_heads()?;
         if sync_root {
             self.cover_named(&root)?;

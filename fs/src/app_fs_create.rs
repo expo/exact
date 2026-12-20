@@ -5,12 +5,7 @@ pub(super) fn atomic(dir: &File, target: &str, data: &[u8]) -> io::Result<()> {
     atomic_using(dir, target, data, rename)
 }
 
-fn atomic_using(
-    dir: &File,
-    target: &str,
-    data: &[u8],
-    publish: impl FnOnce(&File, &str, &File, &str) -> io::Result<()>,
-) -> io::Result<()> {
+pub(super) fn temporary_name() -> io::Result<[u8; 39]> {
     let mut bytes = [0; 16];
     crate::random_bytes(&mut bytes)?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -20,6 +15,16 @@ fn atomic_using(
         buf[7 + i * 2] = HEX[(b >> 4) as usize];
         buf[8 + i * 2] = HEX[(b & 0xF) as usize];
     }
+    Ok(buf)
+}
+
+fn atomic_using(
+    dir: &File,
+    target: &str,
+    data: &[u8],
+    publish: impl FnOnce(&File, &str, &File, &str) -> io::Result<()>,
+) -> io::Result<()> {
+    let buf = temporary_name()?;
     let temp = std::str::from_utf8(&buf).unwrap();
     let mut file = open_at(dir, temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     let result = (|| {
@@ -81,12 +86,7 @@ pub(crate) fn create_below(
 ) -> Result<FsResult, FsError> {
     if op == FsOp::Mkdir {
         let mut dir = path.root.into_owned()?;
-        let len = match &path.parts {
-            BelowParts::Borrowed(p) => p.len(),
-            BelowParts::Slices(p) => p.len(),
-            BelowParts::Owned(p) => p.len(),
-        };
-        for i in 0..len {
+        for i in 0..path.parts.len() {
             let part = path.parts.get(i);
             with_cstr(part, |encoded| {
                 // SAFETY: the retained parent and terminated component stay live.
