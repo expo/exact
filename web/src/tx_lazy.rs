@@ -33,7 +33,8 @@ pub(crate) struct Boot {
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
     pub launch: bool,
-    pub kept: bool,
+    pub rows: crate::projection::nodes::LiveRows,
+    pub writer: crate::region_tx::Writer,
     pub root: usize,
     pub remove: Option<usize>,
     pub tail_remove: Option<usize>,
@@ -724,6 +725,7 @@ component App
         let wired = crate::tx_patch::wire_cold_patch(
             dom.to_owned(),
             true,
+            false,
             false,
             None,
             "",
