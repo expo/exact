@@ -1,26 +1,21 @@
 //! Plan-level capability predicates shared across build tools and `exact-core-link` (`P9`).
 
 use crate::style::paint_values::{active_text, has_style_value, literal_none, TRANSLATIONS};
-use exact_kernel_style::StyleId;
-use exact_plan::{BindingKind, BindingsRow, Opcode, Plan, Value};
+use exact_kernel_style::{generated::NodeType, StyleId};
+use exact_plan::{BindingKind, BindingsRow, EventKind, Opcode, Plan, Value};
 
 /// Whether `p` declares any `Image` node (`LLP 1224.000` D2).
 pub fn plan_uses_images(p: &Plan) -> bool {
-    p.nodes
-        .iter()
-        .any(|n| n.node_type == exact_kernel_style::generated::NodeType::Image as u8)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Image as u8)
 }
 
 /// Only image listeners select the canvas result queue. Native views have their own load events.
 pub fn plan_uses_image_events(p: &Plan) -> bool {
     p.nodes.iter().any(|n| {
-        n.node_type == exact_kernel_style::generated::NodeType::Image as u8
-            && n.handlers.iter().any(|id| {
-                matches!(
-                    p.handler(id).event,
-                    exact_plan::EventKind::Load | exact_plan::EventKind::Error
-                )
-            })
+        n.node_type == NodeType::Image as u8
+            && n.handlers
+                .iter()
+                .any(|id| matches!(p.handler(id).event, EventKind::Load | EventKind::Error))
     })
 }
 
@@ -31,10 +26,7 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
 /// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,
 /// `-exact-glass-tint`, or `buttonStyle` binding (`LLP 1053.000`, `LLP 1069.011`).
 pub fn plan_uses_material(p: &Plan) -> bool {
-    use exact_kernel_style::generated::PropId;
-    let is_active_material = |name: &str| exact_kernel_style::generated::material(name).is_some();
-    let is_active_button_style =
-        |name: &str| exact_kernel_style::generated::button_style(name).is_some();
+    use exact_kernel_style::generated::{button_style, material, PropId};
     let word_binding_active = |b: &exact_plan::BindingsRow, pred: fn(&str) -> bool| -> bool {
         if literal_none(p, b) {
             return false;
@@ -48,30 +40,18 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     };
     p.bindings.iter().any(|b| match b.kind {
         BindingKind::Prop => match PropId::from_wire(b.id) {
-            Some(PropId::BackgroundMaterial) => word_binding_active(&b, is_active_material),
+            Some(PropId::BackgroundMaterial) => word_binding_active(&b, |s| material(s).is_some()),
             Some(PropId::GlassGroup) => {
-                if literal_none(p, &b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Number(n)) => n.is_finite(),
-                        Some(_) => false,
-                        None => true,
-                    }
-                }
+                !literal_none(p, &b)
+                    && exact_core_plan::literal_value(p, &b)
+                        .is_none_or(|v| matches!(v, Value::Number(n) if n.is_finite()))
             }
             Some(PropId::GlassInteractive) => {
-                if literal_none(p, &b) {
-                    false
-                } else {
-                    match exact_core_plan::literal_value(p, &b) {
-                        Some(Value::Bool(v)) => v,
-                        Some(_) => false,
-                        None => true,
-                    }
-                }
+                !literal_none(p, &b)
+                    && exact_core_plan::literal_value(p, &b)
+                        .is_none_or(|v| matches!(v, Value::Bool(true)))
             }
-            Some(PropId::ButtonStyle) => word_binding_active(&b, is_active_button_style),
+            Some(PropId::ButtonStyle) => word_binding_active(&b, |s| button_style(s).is_some()),
             _ => false,
         },
         BindingKind::Style => {
@@ -473,7 +453,7 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
 }
 
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
-    let video = exact_kernel_style::generated::NodeType::Video as u8;
+    let video = NodeType::Video as u8;
     p.nodes
         .iter()
         .filter(move |n| n.node_type == video && !exact_core_plan::native_tables::is_audio(p, n))
@@ -508,7 +488,7 @@ pub fn plan_uses_growing_textarea(p: &Plan) -> bool {
 
 /// Whether `p` declares any `NativeView` node (app-owned or package-owned custom view).
 pub fn plan_uses_native_views(p: &Plan) -> bool {
-    let native_view = exact_kernel_style::generated::NodeType::NativeView as u8;
+    let native_view = NodeType::NativeView as u8;
     p.nodes.iter().any(|n| n.node_type == native_view)
 }
 
@@ -520,13 +500,12 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .chain(p.regions.iter().filter_map(|region| region.parent))
         .chain(p.component_uses.iter().filter_map(|u| u.parent))
         .chain(p.component_slots.iter().filter_map(|slot| slot.parent))
-        .any(|id| p.node(id).node_type == exact_kernel_style::generated::NodeType::Text as u8)
+        .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
-    let svg = exact_kernel_style::generated::NodeType::Svg as u8;
-    p.nodes.iter().any(|n| n.node_type == svg)
+    p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
 /// Whether `p` declares any `href` property binding that can resolve to an external URL
@@ -642,7 +621,7 @@ pub fn refresh_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Admissio
             let handlers = node
                 .handlers
                 .iter()
-                .filter(move |id| p.handler(*id).event == exact_plan::EventKind::Refresh)
+                .filter(move |id| p.handler(*id).event == EventKind::Refresh)
                 .map(move |id| AdmissionSite::Handler(owner, id));
             let bindings = node
                 .bindings
