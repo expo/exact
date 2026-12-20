@@ -227,8 +227,8 @@ fn resolve_packages(
         .into_values()
         .filter(|id| id.starts_with("local/"))
     {
-        let mut provider =
-            local::apple_provider(app, target, plan, id, &root(), exact_pkg_media::schema)?;
+        let schemas = (exact_pkg_media::schema, exact_pkg_notifications::schema);
+        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
         let schema = provider.schema;
         if cfg!(test)
             && schema.package_id == local::media::PACKAGE_ID

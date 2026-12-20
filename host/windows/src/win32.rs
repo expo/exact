@@ -34,10 +34,14 @@ const CAPTION: u32 = WM_APP + 4;
 const WRITE: u32 = WM_APP + 2;
 #[cfg(feature = "copy-text")]
 pub(crate) mod copies;
+#[cfg(feature = "folder-drop")]
+mod incoming;
 #[cfg(feature = "player")]
-mod playback;
+pub(super) mod playback;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
+#[cfg(feature = "player")]
+mod transport;
 const INITIAL: (i32, i32) = (640, 480);
 
 fn error(operation: &str) -> String {
@@ -182,6 +186,8 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 }
 
 struct Port {
+    #[cfg(feature = "folder-drop")]
+    folders: Option<incoming::Folders>,
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
@@ -239,11 +245,16 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let size = client_size(hwnd)?;
     let handle = hwnd as usize;
     let targets = Targets {
+        #[cfg(feature = "player")]
+        playback: (C::SYSTEM_PLAYBACK && C::MEDIA_KEYS && app.calls.audio().is_some())
+            .then(Default::default),
         caption: app.program.caption.then(Default::default),
         ..Default::default()
     };
     let (tx, rx) = channel(256);
     let port = Box::new(Port {
+        #[cfg(feature = "folder-drop")]
+        folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.audio().is_some(),
         #[cfg(feature = "fields")]
@@ -256,6 +267,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
+    }
+    #[cfg(feature = "folder-drop")]
+    if port.folders.is_some() {
+        windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
     let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
@@ -276,6 +291,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             result.map_err(|_| "engine panicked".to_string())?
         })
         .map_err(|e| format!("engine thread: {e}"))?;
+    #[cfg(feature = "player")]
+    let mut panel = None;
     let mut msg = MSG::default();
     let status = loop {
         match GetMessageW(&mut msg, null_mut(), 0, 0) {
@@ -283,6 +300,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             0 if msg.wParam == 0 => break Ok(()),
             0 if msg.wParam == 2 => break Err("Windows input queue exceeded 256 messages".into()),
             0 => break Err("window procedure failed".into()),
+            #[cfg(feature = "player")]
+            _ if msg.hwnd == hwnd && msg.message == transport::UPDATE => {
+                transport::update(&mut panel, &port);
+            }
             _ => {
                 #[cfg(feature = "fields")]
                 if C::SINGLE_INPUT {
@@ -297,6 +318,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             }
         }
     };
+    #[cfg(feature = "player")]
+    drop(panel);
     drop(notifier);
     drop(port);
     worker.join().map_err(|_| "worker failed")??;
@@ -319,6 +342,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    #[cfg(feature = "folder-drop")]
+    if message == WM_DROPFILES {
+        incoming::receive(hwnd, wparam, (*sender).folders.as_ref());
+        return 0;
     }
     if message == CAPTION {
         if let Some(slot) = &(*sender).targets.caption {
@@ -609,7 +637,11 @@ fn engine<C: crate::Sources>(
     let (results, done) = mpsc::sync_channel(0);
     thread::scope(|scope| {
         #[cfg(feature = "player")]
-        let playback = audio.map(|files| playback::Playback::start(scope, files, wake));
+        let playback = audio.map(|files| {
+            let slot = targets.playback.clone();
+            let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
+            playback::Playback::start(scope, files, wake, publish)
+        });
         scope.spawn(move || {
             let aware =
                 unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };

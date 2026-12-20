@@ -72,8 +72,11 @@ pub(crate) fn emit_optional_host_links(
             swift.push_str("let nextMacScrollGeometry = exact_session_next_scroll_sample\n");
         }
     }
-    swift_sources!(swift; geometry => [include_str!("../swift/ScrollGeometry.swift")]
-        else r#"
+    swift_sources!(swift; geometry => [
+        include_str!("../swift/ScrollGeometry.swift"),
+        include_str!("../swift/GeometryClip.swift")
+    ] else r#"
+typealias MacGeometryClip = NSClipView
 struct MacScrollGeometry {
   func schedule(_ host: SessionView, node: UInt32? = nil) {}
   func retry(_ host: SessionView) {}
@@ -177,7 +180,7 @@ func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrol
             };
             header.push_str(
                 "typedef struct { float x, y, width, height; } ExactWindowRect;\n\
-                 typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; } ExactWindowFrames;\n"
+                 typedef struct { ExactWindowRect session, content, display; ExactSafeAreaInsets content_safe; double page_zoom; } ExactWindowFrames;\n"
             );
             header.push_str(&format!(
                 "int32_t {prefix}{entry}(void *, float, float, float, ExactSafeAreaInsets, bool, ExactSafeAreaInsets, bool, ExactSafeAreaInsets, const ExactWindowFrames *{flags});\n"
@@ -454,6 +457,7 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
   func ground(_ dark: Bool) -> CGColor? { nil }
 }
 struct MacSectionHeaders {
+  func reset() {}
   func position(_ list: NSScrollView) {}
 }
 @inline(__always) func applyMacSectionHeaders(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], changed: Set<UInt32>?) {}

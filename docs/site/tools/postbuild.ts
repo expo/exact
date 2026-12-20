@@ -98,7 +98,11 @@ const landingScript = `/*!\n${landingLicense}*/\n${await landingBuild.outputs[0]
 const landingHash = createHash('sha256').update(landingScript).digest('hex').slice(0, 12);
 const landingFile = `assets/landing-art.${landingHash}.js`;
 writeFileSync(join(DIST, landingFile), landingScript);
-const landingHead = `<style>${readFileSync(join(SITE, 'assets/landing.css'), 'utf8')}</style><script type="module" src="/${landingFile}"></script>`;
+const landingHead = [
+  `<style>${readFileSync(join(SITE, 'assets/landing.css'), 'utf8')}</style>`,
+  `<script type="module">${readFileSync(join(SITE, 'assets/landing.js'), 'utf8')}</script>`,
+  `<script type="module" src="/${landingFile}"></script>`,
+].join('');
 
 const archivedById = new Map<string, ArchivedVersion>(archivedVersions.map(v => [v.id, v]));
 const versionOf = (p: Page) => p.version ?? LATEST_VERSION;
