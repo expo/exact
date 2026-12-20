@@ -15,6 +15,7 @@ async function watch(tab) {
       if (event.navigationType === 'traverse') return;
       if (window.allowLogout) {
         sessionStorage.atDeparture = JSON.stringify(notices);
+        sessionStorage.destination = event.destination.url;
       } else {
         visits.push(event.destination.url);
         event.preventDefault();
@@ -26,7 +27,7 @@ async function watch(tab) {
 
 const stayed = async (tab, why) => assert.deepEqual(await tab.evaluate(() => visits), [], why);
 
-export function signOutCases({backend, openTab, install, until, text, pressed, held, account, hold, waiting, release, issuer}) {
+export function signOutCases({backend, openTab, install, until, text, pressed, held, account, hold, waiting, release, issuer, channel}) {
   async function signedIn(context, violations) {
     await install(context, 'first');
     const tab = await openTab(context, violations, '/', watch);
@@ -166,6 +167,95 @@ export function signOutCases({backend, openTab, install, until, text, pressed, h
     await stayed(tab, 'continued after a new login');
   }
 
+  async function holdLogoutBody(tab, location, during) {
+    const body = backend.signOutBody = held();
+    backend.signOut.location = location;
+    const headers = tab.waitForResponse('**/auth/sign-out');
+    try {
+      await pressed(tab, 'sign-out');
+      await headers;
+      backend.signOutBody = null;
+      backend.signOut = {};
+      await during();
+    } finally {
+      body.release();
+    }
+  }
+
+  async function delayedLogoutBody(context, violations) {
+    const tab = await signedIn(context, violations);
+    await tab.evaluate(name => {
+      notices.length = 0;
+      window.heard = [];
+      new BroadcastChannel(name).onmessage = ({data}) => {
+        if (data.sure) heard.push(data.subject);
+      };
+    }, channel);
+    await holdLogoutBody(tab, '/logout', async () => {
+      const peer = await openTab(context, violations);
+      await until(peer, 'anonymous', 'greeting');
+      backend.next = 'second';
+      await pressed(peer, 'sign-in');
+      await until(peer, 'second', 'greeting');
+      await pressed(peer, 'sign-out');
+      await until(peer, 'anonymous', 'greeting');
+      await tab.waitForFunction(() => heard.length >= 3);
+      assert.deepEqual(await tab.evaluate(() => heard), ['', 'second', '']);
+      assert.deepEqual(await tab.evaluate(() => notices), [false]);
+    });
+    await until(tab, 'anonymous', 'greeting');
+    assert.equal(await text(tab, 'state'), 'signed-out');
+    assert.deepEqual(await tab.evaluate(() => notices), [false, true]);
+    await stayed(tab, 'followed a delayed sign-out after a peer changed accounts');
+  }
+
+  // The callback sets the cookie before the returning document can announce it.
+  // Only the continuation server can see that the visit is stale.
+  async function unannouncedLoginDuringLogout(context, violations) {
+    const tab = await signedIn(context, violations);
+    const home = tab.url();
+    backend.signOut.location = '/logout';
+    const check = held();
+    await tab.route('**/auth/session', route => check.release(route), {times: 1});
+    await tab.evaluate(() => window.allowLogout = true);
+    await pressed(tab, 'sign-out');
+    const old = await check.promise;
+    const response = await old.fetch();
+    assert.equal(response.headers()['exact-login'], 'none');
+    const provider = await context.newPage();
+    await provider.goto(home + 'auth/provider?subject=second&hold', {waitUntil: 'commit'});
+    const visit = tab.waitForRequest('**/logout', {timeout: 10000});
+    await old.fulfill({response});
+    await visit;
+    await until(tab, 'second', 'greeting');
+    assert.equal(tab.url(), home);
+    assert.equal(await tab.evaluate(() => sessionStorage.destination), home + 'logout');
+    assert.deepEqual(backend.askedSince(0, '/logout').map(call => call.subject), ['second']);
+  }
+
+  async function unroutedLogout(context, violations) {
+    const tab = await signedIn(context, violations);
+    const home = tab.url();
+    await holdLogoutBody(tab, 'logout', () => tab.evaluate(() => {
+      window.allowLogout = true;
+      history.replaceState(null, '', '/nested/page');
+    }));
+    await tab.waitForURL('**/logout', {timeout: 10000});
+    assert.equal(tab.url(), home + 'logout');
+    assert.equal(await tab.locator('body').innerText(), 'No referrer');
+  }
+
+  async function issuerSignIn(context, violations) {
+    const tab = await openTab(context, violations);
+    await until(tab, 'anonymous', 'greeting');
+    backend.flow = 'to';
+    backend.location = issuer + '/authorize';
+    await tab.route(backend.location, route => route.fulfill({body: 'Issuer'}));
+    await pressed(tab, 'sign-in');
+    await tab.waitForURL(backend.location, {timeout: 10000});
+    assert.equal(await tab.locator('body').innerText(), 'Issuer');
+  }
+
   // An arrival replaces a pending confirmation. Even another signed-out
   // answer cannot inherit the URL.
   async function supersededLogout(context, violations) {
@@ -203,9 +293,10 @@ export function signOutCases({backend, openTab, install, until, text, pressed, h
   }
 
   const routed = {confirmedLogout, localLogout, unconfirmedLogout, supersededLogout,
-    interveningLogin, failedLogoutCheck, staleLogout,
+    interveningLogin, delayedLogoutBody, unannouncedLoginDuringLogout, failedLogoutCheck, staleLogout,
     logoutState: (context, violations) => sessionStates(context, violations, false)};
-  const plain = {directLogoutState: (context, violations) => sessionStates(context, violations, true)};
+  const plain = {unroutedLogout, issuerSignIn,
+    directLogoutState: (context, violations) => sessionStates(context, violations, true)};
   const seeds = edit => ({
     'logout on POST': [confirmedLogout, edit('accountAsk(logout);', 'if(logout)location.assign(logout);accountAsk(logout);'),
       [], /navigated before confirmation/],
@@ -213,10 +304,13 @@ export function signOutCases({backend, openTab, install, until, text, pressed, h
       [], /followed a rejected/],
     'logout in peers': [confirmedLogout, edit('if(accountTell===true&&logout)', "if(!accountTell&&!seen.subject)location.assign('/logout');if(accountTell===true&&logout)"),
       [], /peer followed sign-out/],
-    'logout without confirmation': [routed.logoutState, edit("raw.state==='signed-out'&&raw.subject===''&&raw.error===''&&request.logout", 'request.logout'),
+    'logout without confirmation': [routed.logoutState, edit("raw.state==='signed-out'&&raw.subject===''&&raw.error===''&&", ''),
       [], /continued without explicit sign-out/],
-    'logout on a later read': [supersededLogout, edit('reader.logout=null;', '', 'if(accountLease)accountLease.logout=null;', ''),
+    'logout on a later read': [supersededLogout, edit('request.ask===accountLease?.ask&&', '',
+      'accountAsked++;\n  if(accountLease)accountLease.logout=null;', 'accountAsked++;'),
       [], /continued a superseded sign-out/],
+    'logout after a peer change': [delayedLogoutBody, edit('post.superseded=true;', ''),
+      [], /followed a delayed sign-out/],
   });
   return {routed, plain, seeds};
 }

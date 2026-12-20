@@ -66,7 +66,7 @@ const backend = {
     this.otherNext = 'dana';
     this.flow = 'json';
     this.signOut = {};
-    this.hold = this.signOutHold = this.signInBody = this.write = null;
+    this.hold = this.signOutHold = this.signInBody = this.signOutBody = this.write = null;
     this.asked = [];
     this.accepted = [];
     this.seeds.clear();
@@ -79,9 +79,19 @@ const backend = {
 // The pages the server answers, by path: the publisher's bytes, or a seed's edit of them.
 let pages = {};
 
-const json = (body, headers = {}) => new Response(JSON.stringify(body), {
-  headers: {'content-type': 'application/json', 'cache-control': 'no-store', ...headers},
-});
+// A cookie can take effect at the headers while the JSON body is still in flight.
+function json(value, headers = {}, hold) {
+  const body = JSON.stringify(value);
+  return new Response(hold ? new ReadableStream({
+    async start(stream) {
+      const encoder = new TextEncoder();
+      stream.enqueue(encoder.encode('{'));
+      await hold.promise;
+      stream.enqueue(encoder.encode(body.slice(1)));
+      stream.close();
+    },
+  }) : body, {headers: {'content-type': 'application/json', 'cache-control': 'no-store', ...headers}});
+}
 const OUTCOME = {ok: true, code: '', message: '', retryable: false};
 
 // The session cookie of the configuration whose endpoints `path` names.
@@ -135,7 +145,8 @@ async function serve(request) {
     const token = signIn(url.searchParams.get('subject'));
     return new Response(null, {status: 302, headers: {location: url.searchParams.has('hold') ? '/returning' : '/', 'set-cookie': cookie(token)}});
   }
-  if (path === '/logout') return new Response(request.headers.get('referer') ?? 'No referrer');
+  if (path === '/logout') return current ? Response.redirect(url.origin)
+    : new Response(request.headers.get('referer') ?? 'No referrer');
   if (path === '/authorize') return new Response('Continue');
   if (path === '/auth/session') return session(current);
   if (path.startsWith('/auth/') || path.startsWith('/api/')) {
@@ -155,24 +166,13 @@ async function handle(request, url, realm, path, subject) {
     if (realm !== 'exact_session') return json(OUTCOME, {'set-cookie': cookie(signIn(backend.otherNext), false, realm)});
     if (backend.flow === 'redirect') return json({...OUTCOME, location: `/auth/provider?subject=${backend.next}`});
     if (backend.flow === 'to') return json({...OUTCOME, location: backend.location});
-    const headers = {'set-cookie': cookie(signIn(backend.next))};
-    if (!backend.signInBody) return json(OUTCOME, headers);
-    const body = backend.signInBody;
-    return new Response(new ReadableStream({
-      async start(stream) {
-        const encoder = new TextEncoder();
-        stream.enqueue(encoder.encode('{'));
-        await body.promise;
-        stream.enqueue(encoder.encode(JSON.stringify(OUTCOME).slice(1)));
-        stream.close();
-      },
-    }), {headers: {...headers, 'content-type': 'application/json'}});
+    return json(OUTCOME, {'set-cookie': cookie(signIn(backend.next))}, backend.signInBody);
   }
   if (path === '/auth/sign-out' && request.method === 'POST') {
     if (!sameSite(request, 'exactSignOut')) return new Response(null, {status: 403});
     if (backend.signOutHold) await backend.signOutHold.promise;
     backend.sessions.delete(tokenOf(request, realm));
-    return json({...OUTCOME, ...backend.signOut}, {'set-cookie': cookie('', true, realm)});
+    return json({...OUTCOME, ...backend.signOut}, {'set-cookie': cookie('', true, realm)}, backend.signOutBody);
   }
   if (path === '/api/save' && request.method === 'POST') {
     backend.write?.started.release();
@@ -1158,7 +1158,7 @@ async function confined(context, violations) {
   await until(tab, 'first', 'profile');
   await tab.goBack();
   await until(tab, 'home', 'route');
-  await tab.goForward();
+  await Promise.all([tab.waitForResponse('**/api/me', {timeout: patience}), tab.goForward()]);
   await until(tab, 'first', 'profile');
   assert.equal(sessions().length, 2, 'extra session reads');
   assert(sessions().every(c => !c.claimed));
@@ -1291,7 +1291,7 @@ async function lockless(context, violations) {
 }
 
 const logout = signOutCases({backend, openTab, install, until, text, pressed, held, account,
-  hold, waiting, release, issuer: ISSUER});
+  hold, waiting, release, issuer: ISSUER, channel: CHANNEL});
 const generationCases = {...logout.routed, redirectDuringCheck, lateCheck, staleSession, repeatLogin, staleSignOut,
   signedOut, conflict, cachedAnswer, missingAnswer, missingSession, plainRedirect, plainSignOut, confined,
   arriving, restored, lockless, fencedWrite};
@@ -1471,7 +1471,7 @@ for (const engine of Object.keys(engines)) {
       "for(const i of raw.state==='signed-out'?accountRows.slice(0,1):accountRows){"), [], /alice/],
     'sign-out unannounced': [variants, edit("accountChannel.postMessage({tab:accountTab,subject:'',sure:false});",
       ''), [], /Timeout/],
-    'heard during a sign-out': [leaving, edit('||accountLeaving()||accountPaused', '||accountPaused'),
+    'heard during a sign-out': [leaving, edit('const post=accountLeaving();', 'const post=null;'),
       [], /\/api\/|\/auth\/session|sign-out dropped/],
     'sends during a sign-out': [leaving, edit("if(accountHold)throw Error('login changed');", "if(accountHold&&request.method!=='POST')throw Error('login changed');"), [], /\/api\/ping/],
     'obsolete session answer': [delayed, edit('if(request.ask!==accountAsked)return;', ''), [], /account-/],

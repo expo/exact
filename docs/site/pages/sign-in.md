@@ -300,23 +300,33 @@ The page checks this header before displaying a reply. A change in this tab or a
 Signing out of the app can leave the browser signed in at the identity provider.
 To continue there, the account server can add `"location": "/logout"` to a
 successful `signOut` reply. Use a URL on the **account origin**, even if the
-issuer is elsewhere. Use HTTPS or loopback HTTP and omit URL credentials.
+issuer is elsewhere. Exact resolves relative URLs from the root of that
+origin. Use HTTPS or loopback HTTP and omit URL credentials.
 
 The initiating tab checks `session` for `Exact-Login: none` and
 `{"state":"signed-out","subject":"","error":""}`. It updates the page and
 notifies the other tabs before opening the URL without a referrer. Other tabs
-stay in the app. A new login, failed check or superseding request cancels the
-visit. Local sign-out is complete even if the server omits `location`, the
-client ignores it or the provider never returns. Development builds explain
-why a sign-out URL was rejected.
+stay in the app. The tab discards the destination on every account change
+it observes, on a failed or superseded check and on `pagehide`. Local sign-out
+is complete even if the server omits `location`, the client ignores it or
+the provider never returns. Development builds explain why a sign-out URL
+was rejected.
 
-Protect the continuation page on your server. Have the sign-out POST create
-a short-lived, single-use continuation bound to this browser, for example
-with a separate `HttpOnly`, `Secure` cookie. Require and consume it at
-`/logout` so a link alone cannot sign someone out of the provider. Invalidate
-it on a new login. Choose the provider endpoint and the registered return URL
-on the server. Keep tokens, the subject, the login generation and other secrets
-out of URLs. Never send an ID token hint to the app page. See
+A provider callback in another tab can set a new login cookie before its
+returning document runs. If the session server already sent its signed-out
+answer, the initiating tab cannot see the new login in that reply and may
+still visit `/logout`. **Your server must refuse stale visits.** If a login
+session is live, return the browser to the app without signing out of the
+provider.
+
+If the sign-out POST returns a `location`, it must create a short-lived,
+single-use continuation bound to this browser and to the signed-out state
+that POST produced. You can use a separate `HttpOnly`, `Secure` cookie.
+Invalidate the continuation on a new login. Require and consume it at
+`/logout` so a link alone cannot force a provider logout.
+Choose the provider endpoint and the registered return URL
+on the server. Keep tokens, the subject, the login generation and other
+secrets out of URLs. Never send an ID token hint to the app page. See
 [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#RPLogout).
 
 ## Standard sign-in packages
