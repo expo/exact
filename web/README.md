@@ -618,11 +618,16 @@ scales with the element's font size, and `width=pct(progress)` can use a
 function that returns `` `${round(progress)}%` ``. The page checks the number
 before applying the unit.
 
-In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies the entire
-number before `px`. For example, `` width=`calc(100% - ${gap}px)` `` leaves
-room for a changing gap. The publisher checks the expression. The page
-accepts fractional pixel counts and rejects negative or nonfinite values
-before applying the change.
+In `calc()`, `min()`, `max()` and `clamp()`, each slot supplies a complete
+number before `px` or `%`, or a unitless factor or divisor. For example,
+`` width=`calc(${span} * (100% - ${gap}px) / ${columns})` `` sizes a grid
+item and `` left=`calc(${at}% - 2px)` `` positions a slider thumb.
+
+Write a divisor as a nonzero number or one slot. To divide by a computed
+value, put the calculation inside the slot, as in `` width=`calc(100% / ${n + 1})` ``.
+The publisher checks the expression with a sample value in each slot.
+The page accepts fractions and keeps the last valid length if a slot is
+negative or nonfinite, or if a divisor is zero.
 
 Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
 and columns accept up to 16 tracks in `px` or `fr`. Write the units in the

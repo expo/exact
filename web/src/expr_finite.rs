@@ -99,20 +99,36 @@ impl Template {
         Some((n, &self.slots[0]))
     }
 
-    fn pixel_slots(&self) -> bool {
+    fn whole_slots(&self, math: bool) -> bool {
         // A digit or decimal point joined to the probe could make a
         // different number or invalid CSS when the slot becomes fractional.
         self.shape.match_indices('#').all(|(at, _)| {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
-            (start.is_empty() || start.ends_with(['(', ',', ' ', ']']))
-                && self.shape[at + 1..].starts_with("px")
+            let after = &self.shape[at + 1..];
+            (start.is_empty() || start.ends_with(['(', ',', ' ', ']', '*', '/']))
+                && (after.starts_with("px")
+                    || math && after.starts_with(['%', ' ', ')', ',', '*', '/']))
+        })
+    }
+
+    // Checking the slots separately cannot rule out zero in a computed divisor.
+    fn direct_divisors(&self) -> bool {
+        self.shape.split('/').skip(1).all(|rhs| {
+            let divisor = rhs.trim_start().split([' ', '*', ')', ',']).next().unwrap();
+            matches!(divisor, "#" | "+#" | "-#")
+                || divisor
+                    .parse::<f64>()
+                    .is_ok_and(|n| n.is_finite() && n != 0.0)
         })
     }
 }
 
 fn checked_number(js: &str, prop: &str, signed: bool) -> String {
-    let domain = if signed { "" } else { "||v<0" };
+    checked_in(js, prop, if signed { "" } else { "||v<0" })
+}
+
+fn checked_in(js: &str, prop: &str, domain: &str) -> String {
     format!(
         "((v)=>{{if(!Number.isFinite(v){domain})throw Error('Invalid {prop}');return v}})({js})"
     )
@@ -165,12 +181,20 @@ fn numeric_css(
         if !accepted {
             if signed
                 || template.slots.is_empty()
-                || !template.pixel_slots()
-                || !shape
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" #,%.[]()+-".contains(&b))
+                || !template.whole_slots(math)
+                || shape.contains("/*")
+                || !shape.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || b" #,%.[]()+-".contains(&b)
+                        || math && b"*/".contains(&b)
+                })
             {
                 return Err(error());
+            }
+            if !template.direct_divisors() {
+                return Err(format!(
+                    "{prop} needs a nonzero number or a single numeric slot as each divisor"
+                ));
             }
             map(&Value::str(&shape.replace('#', "100")))?;
         }
@@ -180,18 +204,17 @@ fn numeric_css(
             shape.into()
         };
         let mut parts = shape.split('#');
-        css.push_str(&format!(
-            "+{}",
-            crate::resource::quote(parts.next().unwrap())
-        ));
-        for (slot, suffix) in template.slots.iter().zip(parts) {
-            css.push_str(&format!(
-                "+{}+{}",
-                checked(slot, signed),
-                crate::resource::quote(suffix)
-            ));
+        for (slot, prefix) in template.slots.iter().zip(&mut parts) {
+            let before = prefix.strip_suffix(['+', '-']).unwrap_or(prefix);
+            let number = if before.trim_end().ends_with('/') {
+                checked_in(slot, prop, "||v<=0")
+            } else {
+                checked(slot, signed)
+            };
+            css.push_str(&format!("+{}+{number}", crate::resource::quote(prefix)));
         }
-        Ok(format!("({css}+';')"))
+        let tail = crate::resource::quote(parts.next().unwrap());
+        Ok(format!("({css}+{tail}+';')"))
     } else {
         let signed = matches!(id, Left | Right | Top | Bottom | Scale | Order | Rotate)
             || crate::bindings::styles::margin(id);
