@@ -476,7 +476,8 @@ impl NativeTables {
 }
 
 #[cfg(not(exact_core_no_std))]
-fn grabber(value: &str) -> Option<u32> {
+/// Shared dialog and route encoding for the host's sheet grabber.
+pub fn grabber(value: &str) -> Option<u32> {
     match value {
         "auto" => Some(0),
         "visible" => Some(1),
@@ -541,7 +542,19 @@ fn check_sheet(
         Some(PropId::NavigationGrabber) => |s| grabber(s).is_some(),
         _ => return,
     };
-    if !sheet_host || !sheet_dialog(plan, node) {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    let dialog = sheet_host && sheet_dialog(plan, node);
+    let routed = binding.id == PropId::NavigationGrabber as u16
+        && !crate::sites::dialog_block(plan, node)
+        && node.bindings.iter().any(|id| {
+            let b = plan.binding(id);
+            b.kind == BindingKind::Prop && b.id == PropId::NavigationKey as u16
+        })
+        && plan
+            .routes
+            .iter()
+            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+    if !dialog && !routed {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {

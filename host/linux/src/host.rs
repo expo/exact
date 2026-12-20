@@ -234,6 +234,7 @@ pub struct Host<
     size: (u32, u32),
     snapshot: Snapshot,
     pub(crate) navigation: crate::navigation::Navigation,
+    dark: bool,
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
@@ -584,35 +585,8 @@ where
                 if let Some(media) = self.media.as_deref_mut() {
                     *media = self.engine.image_and_vector_rows()?;
                 }
-                let navigation = crate::navigation::Navigation::read(
-                    &self.snapshot,
-                    &companion,
-                    self.engine.selected_tab_orders(),
-                    Default::default(),
-                );
-                if (navigation.visit, &navigation.panels)
-                    != (self.navigation.visit, &self.navigation.panels)
-                {
-                    self.menus.dismiss(0);
-                    self.editor = None;
-                } else {
-                    self.menus.refresh(&self.snapshot, &companion, |n| {
-                        navigation.covered(&self.snapshot, n)
-                    });
-                }
-                self.navigation = navigation;
-                self.navigation.back = self.engine.back_top_visit().is_some();
                 self.companion = companion;
-                if self.editor.as_ref().is_some_and(|e| {
-                    let field = e.field;
-                    self.inert(field.node)
-                        || self
-                            .snapshot
-                            .item(field.node)
-                            .is_none_or(|i| i.node.generation != field.generation)
-                }) {
-                    self.editor = None;
-                }
+                self.refresh_navigation();
             } else {
                 self.companion.revision = revision.header.revision;
             }

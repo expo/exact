@@ -394,6 +394,33 @@ component App:
 }
 
 #[test]
+fn mutation_completion_can_use_state_the_view_never_reads() {
+    let (_temp, request) = fixture(
+        r#"source save() -> string:
+  url "https://publication.example/save"
+  method "POST"
+component App:
+  state seed = "Saved"
+  state prefix = seed + " "
+  state message = ""
+  mutation result as shape string then finish
+  action commit:
+    send result = save()
+  action finish:
+    match result:
+      some(value):
+        message = prefix + value
+      none:
+        message = "Failed"
+  view:
+    button "Save" press=commit
+"#,
+    );
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn sending_to_an_http_source_named_copy_text_keeps_the_declared_destination() {
     let (_temp, req) = fixture(
         r#"source copyText(value: string) -> bool:
@@ -421,6 +448,22 @@ component App:
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
     assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+}
+
+#[test]
+fn calculated_lengths_require_complete_pixel_slots() {
+    let source = include_str!("../tests/numeric-lengths.contract.in");
+    for width in [
+        "calc(${size} * 1px)",
+        "calc(${size}px + ${size}%)",
+        "calc(${size}qu + 25px)",
+        "calc(.${size}px + 25px)",
+        "calc(1e${size}px + 25px)",
+        "calc(${size}px + 25px",
+    ] {
+        let (_temp, request) = fixture(&source.replace("calc(${size}px + 25px)", width));
+        refused(&request, "width needs numeric slots in a fixed template");
+    }
 }
 
 #[test]

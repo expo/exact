@@ -903,7 +903,56 @@ component App:
         .replace(r#" undimmed="300""#, "")
         .replace(" edgeAttached=true", "");
     assert!(!render(&plain, true).contains("func routeSheetOptions("));
+    assert!(!emitted.contains("prefersScrollingExpandsWhenScrolledToEdge"));
+    assert!(!emitted.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
+
+    let scroll = plain.replace("modal detents", "modal scrollExpands=false detents");
+    let first = render(&scroll, true);
+    assert_eq!(
+        first
+            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = false")
+            .count(),
+        2
+    );
+    assert!(!first.contains("func reportSheetInteraction("));
+    assert!(!first.contains("widthFollowsPreferredContentSizeWhenEdgeAttached"));
+    assert!(!render(&scroll, false).contains("func routeSheetOptions("));
+
+    let attached = source.replace(
+        "edgeAttached=true",
+        "edgeAttached=true widthFollowsPreferredContentSize=true scrollExpands=true",
+    );
+    let enabled = render(&attached, true);
+    assert_eq!(
+        enabled
+            .matches("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true")
+            .count(),
+        2
+    );
+    assert_eq!(
+        enabled
+            .matches("sheet.prefersScrollingExpandsWhenScrolledToEdge = true")
+            .count(),
+        2
+    );
+    let disabled = render(
+        &attached.replace("ContentSize=true", "ContentSize=false"),
+        true,
+    );
+    assert!(disabled.contains("sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = false"));
     for invalid in [
+        scroll.replace("scrollExpands=false", r#"scrollExpands="false""#),
+        attached.replace(
+            "widthFollowsPreferredContentSize=true",
+            "widthFollowsPreferredContentSize=1",
+        ),
+        scroll
+            .replace(
+                "modal scrollExpands=false",
+                "fullscreen scrollExpands=false",
+            )
+            .replace(r#" detents="large 300""#, "")
+            .replace(r#" detents="medium,large""#, ""),
         source.replace("large 300", "large"),
         source.replace("large 300", "300,300"),
         source.replace(r#"undimmed="300""#, "undimmed=300"),
@@ -940,6 +989,32 @@ component App:
         emitted
     };
     let output = render(source, true);
+    assert!(!output.contains("applyRouteGrabber"));
+    let only_grabber = source.replace(
+        "navigationSelectedDetent=stop",
+        r#"navigationGrabber="visible""#,
+    );
+    let grabber = render(&only_grabber, true);
+    assert!(grabber.contains("applyRouteGrabber(view, root, sheet, initial: true)"));
+    assert!(grabber.contains("if change.grabber"));
+    let both = render(
+        &only_grabber.replace(
+            "navigationGrabber=",
+            "navigationSelectedDetent=stop navigationGrabber=",
+        ),
+        true,
+    );
+    assert!(both.contains("if change.stop, let id = requestedSheetStop("));
+    assert!(!grabber.contains("sheet.selectedDetentIdentifier ="));
+    assert!(!render(&only_grabber, false).contains("applyRouteGrabber"));
+    let dialog = source
+        .replace(" navigationSelectedDetent=stop", "")
+        .replace(
+            r#"text "Content""#,
+            r#"dialog id="menu" navigationGrabber="hidden":
+            text "Menu""#,
+        );
+    assert!(!render(&dialog, true).contains("applyRouteGrabber"));
     assert!(output.contains("func requestedSheetStop("));
     assert!(output.contains("old.detent_request != row.detent_request"));
     assert_eq!(

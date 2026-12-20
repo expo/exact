@@ -21,6 +21,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. The loose-plan preview checks at load and has no update channel.
+- **Window title.** Admit one permanent `head` with only a title
+  directly under the root view of a display. Use the shared desktop
+  title after a successful turn, including a track change while
+  minimized. Keep the latest change in the window's mailbox. Post
+  once while a change is pending. Release the mailbox before setting
+  the caption on the window thread. Use **Exact** for absent, empty,
+  null-containing or oversized titles. Limit titles to 4,096 UTF-8
+  bytes. [Check a changing Unicode title](../host/windows/tests/desktop/mod.rs).
+  Give Chat history a fixed title. In Files show the path within the
+  chosen folder. In Sheet flag unsaved changes while at least one
+  edit remains applied.
 - **Application functions.** A packaged display can bind a trusted
   Contract to a window's [source provider](../host/windows/src/lib.rs).
   Reject a reference outside its declared names before opening the
@@ -54,6 +65,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   requesting metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
+  Key the results by the lowercase search term. Start a new set
+  of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
   number. Hide the selection and its actions while the entry is filtered out.
   Arrow keys move one row. Home and End reveal the first and last
@@ -195,15 +208,22 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Contract sources. Limit the grid to 512 rows and six columns.
   A formula can read numbers and cell references, never executable
   code or host services. Selection and formula display stay in Contract.
-  - Keep a replacement draft in the native field. Apply it to one
-    selected cell only on an explicit command. Keep up to 128 edits
+  - Keep a replacement draft in a native textarea. Start at one
+    selected cell. Separate columns with tabs and rows with LF.
+    Ignore one final LF. Show the destination of a rectangular paste
+    before applying it. Reject uneven rows and extensions beyond the
+    table. Apply the whole rectangle on one explicit command. Preserve
+    formulas as entered and clear cells with empty values. Treat one
+    paste as one edit for undo and redo. Ignore a paste that matches
+    the entire destination. Keep up to 128 edits
     of at most 256 UTF-16 units each in window state. Undo and redo
     move through the applied prefix. After undo, a new edit replaces
     the remaining history. The input owns its editing keys while focused.
   - Recalculate the snapshot and applied prefix in TypeScript. Typing
     into the draft issues no calculation. Disable copying while a result
     is pending. [Check](../host/windows/tests/sheet/app.rs) dependent
-    references, cycles, undo, redo, formula export and an edit to F512.
+    references, cycles, undo, redo, formula export, a four-cell paste
+    with an empty cell and an edit to F512.
     A window cannot write to the original file.
 - **One application owner.** Use LLP 1172.017 E11 and LLP 1212.000 D1. The app owns shared facts and durable writes. Each session owns its router, viewport, focus, capture, scroll offsets, presentation and live edit. Navigation causes zero writes or wakes in another window. Both windows see an app-scoped write within one commit. Close A during a reply and verify that B continues without duplicate work. Keep the preview single-window until these checks pass.
 - **Input at acquisition.** Publish the displayed window, revision, target
@@ -278,7 +298,7 @@ can resize a retained field without replacing that draft. Linking the
 control alone cannot admit a text input in a supplied display plan.
 
 A packaged display with its own field presenter can select
-`Sources::SINGLE_INPUT`. Admit one permanent, labeled text input
+`Sources::SINGLE_INPUT`. Admit one permanent, labeled input or textarea
 outside scroll areas and conditional or repeated rows. Give it a
 constant initial string and a maximum of 1 to 4,096 UTF-16 units.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
@@ -295,7 +315,10 @@ Take the field and frame number from `Display::input_face` after
 presentation. Capture splices with that window's `Targets::edit`.
 An edit can cross a frame that changes the list. Require the same
 window, field generation and next draft revision. Reject a split
-surrogate, line break or overflow before changing the value. While the
+surrogate, null character, carriage return or overflow before changing
+the value. Admit LF only in a textarea. Normalize pasted line endings
+in the native control. [Check row breaks and tabs](../host/windows/tests/window.rs)
+across edits from the same frame. While the
 field has focus, send only Tab traversal through desktop key handling.
 [Filter a virtual list](../host/windows/tests/window.rs) with two edits
 from the same displayed frame and check the results after each.
@@ -4978,6 +5001,21 @@ Windows text uses DirectWrite beneath the kernel's line breaker (`LLP 1172.004` 
    - **M6 consequence:** If Linux's M6 GTK 4 probe passes and Ink serves Windows alone, price Windows-only rendering paths (including Direct2D, `LLP 1172.023.006` §4 M6) before locking a multi-device crate.
 
 ### D5. Per-control table (`LLP 1177` D6), OS-first Tier 1 tells, P9 optional linking, and scene-fed UI Automation
+
+The optional `system-theme` feature follows the
+[Windows app colour scheme](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-windows-themes).
+Read the foreground colour at startup and on `ColorValuesChanged`.
+Use light mode if the first read fails. Let the system draw the
+title bar in the selected mode. The [watch](../host/windows/src/win32/theme.rs)
+owns a subscription per window and holds only a weak reference to
+its message sender. Publish the latest mode before waking the engine.
+Each turn reads that mode, even if the input queue was full.
+Repaint only on a change. Recheck opaque panels with the same palette
+as the frame (LLP 1231 D3). A packaged display resolves Field and
+FieldText at the editor node. Publish the dark colour pair with
+the field bounds and focus. A colour change invalidates the retained
+pixels even when geometry is unchanged. [Keep the draft](../host/windows/tests/window.rs)
+and the mounted editor across changes.
 
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**

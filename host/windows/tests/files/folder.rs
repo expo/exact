@@ -121,6 +121,14 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
         display.deliver(targets.edit(edit), show).unwrap();
         assert_eq!(display.host.unanswered(), 0);
     };
+    display
+        .dispatch(Input::Stroke("End", Default::default(), false), show)
+        .unwrap();
+    assert!(display.host.presented().unwrap().scrollers[0].offset > 0.);
+    filter(&mut display, "Ticket 0");
+    assert_eq!(display.host.presented().unwrap().scrollers[0].offset, 0.);
+    assert_eq!(display.host.text("entry-0").as_deref(), Some("Ticket 000"));
+    assert_eq!(display.input_face().unwrap().0.field, field);
     filter(&mut display, "tIcKeT 12");
     let ctrl = exact_windows::Held {
         control: true,
@@ -245,8 +253,14 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     fs::create_dir(temp.path().join("Morning")).unwrap();
     fs::write(temp.path().join("Morning/Tea"), "t").unwrap();
     assert_eq!(click(&mut display, "refresh").0.as_deref(), Some("Morning"));
+    let root_title = display.host.title().unwrap().to_owned();
     assert_eq!(click(&mut display, "open-0").0.as_deref(), Some("Tea"));
+    assert_eq!(
+        display.host.title().unwrap(),
+        format!("{} — Files", display.host.text("location").unwrap())
+    );
     assert_eq!(click(&mut display, "up").0.as_deref(), Some("Morning"));
+    assert_eq!(display.host.title(), Some(root_title.as_str()));
     use exact_windows::Held;
     let key = |display: &mut Display<DirectoryCalls>, name, held, repeat| {
         display
