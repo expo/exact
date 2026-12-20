@@ -3,7 +3,10 @@ use exact_plan::bytecode::instructions;
 use exact_plan::{ArmsId, Opcode, RegionKind, RegionsId, SlotsId, StrId, TypesId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 type SlotKey<'p> = (Vec<&'p str>, &'p str, [u8; 32]);
 struct OwnSlot<'p> {
@@ -12,8 +15,40 @@ struct OwnSlot<'p> {
     key: SlotKey<'p>,
 }
 
-fn frame_paths(plan: &Plan, start_arm: ArmsId) -> Vec<Vec<ArmsId>> {
-    let mut out = Vec::new();
+type Parent = (Option<exact_plan::NodesId>, Option<ArmsId>);
+type Callers = BTreeMap<RegionsId, Vec<Parent>>;
+
+fn callers(plan: &Plan) -> Callers {
+    let mut callers = Callers::new();
+    for def in &plan.component_defs {
+        callers.insert(plan.arm(def.arm).region, Vec::new());
+    }
+    for site in &plan.component_uses {
+        let arm = plan.component_def(site.def).arm;
+        callers
+            .entry(plan.arm(arm).region)
+            .or_default()
+            .push((site.parent, site.arm));
+    }
+    for frame in &plan.component_use_frames {
+        if let Some(arm) = frame.slot_arm {
+            let site = plan.component_use(frame.use_id);
+            callers
+                .entry(plan.arm(arm).region)
+                .or_insert_with(|| vec![(site.parent, site.arm)]);
+        }
+    }
+    callers
+}
+
+// Every path must belong to a visit, and two uses cannot own the same route.
+fn arm_frame<'p>(
+    plan: &'p Plan,
+    start_arm: ArmsId,
+    callers: &Callers,
+) -> Option<(usize, Vec<&'p str>)> {
+    let mut depth = None;
+    let mut routes = BTreeSet::new();
     let mut stack: Vec<(Option<exact_plan::NodesId>, Option<ArmsId>, Vec<ArmsId>)> =
         vec![(None, Some(start_arm), Vec::new())];
     while let Some((mut node, mut arm, mut path)) = stack.pop() {
@@ -24,36 +59,32 @@ fn frame_paths(plan: &Plan, start_arm: ArmsId) -> Vec<Vec<ArmsId>> {
                 continue;
             }
             let Some(a) = arm else {
-                out.push(path);
+                #[cfg(test)]
+                {
+                    let visits = &plan.facts.publication_work.owner_paths;
+                    visits.set(visits.get() + 1);
+                }
+                let (path_depth, path_routes) = path_frame(plan, &path)?;
+                if *depth.get_or_insert(path_depth) != path_depth
+                    || path_routes.into_iter().any(|route| !routes.insert(route))
+                {
+                    return None;
+                }
                 break;
             };
             path.push(a);
             let region_id = plan.arm(a).region;
-            if let Some((def_idx, _)) = plan
-                .component_defs
-                .iter()
-                .enumerate()
-                .find(|(_, d)| plan.arm(d.arm).region == region_id)
-            {
-                let def_id = exact_plan::ComponentDefsId(def_idx as u32);
-                for u in plan.component_uses.iter().filter(|u| u.def == def_id) {
-                    stack.push((u.parent, u.arm, path.clone()));
+            if let Some(parents) = callers.get(&region_id) {
+                for &(parent, owner) in parents {
+                    stack.push((parent, owner, path.clone()));
                 }
                 break;
-            }
-            if let Some(uf) = plan.component_use_frames.iter().find(|uf| {
-                uf.slot_arm
-                    .is_some_and(|sa| plan.arm(sa).region == region_id)
-            }) {
-                let u = plan.component_use(uf.use_id);
-                (node, arm) = (u.parent, u.arm);
-                continue;
             }
             let region = plan.region(region_id);
             (node, arm) = (region.parent, region.arm);
         }
     }
-    out
+    Some((depth?, routes.into_iter().collect()))
 }
 
 fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str>)> {
@@ -81,30 +112,7 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
             routes.retain(|&route| (route == name) == equal);
         }
     }
-    routes.sort_unstable();
     Some((depth, routes))
-}
-
-fn slot_frame<'p>(plan: &'p Plan, slot: SlotsId) -> Option<(usize, Vec<&'p str>)> {
-    let owner = plan.slot(slot).owner?;
-    let paths = frame_paths(plan, owner);
-    if paths.is_empty() {
-        return None;
-    }
-    let mut depth = None;
-    let mut routes = Vec::new();
-    for path in &paths {
-        let (path_depth, path_routes) = path_frame(plan, path)?;
-        if *depth.get_or_insert(path_depth) != path_depth {
-            return None;
-        }
-        if path_routes.iter().any(|r| routes.contains(r)) {
-            return None;
-        }
-        routes.extend(path_routes);
-    }
-    routes.sort_unstable();
-    Some((depth?, routes))
 }
 
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
@@ -188,11 +196,18 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
         return Ok(Vec::new());
     }
     let reached = crate::resource::slots(plan);
+    let mut owners = BTreeMap::new();
+    let callers = std::cell::LazyCell::new(|| callers(plan));
     let slots: Vec<_> = reached
         .iter()
         .enumerate()
         .filter_map(|(i, &id)| {
-            slot_frame(plan, SlotsId(id)).map(|(depth, routes)| (i, SlotsId(id), depth, routes))
+            let owner = plan.slot(SlotsId(id)).owner?;
+            let (depth, routes) = owners
+                .entry(owner)
+                .or_insert_with(|| arm_frame(plan, owner, &callers))
+                .as_ref()?;
+            Some((i, SlotsId(id), *depth, routes.clone()))
         })
         .collect();
     if slots.is_empty() || check_sensitive && visit_writes::first_sensitive_field(plan).is_some() {
