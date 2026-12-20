@@ -80,6 +80,7 @@ pub fn emit_uikit_with_sites(
     scene_admission: bool,
     development: bool,
     paint_gaps: &mut Vec<BindingsId>,
+    linked: impl FnOnce(&BTreeSet<exact_plan::CodeSlice<'_>>),
 ) -> Result<String, String> {
     let target = Some(NativeTarget {
         scene_admission: native.then_some(scene_admission),
@@ -95,6 +96,7 @@ pub fn emit_uikit_with_sites(
         true,
         development,
         paint_gaps,
+        linked,
     )
     .map(|(src, _)| src)
 }
@@ -114,7 +116,12 @@ pub fn enable_plan_updates(links: &mut String) {
     }
 }
 
-pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
+pub(super) fn body_links(
+    p: &Plan,
+    session: bool,
+    development: bool,
+    linked: impl FnOnce(&BTreeSet<exact_plan::CodeSlice<'_>>),
+) -> Result<String, String> {
     let mut out = String::from(exact_plan::code_links::header(
         development || p.needs_code_paging(),
     ));
@@ -135,6 +142,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
+    linked(&bodies);
     if bodies.len() > 4_096 || bodies.iter().map(|b| b.len()).sum::<usize>() > 262_144 {
         capped_bodies(&mut out, bodies)?;
     } else {
@@ -329,6 +337,7 @@ pub(super) fn emit_for(
         literal_colours,
         development,
         &mut Vec::new(),
+        |_| {},
     )
 }
 

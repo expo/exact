@@ -731,3 +731,157 @@ fn ios_delivery_check_requires_signed_delivery_and_takes_no_origin() {
         1
     );
 }
+
+#[test]
+fn seeded_ios_expression_coverage_follows_the_release_linker() {
+    use super::{run, Scratch};
+    use serde_json::json;
+    let mut f = Fixture::new();
+    let mut boot = linux_bootstrap(&mut f);
+    f.envelope.target = "ios-arm64".into();
+    f.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    f.envelope.runtime_abi = 1;
+    f.envelope.grants.clear();
+    f.envelope.linked_capabilities.clear();
+    boot["target"] = json!(f.envelope.target);
+    boot["origin"] = json!("https://updates.example/live/ios.json");
+    let bootstrap = boot.to_string().into_bytes();
+    let source = r#"component App:
+  state count = 1
+  view:
+    column:
+      text t("greeting")
+      text t("greeting")
+"#;
+    for translated in [true, false] {
+        let dir = Scratch::new(&[("strings/en.json", br#"{"greeting":"Hello"}"#)]);
+        if translated {
+            fs::write(dir.0.join("strings/fr.json"), br#"{"greeting":"Bonjour"}"#).unwrap();
+        }
+        let compile = |text: &str| {
+            let path = dir.0.join("app.contract");
+            fs::write(&path, text).unwrap();
+            contract::compile_path(&path).unwrap().encode()
+        };
+        let prior = compile(source);
+        let next = compile(&source.replace("t(\"greeting\")", "\"Hello\""));
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [
+                (1, &[("evolution.json", STATE), ("hello.plan", &prior)]),
+                (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
+            ],
+        );
+        let mut bodies = vec![];
+        exact_core_link::emit_uikit_with_sites(
+            &exact_plan::Plan::decode(&prior).unwrap(),
+            false,
+            false,
+            true,
+            false,
+            false,
+            &mut vec![],
+            |linked| bodies = linked.iter().map(|key| key.to_vec()).collect(),
+        )
+        .unwrap();
+        use exact_apple_tool::build::delivery::LinkedExpressions;
+        let exe = b"release";
+        let record = LinkedExpressions::new(exe, Some(&bootstrap), bodies);
+        let raw = serde_json::to_vec(&record).unwrap();
+        let mut files = pair.inputs();
+        files.push(("App.app/App", exe));
+        let select = "--ios-build App.app/App";
+        let check = format!("{CHECK} {select}");
+        let (unchecked, _) = run(CHECK, &files);
+        assert_eq!(unchecked.verdict, Verdict::Pass);
+        assert_eq!(unchecked.result["ios_expressions"]["status"], "not checked");
+        let refused = |cmd: &str, files: super::Files, reason: &str| {
+            let (out, dir) = run(cmd, files);
+            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+            assert!(out.findings[0].message.contains(reason), "{out:?}");
+            assert!(!dir.0.join("stage").exists() && !dir.0.join("origin/current").exists());
+        };
+        refused(&check, &files, "not checked");
+        files.push(("linked-expressions.json", &raw));
+        let count = "evaluator.body-unlinked: 3 uses";
+        if translated {
+            refused(&check, &files, count);
+            refused(
+                &format!(
+                    "{STAGE} {select} --expect {}",
+                    unchecked.result["comparison"].as_str().unwrap()
+                ),
+                &files,
+                count,
+            );
+        } else {
+            let (out, _) = run(&check, &files);
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            assert_eq!(out.result["plan_decoding"], "pending");
+            let detail = &out.result["ios_expressions"];
+            assert_eq!(detail["status"], "checked");
+            assert_eq!(detail["builds"], 1);
+            assert_eq!(detail["executable_sha256"], encode_hex(blob(exe).sha256));
+            assert_eq!(
+                detail["not_checked"],
+                json!([
+                    "styles",
+                    "native providers",
+                    "bytecode execution",
+                    "other installed builds",
+                    "Android"
+                ])
+            );
+            let stage = format!(
+                "{STAGE} --expect {}",
+                out.result["comparison"].as_str().unwrap()
+            );
+            assert_eq!(
+                run(&format!("{stage} {select}"), &files).0.verdict,
+                Verdict::Pass
+            );
+            assert_ne!(run(&stage, &files).0.verdict, Verdict::Pass);
+        }
+
+        #[cfg(unix)]
+        {
+            files.push((
+                "fleet.json",
+                br#"[{"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"}]"#,
+            ));
+            files.push(("set.json",br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#));
+            let set = format!("exact push --set set.json --out origin {select}");
+            let check = format!("{set} --check");
+            if translated {
+                refused(&check, &files, count);
+                refused(
+                    &format!("{set} --publish --expect {}", "0".repeat(64)),
+                    &files,
+                    count,
+                );
+            } else {
+                let (out, _) = run(&check, &files);
+                let cmd = format!(
+                    "{set} --publish --expect {}",
+                    out.result["comparison"].as_str().unwrap()
+                );
+                let (out, dir) = run(&cmd, &files);
+                assert_eq!(out.result["ios_expressions"]["status"], "checked");
+                assert!(dir.0.join("origin/current/ios.json").is_file());
+            }
+        }
+
+        let mut other = record;
+        other.executable_sha256 = encode_hex(blob(b"other release").sha256);
+        let wrong_exe = serde_json::to_vec(&other).unwrap();
+        files.push(("linked-expressions.json", &wrong_exe));
+        refused(&check, &files, "Executable digest mismatch");
+        other.executable_sha256 = encode_hex(blob(exe).sha256);
+        other.bootstrap_sha256 = Some(encode_hex(blob(b"other origin").sha256));
+        let wrong_boot = serde_json::to_vec(&other).unwrap();
+        files.push(("linked-expressions.json", &wrong_boot));
+        refused(&check, &files, "Bootstrap digest mismatch");
+    }
+}

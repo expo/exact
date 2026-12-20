@@ -2468,7 +2468,7 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Check before signing. Verify plan decoding separately for mobile pairs and release sets."""
+Check before signing. Mobile decoding stays pending."""
 handler = "crate::ops::release::push"
 hosts = []
 flags = [
@@ -2477,14 +2477,15 @@ flags = [
   { name = "stage", help = "Verify and stage a signed candidate." },
 ]
 args = [
-  { name = "set", type = "path", required = false, help = "Release set JSON for --check or --publish." },
-  { name = "fleet-sha256", type = "string", required = false, help = "Require this inventory digest and no exclusions." },
-  { name = "profile", type = "string", required = false, help = "Policy-only distribution profile." },
+  { name = "set", type = "path", required = false, help = "Release set JSON." },
+  { name = "ios-build", type = "path", required = false, help = "Require expression coverage for this executable." },
+  { name = "fleet-sha256", type = "string", required = false, help = "Pin the full inventory." },
+  { name = "profile", type = "string", required = false, help = "Policy check only." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
-  { name = "recovery", type = "path", required = false, help = "Prior state, ExactModules.json or signed update.json." },
-  { name = "candidate", type = "path", required = false, help = "Next evolution, module receipt, manifest or signed update.json." },
+  { name = "recovery", type = "path", required = false, help = "Prior state, modules or signed update.json." },
+  { name = "candidate", type = "path", required = false, help = "Next state, modules, manifest or signed update.json." },
   { name = "expect", type = "string", required = false, help = "Comparison digest from --check." },
-  { name = "out", type = "string", required = false, help = "Staging directory or local origin." },
+  { name = "out", type = "string", required = false, help = "Stage or local origin." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
@@ -2507,6 +2508,7 @@ output = '''
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
+    "ios_expressions": { "type": "object" },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },

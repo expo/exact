@@ -150,6 +150,36 @@ and the file receipts. The local result contains `stage/candidate.json` and
 verified blobs. Neither command changes a live origin, verifies that a device
 runs the named predecessor or tests recovery on hardware.
 
+### Check expressions for an iOS build
+
+Archive the linked `.app` and the `linked-expressions.json` beside it from
+the same release build. The Mac worker keeps the record at the top of its
+output directory. For a worker build, copy the unsigned app from the archive
+or unpack it from the unsigned IPA into a separate directory and put the
+record next to the app. Keep the original executable. Signing changes its
+digest. Verify the provenance of both artifacts independently.
+
+Pass the path to the executable inside the app to require the check.
+Use the app's bundled `delivery.json`, which can differ from the source file.
+
+```sh
+exact push --check --ios-build App.app/App --bootstrap App.app/delivery.json \
+  --recovery prior/update.json --candidate next/manifest.json --json
+```
+
+Check `result.ios_expressions` before signing. Pass the same `--ios-build`
+and bootstrap to `--stage`. For a local release set, pass the same
+`--ios-build` to both `--check` and `--publish`. The changed iOS route must
+use that build's bootstrap. Changing or dropping the record invalidates the
+comparison. A missing or mismatched record stops the command. Omitting
+`--ios-build` from the workflow reports `not checked`.
+
+The check counts every use of an expression body the executable lacks.
+If it reports `evaluator.body-unlinked`, ship a new binary or revert the
+edit. One check covers one build. Check each compatible installed build
+before signing. Styles, native providers, bytecode execution and Android
+remain outside this check. Full `plan_decoding` stays `pending`.
+
 ## Show the release in the app
 
 On iOS and macOS, a build that bundles `delivery.json` checks for

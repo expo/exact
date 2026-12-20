@@ -1,6 +1,6 @@
 //! Single-writer, static release sets (LLP 1265.006 D4).
 use super::*;
-use crate::{decode_hex, digest_hex::with_hex, validated_blobs};
+use crate::{decode_hex, digest_hex::with_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -73,20 +73,6 @@ fn digest(bytes: &[u8]) -> String {
     encode_hex(sha256_bytes(bytes))
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    Error::Io(io::Error::new(io::ErrorKind::InvalidData, message.into()))
-}
-
-fn document(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let f = record::open(path)?.ok_or_else(|| Error::MissingAsset(path.display().to_string()))?;
-    f.take(INDEX_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > INDEX_LIMIT {
-        return Err(invalid("release document exceeds 64 MiB"));
-    }
-    Ok(bytes)
-}
-
 fn current(root: &Path) -> Result<Index> {
     let link = match fs::read_link(root.join("current")) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Index::default()),
@@ -97,7 +83,7 @@ fn current(root: &Path) -> Result<Index> {
         .and_then(|s| s.split_once('/'))
         .filter(|(dir, hash)| dir.starts_with("release-") && decode_hex(hash).is_some())
         .ok_or_else(|| invalid("invalid origin pointer"))?;
-    let bytes = document(&root.join(dir).join("index.json"))?;
+    let bytes = read(&root.join(dir).join("index.json"), INDEX_LIMIT)?;
     if with_hex(sha256_bytes(&bytes), |h| h != hash) || !root.join(link).is_dir() {
         return Err(invalid("incomplete origin snapshot"));
     }
@@ -279,11 +265,12 @@ pub fn release_set(
     root: &Path,
     fleet_sha256: Option<&str>,
     publish: Option<&str>,
+    ios: Option<&dyn PlanCheck>,
 ) -> Result<SetReceipt> {
-    let raw = document(path)?;
+    let raw = read(path, INDEX_LIMIT)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
     let inventory = relative(path, &plan.fleet);
-    let bytes = document(&inventory)?;
+    let bytes = read(&inventory, INDEX_LIMIT)?;
     let fleet = digest(&bytes);
     if fleet_sha256.is_some_and(|pin| pin != fleet || !plan.exclude.is_empty()) {
         return Err(invalid(
@@ -312,6 +299,7 @@ pub fn release_set(
     let now = clock()?;
     let mut until = u64::MAX;
     let mut scopes = None;
+    let mut checked = false;
     for change in &plan.changes {
         let name = &change.route;
         let member = &members[name];
@@ -380,13 +368,7 @@ pub fn release_set(
             }
             predecessors.push(digest(&serde_json::to_vec(&route.heads)?));
             let v = app.schema_version;
-            let schema = Schema {
-                min_read: v,
-                max_read: v,
-                writes: v,
-            };
-            let config =
-                app.into_host_config(PathBuf::new(), PathBuf::new(), schema, Default::default());
+            let config = configuration(&app);
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
             if !meta.root_chain.is_empty() {
@@ -408,6 +390,10 @@ pub fn release_set(
                 }
             }
             let src = blobs(&candidate)?;
+            if let Some(build) = ios.filter(|_| app.target == "ios-arm64") {
+                check_plan(build, &boot_hash, &src, &new)?;
+                checked = true;
+            }
             let new_state = evolution(&src, &new)?;
             let check = |data: &[u8], dir: &Directory| -> Result<()> {
                 let prior: SignedUpdateMetadata = serde_json::from_slice(data)?;
@@ -448,13 +434,20 @@ pub fn release_set(
         };
         process().map_err(|e| invalid(format!("route {name}: {e}")))?;
     }
-    let intent = digest(&serde_json::to_vec(&(
+    if ios.is_some() && !checked && !replay {
+        return Err(invalid("--ios-build requires a changed iOS route"));
+    }
+    let mut intent = serde_json::to_vec(&(
         "exact-set-v1",
         digest(&raw),
         &fleet,
         fleet_sha256.is_some(),
         inputs,
-    ))?);
+    ))?;
+    if let Some(build) = ios {
+        intent.extend(build.record_sha256());
+    }
+    let intent = digest(&intent);
     let mut comparison = digest(&serde_json::to_vec(&(&intent, predecessors))?);
     if let Some(expected) = publish {
         let changes = &plan.changes;

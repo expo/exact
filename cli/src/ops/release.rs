@@ -1,6 +1,7 @@
 //! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
 //! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
 
+mod expressions;
 #[path = "sets.rs"]
 mod sets;
 #[path = "store.rs"]
@@ -1227,13 +1228,26 @@ pub fn push(request: &Request) -> Outcome {
                 ["exact", "help", "push"],
             ))])
     };
+    let build = match request
+        .path("ios-build")
+        .as_deref()
+        .map(expressions::Build::load)
+        .transpose()
+    {
+        Ok(build) => build,
+        Err(error) => return refuse(format!("iOS expressions not checked. {error}")),
+    };
+    let ios = build
+        .as_ref()
+        .map(|b| b as &dyn exact_delivery::prepare::PlanCheck);
     if request.path("set").is_some()
         || request.flag("publish")
         || request.string("fleet-sha256").is_some()
     {
-        return sets::run(request);
+        return expressions::receipt(sets::run(request, ios), build.as_ref());
     }
     if request.path("bootstrap").is_none()
+        && ios.is_none()
         && !request.flag("stage")
         && request.string("expect").is_none()
         && request.string("out").is_none()
@@ -1265,17 +1279,19 @@ pub fn push(request: &Request) -> Outcome {
         _ => return refuse("Use --check alone, or --stage with --expect and --out.".into()),
     };
     let mut plan_decoding = "pending";
-    match exact_delivery::prepare::compare_with_linux(
+    let comparison = exact_delivery::prepare::compare_with(
         &bootstrap,
         &recovery,
         &candidate,
         stage,
+        ios,
         |app, old, new| {
             exact_linux_api::delivery::package::compare(app, old, new)?;
             plan_decoding = "passed";
             Ok(())
         },
-    ) {
+    );
+    let outcome = match comparison {
         Ok(receipt) => {
             let text = format!(
                 "{state} {} against recovery {} with supplied bootstrap {} (provenance unverified). \
@@ -1302,8 +1318,9 @@ pub fn push(request: &Request) -> Outcome {
                 ..Outcome::default()
             }
         }
-        Err(e) => refuse(format!("Update comparison refused: {e}")),
-    }
+        Err(e) => return refuse(format!("Update comparison refused: {e}")),
+    };
+    expressions::receipt(outcome, build.as_ref())
 }
 
 /// `exact symbolicate <fault-json> --symbols <archive-json>`: resolves release fault envelopes

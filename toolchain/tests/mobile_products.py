@@ -509,7 +509,7 @@ class Products(unittest.TestCase):
             self.assertIn(self.app / "app.contract", invocation.call_args.args[0])
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "linker")
             with self.assertRaisesRegex(ValueError, "device host"):
-                worker.device_product(self.app, self.root, {"product": "ios"})
+                worker.device_product(self.app, self.root, self.root, {"product": "ios"})
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "xcode")
 
     def test_module_digest_ignores_workspace_and_packaging_time(self):

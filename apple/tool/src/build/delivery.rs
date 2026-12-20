@@ -1,6 +1,54 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
+
+/// The exact wire keys selected for this executable. Only builds with a
+/// bootstrap can serve as delivery evidence.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedExpressions {
+    pub version: u32,
+    pub target: String,
+    pub executable_sha256: String,
+    pub bootstrap_sha256: Option<String>,
+    pub bodies: Vec<Vec<u8>>,
+}
+
+impl LinkedExpressions {
+    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, bodies: Vec<Vec<u8>>) -> Self {
+        let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+        Self {
+            version: 1,
+            target: "ios-arm64".into(),
+            executable_sha256: digest(executable),
+            bootstrap_sha256: bootstrap.map(digest),
+            bodies,
+        }
+    }
+}
+
+pub(super) fn record_expressions(
+    product: &Product,
+    bootstrap: Option<&[u8]>,
+    bodies: Option<Vec<Vec<u8>>>,
+) -> Result<()> {
+    let path = product.bundle.with_file_name(EXPRESSION_RECORD);
+    let Some(bodies) = bodies else {
+        if path.try_exists().map_err(|e| e.to_string())? {
+            fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    };
+    let executable = fs::read(&product.executable).map_err(|e| e.to_string())?;
+    let record = LinkedExpressions::new(&executable, bootstrap, bodies);
+    fs::write(
+        path,
+        serde_json::to_vec(&record).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string().into())
+}
+
 /// The C declarations of the delivery link unit, kept beside its source.
 pub(super) const C_HEADER: &str = include_str!("../../../delivery/include/exact_delivery.h");
 

@@ -418,9 +418,13 @@ pub fn outcome(product: &Product) -> Result<Outcome> {
     ] {
         outcome.artifacts.push(artifact(&path)?);
     }
-    let plan = product.bundle.join("hello.plan");
-    if plan.exists() {
-        outcome.artifacts.push(artifact(&plan)?);
+    for path in [
+        product.bundle.join("hello.plan"),
+        product.bundle.with_file_name(delivery::EXPRESSION_RECORD),
+    ] {
+        if path.exists() {
+            outcome.artifacts.push(artifact(&path)?);
+        }
     }
     Ok(outcome)
 }

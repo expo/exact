@@ -1374,7 +1374,7 @@ fn build_at(
         }
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    swift_link::compile_and_link(
+    let product = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
             flags,
             shared_host,
@@ -1420,7 +1420,14 @@ fn build_at(
         },
         sources,
         action,
-    )
+    )?;
+    if let Some(product) = &product {
+        let bodies = own
+            .bodies
+            .filter(|_| origin.is_none() && session_archive.is_none());
+        delivery::record_expressions(product, delivery_json.as_deref(), bodies)?;
+    }
+    Ok(product)
 }
 
 #[path = "../../transport/build.rs"]

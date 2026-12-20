@@ -477,6 +477,7 @@ fn emit_for_with_sites(
     literal_colours: bool,
     module_development: bool,
     paint_gaps: &mut Vec<exact_plan::BindingsId>,
+    linked: impl FnOnce(&BTreeSet<exact_plan::CodeSlice<'_>>),
 ) -> Result<(String, bool), String> {
     let target = native_target.map_or(AdmissionHost::CURRENT, |t| t.host);
     let host = target.presenter();
@@ -505,7 +506,7 @@ fn emit_for_with_sites(
     }
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
-    let mut out = native::body_links(p, session, module_development)?;
+    let mut out = native::body_links(p, session, module_development, linked)?;
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);

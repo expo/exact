@@ -467,6 +467,7 @@ pub fn check_ios_plan(
         scene_admission,
         false,
         &mut paint_gaps,
+        |_| {},
     ) {
         if !paint_gaps.is_empty() {
             for (node, id) in paint_sites(plan, &paint_gaps) {

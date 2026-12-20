@@ -5247,21 +5247,22 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [--set <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [--set <path>] [--ios-build <path>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Check before signing. Verify plan decoding separately for mobile pairs and release sets.
+Check before signing. Mobile decoding stays pending.
 
 Hosts: none; it takes no host.
 Target: none.
 Arguments:
-  --set <path>  optional. Release set JSON for --check or --publish.
-  --fleet-sha256 <string>  optional. Require this inventory digest and no exclusions.
-  --profile <string>  optional. Policy-only distribution profile.
+  --set <path>  optional. Release set JSON.
+  --ios-build <path>  optional. Require expression coverage for this executable.
+  --fleet-sha256 <string>  optional. Pin the full inventory.
+  --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.
-  --recovery <path>  optional. Prior state, ExactModules.json or signed update.json.
-  --candidate <path>  optional. Next evolution, module receipt, manifest or signed update.json.
+  --recovery <path>  optional. Prior state, modules or signed update.json.
+  --candidate <path>  optional. Next state, modules, manifest or signed update.json.
   --expect <string>  optional. Comparison digest from --check.
-  --out <string>  optional. Staging directory or local origin.
+  --out <string>  optional. Stage or local origin.
 Flags:
   --check    Compare a pair or signed set.
   --publish  Switch to a checked set.
@@ -5336,6 +5337,9 @@ Its result, when it passes:
     },
     "fleet_sha256": {
       "type": "string"
+    },
+    "ios_expressions": {
+      "type": "object"
     },
     "manifest_bytes": {
       "type": "integer"

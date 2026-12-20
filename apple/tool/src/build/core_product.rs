@@ -56,6 +56,7 @@ pub(super) struct Selected {
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
     links: Option<String>,
+    pub(super) bodies: Option<Vec<Vec<u8>>>,
 }
 
 impl Options {
@@ -480,6 +481,11 @@ impl Selected {
                     scene_admission,
                     development,
                     &mut gaps,
+                    |selected| {
+                        if !self.development {
+                            self.bodies = Some(selected.iter().map(|body| body.to_vec()).collect());
+                        }
+                    },
                 )
                 .map_err(|reason| {
                     if let Some(map) = map.filter(|_| !gaps.is_empty()) {
