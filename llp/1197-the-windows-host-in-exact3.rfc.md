@@ -97,9 +97,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   metadata for up to 128 entries. Keep a selection on the
   current page by entry key. Clear it when the listing changes.
   Filter that page in Contract without another directory read.
-  Edits during a read filter the incoming page. Paging and refresh
-  keep the submitted term. Navigation and **End search** clear the
-  term and leave the live filter in place.
+  Paging and refresh keep the submitted term and page filter.
+  Opening a folder, Home, Up and **End search** start a read without
+  either filter. Keep the text in the editor and label the list as
+  unfiltered. The next edit filters the page, even if the read is
+  still pending. Enter can submit the retained text for the new folder.
   Key the results by the lowercase search term. Start a new set
   of matches at the top, keeping the filter editor mounted.
   Match the row highlight by the same key. Filtering changes the row
@@ -287,6 +289,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   encoded limit. Never truncate. Capture the reviewed array before
   replacing the question. Returning to the model list or receiving
   an incomplete reply makes the previous pair ineligible.
+  On submission, keep the displaced pair in window state only if
+  complete and at most 10,000 UTF-16 units. Keep at most eight such
+  pairs. Show one at a time. Browsing preserves the draft and any
+  warning about the latest request. Leave history on review. Never
+  take outgoing context from history. Forget it on return to the
+  model list or close.
   Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
@@ -340,6 +348,17 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     for them. [Player](../apps/player/app.contract) shows the known
     duration at completion and resets the clock on failure, replacement
     or replay.
+  - A timed presenter may opt into `Sources::MEDIA_SEEK`. Route each
+    committed `fastSeek(id, seconds)` to the unique media element in
+    the action's input frame. Require finite seconds, the matching
+    load and a positive duration. Clamp to the native duration. Keep
+    pause state. Retire pending requests on completion or replacement.
+    [MediaPlaybackSession](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession)
+    supplies no request ID on `SeekCompleted`. Allow one outstanding
+    seek and queue up to sixteen more in order, including equal targets.
+    Discard old positions and pending frames when seeking. Resume
+    sampling from the actual landing position. Fail the load on
+    overflow, refusal or five seconds without acknowledgment.
   - With audio sources and `Sources::MEDIA_KEYS`, convert
     [WM_APPCOMMAND](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-appcommand)
     play, pause, play/pause, previous and next into unmodified desktop
@@ -407,6 +426,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
     through copy, paste, recalculation, export and reopening.
+  - Select a whole column by its letter or Ctrl+Space and a whole row
+    by its number or Shift+Space in the grid. Keep the other coordinate
+    of the active cell, scroll position and draft. Derive the full
+    bounds for display, copy and paste without mounting hidden cells.
+    Even a single-cell row or column requires a matching paste. Escape
+    reveals the active cell. Start the next arrow selection from it.
   - Evaluate `SUM`, `AVERAGE`, `COUNT`, `MIN` and `MAX` over one
     rectangle. Check both corners against the grid before reading.
     Count each visit against the calculation limit. Include zeroes,
