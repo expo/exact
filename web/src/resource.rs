@@ -1000,7 +1000,7 @@ fn nested(
         let row = format!(
             "{{tag:'{tag}'{}{},{fields},{content}{interaction}{event}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}}}",
             if namespace == crate::projection::nodes::SVG {
-                format!(",ns:{}", quote(namespace))
+                props::artwork::namespace(namespace, &node, census.defer_art)
             } else {
                 String::new()
             },
