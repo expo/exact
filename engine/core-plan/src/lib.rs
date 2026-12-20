@@ -532,8 +532,13 @@ impl Links {
             let metadata = |enabled: bool| enabled.then_some(Lower::Metadata);
             #[cfg(feature = "desktop-audio")]
             if host == AdmissionHost::Portable
-                && self.native.is_some_and(|tables| tables.desktop_audio)
-                && matches!(key, "handlers.event.ended" | "handlers.event.error")
+                && self.native.is_some_and(|tables| match key {
+                    "handlers.event.ended" | "handlers.event.error" => tables.desktop_audio,
+                    "handlers.event.timeupdate" | "handlers.event.durationchange" => {
+                        tables.media_time
+                    }
+                    _ => false,
+                })
             {
                 return Some(Lower::Metadata);
             }

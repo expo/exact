@@ -564,6 +564,8 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     paused = true
   action reject(reason: string):
     paused = true
+  action clock(seconds: number):
+    paused = seconds == 0
   view:
     column:
       {leaf}
@@ -593,6 +595,18 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
     assert!(admits(movies, audio));
     let video = audio.replace("audio ", "video ");
     assert!(admits(movies, &video));
+    let timed = Links {
+        native: Some(&const { native_tables::NativeTables::DESKTOP_VIDEO.with_media_time(true) }),
+        ..DYNAMIC
+    };
+    for handler in ["timeupdate", "durationchange"] {
+        for leaf in [audio, &video] {
+            let element = format!("{leaf} {handler}=clock");
+            assert!(!admits(movies, &element));
+            assert!(!admits(links, &element));
+            assert!(admits(timed, &element));
+        }
+    }
     for option in ["controls=true", "loop=true", "muted=true", "playbackRate=2"] {
         assert!(!admits(movies, &format!("{video} {option}")));
     }

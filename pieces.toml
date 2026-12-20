@@ -3724,6 +3724,7 @@ grow = [
   [28, "Queue a Windows document save after pending edits and retry a failed write without closing the window (LLP 1197 D6)."],
   [40, "Open a bounded selection of Markdown files in independent document windows with one writer per file (LLP 1197 D6)."],
   [69, "Recover a paused draft under a fresh name and move the document lease after checking the new text (LLP 1197 D6)."],
+  [80, "Give document windows a native File menu and open notes without interrupting saves in the current window (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3878,6 +3879,7 @@ grow = [
   [28, "Deliver native Enter with the accepted display draft and the same field identity checks as edits (LLP 1197 D2)."],
   [20, "Give the document worker a typed snapshot so Sheet can distinguish CSV from TSV by extension (LLP 1197 D1)."],
   [7, "Distinguish the first plain Enter from a repeat or composition commit in a multiline field (LLP 1197 D2)."],
+  [99, "Deliver coalesced playback time and duration for one opted-in Windows media load (LLP 1197 D1)."],
 ]
 
 [[piece]]

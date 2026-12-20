@@ -106,6 +106,16 @@ Set `Sources::MEDIA_KEYS` to accept Windows media commands. Add
 space-separated `aria-keyshortcuts`. Handle `MediaPlay` and `MediaPause`
 in a `keydown` action to set the state directly.
 
+Set `Sources::MEDIA_TIME` to receive `timeupdate` and `durationchange`
+on either audio or video. Both pass seconds to a Contract action.
+Display the elapsed whole seconds and leave the total unknown until
+the first positive duration. The clock catches up on restore. Use
+`ended` to advance the queue, even if the clock never reached the end.
+
+```text
+audio track.id paused=paused timeupdate=progress durationchange=onDuration ended=finish error=reject
+```
+
 Player also sets `Sources::SYSTEM_PLAYBACK`. Start a song and minimize
 the window. Where Windows offers media controls, try Pause and Play in
 Quick Settings. They use the same `MediaPause` and `MediaPlay` actions.
@@ -401,8 +411,8 @@ to the selected folder.
 
 Press Ctrl+F or click **Filter this page** and type part of a name. The
 filter applies to the current page of up to 128 items. Changing the
-search term shows the first match, even after End. The filter stays
-active as you change folders and pages. Press Ctrl+A and Backspace in the
+search term shows the first match, even after End. Paging and Refresh
+keep the filter active. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
 Press Enter in the filter or choose **Search folder** to find names
@@ -414,8 +424,10 @@ Files shows the last page still available.
 
 Typing filters the current results immediately. Choose **Search folder**
 again to run a new search. Clear the field to see every result on this
-page. **End search** or changing folders ends the search and keeps the
-page filter. In Photos, return to **List** to reach the search controls.
+page. **End search** or opening a folder shows all names on the page.
+The text stays in the field. Edit it to filter again or press Enter in
+the field to search the new folder. In Photos, return to **List** to
+reach the search controls.
 
 Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
@@ -544,11 +556,17 @@ Keep the executable and plan together. Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+From a note, choose **File → Open** or press Ctrl+O. The picker runs
+in a separate process. Choose another note or type a new name. Cancel
+to keep working in the current window. **File → Close** or Ctrl+W
+closes just that window.
+
 Use test copies. The editor saves automatically, including on close.
-A dot before the file name means a save is pending. Press Ctrl+S
-in the note to save immediately. Close the first
-window before reopening the same file. The empty `.exact-lock` file
-can stay beside the note.
+A dot before the file name means a save is pending. Choose **File → Save**
+or press Ctrl+S to save immediately. Close the first window before
+reopening the same file. The empty `.exact-lock` file can stay beside
+the note.
 
 Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
 Right-click for inline code and strikethrough. Markdown markers stay

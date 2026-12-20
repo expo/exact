@@ -549,7 +549,7 @@ fn build_at(
         let search = reloadable || crate::selection::header_search(&plan);
         own.bar_menus |= reloadable;
         own.arrangement = owner.arrangement || owner.route_bar;
-        flags.nav_chrome |= own.bar_menus
+        flags.nav_chrome |= (own.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
             || crate::selection::navigation_chrome(&plan)
@@ -809,6 +809,7 @@ fn build_at(
         }
         swift_link::select_system_bars(&mut sources, &plan, reloadable && native_hints);
         let mut hooks = swift_hooks::SwiftHooks {
+            owner,
             text_styles,
             field,
             native_hints,
@@ -1162,7 +1163,6 @@ fn build_at(
             scroll_touch,
             viewport,
             fold_env,
-            owner,
             alerts,
             captured_shown: ordinary_resident
                 || (origin.is_none() && selected_inputs.is_some_and(|s| s.shown)),

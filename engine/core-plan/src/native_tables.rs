@@ -364,6 +364,8 @@ macro_rules! native_readers {
             pub(crate) desktop_audio: bool,
             #[cfg(feature = "desktop-audio")]
             pub(crate) desktop_video: bool,
+            #[cfg(feature = "desktop-audio")]
+            pub(crate) media_time: bool,
             #[cfg(feature = "text-export")]
             pub(crate) text_export: bool,
             #[cfg(feature = "gtk-live")]
@@ -393,6 +395,8 @@ macro_rules! native_readers {
                     desktop_audio: false,
                     #[cfg(feature = "desktop-audio")]
                     desktop_video: false,
+                    #[cfg(feature = "desktop-audio")]
+                    media_time: false,
                     #[cfg(feature = "text-export")]
                     text_export: false,
                     #[cfg(feature = "gtk-live")]
@@ -492,6 +496,13 @@ impl NativeTables {
         desktop_video: true,
         ..Self::DESKTOP_AUDIO
     };
+
+    /// The presenter supplies position and duration for the active load.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_media_time(mut self, enabled: bool) -> Self {
+        self.media_time = enabled && self.desktop_audio;
+        self
+    }
 
     /// A picker for one text snapshot. This never admits a file source.
     #[cfg(feature = "text-export")]
@@ -1215,9 +1226,10 @@ pub fn uses_audio(plan: &Plan) -> bool {
 }
 
 #[cfg(feature = "desktop-audio")]
-pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, video: bool) -> bool {
+pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, tables: &NativeTables) -> bool {
     use crate::vocab::PropId::*;
-    (video || is_audio(plan, n))
+    use exact_plan::EventKind::*;
+    (tables.desktop_video || is_audio(plan, n))
         && node_bindings(plan, &n).all(|b| {
             b.kind != BindingKind::Prop
                 || matches!(
@@ -1225,11 +1237,10 @@ pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, video: bool) 
                     Some(SemanticTag | Src | Paused | Id | TestId)
                 )
         })
-        && n.handlers.iter().all(|id| {
-            matches!(
-                plan.handler(id).event,
-                exact_plan::EventKind::Ended | exact_plan::EventKind::Error
-            )
+        && n.handlers.iter().all(|id| match plan.handler(id).event {
+            Ended | Error => true,
+            Timeupdate | Durationchange => tables.media_time,
+            _ => false,
         })
 }
 
