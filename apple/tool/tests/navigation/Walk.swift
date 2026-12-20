@@ -276,7 +276,6 @@ extension FrameObserver {
             page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
           if let port = stack.topViewController?.contentScrollView(for: .top) {
             reading["sheetScrollFrame"] = rect(port.convert(port.bounds, to: window))
-            reading["sheetScrollHeight"] = port.bounds.height
           }
         }
       }
@@ -776,10 +775,11 @@ extension FrameObserver {
   private func drive(
     _ step: [String: String], _ controller: ScreenController, _ h: SessionView, _ window: UIWindow
   ) throws {
-    if let extra = step["outer-insets"].flatMap(Double.init),
-      let outer = controller.presentedViewController
-    {
-      outer.additionalSafeAreaInsets = .init(top: extra, left: 0, bottom: 2 * extra, right: 0)
+    let outer = controller.presentedViewController
+    if let extra = step["outer-insets"].flatMap(Double.init) {
+      outer?.additionalSafeAreaInsets = .init(top: extra, left: 0, bottom: 2 * extra, right: 0)
+    } else if step["sheet-large"] != nil {
+      outer?.sheetPresentationController?.selectedDetentIdentifier = .large
     }
     #if NAV_POP_ACCEPTANCE
       if step["remember-navigation"] != nil {
