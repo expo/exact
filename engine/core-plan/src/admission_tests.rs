@@ -296,6 +296,38 @@ fn a_product_checks_each_nonempty_range_once_and_counts_every_reference() {
 }
 
 #[test]
+fn only_uikit_accepts_a_routed_grabber_and_requires_closed_values() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal-on-compact
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationGrabber="hidden":
+          text "Content"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let missing = |host, plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+    let key = "prop.navigationGrabber";
+    assert!(!missing(AdmissionHost::UIKit, &plan).contains_key(key));
+    for host in [
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+        AdmissionHost::Portable,
+    ] {
+        assert_eq!(missing(host, &plan).get(key), Some(&1));
+    }
+    let mut seeded = plan.clone();
+    let index = plan.strings.iter().position(|s| s == "hidden").unwrap();
+    seeded.strings.set(index, "shown");
+    assert_eq!(
+        missing(AdmissionHost::UIKit, &seeded).get("value.prop.navigationGrabber"),
+        Some(&1)
+    );
+}
+
+#[test]
 fn native_dialog_sheets_admit_closed_heights_and_grabbers() {
     let compile = |node: &str, attrs: &str| {
         contract::compile(&format!(

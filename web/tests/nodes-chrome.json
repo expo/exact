@@ -691,7 +691,7 @@
   },
   {
    "property": "navigationGrabber",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the browser has no native sheet grabber"
   },
   {
    "property": "wakelock",
