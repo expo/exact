@@ -1,9 +1,12 @@
 //! Delivery preflight for one archived iOS executable (LLP 1172.014 E2, E7).
 use super::*;
 use exact_apple_tool::build::delivery::{LinkedExpressions, EXPRESSION_RECORD};
-use exact_delivery::{encode_hex, prepare::PlanCheck};
+use exact_delivery::{
+    encode_hex,
+    prepare::{self, PlanCheck},
+};
 use exact_trust::sha256_bytes;
-use std::fs;
+use sha2::{Digest, Sha256};
 
 pub(super) struct Build {
     links: LinkedExpressions,
@@ -16,20 +19,9 @@ impl Build {
             .parent()
             .ok_or("Supply the executable inside the archived .app.")?;
         let path = bundle.with_file_name(EXPRESSION_RECORD);
-        let open = |p: &Path| {
-            fs::File::open(p)
-                .map_err(|e| format!("Restore {} from the release build ({e}).", p.display()))
-        };
-        let mut raw = Vec::new();
-        use std::io::Read;
-        let limit = exact_delivery::host::BUNDLE_JSON_LIMIT;
-        open(&path)?
-            .take(limit as u64 + 1)
-            .read_to_end(&mut raw)
-            .map_err(|e| e.to_string())?;
-        if raw.len() > limit {
-            return Err("The expression record exceeds 64 MiB. Check the selected build.".into());
-        }
+        let restore =
+            |p: &Path, e| format!("Restore {} from the release build ({e}).", p.display());
+        let raw = prepare::document(&path).map_err(|e| restore(&path, e))?;
         let links: LinkedExpressions = serde_json::from_slice(&raw).map_err(|e| {
             format!(
                 "Invalid {} ({e}). Restore the build record.",
@@ -39,9 +31,9 @@ impl Build {
         if links.version != 1 || links.target != "ios-arm64" || !links.bodies.is_sorted() {
             return Err("Use a version 1 iOS expression record from the release build.".into());
         }
-        use sha2::{Digest, Sha256};
+        let mut file = prepare::open_input(executable).map_err(|e| restore(executable, e))?;
         let mut hash = Sha256::new();
-        std::io::copy(&mut open(executable)?, &mut hash).map_err(|e| e.to_string())?;
+        std::io::copy(&mut file, &mut hash).map_err(|e| e.to_string())?;
         if links.executable_sha256 != encode_hex(hash.finalize().into()) {
             return Err(
                 "Executable digest mismatch. Use the executable archived with this record.".into(),
@@ -96,8 +88,9 @@ impl PlanCheck for Build {
             }
         });
         if missing != 0 {
+            let noun = if missing == 1 { "use" } else { "uses" };
             return Err(format!(
-                "evaluator.body-unlinked: {missing} uses in hello.plan at code offsets {offsets:?} for executable {}. Ship a new binary or revert the edit.",
+                "evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?} for executable {}. Ship a new binary or revert the edit.",
                 self.links.executable_sha256
             ));
         }

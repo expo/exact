@@ -42,11 +42,13 @@ pub(super) fn record_expressions(
     };
     let executable = fs::read(&product.executable).map_err(|e| e.to_string())?;
     let record = LinkedExpressions::new(&executable, bootstrap, bodies);
-    fs::write(
-        path,
-        serde_json::to_vec(&record).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string().into())
+    let dir = product.bundle.parent().ok_or("missing build directory")?;
+    let temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let mut writer = std::io::BufWriter::new(temp);
+    serde_json::to_writer(&mut writer, &record).map_err(|e| e.to_string())?;
+    let temp = writer.into_inner().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// The C declarations of the delivery link unit, kept beside its source.

@@ -5256,7 +5256,7 @@ Target: none.
 Arguments:
   --set <path>  optional. Release set JSON.
   --ios-build <path>  optional. Require expression coverage for this executable.
-  --fleet-sha256 <string>  optional. Pin the full inventory.
+  --fleet-sha256 <string>  optional. Pin this digest and require all routes.
   --profile <string>  optional. Policy check only.
   --bootstrap <path>  optional. Binary delivery.json.
   --recovery <path>  optional. Prior state, modules or signed update.json.
@@ -5287,6 +5287,7 @@ Its result, when it passes:
         "bootstrap_sha256",
         "bootstrap_provenance",
         "plan_decoding",
+        "ios_expressions",
         "recovery",
         "release",
         "manifest_sha256",
@@ -5310,7 +5311,8 @@ Its result, when it passes:
         "fleet_sha256",
         "comparison",
         "bootstrap_provenance",
-        "plan_decoding"
+        "plan_decoding",
+        "ios_expressions"
       ]
     }
   ],
@@ -5339,6 +5341,17 @@ Its result, when it passes:
       "type": "string"
     },
     "ios_expressions": {
+      "properties": {
+        "status": {
+          "enum": [
+            "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
       "type": "object"
     },
     "manifest_bytes": {

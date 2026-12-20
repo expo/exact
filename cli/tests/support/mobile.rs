@@ -804,7 +804,17 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
             assert!(!dir.0.join("stage").exists() && !dir.0.join("origin/current").exists());
         };
         refused(&check, &files, "not checked");
+        let sidecar = files.len();
         files.push(("linked-expressions.json", &raw));
+        let mut damaged = files.clone();
+        let mut bad = next.clone();
+        bad[0] ^= 1;
+        damaged
+            .iter_mut()
+            .find(|(path, bytes)| path.starts_with("next/") && *bytes == next)
+            .unwrap()
+            .1 = &bad;
+        refused(&check, &damaged, "blob SHA-256 mismatch");
         let count = "evaluator.body-unlinked: 3 uses";
         if translated {
             refused(&check, &files, count);
@@ -867,6 +877,10 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
                     "{set} --publish --expect {}",
                     out.result["comparison"].as_str().unwrap()
                 );
+                assert_ne!(
+                    run(&cmd.replace(select, ""), &files).0.verdict,
+                    Verdict::Pass
+                );
                 let (out, dir) = run(&cmd, &files);
                 assert_eq!(out.result["ios_expressions"]["status"], "checked");
                 assert!(dir.0.join("origin/current/ios.json").is_file());
@@ -876,12 +890,12 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
         let mut other = record;
         other.executable_sha256 = encode_hex(blob(b"other release").sha256);
         let wrong_exe = serde_json::to_vec(&other).unwrap();
-        files.push(("linked-expressions.json", &wrong_exe));
+        files[sidecar].1 = &wrong_exe;
         refused(&check, &files, "Executable digest mismatch");
         other.executable_sha256 = encode_hex(blob(exe).sha256);
         other.bootstrap_sha256 = Some(encode_hex(blob(b"other origin").sha256));
         let wrong_boot = serde_json::to_vec(&other).unwrap();
-        files.push(("linked-expressions.json", &wrong_boot));
+        files[sidecar].1 = &wrong_boot;
         refused(&check, &files, "Bootstrap digest mismatch");
     }
 }

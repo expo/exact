@@ -49,9 +49,12 @@ fn check_plan(
     build.verify(boot, &plan).map_err(invalid)
 }
 
+pub fn open_input(path: &Path) -> Result<File> {
+    record::open(path)?.ok_or_else(|| Error::MissingAsset(path.display().to_string()))
+}
+
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
-    let file =
-        record::open(path)?.ok_or_else(|| Error::MissingAsset(path.display().to_string()))?;
+    let file = open_input(path)?;
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
@@ -61,6 +64,10 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
         });
     }
     Ok(bytes)
+}
+
+pub fn document(path: &Path) -> Result<Vec<u8>> {
+    read(path, BUNDLE_JSON_LIMIT)
 }
 
 fn input(path: &Path) -> Result<Vec<u8>> {

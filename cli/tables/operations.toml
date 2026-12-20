@@ -2479,7 +2479,7 @@ flags = [
 args = [
   { name = "set", type = "path", required = false, help = "Release set JSON." },
   { name = "ios-build", type = "path", required = false, help = "Require expression coverage for this executable." },
-  { name = "fleet-sha256", type = "string", required = false, help = "Pin the full inventory." },
+  { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
   { name = "profile", type = "string", required = false, help = "Policy check only." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
   { name = "recovery", type = "path", required = false, help = "Prior state, modules or signed update.json." },
@@ -2496,9 +2496,9 @@ output = '''
   "type": "object",
   "additionalProperties": false,
   "anyOf": [
-    {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
+    {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","ios_expressions","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
-    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding"]}
+    {"required":["state","changed","excluded","fleet_sha256","comparison","bootstrap_provenance","plan_decoding","ios_expressions"]}
   ],
   "properties": {
     "profile": {"type":"string"}, "admitted": {"type":"boolean"}, "published": {"enum":[false]}, "verdict": {"type":"string"},
@@ -2508,7 +2508,7 @@ output = '''
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
-    "ios_expressions": { "type": "object" },
+    "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },

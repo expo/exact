@@ -7,8 +7,6 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
 
-const INDEX_LIMIT: usize = 64 << 20;
-
 pub struct SetReceipt {
     pub comparison: String,
     pub fleet_sha256: String,
@@ -83,7 +81,7 @@ fn current(root: &Path) -> Result<Index> {
         .and_then(|s| s.split_once('/'))
         .filter(|(dir, hash)| dir.starts_with("release-") && decode_hex(hash).is_some())
         .ok_or_else(|| invalid("invalid origin pointer"))?;
-    let bytes = read(&root.join(dir).join("index.json"), INDEX_LIMIT)?;
+    let bytes = document(&root.join(dir).join("index.json"))?;
     if with_hex(sha256_bytes(&bytes), |h| h != hash) || !root.join(link).is_dir() {
         return Err(invalid("incomplete origin snapshot"));
     }
@@ -155,7 +153,7 @@ impl Output {
 
     fn commit(self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
         let bytes = serde_json::to_vec(index)?;
-        if bytes.len() > INDEX_LIMIT {
+        if bytes.len() > BUNDLE_JSON_LIMIT {
             return Err(invalid("release history exceeds 64 MiB"));
         }
         persist(&self.temp.path().join("index.json"), &bytes)?;
@@ -267,10 +265,10 @@ pub fn release_set(
     publish: Option<&str>,
     ios: Option<&dyn PlanCheck>,
 ) -> Result<SetReceipt> {
-    let raw = read(path, INDEX_LIMIT)?;
+    let raw = document(path)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
     let inventory = relative(path, &plan.fleet);
-    let bytes = read(&inventory, INDEX_LIMIT)?;
+    let bytes = document(&inventory)?;
     let fleet = digest(&bytes);
     if fleet_sha256.is_some_and(|pin| pin != fleet || !plan.exclude.is_empty()) {
         return Err(invalid(

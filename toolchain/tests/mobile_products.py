@@ -1,6 +1,7 @@
 """Worker and publisher invariants. Run with python3 toolchain/tests/mobile_products.py."""
 import hashlib
 import json
+import plistlib
 import shlex
 from pathlib import Path
 import sys
@@ -511,6 +512,21 @@ class Products(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "device host"):
                 worker.device_product(self.app, self.root, self.root, {"product": "ios"})
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "xcode")
+
+    def test_worker_archives_expression_record_outside_the_payload(self):
+        app = self.root / "build/Shop.app"
+        app.mkdir(parents=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps({}))
+        record = app.with_name("linked-expressions.json")
+        record.write_bytes(b"linked bodies")
+        result = SimpleNamespace(returncode=0, stdout=json.dumps({"result": {"bundle": str(app)}}))
+        meta = dict(product="ios", name="Shop", id="dev.exact.shop", version="1", build="2")
+        with patch("mobile_worker.subprocess.run", return_value=result), \
+             patch.object(release, "apple_product", return_value=("uuid", "plan")), \
+             patch.object(release, "uuid", return_value="uuid"):
+            copied, _ = worker.device_product(self.app, self.root, self.root, meta)
+        self.assertEqual((self.root / record.name).read_bytes(), record.read_bytes())
+        self.assertFalse((copied / record.name).exists())
 
     def test_module_digest_ignores_workspace_and_packaging_time(self):
         variants = []
