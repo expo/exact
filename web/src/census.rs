@@ -142,9 +142,9 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
-    /// Each conditional the view emitted that selects a route by name, as its test's text and
-    /// the arm it calls, with the route: what alone the data split moves a view by.
-    pub(crate) route_selectors: BTreeMap<(String, String), String>,
+    pub(crate) route_targets: crate::regions::RouteTargets,
+    /// The region that emitted each (test, arm function) pair.
+    pub(crate) route_selectors: BTreeMap<(String, String), usize>,
     pub(crate) shared_region_url: bool,
     pub(crate) region_template: bool,
     #[cfg(test)]

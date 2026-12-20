@@ -332,38 +332,6 @@ fn ordered(mut source: String) -> Checked<String> {
 }
 const PLACE: &str = "if(node!==cursor)parent.insertBefore(node,cursor);";
 
-const ADOPT: &str = "function adopt(parent,rows){/*control.adopt-rows*/node.dataset.k=row.key;/*control.adopt-site*/if(row.children/*control.window-adopt*/)adopt(node,row.children);});}";
-pub(crate) fn adoption(
-    plan: &Plan,
-    development: bool,
-    startup: bool,
-    window: bool,
-    site: &str,
-) -> Checked<String> {
-    // Document metadata has no cold child in the keyed pane.
-    let rows = adopt_rows(plan, development, startup);
-    let head =
-        "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);";
-    let rows = if crate::head::enabled(plan) {
-        format!("{head}{rows}")
-    } else {
-        rows.into()
-    };
-    let test = if window {
-        "&&row.windowPitch===undefined"
-    } else {
-        ""
-    };
-    crate::control_emission::parts(
-        ADOPT,
-        &[
-            ("adopt-rows", &rows),
-            ("window-adopt", test),
-            ("adopt-site", site),
-        ],
-    )
-}
-
 // A passive subtree can reuse its descriptor on the first platform turn.
 // Walk the baked elements once, leaving ranges, controls and metadata to
 // the keyed patcher. An unmatched descendant invalidates its ancestors.
@@ -665,10 +633,11 @@ mod tests {
         }
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
         check_anchor(&generated, cursor, |s| preserve(&plan, s, "", false));
-        let rows = adopt_rows(&plan, false, false);
-        check_anchor(ADOPT, "/*control.adopt-rows*/", |s| {
-            crate::control_emission::parts(&s, &[("adopt-rows", rows)])
-        });
+        for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
+            check_anchor(source, "/*control.adoption*/", |s| {
+                crate::control_emission::parts(&s, &[("adoption", COLD)])
+            });
+        }
     }
 
     fn check_anchor(source: &str, anchor: &str, render: impl Fn(String) -> Checked<String>) {

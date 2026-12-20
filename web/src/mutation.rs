@@ -123,7 +123,7 @@ pub(crate) fn script(
                     && (r.kind != exact_plan::RegionKind::When
                         || crate::routes::joined(plan)
                         || plan.facts.binding_graph.get()
-                        || census.data_regions && crate::regions::route_test(plan, id).is_some())
+                        || census.route_targets.contains(id))
             }));
     plan.facts.flat_view.set(flat);
     let reached = slots(plan);
@@ -586,17 +586,21 @@ pub(crate) fn script(
         && (!restore_controls || controls.ordinary)
         && crate::tx_opt::cold_patch_eligible(plan, census);
     let fast_adopt = cold_rows && viewport_lists;
+    let when = |enabled, body| if enabled { body } else { "" };
     let adoption = if cold_patch {
         String::new()
     } else if fast_adopt {
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
-        crate::viewport_list::adoption(plan, development, startup, page.window_baked, &adopt_site)?
+        // Document metadata has no cold child in the keyed pane.
+        let head = when(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
+        let rows = crate::viewport_list::adopt_rows(plan, development, startup);
+        let window = when(page.window_baked, "&&row.windowPitch===undefined");
+        format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
     };
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && data_module;
     census.cooperative_boot |= cooperative;
-    let when = |enabled, body| if enabled { body } else { "" };
     if routed {
         runtime = route_turn(plan, runtime, local, data_module)?;
     }
