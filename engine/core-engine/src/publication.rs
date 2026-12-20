@@ -325,12 +325,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut rows = exact_core::scene_names::PublishedRows::default();
         let mut keyed = Keyed::default();
-        #[cfg(not(exact_core_no_std))]
-        let new_stacking = || crate::stacking::Stacking::with_capacity(reader.len() as usize);
-        #[cfg(exact_core_no_std)]
-        let new_stacking = crate::stacking::Stacking::default;
         let mut stacking = (const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
-            .then(new_stacking);
+            .then(|| crate::stacking::Stacking::with_capacity(reader.len() as usize));
         let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
@@ -381,7 +377,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     if crate::stacking::can_change(&self.plan, site) {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
-                    stacking.visit(host.node, inputs);
+                    stacking.visit(inputs);
                 }
             }
             #[cfg(exact_native)]
@@ -1079,22 +1075,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => (flags, (0, 0)),
         };
         #[cfg(exact_native)]
-        let mut shortcut_text: Option<String> = None;
-        #[cfg(exact_native)]
-        if let Some(carried) = carried_ref {
+        if SELECT & exact_core_plan::CARRIED != 0 {
             if let Some(fc) =
                 crate::carried::form_control_row(node, kind, &row.properties, &mut state)
             {
                 side(sides, fc);
-            }
-            if let Some(chords) =
-                crate::carried::column_text(carried, PropId::AccessibilityKeyShortcuts)
-                    .and_then(|s| s.try_string().ok())
-            {
-                if !chords.trim().is_empty() {
-                    insert(sides, exact_scene::Shortcut::new(node), chords.clone());
-                }
-                shortcut_text = Some(chords);
             }
         }
         #[cfg(exact_native)]
@@ -1267,7 +1252,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             let menu_placement = crate::carried::column_text(carried, PropId::MenuPlacement)
                 .and_then(|s| s.try_string().ok())
                 .unwrap_or_default();
-            let key_shortcuts = shortcut_text.as_deref().unwrap_or("");
+            let key_shortcuts =
+                crate::carried::column_text(carried, PropId::AccessibilityKeyShortcuts)
+                    .and_then(|s| s.try_string().ok())
+                    .unwrap_or_default();
             if !menu_placement.is_empty() || !key_shortcuts.is_empty() {
                 let title = sides
                     .labels
@@ -1287,6 +1275,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     title.len(),
                 );
                 insert(sides, exact_scene::MenuCommand::new(node, flags), spec);
+                if !key_shortcuts.trim().is_empty() {
+                    insert(sides, exact_scene::Shortcut::new(node), key_shortcuts);
+                }
             }
         }
         if let Some((level, size, weight)) = fields.heading {
