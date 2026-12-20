@@ -725,9 +725,8 @@ fn inspect(
             }
 
             // Guarded probe 2: ONLY non-evaluating `typeof <ident>` or `typeof <ident>.<prop>`
-            // (must NOT be followed by `.`, `?.`, `(`, `[`, or `` ` ``). The member form
-            // evaluates `<ident>` and throws where no native realm defines it, so a name
-            // this pass knows to be absent is checked below as a read.
+            // (must NOT be followed by `.`, `?.`, `(`, `[`, or `` ` ``).
+            let mut absent_member = false;
             if prev_is_typeof {
                 let dot_member = if matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokKind::Dot))
                 {
@@ -743,22 +742,26 @@ fn inspect(
                     None
                 };
                 let (sym, after_idx, end) = match dot_member {
-                    Some((m, next_i, e))
-                        if !matches!(m, "constructor" | "eval" | "Function")
-                            && !is_foreign_global(name)
-                            && !is_nondeterministic_global(name)
-                            && name != "setTimeout" =>
-                    {
+                    Some((m, next_i, e)) if !matches!(m, "constructor" | "eval" | "Function") => {
                         (format!("typeof {name}.{m}"), next_i, e)
                     }
                     Some(_) => (String::new(), 0, 0),
                     None => (format!("typeof {name}"), i + 1, tok.end),
                 };
-                if !sym.is_empty()
+                let probe = !sym.is_empty()
                     && tokens
                         .get(after_idx)
-                        .is_none_or(|t| !is_continuation(&t.kind))
-                {
+                        .is_none_or(|t| !is_continuation(&t.kind));
+                // The member form evaluates `<ident>` and throws where no native realm
+                // defines it, so a name this pass knows to be absent is checked below as
+                // a read. A package may hold the probe behind a guard this pass does not
+                // recognize, so there the read is trapped at the top level too.
+                absent_member = probe
+                    && dot_member.is_some()
+                    && (is_foreign_global(name)
+                        || is_nondeterministic_global(name)
+                        || name == "setTimeout");
+                if probe && !absent_member {
                     report.guarded_probes.push(Finding {
                         symbol: sym,
                         line: tok.line,
@@ -1017,7 +1020,7 @@ fn inspect(
                         tok.start,
                         tok.end,
                         origin,
-                        in_fn && !bare_assign_lhs,
+                        (in_fn || absent_member) && !bare_assign_lhs,
                         is_shorthand,
                         "ungranted setTimeout",
                     );
@@ -1037,7 +1040,7 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    in_fn && !bare_assign_lhs,
+                    (in_fn || absent_member) && !bare_assign_lhs,
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );

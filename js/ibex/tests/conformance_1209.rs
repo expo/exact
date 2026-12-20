@@ -110,10 +110,12 @@ export function guarded() {
     });
 }
 
-/// A package function that reads a refused global is admitted with the read replaced
-/// by a throw (LLP 1192 D3). These sources are that rewrite as `js/admit` emits it
+/// A package function that reads a refused global, and a package that probes
+/// `typeof X.member` of an absent one, are admitted with the read replaced by a throw
+/// (LLP 1192 D3). These sources are that rewrite as `js/admit` emits it
 /// (`seeded_ungranted_globals_and_lazy_trap_rewrite` holds the text). The error names
-/// the global, and it is the `ReferenceError` a read of an absent global raises.
+/// the global, it is the `ReferenceError` a read of an absent global raises, and a
+/// trap that is not reached changes nothing.
 #[test]
 fn seeded_a_trapped_read_throws_an_error_that_names_the_global() {
     let module = compile_module(
@@ -132,6 +134,11 @@ export function caught() {
 export function unreached(flag) {
     return flag ? (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent : "safe";
 }
+let kind = "absent";
+if (typeof navigator !== "undefined") {
+    kind = typeof (()=>{throw new ReferenceError("Native code may not read `navigator`");})().userAgent;
+}
+export function topLevel() { return kind; }
 "#,
     )
     .unwrap();
@@ -144,6 +151,7 @@ export function unreached(flag) {
         let message = Value::str("Native code may not read `window`");
         assert_eq!(call("caught").unwrap(), message);
         assert_eq!(call("unreached").unwrap(), Value::str("safe"));
+        assert_eq!(call("topLevel").unwrap(), Value::str("absent"));
     });
 }
 
