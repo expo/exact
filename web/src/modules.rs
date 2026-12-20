@@ -199,10 +199,12 @@ impl Modules {
 
         let trusted = app_sources(manifest);
         let file_picker = trusted
-            && plan.view_nodes().any(|(site, node)| {
+            && (plan.view_nodes().any(|(site, node)| {
                 node.node_type == NodeType::Control as u8
                     && props::literal(plan, site, PropId::Type).as_deref() == Some("file")
-            });
+            }) || plan
+                .view_handlers()
+                .any(|h| h.event == exact_plan::EventKind::Drop));
 
         if let Some(entry_rel) = app_web_entry(app) {
             let app_tags: BTreeSet<_> = plan
@@ -439,10 +441,17 @@ pub(crate) fn handler(
     event: crate::events::Lowered,
     handler: String,
 ) -> Result<String, String> {
-    if event.carried == crate::events::Carried::Files
-        && plan.action(h.action).params.len > h.args.len
-    {
-        return Ok(format!("fileChange({handler})"));
+    if plan.action(h.action).params.len > h.args.len {
+        match event.carried {
+            crate::events::Carried::Files => return Ok(format!("fileChange({handler})")),
+            crate::events::Carried::Drag if plan.facts.modules.file_picker => {
+                return Ok(format!("fileDrop({handler})"))
+            }
+            crate::events::Carried::Drag => {
+                return Err("a drop's files need an app web module with pickFiles".into())
+            }
+            _ => {}
+        }
     }
     local::handler(plan, h, handler)
 }

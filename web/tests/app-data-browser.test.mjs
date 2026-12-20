@@ -812,6 +812,50 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
   }
 }, 30000);
 
+test('a drop hands its files to the app host and the action reads their names and sizes', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-drop-'));
+  const site = join(app, 'site');
+  let browser;
+  try {
+    mkdirSync(join(app, 'modules/web'), { recursive: true });
+    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+      const files = new Map();
+      return {
+        pickFiles: list => Array.from(list, f => { const path = 'doc:/' + (files.size + 1) + '/' + f.name; files.set(path, f); return { path, name: f.name, type: f.type, size: f.size }; }),
+        saveFile: (path, name) => (window.saved ??= []).push([files.get(path).name, files.get(path).size, name]),
+      }
+    }`);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.drop', name: 'Drop' }, modules: ['app-sources'] }));
+    writeFileSync(join(app, 'app.contract'), `component App:
+  state result = ""
+  action got(e: DragEvent):
+    result = e.files.length.toString() + " " + e.types.join(",") + " " + (e.offsetX > 0 && e.offsetX < 200 ? "inside" : "outside")
+    match first(e.files)
+      case some(p)
+        saveFile("files", p, "copy.txt")
+      case none
+  view:
+    column width=200 height=200 testId="zone" drop=got:
+      text result testId="result"
+`);
+    browser = await suiteBrowser();
+    const page = await publishedPage(app, site, browser);
+    await page.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['memo'], 'memo.txt', { type: 'text/plain' }));
+      const zone = document.querySelector('[data-testid=zone]'), box = zone.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, dataTransfer: transfer, clientX: box.left + 20, clientY: box.top + 30 };
+      window.accepted = !zone.dispatchEvent(new DragEvent('dragover', at));
+      zone.dispatchEvent(new DragEvent('drop', at));
+    });
+    await page.getByText('1 Files inside').waitFor();
+    expect(await page.evaluate(() => [window.accepted, window.saved])).toEqual([true, [['memo.txt', 4, 'copy.txt']]]);
+  } finally {
+    await browser?.close();
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 30000);
+
 test('a padded virtual list pins requested keys and observes its outer lane', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-pin-'));
   const site = join(app, 'site');
