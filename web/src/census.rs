@@ -49,6 +49,8 @@ pub(crate) struct PublicationWork {
     #[cfg(debug_assertions)]
     pub(crate) routing: Option<std::sync::Arc<RouterWork>>,
     pub(crate) copied_route_rows: std::cell::Cell<usize>,
+    pub(crate) rebuild_view_index: bool,
+    pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
     pub(crate) activation_bytes: std::cell::Cell<usize>,
     pub(crate) url_bytes: std::cell::Cell<usize>,
@@ -138,9 +140,11 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
-    /// Each conditional the view emitted that selects a route by name, as its test's text and
-    /// the arm it calls, with the route: what alone the data split moves a view by.
-    pub(crate) route_selectors: BTreeMap<(String, String), String>,
+    /// A route module hands the loader a continuation after preparing its first view.
+    pub(crate) cooperative_boot: bool,
+    pub(crate) route_targets: crate::regions::RouteTargets,
+    /// The region that emitted each (test, arm function) pair.
+    pub(crate) route_selectors: BTreeMap<(String, String), usize>,
     pub(crate) shared_region_url: bool,
     pub(crate) region_template: bool,
     #[cfg(test)]

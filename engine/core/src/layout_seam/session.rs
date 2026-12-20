@@ -974,12 +974,11 @@ impl Turn<'_> {
     pub fn set_view_regions(
         &mut self,
         id: SlotId,
-        generation: u32,
-        bands: Option<[[i32; 4]; 4]>,
+        report: driver::ViewReport,
     ) -> Result<(), CoreFault> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
-                driver.set_view_regions(id, generation, bands);
+                driver.set_view_regions(id, report);
                 s.layout.needs_flush = true;
             }
             Ok(())
@@ -1128,6 +1127,9 @@ impl Turn<'_> {
     }
     pub fn selector_state(&mut self, id: SlotId, change: StateChange) -> Result<(), CoreFault> {
         self.stage(|s| {
+            if !s.layout.row(id)?.state.changes(change) {
+                return Ok(());
+            }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
             if row.site.event(&mut row.state, change)? {
                 s.layout
@@ -1151,6 +1153,10 @@ impl Turn<'_> {
     ) -> Result<(), CoreFault> {
         let run = self.style_run.filter(|(target, _, _)| *target == id);
         let change = self.stage(|s| {
+            let current = s.layout.row(id)?.inline.get(property);
+            if value.is_some() && current == value {
+                return Ok(InlineChanges::Clean);
+            }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
             let pixel =
                 |operand| matches!(operand, Some(StyleOperand::Value(StyleValue::Length(_))));
@@ -1160,7 +1166,7 @@ impl Turn<'_> {
                     StylePropId::TOP | StylePropId::RIGHT | StylePropId::BOTTOM | StylePropId::LEFT
                 )
                 && pixel(value)
-                && pixel(row.inline.get(property));
+                && pixel(current);
             let initial = run.map_or(1, |(_, _, n)| n);
             Ok(if !row.inline.set(property, value, initial)? {
                 InlineChanges::Clean

@@ -2,6 +2,15 @@
 
 # Browser interactions
 
+## Pull to refresh
+
+Set `refresh=reload` on the scroll container and bind `refreshing` to
+the state that tracks the request. At the top, pull down at least 64 CSS
+pixels with one finger and release. A line marks the threshold. Set
+`refreshing` to true when the request starts and clear it on success
+or failure to allow another pull. Keep a refresh button for keyboard
+and mouse users.
+
 ## Early input
 
 A person can type, tick or press before a page's script has run. On an admitted page Exact records those acts as early input and delivers them in order once the script runs: each action receives the values its controls showed when it was pressed, and each change reaches its reader once.
@@ -17,6 +26,8 @@ Use `button role="tab"` in a `tablist`, `button role="radio"` directly inside a 
 A tab list whose tabs can disappear or become disabled keeps one Tab stop. Removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. Selection stays under the app's control. The same recovery works for a toolbar whose buttons bind `tabindex`. Write its arrow keys in a `keydown` action and keep the index in state within the bounds of the list. An explicit `focus(id)` in the action takes precedence.
 
 ## Declare editor shortcuts
+
+Use `keycapture` on the page’s outermost element for a shortcut such as `/` that should work before a control has focus. The handler also receives keys from focused descendants. Check the keyboard event’s `isComposing` flag before acting on Enter so a person can confirm an input method candidate without submitting the form.
 
 Add `"web_shortcuts": {}` to the manifest and give each action button an `aria-keyshortcuts` chord such as `"Space"`. The document dispatches a matching chord to the first visible, enabled button in the active modal or app. A button reached by Tab keeps its native Space and Enter activation. A pointer-focused toolbar button lets the app claim Space. A game receives unclaimed keys.
 
@@ -40,7 +51,9 @@ Bind `beforeunload=leave` on the editor and call `preventDefault()` in `leave` o
 
 ## Show a tooltip
 
-For a delayed hint, give its element `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms. Escape dismisses the hint and keeps focus on the control.
+For a delayed hint, give its element `id="hint" role="tooltip" popover="manual"` and reference it from the control with `aria-describedby="hint"`. Inside a dialog, put both elements in that dialog. In a keyed list, give each row its own pair. The browser shows the hint near the pointer after 380 ms or centered on a keyboard-focused control after 180 ms.
+
+By default, Escape dismisses a visible hint and keeps focus on the control. During the delay, Escape cancels the hint and can still close a dialog or menu. Opening an automatic popover (`popover="auto"`) cancels a pending hint or dismisses a visible one. Opening another manual popover leaves the hint alone.
 
 After Tab, moving the pointer inside another control replaces the pending or visible keyboard tooltip with that control’s delayed hint. A dialog that reopens under a stationary pointer keeps its keyboard hint centered on the focused control.
 

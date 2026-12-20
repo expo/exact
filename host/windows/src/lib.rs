@@ -22,6 +22,10 @@ mod choose;
 pub mod clipboard;
 #[cfg(feature = "fields")]
 pub mod field;
+#[cfg(feature = "picture-preview")]
+mod picture;
+#[cfg(feature = "picture-preview")]
+pub use picture::PicturePreview;
 #[cfg(windows)]
 mod win32;
 #[cfg(all(windows, any(feature = "files", feature = "player", feature = "chat")))]
@@ -159,10 +163,25 @@ pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Open a confirmed folder in a new window. Runs on a worker thread.
+    #[cfg(feature = "folder-drop")]
+    const OPEN_FOLDER: Option<fn(&std::path::Path) -> Result<(), String>> = None;
     const NAMES: &'static [&'static str];
-    /// The embedding presents one permanent, single-line native input.
+    /// One explicitly requested snapshot at a time, shared with this window's worker.
+    #[cfg(feature = "picture-preview")]
+    fn preview(&self) -> Option<&PicturePreview> {
+        None
+    }
+    /// The embedding presents one permanent native input or textarea.
     #[cfg(feature = "fields")]
     const SINGLE_INPUT: bool = false;
+    /// Route Windows play, pause, toggle, previous and next commands to this audio window.
+    #[cfg(feature = "player")]
+    const MEDIA_KEYS: bool = false;
+    /// Publish play and pause for this window in the system media panel.
+    /// Requires MEDIA_KEYS. Other apps can observe playback status.
+    #[cfg(feature = "player")]
+    const SYSTEM_PLAYBACK: bool = false;
     #[cfg(feature = "player")]
     fn audio(&self) -> Option<&AudioFiles> {
         None
@@ -170,6 +189,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// The packaged application's app.json, supplied by the embedding.
     #[cfg(feature = "copy-text")]
     const MANIFEST: Option<&'static str> = None;
+    /// Allow an application with a chosen-document write grant to export text.
+    #[cfg(feature = "text-export")]
+    const TEXT_EXPORT: bool = false;
 }
 
 impl Sources for () {
@@ -180,6 +202,8 @@ impl Sources for () {
 /// no application functions, network, picture loader or native editor.
 pub struct Program {
     app: Arc<ExactApp>,
+    #[cfg(windows)]
+    caption: bool,
     links: Links,
     next: AtomicU64,
     url: String,
@@ -210,8 +234,14 @@ impl Program {
     }
 
     fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
+        #[cfg(feature = "picture-preview")]
+        let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
+        #[cfg(not(feature = "picture-preview"))]
+        let pictures = false;
         let links = if C::NAMES.is_empty() {
             LINKS
+        } else if pictures {
+            exact_core_link::dynamic_images(StyleColumn::Neutral)
         } else {
             exact_core_link::dynamic(StyleColumn::Neutral)
         };
@@ -237,6 +267,35 @@ impl Program {
         } else {
             links
         };
+        #[cfg(feature = "text-export")]
+        let links = if C::TEXT_EXPORT
+            && exact_core_plan::any_command(&plan, |name, n| name == "saveFile" && n == 4)
+        {
+            use exact_core_plan::native_tables::NativeTables;
+            let manifest: serde_json::Value = serde_json::from_str(C::MANIFEST.unwrap_or("{}"))
+                .map_err(|e| format!("app.json: {e}"))?;
+            if !manifest["grants"]
+                .as_array()
+                .is_some_and(|grants| grants.iter().any(|g| g == "fs.write doc:/"))
+            {
+                return Err(
+                    "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
+                );
+            }
+            let tables = &const { NativeTables::DYNAMIC.with_text_export() };
+            #[cfg(feature = "player")]
+            let tables = if audio {
+                &const { NativeTables::DESKTOP_AUDIO.with_text_export() }
+            } else {
+                tables
+            };
+            Links {
+                native: Some(tables),
+                ..links
+            }
+        } else {
+            links
+        };
         let admission = if C::NAMES.is_empty() {
             links.admit_selected::<false>(&plan)?
         } else {
@@ -246,10 +305,34 @@ impl Program {
         if C::SINGLE_INPUT {
             field::admit::single(&plan)?;
         }
+        let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
             match NodeType::from_wire(node.node_type) {
                 Some(View | Text | ScrollView | List | Pressable | Control) => (),
+                Some(Image) if pictures => (),
+                Some(Head) => {
+                    if caption
+                        || node.arm.is_some()
+                        || !node.parent.is_some_and(|id| {
+                            let parent = plan.node(id);
+                            parent.parent.is_none()
+                                && parent.arm.is_none()
+                                && parent.node_type == View as u8
+                        })
+                        || node.bindings.len != 1
+                        || !node.bindings.iter().all(|id| {
+                            let b = plan.binding(id);
+                            b.kind == exact_plan::BindingKind::Prop
+                                && b.id == exact_core_plan::vocab::PropId::HeadTitle as u16
+                        })
+                    {
+                        return Err(
+                            "put one permanent head with only a title under the root view".into(),
+                        );
+                    }
+                    caption = true;
+                }
                 #[cfg(feature = "player")]
                 Some(Video) if audio && exact_core_plan::native_tables::is_audio(&plan, &node) => {
                     audio = false;
@@ -279,6 +362,8 @@ impl Program {
             ("focus", 1) | ("preventDefault", 0) | ("scrollIntoView", 4) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             ("copyText", 1) if writer => false,
+            #[cfg(feature = "text-export")]
+            ("saveFile", 4) if C::TEXT_EXPORT => false,
             _ => {
                 command = Some(name.to_owned());
                 true
@@ -298,6 +383,8 @@ impl Program {
         admission.require_supported()?;
         Ok(Self {
             app: ExactApp::new(plan),
+            #[cfg(windows)]
+            caption,
             links,
             next: AtomicU64::new(1),
             url: url.into(),
@@ -332,6 +419,12 @@ pub enum Input {
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
+    #[cfg(all(windows, feature = "player"))]
+    playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
+    #[cfg(all(windows, feature = "system-theme"))]
+    dark: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(windows)]
+    caption: Option<Arc<std::sync::Mutex<Option<Vec<u16>>>>>,
     #[cfg(all(windows, feature = "fields"))]
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     version: Arc<AtomicU64>,
@@ -347,6 +440,8 @@ pub struct Message {
     edit: Option<exact_windows_editor::Edit>,
     #[cfg(all(windows, feature = "copy-text"))]
     press: Option<u64>,
+    #[cfg(all(windows, feature = "text-export"))]
+    save: Option<Box<win32::save::Job>>,
     #[cfg(all(windows, feature = "shortcut-menu"))]
     choice: Option<(Arc<display::host::shortcut::Shortcut>, usize)>,
     window: Targets,
@@ -361,6 +456,8 @@ impl Targets {
             edit: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
+            #[cfg(all(windows, feature = "text-export"))]
+            save: None,
             #[cfg(all(windows, feature = "shortcut-menu"))]
             choice: None,
             window: self.clone(),
@@ -514,6 +611,8 @@ impl<C: Sources> Display<C> {
         } else {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
+            #[cfg(feature = "picture-preview")]
+            let pictures = calls.preview().cloned();
             let mut host = Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
@@ -523,6 +622,10 @@ impl<C: Sources> Display<C> {
                 move || wake(),
                 platform,
             )?;
+            #[cfg(feature = "picture-preview")]
+            if let Some(preview) = pictures {
+                host.pictures_with(Box::new(move |key| preview.take(key)));
+            }
             host.wake_with(Box::new(move || {
                 if let Some(wake) = notify.upgrade() {
                     wake();

@@ -62,6 +62,8 @@ impl Playlist {
 
 impl Sources for Playlist {
     const NAMES: &'static [&'static str] = &["playlist"];
+    const MEDIA_KEYS: bool = true;
+    const SYSTEM_PLAYBACK: bool = true;
 
     fn audio(&self) -> Option<&AudioFiles> {
         Some(&self.files)
