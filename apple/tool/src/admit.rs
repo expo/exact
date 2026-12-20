@@ -63,7 +63,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
         ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or declare `detents` on the modal route"),
-        ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet"),
+        ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet or the keyed root of a sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
         if raw.contains(key) {
@@ -123,10 +123,6 @@ pub fn inactive_site(plan: &Plan, node: NodesId) -> bool {
         arms.into_iter()
             .any(|arm| exact_static_web::rust_snapshot::excludes_arm(plan, arm))
     })
-}
-
-pub(crate) fn bar_menu_nodes(plan: &Plan) -> BTreeSet<NodesId> {
-    popovers::menu_nodes(plan, inactive_site)
 }
 
 pub(crate) fn product_menus(plan: &Plan) -> crate::Result<bool> {
@@ -262,6 +258,9 @@ pub fn check_ios_plan(
         .is_some_and(|worlds| !worlds.is_empty());
     let canvas = !has_world && crate::selection::app_drawers_requested(plan, app_dir, false);
     let standalone = !is_origin && !canvas && !has_world;
+    if let Err(message) = manifest.admit_data_actor(standalone, true) {
+        refusals.push(app_error(Some("dataActor".into()), message, None));
+    }
     if let Err(message) = crate::build::clipboard::select(plan, &manifest.json, standalone) {
         refusals.push(app_error(Some("command.copyText".into()), message, None));
     }
@@ -724,6 +723,11 @@ pub(crate) fn check_product(
     other: Vec<String>,
     fix: &[&str],
 ) -> crate::Result<(bool, local::Packages)> {
+    if let Some((full, sites)) = map.unpruned() {
+        if let Err(refusals) = admit_ios_plan(full, app_dir, false) {
+            return Err(product_failure(sites, refusals, Vec::new(), fix));
+        }
+    }
     let mut scene = inspect_scene(plan, canvas, has_world);
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
@@ -732,6 +736,15 @@ pub(crate) fn check_product(
         Ok(_) => {}
         Err(errors) => scene.refusals.extend(errors),
     }
+    Err(product_failure(map, scene.refusals, other, fix))
+}
+
+fn product_failure(
+    map: &contract::SourceMap,
+    refusals: Vec<IosAdmissionRefusal>,
+    other: Vec<String>,
+    fix: &[&str],
+) -> crate::Failure {
     let sources: BTreeMap<_, _> = map.compiled_sources().collect();
     let range = |(file, span): (&Path, _)| {
         let text = sources.get(file)?;
@@ -740,7 +753,7 @@ pub(crate) fn check_product(
     };
     let failed = |message| crate::failure::check_failed(message, fix);
     let mut findings = Vec::new();
-    for refusal in scene.refusals {
+    for refusal in refusals {
         let mut finding = failed(refusal.message);
         finding.actual = refusal.key;
         finding.expected = refusal.guidance;
@@ -762,7 +775,7 @@ pub(crate) fn check_product(
     if !other.is_empty() {
         findings.push(failed(format!("UIKit cannot present {}", other.join(". "))));
     }
-    Err(crate::Failure::Admission(findings))
+    crate::Failure::Admission(findings)
 }
 
 #[cfg(test)]

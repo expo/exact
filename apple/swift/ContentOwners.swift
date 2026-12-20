@@ -107,17 +107,17 @@ extension SessionView {
     guard bounds.width > 0, bounds.height > 0, rect.width > 0, rect.height > 0 else { return }
     guard let controller = content.next as? UIViewController, controller.viewIfLoaded === content
     else { return }
-    let sheet = controller.inPresentedSheet
-    let cover = self.viewportCover
-    let safe =
+    let cover = viewportCover
+    let guide =
       cover || rect == bounds
-      ? content.safeAreaInsets
+      ? nil
       : UIEdgeInsets(
         top: max(0, rect.minY - bounds.minY), left: max(0, rect.minX - bounds.minX),
         bottom: max(0, bounds.maxY - rect.maxY), right: max(0, bounds.maxX - rect.maxX))
     guard
       let result = submitControllerSample(
-        controller, content, node, generation, session, safe: safe, cover: cover && !sheet)
+        controller, content, node, generation, session, guide: guide,
+        cover: cover && !controller.inPresentedSheet)
     else { return }
     guard result >= 0 else { return refuse(sessionError()) }
     let measured = sampleViewGeometry(self)

@@ -274,10 +274,15 @@ fn run_swift(parts: &[&str]) {
 #[ignore = "runs the native AppKit editor with the Swift toolchain"]
 fn seeded_text_area_undo_cannot_escape_the_edited_note() {
     let source = include_str!("../swift/Field.swift");
-    let start = source.find("class SceneTextAreaView:").unwrap();
-    let end = source.find("final class SceneTextAreaScroll:").unwrap();
+    let section =
+        |start: &str, end: &str| &source[source.find(start).unwrap()..source.find(end).unwrap()];
     run_swift(&[
-        &source[start..end],
+        field_input::text_comparison(),
+        section("private let macAreaLight", "extension NSTextField {"),
+        section(
+            "class SceneTextAreaView:",
+            "final class SceneTextAreaScroll:",
+        ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
@@ -1220,7 +1225,7 @@ fn fieldbook_uses_real_appkit_editing_and_restores_the_workspace() {
     );
     let root = home.path();
     for name in [
-        "light", "panel", "note", "saved", "markdown", "table", "narrow", "dark",
+        "light", "panel", "note", "saved", "markdown", "divider", "table", "narrow", "dark",
     ] {
         let filename = format!("{name}.png");
         let png = fs::read(root.join(&filename)).unwrap();
