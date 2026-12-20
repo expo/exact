@@ -1,8 +1,7 @@
 //! Specialize initial documents and sibling modules for a shared route session.
-use crate::{
-    active::{self, events},
-    plan::Plan,
-};
+use crate::control_emission::pick;
+use crate::events::Template;
+use crate::{active, plan::Plan};
 use exact_plan::{bytecode::Instruction, Opcode, Operand, Stdlib};
 use std::collections::BTreeSet;
 
@@ -78,10 +77,9 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
 pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
     plan.view_nodes().any(|(_, node)| {
         crate::regions::included(plan, node.parent, node.arm)
-            && node
-                .handlers
-                .iter()
-                .any(|hid| plan.handler(hid).event != exact_plan::EventKind::Navigate)
+            && plan
+                .events(&node)
+                .any(|event| event != exact_plan::EventKind::Navigate)
     })
 }
 
@@ -313,8 +311,7 @@ pub(crate) fn emit_cold_boot(
 pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == exact_kernel_style::NodeType::List as u8
-            && n.bindings.iter().any(|id| {
-                let b = plan.binding(id);
+            && crate::plan::bindings(plan, &n).any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_kernel_style::PropId::Virtualized as u16
             })
@@ -377,24 +374,11 @@ pub(crate) fn is_unconditional_static_keep(
     }
     // 1. Verify entire ancestry from cold route root is unconditionally mounted
     // (only baked route arms allowed; never inside dynamic When/Match/Each).
-    let mut cur_parent = node.parent;
-    let mut cur_arm = node.arm;
-    loop {
-        if let Some(arm_id) = cur_arm {
-            let region_id = plan.arm(arm_id).region;
-            if plan.route_arm(region_id.0).is_none() {
-                return false;
-            }
-            let region = plan.region(region_id);
-            cur_parent = region.parent;
-            cur_arm = region.arm;
-        } else if let Some(p_id) = cur_parent {
-            let p = plan.node(p_id);
-            cur_parent = p.parent;
-            cur_arm = p.arm;
-        } else {
-            break;
-        }
+    if plan
+        .arm_path(node.arm)
+        .any(|(_, id)| plan.route_arm(id.0).is_none())
+    {
+        return false;
     }
     // 2. Verify entire subtree below `id` is static-pure (no state/resource/mutation reads,
     // no handlers, no controls, no <head> metadata, no dynamic regions).
@@ -404,13 +388,9 @@ pub(crate) fn is_unconditional_static_keep(
 // Both route folding and cold subtree selection require stable inputs.
 // The caller decides which local bindings and router reads are fixed.
 pub(crate) fn needs_live_input(ins: &Instruction) -> bool {
-    matches!(
-        ins.op,
-        Opcode::LoadSlot
-            | Opcode::PendingMutation
-            | Opcode::FailedMutation
-            | Opcode::FailureMutation
-    ) || ins.op.operands().contains(&Operand::Idx("resources"))
+    ins.op == Opcode::LoadSlot
+        || active::reads_mutation(ins.op)
+        || ins.op.operands().contains(&Operand::Idx("resources"))
         || (ins.op == Opcode::Call
             && Stdlib::from_wire(ins.args[0] as u8).is_some_and(active::reads_host_or_url))
 }
@@ -450,51 +430,37 @@ fn expr_pure_static(plan: &Plan, code: exact_plan::Code, allow_local_item: bool)
 
 fn region_static_pure(plan: &Plan, reg_idx: usize, allow_local_item: bool) -> bool {
     let region = &plan.regions[reg_idx];
-    if let Some(selected_arm_idx) = plan.route_arm(reg_idx as u32) {
-        let Some(arm) = region.arms.iter().nth(selected_arm_idx) else {
-            return true;
-        };
-        return arm_static_pure(plan, arm, allow_local_item);
+    if let Some(selected) = plan.route_arm(reg_idx as u32) {
+        return region
+            .arms
+            .iter()
+            .nth(selected)
+            .is_none_or(|arm| children_static_pure(plan, None, Some(arm), allow_local_item));
     }
-    match region.kind {
-        exact_plan::RegionKind::Each => {
-            if !expr_pure_static(plan, region.subject, allow_local_item)
-                || !expr_pure_static(plan, region.key, true)
-            {
-                return false;
-            }
-            region
-                .arms
-                .iter()
-                .all(|arm| arm_static_pure(plan, arm, true))
-        }
-        exact_plan::RegionKind::When | exact_plan::RegionKind::Match => {
-            if !expr_pure_static(plan, region.subject, allow_local_item) {
-                return false;
-            }
-            region
-                .arms
-                .iter()
-                .all(|arm| arm_static_pure(plan, arm, allow_local_item))
-        }
-    }
+    let each = region.kind == exact_plan::RegionKind::Each;
+    expr_pure_static(plan, region.subject, allow_local_item)
+        && (!each || expr_pure_static(plan, region.key, true))
+        && region
+            .arms
+            .iter()
+            .all(|arm| children_static_pure(plan, None, Some(arm), each || allow_local_item))
 }
 
-fn arm_static_pure(plan: &Plan, arm: exact_plan::ArmsId, allow_local_item: bool) -> bool {
-    for (child_id, _) in plan.nodes_at(None, Some(arm)) {
-        if !subtree_static_pure(plan, child_id, allow_local_item) {
-            return false;
-        }
-    }
-    for (sub_idx, sub) in plan.regions.iter().enumerate() {
-        if sub.parent.is_none()
-            && sub.arm == Some(arm)
-            && !region_static_pure(plan, sub_idx, allow_local_item)
-        {
-            return false;
-        }
-    }
-    true
+fn children_static_pure(
+    plan: &Plan,
+    parent: Option<exact_plan::NodesId>,
+    arm: Option<exact_plan::ArmsId>,
+    allow_local_item: bool,
+) -> bool {
+    // The proof also covers synthetic component regions omitted by regions_at.
+    plan.nodes_at(parent, arm)
+        .all(|(id, _)| subtree_static_pure(plan, id, allow_local_item))
+        && plan
+            .regions
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.parent == parent && row.arm == arm)
+            .all(|(id, _)| region_static_pure(plan, id, allow_local_item))
 }
 
 fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
@@ -523,34 +489,11 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     {
         return false;
     }
-    if let Ok((tag, _)) = crate::projection::nodes::plan_element(plan, &node) {
-        if matches!(tag.as_str(), "input" | "select" | "textarea" | "dialog") {
-            return false;
-        }
-    } else {
-        return false;
-    }
-    for b in node.bindings.iter() {
-        if !expr_pure_static(plan, plan.binding(b).expr, allow_local_item) {
-            return false;
-        }
-    }
-    // Check all direct child nodes.
-    for (child_id, _) in plan.nodes_at(Some(node_id), node.arm) {
-        if !subtree_static_pure(plan, child_id, allow_local_item) {
-            return false;
-        }
-    }
-    // Check all direct child regions.
-    for (reg_idx, region) in plan.regions.iter().enumerate() {
-        if region.parent != Some(node_id) || region.arm != node.arm {
-            continue;
-        }
-        if !region_static_pure(plan, reg_idx, allow_local_item) {
-            return false;
-        }
-    }
-    true
+    crate::projection::nodes::plan_element(plan, &node)
+        .is_ok_and(|(tag, _)| !matches!(tag.as_str(), "input" | "select" | "textarea" | "dialog"))
+        && crate::plan::bindings(plan, &node)
+            .all(|b| expr_pure_static(plan, b.expr, allow_local_item))
+        && children_static_pure(plan, Some(node_id), node.arm, allow_local_item)
 }
 
 pub(crate) const TX_COLD_NAV_MARK: &str = "/*tx.cold.nav*/";
@@ -623,11 +566,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
         .matches(",routeRevision=0")
         .next()
         .unwrap_or_default();
-    let paint = if plan.facts.route_blur.get() {
-        "routePaint();"
-    } else {
-        ""
-    };
+    let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
         let mut idx_entries = Vec::new();
@@ -702,7 +641,12 @@ fn cold_visit_params(plan: &Plan, url: &str, param_names: &[String]) -> String {
 }
 
 /// Emit the compile-time-baked initial `nav` expression for a specific cold route document.
-pub(crate) fn cold_nav_init(plan: &Plan, route_name: &str, url: &str) -> Result<String, String> {
+pub(crate) fn cold_nav_init(
+    plan: &Plan,
+    route_name: &str,
+    url: &str,
+    boot: &mut crate::tx_lazy::Boot,
+) -> Result<String, String> {
     let target_idx = plan
         .routes
         .iter()
@@ -732,59 +676,69 @@ pub(crate) fn cold_nav_init(plan: &Plan, route_name: &str, url: &str) -> Result<
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    let mut next_id = 0usize;
-    let mut visit = |index: usize, root: &str| {
+    use std::fmt::Write;
+    boot.wrapped_shape = crate::routes::expanded(plan);
+    let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];
-        let (url, params) = if index == target_idx {
-            ("routeAddress()".to_owned(), &target_params)
+        write!(js, "[{id},{},", q(plan.str(row.name))).unwrap();
+        let params = if index == target_idx {
+            boot.address = js.len();
+            js.push_str("routeAddress()");
+            &target_params
         } else {
-            (q(plan.str(row.pattern)), &empty_params)
+            js.push_str(&q(plan.str(row.pattern)));
+            &empty_params
         };
-        let name = q(plan.str(row.name));
-        let js = format!("[{next_id},{name},{url},{},{params},'']", q(root));
-        next_id += 1;
-        js
+        write!(js, ",{},{params},'']", q(root)).unwrap();
     };
-
-    if crate::routes::expanded(plan) {
+    let mut js = String::new();
+    if boot.wrapped_shape {
         // Root visits own the first IDs, before the selected tab's descendants.
-        let mut tabs = Vec::new();
-        for (idx, row) in plan.routes.iter().enumerate() {
-            if !row.notfound && row.parent.is_none() {
-                let name = plan.str(row.name);
-                tabs.push((idx, name, vec![visit(idx, name)]));
+        let tabs = plan
+            .routes
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.notfound && r.parent.is_none());
+        let mut next = tabs.clone().count();
+        js.push_str("routeShape({tabs:[");
+        for (id, (idx, row)) in tabs.enumerate() {
+            if id > 0 {
+                js.push(',');
             }
+            let name = plan.str(row.name);
+            write!(js, "[{},[", q(name)).unwrap();
+            visit(&mut js, id, idx, name);
+            if idx == root_idx {
+                for &child in &chain[1..] {
+                    js.push(',');
+                    visit(&mut js, next, child, name);
+                    next += 1;
+                }
+            }
+            js.push_str("]]");
         }
-        if let Some((_, _, stack)) = tabs.iter_mut().find(|(idx, _, _)| *idx == root_idx) {
-            stack.extend(chain[1..].iter().map(|&idx| visit(idx, root_name)));
-        }
-        let tabs_js = tabs
-            .into_iter()
-            .map(|(_, name, stack)| format!("[{},[{}]]", q(name), stack.join(",")))
-            .collect::<Vec<_>>();
-        Ok(format!(
-            "routeShape({{tabs:[{}],tab:{},next:{next_id}}})",
-            tabs_js.join(","),
-            q(root_name)
-        ))
+        write!(js, "],tab:{},next:{next}}})", q(root_name)).unwrap();
     } else {
-        let stack = chain
-            .into_iter()
-            .map(|idx| visit(idx, root_name))
-            .collect::<Vec<_>>();
-        Ok(format!("{{stack:[{}],next:{next_id}}}", stack.join(",")))
+        js.push_str("{stack:[");
+        for (id, &idx) in chain.iter().enumerate() {
+            if id > 0 {
+                js.push(',');
+            }
+            visit(&mut js, id, idx, root_name);
+        }
+        write!(js, "],next:{}}}", chain.len()).unwrap();
     }
+    Ok(js)
 }
 
 /// Emit the tiny inline synchronous `intercept()` + `currententrychange` shim for deferred
 /// parallel loading of `regions/nav-<hash>.js` and destination/cold route chunks.
 pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let authored = crate::routes::has_navigate_handler(plan);
-    let action = if authored {
-        "if(owner){owner._navigateRun({location:raw,stopPropagation(){}});return;}"
-    } else {
-        ""
-    };
+    let action = pick(
+        authored,
+        "if(owner){owner._navigateRun({location:raw,stopPropagation(){}});return;}",
+    );
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
@@ -839,12 +793,14 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         .ok_or("nav_module: missing writeRecord")?;
     let mid_decls = &full[ln_pos..wr_pos];
     let mut local_decls = String::new();
-    if mid_decls.contains("const requests=new Map();") {
-        local_decls.push_str("let entry,pending;const requests=new Map();");
-    }
-    if mid_decls.contains("foreign,fresh={}") {
-        local_decls.push_str("let foreign,fresh={};");
-    }
+    local_decls.push_if(
+        mid_decls.contains("const requests=new Map();"),
+        "let entry,pending;const requests=new Map();",
+    );
+    local_decls.push_if(
+        mid_decls.contains("foreign,fresh={}"),
+        "let foreign,fresh={};",
+    );
 
     // 4. Slice [function writeRecord( .. const start=current(), / const routeAddress=) -> writeRecord.
     let ra_pos = full[wr_pos..]
@@ -872,33 +828,26 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         .map(|o| try_pos + o)
         .ok_or("nav_module: missing routeFocus")?;
     let mut tail_part = full[rf_pos..].to_owned();
-    tail_part = events::replace_once(
-        &tail_part,
-        "function routeCommit(){",
-        "function _routeCommit(){",
-    )?;
+    tail_part.patch("function routeCommit(){", "function _routeCommit(){")?;
     // Remove dead `function routeGates(){forced.clear();}` (no resources on defer_nav).
     tail_part = tail_part.replace("function routeGates(){forced.clear();}", "");
     // Convert `navigation.addEventListener('currententrychange',(...)=>{...});addEventListener('pageshow'`
     // into `const onEntryChange=(...)=>{...};addEventListener('pageshow'`.
-    tail_part = events::replace_once(
-        &tail_part,
+    tail_part.patch(
         "navigation.addEventListener('currententrychange',(",
         "const onEntryChange=(",
     )?;
-    tail_part = events::replace_once(
-        &tail_part,
+    tail_part.patch(
         "});addEventListener('pageshow'",
         "};addEventListener('pageshow'",
     )?;
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
-    let scroll_assign = if tail_part.contains("function routeScrollRestore(") {
-        "routeScrollRestore=_routeScrollRestore;"
-    } else {
-        ""
-    };
+    let scroll_assign = pick(
+        tail_part.contains("function routeScrollRestore("),
+        "routeScrollRestore=_routeScrollRestore;",
+    );
     if !scroll_assign.is_empty() {
         tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
     }
@@ -979,9 +928,7 @@ pub(crate) fn prune_constant_record_fields(
     while cursor < queue.len() {
         let code = queue[cursor];
         cursor += 1;
-        let Ok(ops) =
-            exact_plan::bytecode::instructions(plan.code(code)).collect::<Result<Vec<_>, _>>()
-        else {
+        let Ok(ops) = crate::plan::decode(plan, code) else {
             return;
         };
         for (idx, ins) in ops.iter().enumerate() {

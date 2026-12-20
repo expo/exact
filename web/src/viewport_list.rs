@@ -1,4 +1,6 @@
 //! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+use crate::control_emission::pick;
+use crate::events::Template;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::RegionKind;
 type Checked<T> = Result<T, String>;
@@ -94,7 +96,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
     }
     let hook = crate::active::events::replace_once;
     for &(from, to) in DOM_HOOKS {
-        source = hook(&source, from, to)?;
+        source.patch(from, to)?;
     }
     let anchor = "cursor=cursor.nextElementSibling";
     if source.matches(anchor).count() != 2 {
@@ -123,19 +125,16 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                 "viewportGroup(unit,row);",
             ),
         ] {
-            source = hook(&source, from, to)?;
+            source.patch(from, to)?;
         }
         // A different event door can carry control, lifecycle or component work.
         let mut compared = compared_rows(plan.facts.filtered_rows.get())?;
         if source.contains(&format!("if(!node._door){{{PRESS}}}")) {
-            source = hook(
-                &source,
+            source.patch(
                 "function patch(parent,rows){",
                 "function patch(parent,rows,batch){",
             )?;
-            source = hook(
-                &source,
-                "let node=old.get(row.key);",
+            source.patch("let node=old.get(row.key);",
                 concat!(
                     "let node=old.get(row.key);",
                     "if(batch)position++;",
@@ -146,8 +145,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
                     "next.set(row.key,copy);parent.insertBefore(copy,cursor);continue;}}"
                 ),
             )?;
-            source = hook(
-                &source,
+            source.patch(
                 "node._row=row;",
                 "if(fresh&&batch&&!batch.tree){batch.tree=node.cloneNode(true);batch.row=row;}node._row=row;",
             )?;
@@ -156,9 +154,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
             } else {
                 "row.display&&!unit._rows&&row.children.length>1||"
             };
-            compared = hook(
-                &compared,
-                "patch(unit,row.children);",
+            compared.patch("patch(unit,row.children);",
                 &format!(
                     "const batch={fresh}row.compared&&unit._rows&&row.children.length>unit._rows.length+1?{{}}:null;\
                      if(row.compared&&viewportEdges(unit,row.children,batch))return;\
@@ -179,7 +175,7 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         ));
         "node=>{viewportRetire(node);node.remove();}"
     };
-    runtime = hook(&runtime, "/*viewport.remove*/", remove)?;
+    runtime.patch("/*viewport.remove*/", remove)?;
     for (from, to) in [
         ("/*viewport.foreign*/", "$work.domScans++;"),
         ("/*viewport.scan*/", "$work.domScans++;"),
@@ -187,49 +183,26 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         ("/*viewport.transfer*/", "$work.domScans++;"),
         ("/*viewport.flatten*/", "$work.patchRows+=rows.length;"),
     ] {
-        runtime = hook(&runtime, from, if plan.facts.development { to } else { "" })?;
+        runtime.patch(from, if plan.facts.development { to } else { "" })?;
     }
     source.push_str(&runtime);
     if crate::list_window::containment(plan) {
         source.push_str(&hook(
             STYLE_RUNTIME,
             "/*viewport.style*/",
-            if plan.facts.development {
-                "$work.patchRows+=rows.length;"
-            } else {
-                ""
-            },
+            pick(plan.facts.development, "$work.patchRows+=rows.length;"),
         )?);
     }
     Ok(source)
 }
-const TURN_HOOKS: &[(&str, &str)] = &[
-    (
-        "const saved=snapshot();",
-        "const saved=snapshot();viewportBegin();",
-    ),
-    (
+pub(crate) fn rollback(bindings: &str) -> Checked<String> {
+    crate::active::events::replace_once(
+        bindings,
         "function cacheRefuse(){",
         "function cacheRefuse(){viewportRollback();",
-    ),
-];
-const TURN_END: (&str, &str) = (
-    "turn.error=error;}return verdict;}",
-    "turn.error=error;}viewportEnd();return verdict;}",
-);
-pub(crate) fn finish(plan: &Plan, mut source: String) -> Checked<String> {
-    if !enabled(plan) {
-        return Ok(source);
-    }
-    let hook = crate::active::events::replace_once;
-    for &(from, to) in TURN_HOOKS {
-        source = hook(&source, from, to)?;
-    }
-    if !plan.facts.drawings.enabled() {
-        source = hook(&source, TURN_END.0, TURN_END.1)?;
-    }
-    Ok(source)
+    )
 }
+
 pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
     let platforms = crate::resource::sources::platforms(plan);
     if !platforms && !window {
@@ -256,11 +229,10 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
     } else {
         "const wanted=new Set(rows.map(row=>row.key));"
     };
-    let count = if plan.facts.development && platforms {
-        "$work.patchRows+=rows.length;$work.domScans+=old.size;"
-    } else {
-        ""
-    };
+    let count = pick(
+        plan.facts.development && platforms,
+        "$work.patchRows+=rows.length;$work.domScans+=old.size;",
+    );
     let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
     let (open, close) = if reuse {
         ("if(!ordered&&old.size){", "}")
@@ -323,7 +295,7 @@ const ORDERED_HOOKS: &[(&str, &str)] = &[
 ];
 fn ordered(mut source: String) -> Checked<String> {
     for &(from, to) in ORDERED_HOOKS {
-        source = crate::active::events::replace_once(&source, from, to)?;
+        source.patch(from, to)?;
     }
     if source.matches(PLACE).count() != 2 {
         return Err("ordered viewport rows need both placement hooks".into());
@@ -954,14 +926,13 @@ if(see(all,1).children[3]===start.children[3])throw Error('retired');
         let compiled = contained_plan();
         let plan = Plan::new(&compiled);
         plan.facts.binding_graph.set(true);
-        let anchors = TURN_HOOKS
-            .iter()
-            .map(|(from, _)| *from)
-            .chain([TURN_END.0])
-            .collect::<Vec<_>>();
-        let source = anchors.join(";");
-        for anchor in anchors {
-            check_anchor(&source, anchor, |s| finish(&plan, s));
+        let source = crate::mutation::plan_transaction(&plan);
+        for anchor in ["const saved=snapshot();", "}schedule();return verdict;"] {
+            check_anchor(&source, anchor, |s| {
+                crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
+            });
         }
+        let bindings = crate::bindings::runtime(false).unwrap();
+        check_anchor(&bindings, "function cacheRefuse(){", |s| rollback(&s));
     }
 }

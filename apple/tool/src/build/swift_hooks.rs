@@ -234,12 +234,7 @@ impl SwiftHooks {
         self.route_grabber = navigation
             && crate::selection::route_sheets(plan)
             && plan.nodes.iter().any(|node| {
-                let has = |prop: exact_schema::PropId| {
-                    node.bindings.iter().any(|id| {
-                        let binding = plan.binding(id);
-                        binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-                    })
-                };
+                let has = |prop| crate::selection::has_prop(plan, &node, prop);
                 has(exact_schema::PropId::NavigationGrabber)
                     && has(exact_schema::PropId::NavigationKey)
             });
@@ -248,7 +243,7 @@ impl SwiftHooks {
                 plan,
                 &[exact_schema::PropId::NavigationSelectedDetent],
             );
-        if self.live_stops() {
+        if self.live_routes() {
             self.selected_stop = true;
             self.route_grabber = true;
         }
@@ -257,7 +252,7 @@ impl SwiftHooks {
         self.menu_interactions |= dynamic_core;
     }
 
-    fn live_stops(&self) -> bool {
+    fn live_routes(&self) -> bool {
         self.window_host && self.owner.reloadable
     }
 
@@ -624,14 +619,15 @@ impl SwiftHooks {
             }
         );
         if !self.text_styles {
-            out.push_str("  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }\n");
-            out.push_str("  @inline(__always) func styleText(_ label: UILabel, _ id: UInt32) {}\n");
-            out.push_str("  @inline(__always) func applyLabel(_ label: UILabel, _ id: UInt32) {\n");
-            out.push_str("    let f = platformFont(id); if label.font != f { label.font = f }\n");
-            out.push_str(
-                "    let t = snapshot?.text(id) ?? \"\"; if label.text != t { label.text = t }\n",
-            );
-            out.push_str("  }\n");
+            // NSString compares UTF-16 code units literally and keeps the UTF-8 iterator out of Hello.
+            *out += r#"  @inline(__always) func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }
+  @inline(__always) func styleText(_ label: UILabel, _ id: UInt32) {}
+  @inline(__always) func applyLabel(_ label: UILabel, _ id: UInt32) {
+    let f = platformFont(id); if label.font != f { label.font = f }
+    let t = snapshot?.text(id) ?? ""
+    if (label.text as NSString?)?.isEqual(to: t) != true { label.text = t }
+  }
+"#;
         }
         if !self.appearance {
             out.push_str("  @inline(__always) func style(_ id: UInt32) {}\n");
@@ -976,7 +972,7 @@ impl SwiftHooks {
         }
         out.when(self.field && !self.textarea_selection, "struct TextAreaSelections { @inline(__always) func observe(_ area: TextInputView) {} }\n");
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
-        if self.window_host && !self.live_stops() && !self.route_sheet_sizes.is_empty() {
+        if self.window_host && !self.live_routes() && !self.route_sheet_sizes.is_empty() {
             out.push_str("@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {\n  switch route {\n");
             for size in &self.route_sheet_sizes {
                 let style = if size.form { "formSheet" } else { "pageSheet" };
@@ -984,8 +980,8 @@ impl SwiftHooks {
             }
             out.push_str("  default: return .automatic\n  }\n}\n");
         }
-        if self.live_stops() {
-            out.push_str(include_str!("../../../swift/LoadedStops.swift"));
+        if self.live_routes() {
+            out.push_str(include_str!("../../../swift/LoadedRoutes.swift"));
         } else {
             window_hooks::emit_initial_detent_hook(out, self.window_host, &self.route_detents);
         }

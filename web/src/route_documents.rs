@@ -3,6 +3,7 @@
 //! Results merge in route order.
 
 use super::*;
+use crate::control_emission::pick;
 use crate::diagnostic::refusal;
 use std::collections::BTreeSet;
 
@@ -99,7 +100,8 @@ pub(crate) fn project(
     let mut list_hint_cache = list_hint::Cache::default();
     let mut tx_route_cache = activation_cache::TxRouteCache::default();
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
-    for (url, file) in docs {
+    for (index, (url, file)) in docs.iter().enumerate() {
+        OpenStage::Project(index + 1, docs.len()).report(options, census)?;
         census.css_sheet.next_doc();
         census.mode_css.clone_from(shared.control_mode_css);
         let pattern_shell = shared.shells.contains(file) || file == "404.html";
@@ -307,10 +309,8 @@ pub(crate) fn project(
         }
         let root_css = if page.root_height {
             projection::styles::ROOT_CHAIN
-        } else if routes::joined(plan) {
-            "html,body{height:100%}"
         } else {
-            ""
+            pick(routes::joined(plan), "html,body{height:100%}")
         };
         let paint_scheme =
             page.paired_paint || shared.control_paired_paint || census.edit_scheme != "light dark";
@@ -397,7 +397,7 @@ pub(crate) fn project(
         }
         let cover = page.covered || census.embed.is_some() && routes::joined(plan);
         let route_css = if cover && page.split_style.is_empty() {
-            output::covering_css(output::plan_has_tabpanel(plan))
+            output::covering_css(plan)
         } else {
             &page.split_style
         };
@@ -424,9 +424,15 @@ pub(crate) fn project(
         }
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
+                .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
             embed_build::fragment_document(root, scheme, &mode_css, &layout_css, &page.html)
         } else {
+            if page.boot.split.is_some() || page.boot.cold {
+                page.boot.cold &= viewport.is_empty();
+                page.boot.launch = !page.request_head.html.is_empty();
+                census.boots.insert(file.clone(), page.boot);
+            }
             output::open_document(
                 shared.title,
                 shared.lang,
@@ -501,7 +507,7 @@ pub(crate) fn project(
         region_tx::TxDoc::record(
             &mut out.tx_docs,
             tx_route_name,
-            &page.activation,
+            page.boot.split.is_some(),
             url,
             file,
             out.tabs_by_document.contains_key(file),

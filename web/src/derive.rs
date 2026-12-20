@@ -1,10 +1,13 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
+use crate::events::Template;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
     instructions, page_derive, page_projection, Instruction, PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -83,11 +86,7 @@ fn typed_view(plan: &Plan, code: Code) -> Option<(String, exact_plan::TypesId)> 
     if let Some(flat) = page_projection(plan, body) {
         return Some((field_view(flat), flat.item));
     }
-    let mut ops = instructions(body);
-    let first = ops.next()?.ok()?;
-    if ops.next()?.ok()?.op != Opcode::Return || ops.next().is_some() {
-        return None;
-    }
+    let first = crate::plan::direct(plan, code)?;
     loaded_view(plan, first.op, first.args[0] as u32)
 }
 
@@ -313,9 +312,34 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         owner.values(plan).join(",")
     };
     if !functions.borrow().contains_key(&id) {
-        let mut declared = d.owner.map(|a| Scope::at_arm(plan, a)).unwrap_or_default();
+        if let Some(pending) = &scope.pending_derives {
+            pending.borrow_mut().push_back(id);
+        } else {
+            define(plan, id)?;
+        }
+    }
+    Ok(format!(
+        "d{id}({}{}{args})",
+        if d.owner.is_none() { "''" } else { "k" },
+        if args.is_empty() { "" } else { "," }
+    ))
+}
+
+// A body needs only the names of its callees. Queue them in read order so
+// lowering a dependency never nests another cached derive on the Rust stack.
+fn define(plan: &Plan, root: u32) -> Result<(), String> {
+    let pending = Pending::default();
+    pending.borrow_mut().push_back(root);
+    let mut definitions = BTreeMap::new();
+    for id in std::iter::from_fn(|| pending.borrow_mut().pop_front()) {
+        let std::collections::btree_map::Entry::Vacant(entry) = definitions.entry(id) else {
+            continue;
+        };
+        let d = &plan.derives[id as usize];
+        let joined = d.owner.is_some() && crate::routes::joined(plan);
+        let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
-        declared.derive_body = true;
+        declared.pending_derives = Some(pending.clone());
         // A cached root can be reached first by either a view or a request.
         declared.page = d.owner.is_none() && !plan.resource_pages.is_empty();
         declared.ordered = string_checks(plan, d.body)
@@ -351,9 +375,7 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
         };
         let comma = if params.is_empty() { "" } else { "," };
         let mut definition = format!("function d{id}(k{comma}{params}){{");
-        if joined {
-            definition.push_str("const v=items[0];");
-        }
+        definition.push_if(joined, "const v=items[0];");
         if trivial_tx {
             definition.push_str(&format!("return {raw_body};"));
         } else {
@@ -403,14 +425,13 @@ pub(crate) fn call(plan: &Plan, id: u32, scope: &Scope) -> Result<String, String
             ));
         }
         definition.push('}');
-        functions.borrow_mut().insert(id, definition);
+        entry.insert(definition);
     }
-    Ok(format!(
-        "d{id}({}{}{args})",
-        if d.owner.is_none() { "''" } else { "k" },
-        if args.is_empty() { "" } else { "," }
-    ))
+    // A failed probe must not leave a cached caller with a missing dependency.
+    plan.facts.derive_functions.borrow_mut().extend(definitions);
+    Ok(())
 }
+
 // A trusted browser source runs after commit. Its prior reply may feed a
 // different read on the next turn. Only cut those edges if the full graph
 // cycles. Pending flags, joins, pages and derive edges still impose order.

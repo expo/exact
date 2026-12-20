@@ -44,7 +44,8 @@ pub(crate) struct Page {
     pub(crate) region_draft: Option<crate::regions::Draft>,
     pub request_head: crate::routes::requests::Launch,
     pub initial_read: bool,
-    pub startup_boundary: bool,
+    pub boot: crate::tx_lazy::Boot,
+    pub row_helpers: String,
     pub shape_data: String,
     pub control_needs: crate::control::Needs,
     pub(crate) cold_control: Option<bool>,
@@ -90,6 +91,7 @@ impl Page {
     }
 
     pub(crate) fn shift_activation_view(&mut self, prefix: usize) {
+        self.boot.root += prefix;
         if let Some(view) = &mut self.activation_view {
             *view = view.start + prefix..view.end + prefix;
         }
@@ -106,6 +108,8 @@ fn record_region_link(links: &mut Vec<String>, href: &str) {
 }
 
 struct Context<'a> {
+    runner: &'a DevStyleSnapshot,
+    path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
     plan: &'a crate::plan::Plan<'a>,
     ranges: provenance::NodeRanges<'a>,
@@ -143,7 +147,7 @@ impl ColdOutlet<'_> {
                         props::binding(plan, node.0 as usize, PropId::NavigationKey)
                     };
                     let (a, b) = (key(root)?, key(site)?);
-                    let same_scope = enclosing_arm(plan, root) == enclosing_arm(plan, site);
+                    let same_scope = plan.node(root).arm == plan.node(site).arm;
                     Some(same_scope && plan.code(a.expr) == plan.code(b.expr))
                 };
                 !outlet.and_then(same_key).unwrap_or(false)
@@ -152,34 +156,13 @@ impl ColdOutlet<'_> {
     }
 }
 
-pub(crate) fn enclosing_arm(plan: &crate::plan::Plan, mut node: NodesId) -> Option<ArmsId> {
-    loop {
-        let row = plan.node(node);
-        if row.arm.is_some() {
-            return row.arm;
-        }
-        node = row.parent?;
-    }
-}
-
-pub(crate) fn enclosing_region_arm(
-    plan: &crate::plan::Plan,
-    region: &exact_plan::RegionsRow,
-) -> Option<ArmsId> {
-    region
-        .arm
-        .or_else(|| region.parent.and_then(|node| enclosing_arm(plan, node)))
-}
-
 pub(crate) fn frame_region<'a>(
     plan: &'a crate::plan::Plan,
-    mut arm: Option<ArmsId>,
+    arm: Option<ArmsId>,
     depth: u64,
 ) -> Option<&'a exact_plan::RegionsRow> {
-    for _ in 0..depth {
-        arm = enclosing_region_arm(plan, plan.region(plan.arm(arm?).region));
-    }
-    Some(plan.region(plan.arm(arm?).region))
+    let (_, id) = plan.arm_path(arm).nth(depth as usize)?;
+    Some(plan.region(id))
 }
 
 #[derive(Clone, Copy)]
@@ -195,15 +178,7 @@ fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> 
     if region.kind != RegionKind::Each {
         return None;
     }
-    let code = exact_plan::bytecode::instructions(plan.code(region.subject))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let [load, read, end] = code.as_slice() else {
-        return None;
-    };
-    if end.op != Opcode::Return {
-        return None;
-    }
+    let [load, read] = crate::plan::pair(plan, region.subject)?;
     let router = load.op == Opcode::LoadSlot
         && plan
             .router
@@ -213,7 +188,7 @@ fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> 
         (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
         (_, Opcode::LoadItem, Opcode::Field, 1)
             if matches!(
-                cold_route_row(plan, enclosing_region_arm(plan, region), load.args[0]),
+                cold_route_row(plan, region.arm, load.args[0]),
                 Some(RouteRow::Tab)
             ) =>
         {
@@ -229,7 +204,7 @@ fn pattern_key_is_stable(plan: &crate::plan::Plan, site: NodesId) -> bool {
         return true;
     };
     let code = crate::active::walk(plan, vec![key.expr]);
-    let arm = enclosing_arm(plan, site);
+    let arm = plan.node(site).arm;
     code.iter().enumerate().all(|(i, op)| {
         let next = code.get(i + 1);
         let field = next.filter(|op| op.op == O::Field).map(|op| op.args[0]);
@@ -336,9 +311,14 @@ pub(crate) fn project_plan<'p>(
         crate::commands::prove_row_ids(&plan);
     }
     let plan = &plan;
-    if census.development {
-        (census.sites, census.selections) =
+    if census.development && census.selections.is_none() {
+        let (sites, selections) =
             provenance::sites(plan, map, app, census.session_selection).map_err(unsupported)?;
+        census.sites = sites;
+        census.selections = Some(selections);
+        if census.fragment.is_none() {
+            census.inspector_documents = routes.len();
+        }
     }
     let mut page = Page {
         cold_control: Some(false),
@@ -387,6 +367,8 @@ pub(crate) fn project_plan<'p>(
         collect_ids(runner.view_node(root).unwrap(), &mut ids.names);
     }
     let mut context = Context {
+        runner,
+        path: String::new(),
         row_markup: row_markup.as_deref(),
         plan,
         ranges: provenance::NodeRanges::new(map),
@@ -419,15 +401,7 @@ pub(crate) fn project_plan<'p>(
             None => ColdOutlet::Absent,
         };
         let collect_links = context.census.split_regions;
-        emit(
-            node,
-            &index.to_string(),
-            runner,
-            &mut page,
-            &mut context,
-            collect_links,
-            true,
-        )?;
+        emit(node, index, &mut page, &mut context, collect_links, true);
     }
     if crate::control::admission::outside(plan) {
         page.cold_control = Some(false);
@@ -472,22 +446,7 @@ pub(crate) fn project_plan<'p>(
         page.root_height |= context.census.root_height;
         page.paired_paint |= context.census.paired_paint;
         if context.census.refusals.is_empty() && !page.activation.is_empty() {
-            page.activation =
-                crate::viewport_list::finish(plan, std::mem::take(&mut page.activation))
-                    .map_err(unsupported)?;
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
-            let before = page.activation.len();
-            let prefix = nodes::runtime(plan, &mut page.activation).map_err(unsupported)?;
-            page.shift_activation_view(prefix);
-            if let Some(view) = &page.activation_view {
-                let suffix = page.activation.len() - before - prefix;
-                for edit in &mut page.region_edits {
-                    edit.shift(view.end, suffix);
-                }
-            }
-            if plan.facts.development && crate::resource::sources::platforms(plan) {
-                page.activation = crate::turn_work::rows(&page.activation).map_err(unsupported)?;
-            }
             crate::markup::row::finish(context.census, &mut page);
         }
     } else if literal_mode.is_none() {
@@ -535,6 +494,18 @@ pub(crate) fn project_plan<'p>(
         crate::shortcuts::publish(policy, &mut page);
     }
     crate::routes::requests::join_constant_launch(&mut page, context.census);
+    if let Some((path, _)) = context
+        .census
+        .inspector
+        .as_ref()
+        .and_then(|i| i.asset.as_ref())
+    {
+        let sri = crate::regions::sri_of(path);
+        page.activation.insert_str(
+            0,
+            &format!(r#"<script src="/{path}" integrity="{sri}"></script>"#),
+        );
+    }
     page.html.push_str(&page.activation);
     page.control_needs = crate::control::needs(plan, map, context.app);
     page.animation_style = crate::keyframes::stylesheet(plan);
@@ -573,7 +544,7 @@ fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -
     // Handler bodies and arguments run at dispatch. The live subscription still uses the full plan.
     for site in &sites {
         let node = plan.node(*site);
-        codes.extend(node.bindings.iter().map(|id| plan.binding(id).expr));
+        codes.extend(crate::plan::bindings(plan, &node).map(|b| b.expr));
     }
     // The subject still decides membership for an empty list at a mounted site.
     for region in &plan.regions {
@@ -641,63 +612,53 @@ fn mounted_live_style_choice(
 
 fn emit(
     node: SsrNode<'_>,
-    path: &str,
-    runner: &DevStyleSnapshot,
+    index: usize,
     page: &mut Page,
     context: &mut Context<'_>,
     collect_links: bool,
     interactive: bool,
-) -> Result<(), Box<Diagnostic>> {
-    match emit_checked(
-        node,
-        path,
-        runner,
-        page,
-        context,
-        collect_links,
-        interactive,
-    ) {
-        Ok(()) => Ok(()),
-        Err(d) => {
-            if let Some(site) = runner.view_site(node.id) {
-                let site = site.0;
-                let message = d
-                    .message
-                    .strip_prefix(&format!("Node {site} needs "))
-                    .unwrap_or(&d.message);
-                context.census.refuse(format!("node:{site}"), message);
-            } else {
-                let parent = |node: &SsrNode<'_>| node.parent.and_then(|id| runner.view_node(id));
-                let site = std::iter::successors(parent(&node), parent)
-                    .find_map(|ancestor| runner.view_site(ancestor.id));
-                context.census.refuse_unmapped_node(site, *d);
-            }
-            for (index, child) in node.child_nodes().enumerate() {
-                emit(
-                    child,
-                    &format!("{path}/{index}"),
-                    runner,
-                    page,
-                    context,
-                    collect_links,
-                    interactive,
-                )?;
-            }
-            Ok(())
+) {
+    let start = context.path.len();
+    if context.census.development {
+        use std::fmt::Write;
+        if start != 0 {
+            context.path.push('/');
+        }
+        write!(context.path, "{index}").unwrap();
+    }
+    if let Err(d) = emit_checked(node, page, context, collect_links, interactive) {
+        let runner = context.runner;
+        if let Some(site) = runner.view_site(node.id) {
+            let site = site.0;
+            let message = d
+                .message
+                .strip_prefix(&format!("Node {site} needs "))
+                .unwrap_or(&d.message);
+            context.census.refuse(format!("node:{site}"), message);
+        } else {
+            let parent = |node: &SsrNode<'_>| node.parent.and_then(|id| runner.view_node(id));
+            let site = std::iter::successors(parent(&node), parent)
+                .find_map(|ancestor| runner.view_site(ancestor.id));
+            context.census.refuse_unmapped_node(site, *d);
+        }
+        for (index, child) in node.child_nodes().enumerate() {
+            emit(child, index, page, context, collect_links, interactive);
         }
     }
+    context.path.truncate(start);
 }
 
 fn emit_checked(
     node: SsrNode<'_>,
-    path: &str,
-    runner: &DevStyleSnapshot,
     page: &mut Page,
     context: &mut Context<'_>,
     mut collect_links: bool,
     mut interactive: bool,
 ) -> Result<(), Box<Diagnostic>> {
+    let runner = context.runner;
     let Context {
+        runner: _,
+        path,
         row_markup,
         plan,
         ranges,
@@ -791,7 +752,7 @@ fn emit_checked(
     } else if let Some(custom_tag) = native_view {
         (custom_tag, nodes::HTML)
     } else {
-        nodes::element(plan, kind, node.props).map_err(needs)?
+        nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
         true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
@@ -1024,6 +985,12 @@ fn emit_checked(
         (NodeType::Control, _) => Some("button"),
         _ => None,
     };
+    let symbol = if node.node_type == NodeType::Image && tag == "svg" {
+        let source = node.props.str(PropId::ImageSource).unwrap_or_default();
+        Some(props::symbol(plan, source).map_err(needs)?)
+    } else {
+        None
+    };
     let mut region_link = None;
     let mut img_src_at = None;
     for (id, value) in node.props.iter() {
@@ -1033,6 +1000,9 @@ fn emit_checked(
             continue;
         }
         let attribute = || {
+            if let (PropId::ImageSource, Some(art)) = (id, &symbol) {
+                return Ok(art.attributes(plan, site.0 as usize, node.props));
+            }
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {
@@ -1275,7 +1245,7 @@ fn emit_checked(
         ));
     }
     if census.development {
-        page.elements.insert(path.into(), range);
+        page.elements.insert(path.clone(), range);
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
@@ -1318,15 +1288,8 @@ fn emit_checked(
             if chosen.is_none() { " selected" } else { "" }
         ));
     }
-    if node.node_type == NodeType::Image {
-        if let Some(source) = node
-            .props
-            .str(PropId::ImageSource)
-            .filter(|s| s.starts_with("symbol:"))
-        {
-            page.html
-                .push_str(&props::symbol(plan, source).map_err(unsupported)?.1);
-        }
+    if let Some(art) = symbol {
+        page.html.push_str(&art.content);
     }
     if nodes::is_void(tag) {
         if form {
@@ -1382,15 +1345,7 @@ fn emit_checked(
                 ));
             }
             page.html.push('>');
-            emit(
-                child,
-                &format!("{path}/{index}"),
-                runner,
-                page,
-                context,
-                collect_links,
-                interactive,
-            )?;
+            emit(child, index, page, context, collect_links, interactive);
             page.html.push_str("</div>");
         }
         page.html.push_str(&format!("</div></{tag}>"));
@@ -1420,15 +1375,7 @@ fn emit_checked(
                 .push_str(&escape(child.props.str(PropId::Text).unwrap_or("")));
             continue;
         }
-        emit(
-            child,
-            &format!("{path}/{index}"),
-            runner,
-            page,
-            context,
-            collect_links,
-            interactive,
-        )?;
+        emit(child, index, page, context, collect_links, interactive);
     }
     if let Some(len) = saved_preloads {
         page.hero_preloads.truncate(len);

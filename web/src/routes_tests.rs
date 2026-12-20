@@ -138,7 +138,7 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
         ("navigate_input", navigate_script),
         (
             "navigate_attachment",
-            crate::active::events::runtime(&navigate, false),
+            crate::active::events::runtime_for_plan(&navigate, navigate.multiple_handlers(), false),
         ),
         ("routed_href", include_str!("route-href.js").into()),
         (
@@ -244,11 +244,12 @@ fn seeded_fragment_href_hook_refuses_missing_and_duplicate_names() {
 }
 
 #[test]
-fn seeded_route_frame_requires_one_node() {
-    let source = "key:'n7'+k,attrs:{";
-    assert!(route_frame(source.into(), 7).is_ok());
-    assert!(route_frame(String::new(), 7).is_err());
-    assert!(route_frame(source.repeat(2), 7).is_err());
+fn visit_mount_emits_one_route_frame() {
+    let source = include_str!("../tests/routes/history.contract");
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert_eq!(html.matches("'data-route-frame':k").count(), 1);
 }
 
 #[test]
@@ -337,6 +338,59 @@ fn a_live_single_stack_uses_the_open_branch_only_for_open() {
         let source = session(&plan, Default::default()).unwrap();
         assert_eq!(source.contains("op==='open'||!stack.length"), development);
         assert_eq!(source.contains("op==='reset'"), development);
+    }
+}
+
+#[test]
+fn route_projection_lowers_a_viewport_derive_chain_on_workers() {
+    use std::fmt::Write as _;
+    let mut source = String::from(
+        r#"type View = { width: number }
+routes nav:
+  home "/":
+"#,
+    );
+    for n in 0..16 {
+        writeln!(source, "    item{n} \"/p{n}\"").unwrap();
+    }
+    source.push_str(
+        "  notfound render=build
+component App:
+  resource screen = exactViewport() as shape View
+  state d0 = 0
+",
+    );
+    for n in 1..=32 {
+        writeln!(source, "  derive d{n} = d{} + screen.width", n - 1).unwrap();
+    }
+    source.push_str(
+        r#"  action follow(url: string):
+    nav = go(nav, url)
+  action inc:
+    d0 = d0 + 1
+  view:
+    main(navigationKey=`${top(nav).id}`, navigate=follow):
+      for e in stack(nav) key=e.id:
+        column(navigationKey=`${e.id}`):
+          button("Add", press=inc)
+          text(`${d32}`)
+"#,
+    );
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let mut census = Census::default();
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .available_threads = Some(4);
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    assert_eq!(census.publication_work.projection_threads.borrow().len(), 4);
+    let page = std::str::from_utf8(&site.files["p15/index.html"]).unwrap();
+    for id in 0..32 {
+        assert_eq!(
+            page.matches(&format!("function d{id}(")).count(),
+            1,
+            "d{id}"
+        );
     }
 }
 
@@ -498,3 +552,6 @@ fn route_ancestor_and_modal_arrival_guards_are_present_in_templates() {
 fn seeded_workspace_tables_agree_on_canonical_paths() {
     codec::tests::check_workspace_tables(false);
 }
+
+#[path = "publication_work_tests.rs"]
+mod publication_work;

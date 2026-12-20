@@ -49,6 +49,7 @@ macro_rules! selection_flags {
                     catalogue: "rust-vectors-admission-images".to_owned(),
                     piece: "inputs".to_owned(),
                     mac_store: None,
+                    data_actor: None,
                     mac_store_package: None,
                     mac_store_sources: Vec::new(),
                 },
@@ -75,12 +76,13 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _,
-                    mac_store, mac_store_package, mac_store_sources, $($core,)*
+                    mac_store, mac_store_package, mac_store_sources, data_actor, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
+                add("data_actor", data_actor.is_some());
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
@@ -109,7 +111,7 @@ selection_flags! {
         mac_reader: false,
         selection_events: true,
         mac_replacements: false,
-        mac_markdown: true,
+        markdown_runs: true,
         geometry_observers: true,
         host_requires_std: true,
         ibex_carrier: false,
@@ -414,7 +416,7 @@ pub(crate) fn select_with_modules(
     s.key_capture = handles(&[Keycapture]);
     s.field_keys = s.key_capture || handles(&[Key, Focus, Blur, Focusin, Focusout]);
     let text_input_has = |prop| node_has(plan, NodeType::TextInput, prop);
-    let markdown_reader = node_has(plan, NodeType::Text, PropId::Markup);
+    let markdown_reader = selection::markdown_labels(plan);
     s.markdown_editor = selection::markdown_editor(plan);
     s.focus_ring_override = config.store || exact_core_plan::uses_focus_ring_override(plan);
     s.growing_textarea = selection::growing_textarea(plan);
@@ -458,7 +460,6 @@ pub(crate) fn select_with_modules(
         || s.image_events.any()
         || s.growing_textarea
         || s.focus_ring_override
-        || markdown_reader
         || s.markdown_editor
         || selection::shared_native_hints(plan)
         || text_input_has(PropId::Type)
@@ -519,7 +520,7 @@ pub(crate) fn select_with_modules(
         literal_colours: true,
         debug_info: release,
         appkit_host: true,
-        mac_markdown: markdown_reader,
+        markdown_runs: markdown_reader,
         selection_events: selection_input,
         geometry_observers,
         host_requires_std: selection_input

@@ -1,4 +1,6 @@
 //! Cold scalar regions and route templates share the existing emitted session.
+use crate::control_emission::pick;
+use crate::events::Template;
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::{Code, Opcode, RegionKind, Stdlib, Value};
@@ -156,8 +158,7 @@ struct Handoff<'a> {
     literal_build: bool,
     redirects: bool,
     timers: bool,
-    covering: bool,
-    tabpanel_covering: bool,
+    covering: String,
     keep_covering: bool,
     route_url: &'a str,
     /// The route-to-template manifest, the module's first statement: the host reads it
@@ -213,7 +214,6 @@ fn continuation(
         redirects,
         timers,
         covering,
-        tabpanel_covering,
         keep_covering: _,
         route_url,
         paths,
@@ -249,9 +249,7 @@ fn continuation(
         at = edit.range.end;
     }
     js.push_str(&script[at..end]);
-    if redirects {
-        js.push_str(include_str!("region-navigation.js"));
-    }
+    js.push_if(redirects, include_str!("region-navigation.js"));
     js.push_str(concat!(
         "regionViews.set(routeTop()[1],regionFactory(regionInitial[1]));",
         "regionViews.set(routeURL(destination).row.name,regionFactory(regionInitial[0]));",
@@ -273,9 +271,10 @@ fn continuation(
         js.push_str("signal.throwIfAborted();");
     }
     js.push_str("regionState.retire?.();");
-    if timers {
-        js.push_str("if(regionState.clock){regionState.clock(T,clockKeys(),c.now());tick();}");
-    }
+    js.push_if(
+        timers,
+        "if(regionState.clock){regionState.clock(T,clockKeys(),c.now());tick();}",
+    );
     js.push_str(concat!(
         "const setup=regionSetup;regionSetup=null;for(const start of setup)start();",
         "published=nav;record=null;",
@@ -285,12 +284,8 @@ fn continuation(
     if document.early_controls {
         js.push_str(crate::control::COLD_MODELS);
     }
-    if document.rebind_controls {
-        js.push_str("source=null;");
-    }
-    if !redirects {
-        js.push_str("return ()=>{");
-    }
+    js.push_if(document.rebind_controls, "source=null;");
+    js.push_if(!redirects, "return ()=>{");
     // The browser has committed the URL. Keep the source mounted until the entry accepts its stamp.
     js.push_str("traversing='install';try{");
     js.push_str(if literal_build {
@@ -302,9 +297,9 @@ fn continuation(
     });
     // A refused view keeps the committed address. Only a failed stamp restores the source entry.
     js.push_str("if(traversing==='stamp'&&verdict==='CommitRefused')return turn.error;");
-    if covering {
+    if !covering.is_empty() {
         js.push_str("if(verdict==='Accepted'&&regionState.needsCover)");
-        js.push_str(&crate::output::covering_script_if(true, tabpanel_covering));
+        js.push_str(&covering);
     }
     js.push_str(if redirects {
         "}finally{traversing=false;}};};}"
@@ -335,11 +330,7 @@ fn scalar_cold_script(
     let entry = cold::cold_entry(press);
     let origin = crate::admission::clock::cold_origin(plan, timers);
     let recorder = document.cold.activation();
-    let finish = if document.cold.actions() {
-        "drain();"
-    } else {
-        ""
-    };
+    let finish = pick(document.cold.actions(), "drain();");
     cold::ColdScript::inline(format!(
         "<script>(()=>{{const r=document.currentScript.parentElement,regionState={{slots:[]{entry}}};{origin}{recorder}{js}{finish}"
     ))
@@ -642,28 +633,23 @@ fn false_reads(
 
 pub(crate) fn included(
     plan: &Plan,
-    mut parent: Option<exact_plan::NodesId>,
-    mut arm: Option<exact_plan::ArmsId>,
+    parent: Option<exact_plan::NodesId>,
+    arm: Option<exact_plan::ArmsId>,
 ) -> bool {
-    loop {
-        while let Some(id) = arm {
-            let region = plan.region(plan.arm(id).region);
-            if !plan.baked_arm(id)
-                || plan
-                    .route_arm(plan.arm(id).region.0)
-                    .is_some_and(|n| region.arms.iter().nth(n) != Some(id))
-            {
-                return false;
-            }
-            arm = region.arm;
-        }
-        let Some(id) = parent else {
-            return true;
-        };
-        let node = plan.node(id);
-        parent = node.parent;
-        arm = node.arm;
-    }
+    let visible = |arm| {
+        plan.arm_path(arm).all(|(id, region)| {
+            plan.baked_arm(id)
+                && plan
+                    .route_arm(region.0)
+                    .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
+        })
+    };
+    // A component use can also inherit its caller's arm.
+    visible(arm)
+        && parent.is_none_or(|id| {
+            let outer = plan.node(id).arm;
+            outer == arm || visible(outer)
+        })
 }
 fn handler_events<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = exact_plan::EventKind> + 'a {
     let cold = plan.facts.cold_region.is_some();
@@ -712,7 +698,7 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
         .iter()
         .filter(|n| included(plan, n.parent, n.arm))
     {
-        codes.extend(n.bindings.iter().map(|b| plan.binding(b).expr));
+        codes.extend(crate::plan::bindings(plan, &n).map(|b| b.expr));
         for h in n
             .handlers
             .iter()

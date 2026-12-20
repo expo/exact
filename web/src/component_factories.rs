@@ -47,9 +47,7 @@ pub(crate) fn dynamic_style(
         _ if style_id == StyleId::TextColor => {}
         _ => return Ok(None),
     }
-    let ops = exact_plan::bytecode::instructions(plan.code(b.expr))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{e:?}"))?;
+    let ops = crate::plan::decode(plan, b.expr).map_err(|e| format!("{e:?}"))?;
     if style_id == StyleId::TextColor {
         let [load, ret] = ops.as_slice() else {
             return Ok(None);
@@ -630,6 +628,52 @@ if (JSON.stringify(t) !== JSON.stringify(['a 4 true', 'b 2 true'])) throw new Er
 advance(300);
 const early = walk(root);
 if (JSON.stringify(early) !== JSON.stringify(['a 4 true', 'b 2 true'])) throw new Error('clock went back: ' + JSON.stringify(early));
+"#,
+        );
+    }
+
+    #[test]
+    fn a_framed_local_action_runs_its_action_prop_in_the_same_turn() {
+        let app_json = r#"{"name":"calls","id":"com.example.calls","app":{"id":"com.example.calls","name":"calls"}}"#;
+        let src = r##"component App
+  state total = 0
+  action add(k: number)
+    total = total + k
+  view
+    column
+      text `total:${total}`
+      Stepper(label="a", step=add)
+      Stepper(label="b", step=add)
+
+component Stepper
+  props
+    label: string
+    step: action(number)
+  state taps = 0
+  state seen = ""
+  action tap
+    let next = taps + 1
+    taps = next
+    step(next)
+    seen = `${label}${next}`
+  view
+    button appearance="none" press=tap
+      text `${label} ${taps} ${seen}`
+"##;
+        let js = extract_scripts(&component_page(app_json, src));
+        assert!(
+            js.contains("function _c0("),
+            "expected Stepper compiled once"
+        );
+        super::component_dom::run(
+            &js,
+            r#"
+buttons(root)[1].onclick(ev());
+buttons(root)[1].onclick(ev());
+const t = walk(root);
+if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
+  throw new Error('after two taps on b: ' + JSON.stringify(t));
+}
 "#,
         );
     }

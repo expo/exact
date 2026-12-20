@@ -175,7 +175,7 @@ pub enum Aimed {
     Edit(exact_core_engine::EditorCommand),
 }
 
-#[cfg(feature = "commands")]
+#[cfg(any(feature = "commands", feature = "desktop-audio"))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
         .nodes
@@ -227,6 +227,8 @@ pub struct Host<
     copy: Option<Box<dyn Fn(&str)>>,
     #[cfg(feature = "text-export")]
     export: Option<Box<dyn Fn(&str, &str)>>,
+    #[cfg(feature = "desktop-audio")]
+    seek: Option<Box<dyn Fn(&crate::AudioTrack, f64)>>,
     http: H,
     #[cfg(feature = "loopback")]
     loopback: Option<Box<crate::Loopback>>,
@@ -702,53 +704,12 @@ where
         }
     }
 
-    /// A command a committed action gave the host. One that names a node waits until the
-    /// revision that may hold the node is applied ([`Host::take`]).
-    fn command(&mut self, name: &str, arguments: &[Value]) {
-        #[cfg(feature = "commands")]
-        if let Some((id, edit)) = exact_core_engine::EditorCommand::read(name, arguments) {
-            self.aimed.push(Aim::Element(Aimed::Edit(edit), id));
-            return;
-        }
-        let word = |at: usize| arguments.get(at).and_then(Value::as_str);
-        match (name, word(0)) {
-            #[cfg(all(target_os = "linux", feature = "signed-live"))]
-            ("deliveryCheck", _) if arguments.is_empty() => self.delivery = Some(Request::Check),
-            #[cfg(all(target_os = "linux", feature = "signed-live"))]
-            ("deliveryActivate", _) if arguments.is_empty() => {
-                self.delivery = Some(Request::Activate)
-            }
-            ("preventDefault", _) => self.prevented = true,
-            ("close", None | Some("")) => self.closed = true,
-            ("close", Some(dialog)) => {
-                self.engine.close_terminal_modal_silently(dialog);
-            }
-            ("blur", _) => {
-                self.blur = self.editor.as_ref().map(|e| e.field);
-                self.stale |= self.blur.is_some();
-            }
-            ("focus", Some(target)) => self
-                .aimed
-                .push(Aim::Element(Aimed::Focus, target.to_string())),
-            #[cfg(feature = "list-seek")]
-            ("scrollIntoView", Some(_)) if arguments.len() == 7 && self.native_aim.is_none() => {
-                self.aimed.push(Aim::Row(arguments.to_vec()));
-            }
-            ("scrollIntoView", Some(target)) => {
-                self.aimed
-                    .push(Aim::Element(Aimed::Reveal, target.to_string()));
-            }
-            _ => {}
-        }
-    }
-
-    /// A key of a keypad, against the frame presented. A shown button whose
-    /// `aria-keyshortcuts` names the key takes it first, and is pressed unless it is
-    /// disabled. Otherwise the page's `keydown` handlers hear it, at the focus and up
-    /// from it, and one that calls `preventDefault()` keeps it. Otherwise the key does
-    /// what a keypad's keys do: an arrow moves the focus, Ok presses it or puts the
-    /// system's keyboard up for a field, Back goes one step back, and Escape dismisses an
-    /// open dialog.
+    /// A keypad key acts on the presented frame. An open menu takes Back and Escape
+    /// first. Otherwise a shown button whose `aria-keyshortcuts` names the key takes
+    /// it and is pressed unless disabled. Next, `keydown` handlers from the focus up
+    /// can call `preventDefault()` to suppress the keypad default.
+    /// By default, an arrow moves focus, Ok presses the focused control or opens the
+    /// system keyboard for a field, Back goes back one step and Escape dismisses a dialog.
     pub fn key(&mut self, key: Key) -> Result<After, String> {
         self.strike(key, false)
     }
@@ -761,20 +722,11 @@ where
     }
 
     fn strike(&mut self, key: Key, repeat: bool) -> Result<After, String> {
-        if !self.menus.stack.is_empty() && matches!(key, Key::Back | Key::Named("Escape")) {
-            if !repeat {
-                self.dismiss_menu(self.menus.stack.len() - 1);
-            }
+        if matches!(key, Key::Back | Key::Named("Escape")) && self.menu_back(repeat) {
             return Ok(self.after());
         }
         if let Some(name) = key.name() {
-            if let Some(button) = self.answers(name, Held::default()) {
-                if !repeat && self.enabled(button) {
-                    self.press(button)?;
-                }
-                return Ok(self.after());
-            }
-            if self.heard(name, Held::default(), repeat)? {
+            if self.heard(name, Held::default(), repeat, false)? {
                 return Ok(self.after());
             }
         }
@@ -803,10 +755,14 @@ where
         Ok(self.after())
     }
 
-    /// Let the page's `keydown` handlers hear a key, at the focus and up from it, or at
-    /// the open dialog. Says whether one kept the key with `preventDefault()`, or the app
-    /// closed.
-    fn heard(&mut self, name: &str, held: Held, repeat: bool) -> Result<bool, String> {
+    /// A shortcut takes priority over keydown unless the focused field is typing.
+    fn heard(&mut self, name: &str, held: Held, repeat: bool, typed: bool) -> Result<bool, String> {
+        if let Some(button) = self.answers(name, held, typed) {
+            if !repeat && self.enabled(button) {
+                self.press(button)?;
+            }
+            return Ok(true);
+        }
         self.prevented = false;
         let dialog = self
             .companion
@@ -1010,6 +966,14 @@ where
         })
     }
 
+    fn menu_back(&mut self, repeat: bool) -> bool {
+        let depth = self.menus.stack.len();
+        if depth > 0 && !repeat {
+            self.dismiss_menu(depth - 1);
+        }
+        depth > 0
+    }
+
     pub(crate) fn dismiss_menu(&mut self, depth: usize) {
         self.menus.dismiss(depth);
         self.stale = true;
@@ -1164,23 +1128,17 @@ where
     /// The first button presented whose `aria-keyshortcuts` names `key` with the
     /// modifiers `held`, enabled or not: a disabled one still takes its key. Enter and
     /// Space on a focused button are that button's.
-    fn answers(&self, key: &str, held: Held) -> Option<u32> {
+    fn answers(&self, key: &str, held: Held, typed: bool) -> Option<u32> {
         let shown = self.presented.as_ref()?;
         let presses = matches!(key, "Enter" | " ") && held.types();
-        if presses && self.focus.is_some_and(|focus| self.button(focus)) {
+        if typed || (presses && self.focus.is_some_and(|focus| self.button(focus))) {
             return None;
         }
-        let declares = |node: &u32| {
-            let meta = self.companion.nodes.get(node);
-            let chords = meta
-                .and_then(|m| m.aria_keyshortcuts.as_deref())
-                .unwrap_or("");
-            chords
-                .split_ascii_whitespace()
-                .any(|chord| chord_matches(chord, key, held))
-        };
-        let mut controls = shown.controls.iter().map(|control| control.node);
-        controls.find(|node| self.button(*node) && declares(node))
+        shown.controls.iter().find_map(|c| {
+            let meta = self.companion.nodes.get(&c.node)?;
+            let mut keys = meta.aria_keyshortcuts.as_ref()?.split_ascii_whitespace();
+            (self.button(c.node) && keys.any(|k| chord_matches(k, key, held))).then_some(c.node)
+        })
     }
 
     /// A button, or a box an author made pressable.
