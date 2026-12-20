@@ -34,7 +34,11 @@ public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installI
 "#;
 
 fn sender() -> Sender {
-    let dir = std::env::temp_dir().join(format!("exact-http-sender-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "exact-http-sender-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let (header, harness) = (dir.join("Links.h"), dir.join("Harness.swift"));
     std::fs::write(&header, HEADER).unwrap();
@@ -82,10 +86,12 @@ fn sender() -> Sender {
             words.iter().all(|w| !w.is_null()),
             "the sender installed both callbacks"
         );
-        Sender {
+        let sender = Sender {
             start: std::mem::transmute::<*mut c_void, Start>(words[0]),
             close: std::mem::transmute::<*mut c_void, Close>(words[1]),
-        }
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        sender
     }
 }
 
