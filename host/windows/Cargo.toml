@@ -92,6 +92,7 @@ script-file = [
     "windows/Win32_Storage_FileSystem",
 ]
 files = [
+    "fields",
     "shortcut-menu",
     "list-seek",
     "copy-text",
