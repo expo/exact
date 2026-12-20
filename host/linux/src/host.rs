@@ -704,15 +704,12 @@ where
         }
     }
 
-    /// A command a committed action gave the host. One that names a node waits until the
-    /// revision that may hold the node is applied ([`Host::take`]).
-    /// A key of a keypad, against the frame presented. A shown button whose
-    /// `aria-keyshortcuts` names the key takes it first, and is pressed unless it is
-    /// disabled. Otherwise the page's `keydown` handlers hear it, at the focus and up
-    /// from it, and one that calls `preventDefault()` keeps it. Otherwise the key does
-    /// what a keypad's keys do: an arrow moves the focus, Ok presses it or puts the
-    /// system's keyboard up for a field, Back goes one step back, and Escape dismisses an
-    /// open dialog.
+    /// A keypad key acts on the presented frame. An open menu takes Back and Escape
+    /// first. Otherwise a shown button whose `aria-keyshortcuts` names the key takes
+    /// it and is pressed unless disabled. Next, `keydown` handlers from the focus up
+    /// can call `preventDefault()` to suppress the keypad default.
+    /// By default, an arrow moves focus, Ok presses the focused control or opens the
+    /// system keyboard for a field, Back goes back one step and Escape dismisses a dialog.
     pub fn key(&mut self, key: Key) -> Result<After, String> {
         self.strike(key, false)
     }

@@ -9,11 +9,11 @@ const SOURCE: &str = r#"component App:
   action tick:
     ticks = ticks + 1
   view:
-    column:
+    column keydown=choose:
       button "Layout" popovertarget="layout" testId="open"
-      button "Tick" press=tick testId="tick"
+      button "Tick" press=tick aria-keyshortcuts="Escape" testId="tick"
       text chosen testId="selection"
-      text `Ticks ${ticks}`
+      text `Ticks ${ticks}` testId="count"
       column id="layout" popover="auto" role="menu" position="absolute":
         button role="menuitem" popovertarget="size" aria-haspopup="menu" testId="more":
           text "Sizes"
@@ -36,21 +36,40 @@ fn menu_host(source: &str, size: (u32, u32)) -> Host {
 #[test]
 fn desktop_escape_and_back_dismiss_one_menu_per_press() {
     let mut host = menu_host(SOURCE, (360, 280));
-    for id in ["open", "more"] {
-        host.press(host.find(id).unwrap()).unwrap();
-        host.frame().unwrap();
-    }
-    for (key, repeat, parent, child) in [
-        ("Escape", true, true, true),
-        ("Escape", false, true, false),
-        ("Escape", true, true, false),
-        ("BrowserBack", false, false, false),
+    let plain = Held::default();
+    let alt = Held { alt: true, ..plain };
+    let levels = ["more", "large"].map(|id| host.find(id).unwrap());
+    for (key, held) in [
+        ("Escape", plain),
+        ("BrowserBack", plain),
+        ("ArrowLeft", alt),
     ] {
-        host.stroke(key, Held::default(), repeat).unwrap();
-        let stage = host.stage();
-        let shown = |id| stage.controls.iter().any(|c| Some(c.node) == host.find(id));
-        assert_eq!((shown("more"), shown("large")), (parent, child));
+        for id in ["open", "more"] {
+            host.press(host.find(id).unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        for (repeat, expected) in [
+            (true, [true, true]),
+            (false, [true, false]),
+            (true, [true, false]),
+            (false, [false, false]),
+        ] {
+            host.stroke(key, held, repeat).unwrap();
+            assert_eq!(host.stale(), !repeat, "{key}");
+            let stage = host.stage();
+            let shown = levels.map(|node| stage.controls.iter().any(|c| c.node == node));
+            assert_eq!(shown, expected, "{key}, repeat={repeat}");
+            host.present(stage).unwrap();
+        }
     }
+    assert_eq!(host.text("count").as_deref(), Some("Ticks 0"));
+    assert_eq!(host.text("selection").as_deref(), Some("small"));
+    host.stroke("Escape", plain, false).unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("count").as_deref(), Some("Ticks 1"));
+    assert_eq!(host.text("selection").as_deref(), Some("small"));
+    host.stroke("BrowserBack", plain, false).unwrap();
+    assert_eq!(host.text("selection").as_deref(), Some("BrowserBack"));
 }
 
 #[test]

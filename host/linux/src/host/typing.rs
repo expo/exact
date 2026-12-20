@@ -120,15 +120,12 @@ where
         self.modifiers &= !Held::bit(code).unwrap_or(0);
     }
 
-    /// A key of a keyboard to type on, named as UI Events names it (`KeyboardEvent.key`),
-    /// with the modifiers held, against the frame presented. In order:
-    ///
-    /// An open menu takes Back and Escape first.
+    /// A keyboard key (`KeyboardEvent.key`) and its modifiers act on the presented frame.
+    /// An open menu takes Escape, Browser Back and Alt+Left before these steps.
     ///
     /// 1. A shown button whose `aria-keyshortcuts` names the chord takes it, and is
-    ///    pressed unless it is disabled or the key is a repeat. A field keeps its typing:
-    ///    while the focus is in one, only Escape or a chord with Control or Meta is a
-    ///    button's.
+    ///    pressed unless it is disabled or the key is a repeat. While a field has focus,
+    ///    only Escape or a chord with Control or Meta can trigger a button shortcut.
     /// 2. The page's `keydown` handlers hear it, and one that calls `preventDefault()`
     ///    keeps it.
     /// 3. The key does what it does on the web. Tab moves the focus to the next stop and
