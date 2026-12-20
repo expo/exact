@@ -24,7 +24,7 @@ pub use shape::{circle, dash_scale, ellipse, geometry, view_box, view_box_transf
 pub use transform::{Affine, TransformList, TransformOrigin};
 
 /// CSS needs a single URL token. The wire reader takes the fragment literally.
-pub(super) fn url_text(id: &str, mode: ColorText) -> String {
+fn url_text(id: &str, mode: ColorText) -> String {
     let mut out = String::with_capacity(6 + id.len());
     write_url_text(&mut out, id, mode);
     out
@@ -304,11 +304,7 @@ impl MarkerRef {
 
     fn text(&self, mode: ColorText) -> String {
         match &self.0 {
-            Some(id) => {
-                let mut out = String::with_capacity(6 + id.len());
-                write_url_text(&mut out, id, mode);
-                out
-            }
+            Some(id) => url_text(id, mode),
             None => "none".into(),
         }
     }
@@ -415,6 +411,16 @@ mod tests {
             parser.expect_ident_matching("none").unwrap();
             assert!(parser.is_exhausted());
             assert_eq!(paint.wire(), format!("url(#{id}) none"));
+        }
+    }
+
+    #[test]
+    fn paint_server_escapes_match_css_url_tokens() {
+        use cssparser::{ToCss, Token};
+        for byte in 0..=127u8 {
+            let id = format!("é{}tail", char::from(byte));
+            let expected = Token::UnquotedUrl(format!("#{id}").into()).to_css_string();
+            assert_eq!(url_text(&id, ColorText::Css), expected);
         }
     }
 

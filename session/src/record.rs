@@ -139,14 +139,20 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         })
     }
 
+    fn written(&self, w: &exact_engine_api::Write, old: Option<String>) -> Written {
+        Written {
+            path: w.slot.clone(),
+            old,
+            new: w.value.clone(),
+            at: w.source.and_then(|s| self.engine.place(s)),
+        }
+    }
+
     fn recorded(&self, i: usize, turn: &Turn, cursor: usize) -> Recorded {
         let detail = self.engine.detail(turn.index).unwrap_or_default();
         let (input, handler) = self.input(i, &turn.cause, &detail);
-        let write = |(k, w): (usize, &exact_engine_api::Write)| Written {
-            path: w.slot.clone(),
-            old: detail.old.get(k).cloned().flatten(),
-            new: w.value.clone(),
-            at: w.source.and_then(|s| self.engine.place(s)),
+        let write = |(k, w): (usize, &exact_engine_api::Write)| {
+            self.written(w, detail.old.get(k).cloned().flatten())
         };
         let issued = |t: &u64| {
             let (_, seen) = self.books.held.get(t)?;
@@ -571,37 +577,27 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
         let declared = self.engine.declared(Declaration::Slot, path);
         let (mut written, mut launched, mut earlier) = (None, None, Vec::new());
         'turns: for (i, turn) in turns.iter().enumerate().rev() {
-            if !turn.writes.iter().any(|w| w.slot == path) {
-                continue;
-            }
-            let detail = self.engine.detail(turn.index).unwrap_or_default();
-            let mut cited = None;
-            for (k, w) in turn.writes.iter().enumerate() {
-                if w.slot != path {
-                    continue;
-                }
-                let old = detail.old.get(k).cloned().flatten();
-                if written.is_none() && old.is_none() {
-                    launched = Some(format!("{} at turn {}", w.value, turn.index));
-                    break 'turns;
-                }
-                if let Some(old) = old {
-                    let at = cited
-                        .get_or_insert_with(|| self.cite(i, turn, &detail).0)
-                        .clone();
+            let mut detail = None;
+            for (k, w) in turn
+                .writes
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| w.slot == path)
+            {
+                let detail = detail
+                    .get_or_insert_with(|| self.engine.detail(turn.index).unwrap_or_default());
+                let Some(old) = detail.old.get(k).and_then(Option::as_ref) else {
                     if written.is_none() {
-                        written = Some((
-                            at,
-                            Written {
-                                path: w.slot.clone(),
-                                old: Some(old),
-                                new: w.value.clone(),
-                                at: w.source.and_then(|s| self.engine.place(s)),
-                            },
-                        ));
-                    } else {
-                        earlier.push(at);
+                        launched = Some(format!("{} at turn {}", w.value, turn.index));
+                        break 'turns;
                     }
+                    continue;
+                };
+                let by = self.cite(i, turn, detail).0;
+                if written.is_none() {
+                    written = Some((by, self.written(w, Some(old.clone()))));
+                } else {
+                    earlier.push(by);
                 }
             }
         }
@@ -637,6 +633,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             }
             let detail = self.engine.detail(turn.index).unwrap_or_default();
             let by = self.cite(k, turn, &detail).0;
+            let commit = commit(turn.verdict, detail.refusal);
             let (how, because) = if cancelled {
                 let next = turn.released.iter().find(|&&rt| {
                     self.books
@@ -644,8 +641,8 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                         .get(&rt)
                         .is_some_and(|(_, s)| s.target == target)
                 });
-                let why = match (turn.verdict, next) {
-                    (Verdict::CommitRefused | Verdict::AppRefused, _) => "a refused turn".into(),
+                let why = match (commit, next) {
+                    (Commit::Refused { .. }, _) => "a refused turn".into(),
                     (_, Some(next)) => format!("superseded by request {next}"),
                     _ if turns[k - 1].url != turn.url => {
                         format!("left the route {} for {}", turns[k - 1].url, turn.url)
@@ -654,7 +651,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 };
                 (How::Cancelled, why)
             } else {
-                match commit(turn.verdict, detail.refusal) {
+                match commit {
                     Commit::Door { verdict } => (How::RefusedAtDoor, verdict),
                     commit => (How::Completed, commit.to_string()),
                 }

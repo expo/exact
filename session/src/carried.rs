@@ -3,7 +3,7 @@
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
@@ -314,7 +314,8 @@ struct Wake {
     generation: u64,
     serial: u64,
     slots: HashMap<Ticket, Option<u64>>,
-    notices: VecDeque<(u64, Heard)>,
+    // A cancellation can remove any queued reply while holding the wake lock.
+    notices: BTreeMap<u64, Heard>,
     ended: bool,
     armed: bool,
     posted: bool,
@@ -326,9 +327,6 @@ impl Wake {
     fn compact(&mut self) {
         if self.slots.is_empty() && self.slots.capacity() > 256 {
             self.slots.shrink_to(64);
-        }
-        if self.notices.is_empty() && self.notices.capacity() > 64 {
-            self.notices.shrink_to(64);
         }
     }
 
@@ -382,7 +380,7 @@ impl Inbox {
             }
             let serial = wake.serial;
             wake.serial += 1;
-            wake.notices.push_back((serial, heard));
+            wake.notices.insert(serial, heard);
             self.available.notify_one();
             wake.post(false)
         };
@@ -400,7 +398,7 @@ impl Inbox {
                 .expect("carrier wake")
                 .0;
         }
-        let (_, heard) = wake.notices.pop_front()?;
+        let (_, heard) = wake.notices.pop_first()?;
         if let Heard::Answered(answer) = &heard {
             wake.slots.remove(&answer.key);
         }
@@ -410,10 +408,8 @@ impl Inbox {
 
     fn cancel(&self, key: Ticket) {
         let mut wake = self.lock();
-        if let Some(serial) = wake.slots.remove(&key).flatten() {
-            if let Ok(pos) = wake.notices.binary_search_by_key(&serial, |&(s, _)| s) {
-                wake.notices.remove(pos);
-            }
+        if let Some(Some(serial)) = wake.slots.remove(&key) {
+            wake.notices.remove(&serial);
         }
         wake.compact();
     }

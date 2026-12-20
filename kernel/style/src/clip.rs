@@ -112,7 +112,7 @@ impl ClipPath {
             Clip::Path(rule, commands) => (rule, commands),
         };
         use std::fmt::Write as _;
-        let mut text = String::with_capacity(18 + commands.len() * 24);
+        let mut text = String::with_capacity(18 + commands.len() * 10);
         text.push_str("path(");
         if *rule == FillRule::Evenodd {
             text.push_str("evenodd, ");

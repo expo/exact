@@ -79,25 +79,16 @@ impl Dimension {
 
 /// `<number>ch` or `<number>lh` in pixels, or `None` when the text is neither.
 pub fn parse(text: &str) -> Option<f32> {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    let mut end = bytes.len();
-    while start < end && matches!(bytes[start], b'\t' | b'\n' | 0x0c | b'\r' | b' ') {
-        start += 1;
-    }
-    while end > start && matches!(bytes[end - 1], b'\t' | b'\n' | 0x0c | b'\r' | b' ') {
-        end -= 1;
-    }
-    if end - start < 3 || (bytes[end - 1] | 0x20) != b'h' {
+    let text = text.trim_ascii();
+    let (number, unit) = text.split_at_checked(text.len().checked_sub(2)?)?;
+    let scale = if unit.eq_ignore_ascii_case("ch") {
+        COLUMN
+    } else if unit.eq_ignore_ascii_case("lh") {
+        ROW
+    } else {
         return None;
-    }
-    let scale = match bytes[end - 2] | 0x20 {
-        b'c' => COLUMN,
-        b'l' => ROW,
-        _ => return None,
     };
-    let n = super::parse_css_f32(&text[start..end - 2])?;
-    n.is_finite().then_some(n * scale)
+    Some(super::parse_css_f32(number)? * scale)
 }
 
 /// The row's value in pixels when `value` is in cells, refused where the row

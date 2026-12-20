@@ -80,29 +80,21 @@ impl Edit {
                 len,
             );
         }
-        let bb = before.as_bytes();
-        let ab = after.as_bytes();
-        let mut prefix_bytes = bb.iter().zip(ab).take_while(|(a, b)| a == b).count();
-        while prefix_bytes > 0
-            && (bb.get(prefix_bytes).is_some_and(|&b| (b & 0xC0) == 0x80)
-                || ab.get(prefix_bytes).is_some_and(|&b| (b & 0xC0) == 0x80))
-        {
-            prefix_bytes -= 1;
-        }
-        let rem_b = &bb[prefix_bytes..];
-        let rem_a = &ab[prefix_bytes..];
-        let mut suffix_bytes = rem_b
-            .iter()
-            .rev()
-            .zip(rem_a.iter().rev())
+        let shared = before
+            .bytes()
+            .zip(after.bytes())
             .take_while(|(a, b)| a == b)
             .count();
-        while suffix_bytes > 0 && (rem_b[rem_b.len() - suffix_bytes] & 0xC0) == 0x80 {
-            suffix_bytes -= 1;
-        }
+        let prefix_bytes = before.floor_char_boundary(shared);
+        let shared = before[prefix_bytes..]
+            .bytes()
+            .rev()
+            .zip(after[prefix_bytes..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mid_b_end = before.ceil_char_boundary(before.len() - shared);
+        let mid_a_end = after.len() - (before.len() - mid_b_end);
         let start = utf16_len(&before[..prefix_bytes]);
-        let mid_b_end = before.len() - suffix_bytes;
-        let mid_a_end = after.len() - suffix_bytes;
         let old_end = start.saturating_add(utf16_len(&before[prefix_bytes..mid_b_end]));
         let new_end = start.saturating_add(utf16_len(&after[prefix_bytes..mid_a_end]));
         let suffix_len = utf16_len(&before[mid_b_end..]);
@@ -145,46 +137,25 @@ impl Decorations {
     /// each range adjusted as the DOM adjusts a live `Range` across the one
     /// replacement between the two strings, until the app's next record.
     pub fn resolve(&self, value: &str) -> Resolved {
+        let provisional = self.value != value;
+        let mut spans = Vec::with_capacity(self.spans.len());
         if self.spans.is_empty() {
-            return Resolved {
-                provisional: self.value != value,
-                spans: Vec::new(),
-            };
-        }
-        if self.value == value {
-            let length = utf16_len(value);
-            let mut spans = Vec::with_capacity(self.spans.len());
-            for s in &self.spans {
-                if let Some(range) = s.range.clamped(length) {
-                    spans.push(Span {
-                        name: s.name.clone(),
-                        range,
-                    });
-                }
-            }
-            return Resolved {
-                provisional: false,
-                spans,
-            };
+            return Resolved { provisional, spans };
         }
         let (edit, old_length, length) = Edit::between_with_lengths(&self.value, value);
-        let mut spans = Vec::with_capacity(self.spans.len());
         for s in &self.spans {
-            if let Some(range) = s
-                .range
-                .clamped(old_length)
-                .and_then(|clamped| edit.range(clamped, length))
-            {
+            let mut range = s.range.clamped(old_length);
+            if provisional {
+                range = range.and_then(|r| edit.range(r, length));
+            }
+            if let Some(range) = range {
                 spans.push(Span {
                     name: s.name.clone(),
                     range,
                 });
             }
         }
-        Resolved {
-            provisional: true,
-            spans,
-        }
+        Resolved { provisional, spans }
     }
 }
 
@@ -192,6 +163,7 @@ fn utf16_len(value: &str) -> u32 {
     if value.is_ascii() {
         return value.len().min(u32::MAX as usize) as u32;
     }
+    // Each leading byte starts a code unit. Four-byte scalars need a second one.
     let mut units = 0usize;
     for &b in value.as_bytes() {
         units += usize::from((b & 0xC0) != 0x80) + usize::from(b >= 0xF0);
@@ -225,6 +197,7 @@ mod tests {
             ("abcdef", "abef", (2, 4, 2)),
             ("abcdef", "abXYZef", (2, 4, 5)),
             ("a😀z", "a😎z", (1, 3, 3)),
+            ("😀éz", "😀ũz", (2, 3, 3)),
             ("a😀z", "😀z", (0, 1, 0)),
             ("a😀z", "a😀😀z", (3, 3, 5)),
             ("aaa", "a", (1, 3, 1)),

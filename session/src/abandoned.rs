@@ -226,7 +226,6 @@ pub(crate) struct AbandonedStore {
     /// Fixed 64 KiB Bloom filter of exact evicted `(session, owner, kind, ticket, generation)`
     /// tuples so `StaleGeneration` enforcement stays O(1) in time and memory with zero disk I/O.
     evicted_holders: FixedBloom<HOLDER_BLOOM_WORDS>,
-    evicted_holder_count: u64,
     /// Fixed 16 KiB Bloom filters for `(ticket, generation)` and `ticket` rotated past 16 MiB.
     expired: TicketBlooms,
     /// Fixed 16 KiB Bloom filters for `(ticket, generation)` and `ticket` lost to spill I/O errors
@@ -255,7 +254,6 @@ impl AbandonedStore {
             ram_ring: VecDeque::new(),
             ram_by_ticket: HashMap::new(),
             evicted_holders: FixedBloom::default(),
-            evicted_holder_count: 0,
             expired: TicketBlooms::default(),
             lost: TicketBlooms::default(),
             spill_seq: 0,
@@ -317,20 +315,13 @@ impl AbandonedStore {
 
     /// Checks the fixed-size evicted holder filter in O(1) time with zero disk I/O.
     pub(crate) fn is_evicted_holder(&self, claimed: &CapabilityInfo) -> bool {
-        self.evicted_holder_count > 0 && self.evicted_holders.contains(&holder_key(claimed))
+        self.evicted_holders.contains(&holder_key(claimed))
     }
 
     /// Cold-path `why <ticket>[@<gen>]` lookup: RAM ring → disk spill ring → `ProvenanceExpired`.
     pub(crate) fn lookup_why(&self, ticket: Ticket, generation: Option<u64>) -> AbandonedLookup {
         if let Some(bucket) = self.ram_by_ticket.get(&ticket) {
-            let hit = match generation {
-                Some(gen) => bucket.get(gen),
-                None => bucket
-                    .get(bucket.newest)
-                    .or_else(|| bucket.rest.values().next_back())
-                    .or_else(|| bucket.first.as_ref().map(|(_, e)| e)),
-            };
-            if let Some(entry) = hit {
+            if let Some(entry) = bucket.get(generation.unwrap_or(bucket.newest)) {
                 return AbandonedLookup::Found(Box::new(entry.why.clone()));
             }
         }
@@ -397,11 +388,6 @@ impl AbandonedStore {
         self.expired.count
     }
 
-    fn record_lost_entry(&mut self, ticket: Ticket, generation: u64, seq: u64) {
-        self.last_lost_seq = self.last_lost_seq.max(seq);
-        self.lost.insert(ticket, generation);
-    }
-
     fn evict_oldest_from_ram(&mut self) {
         let Some((ticket, generation)) = self.ram_ring.pop_front() else {
             return;
@@ -422,19 +408,17 @@ impl AbandonedStore {
         };
         if bucket.first.is_none() && bucket.rest.is_empty() {
             occupied.remove();
-        } else if bucket.newest == generation {
-            if let Some(&(_, latest)) = self.ram_ring.iter().rev().find(|&&(t, _)| t == ticket) {
-                bucket.newest = latest;
-            }
+        } else {
+            // The FIFO can only evict the newest generation when it is the last one.
+            debug_assert_ne!(bucket.newest, generation);
         }
         self.evicted_holders.insert(&holder_key(&entry.capability));
-        self.evicted_holder_count = self.evicted_holder_count.saturating_add(1);
         self.spill_to_disk(&entry);
     }
 
     fn ensure_spill(&mut self) -> bool {
-        if self.spill.is_some() || self.spill_disabled {
-            return !self.spill_disabled;
+        if self.spill.is_some() {
+            return true;
         }
         let base = std::env::temp_dir();
         let pid = std::process::id();
@@ -474,7 +458,6 @@ impl AbandonedStore {
                 Err(_) => break,
             }
         }
-        self.spill_disabled = true;
         false
     }
 
@@ -581,9 +564,6 @@ impl AbandonedStore {
             let _ = file.set_len(prev_bytes);
             return Err(());
         }
-        if self.spill_buf.capacity() > 65_536 {
-            self.spill_buf = Vec::new();
-        }
         let seg = &mut self.segments[self.active_segment];
         seg.bytes += line_len;
         seg.count += 1;
@@ -591,36 +571,35 @@ impl AbandonedStore {
         Ok(())
     }
 
-    fn encode_spill_line(
-        &mut self,
-        cap: &CapabilityInfo,
-        why: Option<&api::Requested>,
-        seq: u64,
-    ) -> Result<(), ()> {
-        self.spill_buf.clear();
-        serde_json::to_writer(&mut self.spill_buf, &(cap, why, seq)).map_err(|_| ())?;
-        self.spill_buf.push(b'\n');
-        Ok(())
+    fn encode_spill_line(&mut self, entry: &Abandoned, half_cap: u64) -> Result<(), ()> {
+        // An oversized entry still needs a tombstone to supersede older generations.
+        for why in [Some(&entry.why), None] {
+            self.spill_buf.clear();
+            let record = (&entry.capability, why, self.spill_seq);
+            serde_json::to_writer(&mut self.spill_buf, &record).map_err(|_| ())?;
+            self.spill_buf.push(b'\n');
+            if self.spill_buf.len() as u64 <= half_cap {
+                return Ok(());
+            }
+        }
+        Err(())
     }
 
     fn spill_to_disk(&mut self, entry: &Abandoned) {
         let (ticket, generation) = (entry.capability.ticket, entry.capability.generation);
         self.spill_seq = self.spill_seq.saturating_add(1);
-        let seq = self.spill_seq;
-        let half_cap = (self.disk_cap_bytes / 2).max(1);
-        let encoded = self
-            .encode_spill_line(&entry.capability, Some(&entry.why), seq)
-            .is_ok()
-            && ((self.spill_buf.len() as u64) <= half_cap
-                || (self.encode_spill_line(&entry.capability, None, seq).is_ok()
-                    && (self.spill_buf.len() as u64) <= half_cap));
-        if !encoded || !self.ensure_spill() {
-            self.record_lost_entry(ticket, generation, seq);
-            return;
+        let half_cap = self.disk_cap_bytes / 2;
+        let encoded = !self.spill_disabled && self.encode_spill_line(entry, half_cap).is_ok();
+        if encoded {
+            self.spill_disabled =
+                !self.ensure_spill() || self.append_spill(half_cap, ticket, generation).is_err();
         }
-        if self.append_spill(half_cap, ticket, generation).is_err() {
-            self.spill_disabled = true;
-            self.record_lost_entry(ticket, generation, seq);
+        if !encoded || self.spill_disabled {
+            self.last_lost_seq = self.spill_seq;
+            self.lost.insert(ticket, generation);
+        }
+        if self.spill_buf.capacity() > 64 * 1024 {
+            self.spill_buf = Vec::new();
         }
     }
 
@@ -661,11 +640,7 @@ impl AbandonedStore {
             }
         }
         let (older_error, newer_error) = (failed[older], failed[newer]);
-        // Accept a match only when its segment decoded completely without error and,
-        // if matched in the older segment while the newer segment errored, retained
-        // metadata proves the newer segment cannot contain a superseding record.
-        let matched_segment_errored = (best_segment == Some(newer) && newer_error)
-            || (best_segment == Some(older) && older_error);
+        // An unreadable newer segment can hide a replacement for the older match.
         let newer_may_supersede = best_segment == Some(older)
             && newer_error
             && match generation {
@@ -674,7 +649,7 @@ impl AbandonedStore {
                     .pairs
                     .contains(&expired_pair_key(ticket, gen)),
             };
-        if best.is_some() && (matched_segment_errored || newer_may_supersede) {
+        if newer_may_supersede {
             return SpillScan::Error;
         }
         match best {
@@ -861,6 +836,16 @@ mod tests {
             store.lookup_why(7, Some(2)),
             AbandonedLookup::SpillUnreadable
         );
+    }
+
+    #[test]
+    fn a_failed_spill_releases_its_large_buffer() {
+        let mut store = AbandonedStore::new(1, 2);
+        store.insert(make_entry(7, 1, &"x".repeat(128 * 1024)));
+        store.insert(make_entry(8, 1, "next"));
+        assert_eq!(store.lookup_why(7, None), AbandonedLookup::SpillUnreadable);
+        let retained = store.spill_buf.capacity();
+        assert!(retained <= 64 * 1024, "retained {retained} bytes");
     }
 
     #[test]

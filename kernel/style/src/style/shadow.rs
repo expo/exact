@@ -197,88 +197,28 @@ fn one_shadow(text: &str) -> Result<BoxShadow, &'static str> {
 }
 
 /// A stray closing parenthesis in a shadow leaves subsequent separators at the top level.
-struct ShadowParts<'a> {
-    text: &'a str,
-    pos: usize,
-    sep: u8,
-    done: bool,
-}
-
-impl<'a> Iterator for ShadowParts<'a> {
-    type Item = &'a str;
-
-    fn next(&mut self) -> Option<&'a str> {
-        if self.done {
-            return None;
-        }
-        let bytes = self.text.as_bytes();
-        let start = self.pos;
+fn shadow_parts(text: &str, sep: u8) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let text = rest.take()?;
         let mut depth = 0usize;
-        let mut i = start;
-        while i < bytes.len() {
-            match bytes[i] {
+        for (i, b) in text.bytes().enumerate() {
+            match b {
                 b'(' => depth += 1,
                 b')' => depth = depth.saturating_sub(1),
-                b if depth == 0 && b == self.sep => {
-                    self.pos = i + 1;
-                    return Some(&self.text[start..i]);
+                _ if depth == 0 && (b == sep || (sep == b' ' && b.is_ascii_whitespace())) => {
+                    rest = Some(&text[i + 1..]);
+                    return Some(&text[..i]);
                 }
                 _ => {}
             }
-            i += 1;
         }
-        self.done = true;
-        Some(&self.text[start..])
-    }
+        Some(text)
+    })
 }
 
-struct ShadowTokens<'a> {
-    text: &'a str,
-    pos: usize,
-}
-
-impl<'a> Iterator for ShadowTokens<'a> {
-    type Item = &'a str;
-
-    fn next(&mut self) -> Option<&'a str> {
-        let bytes = self.text.as_bytes();
-        while self.pos < bytes.len() && bytes[self.pos].is_ascii_whitespace() {
-            self.pos += 1;
-        }
-        if self.pos >= bytes.len() {
-            return None;
-        }
-        let start = self.pos;
-        let mut depth = 0usize;
-        let mut i = start;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b if depth == 0 && b.is_ascii_whitespace() => {
-                    self.pos = i + 1;
-                    return Some(&self.text[start..i]);
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        self.pos = bytes.len();
-        Some(&self.text[start..])
-    }
-}
-
-fn shadow_parts(text: &str, sep: u8) -> ShadowParts<'_> {
-    ShadowParts {
-        text,
-        pos: 0,
-        sep,
-        done: false,
-    }
-}
-
-fn shadow_tokens(text: &str) -> ShadowTokens<'_> {
-    ShadowTokens { text, pos: 0 }
+fn shadow_tokens(text: &str) -> impl Iterator<Item = &str> {
+    shadow_parts(text, b' ').filter(|word| !word.is_empty())
 }
 
 /// CSS `text-shadow`: `none`, or one shadow under the node's glyphs and
