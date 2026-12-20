@@ -51,7 +51,7 @@ extension ExactWindow {
 @main
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   private var window: ExactWindow?
-  var sessionView: SessionView?
+  private var sessionView: SessionView?
   private(set) var started = false
   private var launchParts = MacLaunchParts()
   var retiringSessions: [ObjectIdentifier: SessionView] = [:]
@@ -237,4 +237,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
 
 @inline(__always) private func macLaunchLocation<T: NSObject>(_ app: T, _ raw: String) -> String {
   raw
+}
+
+extension ExactMacAppDelegate {
+  func replacePrimarySession(_ view: SessionView) { sessionView = view }
 }

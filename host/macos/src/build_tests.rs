@@ -824,7 +824,7 @@ precondition(!allows(id, app, app))
     .unwrap();
     let probe = dir.path().join("probe");
     let compiled = std::process::Command::new("xcrun")
-        .args(["swiftc", "swift/AccountSigning.swift"])
+        .args(["swiftc", "../../apple/auth/swift/AccountSigning.swift"])
         .arg(main)
         .arg("-o")
         .arg(&probe)
@@ -852,7 +852,7 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
     assert!(Command::new("xcrun")
         .args([
             "swiftc",
-            "swift/AccountStartup.swift",
+            "../../apple/account-origin/swift/AccountStartup.swift",
             "tests/AccountMount.swift",
             "-Xlinker",
             "-sectcreate",

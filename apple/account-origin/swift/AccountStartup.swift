@@ -41,7 +41,7 @@ enum MacAccountStartup {
       window.contentView = next
       window.sessionView = next
       window.initialFirstResponder = next
-      app.sessionView = next
+      app.replacePrimarySession(next)
       next.isWindowKey = window.isKeyWindow
       if let raw { next.mountPreparedOriginSession(raw) }
     }

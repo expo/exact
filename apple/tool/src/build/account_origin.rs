@@ -99,16 +99,37 @@ pub(super) fn unsupported(plan: &exact_plan::Plan) -> Vec<&'static str> {
 
 #[derive(Clone, Debug)]
 pub struct Account {
-    pub callback: String,
+    callback: String,
     pub(super) record: String,
 }
 
+pub const ACCOUNT_SIGNING_REMEDY: &str =
+    "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group.";
+
 impl Account {
-    pub fn appkit_links(&self, header: &mut String, swift: &mut String) {
+    pub fn callback_scheme(&self) -> &str {
+        self.callback.split_once(':').expect("validated callback").0
+    }
+
+    pub fn appkit_sources(&self, sources: &mut Vec<PathBuf>) {
+        let unit = root().join("apple/account-origin/swift");
+        sources.push(unit.join("AccountStartup.swift"));
+        sources.push(unit.join("AccountOriginHost.swift"));
+        sources.push(root().join("apple/auth/swift/AuthHost.swift"));
+    }
+
+    pub(super) fn appkit_links(&self, header: &mut String, swift: &mut String) {
         *header += C_HEADER;
         *header += super::auth::C_HEADER;
         *swift += &super::auth::hooks(&self.callback);
         *swift += &hooks(&self.record);
+        *swift += include_str!("../../../auth/swift/AccountSigning.swift");
+        *swift += &format!("let macAccountSigningRemedy = {ACCOUNT_SIGNING_REMEDY:?}\n");
+        *swift += r#"let exact_session_identifiers = exact_account_view_identifiers
+let queryAppScrollQuiet = exact_account_view_scroll_quiet
+let setAppScrollInteractive = exact_account_view_scroll_interactive
+@MainActor func startAppOriginSession(_ host: SessionView) { MacAccountStartup.begin(in: host) }
+"#;
     }
 }
 

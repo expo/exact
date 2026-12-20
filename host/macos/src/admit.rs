@@ -39,7 +39,9 @@ pub(crate) fn collection_product(
     let selected = select_for_plan(plan, &config, false);
     let name = &collection.declaration().name;
     if dir.join("app.ibc").is_file() {
-        return Err(format!("Remove bundled `app.ibc` from the macOS account collection `{name}`."));
+        return Err(format!(
+            "Remove bundled `app.ibc` from the macOS account collection `{name}`."
+        ));
     }
     if selected.multi_window
         || selected.workspace

@@ -50,6 +50,7 @@ include!("build/archive_recipes.rs");
 
 pub mod account_origin;
 mod ahap;
+pub mod appkit;
 mod auth;
 mod canvas;
 pub mod clipboard;

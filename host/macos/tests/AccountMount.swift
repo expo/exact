@@ -4,7 +4,8 @@ import AppKit
 // through the second mount so relying on deinit to retire its editor fails this check.
 @main @MainActor
 final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
-  var sessionView: SessionView?
+  private var sessionView: SessionView?
+  func replacePrimarySession(_ view: SessionView) { sessionView = view }
 
   static func main() {
     let app = NSApplication.shared

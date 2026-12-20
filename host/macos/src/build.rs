@@ -18,7 +18,7 @@ use crate::{
 };
 use exact_apple_tool::{
     build::{
-        account_origin::Account,
+        account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
         build_target_core_archive, build_target_dynamic_core_archive,
         build_target_origin_archive_with_options, build_target_world_archive_with_options,
         compile_macos_release, core_archive_recipe, delivery, link_swift_product,
@@ -54,7 +54,7 @@ pub const HOST_SOURCES: &[&str] = &[
 /// Compile `app_dir/app.contract`, returning either an ordinary plan or a local-first Origin
 /// collection envelope (`apps/notes/fixtures/local`, `LLP 1172.026.006`).
 pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Vec<u8>>), String> {
-    let (plan, _, envelope, _) = compile_mapped_app(app_dir, None)?;
+    let (plan, _, envelope, _) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
     let bytes = plan.encode();
     Ok((plan, bytes, envelope))
 }
@@ -62,13 +62,13 @@ pub fn compile_app_or_origin(app_dir: &Path) -> Result<(Plan, Vec<u8>, Option<Ve
 fn compile_mapped_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), String> {
+) -> Result<(Plan, contract::SourceMap, Option<Vec<u8>>, Option<Account>), BuildError> {
     let entry = app_dir.join("app.contract");
     if !entry.is_file() {
-        return Err(format!(
+        return Err(BuildError::Admission(format!(
             "missing {}; run `exact build macos` in a Contract app directory",
             entry.display()
-        ));
+        )));
     }
     let mut session = contract::CompileSession::new();
     let compile = |session: &mut contract::CompileSession| {
@@ -81,16 +81,25 @@ fn compile_mapped_app(
     } else {
         compile(&mut session)
     };
-    match result.map_err(|errors| contract::format_compile_errors(&errors))? {
+    match result
+        .map_err(|errors| BuildError::Admission(contract::format_compile_errors(&errors)))?
+    {
         contract::PortCompiled::Ordinary(plan, map) => Ok((plan, map, None, None)),
         contract::PortCompiled::Collection(coll) => {
-            let account = crate::admit::collection_product(&coll)?;
-            Ok((
-                coll.plan.into_plan(),
-                coll.map,
-                Some(coll.envelope),
-                account,
-            ))
+            let account = crate::admit::collection_product(&coll);
+            let plan = coll.plan.into_plan();
+            match account {
+                Ok(account) => Ok((plan, coll.map, Some(coll.envelope), account)),
+                Err(message) => Err(BuildError::Presentation(Box::new(PresentationFailure {
+                    plan,
+                    map: coll.map,
+                    refusals: vec![crate::MacosAdmissionRefusal {
+                        key: Some("host.macos.collection".into()),
+                        message,
+                        ..Default::default()
+                    }],
+                }))),
+            }
         }
     }
 }
@@ -188,7 +197,6 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (chrome, "Chrome"),
         (s.field, "DragDrop"),
         (s.origin && s.account.is_none(), "OriginStartup"),
-        (s.account.is_some(), "AccountStartup"),
         (s.video, "VideoView"),
         (s.video_controls, "VideoControls"),
         (s.worlds, "WorldView"),
@@ -206,12 +214,10 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             sources.push(dir.join(format!("{name}.swift")));
         }
     }
+    if let Some(account) = &s.account {
+        account.appkit_sources(&mut sources);
+    }
     for (enabled, path) in [
-        (
-            s.account.is_some(),
-            "apple/account-origin/swift/AccountOriginHost.swift",
-        ),
-        (s.account.is_some(), "apple/auth/swift/AuthHost.swift"),
         (s.native_views, "apple/native-views/NativeViewHost.swift"),
         (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
         (s.tier2, "apple/selection/GlyphLayout.swift"),
@@ -382,11 +388,7 @@ impl PresentedApp {
         config.url_schemes = self.packages.url_schemes();
         if let Some(account) = &self.account {
             config.worker_engine = false;
-            let (scheme, _) = account
-                .callback
-                .split_once(':')
-                .expect("validated callback");
-            config.url_schemes.push(scheme.into());
+            config.url_schemes.push(account.callback_scheme().into());
         }
         let mut selected = select::select_with_modules(
             &self.plan,
@@ -471,8 +473,7 @@ fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
 ) -> Result<PresentedApp, BuildError> {
-    let (plan, map, envelope, account) =
-        compile_mapped_app(app_dir, inputs).map_err(BuildError::Admission)?;
+    let (plan, map, envelope, account) = compile_mapped_app(app_dir, inputs)?;
     let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     if !refusals.is_empty() {
         return Err(BuildError::Presentation(Box::new(PresentationFailure {
@@ -498,9 +499,6 @@ impl From<String> for BuildError {
         Self::Tool(message)
     }
 }
-
-pub(crate) const ACCOUNT_SIGNING_REMEDY: &str =
-    "Sign-in unavailable. Sign the app with a provisioning profile for its own Keychain access group.";
 
 /// Compile and check all requested products in one private generation.
 pub fn build_artifacts(

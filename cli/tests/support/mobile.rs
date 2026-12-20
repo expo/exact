@@ -556,11 +556,17 @@ fn seeded_account_typescript_call_selects_the_host_product() {
         ("app.ts", b"export function heading() { return 'Notes' }"),
     ];
     assert_eq!(super::run("exact check", files).0.verdict, Verdict::Pass);
-    let (mac, dir) = super::run("exact check macos", files);
-    let why = exact_macos::build::compile_app_or_origin(&dir.0).unwrap_err();
-    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    let (mac, _) = super::run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Findings, "{:?}", mac.findings);
-    assert_eq!(mac.findings[0].message, why);
+    let why = &mac.findings[0].message;
+    assert!(why.contains("Remove delivery.json, app.ts"), "{why}");
+    if cfg!(target_os = "macos") {
+        let (build, dir) = super::run("exact build macos --unsigned", files);
+        assert_eq!(build.verdict, Verdict::Findings, "{build:?}");
+        assert_eq!(&build.findings[0].message, why);
+        assert_eq!(build.findings[0].range, mac.findings[0].range);
+        assert!(!dir.0.join(".exact/build/macos").exists());
+    }
     let range = mac.findings[0].range.as_ref().unwrap();
     assert_eq!(range.file, "app.contract");
     assert!(source[range.start..].starts_with("collection notes"));
