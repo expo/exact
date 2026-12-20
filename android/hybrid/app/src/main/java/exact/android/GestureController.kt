@@ -835,7 +835,6 @@ class GestureController(
                 activePointerIds.remove(pid)
                 val nowS = nowSeconds()
                 stepPointer(pid, PHASE_UP, event.getX(idx), event.getY(idx), nowS, EMPTY_LONGS)
-                drainCommits()
                 sampleAllNow(nowS)
                 ensureAnimating()
                 return if (gestureRecognized) TouchDecision.CLAIMED else TouchDecision.PASS_THROUGH
@@ -858,7 +857,6 @@ class GestureController(
                 val idx = event.actionIndex
                 val pid = event.getPointerId(idx)
                 stepPointer(pid, PHASE_UP, event.getX(idx), event.getY(idx), nowS, EMPTY_LONGS)
-                drainCommits()
                 sampleAllNow(nowS)
                 ensureAnimating()
                 resetTouchState()

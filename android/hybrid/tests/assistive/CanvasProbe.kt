@@ -257,16 +257,23 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     scene.editableIds.add(2)
     val presses = mutableListOf<Int>()
-    var held = 0
-    val footer = SceneNode(3).apply {
-        flags = FLAG_PRESSABLE
-        kind = KIND_PRESSABLE
+    val holds = mutableListOf<Int>()
+    val row = SceneNode(3).apply {
         width = 300f
         height = 96f
         y = port.height
+        children = intArrayOf(4)
+    }
+    val footer = SceneNode(4).apply {
+        parentId = row.id
+        flags = FLAG_PRESSABLE
+        kind = KIND_PRESSABLE
+        width = row.width
+        height = row.height
         bgColor = android.graphics.Color.BLACK
     }
-    scene.nodes[3] = footer
+    scene.nodes[row.id] = row
+    scene.nodes[footer.id] = footer
     var dragged = 0
     var dismissals = 0
     val card = if (sheet) {
@@ -290,7 +297,10 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
         ExactVectorRenderer(context.assets), ExactThemeState(),
         onPress = { _, id, _ -> presses.add(id) },
         onScrollReport = { _, _ -> },
-        onGestureCommit = { _, id, _, _, _ -> held = id },
+        onGestureCommit = { _, id, _, kind, _ ->
+            check(kind == 15)
+            holds.add(id)
+        },
         onLocalScroll = { fields.sync(false) },
     )
     content.addView(canvas)
@@ -380,7 +390,7 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     drag(64)
     check(abs(port.scrollY) < 1f)
     port.height = 200f
-    footer.y = port.height
+    row.y = port.height
     scene.revision++
     fields.sync(false)
     layout()
@@ -389,22 +399,25 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     drag(32)
     check(abs(port.scrollY - 76f) < 1f) { "Focus overrode a later drag" }
-    fun tap(travel: Int, hold: Boolean = false) = with(Stroke(px(248).toFloat())) {
+    fun tap(travel: Int, hold: SceneNode? = null) = with(Stroke(px(248).toFloat())) {
         send(MotionEvent.ACTION_DOWN, 0, 0)
         send(MotionEvent.ACTION_MOVE, 10, px(travel), returnToStart = true)
-        if (hold) canvas.commitGesture(footer.id, 15, "")
+        if (hold != null) canvas.commitGesture(hold.id, 15, "")
         send(MotionEvent.ACTION_UP, 20, 0)
     }
     tap(32)
     check(presses.isEmpty()) { "A move out and back in one batch pressed the footer" }
-    tap(1, hold = true)
-    check(held == footer.id && presses.isEmpty()) { "A long press must reach the footer without a tap" }
+    tap(1, hold = footer)
+    tap(1, hold = row)
+    check(holds == listOf(footer.id, row.id) && presses.isEmpty()) {
+        "Holding the footer and its row delivered holds $holds and taps $presses"
+    }
     tap(1)
     check(presses == listOf(footer.id))
 
     // Half of the editor crosses a fixed header. Only the native view paints green.
     port.y = 56f
-    footer.y = port.y + port.height
+    row.y = port.y + port.height
     scene.nodes.getValue(2).y = 16f
     port.scrollY = 40f
     fields.sync(false)
