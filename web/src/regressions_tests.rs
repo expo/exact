@@ -1,7 +1,7 @@
 use super::*;
 use exact_op::Verdict;
 
-pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
+pub(crate) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
     std::fs::create_dir(&app).unwrap();
@@ -20,7 +20,7 @@ pub(super) fn fixture(source: &str) -> (tempfile::TempDir, Build) {
     (temp, request)
 }
 
-fn refused(request: &Build, feature: &str) -> Diagnostic {
+pub(crate) fn refused(request: &Build, feature: &str) -> Diagnostic {
     let result = build(request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = result.findings.into_iter().next().unwrap();

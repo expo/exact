@@ -592,8 +592,11 @@ them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
 The publisher keeps up to 16 distinct numeric stops for a bound length.
-Offsets, box dimensions, flex basis, flex factors and scale can also read
-continuous numbers. Offsets and scale allow negative values. Sizes and flex
+Offsets, box dimensions, flex basis, flex factors, scale, line height
+(unitless or `` `${n}px` ``) and SVG `x`, `y`, `rx`, `ry`, `cx`, `cy` and `r`
+can also read continuous numbers, as can `` aspect-ratio=`${w} / ${h}` `` and
+`` transform-origin=`${x}px ${y}px` ``. Offsets, scale, SVG positions and
+transform origins allow negative values. Sizes, radii, ratios and flex
 factors must be nonnegative. Each number must be finite. A length may also
 interpolate a number followed by a fixed `px` or `%` unit. For example,
 `width=pct(progress)` can use a function that returns `` `${round(progress)}%` ``.

@@ -55,6 +55,7 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | FlexShrink
             | Order
             | Rotate
+            | LineHeight
             | FontSize
             | ColumnGap
             | RowGap
@@ -64,6 +65,15 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
             | BorderRadiusBottomRight
             | Scale
             | Translate
+            | TransformOrigin
+            | AspectRatio
+            | X
+            | Y
+            | Rx
+            | Ry
+            | Cx
+            | Cy
+            | R
             | GridTemplateColumns
             | GridTemplateRows
     )

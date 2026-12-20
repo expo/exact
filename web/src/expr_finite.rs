@@ -128,7 +128,10 @@ fn numeric_css(
     let prop = crate::projection::styles::css_name(id);
     let checked = |js: &str, signed: bool| checked_number(js, prop, signed);
     let mut css = format!("'{prop}:'");
-    let length_template = value.template.as_deref().filter(|_| length);
+    let length_template = value
+        .template
+        .as_deref()
+        .filter(|t| length || id == LineHeight && t.shape == "#px");
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
@@ -140,10 +143,15 @@ fn numeric_css(
             .iter()
             .any(|prefix| t.shape.starts_with(prefix))
     });
-    if math || matches!(id, Translate | GridTemplateColumns | GridTemplateRows) {
+    if math
+        || matches!(
+            id,
+            Translate | TransformOrigin | AspectRatio | GridTemplateColumns | GridTemplateRows
+        )
+    {
         let error = || format!("{prop} needs numeric slots in a fixed template");
         let template = value.template.as_ref().ok_or_else(error)?;
-        let signed = id == Translate;
+        let signed = matches!(id, Translate | TransformOrigin);
         let valid = |number: &str| {
             number == "#"
                 || number
@@ -154,7 +162,13 @@ fn numeric_css(
         let shape = template.shape.as_str();
         let parts = shape.split_ascii_whitespace().collect::<Vec<_>>();
         let accepted = match id {
-            Translate => (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s)),
+            Translate | TransformOrigin => {
+                (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s))
+            }
+            AspectRatio => match parts.as_slice() {
+                [width] | [width, "/", _] => valid(width) && parts.last().is_some_and(|s| valid(s)),
+                _ => false,
+            },
             _ => {
                 (1..=16).contains(&parts.len())
                     && parts
@@ -193,8 +207,10 @@ fn numeric_css(
         }
         Ok(format!("({css}+';')"))
     } else {
-        let signed = matches!(id, Left | Right | Top | Bottom | Scale | Order | Rotate)
-            || crate::bindings::styles::margin(id);
+        let signed = matches!(
+            id,
+            Left | Right | Top | Bottom | Scale | Order | Rotate | X | Y | Cx | Cy
+        ) || crate::bindings::styles::margin(id);
         let (number, unit) = match length_template {
             Some(template) => {
                 let unit = match template.shape.as_str() {
@@ -212,7 +228,10 @@ fn numeric_css(
                 };
                 (template.slots[0].as_str(), unit)
             }
-            _ if matches!(id, FlexGrow | FlexShrink | Scale | Order) => (value.js.as_str(), ""),
+            // A bare line height multiplies the font size, as the runner reads it.
+            _ if matches!(id, FlexGrow | FlexShrink | Scale | Order | LineHeight) => {
+                (value.js.as_str(), "")
+            }
             _ if id == Rotate => (value.js.as_str(), "deg"),
             _ => (value.js.as_str(), "px"),
         };
