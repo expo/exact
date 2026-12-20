@@ -533,7 +533,8 @@ fn app_sources_bundle_app_ts_without_unused_exports() {
   source ping() -> string:
     get "/ping"
 "#;
-    fs::write(entry, format!("{api}{source}")).unwrap();
+    let source = format!("{api}{source}");
+    fs::write(&entry, &source).unwrap();
     fs::write(
         app.join("app.json"),
         r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"],"env":["TEST_COUNT_LETTER","TEST_API_BASE"]}"#,
@@ -565,44 +566,30 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         "export const letter = () => import.meta.env.TEST_COUNT_LETTER ?? 'LAZY_CHUNK_MARKER'",
     )
     .unwrap();
-    let out = temp.path().join("out");
+    let options = |name: &str| Build {
+        app: app.clone(),
+        out: temp.path().join(name),
+        development: true,
+        fragment: None,
+    };
     let mut session = crate::DevSession::default();
-    let mut rebuild = |out: &Path| {
-        let options = Build {
-            app: app.clone(),
-            out: out.to_owned(),
-            development: true,
-            fragment: None,
-        };
+    let mut rebuild = |name, builds| {
+        let options = options(name);
         let (result, paths) = session.build_observed(&options);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let index = fs::read_to_string(out.join("exact-app-modules/index.mjs")).unwrap();
+        assert_eq!(session.bundle_builds(), builds);
+        let index = fs::read_to_string(options.out.join("exact-app-modules/index.mjs")).unwrap();
         (paths, index)
     };
-    let (paths, first) = rebuild(&out);
-    // An edit that keeps an input's length and modification time reuses the
-    // session's bundle; a new modification time bundles the edit.
-    let count = app.join("count.ts");
-    let stamp = fs::metadata(&count).unwrap().modified().unwrap();
-    let edited = fs::read_to_string(&count).unwrap().replace("- 1", "- 2");
-    fs::write(&count, edited).unwrap();
-    let file = fs::File::options().write(true).open(&count).unwrap();
-    file.set_modified(stamp).unwrap();
-    let (again, reused) = rebuild(&temp.path().join("again"));
-    assert_eq!((&again, &reused), (&paths, &first));
-    file.set_modified(stamp + std::time::Duration::from_secs(1))
-        .unwrap();
-    let (_, changed) = rebuild(&temp.path().join("edited"));
-    assert!(first.contains("-1") && changed.contains("-2"), "{changed}");
-    let app = app.canonicalize().unwrap();
+    let (paths, index) = rebuild("out", 1);
+    let root = app.canonicalize().unwrap();
     for input in ["app.ts", "count.ts", "letter.ts", ".env", ".env.local"] {
         assert!(
-            paths.contains(&app.join(input)),
+            paths.contains(&root.join(input)),
             "missing watch for {input}"
         );
     }
-    let modules = out.join("exact-app-modules");
-    let index = fs::read_to_string(modules.join("index.mjs")).unwrap();
+    let modules = temp.path().join("out/exact-app-modules");
     assert!(index.contains("countLetters") && index.contains("import("));
     let mut chunks = 0;
     for file in fs::read_dir(&modules).unwrap() {
@@ -616,6 +603,94 @@ export const unused = () => 'UNUSED_EXPORT_MARKER'"#,
         }
     }
     assert_eq!(chunks, 1);
+
+    fs::write(
+        &entry,
+        replace_one(&source, r#"h1 "Quiet page""#, r#"h1 "Home""#),
+    )
+    .unwrap();
+    let (again, reused) = rebuild("again", 1);
+    assert_eq!(again, paths);
+    assert_eq!(reused, index);
+
+    // A replacement can preserve both length and write time (LLP 1199 D4).
+    let count = app.join("count.ts");
+    let stamp = fs::metadata(&count).unwrap().modified().unwrap();
+    let replacement = temp.path().join("replacement");
+    let edited = fs::read_to_string(&count).unwrap().replace("- 1", "- 2");
+    fs::write(&replacement, edited).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    fs::rename(replacement, &count).unwrap();
+    let (_, changed) = rebuild("edited", 2);
+    assert!(index.contains("-1") && changed.contains("-2"), "{changed}");
+
+    fs::write(app.join(".env.local"), "TEST_COUNT_LETTER=b").unwrap();
+    let (_, configured) = rebuild("configured", 3);
+    assert_ne!(configured, changed, "the lazy chunk must change");
+
+    fs::write(&entry, replace_one(&source, "shape number", "shape string")).unwrap();
+    let (result, _) = session.build_observed(&options("invalid"));
+    assert_ne!(result.exit_code, 0);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("contract-ts-typecheck")),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[test]
+fn app_sources_watch_missing_packages_after_type_errors() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.exact.fixture.data","name":"Letter count"},"modules":["app-sources"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        "export { countLetters } from 'exact-fixture-letter-count'",
+    )
+    .unwrap();
+    let options = Build {
+        app: app.clone(),
+        out: temp.path().join("out"),
+        development: true,
+        fragment: None,
+    };
+    let mut session = crate::DevSession::default();
+    let (error, paths) = session.build_observed(&options);
+    assert_ne!(error.exit_code, 0);
+    assert!(
+        error
+            .findings
+            .iter()
+            .any(|d| d.message.contains("exact-fixture-letter-count")),
+        "{:?}",
+        error.findings
+    );
+    let package = app
+        .canonicalize()
+        .unwrap()
+        .join("node_modules/exact-fixture-letter-count");
+    assert!(paths.contains(&package), "missing watch for {package:?}");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("index.ts"),
+        "export function countLetters() { return 3 }",
+    )
+    .unwrap();
+    let (repaired, _) = session.build_observed(&options);
+    assert_eq!(repaired.exit_code, 0, "{:?}", repaired.findings);
 }
 
 #[test]
