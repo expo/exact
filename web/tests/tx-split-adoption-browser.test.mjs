@@ -578,21 +578,39 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // A direct visit adopts the published path. A link builds it with the Home writer.
+    // Exercise both the writer that starts without a symbol and the one that adopts it.
     for (const route of ['/', '/catalog']) {
       const {targetId, evaluate} = await openPage(route, true);
       try {
-        if (route === '/') {
-          await evaluate(`window.home = document; document.querySelector('[data-testid="nav-catalog"]').click()`);
+        const checkCatalog = async () => {
           await fixtureReady({evaluate}, 'Catalog', `location.pathname === '/catalog' && !!document.querySelector('[data-testid="sort-btn"]')`);
-          expect(await evaluate('window.home === document')).toBe(true);
+          const icon = await evaluate(`(() => {
+            const svg = document.querySelector('[aria-label="Refresh"]');
+            const path = svg?.querySelector('path');
+            return {svg: svg instanceof SVGSVGElement, artwork: path instanceof SVGPathElement && path.getTotalLength() > 0};
+          })()`);
+          expect(icon, route).toEqual({svg: true, artwork: true});
+        };
+        const checkHome = async () => {
+          await fixtureReady({evaluate}, 'Home', `location.pathname === '/' && !!document.querySelector('[data-testid="home-heading"]')`);
+          expect(await evaluate("document.querySelector('[aria-label=Refresh]')")).toBeNull();
+        };
+        await evaluate('window.initialDocument = document; true');
+        if (route === '/catalog') {
+          await checkCatalog();
+          await evaluate(`document.querySelector('[data-testid="nav-home"]').click()`);
+          await checkHome();
         }
-        const icon = await evaluate(`(() => {
-          const svg = document.querySelector('[aria-label="Refresh"]');
-          const path = svg?.querySelector('path');
-          return {svg: svg instanceof SVGSVGElement, artwork: path instanceof SVGPathElement && path.getTotalLength() > 0};
-        })()`);
-        expect(icon, route).toEqual({svg: true, artwork: true});
+        await evaluate(`document.querySelector('[data-testid="nav-catalog"]').click()`);
+        await checkCatalog();
+        await evaluate('history.back()');
+        await checkHome();
+        await evaluate('history.forward()');
+        await checkCatalog();
+        expect(await evaluate('window.initialDocument === document')).toBe(true);
+        await evaluate('location.reload()');
+        await fixtureReady({evaluate}, 'reloaded cart', `!window.initialDocument && document.querySelector('[data-testid="cart-badge"]')?.textContent === 'Bag (2)'`);
+        await checkCatalog();
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

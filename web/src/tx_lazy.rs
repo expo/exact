@@ -33,6 +33,7 @@ pub(crate) struct Boot {
     pub split: Option<usize>,
     pub launch: bool,
     pub rows: crate::projection::nodes::LiveRows,
+    pub writer: crate::region_tx::Writer,
     pub root: usize,
     pub remove: Option<usize>,
     pub tail_remove: Option<usize>,

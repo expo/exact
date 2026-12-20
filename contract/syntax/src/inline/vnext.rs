@@ -18,7 +18,7 @@ pub(super) fn inline_non_compiled_body_uses(
     called: &mut File,
     compiled: &BTreeSet<String>,
     sites: Option<&super::KeepSite<'_>>,
-    capture_callers: bool,
+    flags: (bool, super::Expansion),
 ) -> (BTreeMap<String, Vec<Instance>>, Vec<SyntaxError>) {
     let mut errors = Vec::new();
     let mut instances = BTreeMap::new();
@@ -35,8 +35,7 @@ pub(super) fn inline_non_compiled_body_uses(
         }
         let body = c.clone();
         let root = std::mem::replace(&mut called.components[0], body);
-        let (sub_ex, mut sub_err) =
-            expand_prepared(called, capture_callers, false, Some(compiled), sites);
+        let (sub_ex, mut sub_err) = expand_prepared(called, flags, Some(compiled), sites);
         called.components[0] = root;
         let c = &mut called.components[idx];
         if sub_err.is_empty()
@@ -198,7 +197,7 @@ pub(super) fn inline_compiled_use(
         parent: Some(ctx.instance),
         span: ctx.capture_callers.then_some(span),
     });
-    let args = args
+    let mut args: Vec<Attr> = args
         .iter()
         .map(|a| Attr {
             name: a.name.clone(),
@@ -207,6 +206,17 @@ pub(super) fn inline_compiled_use(
             written: a.written,
         })
         .collect();
+    if let Some(&i) = ctx.component_index.get(name) {
+        let c = &ctx.file.components[i];
+        super::use_node::bind_injects(c, span, ctx, true, |name, value| {
+            args.push(Attr {
+                name,
+                value,
+                span,
+                written: false,
+            });
+        });
+    }
     let children = if children.is_empty() {
         Vec::new()
     } else {

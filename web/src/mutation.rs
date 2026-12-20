@@ -525,7 +525,7 @@ pub(crate) fn script(
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
         let template = plan.facts.replies.transport(template, launch)?;
-        transaction_with_requests(
+        let runtime = transaction_with_requests(
             &template,
             local,
             launch,
@@ -538,7 +538,8 @@ pub(crate) fn script(
                 .then(|| crate::drawing::runtime(&plan.facts.drawings))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
-        )?
+        )?;
+        crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
     let focus = crate::commands::selected(plan).focus;
@@ -809,8 +810,15 @@ pub(crate) fn script(
             census.split_regions || plan.facts.tx_split,
             instances && !cold,
         )?;
-        js.push_str(&crate::leaf_updates::runtime(plan, bindings)?);
+        let bindings = crate::leaf_updates::runtime(plan, bindings)?;
+        if viewport_lists {
+            js.push_str(&crate::viewport_list::rollback(&bindings)?);
+        } else {
+            js.push_str(&bindings);
+        }
         runtime = crate::bindings::rollback(&runtime, plan.facts.cold_region.is_some())?;
+    } else if viewport_lists {
+        return Err("Retained viewport rows need a binding cache for rollback".into());
     }
     runtime = crate::app_data::esm::wire(plan, runtime, delivery)?;
     runtime = crate::web_keep::wire_runtime(plan, &kept_indices, routed, runtime, &mut head);
@@ -993,6 +1001,7 @@ pub(crate) fn script(
         .insert_str(0, crate::bindings::data_attr_step(plan));
     row_hooks.attrs.insert_str(0, guard);
     row_hooks.settle_cancelled_input = !routed;
+    row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.client_shell = plan.facts.route_options.client_shell;
@@ -1223,6 +1232,9 @@ pub(crate) fn script(
         )?;
     }
     js = crate::tx_opt::prune_dead_mutation_runtime(plan, development, delivery, cold_patch, js);
+    if plan.facts.tx_split {
+        page.boot.writer = crate::region_tx::Writer::record(&mut js);
+    }
     let mut tail_remove = None;
     if !remove_script
         && crate::routes::joined(plan)
@@ -1288,6 +1300,7 @@ pub(crate) fn script(
         js.push_str(remove);
     }
     if plan.facts.tx_split {
+        page.boot.writer.relative_to(js.len());
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();
@@ -1446,7 +1459,6 @@ pub(crate) fn script(
         script
     });
     activation.push_str(&js);
-    crate::admission::auth::runtime(plan, census.web_auth.as_ref(), &mut activation)?;
     #[cfg(test)]
     {
         let bytes = &census.publication_work.activation_bytes;

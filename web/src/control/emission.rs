@@ -49,6 +49,7 @@ pub(crate) fn routed_payload(index: u32, body: &str) -> String {
 
 pub(crate) struct RowHooks {
     pub attrs: String,
+    pub artwork: &'static str,
     pub record: String,
     pub binding: String,
     pub rebind: Option<String>,
@@ -91,6 +92,7 @@ impl Default for RowHooks {
     fn default() -> Self {
         Self {
             attrs: String::new(),
+            artwork: "",
             record: String::new(),
             binding: String::new(),
             rebind: None,
@@ -164,6 +166,7 @@ impl RowHooks {
                 ("input", input),
                 ("mount", self.mount),
                 ("attrs", &self.attrs),
+                ("artwork", self.artwork),
                 ("record", &self.record),
                 (
                     "native-view",

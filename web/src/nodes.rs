@@ -439,42 +439,52 @@ impl LiveRows {
         format!("$href({value})")
     }
 
-    // A kept subtree belongs only to the document that adopted it.
-    pub fn include(&mut self, other: Self) {
-        self.image |= other.image;
-        self.media |= other.media;
-        self.href |= other.href;
-        self.motion |= other.motion;
-        self.symbols |= other.symbols;
-        self.artwork |= other.artwork;
+    // A template can import a helper only if every opening session provides it.
+    pub fn common(self, other: Self) -> Self {
+        Self {
+            image: self.has_image() && other.has_image(),
+            media: self.media && other.media,
+            href: self.href && other.href,
+            motion: self.motion && other.motion,
+            symbols: self.symbols && other.symbols,
+            artwork: self.has_artwork() && other.has_artwork(),
+            kept: false,
+        }
+    }
+
+    fn has_image(self) -> bool {
+        self.image || self.symbols
     }
 
     pub fn has_artwork(self) -> bool {
         self.symbols || self.artwork
     }
 
-    pub fn helpers(self, plan: &crate::plan::Plan) -> String {
+    pub fn helpers(self, plan: &crate::plan::Plan, shared: Self, defer_art: bool) -> String {
         let mut helpers = String::new();
-        if self.symbols {
-            helpers.push_str(&super::props::artwork::runtime(plan));
+        if defer_art && self.has_artwork() {
+            helpers.push_str(super::props::artwork::METHODS);
         }
-        if self.symbols || self.image {
+        if self.symbols && !shared.symbols {
+            helpers.push_str(&super::props::artwork::runtime(plan, defer_art));
+        }
+        if self.has_image() && !shared.has_image() {
             helpers.push_str(&super::props::image_runtime(plan));
         }
-        if self.media {
+        if self.media && !shared.media {
             helpers.push_str(&super::props::media_runtime(plan));
         }
-        if self.href {
+        if self.href && !shared.href {
             helpers.push_str(&crate::sanitize::href_runtime_js(&[]));
         }
-        if self.motion {
+        if self.motion && !shared.motion {
             helpers.push_str(crate::motion::DYNAMIC_STYLE_HELPER_JS);
         }
         helpers
     }
 }
 
-/// Reserve the split writer’s hooks before combining it with authored expressions.
+/// Specialise the DOM writer before combining it with authored expressions.
 pub(crate) fn specialize(
     plan: &crate::plan::Plan,
     page: &mut super::Page,
@@ -482,11 +492,7 @@ pub(crate) fn specialize(
 ) -> Result<(), String> {
     runtime(plan, dom)?;
     page.boot.rows = plan.facts.live_rows.take();
-    page.row_helpers = if plan.facts.tx_split {
-        TX_HELPERS.to_owned()
-    } else {
-        page.boot.rows.helpers(plan)
-    };
+    page.row_helpers = page.boot.rows.helpers(plan, LiveRows::default(), false);
     Ok(())
 }
 
@@ -504,33 +510,43 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-// Split sessions fill these slots once the deferred templates have emitted their rows.
-// Authored text escapes '<' in both HTML and inline JavaScript.
-pub(crate) const TX_HELPERS: &str = "/*<tx.helpers>*/";
-pub(crate) const TX_ART: &str = "/*<tx.art>*/";
-pub(crate) const TX_SVG: &str = "/*<tx.svg>*/";
-pub(crate) const ART: &str = "if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}else ";
-pub(crate) const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
+const ART: &str = "else if(row.attrs['data-symbol']){if(node.innerHTML!==row.attrs['data-symbol'])node.innerHTML=row.attrs['data-symbol'];}";
+const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
+
+// Reserve the branch before focus guards and ranges rewrite child traversal.
+pub(crate) fn split_artwork(plan: &crate::plan::Plan) -> &'static str {
+    if !plan.facts.tx_split {
+        ""
+    } else if plan.facts.live_rows.borrow().has_artwork() {
+        ART
+    } else {
+        crate::region_tx::Writer::PAINT
+    }
+}
 
 pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), String> {
     let artwork = plan.facts.live_rows.borrow().has_artwork();
-    let split = plan.facts.tx_split;
-    if artwork || split {
-        let apply = if split { TX_ART } else { ART };
+    if artwork && !plan.facts.tx_split {
+        let children = "else patch(node,row.children);";
         hook(
             dom,
-            "else patch(node,row.children);",
-            &format!("else {apply}patch(node,row.children);"),
+            children,
+            &format!("{ART}{children}"),
             "symbol contents",
         )?;
     }
-    let svg = plan.view_nodes().any(|(_, n)| {
-        NodeType::from_wire(n.node_type)
-            .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)))
-    });
-    if svg || artwork || split {
+    let svg = artwork
+        || plan.view_nodes().any(|(_, n)| {
+            NodeType::from_wire(n.node_type)
+                .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)))
+        });
+    if svg || plan.facts.tx_split {
         let from = "document.createElement(row.tag)";
-        let create = if split && !svg { TX_SVG } else { CREATE_NS };
+        let create = if svg {
+            CREATE_NS
+        } else {
+            crate::region_tx::Writer::MAKE
+        };
         hook(dom, from, &format!("{create}{from}"), "SVG live projection")?;
     }
     let removes_attribute = |site, b: exact_plan::BindingsRow| match PropId::from_wire(b.id) {

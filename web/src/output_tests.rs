@@ -453,7 +453,7 @@ fn seeded_captions_do_not_select_startup_or_navigation_handlers() {
 }
 
 #[test]
-fn split_session_binds_the_row_helpers_of_deferred_routes() {
+fn split_templates_carry_their_own_row_helpers() {
     use std::fs;
     let source = r#"routes nav:
   home "/" render=build
@@ -475,6 +475,7 @@ component App:
       if top(nav).name == "home":
         column:
           button (alt ? "/*<tx.art>*/" : "Toggle") press=toggle
+          input focus=toggle aria-label="Field"
           text "PAD"
       elif top(nav).name == "catalog":
         column:
@@ -484,6 +485,7 @@ component App:
 "#;
     // Cross the split threshold with a single static row.
     let source = source.replace("PAD", &"x".repeat(1200));
+    let photo = r#"image (alt ? "/a.jpg" : "/b.jpg") alt="Photo""#;
     let live = r#"image (alt ? "symbol:icon.day" : "/photo.jpg") alt="Photo"
           video src=(alt ? "/a.mp4" : "/b.mp4")
           head canonical=(alt ? "/a" : "/b") image=(alt ? "/a.jpg" : "/b.jpg")
@@ -503,11 +505,7 @@ component App:
             &[][..],
         ),
         (r#"image "symbol:refresh" alt="Refresh""#, true, &[][..]),
-        (
-            r#"image (alt ? "/a.jpg" : "/b.jpg") alt="Photo""#,
-            false,
-            &["$image"][..],
-        ),
+        (photo, false, &["$image"][..]),
         (live, true, &names[..]),
     ] {
         let (_temp, mut request) = crate::regressions_tests::fixture(&source.replace("ROWS", rows));
@@ -541,25 +539,217 @@ component App:
         }
         assert!(!home.contains("Refresh"));
         assert!(home.contains(r"/*\u003ctx.art>*/"));
-        assert_eq!(
-            home.contains("document.createElementNS(row.ns,row.tag)"),
-            artwork
-        );
-        assert_eq!(
-            home.contains("node.innerHTML=row.attrs['data-symbol']"),
-            artwork
-        );
+        assert!(home.contains("function patchRows("));
+        assert!(!home.contains("document.createElementNS("));
+        assert!(!home.contains("innerHTML="));
+        assert_eq!(home.contains("row.make?.()"), artwork);
+        assert_eq!(home.contains("row.paint(node)"), artwork);
+        assert_eq!(catalog.contains("document.createElementNS("), artwork);
+        assert_eq!(catalog.contains("innerHTML="), artwork);
+        let fallback = read(regions["templates"]["notfound"].as_str().unwrap());
+        assert!(!fallback.contains("document.createElementNS("));
         for name in names {
+            let definition = format!("function {name}(");
+            assert!(!home.contains(name), "{name}");
+            assert!(!fallback.contains(name), "{name}");
             assert_eq!(
-                home.matches(&format!("function {name}(")).count(),
+                catalog.matches(&definition).count(),
                 usize::from(helpers.contains(&name)),
                 "{name}"
             );
-            if helpers.contains(&name) {
-                assert!(catalog.contains(&format!("{name}(")), "{name}");
-            }
         }
-        let missing = crate::chunk_api::missing_session_helpers(catalog, &names).unwrap();
+        let mut required = names.to_vec();
+        required.extend(["$art", "finite"]);
+        let missing = crate::chunk_api::missing_session_helpers(catalog, &required).unwrap();
         assert!(missing.is_empty(), "{missing:?}");
     }
+    // A helper bound in every opening document stays in the session context.
+    let shared = source.replace("ROWS", photo).replace(
+        "      if top(nav)",
+        &format!("      {photo}\n      if top(nav)"),
+    );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&shared);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let regions = site.regions.as_ref().unwrap();
+    let path = regions["templates"]["catalog"].as_str().unwrap();
+    let module = std::str::from_utf8(&site.files[path.trim_start_matches('/')]).unwrap();
+    assert!(module.contains("$image("));
+    assert!(!module.contains("function $image("));
+    assert!(
+        crate::chunk_api::missing_session_helpers(module, &["$image"])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn escaped_route_literals_are_checked_before_publication() {
+    let manifest =
+        r#"{"app":{"id":"test.paths","name":"Paths"},"web_routes":{"reserved_literals":true}}"#;
+    for pattern in [
+        "/%FF/:id",
+        "/%zz/:id",
+        "/a%2Fb/x",
+        "/a%2Fb/:id",
+        "/a%00b/:id",
+        "/a%5Cb/:id",
+    ] {
+        let source = format!(
+            r#"routes nav:
+  root "/"
+    first "{pattern}"
+component App:
+  view:
+    text top(nav).name
+"#
+        );
+        let (_dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 1, "{pattern}");
+        let message = &built.findings[0].message;
+        assert!(
+            message.contains("valid UTF-8 escapes") && message.contains(pattern),
+            "{message}"
+        );
+    }
+}
+
+fn check_publication(manifest: &serde_json::Value, source: &str, script: &str) {
+    let (dir, built) = crate::tests::build_app(&manifest.to_string(), source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        dir.path().join("out.json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let js = format!(
+        r#"
+import {{staticPublication}} from './serve/static-publication.mjs';
+import assert from 'node:assert/strict';
+const out={}, serve=staticPublication(out);
+{script}
+"#,
+        serde_json::json!(dir.path().join("out"))
+    );
+    let output = crate::tests::bun::run(&js);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn escaped_paths_agree_across_web_readers() {
+    let source = r#"routes nav:
+  root "/"
+    exact "/studio/search"
+    percent "/100%25/search"
+    search "/:ws/search"
+    plus "/%2B/:id/detail"
+    space "/a%20b/:id/detail"
+    unicode "/é/:id/detail"
+    colon "/%3Aname/:id/detail"
+component App:
+  view:
+    text top(nav).name
+"#;
+    let manifest = serde_json::json!({"app":{"id":"test.paths","name":"Paths"},"web_routes":{"reserved_literals":true}});
+    let compiled = contract::compile(source).unwrap();
+    let mut plan = crate::plan::Plan::new(&compiled);
+    crate::routes::codec::read_options(&mut plan, &manifest).unwrap();
+    let cases = [
+        ("/Studio/search", Some("search")),
+        ("/%73tudio/search", Some("exact")),
+        ("/studio/%73earch", Some("exact")),
+        ("/100%25/search", Some("percent")),
+        ("/100%2525/search", Some("search")),
+        ("/%31%30%30%25%32%35/%73%65%61%72%63%68", Some("search")),
+        ("/a%252Fb/search?ignored=%zz", Some("search")),
+        ("/%2B/x/detail", Some("plus")),
+        ("/%2b/x/detail", Some("plus")),
+        ("/+/x/detail", Some("plus")),
+        ("/a%20b/x/detail", Some("space")),
+        ("/A%20b/x/detail", None),
+        ("/%c3%a9/x/detail", Some("unicode")),
+        ("/%C3%89/x/detail", None),
+        ("/%3Aname/x/detail", Some("colon")),
+        ("/%3ANAME/x/detail", None),
+        ("/other/x/detail", None),
+        ("/%2E%2E/search", None),
+        ("/studio/%2e", None),
+        ("/studio%2Freports/search", None),
+        ("/studio%5Creports/search", None),
+        ("/a%00b/search", None),
+        ("/%FF/search", None),
+        ("/%zz/search", None),
+        ("/%/search", None),
+        ("/100%/search", None),
+    ];
+    for (url, owner) in cases {
+        let index = plan.route_pattern(url);
+        assert_eq!(index.map(|i| plan.str(plan.routes[i].name)), owner, "{url}");
+    }
+    let js = format!(
+        r#"
+import {{matchPattern}} from './serve/route-pattern.js';
+import {{readFileSync}} from 'node:fs';
+const rows=JSON.parse(readFileSync(out+'/routes.json')).filter(r=>!r.redirect);
+{}
+for(const [url,owner] of {}){{
+  let d;
+  try{{d=routeURL(url,true);}}
+  catch(e){{if(!['Type','Utf8','Escape','UnknownRoute'].includes(e.reason))throw e;}}
+  assert.equal(d?.row.name??null,owner,url);
+  if(d)assert.equal(routeURL(d.url).row,d.row,url);
+  const index=matchPattern(rows,url);
+  assert.equal(routeRows[index]?.name??null,owner,url);
+  const res=await serve(url);
+  assert.equal(res.status,owner?200:404,url);
+  if(owner)assert.equal(res.found.route,'/'+rows[index].document,url);
+}}
+const search=routeRows.find(r=>r.name==='search');
+assert.throws(()=>routePathname(search,{{ws:'100%'}}),e=>e.reason==='UnknownRoute');
+assert.equal(routeURL('/a%252Fb/search').params.ws,'a%2Fb');
+"#,
+        crate::routes::codec::emit_for_plan(&plan),
+        serde_json::json!(cases)
+    );
+    check_publication(&manifest, source, &js);
+}
+
+#[test]
+fn static_redirects_match_the_source_spelling_before_route_decoding() {
+    let source = r#"routes nav:
+  root "/" render=build:
+    home "/home" render=build
+    lit "/a%20b/x" render=build
+    item "/items/:id" render=request
+  redirect "/old%2Fpath" -> home
+  redirect "/old%5Cpath" -> home
+  redirect "/old%00path" -> home
+  redirect "/old%FF" -> home
+  redirect "/old%zz" -> home
+  redirect "/old%2Bpath" -> home
+  redirect "/old|path" -> home
+component App:
+  view:
+    text top(nav).name
+"#;
+    let manifest = serde_json::json!({"app":{"id":"test.paths","name":"Paths"}});
+    check_publication(
+        &manifest,
+        source,
+        r#"
+for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz',
+    '/old%2Bpath', '/old|path', '/old%7Cpath']) {
+  assert.deepEqual(await serve(path+'?from=old'), {status:302, redirect:'/home?from=old'}, path);
+}
+for (const path of ['/old%2fpath', '/old+path', '/old%2bpath', '/old%7cpath',
+    '/a/%2e%2e/old%2Fpath', '/a/%2e%2e/routes.json']) {
+  assert.equal((await serve(path)).status, 404, path);
+}
+assert.deepEqual(await serve('/%61%20%62/%78'), {status:308, redirect:'/a%20b/x'});
+"#,
+    );
 }
