@@ -93,3 +93,41 @@ fn layout_rules_are_emitted_only_for_uncovered_properties() {
         }
     }
 }
+
+// A row's role can change between heading and another role with its data.
+// The element keeps its tag and carries the live role and aria-level.
+#[test]
+fn a_resource_row_with_a_live_heading_role_keeps_role_and_level() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        support::hello().join("app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"type Row = {
+  id: string,
+  title: string,
+  head: bool,
+}
+source rows() -> Row[]:
+  url "https://fixture.example/rows"
+component App:
+  resource items = rows() as shape Row[] else empty()
+  view:
+    column:
+      for row in items key=row.id:
+        text row.title role=(row.head ? "heading" : "note") aria-level=2
+"#,
+    )
+    .unwrap();
+    let options = support::options(app.path(), &app.path().join("site"));
+    let result = exact_static_web::build(&options);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(
+        html.contains(r#"attrs:{role:(v[2]?"heading":"note"),'aria-level':2}"#),
+        "{html}"
+    );
+}

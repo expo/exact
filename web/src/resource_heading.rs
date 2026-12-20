@@ -32,11 +32,16 @@ pub(crate) fn heading_tag(
             _ if b.id == PropId::AccessibilityRole as u16 => {
                 let mut scope = scope.clone();
                 scope.finite_items = true;
-                crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
-                    Some(role) if role != "heading" => Ok(String::new()),
-                    _ => Err("A heading role needs constant heading metadata".into()),
-                })?;
-                continue;
+                let never_heading =
+                    crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
+                        Some(role) if role != "heading" => Ok(String::new()),
+                        _ => Err(String::new()),
+                    })
+                    .is_ok();
+                if never_heading {
+                    continue;
+                }
+                return Ok(None);
             }
             // Keep the authored role and live aria-level on the same element.
             _ => return Ok(None),
