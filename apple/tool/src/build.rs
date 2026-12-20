@@ -84,7 +84,7 @@ mod sdui;
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
-pub use world::{link_swift_product, world_surface_selector};
+pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
 pub(crate) mod button_metrics;
 mod captured_inputs;
@@ -265,9 +265,9 @@ fn build_at(
         .transpose()
         .map_err(|error| Failure::check(error.message))?;
     let launch_link = launch_link(&manifest.json)?;
-    let app_worlds = worlds(&manifest.json)?;
+    let (app_worlds, contact_surfaces) = check_worlds(app_dir, &manifest.json)
+        .map_err(|finding| Failure::Admission(vec![finding]))?;
     let default_world = app_worlds.keys().next().map_or("world", String::as_str);
-    let contact_surfaces = world::contact_surfaces(&manifest.json, &app_worlds)?;
     let Options {
         simulator,
         development,
@@ -386,6 +386,10 @@ fn build_at(
         (own.config.bar_menus, own.packages) = crate::admit::check_product(
             &compiled, app_dir, has_canvas, has_world, refusals, &check,
         )?;
+        if origin.as_ref().is_some_and(|o| o.account_files) {
+            own.account_files = true;
+            own.packages = Default::default();
+        }
         own.configure_plan_providers(
             &compiled.0,
             &manifest.json,
@@ -613,7 +617,8 @@ fn build_at(
             sources.push(root().join("apple/tool/tests/navigation/LateScroll.swift"));
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
-        let companion = !canvas && !own.is_core() && !account_images && (images || vectors);
+        let account = origin.as_ref().is_some_and(|o| o.account.is_some());
+        let companion = !canvas && !own.is_core() && !account && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, is_resident, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -714,6 +719,8 @@ fn build_at(
         native_hints |= main_thread_host
             || crate::selection::native_hints(&plan)
             || markdown
+            || reloadable
+            || exact_core_link::plan_uses_button_face(&plan)
             || hooks.padded_fields
             || hooks.native_views
             || hooks.hatches
@@ -866,6 +873,7 @@ fn build_at(
             gestures,
             layout_pan,
             gesture_commits,
+            account_view: account,
             tier2_text: own.is_tier2(),
             ..hooks
         };
@@ -982,7 +990,14 @@ fn build_at(
             (false, None, true) => "exact_session_create_styled".to_owned(),
             (false, None, false) => "exact_session_create".to_owned(),
         };
-        if let Some(dialogs) = dialogs {
+        if account && native_interactions {
+            header.push_str("bool exact_account_view_native(void *, const ExactSceneTarget *, uint32_t, uint64_t, const uint8_t *, size_t);\nbool exact_account_view_native_decision(void *, ExactSceneNativeDecision *);\n");
+            registry.push_str("let exact_session_native = exact_account_view_native\nlet exact_session_native_decision = exact_account_view_native_decision\n");
+        }
+        if let Some(mut dialogs) = dialogs {
+            if let Some(origin) = &origin {
+                dialogs.prefix = origin.view_prefix();
+            }
             dialogs.emit(&mut create, &mut header, &mut registry);
         }
         sources.swift(
@@ -1068,11 +1083,15 @@ fn build_at(
                 || hooks.window_tint,
             "swift/Control",
         );
-        sources.swift(button || hooks.material, "swift/ButtonCaption");
+        sources.swift(button, "swift/ButtonCaption");
         sources.swift(button, "swift/Button");
         sharing::emit(
             selected_inputs,
             sharing::Commands {
+                origin: origin
+                    .as_ref()
+                    .filter(|_| account)
+                    .map(origin::Origin::view_prefix),
                 companion,
                 reveal: owner.element_scroll,
                 scheme: (scheme || reloadable) && !canvas && origin.is_none(),
@@ -1117,7 +1136,7 @@ fn build_at(
                 field_submit,
                 keys,
                 hover,
-                gesture_commits,
+                gesture_commits && !account,
             ],
         );
         hooks.fields_acceptance = development && app == "apple-fields";
@@ -1171,6 +1190,7 @@ fn build_at(
             appearance,
             typography,
             button,
+            button_face: native_hints,
             field_input: flags.field_input || resident.is_some_and(|(_, _, kind)| kind.draws()),
             field_keys,
             textarea,
