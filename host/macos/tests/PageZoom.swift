@@ -65,11 +65,17 @@ struct ExactWindowRect { var x, y, width, height: Float }
 struct ExactWindowFrames {
   var session, content, display: ExactWindowRect
   var content_safe: ExactSafeAreaInsets
+  let page_zoom: Double
 }
 func reportWindowInsets(
-  _: UnsafeMutableRawPointer, _: Float, _: Float, _: Float, _: ExactSafeAreaInsets, _: Bool,
-  _: ExactSafeAreaInsets, _: Bool, _: ExactSafeAreaInsets, _: UnsafePointer<ExactWindowFrames>?
-) -> Int32 { 0 }
+  _ raw: UnsafeMutableRawPointer, _: Float, _: Float, _: Float, _: ExactSafeAreaInsets, _: Bool,
+  _ content: ExactSafeAreaInsets, _: Bool, _: ExactSafeAreaInsets,
+  _ frames: UnsafePointer<ExactWindowFrames>?
+) -> Int32 {
+  guard let frames else { return -1 }
+  let expected = raw.assumingMemoryBound(to: Double.self).pointee
+  return frames.pointee.page_zoom == expected && content.top > 0 ? 1 : -1
+}
 
 @MainActor func openWindow() -> (ExactWindow, SessionView) {
   let frame = NSMakeRect(100, 100, 800, 600)
@@ -155,8 +161,7 @@ MainActor.assumeIsolated {
   view.zoom(.nan)
   precondition(view.refused && view.changes == 2 && view.pageZoom.factor == 1)
   precondition(other.contentView === sibling && sibling.pageZoom.factor == 0.5)
-  // The window reports both bands in points; a zoomed session reads them in
-  // logical points, also when the session is not the window's content view.
+  // Hierarchy readers keep the original window measurements at every zoom.
   for nested in [false, true] {
     let (window, view) = openWindow()
     if nested {
@@ -164,12 +169,46 @@ MainActor.assumeIsolated {
       window.contentView = content
       content.addSubview(view)
     }
+    let split = NSSplitView(frame: NSMakeRect(21, 13, 250, 170))
+    let inspector = AppRoutePane(frame: split.bounds)
+    view.addSubview(split)
+    split.addSubview(inspector)
+    inspector.split = split
+    let column = SheetSource()
+    let sheet = SheetWindow(
+      contentRect: NSMakeRect(210, 190, 400, 260), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    let pane = AppRoutePane(frame: .zero)
+    sheet.contentView = pane
+    sheet.presenter = window
+    let reader = SheetSource()
+    let original = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+    let expectedFrame = CGRect(
+      x: window.frame.minX - sheet.frame.minX, y: sheet.frame.maxY - window.frame.maxY,
+      width: window.frame.width, height: window.frame.height)
+    precondition(!original.embedded && original.session == original.parent)
+    precondition(original.session == expectedFrame)
     let source = WindowSource()
     let plain = source.sample(view, safe: view.windowInsets, view.pageZoom)
     precondition(plain.content!.x > 0 && plain.screen != nil)
-    view.zoom(2)
-    let zoomed = source.sample(view, safe: view.windowInsets, view.pageZoom)
-    precondition(zoomed.content! == plain.content! / 2 && zoomed.screen! == plain.screen! / 2)
-    precondition(zoomed.frames == plain.frames)
+    for factor in [1.5, 1.1, 2, 0.75, 1] {
+      view.zoom(factor)
+      let zoomed = source.sample(view, safe: view.windowInsets, view.pageZoom)
+      precondition(zoomed.content == plain.content && zoomed.screen == plain.screen)
+      precondition(zoomed.frames == plain.frames)
+      let presented = reader.sample(pane, view, safe: pane.safeAreaInsets)!
+      precondition(presented == original, "Sheet moved at \(factor) to \(presented.session)")
+      let embedded = column.sample(inspector, view, safe: inspector.safeAreaInsets)!
+      precondition(
+        embedded.embedded && embedded.session == plain.frames!.session,
+        "Inspector at \(factor) reports \(embedded.session), document \(plain.frames!.session)")
+      precondition(
+        embedded.parent == source.topDown(view.convert(split.frame, to: nil), in: window))
+      var expected = factor
+      let status = zoomed.report(
+        &expected, Float(view.bounds.width), Float(view.bounds.height),
+        16, zoomed.edges(plain.frames?.safe))
+      precondition(status == 1)
+    }
   }
 }

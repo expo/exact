@@ -195,7 +195,7 @@ export function probe() { return "ready"; }"#;
 }
 
 #[test]
-fn macos_check_locates_refresh_and_active_motion_alongside_engine_refusals() {
+fn macos_check_admits_refresh_and_locates_motion_alongside_engine_refusals() {
     let panel = br#"keyframes show:
   from opacity=0
   to opacity=1
@@ -239,17 +239,14 @@ keyframes shrink:
         &[("app.contract", entry), ("Panel.contract", panel)],
     );
     let uses = |key| finding_sites(&out, key);
-    assert_eq!(
-        uses("host.macos.pull-to-refresh"),
-        [("Panel.contract", 13), ("Panel.contract", 18)]
-    );
+    assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
     assert_eq!(uses("host.macos.press-feedback"), [("Panel.contract", 21)]);
     assert_eq!(
         uses("host.macos.keyframe-animations"),
         [("Panel.contract", 30), ("Panel.contract", 32)]
     );
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(out.result["errors"], 4, "{:?}", out.findings);
+    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
@@ -257,7 +254,6 @@ keyframes shrink:
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
         for key in [
-            "host.macos.pull-to-refresh",
             "host.macos.press-feedback",
             "host.macos.keyframe-animations",
         ] {
@@ -717,10 +713,10 @@ fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
     assert_eq!(web_dmg.verdict, Verdict::Usage);
     assert_eq!(web_dmg.findings[0].id, "cli.host-unsupported");
 
-    // `--sign-identity` on non-macos host is refused loudly.
+    // Distribution signing has its own admission rules.
     let (ios_sign, _) = run("exact build ios --release --sign-identity DevID", app);
     assert_eq!(ios_sign.verdict, Verdict::Usage);
-    assert_eq!(ios_sign.findings[0].id, "cli.host-unsupported");
+    assert_eq!(ios_sign.findings[0].id, "cli.unexpected-argument");
 
     // `--dmg` without `--release` on macOS is refused loudly.
     let (dev_dmg, _) = run("exact build macos --dmg", app);
