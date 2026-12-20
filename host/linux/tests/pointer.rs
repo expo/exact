@@ -374,7 +374,7 @@ fn seeded_nested_wheel_retargets_each_turn_at_the_inner_limit() {
 }
 
 #[test]
-fn wheel_and_pan_chain_to_ancestors_not_overlapping_siblings() {
+fn wheel_pan_and_keys_chain_to_ancestors_not_overlapping_siblings() {
     let page = r#"component App
   view
     scroll testId="page" width=160 height=100
@@ -408,9 +408,18 @@ fn wheel_and_pan_chain_to_ancestors_not_overlapping_siblings() {
 
     let mut host = support::boot(page, (160, 100));
     host.stroke("Tab", Default::default(), false).unwrap();
-    for expected in [[40., 0., 0.], [40., 0., 40.], [40., 0., 40.]] {
-        host.stroke("PageDown", Default::default(), false).unwrap();
+    for (key, expected) in [
+        ("PageDown", [40., 0., 0.]),
+        ("PageDown", [40., 0., 40.]),
+        ("PageDown", [40., 0., 40.]),
+        ("PageUp", [0., 0., 40.]),
+        ("Home", [0., 0., 0.]),
+        ("End", [40., 0., 0.]),
+        ("ArrowUp", [22., 0., 0.]),
+        ("ArrowDown", [40., 0., 0.]),
+    ] {
+        host.stroke(key, Default::default(), false).unwrap();
         host.frame().unwrap();
-        assert_eq!(offsets(&host), expected);
+        assert_eq!(offsets(&host), expected, "{key}");
     }
 }
