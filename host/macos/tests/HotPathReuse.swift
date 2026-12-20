@@ -168,6 +168,18 @@ final class ReferenceDrawShadowView: NSView {
 }
 
 @MainActor private func checkOuterShadows() {
+  func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
+    let image = MacOuterShadowView.Raster(
+      color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12,
+      size: CGSize(width: 64, height: 48), scale: 2
+    ).draw()!
+    return image.dataProvider!.data! as Data
+  }
+  let expected = pixels(-2, 1.5)
+  precondition(
+    expected.contains { $0 != 0 } && pixels(-1.75, 1.25) == expected,
+    "shadow shifted at a half pixel")
+
   let parsed = ShadowWire.decode(shadowWire)!
   let outerSpec = parsed.first(where: { !$0.inset })!
   let sizes: [(String, CGSize, CGFloat, Bool)] = [
@@ -210,7 +222,14 @@ final class ReferenceDrawShadowView: NSView {
         let bitmap = carrier.layer!.contents as! CGImage
         let rgba = dark ? outerSpec.darkRgba : outerSpec.lightRgba
         let bytes = bitmap.dataProvider!.data! as Data
-        precondition(bytes.max()! <= UInt8(rgba & 255), "outer shadow exceeded authored opacity")
+        var peak: UInt8 = 0
+        for y in 0..<bitmap.height {
+          let row = y * bitmap.bytesPerRow
+          for x in 0..<bitmap.width {
+            peak = max(peak, bytes[row + 4 * x + 3])
+          }
+        }
+        precondition(peak <= UInt8(rgba & 255), "shadow alpha \(peak) exceeded \(rgba & 255)")
         if name != "small" {
           precondition(bitmap.width < Int(carrier.bounds.width * scale), "full-width shadow image")
         }

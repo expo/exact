@@ -18,8 +18,11 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         ctx.translateBy(x: 0, y: CGFloat(ctx.height) / scale)
         ctx.scaleBy(x: 1, y: -1)
         let width = CGFloat(ctx.width)
+        // Adding the bitmap width first can round a negative half pixel toward zero.
+        let dx = (offset.width * scale).rounded()
+        let dy = (offset.height * scale).rounded()
         ctx.setShadow(
-          offset: CGSize(width: offset.width * scale + width, height: offset.height * scale),
+          offset: CGSize(width: dx + width, height: dy),
           blur: blur * scale, color: packedCGColor(color))
         let path = CGPath(
           roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
