@@ -1031,6 +1031,9 @@ fn emit_checked(
         if census.drops(&key) {
             continue;
         }
+        let attribute = || {
+            props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
+        };
         let result = (|| -> Result<(), Box<Diagnostic>> {
             match id {
                 PropId::Min if stepped_range => {}
@@ -1151,17 +1154,7 @@ fn emit_checked(
                     if let Some(mode) = win_mode {
                         attrs.push_str(&format!(" target=\"_blank\" data-route-window=\"{mode}\""));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(needs)?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attribute()?);
                     }
                     if needs_noopener && node.props.str(PropId::Rel).is_none() {
                         attrs.push_str(" rel=\"noopener\"");
@@ -1175,17 +1168,7 @@ fn emit_checked(
                         let merged = props::merge_noopener(value.as_str());
                         attrs.push_str(&format!(" rel=\"{}\"", escape(&merged)));
                     } else {
-                        let attr = props::attribute_at(
-                            plan,
-                            runner,
-                            node,
-                            id,
-                            value,
-                            (tag, namespace),
-                            ids,
-                        )
-                        .map_err(needs)?;
-                        attrs.push_str(&attr);
+                        attrs.push_str(&attribute()?);
                     }
                 }
                 PropId::AccessibilityRole
@@ -1200,18 +1183,16 @@ fn emit_checked(
                 PropId::AccessibilityRole
                     if node.node_type == NodeType::Control
                         && value.as_str()
-                            == Some(if tag == "progress" {
-                                "progressbar"
-                            } else {
-                                "button"
+                            == Some(match tag {
+                                "progress" => "progressbar",
+                                "select" => nodes::SELECT_ROLE,
+                                _ => "button",
                             }) => {}
                 PropId::AccessibilityRole | PropId::AccessibilityHeadingLevel
                     if heading.is_some() => {}
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
-                    let attr =
-                        props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids)
-                            .map_err(needs)?;
+                    let attr = attribute()?;
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
