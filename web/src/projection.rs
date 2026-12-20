@@ -171,6 +171,17 @@ pub(crate) fn enclosing_region_arm(
         .or_else(|| region.parent.and_then(|node| enclosing_arm(plan, node)))
 }
 
+pub(crate) fn frame_region<'a>(
+    plan: &'a crate::plan::Plan,
+    mut arm: Option<ArmsId>,
+    depth: u64,
+) -> Option<&'a exact_plan::RegionsRow> {
+    for _ in 0..depth {
+        arm = enclosing_region_arm(plan, plan.region(plan.arm(arm?).region));
+    }
+    Some(plan.region(plan.arm(arm?).region))
+}
+
 #[derive(Clone, Copy)]
 enum RouteRow {
     Tab,
@@ -178,17 +189,9 @@ enum RouteRow {
 }
 
 // Only the router's own tab and visit rows have a stable identity on a shared document.
-fn cold_route_row(
-    plan: &crate::plan::Plan,
-    mut arm: Option<ArmsId>,
-    depth: u64,
-) -> Option<RouteRow> {
+fn cold_route_row(plan: &crate::plan::Plan, arm: Option<ArmsId>, depth: u64) -> Option<RouteRow> {
     use exact_plan::{Opcode, RegionKind, Stdlib};
-    let enclosing = |region| enclosing_region_arm(plan, region);
-    for _ in 0..depth {
-        arm = enclosing(plan.region(plan.arm(arm?).region));
-    }
-    let region = plan.region(plan.arm(arm?).region);
+    let region = frame_region(plan, arm, depth)?;
     if region.kind != RegionKind::Each {
         return None;
     }
@@ -210,7 +213,7 @@ fn cold_route_row(
         (true, _, Opcode::Field, 1) => Some(RouteRow::Tab),
         (_, Opcode::LoadItem, Opcode::Field, 1)
             if matches!(
-                cold_route_row(plan, enclosing(region), load.args[0]),
+                cold_route_row(plan, enclosing_region_arm(plan, region), load.args[0]),
                 Some(RouteRow::Tab)
             ) =>
         {

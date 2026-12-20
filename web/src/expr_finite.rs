@@ -253,55 +253,25 @@ fn is_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) 
     }
     state[id] = 1;
     let d = &plan.derives[id];
-    if d.owner.is_some() {
-        memo[id] = false;
-        state[id] = 2;
-        return false;
-    }
-    let mut is_const = true;
-    for op in instructions(plan.code(d.body)) {
-        let Ok(inst) = op else {
-            is_const = false;
-            break;
-        };
-        match inst.op {
-            Opcode::LoadSlot
-            | Opcode::LoadResource
-            | Opcode::PendingResource
-            | Opcode::FailedResource
-            | Opcode::FailureResource
-            | Opcode::CurrentResource
-            | Opcode::HasMoreResource
-            | Opcode::CappedResource
-            | Opcode::PendingMoreResource
-            | Opcode::FailedMoreResource
-            | Opcode::FailureMoreResource
-            | Opcode::PendingMutation
-            | Opcode::FailedMutation
-            | Opcode::FailureMutation
-            | Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::LoadBound
-            | Opcode::LoadParam
-            | Opcode::Command
-            | Opcode::NativeProps => {
-                is_const = false;
-                break;
-            }
-            Opcode::Call if inst.args[0] as u32 == exact_plan::Stdlib::PerformanceNow as u32 => {
-                is_const = false;
-                break;
-            }
-            Opcode::LoadDerive => {
-                let child = inst.args[0] as usize;
-                if child >= memo.len() || !is_const_derive(plan, child, memo, state) {
-                    is_const = false;
-                    break;
+    let is_const = d.owner.is_none()
+        && instructions(plan.code(d.body)).all(|op| {
+            let Ok(inst) = op else { return false };
+            match inst.op {
+                Opcode::LoadSlot
+                | Opcode::LoadItem
+                | Opcode::LoadIndex
+                | Opcode::LoadBound
+                | Opcode::LoadParam
+                | Opcode::Command
+                | Opcode::NativeProps => false,
+                Opcode::Call => inst.args[0] as u32 != exact_plan::Stdlib::PerformanceNow as u32,
+                Opcode::LoadDerive => {
+                    let child = inst.args[0] as usize;
+                    child < memo.len() && is_const_derive(plan, child, memo, state)
                 }
+                op => !crate::active::reads_request_state(op),
             }
-            _ => {}
-        }
-    }
+        });
     memo[id] = is_const;
     state[id] = 2;
     is_const

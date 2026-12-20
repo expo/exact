@@ -755,6 +755,42 @@ fn timer_without_handlers_does_not_borrow_a_text_range() {
 }
 
 #[test]
+fn a_routed_development_link_cancels_only_its_own_press() {
+    use exact_plan::EventKind::{Hover, Press, Resize};
+
+    let (_temp, request) = fixture(
+        r#"routes nav:
+  home "/" render=build
+component App:
+  state w = 0
+  action sized(width: number, height: number):
+    w = width
+  action moved(over: bool):
+    w = over ? 1 : 0
+  action go:
+    w = 0
+  view:
+    column:
+      a href="/" resize=sized hover=moved press=go:
+        text "Home"
+      text `${w}`
+"#,
+    );
+    let site = prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // Resize and the final hover leave on removal have no preventDefault method.
+    for (event, calls) in [(Resize, 0), (Hover, 0), (Press, 1)] {
+        let (before, _) = html.split_once(&events::event_field(event)).unwrap();
+        let (_, body) = before.rsplit_once("{press:").unwrap();
+        assert_eq!(
+            body.matches("e.preventDefault()").count(),
+            calls,
+            "{event:?} {body}"
+        );
+    }
+}
+
+#[test]
 fn route_depth_reads_the_stack_length() {
     let source = r#"routes nav:
   home "/" render=build
