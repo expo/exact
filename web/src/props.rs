@@ -1,4 +1,5 @@
 //! Static and live attribute rows share their element scope and value printer.
+use crate::events::Template;
 use crate::expr::{lower, Scope};
 use crate::plan::Plan;
 use exact_kernel_style::{PropId, PropValue};
@@ -7,7 +8,7 @@ use exact_kernel_style::{PropId, PropValue};
 pub(crate) mod destructive;
 #[path = "idref.rs"]
 pub(crate) mod idref;
-use idref::{instance_id, repeated_site};
+use idref::instance_id;
 pub(crate) use idref::{target_site, MountedIds};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -787,9 +788,10 @@ fn expression(
                 return Ok(format!("href:{}", crate::resource::quote(&raw)));
             };
             let mut attrs = format!("href:{}", crate::resource::quote(&href));
-            if raw != href && routes::external(plan, &href) {
-                attrs.push_str(",'data-exact-local':1");
-            }
+            attrs.push_if(
+                raw != href && routes::external(plan, &href),
+                ",'data-exact-local':1",
+            );
             return Ok(attrs);
         }
         plan.facts.route_href.set(true);
@@ -1061,7 +1063,7 @@ pub(crate) fn expression_scoped(
     }
     if id == PropId::Id {
         if let Some(name) = idref::repeated_id(plan, site) {
-            return Ok(format!("id:{}", instance_id(plan, site, &name)));
+            return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
     }
     if id == PropId::AlertPart {
@@ -1071,11 +1073,7 @@ pub(crate) fn expression_scoped(
             return Ok("...{}".into());
         }
         let name = idref::alert_id(plan, site)?;
-        return Ok(if repeated_site(plan, site) {
-            format!("id:{}", instance_id(plan, site, &name))
-        } else {
-            format!("id:{}", crate::resource::quote(&name))
-        });
+        return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
     }
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
@@ -1095,14 +1093,8 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityRole && value == "\"alertdialog\"" {
         for (attr, target) in alert_targets(plan, site)? {
             let name = idref::alert_id(plan, target)?;
-            out.push_str(&format!(
-                ",'{attr}':{}",
-                if repeated_site(plan, target) {
-                    instance_id(plan, target, &name)
-                } else {
-                    crate::resource::quote(&name)
-                }
-            ));
+            let target = instance_id(plan, site, target, &name);
+            out.push_str(&format!(",'{attr}':{target}"));
         }
     }
     if id == PropId::ImageSource {
@@ -1225,14 +1217,9 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
         }
         let mut selected = None;
         for (site, node) in plan.nodes.iter().enumerate() {
-            for binding in node
-                .bindings
-                .iter()
-                .map(|id| plan.binding(id))
-                .filter(|binding| {
-                    binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
-                })
-            {
+            for binding in crate::plan::bindings(plan, &node).filter(|binding| {
+                binding.kind == exact_plan::BindingKind::Prop && binding.id == prop as u16
+            }) {
                 if prop == PropId::InteractiveWidget && (fragment || root != Some(site)) {
                     return Err((
                         site,
