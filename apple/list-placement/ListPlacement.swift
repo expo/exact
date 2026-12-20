@@ -8,10 +8,29 @@ import UIKit
   var total: Double = 0
   var gesture = false
   var deferred: (run: UInt32, offset: Double)?
-  weak var resizing: UIScrollView? {
-    willSet {
-      if resizing !== newValue { resizing?.layer.sublayerTransform = CATransform3DIdentity }
+  var resizing = false
+  private var shifted: [(layer: CALayer, y: CGFloat)] = []
+
+  // Move only the mounted content. UIKit positions the scroll indicator separately.
+  func shiftRows(_ scroll: UIScrollView, _ host: SessionView, by shift: CGFloat) {
+    guard resizing, shifted.isEmpty else { return }
+    #if APPEARANCE
+      guard let layers = (scroll as? SceneScroll)?.sceneContentLayers() else { return }
+    #else
+      let layers = scroll.subviews.compactMap { view in
+        host.views[UInt32(clamping: view.tag)] === view ? view.layer : nil
+      }
+    #endif
+    for layer in layers {
+      shifted.append((layer, layer.position.y))
+      layer.position.y += shift
     }
+  }
+
+  func restoreRows() {
+    guard !shifted.isEmpty else { return }
+    for (layer, y) in shifted { layer.position.y = y }
+    shifted.removeAll(keepingCapacity: true)
   }
 
   func remainder(_ row: ExactSceneScrollPlacement) -> CGFloat {
@@ -19,8 +38,9 @@ import UIKit
   }
 
   func finishResize(_ scroll: UIScrollView, _ snapshot: Snapshot, _ id: UInt32) {
-    guard resizing === scroll else { return }
-    resizing = nil
+    guard resizing else { return }
+    restoreRows()
+    resizing = false
     scroll.contentSize.height = snapshot.scrollExtent(id).height
   }
 
@@ -30,8 +50,8 @@ import UIKit
 /// The UIKit consumer of windowed lists' placement requests (LLP 1172.002.001 D2, D3),
 /// session-scoped on `Snapshot` (P12). It applies a request after layout, at most
 /// once per sequence of a node generation, and answers it with the offset it observed.
-/// A live gesture writes nothing: an end published before the gesture began is
-/// cancelled, and a displacement waits for rest.
+/// A live gesture owns the offset. It cancels earlier end requests and defers
+/// anchor corrections until rest.
 @MainActor private final class ListPlacementHost {
   // Kept sorted by node id so per-frame application iterates without allocating or sorting keys.
   var entries: [(id: UInt32, state: AppliedPlacement)] = []
@@ -76,9 +96,9 @@ extension SessionView {
     var host = ListPlacementHost.existing(on: snapshot)
     // Acknowledging a request removes its row, but the list keeps its input epoch.
     host?.entries.removeAll { id, state in
-      guard snapshot.node(id)?.generation != state.generation else { return false }
-      state.resizing = nil
-      return true
+      // The next layout or a recycled mount needs the scene's coordinates.
+      state.restoreRows()
+      return snapshot.node(id)?.generation != state.generation
     }
     for id in nodes {
       guard let _: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
@@ -99,10 +119,10 @@ extension SessionView {
       let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
       row.sequence > state.sequence, row.kind == 1, state.remainder(row) < 0
     else {
-      state.resizing = nil
+      state.resizing = false
       return size
     }
-    state.resizing = scroll
+    state.resizing = true
     return CGSize(width: size.width, height: scroll.contentSize.height)
   }
 
@@ -167,12 +187,7 @@ extension SessionView {
       if state.deferred?.run != row.run { state.deferred = nil }
       if live && !stale {
         // Core already lays out the surviving rows at their new positions.
-        if state.resizing === scroll {
-          let shift = -state.remainder(row)
-          if scroll.layer.sublayerTransform.m42 != shift {
-            scroll.layer.sublayerTransform = CATransform3DMakeTranslation(0, shift, 0)
-          }
-        }
+        state.shiftRows(scroll, self, by: -state.remainder(row))
         if row.kind == 1, state.deferred == nil {
           state.deferred = (row.run, mainAxis(scroll).offset)
         }

@@ -14,9 +14,13 @@ import QuartzCore
   }
 }
 
-final class UIScrollView {
+class UIView {
   let layer = CALayer()
-  let tag = 7
+  let tag: Int
+  init(_ tag: Int) { self.tag = tag }
+}
+final class UIScrollView: UIView {
+  var subviews: [UIView] = []
   var isDragging = false, isTracking = false, isDecelerating = false
   var contentOffset = CGPoint.zero
   var contentSize = CGSize(width: 200, height: 600) {
@@ -65,7 +69,7 @@ final class Snapshot {
 @MainActor final class SessionView {
   let session = UnsafeMutableRawPointer(bitPattern: 1)
   var snapshot: Snapshot? = Snapshot()
-  let views: [UInt32: AnyObject] = [7: UIScrollView()]
+  var views: [UInt32: UIView] = [7: UIScrollView(7)]
   func sessionError() -> String { "unexpected refusal" }
   func refuse(_ message: String) { fatalError(message) }
   func take() {}
@@ -175,6 +179,12 @@ exercise()
   let view = SessionView()
   let scroll = view.views[7] as! UIScrollView
   let snapshot = view.snapshot!
+  let row = UIView(8)
+  let indicator = UIView(0)
+  view.views[8] = row
+  scroll.subviews = [row, indicator]
+  row.layer.position.y = 270
+  indicator.layer.position.y = 510
   scroll.contentOffset.y = 450
   if duringDrag {
     scroll.isDragging = true
@@ -193,16 +203,19 @@ exercise()
   if duringDrag {
     check(scroll.contentOffset.y == 450, "the replacement interrupted a drag")
     check(
-      scroll.layer.sublayerTransform.m42 == 200, "the reading row left the screen during the drag")
+      CATransform3DIsIdentity(scroll.layer.sublayerTransform) && indicator.layer.position.y == 510,
+      "the resize moved UIKit's scroll indicator")
+    check(row.layer.position.y == 470, "the reading row left the screen during the drag")
     if recycle {
       snapshot.mounted = Snapshot.Node(generation: 2)
       snapshot.row = nil
       noteListPlacementsHook(view, Revision())
-      check(
-        CATransform3DIsIdentity(scroll.layer.sublayerTransform),
-        "a new mount inherited displaced rows")
+      check(row.layer.position.y == 270, "a new mount inherited displaced rows")
       return
     }
+    noteListPlacementsHook(view, Revision())
+    applyListPlacementsHook(view)
+    check(row.layer.position.y == 470, "a second revision moved the reading row twice")
     scroll.contentOffset.y += 30
     scroll.isDragging = false
     scroll.clamp()
@@ -211,7 +224,7 @@ exercise()
   }
   check(
     scroll.contentOffset.y == 280, "a shorter list lost its reader at \(scroll.contentOffset.y)")
-  check(CATransform3DIsIdentity(scroll.layer.sublayerTransform), "the drag left rows displaced")
+  check(row.layer.position.y == 270, "the drag left rows displaced")
   check(scroll.contentSize == snapshot.size, "the old end remained reachable")
   check(answers.last?.offset == 280 && answers.last?.cancelled == false, "the anchor was cancelled")
 }
