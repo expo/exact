@@ -8,8 +8,8 @@ use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_plan::{
     ActionsId, ActionsRange, ArgsRange, ArmsId, ComponentDefsId, ComponentSlotsRow,
-    ComponentUsesRow, DerivesId, DerivesRange, NodesId, RegionKind, SlotsId, SlotsRange, TypesId,
-    Value,
+    ComponentUsesRow, DerivesId, DerivesRange, NodesId, RegionKind, ResourcesId, SlotsId,
+    SlotsRange, TypesId, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,7 +66,7 @@ pub(crate) struct Mappings<'a> {
     slots: Vec<SlotsId>,
     derives: Vec<DerivesId>,
     actions: Vec<ActionsId>,
-    resources: Vec<exact_plan::ResourcesId>,
+    resources: Vec<ResourcesId>,
     slot_names: std::collections::HashMap<&'a str, Result<usize, usize>>,
     action_names: std::collections::HashMap<&'a str, usize>,
     action_prop_types: BTreeMap<usize, usize>,
@@ -116,6 +116,15 @@ fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Ve
         expr_reads(child, names, bound);
         bound.truncate(start);
     }
+}
+
+pub(crate) fn reads_resource(c: &Component, expr: &Expr) -> bool {
+    if c.resources.is_empty() {
+        return false;
+    }
+    let mut names = BTreeSet::new();
+    expr_reads(expr, &mut names, &mut Vec::new());
+    c.resources.iter().any(|r| names.contains(r.name.as_str()))
 }
 
 pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
@@ -388,22 +397,16 @@ impl<'a> Lowerer<'a> {
     /// tables, then restore the root's.
     pub(crate) fn lower_component_bodies(&mut self) -> Result<(), LowerError> {
         let mut root = Mappings::new(self.root);
-        root.resources = self.resources.clone();
-        let root_component = self.root;
         self.swap_mappings(&mut root);
         let flags = (self.menu_parent, self.button_context);
-        let lowered = self.lower_bodies(root_component, &root.resources.clone());
+        let lowered = self.lower_bodies(&root.resources);
         (self.menu_parent, self.button_context) = flags;
         self.components.active_def = None;
         self.swap_mappings(&mut root);
         lowered
     }
 
-    fn lower_bodies(
-        &mut self,
-        root: &Component,
-        root_resources: &[exact_plan::ResourcesId],
-    ) -> Result<(), LowerError> {
+    fn lower_bodies(&mut self, root_resources: &[ResourcesId]) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         let mut child_templates = None;
         for def in self.components.defs.values().cloned().collect::<Vec<_>>() {
@@ -429,21 +432,19 @@ impl<'a> Lowerer<'a> {
             tables.action_names = action_names;
             tables.action_prop_types = action_prop_types;
             tables.active = (def.ci, def.props, Some(def.instance));
-            // A device fact reads the root's one resource for it (`inline::hoisted`).
-            tables.resources = (c.resources.iter())
-                .map(|r| {
-                    let name = contract_syntax::inline::hoisted(&c.name, &r.name);
-                    let at = root.resources.iter().position(|root| root.name == name);
-                    at.map(|i| root_resources[i]).ok_or_else(|| LowerError {
-                        id: "lower-uninlined-use",
-                        message: format!(
-                            "`{}`'s resource `{}` has no hoisted answer",
-                            c.name, r.name
-                        ),
-                        span: r.span,
-                    })
-                })
-                .collect::<Result<_, _>>()?;
+            for r in &c.resources {
+                let name = contract_syntax::inline::hoisted(&c.name, &r.name);
+                let Some((contract_types::Ref::Resource(i), _)) =
+                    self.sharing.root_scope.lookup(&name)
+                else {
+                    return err(
+                        "lower-uninlined-use",
+                        format!("missing hoisted device fact `{name}`"),
+                        r.span,
+                    );
+                };
+                tables.resources.push(root_resources[i as usize]);
+            }
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
             for &di in &def.derives {

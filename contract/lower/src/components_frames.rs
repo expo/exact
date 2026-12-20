@@ -58,22 +58,6 @@ pub(crate) fn framed_candidate(
     ct: &ComponentTypes,
     classes: bool,
 ) -> Result<bool, &'static str> {
-    // Disallow constructs that require root-lifted host infrastructure or ambient context.
-    let own = c
-        .resources
-        .iter()
-        .all(contract_syntax::inline::reads_device)
-        && c.mutations.is_empty()
-        && c.tasks.is_empty()
-        && c.sequences.is_empty()
-        && c.tools.is_empty()
-        && c.provides.is_empty()
-        && c.injects.is_empty()
-        && c.params.list.is_empty()
-        && c.anatomy.is_empty();
-    if !own {
-        return Err("has-host-or-ambient-decls");
-    }
     // Check that all value props, action prop parameters, local states, derives, and local
     // action parameters have complete types.
     let props_ok = ct.props.iter().all(|t| match t {

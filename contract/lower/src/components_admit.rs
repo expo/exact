@@ -1,7 +1,7 @@
 //! Admission and selective site-retention fixpoint for compiled-once components
 //! (`LLP 1191` S4a, `LLP 1243.002` D4).
 
-use crate::components::{component_reads, ContextKey};
+use crate::components::{component_reads, reads_resource, ContextKey};
 use crate::components_frames::{bundled_family, style_prop_reads, style_results, SVG_INNER_TAGS};
 use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
 #[cfg(test)]
@@ -630,10 +630,11 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             continue;
         };
-        let own = c.states.is_empty()
-            && c.actions.is_empty()
-            // A device fact is the root's one resource, read as the def's (`inline::hoisted`).
-            && c.resources.iter().all(contract_syntax::inline::reads_device)
+        // Both tiers can read facts that expansion hoists to the root.
+        let shareable = c
+            .resources
+            .iter()
+            .all(contract_syntax::inline::reads_device)
             && c.mutations.is_empty()
             && c.tasks.is_empty()
             && c.sequences.is_empty()
@@ -642,15 +643,18 @@ pub(crate) fn prepare_with_expanded_tier(
             && c.injects.is_empty()
             && c.params.list.is_empty()
             && c.anatomy.is_empty();
+        let stateless = c.states.is_empty() && c.actions.is_empty();
         let typed = (ct.props.iter())
             .all(|t| !matches!(t, contract_types::Ty::Action(_)) && t.is_complete())
             && ct.derives.iter().all(contract_types::Ty::is_complete);
-        let candidate = if own && typed && display_only(c, classes) {
+        let candidate = if !allow_frames && (!shareable || !stateless) {
+            Err("has-state-action-or-host-decls")
+        } else if !shareable {
+            Err("has-host-or-ambient-decls")
+        } else if stateless && typed && display_only(c, classes) {
             Ok(false)
         } else if allow_frames {
             crate::components_frames::framed_candidate(c, ct, classes)
-        } else if !own {
-            Err("has-state-action-or-host-decls")
         } else if !typed {
             Err("incomplete-or-action-prop-types")
         } else {
@@ -725,8 +729,12 @@ pub(crate) fn prepare_with_expanded_tier(
     // `a11y-merge=true` can compile once when extraction succeeds cleanly.
     let mut a11y_templates: BTreeMap<String, Option<Expr>> = BTreeMap::new();
     for c in file.components.iter().skip(1) {
-        if keep.contains(&c.name) && !framed_set.contains(&c.name) {
-            if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
+        if !keep.contains(&c.name) || framed_set.contains(&c.name) {
+            continue;
+        }
+        if let Ok(tmpl) = crate::a11y_merge::component_template(c) {
+            // The caller that builds the merged label cannot see a child's resource names.
+            if !tmpl.as_ref().is_some_and(|e| reads_resource(c, e)) {
                 a11y_templates.insert(c.name.clone(), tmpl);
             }
         }
