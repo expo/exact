@@ -103,8 +103,10 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   `focus(id)` for a mounted target in the same display. Leave the
   other commands closed. [Sheet](../apps/sheet/app.contract) keeps
   one grid tab stop on the current address so pressing Enter after
-  a move cannot select a previously clicked cell. Use the mounted
-  neighbor for an arrow and native scrolling for Home and End.
+  a move cannot select a previously clicked cell. Reveal the row
+  by key after a move. Hold Shift to keep the other corner of the
+  selection fixed. Ctrl+A selects the table and Escape collapses
+  the selection to its active cell.
   Verify that the [last cell and the first cell](../host/windows/tests/sheet/app.rs)
   become visible when their original rows are no longer mounted.
 - **Row geometry.** A display can [look up](../engine/core-engine/src/input_scroll.rs)
@@ -139,7 +141,11 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Recheck foreground, visibility and focus on the UI thread before
   writing Unicode text. Grant no read access. Verify [admission and
   order](../host/windows/tests/window.rs) and [copying values and
-  formulas](../host/windows/tests/sheet/app.rs).
+  formulas](../host/windows/tests/sheet/app.rs). Sheet copies the
+  rectangle in reading order with tabs between cells and a newline
+  between rows. Reject nulls at import. Count the UTF-8 bytes of
+  the displayed selection before enabling Copy. A formula can
+  expand beyond the limit even when its source fits.
 - **Audio.** A packaged display can select `desktop-audio` for the
   built-in audio element. [Admit](../engine/core-plan/src/admission_tests.rs)
   only a source, pause state, identifiers and end or error handlers.

@@ -122,12 +122,17 @@ cargo build --release -p exact-windows --features sheet --bin exact-sheet
 
 Open the [market sample](../../apps/sheet/Market.tsv) with no arguments.
 Select D8 to inspect the total. Use the arrows, Home and End to move.
-Use **Copy cell** or Ctrl+C to copy what the cell displays. Tab moves
-between the current address, Copy cell and the formula toggle.
-F5 switches between values and formulas. Drop a UTF-8 `.tsv` file onto
+Hold Shift while moving to select a rectangle. Press Ctrl+A or choose
+**All** to select the table. Escape returns to the active cell.
+F5 switches between values and formulas. Press Ctrl+C or choose
+**Copy cell** or **Copy range** to copy the displayed text. Sheet
+preserves empty cells and separates columns with tabs. If the text
+exceeds 64 KiB, select a smaller range.
+
+Drop a UTF-8 `.tsv` file onto
 the executable to open your own table. Each tab starts a cell and each
 line break starts a row. The preview opens up to 64 KiB, 512 rows and
-six columns. It cannot edit or save a table.
+six columns. Omit null characters. It cannot edit or save a table.
 
 For a packaged app that needs to copy text, enable `copy-text` and
 embed [app.json](../../apps/sheet/app.json) in `Sources::MANIFEST`.
