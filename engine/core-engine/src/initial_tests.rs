@@ -208,7 +208,7 @@ fn select_text_targets_the_newly_presented_field_and_then_the_unchanged_field() 
 
 #[test]
 fn computed_icon_names_match_literal_symbols_in_the_window_and_its_rows() {
-    use super::failure_tests::grid_engine;
+    use super::failure_tests::{Host, Op};
     use super::*;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
@@ -243,50 +243,51 @@ icons
     column
       button press=save testId="save"
         text "Save"
-      image "symbol:icon.reply"
-      image `symbol:icon.${name}`
+      image "symbol:icon.reply" testId="fixed"
+      image `symbol:icon.${name}` testId="window"
       for i in range(2) key=i
-        image `symbol:icon.${i == 0 ? name : "cutout"}`
+        image `symbol:icon.${i == 0 ? name : "cutout"}` testId=`row:${i}`
 "#,
     );
     let plan = contract::compile_path(&path.join("app.contract")).unwrap();
     assert_eq!(plan.icons.len(), 3);
-    let mut host = grid_engine(&plan, 7, 480.);
-    host.open("/").unwrap();
-    let h = host.take_revision().unwrap().unwrap().header;
+
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Take);
     assert_eq!(
-        host.acknowledge(Acknowledgement::new(7, h.revision, h.generation)),
+        host.engine.acknowledge(host.last.take().unwrap()),
         Verdict::Accepted
     );
-    let sources = |host: &CoreEngine| {
-        let (images, _) = host.image_and_vector_rows().unwrap();
-        let mut icons: Vec<_> = images.into_iter().map(|im| im.source).collect();
-        icons.sort();
-        icons
-    };
-    let (reply, saved, mark) = ("bubble.left", "star.fill", "mark.svg");
-    assert_eq!(sources(&host), [reply, reply, reply, mark]);
-    let Answered::Node(Some(node)) = host
-        .sync(Question::Find {
-            test_id: "save".into(),
-        })
-        .unwrap()
-    else {
-        panic!("missing Save")
-    };
-    assert_eq!(host.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(host.run(), Verdict::Accepted);
-    #[cfg(exact_canvas_images)]
-    assert!(host.take_revision().unwrap().is_some());
-    assert_eq!(sources(&host), [reply, mark, saved, saved]);
 
-    host.set_portable_symbols(true);
-    let rows = sources(&host);
-    let cutout = rows
-        .iter()
-        .filter_map(|src| exact_schema::Icon::parse(src))
-        .find(|icon| icon.svg == mark)
-        .expect("missing portable mark after Save");
+    let image = |h: &mut Host, slot: &str| {
+        let id = h.node(slot);
+        let (images, _) = h.engine.image_and_vector_rows().unwrap();
+        assert_eq!(images.len(), 4);
+        images
+            .into_iter()
+            .find(|im| im.node == id)
+            .unwrap_or_else(|| panic!("missing {slot} image"))
+            .source
+    };
+    let check = |h: &mut Host, selected: &str| {
+        assert_eq!(image(h, "fixed"), "bubble.left", "literal");
+        assert_eq!(image(h, "window"), selected, "window");
+        assert_eq!(image(h, "row:0"), selected, "first row");
+        assert_eq!(image(h, "row:1"), "mark.svg", "second row");
+    };
+    check(&mut host, "bubble.left");
+
+    let node = host.node("save");
+    assert_eq!(host.engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    #[cfg(exact_canvas_images)]
+    assert!(host.engine.take_revision().unwrap().is_some());
+    check(&mut host, "star.fill");
+
+    host.engine.set_portable_symbols(true);
+    let source = image(&mut host, "row:1");
+    let cutout = exact_schema::Icon::parse(&source).expect("missing portable mark after Save");
     assert!(cutout.even_odd && !cutout.path.is_empty());
 }
 
