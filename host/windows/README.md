@@ -559,6 +559,12 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. Both commands are also on the right-click menu.
 
+Press Enter at the end of a bullet, task or numbered item to continue
+the list. The new task starts unchecked. Later numbers stay as written.
+Press Enter on an empty item to finish the list. Use Shift+Enter for
+a plain line break. Lines over 4,096 UTF-8 bytes, selections, table
+rows and fenced code keep the usual line break.
+
 Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.

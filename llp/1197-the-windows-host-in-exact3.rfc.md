@@ -3768,6 +3768,16 @@ dismissal against the picker window itself.
     delimiters. Preserve the selection on undo and redo. Ignore
     formatting during composition and refuse the whole edit when
     the markers would exceed the field limit.
+  - On the first plain Enter at the end of a Markdown list item,
+    apply the shared newline command to the current line alone.
+    Continue bullets, unchecked tasks and numbering. Leave subsequent
+    source untouched. An empty item loses its prefix. Keep the change
+    and caret movement in one undo step. Skip fenced code and tables.
+    [Bound the input](../host/windows/editor/tests/markdown.rs) to
+    4,096 UTF-8 bytes before copying, excluding the line ending.
+    Keep literal breaks for Shift+Enter, key repeats, selections,
+    longer lines and a continuation that exceeds the field limit.
+    Leave composition commits to the text service.
   - In a document build, Ctrl+F opens the Windows Find dialog for a
     multiline field. A single-line selection shorter than 512 UTF-16
     units supplies the initial query. Use the same bounded ordinal
