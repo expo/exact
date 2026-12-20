@@ -506,11 +506,11 @@ impl Links {
                 && (IMAGE_NODES || SELECT & self.property_mask & IMAGES != 0))
             || (host == AdmissionHost::Portable && self.property_mask & IMAGE_ERRORS != 0);
         move |key| {
-            // Hostless engines install UIKIT_TEST. A native presenter
-            // still needs its own source of resize events.
+            // UIKIT_TEST drives resize events and walks controls without a text selection
+            // interaction. A native presenter still has to implement each capability.
             #[cfg(any(not(exact_native), not(exact_core_product)))]
             if host == AdmissionHost::UIKit
-                && key == "handlers.event.resize"
+                && matches!(key, "handlers.event.resize" | "value.style.user_select")
                 && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit)
             {
                 return Some(Lower::Metadata);
