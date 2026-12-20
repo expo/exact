@@ -700,7 +700,7 @@ impl Registration {
 pub enum SimError {
     /// Registration or content initialization refused its declaration.
     InitialContent(crate::data::refusal::Fragment),
-    /// Two components, resources or looks have one id: their declared names are equal.
+    /// Two registered items share an id, or two distinct data names map to one id.
     DuplicateId {
         name: &'static str,
         other: &'static str,
@@ -935,17 +935,16 @@ impl Schema {
     }
 
     /// A name and layout denote one wire record, even for different Rust types.
-    /// Conflicting layouts need an explicit `#[data(name = "…")]` on one type; the
-    /// refusal names where the arguments, a saved component or a resource hold each.
+    /// A layout conflict identifies both uses and suggests a distinct `#[data(name = "…")]`.
     pub(crate) fn check_layouts(&self, args: Shape) -> Result<(), SimError> {
         fn visit<'a>(
             shape: &'a Shape,
             seen: &mut crate::data::OrderedMap<u64, &'a Shape>,
             one_map: bool,
-        ) -> Result<(), (&'static str, &'a Shape, &'a Shape)> {
-            let (id, name) = match shape {
-                Shape::Record(r) => (r.id, r.name),
-                Shape::Enum(e) => (e.id, e.name),
+        ) -> Result<(), (&'a Shape, &'a Shape)> {
+            let id = match shape {
+                Shape::Record(r) => r.id,
+                Shape::Enum(e) => e.id,
                 Shape::Seq(s, _) | Shape::Array(s, _) | Shape::Option(s) => {
                     return visit(s, seen, one_map)
                 }
@@ -965,7 +964,7 @@ impl Schema {
                     previous.encode(&mut a);
                     shape.encode(&mut b);
                     if a.as_bytes() != b.as_bytes() {
-                        return Err((name, previous, shape));
+                        return Err((previous, shape));
                     }
                 }
             } else {
@@ -992,6 +991,7 @@ impl Schema {
                 roots.push((self.columns[slot].name, shape));
             }
         }
+        let first_resource = roots.len();
         roots.extend(self.resources.iter().map(|r| (r.name, (r.shape)())));
         let mut seen = crate::data::OrderedMap::new();
         #[cfg(debug_assertions)]
@@ -1001,11 +1001,35 @@ impl Schema {
         let conflict = roots
             .iter()
             .try_for_each(|(_, s)| visit(s, &mut seen, one_map));
-        let Err((name, first, second)) = conflict else {
+        let Err((first, second)) = conflict else {
             return Ok(());
         };
-        // Exactly one root holds each node, so this collects one path.
-        let at = |n| roots.iter().flat_map(|(r, s)| s.path_to(n, r)).collect();
+        let declared = |shape: &Shape| match shape {
+            Shape::Record(r) => r.name,
+            Shape::Enum(e) => e.name,
+            _ => unreachable!(),
+        };
+        let (name, other) = (declared(second), declared(first));
+        if name != other {
+            return Err(SimError::DuplicateId { name, other });
+        }
+        let at = |node| {
+            for (i, (root, shape)) in roots.iter().enumerate() {
+                if let Some(mut path) = shape.path_to(node, root) {
+                    // A registered name can itself look like a path from the arguments.
+                    if i != 0 && (*root == "Args" || root.contains('.')) {
+                        let kind = if i < first_resource {
+                            "component"
+                        } else {
+                            "resource"
+                        };
+                        path.replace_range(..root.len(), &format!("{kind} {root:?}"));
+                    }
+                    return path;
+                }
+            }
+            unreachable!("the conflicting shape came from one of these roots")
+        };
         let refusal = crate::content::layout_conflict(name, at(first), at(second));
         Err(SimError::InitialContent(refusal))
     }
@@ -1051,4 +1075,21 @@ impl Schema {
         });
         names.find(|(known, _)| *known == id).map(|(_, name)| name)
     }
+}
+
+#[test]
+fn seeded_distinct_names_with_one_id_report_both_names() {
+    let schema = Schema::new(Registration::new()).unwrap();
+    let Shape::Record(mut args) = crate::Transform::shape() else {
+        panic!("expected a record")
+    };
+    args.name = "Other";
+    args.fields.clear();
+    assert_eq!(
+        schema.check_layouts(Shape::Record(args)),
+        Err(SimError::DuplicateId {
+            name: "Transform",
+            other: "Other"
+        })
+    );
 }

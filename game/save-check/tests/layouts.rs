@@ -1,5 +1,6 @@
 #![cfg(debug_assertions)]
 
+use exact_game_core::data::refusal::Argument;
 use exact_game_core::*;
 mod a {
     use super::*;
@@ -142,6 +143,7 @@ mod trip {
 mod kept {
     use super::*;
     #[derive(Clone, Copy, Debug, PartialEq, Data)]
+    #[data(name = "log.Kept")]
     pub struct Kept {
         pub leaf: trail::Leaf,
     }
@@ -206,21 +208,21 @@ impl Game for Unlisted {
     fn tick(_: &mut World, _: &Input, _: &Unnamed) {}
 }
 
-fn conflict(error: Option<SimError>) -> (String, Vec<String>) {
+fn conflict(error: Option<SimError>) -> (String, Vec<Argument>) {
     match error {
         Some(SimError::InitialContent(f)) if f.data.code == "E0146" => {
-            let shown = f.data.arguments.iter().map(|a| format!("{a:?}"));
-            (f.to_string(), shown.collect())
+            (f.to_string(), f.data.arguments)
         }
         other => panic!("not a layout conflict: {other:?}"),
     }
 }
-fn paths<const C: u8>() -> Vec<String> {
+fn paths<const C: u8>() -> Vec<Argument> {
     conflict(Sim::new::<Listed<C>>((), 0, Identity::default()).err()).1
 }
 
 #[test]
 fn conflicting_layouts_are_refused_with_the_path_to_each() {
+    let path = |s: &str| Argument::Owned(s.into());
     let (text, arguments) = conflict(Sim::new::<Listed<0>>((), 0, Identity::default()).err());
     assert_eq!(
         text,
@@ -230,9 +232,9 @@ fn conflicting_layouts_are_refused_with_the_path_to_each() {
     assert_eq!(
         arguments,
         [
-            r#"Text("Leaf")"#,
-            r#"Owned("Notes.west")"#,
-            r#"Owned("Notes.east")"#
+            Argument::Text("Leaf"),
+            path("Notes.west"),
+            path("Notes.east")
         ]
     );
     let load = Sim::load::<Listed<0>>(&[]).err();
@@ -240,16 +242,40 @@ fn conflicting_layouts_are_refused_with_the_path_to_each() {
         panic!("{load:?}")
     };
     assert_eq!(conflict(Some(registration)).1, arguments);
-    let trip = [
-        r#"Owned("Trip.step.Walk.leaf")"#,
-        r#"Owned("Trip.step.Ride.0")"#,
-    ];
+    let trip = [path("Trip.step.Walk.leaf"), path("Trip.step.Ride.0")];
     assert_eq!(paths::<1>()[1..], trip);
     assert_eq!(
         paths::<2>()[1..],
-        [r#"Owned("Leaf")"#, r#"Owned("Kept.leaf")"#]
+        [path("Leaf"), path(r#"resource "log.Kept".leaf"#)]
     );
     let unnamed = conflict(Sim::new::<Unlisted>(Unnamed, 0, Identity::default()).err());
-    assert_eq!(unnamed.1[1..], [r#"Owned("Args.4")"#, r#"Owned("Args.5")"#]);
+    assert_eq!(unnamed.1[1..], [path("Args.4"), path("Args.5")]);
     assert!(Sim::new::<Listed<3>>((), 0, Identity::default()).is_ok());
+}
+
+mod shadow {
+    use super::*;
+    #[derive(Clone, Copy, Data)]
+    pub struct Args {
+        pub left: b::Pair,
+    }
+    components! { resources: [Args] }
+}
+
+#[test]
+fn a_resource_named_args_is_distinct_from_the_arguments() {
+    struct Shadow;
+    impl Game for Shadow {
+        type Args = Aliases;
+        fn registration() -> Registration {
+            Registration::new().list(shadow::list())
+        }
+        fn setup(_: &mut World, _: &Aliases) {}
+        fn tick(_: &mut World, _: &Input, _: &Aliases) {}
+    }
+    let error = Sim::try_describe::<Shadow>().unwrap_err().to_string();
+    assert!(
+        error.contains(r#"at `Args.left` and `resource "Args".left`"#),
+        "{error}"
+    );
 }
