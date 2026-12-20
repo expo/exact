@@ -82,19 +82,33 @@ pub(crate) fn link_owner(authored: bool) -> &'static str {
 }
 
 pub(crate) fn has_navigate_handler(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Navigate)
+    *plan.facts.view.has_navigate_handler.get_or_init(|| {
+        plan.handlers.iter().any(|h| {
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.route_handler_visits);
+            h.event == exact_plan::EventKind::Navigate
+        })
+    })
 }
 
 fn has_href(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Href as u16
+    *plan.facts.view.has_href.get_or_init(|| {
+        plan.bindings.iter().any(|b| {
+            #[cfg(test)]
+            crate::census::record_visit(&plan.facts.publication_work.route_binding_visits);
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == exact_kernel_style::PropId::Href as u16
+        })
     })
 }
 
 pub(crate) fn input(plan: &Plan) -> bool {
-    plan.router.is_some() && (has_navigate_handler(plan) || has_href(plan))
+    plan.router.is_some()
+        && *plan
+            .facts
+            .view
+            .route_input
+            .get_or_init(|| has_navigate_handler(plan) || has_href(plan))
 }
 #[path = "route_locations.rs"]
 mod locations;
@@ -522,9 +536,14 @@ mod route_walk;
 
 pub(crate) fn url_prelude(plan: &Plan) -> String {
     emit_url_prelude(plan, || {
-        plan.facts
-            .url_prelude
-            .get_or_init(|| codec::emit_for_plan(plan))
+        // The selected route can change which window commands are reachable.
+        let windows = crate::route_window::enabled(plan);
+        plan.facts.view.url_prelude[usize::from(windows)]
+            .get_or_init(|| {
+                #[cfg(test)]
+                crate::census::record_visit(&plan.facts.publication_work.codec_builds);
+                codec::emit_for_plan(plan)
+            })
             .clone()
     })
 }
@@ -912,6 +931,8 @@ fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
 }
 
 fn record_key(plan: &Plan) -> serde_json::Value {
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.scope_key_builds);
     use exact_plan::RoutesRow;
     let text = |id| plan.str(id);
     let parent = stack_parent(plan);
@@ -944,6 +965,7 @@ pub(crate) struct Session {
     pub(crate) startup: bool,
     pub(crate) data_module: bool,
     pub(crate) kept_windows: (bool, bool),
+    pub(crate) hydrate: bool,
 }
 
 // Only the data split knows which views moved. Leave its hooks intact,
@@ -1054,7 +1076,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "continuation", options.has_continuation);
     let source = select_template(&source, "startup", options.startup);
     let viewport = crate::resource::sources::platforms(plan);
-    let mut source = select_template(&source, "refresh", requests::refreshable(plan));
+    let source = select_template(&source, "refresh", requests::refreshable(plan));
+    let mut source = select_template(&source, "hydrate", options.hydrate);
     if plan.facts.development {
         source = replace_once(&source, "crypto.randomUUID()", crate::mutation::PREVIEW_ID)?;
     }
@@ -1178,7 +1201,7 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
         && !crate::resource::transactional(plan)
         && plan.mutations.is_empty()
         && plan.timers.is_empty()
-        && !crate::active::events::multiple(plan)
+        && !plan.multiple_handlers()
         && !crate::resource::guarded(plan, None)
 }
 
@@ -1214,13 +1237,6 @@ fn checked_route_hooks(script: String, hooks: &[(&str, &str)]) -> Result<String,
         .iter()
         .try_fold(script, |body, &(from, to)| replace_once(&body, from, to))
 }
-// A declared visit frame distinguishes route keys from equal-valued global row keys.
-fn route_frame(view: String, id: usize) -> Result<String, String> {
-    let anchor = format!("key:'n{id}'+k,attrs:{{");
-    let replacement = format!("{anchor}'data-route-frame':k,");
-    checked_route_hooks(view, &[(&anchor, &replacement)])
-}
-
 #[cfg(test)]
 #[path = "routes_tests.rs"]
 mod tests;
