@@ -269,12 +269,26 @@ Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
 Only folders allow **Open folder**. Files cannot change your files.
 
-Select a file and choose **Preview** to read UTF-8 text up to 12 KiB.
+Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
+or see a still PNG, JPEG or WebP. Choose an image up to 8 MiB,
+8,192 pixels per side and 4,194,304 pixels in total. The dimensions
+above the preview include rotation and describe the original image.
 From the keyboard, select the file with the arrows, press Tab to reach
 **Preview** and press Enter. Escape or **Hide** closes the preview.
 Changing the selection or filter closes it too. A preview shows the
 file as it was when you opened it. Close and reopen it to read changes.
 Only the preview command requests file contents.
+
+To support a single image preview in a packaged app, enable
+`picture-preview`. Give each window a [PicturePreview](src/picture.rs)
+through `Sources::preview`. Clone it for that window's serial worker.
+After checking the file grant and read limit, call `publish` on the
+worker. Return the source key and dimensions in a resource reply.
+Bind the key to one `image` with explicit dimensions and
+`object-fit="contain"`, as in [Files](../../apps/files/app.contract).
+Each publication replaces any unclaimed snapshot. The painter holds
+the displayed picture until it unmounts. Ask for a fresh snapshot
+when reopening the preview.
 
 Use Up and Down to select a row. Home and End jump to the first and
 last rows on the page. Enter opens the selected folder or clears a
