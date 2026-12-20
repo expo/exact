@@ -13,12 +13,7 @@ const HOOKS: [&str; 4] = [
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !plan.timers.is_empty() || !plan.component_def_timers.is_empty()
-}
-
-/// The timers framed instances own, which follow the root's (`clock-instances.js`).
-fn def_rows<'a>(plan: &'a Plan) -> &'a [exact_plan::TimersRow] {
-    &(**plan).timers[plan.root_timers()..]
+    !plan.timers.is_empty()
 }
 
 pub(crate) fn requirement(plan: &Plan, snapshot: bool) -> Option<&'static str> {
@@ -40,6 +35,14 @@ pub(crate) fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
     crate::active::walk(plan, vec![body])
         .iter()
         .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::PerformanceNow as u64)
+}
+
+pub(crate) fn action_sample(reads_clock: bool, frame: bool) -> &'static str {
+    if reads_clock && frame {
+        "const $clockAt=frameNow-$clockOrigin;"
+    } else {
+        pick(reads_clock, "const $clockAt=c.now()-$clockOrigin;")
+    }
 }
 
 pub(crate) fn action_clock(plan: &Plan) -> bool {
@@ -100,11 +103,17 @@ pub(crate) fn wire(
     }
     let mut rows = Vec::new();
     let mut keys = Vec::new();
-    let mut reads_clock = false;
-    let def_rows = def_rows(plan);
-    let def_frames = def_rows.iter().any(|t| t.frame);
-    let frames = plan.timers.iter().any(|t| t.frame) || def_frames;
-    for t in plan.timers.iter() {
+    // Keep every timer visible to dependency and command analysis. Only root
+    // rows are installed here. A component factory supplies its own closures.
+    let root = plan.root_timers();
+    let instances = !plan.component_def_timers.is_empty();
+    let mut reads_clock = plan
+        .timers
+        .iter()
+        .skip(root)
+        .any(|t| reads(plan, plan.action(t.action).body));
+    let frames = plan.timers.iter().any(|t| t.frame);
+    for t in plan.timers.iter().take(root) {
         let body = plan.action(t.action).body;
         let timer_clock = reads(plan, body);
         reads_clock |= timer_clock;
@@ -125,11 +134,7 @@ pub(crate) fn wire(
                 "repeat:true,"
             },
             crate::window_mode::argument(plan),
-            if timer_clock && t.frame {
-                "const $clockAt=frameNow-$clockOrigin;"
-            } else {
-                pick(timer_clock, "const $clockAt=c.now()-$clockOrigin;")
-            },
+            action_sample(timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
         let gate = resource::expr(plan, t.gate)?;
@@ -149,7 +154,7 @@ pub(crate) fn wire(
     // Prepare from candidate state. Do not change a live timer until the turn accepts.
     let mut prepare = format!("const timing={timing};");
     let mut release = String::new();
-    for i in plan.timers.indices() {
+    for i in plan.timers.indices().take(root) {
         let Some(code) = plan.delay_code(i) else {
             continue;
         };
@@ -171,8 +176,12 @@ pub(crate) fn wire(
         release.push_str(&format!("if({slot}!==null)T[{i}].d={slot};"));
     }
     let computed = !release.is_empty()
-        || (def_rows.iter()).any(|t| t.interval_ms == 0 && !t.frame && !t.change);
-    if !def_rows.is_empty() {
+        || plan
+            .timers
+            .iter()
+            .skip(root)
+            .any(|t| t.interval_ms == 0 && !t.frame && !t.change);
+    if instances {
         release.insert_str(0, "clockApply(clockStaged);clockStaged=null;");
     }
     release.push_str(if reads_clock {
@@ -189,8 +198,7 @@ pub(crate) fn wire(
         .replace(HOOKS[2], &release)
         .replace(HOOKS[3], retire(frames))
         .replace(HOOKS[1], &prepare);
-    let repeats = |t: &exact_plan::TimersRow| !t.once && !t.change && !t.frame;
-    let mut helper = if plan.timers.iter().any(repeats) || def_rows.iter().any(repeats) {
+    let mut helper = if plan.timers.iter().any(|t| !t.once && !t.change && !t.frame) {
         interval(include_str!("clock.js"))?
     } else {
         include_str!("clock.js").into()
@@ -200,7 +208,7 @@ pub(crate) fn wire(
         helper.patch("t.k=k;", "if(t.frame)t.epoch++;t.k=k;")?;
         helper.patch("const t=T.reduce", "syncFrames();const t=T.reduce")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
-        if def_frames {
+        if plan.timers.iter().skip(root).any(|t| t.frame) {
             // Instances arm and drop their frame rows, so read them from T at each frame.
             frame.patch(
                 "const frameTasks = T.filter(task => task.frame);",
@@ -209,7 +217,7 @@ pub(crate) fn wire(
         }
         helper.push_str(&frame);
     }
-    helper.push_if(!def_rows.is_empty(), include_str!("clock-instances.js"));
+    helper.push_if(instances, include_str!("clock-instances.js"));
     let origin = if reads_clock {
         format!(
             concat!(
