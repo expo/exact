@@ -63,9 +63,10 @@ Row in `cli/tables/operations.toml` (raising `budget.verbs` from 41 to 42, raisi
 - **Flags:**
   - `--pick`: open an interactive iOS Simulator picker on a TTY before launching iOS (refused with `dev.refused` when non-interactive, `--once`, `--json`, or `host = web`).
   - `--no-interactive`: disable TTY single-key controls and interactive pickers.
+  - `--lan`: also listen on every interface and admit a private or link-local IPv4 address with the bound port as the `Host` and `Origin`, so a device on the same private network can open the server. A host name stays refused, since DNS can rebind it.
   - `--once`: build the web dev output (and resolve the target simulator if `host = ios`), return the passing envelope, and exit without entering the foreground loop.
 - **Named arguments:**
-  - `--port` (`integer`, `min = 0`, `max = 65535`): loopback HTTP port. When omitted (`None`), scan `8765..=8864` for the first free port; when explicitly `0`, bind an OS-assigned ephemeral port (`127.0.0.1:0`).
+  - `--port` (`integer`, `min = 0`, `max = 65535`): HTTP port. When omitted (`None`), scan `8765..=8864` for the first free port; when explicitly `0`, bind an OS-assigned ephemeral port (`127.0.0.1:0`).
   - `--sim` (`string`): iOS Simulator selector (UDID, exact name, or unambiguous case-insensitive iOS substring; overrides `EXACT_SIM` and `.exact/simulator`).
 - **Side effects, progress, cancellation, refusals:**
   - `side_effects = ["writes-files", "network", "spawns", "device"]`

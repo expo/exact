@@ -56,6 +56,7 @@ pub fn run(request: &Request) -> Outcome {
     let once = request.flag("once");
     let json_flag = request.flag("json");
     let port = request.integer("port").map(|p| p as u16);
+    let lan = request.flag("lan");
     let sim_arg = request.string("sim").map(str::to_string);
     let can_tty = !no_interactive && !once && !json_flag && terminal::interactive_tty();
 
@@ -93,7 +94,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut server: Option<DevServer> = if host == Some("macos") {
         None
     } else {
-        let mut s = match DevServer::bind(app.clone(), port) {
+        let mut s = match DevServer::bind(app.clone(), port, lan) {
             Ok(s) => s,
             Err(err) => return Outcome::refused(vec![refused(err, None)]),
         };
@@ -150,7 +151,7 @@ pub fn run(request: &Request) -> Outcome {
                     b'q' | 0x03 => break,
                     b'w' => {
                         if server.is_none() {
-                            match DevServer::bind(app.clone(), port) {
+                            match DevServer::bind(app.clone(), port, lan) {
                                 Ok(mut s) => {
                                     let first = s.rebuild();
                                     let url = s.url();

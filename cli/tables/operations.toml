@@ -2131,7 +2131,7 @@ verb = "dev"
 summary = "Serve the app locally with live reload and interactive platform launch keys."
 description = """
 Watches the app in the current directory and rebuilds with live reload. For
-web or iOS, serves its development web build on loopback HTTP and offers
+web or iOS, serves its development web build on local HTTP and offers
 single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
 m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
 native macOS dev host without starting the web server unless `w` is pressed.
@@ -2144,9 +2144,10 @@ flags = [
   { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
   { name = "once", help = "Build once (and resolve the target simulator if `ios`), return the envelope, and exit." },
+  { name = "lan", help = "Also serve to private IPv4 addresses." },
 ]
 args = [
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Loopback HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864)." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864)." },
   { name = "sim", type = "string", required = false, help = "iOS Simulator UDID, exact name, or unambiguous iOS substring." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]

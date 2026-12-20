@@ -6,7 +6,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Ipv4Addr, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -86,11 +86,13 @@ pub struct DevServer {
 }
 
 impl DevServer {
-    pub fn bind(app: PathBuf, requested_port: Option<u16>) -> Result<Self, String> {
+    /// `lan` also listens on every interface and admits a private IPv4 address as the Host.
+    pub fn bind(app: PathBuf, requested_port: Option<u16>, lan: bool) -> Result<Self, String> {
+        let address = if lan { "0.0.0.0" } else { "127.0.0.1" };
         let listener = match requested_port {
-            Some(port) => TcpListener::bind(("127.0.0.1", port))
-                .map_err(|e| format!("cannot bind 127.0.0.1:{port}: {e}"))?,
-            None => bind_range(8765, 8864)?,
+            Some(port) => TcpListener::bind((address, port))
+                .map_err(|e| format!("cannot bind {address}:{port}: {e}"))?,
+            None => bind_range(address, 8765, 8864)?,
         };
         let port = listener
             .local_addr()
@@ -119,7 +121,7 @@ impl DevServer {
             }),
         });
         let worker_state = Arc::clone(&state);
-        let worker = thread::spawn(move || serve_loop(listener, port, worker_state, stop));
+        let worker = thread::spawn(move || serve_loop(listener, port, lan, worker_state, stop));
 
         Ok(Self {
             app,
@@ -206,16 +208,16 @@ impl Drop for DevServer {
     }
 }
 
-fn bind_range(from: u16, to: u16) -> Result<TcpListener, String> {
+fn bind_range(address: &str, from: u16, to: u16) -> Result<TcpListener, String> {
     let mut last = None;
     for port in from..=to {
-        match TcpListener::bind(("127.0.0.1", port)) {
+        match TcpListener::bind((address, port)) {
             Ok(listener) => return Ok(listener),
             Err(err) => last = Some(err),
         }
     }
     Err(format!(
-        "no free loopback port in {from}..={to}: {}",
+        "no free port on {address} in {from}..={to}: {}",
         last.map_or_else(|| "unavailable".into(), |e| e.to_string())
     ))
 }
@@ -306,7 +308,7 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
     Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(listener: TcpListener, port: u16, state: Arc<Publication>, stop: Stop) {
+fn serve_loop(listener: TcpListener, port: u16, lan: bool, state: Arc<Publication>, stop: Stop) {
     let active = Arc::new(AtomicUsize::new(0));
     let mut fds = [
         PollFd::new(&listener, PollFlags::IN),
@@ -335,7 +337,7 @@ fn serve_loop(listener: TcpListener, port: u16, state: Arc<Publication>, stop: S
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    handle_connection(stream, port, &state);
+                    handle_connection(stream, port, lan, &state);
                 });
             }
             Err(_) => thread::sleep(Duration::from_millis(20)),
@@ -343,7 +345,14 @@ fn serve_loop(listener: TcpListener, port: u16, state: Arc<Publication>, stop: S
     }
 }
 
-fn allowed_host(port: u16, host: &str) -> bool {
+/// An IP literal cannot be rebound by DNS, so a private one is safe to admit as a Host.
+fn allowed_host(port: u16, lan: bool, host: &str) -> bool {
+    let ip = host
+        .strip_suffix(&format!(":{port}"))
+        .and_then(|ip| ip.parse::<Ipv4Addr>().ok());
+    if lan && ip.is_some_and(|ip| ip.is_private() || ip.is_link_local()) {
+        return true;
+    }
     let allowed = [
         format!("127.0.0.1:{port}"),
         format!("localhost:{port}"),
@@ -358,7 +367,7 @@ fn allowed_host(port: u16, host: &str) -> bool {
             .any(|ok| host.eq_ignore_ascii_case(ok))
 }
 
-fn allowed_origin(port: u16, origin: &str) -> bool {
+fn allowed_origin(port: u16, lan: bool, origin: &str) -> bool {
     let Some(rest) = origin
         .get(..7)
         .filter(|s| s.eq_ignore_ascii_case("http://"))
@@ -366,7 +375,7 @@ fn allowed_origin(port: u16, origin: &str) -> bool {
     else {
         return false;
     };
-    allowed_host(port, rest)
+    allowed_host(port, lan, rest)
 }
 
 fn is_header_token(b: u8) -> bool {
@@ -430,6 +439,7 @@ fn read_bounded_line(
 fn parse_request(
     stream: &TcpStream,
     port: u16,
+    lan: bool,
     deadline: Instant,
 ) -> Result<(String, String), (u16, &'static str)> {
     let mut reader = BufReader::new(stream);
@@ -503,12 +513,12 @@ fn parse_request(
     let Some(host) = host else {
         return Err((400, "missing Host header"));
     };
-    if !allowed_host(port, &host) {
-        return Err((403, "Host must name this loopback dev server"));
+    if !allowed_host(port, lan, &host) {
+        return Err((403, "Host must name this dev server"));
     }
     if let Some(origin_val) = origin.as_deref() {
-        if !allowed_origin(port, origin_val) {
-            return Err((403, "Origin must match this loopback dev server"));
+        if !allowed_origin(port, lan, origin_val) {
+            return Err((403, "Origin must match this dev server"));
         }
     }
     if let Some(site_val) = fetch_site.as_deref() {
@@ -521,11 +531,11 @@ fn parse_request(
     Ok((method.to_string(), target.to_string()))
 }
 
-fn handle_connection(mut stream: TcpStream, port: u16, state: &Publication) {
+fn handle_connection(mut stream: TcpStream, port: u16, lan: bool, state: &Publication) {
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let (method, raw_target) = match parse_request(&stream, port, deadline) {
+    let (method, raw_target) = match parse_request(&stream, port, lan, deadline) {
         Ok(parsed) => parsed,
         Err((status, msg)) => {
             write_response(

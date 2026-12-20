@@ -143,7 +143,7 @@ fn dev_server_serves_pages_routes_redirects_404_and_reload_script() {
     let dir = temp_dir("routes");
     fs::write(dir.join("app.contract"), ROUTED_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -208,7 +208,7 @@ component Example:
         r#"{"app":{"id":"com.exact.example","name":"Example"},"packages":["@exact/keyboard"]}"#,
     )
     .unwrap();
-    let mut server = DevServer::bind(dir.path().to_owned(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.path().to_owned(), Some(0), false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -249,7 +249,7 @@ fn dev_server_decodes_an_asset_path() {
     )
     .unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
 
@@ -277,7 +277,7 @@ fn dev_server_advances_version_on_error_and_recovers_on_fix() {
     let dir = temp_dir("error-recover");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
     let ok1 = server.rebuild();
     assert!(ok1.passed, "{}", ok1.summary);
 
@@ -329,7 +329,7 @@ fn dev_watch_detects_edits_and_new_optional_files() {
     });
     assert_eq!(builds, 2);
 
-    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
     let mut publications = Vec::new();
     fs::create_dir_all(dir.join("components/strings")).unwrap();
     inputs.rebuild(false, |_| panic!("unrelated empty directory rebuilt"));
@@ -368,7 +368,7 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     let dir = temp_dir("hardened");
     fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
     fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
-    let mut server = DevServer::bind(dir.clone(), Some(0)).unwrap();
+    let mut server = DevServer::bind(dir.clone(), Some(0), false).unwrap();
     let built = server.rebuild();
     assert!(built.passed, "{}", built.summary);
     let port = server.port();
@@ -442,6 +442,41 @@ fn dev_server_enforces_host_origin_line_bounds_symlinks_and_concurrency() {
     assert_eq!(http_get_on(idle, "/__exact_dev/version").2, latest.revision);
 
     server.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lan_dev_server_admits_only_a_private_ipv4_host() {
+    let dir = temp_dir("lan");
+    fs::write(dir.join("app.contract"), SAMPLE_APP).unwrap();
+    fs::write(dir.join("app.json"), SAMPLE_MANIFEST).unwrap();
+    let status = |lan: bool, host: String| {
+        let mut server = DevServer::bind(dir.clone(), Some(0), lan).unwrap();
+        assert!(server.rebuild().passed);
+        let port = server.port();
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let host = host.replace("PORT", &port.to_string());
+        write!(
+            stream,
+            "GET / HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        server.shutdown();
+        raw.split_whitespace().nth(1).unwrap().to_owned()
+    };
+    let ip = |octets: [u8; 4], port: &str| format!("{}:{port}", std::net::Ipv4Addr::from(octets));
+    let private = ip([192, 168, 1, 20], "PORT");
+    assert_eq!(status(false, private.clone()), "403");
+    assert_eq!(status(true, private), "200");
+    assert_eq!(status(true, ip([10, 0, 0, 5], "PORT")), "200");
+    assert_eq!(status(true, ip([169, 254, 1, 2], "PORT")), "200");
+    assert_eq!(status(true, ip([127, 0, 0, 1], "PORT")), "200");
+    // A name can be rebound by DNS to a private address, and a public address is not this LAN.
+    assert_eq!(status(true, "phone.example:PORT".into()), "403");
+    assert_eq!(status(true, ip([8, 8, 8, 8], "PORT")), "403");
+    assert_eq!(status(true, ip([192, 168, 1, 20], "1")), "403");
     let _ = fs::remove_dir_all(&dir);
 }
 

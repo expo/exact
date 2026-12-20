@@ -1145,10 +1145,10 @@ Its result, when it passes:
 ```text
 exact dev: Serve the app locally with live reload and interactive platform launch keys.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once]
+Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
 Watches the app in the current directory and rebuilds with live reload. For
-web or iOS, serves its development web build on loopback HTTP and offers
+web or iOS, serves its development web build on local HTTP and offers
 single-key TTY shortcuts (w web, i iOS Simulator, Shift+I pick simulator,
 m macOS, r rebuild, l logs, q quit). For `macos`, stamps and launches the
 native macOS dev host without starting the web server unless `w` is pressed.
@@ -1158,12 +1158,13 @@ data uses a separate dev directory. Pass `--once` to build and return.
 Hosts: web, ios, macos, linux; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. Loopback HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864).
+  --port <integer>  optional. HTTP port (0 selects an ephemeral port; omitted scans 8765..=8864).
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Open an interactive iOS Simulator picker before launching iOS.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build once (and resolve the target simulator if `ios`), return the envelope, and exit.
+  --lan             Also serve to private IPv4 addresses.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
