@@ -874,7 +874,8 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
     button("Switch", press=change)
 "#;
     std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    for host in hosts {
+    assert_eq!(check("web").exit_code, 0);
+    for host in ["ios", "android", "macos", "linux", "--strict"] {
         let out = check(host);
         assert_eq!(out.exit_code, 1, "{host}");
         assert!(

@@ -246,7 +246,7 @@ Exact 3 runtimes do not yet execute all of them:
 ### Formatting by locale
 
 `exactTime().resolvedLocale` names the strings table that `t` reads. All five
-`exact check` targets reject `setLocale` for switching languages at runtime.
+`exact check` targets except the web reject `setLocale` for switching languages at runtime.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
 `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
