@@ -9,7 +9,7 @@ use exact_location::url::web_path_key;
 use exact_plan::{ActionsId, HandlersId, HandlersRow, TimersRow};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Deref,
     rc::Rc,
     sync::{Arc, OnceLock},
@@ -234,6 +234,7 @@ pub(crate) struct Facts {
     pub(crate) transition_css: Cell<bool>,
     pub(crate) local_insets: Cell<u32>,
     pub(crate) container_units: Cell<bool>,
+    action_bodies: OnceCell<HashSet<exact_plan::Code>>,
     pub(crate) multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
@@ -560,6 +561,25 @@ impl<'p> Plan<'p> {
                 Routes::with_index(self.plan, true).map(|r| Some(Rc::new(r)))
             })
             .clone()
+    }
+
+    pub(crate) fn is_action_body(&self, code: exact_plan::Code) -> bool {
+        self.facts
+            .action_bodies
+            .get_or_init(|| {
+                self.actions
+                    .iter()
+                    .map(|action| {
+                        #[cfg(test)]
+                        {
+                            let visits = &self.facts.publication_work.action_body_visits;
+                            visits.set(visits.get() + 1);
+                        }
+                        action.body
+                    })
+                    .collect()
+            })
+            .contains(&code)
     }
 
     pub(crate) fn viewport_reads(&self) -> &exact_plan_analysis::viewport_reads::Reads {

@@ -632,3 +632,27 @@ component App:
         assert_eq!(visits, nodes, "{count} buttons");
     }
 }
+
+#[test]
+fn lowering_a_page_visits_each_action_body_once_for_membership() {
+    for count in [4, 32] {
+        let mut source = String::from("component App:\n  state count = 0\n");
+        for i in 0..count {
+            source.push_str(&format!("  action add{i}:\n    count = count + {i}\n"));
+        }
+        source.push_str("  view:\n    column:\n");
+        for i in 0..count {
+            source.push_str(&format!("      button count.toString() press=add{i}\n"));
+        }
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        assert_eq!(plan.actions.len(), count);
+        for action in &plan.actions {
+            crate::expr::expr(&plan, action.body).unwrap();
+        }
+        for binding in plan.bindings.iter() {
+            crate::expr::expr(&plan, binding.expr).unwrap();
+        }
+        assert_eq!(plan.facts.publication_work.action_body_visits.get(), count);
+    }
+}

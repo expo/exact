@@ -499,7 +499,7 @@ fn lower_checked(
     let ops = instructions(plan.code(code))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{e:?}"))?;
-    let action = plan.actions.iter().any(|a| a.body == code);
+    let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
             .iter()
@@ -1447,7 +1447,7 @@ fn lower_checked(
     }
     match (statements.is_empty(), stack.len()) {
         (true, 0)
-            if plan.actions.iter().any(|a| a.body == code)
+            if action
                 && instructions(plan.code(code)).all(|i| {
                     i.is_ok_and(|i| {
                         matches!(
