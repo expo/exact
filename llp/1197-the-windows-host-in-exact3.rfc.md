@@ -72,7 +72,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   embedded plan. [Open the selected directory](../fs/src/documents.rs)
   from a local drive, one component per held parent. Reject reparse
   points throughout the path, including a junction above the selected
-  directory. Give a worker the directory handle selected at
+  directory. For selected directory documents, request
+  [no recall](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcreatefile)
+  on file opens. Check each held handle for
+  [offline or recall-on-data-access attributes](https://learn.microsoft.com/en-us/windows/win32/fileio/file-attribute-constants)
+  before reading or enumerating. Refuse either. Keep the separate
+  known-folder policy. [Check](../fs/src/windows_directory.rs)
+  a marked file alongside a locally available one.
+  Give a worker the directory handle selected at
   launch and a read grant for one [document](../host/windows/files/main.rs).
   Keep paths and handles in the worker. Return display names, sizes,
   kinds and opaque navigation keys. Resolve only the root, current
