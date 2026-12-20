@@ -261,6 +261,64 @@ fn overlap(previous: &str, name: &str) -> Box<Diagnostic> {
     ))
 }
 
+// Exact route rows take precedence over files. Decode one segment as the
+// host does, so an escaped slash never turns into a path separator.
+fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
+    let Some(path) = url.strip_prefix('/') else {
+        return Ok(());
+    };
+    let root = path.split(['/', '?', '#']).next().unwrap();
+    let decoded = root
+        .contains('%')
+        .then(|| exact_location::decode_url(root, false));
+    let root = decoded.as_deref().unwrap_or(root);
+    let suffix = if contract::WEB_OUTPUT_DIRECTORIES.contains(&root) {
+        "/"
+    } else if matches!(
+        root,
+        "404.html"
+            | "delivery.js"
+            | "delivery.json"
+            | "exact-modules.mjs"
+            | "exact-motion.mjs"
+            | "exact-preview.mjs"
+            | "index.html"
+            | "index.js"
+            | "motion.wasm"
+            | "provenance.json"
+            | "routes.json"
+            | "sdui-csp.json"
+    ) {
+        ""
+    } else {
+        return Ok(());
+    };
+    Err(refusal(
+        crate::diagnostic::INPUT,
+        format!("{kind} {url} uses reserved prefix /{root}{suffix}"),
+        "Choose a path outside the web publisher's reserved paths",
+    )
+    .into())
+}
+
+pub(crate) fn check_declared_paths(
+    plan: &Plan,
+    manifest: &serde_json::Value,
+) -> Result<(), Box<Diagnostic>> {
+    for row in &plan.routes {
+        check_path("Route", plan.str(row.pattern))?;
+    }
+    for row in &plan.redirects {
+        check_path("Redirect", plan.str(row.from_pattern))?;
+    }
+    if let Some(entries) = manifest["web_entries"].as_array() {
+        for entry in entries.iter().filter_map(serde_json::Value::as_str) {
+            check_path("web_entries URL", entry)?;
+        }
+    }
+    Ok(())
+}
+
 /// Check before generated documents enter the file map or reach staging.
 pub(crate) fn check_document_assets(
     documents: &[(String, String)],
@@ -271,7 +329,9 @@ pub(crate) fn check_document_assets(
         keys.insert(folded(authored), authored.as_str());
         keys.insert(folded(&fp.published_path), fp.published_path.as_str());
     }
-    for (_, doc) in documents {
+    for (url, doc) in documents {
+        // A capture can materialize a reserved name through pages, links or snapshots.
+        check_path("Document", url)?;
         let fdoc = folded(doc);
         if let Some(file) = keys.get(&fdoc) {
             return Err(refusal(
