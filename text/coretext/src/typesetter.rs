@@ -3,7 +3,7 @@
 //! told is done around it or refused by name (the table of §5.7).
 use crate::{
     ffi::*,
-    shaper::{attributed, first_pen, monotone},
+    shaper::{attributed, monotone, run_pen},
     FastHashMap, Fonts,
 };
 use exact_layout::{
@@ -34,20 +34,21 @@ struct LineScratch {
 }
 
 impl LineScratch {
-    fn visit(
-        &mut self,
-        runs: &[Borrowed<'_, CtRun>],
-        mut f: impl FnMut(&Borrowed<'_, CtRun>, &CtFont, &mut Self),
-    ) {
+    fn copy(&mut self, run: &CtRun) {
+        run.copy_into(
+            &mut self.glyphs,
+            &mut self.positions,
+            &mut self.advances,
+            &mut self.indices,
+        );
+    }
+
+    fn visit(&mut self, runs: &[Borrowed<'_, CtRun>], mut f: impl FnMut(&CtRun, &Self)) {
         for run in runs {
-            let Some(font) = run.font() else { continue };
-            run.copy_into(
-                &mut self.glyphs,
-                &mut self.positions,
-                &mut self.advances,
-                &mut self.indices,
-            );
-            f(run, &font, self);
+            if run.font().is_some() {
+                self.copy(run);
+                f(run, self);
+            }
         }
     }
 }
@@ -357,7 +358,7 @@ impl Paragraph {
         if let Some(line) = self.typesetter.line(range, 0.) {
             self.scratch
                 .borrow_mut()
-                .visit(&line.glyph_runs(), |run, _, s| {
+                .visit(&line.glyph_runs(), |run, s| {
                     let rtl = u8::from(run.rtl());
                     for &index in &s.indices {
                         levels[flow.index(utf16.byte(index))] = Some(rtl);
@@ -368,6 +369,8 @@ impl Paragraph {
         (end >= cells.end && why.shows(through, available)).then_some(cell)
     }
 
+    // Set a soft hyphen with its preceding letter in the last run's face.
+    // If the face lacks a hyphen, use the authored face for the hyphen alone.
     fn hyphen(
         &mut self,
         runs: &[Borrowed<'_, CtRun>],
@@ -378,12 +381,7 @@ impl Paragraph {
         let s = &mut *guard;
         let Some(last_font) = runs.iter().rev().find_map(|run| {
             let ct = run.font()?;
-            run.copy_into(
-                &mut s.glyphs,
-                &mut s.positions,
-                &mut s.advances,
-                &mut s.indices,
-            );
+            s.copy(run);
             (!s.glyphs.is_empty()).then_some(ct)
         }) else {
             return (0, FontId(0), 0.);
@@ -397,6 +395,7 @@ impl Paragraph {
             let line = CtTypesetter::new(&string, None).line(whole(units.len()), 0.)?;
             let runs = line.runs();
             let own = runs.iter().all(|r| r.font.same(font));
+            // In a right-to-left run the hyphen can precede its letter visually.
             let unit = units.len() as CFIndex - 1;
             let glyph = runs.iter().find_map(|r| {
                 r.glyphs
@@ -439,9 +438,11 @@ impl Paragraph {
         let rtl = self.direction == Direction::Rtl;
         let indent = if self.start == 0 { self.indent } else { 0. };
         let width = (available - indent).max(0.);
+        // Tab stops are measured from the container's start edge.
         let offset = if rtl { indent } else { left + indent };
         let (length, typesetter, from) =
             (utf16.units.len() as CFIndex, &self.typesetter, self.start);
+        // Remove leading collapsible spaces unless the line is entirely spaces.
         let spaces = utf16.units[from as usize..]
             .iter()
             .take_while(|&&u| self.collapses && u == 0x20)
@@ -462,6 +463,7 @@ impl Paragraph {
         };
         let mut end = start + count.clamp(1, length - start);
         let hard = |end: CFIndex| flow.cells[flow.index(utf16.byte(end - 1))].is_forced_break();
+        // Spaces belong to this line unless a forced break precedes them.
         while self.text.wrap != Wrap::Never
             && self.trailing != Trailing::Keep
             && utf16.units.get(end as usize) == Some(&0x20)
@@ -488,10 +490,11 @@ impl Paragraph {
         let tabbed = flow.cells[cells.end - blank..cells.end]
             .iter()
             .any(|c| c.is_tab());
+        // A trailing tab whose stop lies past the offer starts the next line.
         if limit.is_none() && self.text.wrap != Wrap::Never && tabbed {
             let first = utf16.unit(flow.byte(cells.end - blank));
             let mut past: Option<CFIndex> = None;
-            self.scratch.borrow_mut().visit(&glyph_runs, |_, _, s| {
+            self.scratch.borrow_mut().visit(&glyph_runs, |_, s| {
                 for i in 0..s.indices.len() {
                     let index = s.indices[i];
                     if index >= first
@@ -566,7 +569,7 @@ impl Paragraph {
         if over > 0. && tries < 8 && self.text.wrap != Wrap::Never && end - start > 1 {
             let trim = flow.byte(cells.end - spaces);
             let (mut sum, mut last) = (0., (0, 0.));
-            self.scratch.borrow_mut().visit(&glyph_runs, |_, _, s| {
+            self.scratch.borrow_mut().visit(&glyph_runs, |_, s| {
                 for (&index, adv) in s.indices.iter().zip(&s.advances) {
                     if utf16.byte(index) < trim {
                         sum += adv.width;
@@ -618,7 +621,7 @@ impl Paragraph {
         let lead = if rtl {
             let trim = flow.byte(cells.end - spaces);
             let mut min_x: Option<f64> = None;
-            scratch.visit(&glyph_runs, |_, _, s| {
+            scratch.visit(&glyph_runs, |_, s| {
                 for (&index, pos) in s.indices.iter().zip(&s.positions) {
                     if utf16.byte(index) < trim {
                         min_x = Some(min_x.map_or(pos.x, |m| m.min(pos.x)));
@@ -639,18 +642,15 @@ impl Paragraph {
         let last_run = glyph_runs.len().saturating_sub(1);
         for (r_idx, run) in glyph_runs.iter().enumerate() {
             let Some(ct_font) = run.font() else { continue };
-            run.copy_into(
-                &mut scratch.glyphs,
-                &mut scratch.positions,
-                &mut scratch.advances,
-                &mut scratch.indices,
+            scratch.copy(run);
+            let font = fonts.intern(&ct_font);
+            let run_rtl = run.rtl();
+            let (mut pen, run_lead) = run_pen(
+                run.width(),
+                &scratch.advances,
+                &scratch.positions,
+                &mut next_pen,
             );
-            let (font, run_rtl, run_width) = (fonts.intern(&ct_font), run.rtl(), run.width());
-            let diff = run_width - scratch.advances.iter().map(|a| a.width).sum::<f64>();
-            let run_lead = if diff.abs() > 1e-3 { diff } else { 0. };
-            let start_pen = next_pen
-                .unwrap_or_else(|| first_pen(&scratch.advances, &scratch.positions, run_lead));
-            let mut pen = start_pen;
             scratch.clusters.clear();
             scratch
                 .clusters
@@ -691,14 +691,14 @@ impl Paragraph {
                 }
                 pen += advance;
             }
-            next_pen = Some(start_pen + run_width);
         }
         drop(fonts);
+        // A cluster ends at the next cluster, glyphless interval, visible
+        // hyphen or start of the trimmed whitespace, whichever comes first.
         scratch.starts.clear();
-        let (mut sorted, mut has_glyphless) = (true, !glyphless.is_empty());
+        let mut has_glyphless = !glyphless.is_empty();
         let mut push_start = |v: usize| {
             if scratch.starts.last() != Some(&v) {
-                sorted &= scratch.starts.last().is_none_or(|&p| v >= p);
                 scratch.starts.push(v);
             }
         };
@@ -714,7 +714,7 @@ impl Paragraph {
         if let Some(s) = shown {
             push_start(s);
         }
-        if !sorted {
+        if !scratch.starts.is_sorted() {
             scratch.starts.sort_unstable();
             scratch.starts.dedup();
         }
@@ -736,6 +736,8 @@ impl Paragraph {
             let last = flow.index(end).max(first + 1) - 1;
             glyph.source = flow.source(first).start..flow.source(last).end;
         }
+        // Insert the hyphen beside its letter in visual order. In a
+        // right-to-left run the letter itself must move to make room.
         if let Some(((id, font, advance), idx)) = hyphen.zip(soft) {
             let letter = shown.and_then(|at| {
                 glyphs
@@ -794,7 +796,11 @@ impl Paragraph {
                 hyphen,
             );
         }
-        if scratch.glyphs.capacity() > 256 || scratch.placed.capacity() > 64 {
+        // Starts span the whole line even when every individual run is short.
+        if scratch.glyphs.capacity() > 256
+            || scratch.starts.capacity() > 256
+            || scratch.placed.capacity() > 64
+        {
             *scratch = LineScratch::default();
         }
         drop(scratch_guard);
@@ -830,6 +836,7 @@ impl Paragraph {
                     end = g.inline.to_f64() + f64::from(g.glyph.advance);
                 }
             }
+            // Intervals are anchored to the previous glyph or interval in visual order.
             text_ranges.sort_by_key(|(byte, range)| (range.position.x, *byte));
             let (mut pen, mut previous) = (unit(origin, Rounding::Trunc), 0);
             for (byte, range) in text_ranges {
@@ -942,4 +949,21 @@ fn space_advance_is_cached_until_the_catalogue_can_change() {
     typesetter.fonts().clear_environment_caches();
     assert!(typesetter.space_advances.get_mut().is_empty());
     assert_eq!(typesetter.space_advance(id), measured);
+}
+
+#[test]
+fn a_long_line_of_short_runs_releases_its_cluster_starts() {
+    let mut typesetter = CoreTextTypesetter::default();
+    let style = TextStyle {
+        white_space: WhiteSpace::Pre,
+        ..Default::default()
+    };
+    let items = Items::plain(&"a文".repeat(256));
+    let mut paragraph = typesetter
+        .paragraph(&items, &[style], &Settings::default())
+        .unwrap();
+    let line = paragraph.next_line(None).unwrap().unwrap();
+    assert_eq!(line.glyphs.len(), 512);
+    let capacity = typesetter.scratch.borrow().starts.capacity();
+    assert!(capacity <= 256, "kept {capacity} cluster slots");
 }

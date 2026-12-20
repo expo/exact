@@ -88,26 +88,44 @@ type KeyRef<'a> = (DiffKey<'a>, Option<DiffKey<'a>>);
 const EMPTY: u32 = u32::MAX;
 
 #[inline]
-fn hash_key(k: KeyRef<'_>) -> usize {
-    let mut h = 0xcbf29ce484222325u64;
-    for p in [Some(k.0), k.1].into_iter().flatten() {
-        match p {
-            DiffKey::Text(s) => s
-                .bytes()
-                .for_each(|b| h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3)),
-            DiffKey::Number(n) => h = (h ^ 2 ^ n).wrapping_mul(0x100000001b3),
+fn hash_key(key: KeyRef<'_>) -> usize {
+    let mut hash = 0xcbf29ce484222325u64;
+    for part in [Some(key.0), key.1].into_iter().flatten() {
+        match part {
+            // A byte outside UTF-8 distinguishes ("ab", "c") from ("a", "bc").
+            DiffKey::Text(text) => {
+                for byte in text.bytes().chain([0xff]) {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+                }
+            }
+            DiffKey::Number(n) => hash = (hash ^ n).wrapping_mul(0x9e3779b97f4a7c15),
         }
     }
-    (h ^ (h >> 33)) as usize
+    (hash ^ (hash >> 32)) as usize
 }
 
 #[derive(Default)]
 pub(super) struct Paged {
+    /// The head and read limit of the window held in the base.
     exact: Option<(u64, usize)>,
+    /// Served order only. The rows own their keys and never change slots
+    /// between reads. At most half the buckets hold a slot, so a miss ends.
     buckets: Vec<u32>,
 }
 
 impl Paged {
+    fn bucket(&self, state: &OriginState, key: KeyRef<'_>) -> usize {
+        let mask = self.buckets.len() - 1;
+        let mut index = hash_key(key) & mask;
+        loop {
+            let slot = self.buckets[index];
+            if slot == EMPTY || state.identity_ref(&state.base.rows[slot as usize]) == Some(key) {
+                return index;
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
     fn rebuild(&mut self, state: &OriginState) {
         let rows = &state.base.rows;
         let want = (rows.len().max(8) * 2).next_power_of_two();
@@ -120,10 +138,7 @@ impl Paged {
             let Some(key) = state.identity_ref(row) else {
                 continue;
             };
-            let mut idx = hash_key(key) & (want - 1);
-            while self.buckets[idx] != EMPTY {
-                idx = (idx + 1) & (want - 1);
-            }
+            let idx = self.bucket(state, key);
             self.buckets[idx] = slot as u32;
         }
     }
@@ -163,6 +178,8 @@ impl OriginState {
                 .is_some_and(|(h, p)| p.exact == Some((h.seq, self.limit)))
     }
 
+    /// An exact window can settle on the final page. A reset owes a
+    /// read at the committed head before the window is current again.
     fn answer_page(
         &mut self,
         head: Head,
@@ -232,6 +249,8 @@ impl OriginState {
         })
     }
 
+    /// In key order an existing key updates its slot and a missing key
+    /// inserts at the returned gap, displacing the last row of a full window.
     fn place(&self, row: &Value) -> Option<Result<usize, usize>> {
         use std::cmp::Ordering;
         let mut probes = 0;
@@ -246,7 +265,8 @@ impl OriginState {
             }
         };
         let place = if self.window_links.is_some() {
-            let (key, wanted) = (self.window_key(), self.window_key()(row)?);
+            let key = self.window_key();
+            let wanted = key(row)?;
             search(&|s| key(s).and_then(|k| k.partial_cmp(&wanted)))
         } else {
             let wanted = self.row_key(row)?;
@@ -260,18 +280,20 @@ impl OriginState {
         self.paged.take().and_then(|p| p.downcast().ok())
     }
 
+    /// A retry at the current head changes nothing. Only its immediate
+    /// successor can extend the exact window without another store read.
+    /// New keys in served order always follow every row already shown.
     #[inline(never)]
     fn apply_page_window(&mut self, head: Head, rows: &[Value]) -> PageWindow {
         let prior = self.head.map(|head| head.seq);
-        let exact = self.window_exact()
-            && self.projected.is_none()
-            && self.presented.rows.len() == self.base.rows.len()
-            && self.admitted.iter().all(|edit| edit.covered);
-        let ok = exact
-            && (prior == Some(head.seq)
-                || (prior.and_then(|p| p.checked_add(1)) == Some(head.seq)
-                    && rows.iter().all(|r| self.identity_ref(r).is_some())));
-        if !ok {
+        let retry = prior == Some(head.seq);
+        let next = prior.and_then(|p| p.checked_add(1)) == Some(head.seq);
+        if !self.window_exact()
+            || self.projected.is_some()
+            || self.presented.rows.len() != self.base.rows.len()
+            || self.admitted.iter().any(|edit| !edit.covered)
+            || !retry && (!next || rows.iter().any(|r| self.identity_ref(r).is_none()))
+        {
             if let Some(p) = self
                 .paged
                 .as_deref_mut()
@@ -281,7 +303,7 @@ impl OriginState {
             }
             return PageWindow::Reset;
         }
-        if prior == Some(head.seq) {
+        if retry {
             return PageWindow::Unchanged;
         }
         let served = self.declaration.is_in_served_order();
@@ -291,30 +313,23 @@ impl OriginState {
             let mut insert_bucket = None;
             let at = if served {
                 let key = self.identity_ref(row).expect("keyed");
-                let mask = paged.buckets.len() - 1;
-                let mut idx = hash_key(key) & mask;
-                loop {
-                    let slot = paged.buckets[idx];
-                    if slot == EMPTY {
-                        break (self.base.rows.len() < self.limit).then(|| {
-                            insert_bucket = Some(idx);
-                            Err(self.base.rows.len())
-                        });
+                let bucket = paged.bucket(self, key);
+                match paged.buckets[bucket] {
+                    EMPTY => {
+                        insert_bucket = Some(bucket);
+                        Err(self.base.rows.len())
                     }
-                    if self.identity_ref(&self.base.rows[slot as usize]) == Some(key) {
-                        break Some(Ok(slot as usize));
-                    }
-                    idx = (idx + 1) & mask;
+                    slot => Ok(slot as usize),
                 }
             } else {
-                Some(self.place(row).expect("keyed"))
+                self.place(row).expect("keyed")
             };
             match at {
-                Some(Ok(slot)) if !exact_core_eval::equivalent(&self.base.rows[slot], row) => {
+                Ok(slot) if !exact_core_eval::equivalent(&self.base.rows[slot], row) => {
                     (self.base.rows[slot], self.presented.rows[slot]) = (row.clone(), row.clone());
                     changed += 1;
                 }
-                Some(Err(at)) if at < self.limit => {
+                Err(at) if at < self.limit => {
                     shifted += self.base.rows.len() - at;
                     self.base.rows.insert(at, row.clone());
                     self.presented.rows.insert(at, row.clone());
@@ -327,7 +342,8 @@ impl OriginState {
                         }
                     }
                     if self.base.rows.len() > self.limit {
-                        (self.base.rows.pop(), self.presented.rows.pop());
+                        self.base.rows.pop();
+                        self.presented.rows.pop();
                         leaving += 1;
                     }
                 }

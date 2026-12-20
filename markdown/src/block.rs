@@ -184,6 +184,8 @@ fn seeded_marked_starts_agree_with_block_parsing() {
             "* [X] done",
             "* * *",
             "- - -",
+            "\u{2003}---",
+            "\u{000c}***",
             "-\tno",
             "1. item",
             "123456789) a",
@@ -457,15 +459,15 @@ pub(crate) fn scan(source: &str) -> Vec<Block> {
         };
         let rest = &text[offset..];
         let base = start + offset;
-        if rest.trim().is_empty() {
+        // A rule accepts any leading whitespace. Each parser still sees the full line.
+        let Some(&first) = rest.trim_start().as_bytes().first() else {
             open = false;
             i += 1;
             continue;
-        }
-        let first = rest.as_bytes()[0];
+        };
         let maybe_marked = matches!(
             first,
-            b' ' | b'\t' | b'`' | b'~' | b'#' | b'-' | b'*' | b'_' | b'+' | b'[' | b'0'..=b'9'
+            b'`' | b'~' | b'#' | b'-' | b'*' | b'_' | b'+' | b'[' | b'0'..=b'9'
         );
         if quote == 0 && maybe_marked {
             if let Some((ch, len, info)) = fence(rest) {

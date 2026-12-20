@@ -180,14 +180,11 @@ pub fn edit(source: &str, selection: Range, name: &str, argument: &str) -> Strin
     let Some(command) = command(name, argument) else {
         return r#"{"error":"unknown command or invalid argument"}"#.into();
     };
-    if !matches!(
-        name,
-        "codeblock" | "indent" | "outdent" | "newline" | "paragraph"
-    ) && crate::has_fence_marker(source)
-        && crate::selection(source, selection)
-            .unavailable
+    if crate::has_fence_marker(source)
+        && crate::selection::UNAVAILABLE_IN_CODE
             .split_whitespace()
             .any(|s| s == name)
+        && !crate::selection(source, selection).unavailable.is_empty()
     {
         return r#"{"error":"command unavailable in a code block"}"#.into();
     }

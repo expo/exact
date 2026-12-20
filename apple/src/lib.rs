@@ -405,7 +405,7 @@ impl<E: Engine> SessionState<E> {
             self.error = error;
             return false;
         }
-        if !self.error.is_empty() {
+        if self.error.capacity() != 0 {
             self.error = String::new();
         }
         true

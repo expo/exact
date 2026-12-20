@@ -1,5 +1,23 @@
-//! Parity and regression tests for `ImageDecodeScheduler` priority buckets and
-//! `AppleKeyframeTracks` zero-allocation stop sampling and Horner cubic-bezier evaluation.
+//! Apple session, image scheduler and keyframe hot paths.
+
+#[path = "../../layout/api/tests/support/allocations.rs"]
+mod allocations;
+
+#[test]
+fn fixture_rows_move_the_decoded_response_body() {
+    use exact_apple_session::parse_fixture_rows;
+    use exact_engine_api::Reply;
+    use exact_loader::faults::Action;
+
+    let payload = "é".repeat(8192);
+    let json = format!(r#"[{{"prefix":"/items","method":"GET","body":"{payload}"}}]"#);
+    let (rows, _, bytes, _) = allocations::measure(|| parse_fixture_rows(&json).unwrap());
+    let Action::Answer(Reply::Response { body, .. }) = &rows[0].action else {
+        panic!("expected a response");
+    };
+    assert_eq!(body, payload.as_bytes());
+    assert!(bytes < 2 * payload.len(), "allocated {bytes} bytes");
+}
 
 #[cfg(target_os = "macos")]
 #[test]

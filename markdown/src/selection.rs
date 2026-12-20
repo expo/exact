@@ -19,6 +19,9 @@ pub struct Selection {
     pub unavailable: String,
 }
 
+pub(crate) const UNAVAILABLE_IN_CODE: &str =
+    "bold italic code strike link heading bullet ordered task quote footnote figure toggleTask";
+
 fn block_kind_name(kind: &BlockKind) -> Option<&'static str> {
     const H: [&str; 6] = [
         "heading1", "heading2", "heading3", "heading4", "heading5", "heading6",
@@ -146,7 +149,7 @@ pub fn selection(source: &str, selection: Range) -> Selection {
         mixed,
         link: link.into(),
         unavailable: if fenced {
-            "bold italic code strike link heading bullet ordered task quote footnote figure toggleTask".into()
+            UNAVAILABLE_IN_CODE.into()
         } else {
             String::new()
         },

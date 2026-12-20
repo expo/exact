@@ -209,7 +209,7 @@ impl Shape {
     pub fn reframe(self, run: &mut Run, asked: usize) {
         if run.rows.len() >= asked {
             let key = run.rows.last().map_or("", |row| self.key_of(row));
-            if !matches!(&run.frontier, Frontier::Key(existing) if existing.as_ref() == key) {
+            if run.end() != Some(key) {
                 run.frontier = Frontier::Key(key.into());
             }
         } else {
@@ -233,6 +233,8 @@ impl Shape {
         }
     }
 
+    /// Fold in statement order. The port decides duplicate adds, changes
+    /// to missing keys and adds beyond the last known key of a full window.
     #[inline]
     pub fn apply(self, run: &mut Run, steps: &[Step]) -> Moved {
         if let Some((order, links)) = self.projected {
@@ -431,6 +433,8 @@ impl Shape {
         shown.filter(|_| to.is_some())
     }
 
+    /// Reuse the presented row buffer while replaying edits in admission
+    /// order. Each published list already owns its slice of row references.
     #[inline]
     pub fn fold_into<'e>(
         self,

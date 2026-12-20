@@ -687,10 +687,7 @@ impl OriginState {
         self.limit = limit;
         self.take_owed_read();
         if changed {
-            let value = self.presented_value();
-            self.refused_publication = false;
-            self.owed.retain(|(owed, _)| *owed != self.window);
-            self.owed.push((self.window, value));
+            self.owe_slot(self.window, self.presented_value());
         }
         changed
     }
@@ -973,18 +970,20 @@ impl OriginState {
         capture.staged = Staged::default();
         let kept = std::mem::take(&mut capture.kept);
         if !accepted {
-            let win = kept.run.map(|_| (self.window, self.presented_value()));
             let mut newly = false;
             let iter = kept
                 .named
                 .into_iter()
-                .flat_map(|n| [(n.pending, n.before.0), (n.result, n.before.1)])
-                .chain(win);
+                .flat_map(|n| [(n.pending, n.before.0), (n.result, n.before.1)]);
             for (slot, value) in iter {
                 if !self.owed.iter().any(|(owed, _)| *owed == slot) {
                     self.owed.push((slot, value));
                     newly = true;
                 }
+            }
+            if kept.run.is_some() && !self.owed.iter().any(|(slot, _)| *slot == self.window) {
+                self.owed.push((self.window, self.presented_value()));
+                newly = true;
             }
             self.refused_publication &= !newly;
             return newly;
@@ -1048,11 +1047,15 @@ impl OriginState {
     #[doc(hidden)]
     #[inline]
     pub fn owe(&mut self, writes: Vec<(SlotsId, Value)>) {
-        self.refused_publication &= writes.is_empty();
         for (slot, value) in writes {
-            self.owed.retain(|(owed, _)| *owed != slot);
-            self.owed.push((slot, value));
+            self.owe_slot(slot, value);
         }
+    }
+
+    fn owe_slot(&mut self, slot: SlotsId, value: Value) {
+        self.refused_publication = false;
+        self.owed.retain(|(owed, _)| *owed != slot);
+        self.owed.push((slot, value));
     }
 
     /// Marker site indices for `action` (used by runner action-unit scans).

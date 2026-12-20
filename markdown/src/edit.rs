@@ -567,6 +567,7 @@ fn footnote(source: &str, sel: B) -> Draft {
         }
         None => 1,
     };
+    // At the end the definition follows the new reference.
     let gap = if sel.end == source.len() {
         "\n\n"
     } else {
@@ -609,6 +610,7 @@ fn split_inline(source: &str, sel: &B, text: String, active: &[&Construct]) -> D
         (c.kind == LINK && &source[c.outer.start..c.inner.start] == "<")
             .then(|| format!("]({})", destination(c.href.as_deref().unwrap_or_default())))
     };
+    // Trimming an outer format must keep its delimiter outside nested ones.
     let (mut reps, mut left_at) = (Vec::new(), 0);
     for c in active.iter().rev() {
         if c.inner.start < sel.start && sel.start < c.inner.end {
@@ -673,6 +675,7 @@ fn split_inline(source: &str, sel: &B, text: String, active: &[&Construct]) -> D
     }
     reps.extend(openers.into_iter().rev());
     reps.sort_by_key(|(r, _)| (r.start, r.end));
+    // A rewritten right-hand label starts at the caret but stays after it.
     let delta: isize = reps
         .iter()
         .filter(|(r, _)| r.end <= sel.end)
@@ -689,6 +692,7 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
     let lines = Lines { source };
     let line = lines.start(sel.start)..lines.end(sel.start);
     let analysis = analyze_selection(source, &sel);
+    // Return in a fence keeps the indent alone.
     let coded = analysis.blocks.iter().any(|b| {
         matches!(b.kind, BlockKind::Code | BlockKind::Fence)
             && b.range.start <= sel.start
@@ -826,33 +830,31 @@ fn newline(source: &str, mut sel: B, paragraph: bool) -> Draft {
     draft
 }
 
-fn to16_after(source: &str, offsets: &Offsets, reps: &[(B, String)], target: usize) -> u32 {
-    let (mut old_at, mut new_at, mut u16_at) = (0usize, 0usize, 0u32);
-    for (r, text) in reps {
-        let gap = r.start - old_at;
-        if target < new_at + gap {
-            return u16_at + offsets.to16(old_at + target - new_at) - offsets.to16(old_at);
+/// Walk to a byte in the edited text. Unchanged spans use the original
+/// offsets, so only the inserted text needs a new UTF-16 count.
+fn to16_after(offsets: &Offsets, reps: &[(B, String)], mut remaining: usize) -> u32 {
+    let mut old = 0;
+    let mut units = 0;
+    for (range, text) in reps {
+        let gap = range.start - old;
+        if remaining <= gap {
+            break;
         }
-        u16_at += offsets.to16(r.start) - offsets.to16(old_at);
-        new_at += gap;
-        if target < new_at + text.len() {
-            let k = target - new_at;
-            return u16_at
-                + text
-                    .char_indices()
-                    .take_while(|&(i, c)| i + c.len_utf8() <= k)
-                    .map(|(_, c)| c.len_utf16() as u32)
-                    .sum::<u32>();
-        }
-        u16_at += if text.is_ascii() {
-            text.len()
+        units += offsets.to16(range.start) - offsets.to16(old);
+        remaining -= gap;
+        let inserted = &text[..text.floor_char_boundary(remaining)];
+        units += if inserted.is_ascii() {
+            inserted.len()
         } else {
-            text.encode_utf16().count()
+            inserted.encode_utf16().count()
         } as u32;
-        (new_at, old_at) = (new_at + text.len(), r.end);
+        if remaining <= text.len() {
+            return units;
+        }
+        remaining -= text.len();
+        old = range.end;
     }
-    let in_old = old_at + (target - new_at).min(source.len() - old_at);
-    u16_at + offsets.to16(in_old) - offsets.to16(old_at)
+    units + (offsets.to16(old.saturating_add(remaining)) - offsets.to16(old))
 }
 
 /// Turns `command` at `selection` into replacements and the selection after.
@@ -895,8 +897,8 @@ pub fn edit(source: &str, selection: Range, command: Command) -> Edit {
     });
     let selection = if !source.is_ascii() || reps.iter().any(|(_, t)| !t.is_ascii()) {
         Range::new(
-            to16_after(source, &offsets, &reps, after.start),
-            to16_after(source, &offsets, &reps, after.end),
+            to16_after(&offsets, &reps, after.start),
+            to16_after(&offsets, &reps, after.end),
         )
     } else {
         Range::new(after.start as u32, after.end as u32)
