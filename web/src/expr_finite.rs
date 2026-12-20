@@ -197,16 +197,22 @@ fn numeric_css(
             || crate::bindings::styles::margin(id);
         let (number, unit) = match length_template {
             Some(template) => {
-                let unit = match template.shape.as_str() {
-                    "#%" => {
-                        // A percent alternative on the document root selects its viewport basis.
-                        map(&Value::str("1%"))?;
-                        "%"
+                let unit = match template.shape.strip_prefix('#') {
+                    Some("px") => "px",
+                    // The row checks one probe in the unit, as for a literal: a percent
+                    // alternative on the document root selects its viewport basis.
+                    Some(unit)
+                        if ["%", "em", "rem"].contains(&unit)
+                            || exact_kernel_style::ViewportUnit::ALL
+                                .iter()
+                                .any(|u| u.name() == unit) =>
+                    {
+                        map(&Value::str(&format!("1{unit}")))?;
+                        unit
                     }
-                    "#px" => "px",
                     _ => {
                         return Err(format!(
-                            "{prop} needs a number or a numeric slot followed by px or %"
+                            "{prop} needs a number or a numeric slot followed by px, %, em, rem or a viewport unit"
                         ))
                     }
                 };
@@ -247,55 +253,25 @@ fn is_const_derive(plan: &Plan, id: usize, memo: &mut [bool], state: &mut [u8]) 
     }
     state[id] = 1;
     let d = &plan.derives[id];
-    if d.owner.is_some() {
-        memo[id] = false;
-        state[id] = 2;
-        return false;
-    }
-    let mut is_const = true;
-    for op in instructions(plan.code(d.body)) {
-        let Ok(inst) = op else {
-            is_const = false;
-            break;
-        };
-        match inst.op {
-            Opcode::LoadSlot
-            | Opcode::LoadResource
-            | Opcode::PendingResource
-            | Opcode::FailedResource
-            | Opcode::FailureResource
-            | Opcode::CurrentResource
-            | Opcode::HasMoreResource
-            | Opcode::CappedResource
-            | Opcode::PendingMoreResource
-            | Opcode::FailedMoreResource
-            | Opcode::FailureMoreResource
-            | Opcode::PendingMutation
-            | Opcode::FailedMutation
-            | Opcode::FailureMutation
-            | Opcode::LoadItem
-            | Opcode::LoadIndex
-            | Opcode::LoadBound
-            | Opcode::LoadParam
-            | Opcode::Command
-            | Opcode::NativeProps => {
-                is_const = false;
-                break;
-            }
-            Opcode::Call if inst.args[0] as u32 == exact_plan::Stdlib::PerformanceNow as u32 => {
-                is_const = false;
-                break;
-            }
-            Opcode::LoadDerive => {
-                let child = inst.args[0] as usize;
-                if child >= memo.len() || !is_const_derive(plan, child, memo, state) {
-                    is_const = false;
-                    break;
+    let is_const = d.owner.is_none()
+        && instructions(plan.code(d.body)).all(|op| {
+            let Ok(inst) = op else { return false };
+            match inst.op {
+                Opcode::LoadSlot
+                | Opcode::LoadItem
+                | Opcode::LoadIndex
+                | Opcode::LoadBound
+                | Opcode::LoadParam
+                | Opcode::Command
+                | Opcode::NativeProps => false,
+                Opcode::Call => inst.args[0] as u32 != exact_plan::Stdlib::PerformanceNow as u32,
+                Opcode::LoadDerive => {
+                    let child = inst.args[0] as usize;
+                    child < memo.len() && is_const_derive(plan, child, memo, state)
                 }
+                op => !crate::active::reads_request_state(op),
             }
-            _ => {}
-        }
-    }
+        });
     memo[id] = is_const;
     state[id] = 2;
     is_const
@@ -397,9 +373,9 @@ pub(super) fn finite_lower(
         } else if let Some(id) = cx.scope.numeric_style {
             *cx.traps = true;
             numeric_css(id, value, dimension, map)
-        } else if let Some(id) = cx.scope.swatch {
+        } else if let Some((id, reset)) = &cx.scope.swatch {
             *cx.traps = true;
-            let name = crate::projection::styles::css_name(id);
+            let name = crate::projection::styles::css_name(*id);
             let mut tokens = String::new();
             if let Some(slot) = value.slot.filter(|_| !cx.plan.theme.is_empty()) {
                 for token in crate::option_color::tokens(cx.plan, slot) {
@@ -409,7 +385,7 @@ pub(super) fn finite_lower(
                 }
             }
             Ok(format!(
-                "((v)=>{{{tokens}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';'}})({})",
+                "((v)=>{{{tokens}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB');return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
         } else {
