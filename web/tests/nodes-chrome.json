@@ -691,7 +691,7 @@
   },
   {
    "property": "navigationGrabber",
-   "reason": "the browser has no native sheet grabber"
+   "reason": "the browser has no native sheet detents or grabber"
   },
   {
    "property": "wakelock",
@@ -843,11 +843,11 @@
   },
   {
    "property": "navigationSelectedDetent",
-   "reason": "the browser has no native route sheet detents"
+   "reason": "the browser has no native sheet detents or grabber"
   },
   {
    "property": "navigationDetentRequest",
-   "reason": "the browser has no native route sheet detents"
+   "reason": "the browser has no native sheet detents or grabber"
   }
  ],
  "View": {
