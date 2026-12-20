@@ -767,21 +767,16 @@ impl CapSecResolver {
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };
-                    let url = url.into_owned();
-                    let heap_headroom = vm
-                        .heap
-                        .max_heap_bytes
-                        .saturating_sub(vm.heap.charged_bytes());
+                    let headroom = |vm: &Vm| {
+                        vm.heap
+                            .max_heap_bytes
+                            .saturating_sub(vm.heap.charged_bytes())
+                    };
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
+                        let url = url.into_owned();
                         let (method, headers, body) = http_options(vm, options)?;
-                        return match carrier.fetch(
-                            &pkg,
-                            &url,
-                            &method,
-                            headers,
-                            body,
-                            heap_headroom,
-                        ) {
+                        return match carrier.fetch(&pkg, &url, &method, headers, body, headroom(vm))
+                        {
                             Ok(resp) => http_response_js(vm, resp),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
@@ -798,8 +793,9 @@ impl CapSecResolver {
                         .map(Cow::into_owned)
                         .unwrap_or_default();
                     let fetch_res =
-                        carrier.fetch_simple(&pkg, &url, &method, body.into_bytes(), heap_headroom);
+                        carrier.fetch_simple(&pkg, &url, &method, body.into_bytes(), headroom(vm));
                     drop(method);
+                    drop(url);
                     match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
@@ -942,19 +938,22 @@ fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
 
 type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
 
-/// The method, header pairs and body of `fetch(url, { method, headers, body })`. Header
-/// values are strings; a string body is sent as UTF-8, an `ArrayBuffer` or view as its bytes.
-fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
-    let saved = vm.push_root(options);
-    let result = http_options_rooted(vm, saved);
-    vm.pop_roots(saved);
-    result
+fn http_bytes(vm: &Vm, body: JsValue) -> Option<&[u8]> {
+    use ibex_seam::views::as_bytes;
+    as_bytes(vm, body).or_else(|| {
+        let (buffer, start, len) = ibex_vm::dataview::try_dataview_parts(vm, body)?;
+        as_bytes(vm, JsValue::from_object(buffer))?.get(start..start.checked_add(len)?)
+    })
 }
 
-fn http_options_rooted(vm: &mut Vm, options: usize) -> Result<HttpOptions, JsValue> {
+fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
+    use ibex_seam::views::ArrayView;
+    let mut scope = vm.root_scope();
+    let options = scope.root(options);
+    let vm = scope.vm();
     let field = |vm: &mut Vm, name: &str| {
         let atom = vm.roots.atoms.intern(name);
-        get_prop_result(vm, vm.root_at(options), atom, None)
+        get_prop_result(vm, vm.root_at(options.index()), atom, None)
     };
     let method = field(vm, "method")?;
     let method = if method.is_undefined() {
@@ -971,7 +970,7 @@ fn http_options_rooted(vm: &mut Vm, options: usize) -> Result<HttpOptions, JsVal
     } else if let Some(text) = js_str(vm, body) {
         text.into_owned().into_bytes()
     } else {
-        match ibex_seam::views::as_bytes(vm, body) {
+        match http_bytes(vm, body) {
             Some(bytes) => bytes.to_vec(),
             None => {
                 return Err(
@@ -981,76 +980,60 @@ fn http_options_rooted(vm: &mut Vm, options: usize) -> Result<HttpOptions, JsVal
         }
     };
     let headers = field(vm, "headers")?;
-    let mut pairs = Vec::new();
     if headers.is_undefined() {
-        return Ok((method, pairs, body));
+        return Ok((method, Vec::new(), body));
     }
     if !headers.is_object() {
         return Err(vm.make_type_error("fetch: headers must be an object"));
     }
     let entries = ibex_vm::descriptor::builtin_object_keys_values_entries(vm, headers, 2)?;
-    let mut strings = true;
-    if let Some(list) = ibex_seam::views::ArrayView::new(vm, entries) {
-        for entry in list.iter() {
-            let pair = ibex_seam::views::ArrayView::new(vm, entry);
-            let text = |i| pair.and_then(|p| p.get(i)).and_then(|v| js_str(vm, v));
-            match (text(0), text(1)) {
-                (Some(name), Some(value)) => pairs.push((name.into_owned(), value.into_owned())),
-                _ => strings = false,
-            }
-        }
-    }
-    if !strings {
-        return Err(vm.make_type_error("fetch: each header value must be a string"));
-    }
+    let pairs = ArrayView::new(vm, entries)
+        .and_then(|list| {
+            list.iter()
+                .map(|entry| {
+                    let pair = ArrayView::new(vm, entry)?;
+                    let text = |i| js_str(vm, pair.get(i)?).map(Cow::into_owned);
+                    Some((text(0)?, text(1)?))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or_else(|| vm.make_type_error("fetch: each header value must be a string"))?;
     Ok((method, pairs, body))
 }
 
-/// `{ status, headers, body }`: the headers by lowercase name, with a repeated name's values
-/// joined by `, ` as Fetch combines them, and the body as one `ArrayBuffer`.
 fn http_response_js(
     vm: &mut Vm,
     resp: crate::capsec_carriers::HttpResponse,
 ) -> Result<JsValue, JsValue> {
-    let mut joined: Vec<(String, String)> = Vec::new();
+    let mut joined = BTreeMap::<String, String>::new();
     for (name, value) in resp.headers {
-        let name = name.to_ascii_lowercase();
-        match joined.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, all)) => {
+        joined
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|all| {
                 all.push_str(", ");
                 all.push_str(&value);
-            }
-            None => joined.push((name, value)),
-        }
+            })
+            .or_insert(value);
     }
-    let saved = vm.push_root(JsValue::UNDEFINED);
-    let result = http_response_rooted(vm, resp.status, &joined, resp.body);
-    vm.pop_roots(saved);
-    result
-}
-
-fn http_response_rooted(
-    vm: &mut Vm,
-    status: u16,
-    headers: &[(String, String)],
-    body: Vec<u8>,
-) -> Result<JsValue, JsValue> {
+    let mut scope = vm.root_scope();
+    let vm = scope.vm();
     let oom = |vm: &mut Vm| vm.make_range_error("out of memory");
     let object =
         alloc_object_with_proto(vm, ibex_value::HeapPtr32::NULL, 8).map_err(|_| oom(vm))?;
     let r_headers = vm.push_root(JsValue::from_object(object));
-    for (name, value) in headers {
+    for (name, value) in &joined {
         let text = vm.alloc_str(value).map_err(|_| oom(vm))?;
         let atom = vm.roots.atoms.intern(name);
         let live = vm.root_at(r_headers).as_ptr().unwrap();
         put_own_prop_unchecked(vm, live, atom, JsValue::from_string(text)).map_err(|_| oom(vm))?;
     }
     freeze_object(vm, vm.root_at(r_headers).as_ptr().unwrap());
-    let buffer = ibex_vm::typed_array::alloc_array_buffer_from_box(vm, body.into_boxed_slice())
-        .map_err(|_| oom(vm))?;
-    let r_body = vm.push_root(JsValue::from_object(buffer));
-    let status = JsValue::from_f64(f64::from(status));
-    let (headers, body) = (vm.root_at(r_headers), vm.root_at(r_body));
+    let buffer =
+        ibex_vm::typed_array::alloc_array_buffer_from_box(vm, resp.body.into_boxed_slice())
+            .map_err(|_| oom(vm))?;
+    let status = JsValue::from_f64(f64::from(resp.status));
+    let headers = vm.root_at(r_headers);
+    let body = JsValue::from_object(buffer);
     wrap_frozen_binding(
         vm,
         &[("status", status), ("headers", headers), ("body", body)],

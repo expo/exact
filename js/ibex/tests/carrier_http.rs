@@ -52,6 +52,7 @@ impl HttpTransport for Recorded {
                     "X-Echo".into(),
                     trace.map_or(String::new(), |(_, v)| v.clone()),
                 ),
+                ("x-echo".into(), "second".into()),
             ],
             body: Box::new(std::io::Cursor::new(every_byte())),
         })
@@ -76,14 +77,33 @@ function upload(url) {
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc" };
     try {
         const r = fetch(url, { method: "PUT", headers, body: bytes });
+        if (!Object.isFrozen(r) || !Object.isFrozen(r.headers)) return "mutable response";
         return [r.status, r.headers["content-type"], r.headers["x-echo"], new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
 }
+function parts(url) {
+    const bytes = new Uint8Array([1, 128, 255, 4]);
+    try {
+        for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é"]) {
+            fetch(url, { method: "POST", body });
+        }
+        return "sent";
+    } catch (e) { return e.message; }
+}
 function spoof(url) {
+    for (const headers of [
+        { "Content-Length": "5" }, { "Transfer-Encoding": "chunked" }, { Connection: "close" },
+        { "Keep-Alive": "timeout=1" }, { TE: "trailers" }, { Trailer: "Digest" },
+        { Upgrade: "h2c" }, { Expect: "100-continue" }, { "": "v" }, { "bad name": "v" },
+        { x: "a\rb" }, { x: "a\nb" }, { x: "a\0b" }, { x: 1 }
+    ]) {
+        try { fetch(url, { headers }); return "sent " + JSON.stringify(headers); }
+        catch (e) { if (!(e instanceof TypeError)) return "unexpected: " + e.message; }
+    }
     try { return "" + fetch(url, { headers: { Host: "other.example.test" } }).status; }
     catch (e) { return "refused:" + (e.reason || e.message); }
 }
-export { label, save, sneak, upload, spoof };"#;
+export { label, save, sneak, upload, parts, spoof };"#;
 
 fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     let mut b = PlanBuilder::new(0, 0);
@@ -92,6 +112,7 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     b.source("save", &[text], text);
     b.source("sneak", &[text], text);
     b.source("upload", &[text], text);
+    b.source("parts", &[text], text);
     b.source("spoof", &[text], text);
     let maybe = b.option(text);
     let none = b.constant(&Value::Option(None));
@@ -101,6 +122,7 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     for (mutation, name) in [
         ("saved", "save"),
         ("uploaded", "upload"),
+        ("sent", "parts"),
         ("spoofed", "spoof"),
     ] {
         let slot = b.slot(mutation, maybe, none);
@@ -114,8 +136,8 @@ fn carrier(grants: &[&str]) -> (IbexAppCarrier, Arc<Recorded>) {
     }
     let plan = b.finish().unwrap();
     let range = SOURCE.rfind("export {").unwrap()..SOURCE.len();
-    let bindings =
-        ["label", "save", "sneak", "upload", "spoof"].map(|n| (n.to_owned(), n.to_owned()));
+    let bindings = ["label", "save", "sneak", "upload", "parts", "spoof"]
+        .map(|n| (n.to_owned(), n.to_owned()));
     let input = exact_js_ibex_compile::BundleInput::admit(SOURCE, range.clone(), &bindings)
         .unwrap()
         .with_http();
@@ -219,7 +241,10 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
     let every: Vec<String> = every_byte().iter().map(u8::to_string).collect();
     assert_eq!(
         call(&mut carrier, "uploaded", "upload", vec![url]),
-        format!("201|application/octet-stream|abc|{}", every.join(","))
+        format!(
+            "201|application/octet-stream|abc, second|{}",
+            every.join(",")
+        )
     );
     let seen = transport.0.lock().unwrap();
     let [req] = seen.as_slice() else {
@@ -235,6 +260,19 @@ fn the_options_form_carries_headers_and_bytes_both_ways() {
     assert_eq!(req.headers, headers);
     let sent: Vec<u8> = (0..4096u32).map(|i| (i * 31) as u8).collect();
     assert_eq!(req.body, sent);
+}
+
+#[test]
+fn a_view_sends_only_the_selected_bytes() {
+    let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    let url = Value::str("https://api.example.test/items");
+    assert_eq!(call(&mut carrier, "sent", "parts", vec![url]), "sent");
+    let seen = transport.0.lock().unwrap();
+    let bodies: Vec<_> = seen.iter().map(|req| req.body.as_slice()).collect();
+    assert_eq!(
+        bodies,
+        [&[1, 128, 255, 4][..], &[128, 255], &[255], "é".as_bytes()]
+    );
 }
 
 /// A header the transport owns is refused before any request leaves, as is an origin

@@ -48,9 +48,11 @@ export function fetchText(which: string): string {{
   catch (e) {{ return which + "-" + (e as {{reason: string}}).reason; }}
 }}
 export function upload(path: string): string {{
-  const sent = Uint8Array.from({{ length: 4096 }}, (_, i) => (i * 31) & 255);
+  const bytes = Uint8Array.from({{ length: 4098 }}, (_, i) => ((i - 1) * 31) & 255);
+  const sent = bytes.subarray(1, 4097);
+  const body = new DataView(sent.buffer, sent.byteOffset, sent.byteLength);
   const headers = {{ authorization: "Bearer t", "x-trace": "abc" }};
-  const r = fetch("{origin}/" + path, {{ method: "PUT", headers, body: sent }});
+  const r = fetch("{origin}/" + path, {{ method: "PUT", headers, body }});
   const got = new Uint8Array(r.body);
   const same = got.length === sent.length && got.every((b, i) => b === sent.at(i));
   return `${{r.status}} ${{r.headers["content-type"]}} ${{same}}`;
