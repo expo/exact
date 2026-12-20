@@ -95,6 +95,15 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
     else {
         return 0;
     };
+    let origin = |guide| {
+        named_fields(plan, guide).fold(0u8, |axes, (axis, _)| {
+            axes | match axis {
+                "x" => 1,
+                "y" => 2,
+                _ => 0,
+            }
+        })
+    };
     named_fields(plan, ty).fold(0, |mask, (name, ty)| {
         mask | match name {
             "layoutMargins"
@@ -103,14 +112,8 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
             | "readableContentCorners"
             | "adjustedContentInset" => 1,
             "readableContentGuide" => 2,
-            "frameLayoutGuide" => named_fields(plan, ty).fold(2, |axes, (axis, _)| {
-                axes | match axis {
-                    "x" => 8,
-                    "y" => 16,
-                    _ => 0,
-                }
-            }),
-            "contentLayoutGuide" => 4,
+            "frameLayoutGuide" => 2 | (origin(ty) << 3),
+            "contentLayoutGuide" => 4 | (origin(ty) << 5),
             _ => 0,
         }
     })
@@ -773,11 +776,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     *row = [0.; 4];
                 }
             }
-            if req.fields & 8 == 0 {
-                rows[1][0] = 0.;
-            }
-            if req.fields & 16 == 0 {
-                rows[1][1] = 0.;
+            for (row, shift) in rows[1..].iter_mut().zip([3, 5]) {
+                let axes = req.fields >> shift;
+                if axes & 1 == 0 {
+                    row[0] = 0.;
+                }
+                if axes & 2 == 0 {
+                    row[1] = 0.;
+                }
             }
             (slot, generation, rows)
         });

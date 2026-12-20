@@ -662,7 +662,7 @@ extension FoldHostProbeMain {
     scroll.contentOffset.y = 40
     settle()
     check(probe_scroll_calls() == before, "size-only reader followed offset")
-    probe_scroll_fields(31)
+    probe_scroll_fields(127)
     sampleScrollGeometry(host)
     let reported = probe_scroll_calls()
     scroll.contentOffset.y = 80
@@ -725,7 +725,7 @@ extension FoldHostProbeMain {
     settle()
     check(probe_scroll_calls() == active, "retired reader followed scrolling")
     host.snapshot?.header.revision += 1
-    probe_scroll_fields(31)
+    probe_scroll_fields(127)
     sampleScrollGeometry(host)
     check(
       probe_scroll().frame.y == 110 && probe_scroll().adjusted.top == 19,
@@ -734,7 +734,7 @@ extension FoldHostProbeMain {
     probe_scroll_fields(0)
     host.snapshot?.header.revision += 1
     sampleScrollGeometry(host)
-    probe_scroll_fields(31)
+    probe_scroll_fields(127)
     host.snapshot?.header.revision += 1
     sampleScrollGeometry(host)
     check(probe_scroll_calls() == restored + 1, "lost a fresh reader at an unchanged offset")
@@ -748,5 +748,25 @@ extension FoldHostProbeMain {
     parent.addSubview(scroll)
     settle()
     check(probe_scroll().frame.height == 120, "reattachment lost scroll measurement")
+
+    final class MovingDocument: GeometryScroll {
+      let guide = FakeFoldSafeAreaGuide()
+      override var contentLayoutGuide: UILayoutGuide { guide }
+    }
+    let port = MovingDocument(frame: scroll.frame)
+    port.tag = 94
+    host.views[94] = port
+    parent.addSubview(port)
+    defer { port.removeFromSuperview() }
+    port.guide.overrideFrame = CGRect(x: -3.5, y: 7, width: 200, height: 440)
+    for axes: UInt8 in [0, 32, 64, 96] {
+      probe_scroll_fields(4 | axes)
+      host.snapshot?.header.revision += 1
+      sampleScrollGeometry(host)
+      let value = probe_scroll().content
+      check(
+        value.x == (axes & 32 == 0 ? 0 : -3.5) && value.y == (axes & 64 == 0 ? 0 : 7)
+          && value.height == 440, "wrong content guide axes")
+    }
   }
 }
