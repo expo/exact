@@ -278,16 +278,9 @@ final class CustomFontsHost {
     srcMap: [String: String]
   ) -> CTFont? {
     let norm = Self.normalize(name)
-    if let faces = declaredFaces[norm], !faces.isEmpty {
-      let wantWeight = weight == 0 ? 400 : weight
-      let wantItalic = slant == 1
-      if let best = faces.min(by: {
-        faceScore($0, wantWeight: wantWeight, wantItalic: wantItalic)
-          < faceScore($1, wantWeight: wantWeight, wantItalic: wantItalic)
-      }), let ps = srcMap[best.source] {
-        return applyCTTraits(
-          CTFontCreateWithName(ps as CFString, size, nil), size: size, weight: weight, slant: slant)
-      }
+    if let (ps, axis) = declaredFace(norm, weight, slant, srcMap) {
+      let base = CTFontCreateWithName(ps as CFString, size, nil)
+      return applyCTTraits(base, size: size, weight: weight, slant: slant, axis: axis)
     }
     if let ps = psMap[norm] {
       return applyCTTraits(
@@ -302,22 +295,39 @@ final class CustomFontsHost {
     return nil
   }
 
-  /// A variable face set to the CSS weight on its `wght` axis; Core Text clamps the value to the
-  /// axis's range. `nil` for a face without the axis, whose weight comes from its bold trait.
+  private func declaredFace(
+    _ name: String, _ weight: UInt32, _ slant: UInt32, _ sources: [String: String]
+  ) -> (String, UInt32)? {
+    let requested = weight == 0 ? 400 : weight
+    func axis(_ face: DeclaredFace) -> UInt32 {
+      min(face.weightMax, max(face.weight, requested))
+    }
+    func score(_ face: DeclaredFace) -> Int {
+      let penalty = face.italic == (slant == 1) ? 0 : 1000
+      return penalty + abs(Int(requested) - Int(axis(face)))
+    }
+    guard let best = declaredFaces[name]?.min(by: { score($0) < score($1) }),
+      let ps = sources[best.source]
+    else { return nil }
+    return (ps, axis(best))
+  }
+
   private static func weightAxis(_ font: CTFont, size: CGFloat, weight: UInt32) -> CTFont? {
     let tag = NSNumber(value: UInt32(0x7767_6874))  // 'wght'
     let axes = CTFontCopyVariationAxes(font) as? [[CFString: Any]] ?? []
     guard axes.contains(where: { $0[kCTFontVariationAxisIdentifierKey] as? NSNumber == tag })
     else { return nil }
-    let value = NSNumber(value: weight == 0 ? 400 : weight)
-    let desc = CTFontDescriptorCreateWithAttributes(
-      [kCTFontVariationAttribute: [tag: value]] as CFDictionary)
-    return CTFontCreateCopyWithAttributes(font, size, nil, desc)
+    // Copying a named instance can keep its weight when the requested axis is the default.
+    let base = CTFontDescriptorCreateWithNameAndSize(CTFontCopyPostScriptName(font), size)
+    let desc = CTFontDescriptorCreateCopyWithVariation(
+      base, tag, CGFloat(weight == 0 ? 400 : weight))
+    return CTFontCreateWithFontDescriptor(desc, size, nil)
   }
 
-  private func applyCTTraits(_ font: CTFont, size: CGFloat, weight: UInt32, slant: UInt32) -> CTFont
-  {
-    let varied = Self.weightAxis(font, size: size, weight: weight)
+  private func applyCTTraits(
+    _ font: CTFont, size: CGFloat, weight: UInt32, slant: UInt32, axis: UInt32? = nil
+  ) -> CTFont {
+    let varied = Self.weightAxis(font, size: size, weight: axis ?? weight)
     let font = varied ?? font
     var mask: CTFontSymbolicTraits = []
     if slant == 1 { mask.insert(.traitItalic) }
@@ -397,18 +407,10 @@ final class CustomFontsHost {
     srcMap: [String: String]
   ) -> UIFont? {
     let norm = Self.normalize(name)
-    // 1. Author-declared `font "Brand" = "assets/fonts/body.otf"` face records take priority.
-    if let faces = declaredFaces[norm], !faces.isEmpty {
-      let wantWeight = weight == 0 ? 400 : weight
-      let wantItalic = slant == 1
-      let best = faces.min { a, b in
-        let aScore = faceScore(a, wantWeight: wantWeight, wantItalic: wantItalic)
-        let bScore = faceScore(b, wantWeight: wantWeight, wantItalic: wantItalic)
-        return aScore < bScore
-      }
-      if let best, let ps = srcMap[best.source], let bundled = UIFont(name: ps, size: size) {
-        return applyTraits(to: bundled, size: size, weight: weight, slant: slant)
-      }
+    if let (ps, axis) = declaredFace(norm, weight, slant, srcMap),
+      let bundled = UIFont(name: ps, size: size)
+    {
+      return applyTraits(to: bundled, size: size, weight: weight, slant: slant, axis: axis)
     }
     if let direct = UIFont(name: name, size: size), UIFont.fontNames(forFamilyName: name).count <= 1
     {
@@ -427,7 +429,7 @@ final class CustomFontsHost {
         return (penalty, candidate)
       }
       if let best = scored.min(by: { $0.0 < $1.0 })?.1 {
-        return best
+        return Self.weightAxis(best, size: size, weight: weight) as UIFont? ?? best
       }
     }
     if let ps = psMap[norm], let bundled = UIFont(name: ps, size: size) {
@@ -441,22 +443,10 @@ final class CustomFontsHost {
     return nil
   }
 
-  private func faceScore(_ face: DeclaredFace, wantWeight: UInt32, wantItalic: Bool) -> Int {
-    let slantPenalty = face.italic == wantItalic ? 0 : 1000
-    let dist: Int
-    if wantWeight >= face.weight && wantWeight <= face.weightMax {
-      dist = 0
-    } else if wantWeight < face.weight {
-      dist = Int(face.weight - wantWeight)
-    } else {
-      dist = Int(wantWeight - face.weightMax)
-    }
-    return slantPenalty + dist
-  }
-
-  private func applyTraits(to font: UIFont, size: CGFloat, weight: UInt32, slant: UInt32) -> UIFont
-  {
-    let varied = Self.weightAxis(font, size: size, weight: weight) as UIFont?
+  private func applyTraits(
+    to font: UIFont, size: CGFloat, weight: UInt32, slant: UInt32, axis: UInt32? = nil
+  ) -> UIFont {
+    let varied = Self.weightAxis(font, size: size, weight: axis ?? weight) as UIFont?
     let font = varied ?? font
     var traits = font.fontDescriptor.symbolicTraits
     if slant == 1 { traits.insert(.traitItalic) }

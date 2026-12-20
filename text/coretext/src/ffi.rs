@@ -494,6 +494,13 @@ impl CfAttributedString {
     }
 }
 
+pub(crate) enum FontWeight {
+    /// Normalized system weight and italic trait.
+    System(f64, bool),
+    /// CSS weight on an OpenType `wght` axis.
+    Axis(u16),
+}
+
 impl CtFont {
     fn ui_font(kind: u32, size: f64) -> Self {
         // SAFETY: the kind is one of Core Text's UI font constants, and a null
@@ -505,11 +512,13 @@ impl CtFont {
     pub fn system(size: f64) -> Self {
         Self::ui_font(kCTFontUIFontSystem, size)
     }
-    /// Apply normalized weight and slant to the system face. Emphasis alone
-    /// can mean either semibold or bold, depending on the host.
-    pub(crate) fn with_traits(&self, weight: f64, italic: bool) -> Self {
-        // SAFETY: the number copies one Float64. The dictionaries retain their
-        // typed values under Core Text's constant keys. The descriptor is live
+    pub(crate) fn with_weight(&self, style: FontWeight) -> Self {
+        let weight = match style {
+            FontWeight::System(value, _) => value,
+            FontWeight::Axis(value) => f64::from(value),
+        };
+        // SAFETY: each number copies a live value of its declared kind. The
+        // dictionaries retain their keys and values. The descriptor is live
         // through the copy and released once. A zero size preserves the size.
         unsafe {
             let value = CfNumber::own(CFNumberCreate(
@@ -518,52 +527,35 @@ impl CtFont {
                 (&raw const weight).cast(),
             ))
             .expect("a weight");
-            let weight = (Ref::constant(kCTFontWeightTrait), value.object());
-            let traits = if italic {
-                let slant = CfNumber::i8(1);
-                CfDictionary::new(&[
-                    weight,
-                    (Ref::constant(kCTFontSymbolicTrait), slant.object()),
-                ])
-            } else {
-                CfDictionary::new(&[weight])
+            let (attribute, settings) = match style {
+                FontWeight::Axis(_) => {
+                    let axis = i32::from_be_bytes(*b"wght");
+                    let tag = CfNumber::own(CFNumberCreate(
+                        std::ptr::null(),
+                        kCFNumberSInt32Type,
+                        (&raw const axis).cast(),
+                    ))
+                    .expect("a variation tag");
+                    let axes = CfDictionary::new(&[(tag.object(), value.object())]);
+                    (kCTFontVariationAttribute, axes)
+                }
+                FontWeight::System(_, italic) => {
+                    let weight = (Ref::constant(kCTFontWeightTrait), value.object());
+                    let traits = if italic {
+                        let slant = CfNumber::i8(1);
+                        CfDictionary::new(&[
+                            weight,
+                            (Ref::constant(kCTFontSymbolicTrait), slant.object()),
+                        ])
+                    } else {
+                        CfDictionary::new(&[weight])
+                    };
+                    (kCTFontTraitsAttribute, traits)
+                }
             };
-            self.with_attributes(kCTFontTraitsAttribute, traits.object())
-        }
-        .expect("a styled system font")
-    }
-    /// This variable face at a CSS `wght` axis value (OpenType `fvar`).
-    pub(crate) fn with_weight_axis(&self, weight: u16) -> Option<Self> {
-        let (axis, value) = (i32::from_be_bytes(*b"wght"), f64::from(weight));
-        // SAFETY: each number copies one value of the kind passed.
-        unsafe {
-            let tag = CfNumber::own(CFNumberCreate(
-                std::ptr::null(),
-                kCFNumberSInt32Type,
-                (&raw const axis).cast(),
-            ))?;
-            let value = CfNumber::own(CFNumberCreate(
-                std::ptr::null(),
-                kCFNumberFloat64Type,
-                (&raw const value).cast(),
-            ))?;
-            let variation = CfDictionary::new(&[(tag.object(), value.object())]);
-            self.with_attributes(kCTFontVariationAttribute, variation.object())
-        }
-    }
-    /// A copy of this face at its size with one descriptor attribute.
-    ///
-    /// # Safety
-    /// `key` is a Core Text font descriptor attribute and `value` is of the type it takes.
-    unsafe fn with_attributes(&self, key: CFTypeRef, value: Ref<'_>) -> Option<Self> {
-        // SAFETY: the dictionary retains its objects; the descriptor is live
-        // through the copy and released once. A zero size preserves the size.
-        unsafe {
-            let attrs = CfDictionary::new(&[(Ref::constant(key), value)]);
+            let attrs = CfDictionary::new(&[(Ref::constant(attribute), settings.object())]);
             let desc = CTFontDescriptorCreateWithAttributes(attrs.0.as_ptr());
-            if desc.is_null() {
-                return None;
-            }
+            assert!(!desc.is_null(), "a font descriptor");
             let font = Self::own(CTFontCreateCopyWithAttributes(
                 self.0.as_ptr(),
                 0.,
@@ -571,7 +563,7 @@ impl CtFont {
                 desc,
             ));
             CFRelease(desc);
-            font
+            font.expect("a weighted font")
         }
     }
     /// The system's emphasized interface font.
