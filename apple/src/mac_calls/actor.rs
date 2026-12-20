@@ -1,26 +1,22 @@
-//! Keep caller capabilities on the native worker. Each provider operation
-//! belongs to the instance, even when navigation revokes the first caller.
-use super::{ActorInstance, ActorOperation, ActorTicket, IbexActorRuntime};
-use crate::{IbexAppCarrier, LocalCall, LocalRequest};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
+//! Retain the original caller for each ticket. A provider operation belongs
+//! to the instance even when navigation revokes the first caller.
+use super::{modules::Dispatch, Answers, Batch, Call, Reply, Runtime, Ticket};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
+use exact_js_ibex::{
+    actor::{ActorInstance, ActorOperation, ActorTicket},
+    IbexActorRuntime, IbexAppCarrier,
+};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::sync::mpsc::Sender;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
+    mpsc::Sender,
     Arc,
 };
 
-type Answers<E> = Vec<(<E as Engine>::Capability, Reply)>;
-type ProviderResult = Option<Result<Vec<u8>, String>>;
-
-fn unavailable(message: &str) -> Reply {
-    Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, message)))
-}
-
 /// Retain only the epoch of outgoing actor calls. A reply can already be in
 /// the receiver when the host resets navigation or another reply triggers a reset.
-pub struct Issued {
+pub(super) struct Issued {
     source: &'static str,
     epochs: BTreeMap<u64, u64>,
 }
@@ -33,16 +29,16 @@ impl Issued {
         }
     }
 
-    pub fn record<E: Engine>(&mut self, calls: &[Call<E::Capability>], epoch: u64) {
+    pub fn record(&mut self, calls: &Batch, epoch: u64) {
         for call in calls.iter().filter(|c| c.source == self.source) {
-            self.epochs.insert(E::info(&call.capability).ticket, epoch);
+            self.epochs.insert(call.capability.info().ticket, epoch);
         }
     }
 
     pub fn settle(&mut self, ticket: u64, epoch: u64, reply: Reply) -> Reply {
         match self.epochs.remove(&ticket) {
             Some(issued) if issued != epoch => {
-                unavailable(&format!("{}: [js:retired]", self.source))
+                Runtime::unavailable(&format!("{}: [js:retired]", self.source))
             }
             _ => reply,
         }
@@ -50,7 +46,7 @@ impl Issued {
 }
 
 #[derive(Default, Clone)]
-pub struct Scope {
+pub(super) struct Scope {
     pub epoch: u64,
     generation: Arc<AtomicU64>,
 }
@@ -74,7 +70,7 @@ impl Scope {
 }
 
 #[derive(Clone)]
-pub struct Lease(Scope, u64);
+pub(crate) struct Lease(Scope, u64);
 
 impl Lease {
     pub fn live(&self, epoch: u64) -> bool {
@@ -86,87 +82,16 @@ impl Lease {
     }
 }
 
-/// A host with only ordinary sources uses the uninhabited type for A.
-/// This keeps the request and completion as small as the ordinary operation.
-pub struct Dispatch<C, A> {
-    pub capability: C,
-    pub request: LocalRequest,
-    pub actor: Option<A>,
-}
-
-pub struct Completion<A> {
-    pub actor: Option<A>,
-    pub ticket: u64,
-    pub id: u64,
-    pub result: ProviderResult,
-}
-
-pub type Shared<C> = (ActorOperation, Lease, C);
-type Provider<C> = Sender<Dispatch<C, Shared<C>>>;
-
-/// Each ordinary async call owns its own realm. Only an actor operation
-/// can complete more than one call.
-pub struct Jobs<E: Engine, A> {
-    pub dispatch: Sender<Dispatch<E::Capability, A>>,
-    live: BTreeMap<u64, (E::Capability, LocalCall)>,
-}
-
-impl<E: Engine, A> Jobs<E, A> {
-    pub fn new(dispatch: Sender<Dispatch<E::Capability, A>>) -> Self {
-        Self {
-            dispatch,
-            live: BTreeMap::new(),
-        }
-    }
-
-    pub fn complete(&mut self, done: Completion<A>) -> Answers<E> {
-        let Some((capability, mut job)) = self.live.remove(&done.ticket) else {
-            return Vec::new();
-        };
-        if done
-            .result
-            .is_some_and(|result| job.complete(done.id, result).is_ok())
-        {
-            self.resume(capability, job).into_iter().collect()
-        } else {
-            vec![(capability, unavailable("module call retired"))]
-        }
-    }
-
-    pub fn resume(
-        &mut self,
-        capability: E::Capability,
-        mut job: LocalCall,
-    ) -> Option<(E::Capability, Reply)> {
-        if let Some(reply) = job.take_reply() {
-            return Some((capability, reply));
-        }
-        for request in job.take_requests() {
-            let work = Dispatch {
-                actor: None,
-                capability: capability.clone(),
-                request,
-            };
-            if self.dispatch.send(work).is_err() {
-                return Some((capability, unavailable("module worker closed")));
-            }
-        }
-        self.live
-            .insert(E::info(&capability).ticket, (capability, job));
-        None
-    }
-}
-
 /// One declared source in a session. No VM is allocated until the first call.
-pub struct Actor<E: Engine> {
+pub(super) struct Actor {
     pub name: &'static str,
     scope: Scope,
     pub vm: IbexActorRuntime,
     digest: [u8; 32],
-    calls: BTreeMap<u64, (ActorTicket, E::Capability)>,
+    calls: BTreeMap<u64, (ActorTicket, Ticket)>,
 }
 
-impl<E: Engine> Actor<E> {
+impl Actor {
     pub fn new(name: &'static str, scope: Scope, bytes: &[u8]) -> Result<Self, String> {
         let vm = IbexActorRuntime::new(
             EngineConfig::default(),
@@ -179,14 +104,12 @@ impl<E: Engine> Actor<E> {
             name,
             scope,
             vm,
-            digest: exact_data_crypto::digest(exact_data_crypto::Sha::Sha256, bytes)
-                .try_into()
-                .map_err(|_| "invalid bytecode digest")?,
+            digest: Sha256::digest(bytes).into(),
             calls: BTreeMap::new(),
         })
     }
 
-    pub fn reset(&mut self, scope: Scope) -> Answers<E> {
+    pub fn reset(&mut self, scope: Scope) -> Answers {
         self.vm.retire();
         self.scope = scope;
         self.answers()
@@ -195,15 +118,18 @@ impl<E: Engine> Actor<E> {
     pub fn start(
         &mut self,
         app: &IbexAppCarrier,
-        call: Call<E::Capability>,
+        call: Call<Ticket>,
         lease: &Lease,
-        dispatch: &Provider<E::Capability>,
-    ) -> Answers<E> {
+        dispatch: &Sender<Dispatch>,
+    ) -> Answers {
         let cap = call.capability;
         if !lease.current() || !Arc::ptr_eq(&lease.0.generation, &self.scope.generation) {
-            return vec![(cap, unavailable(&format!("{}: [js:retired]", self.name)))];
+            return vec![(
+                cap,
+                Runtime::unavailable(&format!("{}: [js:retired]", self.name)),
+            )];
         }
-        let info = E::info(&cap);
+        let info = cap.info();
         self.vm.bind(ActorIdentity {
             session: info.session,
             account_partition_epoch: self.scope.epoch,
@@ -227,10 +153,10 @@ impl<E: Engine> Actor<E> {
 
     pub fn complete(
         &mut self,
-        (op, lease, cap): Shared<E::Capability>,
-        result: ProviderResult,
-        dispatch: &Provider<E::Capability>,
-    ) -> Answers<E> {
+        (op, lease, cap): (ActorOperation, Lease, Ticket),
+        result: Option<Result<Vec<u8>, String>>,
+        dispatch: &Sender<Dispatch>,
+    ) -> Answers {
         if !lease.current() {
             return vec![];
         }
@@ -245,16 +171,16 @@ impl<E: Engine> Actor<E> {
     fn drain(
         &mut self,
         token: ActorInstance,
-        cap: E::Capability,
+        cap: Ticket,
         lease: &Lease,
-        dispatch: &Provider<E::Capability>,
-    ) -> Answers<E> {
+        dispatch: &Sender<Dispatch>,
+    ) -> Answers {
         for (op, request) in self.vm.take_requests() {
             if dispatch
                 .send(Dispatch {
                     capability: cap.clone(),
                     request,
-                    actor: Some((op, lease.clone(), cap.clone())),
+                    actor: Some((op, lease.clone())),
                 })
                 .is_err()
             {
@@ -268,7 +194,7 @@ impl<E: Engine> Actor<E> {
         self.answers()
     }
 
-    pub fn answers(&mut self) -> Answers<E> {
+    pub fn answers(&mut self) -> Answers {
         for (instance, error) in self.vm.take_diagnostics() {
             eprintln!("{} {:?}: {error}", self.name, instance.identity());
         }
@@ -284,7 +210,7 @@ impl<E: Engine> Actor<E> {
             self.scope.invalidate();
             self.vm.retire();
             self.vm.take_replies();
-            let failure = unavailable(&format!("{}: invalid actor ticket", self.name));
+            let failure = Runtime::unavailable(&format!("{}: invalid actor ticket", self.name));
             answers.extend(
                 std::mem::take(&mut self.calls)
                     .into_values()

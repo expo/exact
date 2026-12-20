@@ -109,7 +109,7 @@ impl Runtime {
 mod modules;
 
 #[cfg(feature = "data-actor")]
-pub(crate) use exact_js_ibex::actor::session as actor;
+pub(crate) mod actor;
 
 enum Request {
     #[cfg(feature = "data-actor")]
@@ -253,7 +253,7 @@ impl Worker {
         }
         let calls = next(self, answers)?;
         #[cfg(feature = "data-actor")]
-        self.issued.record::<CoreEngine>(&calls, self.scope.epoch);
+        self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
@@ -271,7 +271,7 @@ impl Worker {
     fn drain_nested(&self) -> impl Iterator<Item = crate::app_modules::Nested<Ticket>> + '_ {
         self.nested
             .try_iter()
-            .map(move |work| modules::bind(work, self.requests.clone()))
+            .map(move |work| work.bind(self.requests.clone()))
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {

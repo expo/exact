@@ -177,7 +177,9 @@ For example, bind `resource calls = countCalls(step) as shape number else empty(
 
 Use the same pattern to share a pending write or a token refresh. Await an operation from an app-owned module and keep credentials in that module. The actor cannot use fetch, sockets or timers. It returns one answer per call. Save anything you need after a restart separately.
 
-**Reset navigation when you change users.** Standalone apps have no host sign-in event. Changing a user ID in state leaves the client intact. Run `nav = reset(nav, path("home"))` on sign-out or an account switch, using your own route name. Every reset discards the client, even when returning home for another reason. Push and back keep it. Each window has its own client. An unguarded reset affects only that window. Guarded routes share the app’s sign-out notification.
+**Reset navigation on sign-out and every account switch.** Run `nav = reset(nav, path("home"))` with your own route name. Changing only the user ID in state or letting a guard redirect to the login page leaves the previous user’s client in memory. Neither `exact check` nor `exact build` can detect an account change without a reset. For that reason, release builds stay closed until the owner decides whether this contract protects users.
+
+Every reset discards the client, even when returning home for another reason. Calls sent in the same action as the reset run on the new client. Push and back keep the client. Each window has its own client. An unguarded reset affects only that window. In an app with route guards, a reset discards the client in every window.
 
 A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 

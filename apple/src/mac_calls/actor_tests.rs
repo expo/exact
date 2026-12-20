@@ -141,7 +141,7 @@ impl Host {
     fn parked(&mut self, index: usize) -> modules::Completion {
         assert!(self.invoke(index, "wait").is_empty());
         let (tx, rx) = mpsc::channel();
-        let nested = modules::bind(self.requests.try_recv().unwrap(), tx);
+        let nested = self.requests.try_recv().unwrap().bind(tx);
         (nested.complete.send)(Some(Ok(Value::Number(10.).to_bytes())));
         let Request::Complete(reply) = rx.try_recv().unwrap() else {
             panic!()
@@ -232,7 +232,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
         call.args = Value::list(vec![Value::str("wait")]).to_bytes();
         send(vec![call]);
         let work = worker.nested.recv_timeout(limit).unwrap();
-        late = Some(modules::bind(work, worker.requests.clone()));
+        late = Some(work.bind(worker.requests.clone()));
     }
 }
 
@@ -280,6 +280,33 @@ fn seeded_data_actor_timeout_fails_neighbors_and_rejects_queued_work() {
 }
 
 #[test]
+fn seeded_data_actor_unknown_ticket_fails_every_parked_caller() {
+    let mut h = host(1, SOURCE);
+    let late = [h.parked(0), h.parked(1)];
+    let lease = h.scope.capture();
+    // Issue directly to the VM so the worker has no caller for this reply.
+    let vm = &mut h.jobs.actor.vm;
+    let app = h.runtime.ibex.as_ref().unwrap().carrier().unwrap();
+    let args = Value::list(vec![Value::str("next")]).to_bytes();
+    vm.start_local_call(&vm.instance(), app, "count", &args)
+        .unwrap();
+    let replies = h.jobs.actor.answers();
+    assert_eq!(replies.len(), 2);
+    for (call, (cap, reply)) in h.batch.iter().zip(replies) {
+        assert_eq!(call.capability.info(), cap.info());
+        assert!(
+            matches!(reply, Reply::Called(Err(e)) if e.message.contains("count: invalid actor ticket"))
+        );
+    }
+    assert!(!lease.current());
+    assert_eq!(h.jobs.actor.vm.live_vm_count(), 0);
+    for reply in late {
+        assert!(h.jobs.complete(reply).is_empty());
+    }
+    h.expect(1.);
+}
+
+#[test]
 fn seeded_data_actor_pump_settles_both_writes_across_reset() {
     use exact_engine_api::{Acknowledgement, Answered, Event, Question, Verdict};
     type Signal = mpsc::Sender<bool>;
@@ -289,7 +316,7 @@ fn seeded_data_actor_pump_settles_both_writes_across_reset() {
     unsafe extern "C" fn release(ctx: *mut c_void) {
         drop(Box::from_raw(ctx.cast::<Signal>()));
     }
-    let plan = contract::compile(r#"
+    let source = r#"
 routes nav:
   home "/"
   detail "/detail"
@@ -313,12 +340,19 @@ component App:
       button "Save" press=save testId="save"
       button "Reset" press=resetOnly testId="reset"
       button "Open" press=open testId="open"
-"#).unwrap();
-    let bytes = plan.encode();
-    let app = exact_core_engine::ExactApp::new(plan);
-    let start = |id| {
+"#;
+    let module = compile_module(
+        "app.ts",
+        r#"
+let count = 0;
+export function countCalls(step) { return ++count; }
+export function ordinary(step) { return step * 10 + (++count); }
+"#,
+    )
+    .unwrap();
+    let start = |id, bytes: &[u8], app: &std::sync::Arc<exact_core_engine::ExactApp>| {
         let mut engine =
-            crate::core_engine(&bytes, id, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+            crate::core_engine(bytes, id, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
         engine.attach_app(app.clone(), id == 1, || {});
         let (tx, rx) = mpsc::channel::<bool>();
         let wake = Wake {
@@ -326,24 +360,21 @@ component App:
             notify,
             release,
         };
-        let module = compile_module(
-            "app.ts",
-            r#"
-let count = 0;
-export function countCalls(step) { return ++count; }
-export function ordinary(step) { return step * 10 + (++count); }
-"#,
-        )
-        .unwrap();
         let worker = Worker::start(
-            BootBytes::from(bytes.as_slice()),
-            module.bytes,
+            BootBytes::from(bytes),
+            module.bytes.clone(),
             String::new(),
             wake,
             "countCalls",
         )
         .unwrap();
         (Session::prepared::<true>(engine).unwrap(), worker, rx)
+    };
+    let windows = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let bytes = plan.encode();
+        let app = exact_core_engine::ExactApp::new(plan);
+        (start(1, &bytes, &app), start(2, &bytes, &app), app)
     };
     let node = |s: &mut Session, id: &str| {
         let Ok(Answered::Node(Some(n))) = s
@@ -388,11 +419,14 @@ export function ordinary(step) { return step * 10 + (++count); }
             press(s, "reset");
         }
         pump(s, w);
-        assert_eq!(w.waiting, 0);
+        // A reset can wake the host before the batch completes.
+        while w.waiting != 0 {
+            assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+            pump(s, w);
+        }
         (read(s, "actor"), read(s, "ordinary"))
     };
-    let (mut s, mut w, rx) = start(1);
-    let (mut other, mut sibling, other_rx) = start(2);
+    let ((mut s, mut w, rx), (mut other, mut sibling, other_rx), app) = windows(source);
     pump(&mut s, &mut w);
     pump(&mut other, &mut sibling);
     assert_eq!(
@@ -409,12 +443,31 @@ export function ordinary(step) { return step * 10 + (++count); }
     assert_eq!(app.auth_epoch(), 0);
     assert_eq!(w.scope.epoch, 1);
     assert_eq!(save(&mut other, &mut sibling, &other_rx, false).0, "idle 2");
-    // Reset posts its own wake.
-    assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
     assert_eq!(
         save(&mut s, &mut w, &rx, false),
         ("idle 1".into(), "idle 51".into())
     );
+
+    // With a guard, both windows depend on the shared authentication fence.
+    let guarded = source
+        .replace(
+            r#"detail "/detail""#,
+            "detail \"/detail\":\n    when signedIn else redirect home",
+        )
+        .replace("state step", "state signedIn = true\n  state step");
+    let (mut primary, mut other, app) = windows(&guarded);
+    for (s, w, rx) in [&mut primary, &mut other] {
+        pump(s, w);
+        press(s, "open");
+        assert_eq!(save(s, w, rx, false).0, "idle 1");
+        assert_eq!(save(s, w, rx, false).0, "idle 2");
+    }
+    press(&mut primary.0, "reset");
+    assert_eq!(app.auth_epoch(), 1);
+    for (s, w, rx) in [&mut primary, &mut other] {
+        pump(s, w);
+        assert_eq!(save(s, w, rx, false).0, "idle 1");
+    }
 }
 
 #[test]
@@ -425,9 +478,7 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
     assert!(h.invoke(1, "join").is_empty());
     let (tx, rx) = mpsc::channel();
     let mut pending = Pending::default();
-    pending
-        .inbox
-        .push(modules::bind(h.requests.try_recv().unwrap(), tx));
+    pending.inbox.push(h.requests.try_recv().unwrap().bind(tx));
     let first = &h.batch[0].capability;
     h.engine.deliver(first, value(42.));
     assert!(!h.engine.accepts_reply(first));

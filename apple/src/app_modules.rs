@@ -9,19 +9,7 @@ use exact_plan::{Plan, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-pub(crate) struct Completion {
-    #[cfg(feature = "data-actor")]
-    pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
-    pub(crate) send: Box<dyn FnOnce(Option<Result<Vec<u8>, String>>) + Send>,
-}
-
-fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
-    #[cfg(feature = "data-actor")]
-    if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
-        return lease.live(engine.navigation_epoch());
-    }
-    engine.accepts_reply(cap)
-}
+type Finish = Box<dyn FnOnce(Option<Result<Vec<u8>, String>>) + Send>;
 
 #[cfg(feature = "ibex-carrier")]
 pub(crate) struct Nested<C> {
@@ -109,6 +97,20 @@ fn rejected(kind: CallFailureKind, message: String) -> Reply {
 }
 
 type Ticket = <CoreEngine as Engine>::Capability;
+
+pub(crate) struct Completion {
+    #[cfg(feature = "data-actor")]
+    pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
+    pub(crate) send: Finish,
+}
+
+fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
+    #[cfg(feature = "data-actor")]
+    if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
+        return lease.live(engine.navigation_epoch());
+    }
+    engine.accepts_reply(cap)
+}
 
 /// Owned call data for a synchronous Swift callback, or for the AppKit worker mailbox.
 pub enum Notice {

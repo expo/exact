@@ -1,53 +1,75 @@
-//! Bind the native operation to the session that requested it.
-use super::{Answers, Batch, CoreEngine, Request, Runtime, Ticket};
+//! The VM stays on the worker while an imported operation awaits the UI.
+//! Ordinary operations retain their caller. Shared promises belong to the actor.
+use super::{Answers, Batch, CoreEngine, Engine, Request, Runtime, Ticket};
 use crate::app_modules::Nested;
-use exact_js_ibex::actor::session;
-use std::sync::mpsc;
+use exact_js_ibex::LocalCall;
+use std::{collections::BTreeMap, sync::mpsc};
 
 #[cfg(feature = "data-actor")]
-type Shared = session::Shared<Ticket>;
-#[cfg(not(feature = "data-actor"))]
-type Shared = std::convert::Infallible;
-pub(super) type Dispatch = session::Dispatch<Ticket, Shared>;
-pub(super) type Completion = session::Completion<Shared>;
+use super::actor::{Actor, Lease};
+#[cfg(feature = "data-actor")]
+use exact_js_ibex::actor::ActorOperation;
 
-pub(super) fn bind(work: Dispatch, worker: mpsc::Sender<Request>) -> Nested<Ticket> {
-    let ticket = work.capability.info().ticket;
-    let id = work.request.id;
-    Nested {
-        capability: work.capability,
-        request: work.request,
-        complete: crate::app_modules::Completion {
-            #[cfg(feature = "data-actor")]
-            actor: work.actor.as_ref().map(|(_, lease, _)| lease.clone()),
-            send: Box::new(move |result| {
-                let done = Completion {
-                    ticket,
-                    id,
-                    result,
-                    actor: work.actor,
-                };
-                let _ = worker.send(Request::Complete(done));
-            }),
-        },
+pub(super) struct Dispatch {
+    #[cfg(feature = "data-actor")]
+    pub(super) actor: Option<(ActorOperation, Lease)>,
+    pub(super) capability: Ticket,
+    pub(super) request: exact_js_ibex::LocalRequest,
+}
+
+pub(super) struct Completion {
+    #[cfg(feature = "data-actor")]
+    actor: Option<(ActorOperation, Lease, Ticket)>,
+    ticket: u64,
+    id: u64,
+    result: Option<Result<Vec<u8>, String>>,
+}
+
+impl Dispatch {
+    pub(super) fn bind(self, worker: mpsc::Sender<Request>) -> Nested<Ticket> {
+        let ticket = CoreEngine::info(&self.capability).ticket;
+        let id = self.request.id;
+        #[cfg(feature = "data-actor")]
+        let actor = self
+            .actor
+            .map(|(op, lease)| (op, lease, self.capability.clone()));
+        Nested {
+            capability: self.capability,
+            request: self.request,
+            complete: crate::app_modules::Completion {
+                #[cfg(feature = "data-actor")]
+                actor: actor.as_ref().map(|(_, lease, _)| lease.clone()),
+                send: Box::new(move |result| {
+                    let _ = worker.send(Request::Complete(Completion {
+                        ticket,
+                        id,
+                        result,
+                        #[cfg(feature = "data-actor")]
+                        actor,
+                    }));
+                }),
+            },
+        }
     }
 }
 
 pub(super) struct Jobs {
     #[cfg(feature = "data-actor")]
-    pub(super) actor: session::Actor<CoreEngine>,
-    local: session::Jobs<CoreEngine, Shared>,
+    pub(super) actor: Actor,
+    live: BTreeMap<u64, (Ticket, LocalCall)>,
+    dispatch: mpsc::Sender<Dispatch>,
 }
 
 impl Jobs {
     pub(super) fn new(
         dispatch: mpsc::Sender<Dispatch>,
-        #[cfg(feature = "data-actor")] actor: session::Actor<CoreEngine>,
+        #[cfg(feature = "data-actor")] actor: Actor,
     ) -> Self {
         Self {
             #[cfg(feature = "data-actor")]
             actor,
-            local: session::Jobs::new(dispatch),
+            live: BTreeMap::new(),
+            dispatch,
         }
     }
 
@@ -55,7 +77,7 @@ impl Jobs {
         &mut self,
         runtime: &mut Runtime,
         batch: Batch,
-        #[cfg(feature = "data-actor")] lease: session::Lease,
+        #[cfg(feature = "data-actor")] lease: Lease,
     ) -> Answers {
         let mut answers = Vec::new();
         for call in batch {
@@ -76,22 +98,55 @@ impl Jobs {
             };
             #[cfg(feature = "data-actor")]
             if self.actor.name == call.source {
-                answers.extend(self.actor.start(ibex, call, &lease, &self.local.dispatch));
+                answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }
             let job = ibex.start_local_call(&call.source, &call.args);
-            answers.extend(self.local.resume(call.capability, job));
+            self.resume(call.capability, job, &mut answers);
         }
         answers
     }
 
     pub(super) fn complete(&mut self, done: Completion) -> Answers {
+        let mut answers = Vec::new();
         #[cfg(feature = "data-actor")]
         if let Some(actor) = done.actor {
-            return self
-                .actor
-                .complete(actor, done.result, &self.local.dispatch);
+            return self.actor.complete(actor, done.result, &self.dispatch);
         }
-        self.local.complete(done)
+        let Some((capability, mut job)) = self.live.remove(&done.ticket) else {
+            return answers;
+        };
+        if done
+            .result
+            .is_some_and(|result| job.complete(done.id, result).is_ok())
+        {
+            self.resume(capability, job, &mut answers);
+        } else {
+            answers.push((capability, Runtime::unavailable("module call retired")));
+        }
+        answers
+    }
+
+    fn resume(&mut self, capability: Ticket, mut job: LocalCall, answers: &mut Answers) {
+        if let Some(reply) = job.take_reply() {
+            answers.push((capability, reply));
+            return;
+        }
+        let ticket = CoreEngine::info(&capability).ticket;
+        for request in job.take_requests() {
+            if self
+                .dispatch
+                .send(Dispatch {
+                    #[cfg(feature = "data-actor")]
+                    actor: None,
+                    capability: capability.clone(),
+                    request,
+                })
+                .is_err()
+            {
+                return;
+            }
+        }
+        self.live.insert(ticket, (capability, job));
     }
 }

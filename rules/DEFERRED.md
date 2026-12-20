@@ -150,9 +150,12 @@ Without one of the two, a reviewer refuses the change.
   declared source in ordinary standalone iOS and macOS development apps.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
-  navigation on every account change. Release builds await ratification
-  and physical iPhone qualification. New globals, durable state, streaming
-  and heap migration remain deferred.
+  navigation on every account change. Changing only the user in state
+  or following a guard redirect to login leaves the client intact.
+  Neither `exact check` nor `exact build` can detect a missing reset.
+  Release stays closed until the owner decides whether this contract
+  protects users and the client passes qualification on a physical iPhone.
+  New globals, durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

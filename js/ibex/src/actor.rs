@@ -1,7 +1,5 @@
-//! One actor per session and account partition (LLP 1192 D1, LLP 1209.001 D1).
+//! One actor per session and login (LLP 1192 D1, LLP 1209.001 D1).
 //! Only StatefulActor retains the live module between turns.
-
-pub mod session;
 
 use crate::{
     carrier::local::Host, turn_host, ArgsInput, CachedBytes, IbexAppCarrier, IbexEngine,
