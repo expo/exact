@@ -297,7 +297,15 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
 }
 "#),
         (true,false) => out.push_str("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool { view.pumpAppModules(); return false }\n"),
-        (false,true) => out.push_str("func pumpIbexCarrier(_ view: SessionView) -> Bool { IbexCarrierHost.attached(to: view)?.pumpSession(view.session) ?? false }\n"),
+        (false,true) => out.push_str(r#"
+@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {
+  guard let session = view.session, let carrier = IbexCarrierHost.attached(to: view) else { return false }
+  if !carrier.pumpSession(session, ready: { [weak view] in view?.take() }) {
+    view.refuse("The app worker stopped. Reopen this screen.")
+  }
+  return false
+}
+"#),
         (false,false) => {}
     }
 }

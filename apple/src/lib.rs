@@ -1236,13 +1236,7 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(all(
     not(exact_apple_canvas),
-    any(
-        exact_mac_store,
-        all(
-            any(target_os = "macos", feature = "app-modules"),
-            feature = "ibex-carrier"
-        )
-    )
+    any(exact_mac_store, feature = "ibex-carrier")
 ))]
 pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]

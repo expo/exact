@@ -12,6 +12,23 @@ extension Data {
 public final class IbexCarrierHost: @unchecked Sendable {
   private let queue = DispatchQueue(label: "Exact IbexCarrier")
   private var raw: UnsafeMutableRawPointer?
+  // The session's app calls run on this worker thread, so a slow call never holds main.
+  private var worker: UnsafeMutableRawPointer?
+  private var source: (plan: Data, ibc: Data)?
+  // What the owner runs on main when the worker has more replies.
+  private var ready: (() -> Void)?
+
+  /// The worker retains this box until its last post, which runs on main.
+  private final class Wake: @unchecked Sendable {
+    weak var host: IbexCarrierHost?
+    func schedule() {
+      DispatchQueue.main.async { [self] in
+        guard let host, host.wake === self else { return }
+        host.ready?()
+      }
+    }
+  }
+  private var wake: Wake?
 
   private static let key = unsafeBitCast(IbexCarrierHost.self, to: UnsafeRawPointer.self)
 
@@ -28,9 +45,38 @@ public final class IbexCarrierHost: @unchecked Sendable {
     attach(nil, to: owner)
   }
 
-  public func pumpSession(_ session: UnsafeMutableRawPointer?) -> Bool {
-    guard let session else { return false }
-    return queue.sync { raw.map { exact_ibex_carrier_pump_session(session, $0) } ?? false }
+  /// Hand the session's new calls to the worker and deliver the replies it finished, on main.
+  /// Returns false without waiting when the worker stopped; `ready` runs on main each time
+  /// the worker has more replies.
+  public func pumpSession(_ session: UnsafeMutableRawPointer, ready: @escaping () -> Void) -> Bool {
+    self.ready = ready
+    if worker == nil, let source { startWorker(source.plan, source.ibc) }
+    guard let worker else { return false }
+    return exact_mac_calls_pump(worker, session)
+  }
+
+  private func startWorker(_ plan: Data, _ ibc: Data) {
+    let wake = Wake()
+    wake.host = self
+    self.wake = wake
+    worker = plan.withCarrierBytes { planBytes, planCount in
+      ibc.withCarrierBytes {
+        exact_mac_calls_start(
+          planBytes, planCount, $0, $1, nil, Unmanaged.passRetained(wake).toOpaque(),
+          { context, _ in
+            if let context { Unmanaged<Wake>.fromOpaque(context).takeUnretainedValue().schedule() }
+          },
+          { context in
+            if let context { Unmanaged<Wake>.fromOpaque(context).release() }
+          })
+      }
+    }
+  }
+
+  private func stopWorker() {
+    if let worker { exact_mac_calls_close(worker) }
+    worker = nil
+    wake = nil
   }
 
   public init(plan: Data, ibc: Data) {
@@ -38,6 +84,7 @@ public final class IbexCarrierHost: @unchecked Sendable {
   }
 
   private func install(_ plan: Data, _ ibc: Data) {
+    source = (plan, ibc)
     raw = plan.withCarrierBytes { planBytes, planCount in
       ibc.withCarrierBytes { exact_ibex_carrier_create(planBytes, planCount, $0, $1) }
     }
@@ -55,6 +102,7 @@ public final class IbexCarrierHost: @unchecked Sendable {
       releaseHandle()
       install(plan, ibc)
     }
+    stopWorker()
   }
 
   public func callSync(_ source: String, args: Data) throws -> Data {
@@ -80,6 +128,8 @@ public final class IbexCarrierHost: @unchecked Sendable {
 
   public func close() {
     queue.sync(execute: releaseHandle)
+    source = nil
+    stopWorker()
   }
 
   deinit { close() }

@@ -18,6 +18,8 @@ func rect(_ r: CGRect) -> [Double] {
     var proxy: [String: Any] = [:]
     var ticks = 0
     var before: [[String: Any]] = []
+    // --main-stall-probe: the longest gap between frames over the probe's first 2.5 s.
+    var lastFrame: CFTimeInterval?, firstFrame: CFTimeInterval?, longestGap: CFTimeInterval = 0
     #if VIEWPORT && DEVELOPMENT
       private var viewportSample = ViewportSample.portrait
       private var viewportSampleStart = CACurrentMediaTime()
@@ -69,6 +71,16 @@ func rect(_ r: CGRect) -> [Double] {
         reportLaunchMark()
       }
       ticks += 1
+      if CommandLine.arguments.contains("--main-stall-probe") {
+        let now = CACurrentMediaTime()
+        if let lastFrame { longestGap = max(longestGap, now - lastFrame) }
+        lastFrame = now
+        if now - (firstFrame ?? now) < 2.5 {
+          if firstFrame == nil { firstFrame = now }
+          return
+        }
+        proxy["mainStallMs"] = longestGap * 1000
+      }
       if argument("--tree") == nil {
         link.invalidate()
         self.link = nil
