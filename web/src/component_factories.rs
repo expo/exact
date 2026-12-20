@@ -562,13 +562,13 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
     total = total + sin(k)
   action subtract(k: number)
     total = total - sin(k)
-  action reset(k: number)
-    total = k
+  action reset(base: number, k: number)
+    total = base + k
   view
     column
       text `total:${total}`
-      Stepper(up=add, down=reset)
-      Stepper(up=reset, down=subtract)
+      Stepper(up=add, down=reset(sin(total)))
+      Stepper(up=reset(0), down=subtract)
 
 component Stepper
   props
@@ -580,12 +580,13 @@ component Stepper
       button "Down" press=down(1)
 "#;
         let (_dir, env) = build_app(app_json, src, false);
-        assert_eq!(env.findings.len(), 2, "{:?}", env.findings);
-        for (d, (site, line)) in env
-            .findings
-            .iter()
-            .zip([("use_action:0:0", 3), ("use_action:1:1", 5)])
-        {
+        let expected = [
+            ("use_action:0:0", 3, 3),
+            ("use_action:0:1:c0", 12, 7),
+            ("use_action:1:1", 5, 3),
+        ];
+        assert_eq!(env.findings.len(), expected.len(), "{:?}", env.findings);
+        for (d, (site, line, column)) in env.findings.iter().zip(expected) {
             assert_eq!(d.actual.as_deref(), Some(site), "{d:?}");
             assert!(d.message.contains("Sin"), "{d:?}");
             let range = d
@@ -593,7 +594,7 @@ component Stepper
                 .as_ref()
                 .unwrap_or_else(|| panic!("no range: {d:?}"));
             assert!(range.file.ends_with("app.contract"), "{d:?}");
-            assert_eq!((range.line, range.column), (line, 3), "{d:?}");
+            assert_eq!((range.line, range.column), (line, column), "{d:?}");
         }
     }
 
