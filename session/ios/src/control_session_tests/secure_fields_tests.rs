@@ -352,8 +352,10 @@ fn secure_platform_reply_cells() {
 }
 
 #[test]
-#[ignore = "keeps a live secure field on an owned UIKit simulator"]
-fn refused_open_after_secure_typing_keeps_the_live_session() {
+#[ignore = "checks router and frame refusals on an owned UIKit simulator"]
+fn refused_open_after_secure_typing_respects_the_checkpoint() {
+    use exact_session_host::{HostedCalls, ReplayCheck};
+
     let out = root().join(format!(
         "target/resident-secure-open-{}",
         std::process::id()
@@ -365,9 +367,11 @@ fn refused_open_after_secure_typing_keeps_the_live_session() {
   invalid "/invalid"
 component App
   state saved = ""
+  state returns = 0
   action store(value: string)
     saved = value
   action navigate(url: string)
+    returns = url == "/" && saved != "" ? returns + 1 : returns
     saved = url == "/" && saved == "erase-on-return" ? "" : saved
     nav = go(nav, url)
   view
@@ -378,6 +382,7 @@ component App
             scroll id="content" flex=1
               input type="password" value=saved input=store testId="editor" aria-label="Editor"
               text saved == "" ? "Empty" : "Saved" testId="status"
+              text `Returns ${returns}` testId="returns"
           else
             scroll id="content" height=100
             scroll id="content" height=100
@@ -385,33 +390,47 @@ component App
     );
     let mut host = Ios::launch("secure-open", &app, &out).unwrap();
     open(&mut host);
+    let home = host.replay_point();
     for sample in ["keep-on-return", "erase-on-return"] {
         type_text(&mut host, "editor", sample);
         assert_eq!(host.journal.last(), Some(&crate::replay::Entry::SecureType));
-        let before = (host.pid, host.journal.len());
-        let message = host
-            .send(Record::Open("/invalid".into()))
-            .result
-            .unwrap_err()
-            .message;
-        assert!(!message.contains(sample));
-        assert!(
-            message.contains("navigationScroll `content` names multiple nodes in its route"),
-            "{message}"
-        );
-        assert_eq!(before, (host.pid, host.journal.len()));
-        if sample == "erase-on-return" {
-            assert!(
-                message.contains("recovery failed: the accepted field state changed"),
-                "{message}"
-            );
-            assert!(host.stream.is_none());
-        } else {
-            assert!(
-                matches!(host.send(Record::Url).result, Ok(Answered::Url(url)) if url == "/"),
-                "{message}"
-            );
-            assert_eq!(read(&mut host, "status"), ["Saved"]);
-        }
+        let before = (host.pid, host.replay_point(), host.at);
+
+        // A router refusal hasn't run the handler. The accepted draft is still live.
+        let malformed = host.send(Record::Open("/%zz".into()));
+        assert!(matches!(malformed.result, Ok(Answered::Opened(Err(_)))));
+        assert!(matches!(host.send(Record::Url).result, Ok(Answered::Url(url)) if url == "/"));
+        assert_eq!(read(&mut host, "status"), ["Saved"]);
+        assert_eq!(read(&mut host, "returns"), ["Returns 0"]);
+        assert_eq!(before, (host.pid, host.replay_point(), host.at));
+
+        // A frame refusal follows the handler. Even a handler that keeps the field
+        // can change other state on return to the accepted URL.
+        let receipt = host.send_journaled(Record::Open("/invalid".into()));
+        assert_eq!(receipt.disposition, JournalDisposition::Omit);
+        let error = receipt.answer.result.unwrap_err();
+        assert_eq!(error.id, "session.refused");
+        assert!(!error.message.contains(sample));
+        assert!(error
+            .message
+            .contains("navigationScroll `content` names multiple nodes in its route"));
+        assert!(error
+            .message
+            .contains("reopen a checkpoint before the first secure edit"));
+        assert_eq!(before, (host.pid, host.replay_point(), host.at));
+        assert!(host.stream.is_none());
+
+        let restored = host
+            .reopen(
+                home,
+                ReplayCheck {
+                    reached: &|_, _| Ok(()),
+                    texts: &[],
+                },
+            )
+            .unwrap();
+        assert_eq!(restored.url, "/");
+        assert_eq!(read(&mut host, "status"), ["Empty"]);
+        assert_eq!(host.replay_point(), home);
     }
 }

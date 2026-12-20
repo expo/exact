@@ -354,7 +354,7 @@ impl Ios {
         Ok(())
     }
 
-    pub(super) fn replay_drafts(&mut self) -> Result<ReplayDrafts, Box<Diagnostic>> {
+    fn replay_drafts(&mut self) -> Result<ReplayDrafts, Box<Diagnostic>> {
         let Answered::ReplayDrafts(drafts) = self.exchange(&Record::ReplayDrafts)? else {
             return Err(refused(
                 "the app did not answer its replay draft observation",
