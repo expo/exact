@@ -642,7 +642,7 @@ fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let slot = targets.playback.clone();
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            let playback = playback::Playback::start(scope, files, wake, publish);
+            let playback = playback::Playback::start(scope, files, C::MEDIA_TIME, wake, publish);
             if C::VIDEO {
                 display.host.pictures_with(playback.pictures());
             }
@@ -754,7 +754,13 @@ fn engine<C: crate::Sources>(
                             .get(&t.node)
                             .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
                     });
-                if let (Some(track), Some(event)) = (track, player.update(track, video, minimized))
+                // A clock repaint changes the revision stamped on queued controls.
+                if C::MEDIA_TIME && pending.is_none() {
+                    pending = rx.try_recv().ok();
+                }
+                let idle = C::MEDIA_TIME && pending.is_none() && !display.host.pointer_pressed();
+                if let (Some(track), Some(event)) =
+                    (track, player.update(track, video, minimized, idle))
                 {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));

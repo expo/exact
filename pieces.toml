@@ -3878,6 +3878,7 @@ grow = [
   [28, "Deliver native Enter with the accepted display draft and the same field identity checks as edits (LLP 1197 D2)."],
   [20, "Give the document worker a typed snapshot so Sheet can distinguish CSV from TSV by extension (LLP 1197 D1)."],
   [7, "Distinguish the first plain Enter from a repeat or composition commit in a multiline field (LLP 1197 D2)."],
+  [99, "Deliver coalesced playback time and duration for one opted-in Windows media load (LLP 1197 D1)."],
 ]
 
 [[piece]]
