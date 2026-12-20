@@ -15,16 +15,13 @@ import AppKit
       scroll.pull = nil
       return
     }
-    let control: MacRefreshControl
-    if let current = scroll.pull as? MacRefreshControl, current.generation == node.generation {
-      control = current
-    } else {
+    if (scroll.pull as? MacRefreshControl)?.generation != node.generation {
       scroll.pull?.remove()
-      control = MacRefreshControl(scroll, node.generation)
-      scroll.pull = control
+      scroll.pull = MacRefreshControl(scroll, node.generation)
     }
+    guard let control = scroll.pull as? MacRefreshControl else { return }
     control.busy = row.flags & 1 != 0
-    if control.busy || row.flags & 2 == 0 { control.cancel() }
+    if control.busy { control.distance = nil }
     control.render()
   }
 
@@ -66,8 +63,7 @@ import AppKit
   }
 
   func begin() -> Bool {
-    guard let scroll,
-      scroll.contentView.scrollPosition.y <= scroll.contentView.scrollPixel / 2,
+    guard let clip = scroll?.contentView, clip.scrollPosition.y <= clip.scrollPixel / 2,
       target() != nil
     else { return false }
     distance = 0
@@ -102,7 +98,6 @@ import AppKit
   }
 
   func remove() {
-    cancel()
     indicator.stopAnimation(nil)
     indicator.removeFromSuperview()
   }
