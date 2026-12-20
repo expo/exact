@@ -45,6 +45,13 @@ class GeometryScroll: GeometryScrollBase {
     return same(a.frame, b.frame) && same(a.content, b.content)
   }
 
+  // A manual size change can leave the guide empty without triggering layout.
+  override var contentSize: CGSize {
+    didSet {
+      if geometryFields & 4 != 0 && contentSize != oldValue { requestSample() }
+    }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     if geometryFields & 6 != 0, let reported { requestSample(checking: reported) }
