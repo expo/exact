@@ -666,6 +666,7 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
             &|p| fs::read(p),
             Some(user.clone()),
             &inputs::compiler_loader(),
+            Some(&checkout.join("Cargo.lock")),
         )
         .unwrap()
     };
@@ -740,7 +741,7 @@ fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
         use std::ffi::OsStr;
         let roots = [Path::new("/toolchain"), Path::new("/sdk")];
         assert_eq!(
-            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots),
+            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots, None),
             Some(reason)
         );
     }
@@ -1176,9 +1177,10 @@ fn catalogue_miss_refuses_an_unkeyed_include_and_build_script_file() {
 }
 
 #[test]
-fn catalogue_refuses_response_files_and_external_build_directories() {
+fn catalogue_refuses_untracked_cargo_inputs() {
     use std::ffi::OsStr;
     let roots = [Path::new("/toolchain"), Path::new("/sdk")];
+    let lock = Path::new("/app/Cargo.lock");
     for (name, value, reason) in [
         ("RUSTFLAGS", "-C link-arg=@flags.rsp", "response file flags"),
         (
@@ -1191,15 +1193,19 @@ fn catalogue_refuses_response_files_and_external_build_directories() {
             "/outside",
             "external Cargo build directory",
         ),
+        (
+            "CARGO_RESOLVER_LOCKFILE_PATH",
+            "/other/Cargo.lock",
+            "external Cargo lockfile",
+        ),
         ("ICU4X_DATA_DIR", "/outside", "external ICU data directory"),
     ] {
         assert_eq!(
-            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots),
+            inputs::environment_bypass(OsStr::new(name), OsStr::new(value), roots, Some(lock)),
             Some(reason),
             "{name}"
         );
     }
-    let lock = Path::new("/app/Cargo.lock");
     let own = lockfile_config(lock);
     let external = Some("unkeyed recipe Cargo configuration");
     let response = Some("response file flags");
