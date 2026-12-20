@@ -65,12 +65,17 @@ fn fixture_attributes_refuse_absent_and_repeated_anchors() {
     assert!(fixture_attributes("column\ncolumn", "column", "width=100").is_none());
 }
 
+fn fixture(name: &str, contract: &str) -> PathBuf {
+    write_fixture(&root().join("target/navigation-phase").join(name), contract)
+}
+
+const HELLO_MANIFEST: &[u8] = include_bytes!("../../../apps/hello/app.json");
+
 fn write_fixture(dir: &Path, source: &str) -> PathBuf {
     use std::io::Write;
     fs::create_dir_all(dir).unwrap();
-    let manifest = include_bytes!("../../../apps/hello/app.json");
     for (name, bytes) in [
-        ("app.json", manifest.as_slice()),
+        ("app.json", HELLO_MANIFEST),
         ("app.contract", source.as_bytes()),
     ] {
         let mut temp = tempfile::NamedTempFile::new_in(dir).unwrap();
@@ -84,14 +89,18 @@ fn write_fixture(dir: &Path, source: &str) -> PathBuf {
 fn updating_a_fixture_keeps_an_open_reader_intact() {
     let dir = tempfile::tempdir().unwrap();
     let source = write_fixture(dir.path(), "first");
+    let manifest = dir.path().join("app.json");
+    fs::write(&manifest, "{}").unwrap();
     let reader = fs::File::open(&source).unwrap();
+    let manifest_reader = fs::File::open(&manifest).unwrap();
     write_fixture(dir.path(), "second");
     assert_eq!(std::io::read_to_string(reader).unwrap(), "first");
+    assert_eq!(std::io::read_to_string(manifest_reader).unwrap(), "{}");
     assert_eq!(fs::read_to_string(source).unwrap(), "second");
+    assert_eq!(fs::read(manifest).unwrap(), HELLO_MANIFEST);
 }
 
 fn source_with(template: &str, name: &str, paint: &str, cover: bool, inner: bool) -> PathBuf {
-    let dir = root().join("target/navigation-phase").join(name);
     let anchor = if inner {
         "column flex=1 min-height=0 position=\"relative\""
     } else {
@@ -103,7 +112,7 @@ fn source_with(template: &str, name: &str, paint: &str, cover: bool, inner: bool
         text = fixture_attributes(&text, "main display=\"flex\"", "viewport-fit=\"cover\"")
             .expect("the viewport fixture needs one root");
     }
-    write_fixture(&dir, &text)
+    fixture(name, &text)
 }
 fn oracle(source: &Path, cold: &str, steps: &[Value]) -> Vec<Value> {
     // A nonpainting probe reads the router value through the engine, including its selected tab.
@@ -1033,7 +1042,6 @@ fn law_url(tab: usize, screen: usize) -> String {
 }
 
 fn law_source(tabs: usize, screens: usize) -> PathBuf {
-    let dir = root().join(format!("target/navigation-phase/law-{tabs}-{screens}"));
     let mut text = String::from("routes nav\n");
     for tab in 0..tabs {
         text += &format!("  tab t{tab} \"{}\"\n", law_url(tab, 0));
@@ -1045,8 +1053,8 @@ fn law_source(tabs: usize, screens: usize) -> PathBuf {
             );
         }
     }
-    let fixture = include_str!("navigation/tabbed.contract");
-    let component = fixture.split_once("component App").unwrap().1;
+    let template = include_str!("navigation/tabbed.contract");
+    let component = template.split_once("component App").unwrap().1;
     text += &format!("component App{component}");
     for (from, to) in [
         ("panel-first", "panel-t0"),
@@ -1059,7 +1067,7 @@ fn law_source(tabs: usize, screens: usize) -> PathBuf {
         assert_eq!(text.matches(from).count(), 1, "tab fixture anchor {from}");
         text = text.replacen(from, to, 1);
     }
-    write_fixture(&dir, &text)
+    fixture(&format!("law-{tabs}-{screens}"), &text)
 }
 fn counts(row: &Value) -> [u64; 4] {
     let work = |name| row["work"][name].as_u64().unwrap_or(0);
