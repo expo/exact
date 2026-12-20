@@ -296,12 +296,12 @@ pub(crate) fn plain_label(plan: &Plan, site: NodesId, tag: &str) -> Option<Butto
     {
         return None;
     }
-    let labels = plan.facts.row_labels.get_or_init(|| {
+    let labels = plan.facts.view.row_labels.get_or_init(|| {
         #[cfg(test)]
-        {
-            let scans = &plan.facts.publication_work.row_label_scans;
-            scans.set(scans.get() + 1);
-        }
+        plan.facts
+            .publication_work
+            .row_label_scans
+            .update(|n| n + 1);
         let routed = plan.router.is_some() && !crate::web_persist::has_persisted_slots(plan);
         let mut labels = std::collections::BTreeMap::new();
         for id in 0..plan.regions.len() {
