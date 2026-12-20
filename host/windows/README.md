@@ -24,6 +24,10 @@ Keep the head mounted. Only the title is supported. An absent or
 empty title, a null character or more than 4,096 UTF-8 bytes gives
 the window the default title, **Exact**.
 
+[Files](../../apps/files/app.contract) includes the path within the chosen
+folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
+unsaved until you undo them all. Typing a draft leaves the title alone.
+
 ## Answer a Contract resource in a packaged app
 
 Embed the trusted plan in the product. Give each window an implementation
