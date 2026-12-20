@@ -1,3 +1,4 @@
+use crate::control_emission::pick;
 use crate::diagnostic::{refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
@@ -23,9 +24,7 @@ pub(crate) fn plan_has_tabpanel(plan: &Plan) -> bool {
 }
 
 pub(crate) fn plan_has_inert(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
-        b.kind == exact_plan::BindingKind::Prop && b.id == exact_kernel_style::PropId::Inert as u16
-    })
+    crate::plan::has_prop(plan.bindings.iter(), exact_kernel_style::PropId::Inert)
 }
 
 // Cancelling an inherited transition can start another one level down.
@@ -166,11 +165,7 @@ pub(crate) fn open_document(
     editable_sheet: bool,
 ) -> String {
     let (order, css, sizes) = styles;
-    let editable = if editable_sheet {
-        " data-exact-edit-sheet"
-    } else {
-        ""
-    };
+    let editable = pick(editable_sheet, " data-exact-edit-sheet");
     let mode = crate::window_mode::attribute(&page.root_mode);
     let title = page.head.title.as_deref().unwrap_or(title);
     let metadata = crate::head::tags(&page.head);
