@@ -305,6 +305,77 @@ mod tier2_tests {
     }
 
     #[test]
+    fn tier2_shapes_the_displayed_markdown_when_markup_or_source_changes() {
+        let plan = contract::compile(
+            r##"component App:
+  state plain = false
+  action toggle:
+    plain = !plain
+  view:
+    column:
+      text "Observation" overflow-wrap="anywhere" role="button" press=toggle
+      text "Water **level**" markup=(plain ? "none" : "markdown")
+      text (plain ? "# South" : "# North") markup="markdown"
+      text "- one\n- two" markup="markdown"
+      text (plain ? "```" : "**Visible**") markup="markdown"
+"##,
+        )
+        .unwrap();
+        let mut session = Session::boot_tier2_with_bridge(
+            &plan.encode(),
+            1,
+            Viewport {
+                width: 360.,
+                height: 640.,
+                font: 16.,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            CountingBridge::default(),
+        )
+        .unwrap();
+        for (step, plain) in [false, true, false].into_iter().enumerate() {
+            session.take_and_acknowledge_delta().unwrap();
+            let scene = session.snapshot();
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let [toggle, label, heading, list, body] = root.children[..] else {
+                panic!("expected five labels")
+            };
+            let glyphs = |id| {
+                let (_, wire) = scene.row::<exact_scene::GlyphLines>(id).unwrap();
+                let doc = exact_scene::exgl::decode_base64(wire).unwrap();
+                assert_eq!(
+                    doc.source_text,
+                    scene.row::<exact_scene::Text>(id).unwrap().1
+                );
+                doc
+            };
+            let text = glyphs(label);
+            let expected = if plain {
+                "Water **level**"
+            } else {
+                "Water level"
+            };
+            assert_eq!(text.source_text, expected);
+            // CountingBridge returns each UTF-16 unit as its glyph ID.
+            let shaped = text.lines[0].runs.iter().flat_map(|run| &run.glyphs);
+            assert!(shaped.map(|g| g.gid).eq(expected.encode_utf16()));
+            let title = glyphs(heading);
+            assert_eq!(title.source_text, if plain { "South" } else { "North" });
+            let size = |run: &exact_scene::exgl::ExglRun| f32::from_bits(run.size_bits);
+            assert!(size(&title.lines[0].runs[0]) > size(&text.lines[0].runs[0]));
+            assert_eq!(glyphs(list).lines.len(), 2);
+            if !plain || scene.row::<exact_scene::GlyphLines>(body).is_some() {
+                assert_eq!(glyphs(body).source_text, if plain { "" } else { "Visible" });
+            }
+            if step < 2 {
+                let generation = scene.item(toggle).unwrap().node.generation;
+                assert!(session.press(scene.header.revision, toggle, generation, 10 + step as u64));
+            }
+        }
+    }
+
+    #[test]
     fn tier2_grid_calc_env_mount_unmount_and_multi_window_create_in_app() {
         let src = r#"
 component App
