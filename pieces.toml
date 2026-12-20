@@ -1447,6 +1447,7 @@ grow = [
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [89, "Keep live list placement covered through deferred host measurement, worker delivery and rest acknowledgement on Apple hosts (LLP 1172.002.001 D3)."],
+  [28, "Keep the rebased Apple placement compatibility path within the source ceiling (LLP 1172.002.001 D3)."],
 ]
 
 [[piece]]
