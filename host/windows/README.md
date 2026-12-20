@@ -39,6 +39,10 @@ Select a folder to enter it or a file to see its byte count. Up returns
 to the parent. Home returns to the folder you chose. Refresh reads the
 directory again. Files cannot change the directory or open file contents.
 
+Press Tab to move between buttons and rows, then Enter to activate one.
+Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
+F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
+
 The [host](files/main.rs) embeds the Contract and holds the chosen
 directory open. A worker reads and sorts the names for each request,
 then requests metadata for at most 128 entries. The Contract renders

@@ -108,4 +108,31 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     assert_eq!(click("refresh").0.as_deref(), Some("Morning"));
     assert_eq!(click("open-0").0.as_deref(), Some("Tea"));
     assert_eq!(click("up").0.as_deref(), Some("Morning"));
+    use exact_windows::Held;
+    let mut key = |name, held, repeat| {
+        display
+            .dispatch(Input::Stroke(name, held, repeat), show)
+            .unwrap();
+        settle(&mut display);
+        display.host.text("entry-0")
+    };
+    let ctrl = Held {
+        control: true,
+        ..Held::default()
+    };
+    let alt = Held {
+        alt: true,
+        ..Held::default()
+    };
+    let plain = Held::default();
+    assert_eq!(key("PageDown", ctrl, false).as_deref(), Some("Ticket 127"));
+    assert_eq!(key("PageDown", ctrl, true).as_deref(), Some("Ticket 127"));
+    assert_eq!(key("PageUp", ctrl, false).as_deref(), Some("Morning"));
+    fs::write(temp.path().join("Breakfast"), "tea").unwrap();
+    assert_eq!(key("F5", plain, false).as_deref(), Some("Breakfast"));
+    for _ in 0..4 {
+        key("Tab", plain, false);
+    }
+    assert_eq!(key("Enter", plain, false).as_deref(), Some("Tea"));
+    assert_eq!(key("ArrowUp", alt, false).as_deref(), Some("Breakfast"));
 }
