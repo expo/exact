@@ -864,11 +864,6 @@ impl Inputs {
     }
 }
 
-pub(super) fn frame(hash: &mut Sha256, value: &[u8]) {
-    hash.update((value.len() as u64).to_le_bytes());
-    hash.update(value);
-}
-
 pub(super) fn archive_key(common: &Hash, sources: &Hash, args: &[String]) -> String {
     let mut hash = Sha256::new();
     hash.update(common);
@@ -1426,40 +1421,13 @@ fn loader_paths(
 }
 
 pub fn build_environment(name: &OsStr) -> bool {
-    let Some(name) = name.to_str() else {
-        return false;
-    };
-    declared_build_environment(name)
-        || [
-            "CARGO_PROFILE_",
-            "CARGO_TARGET_",
-            "CARGO_BUILD_",
-            "CARGO_CFG_",
-            "CARGO_FEATURE_",
-            "RUSTC_",
-            "RUSTFLAGS",
-            "RUSTDOCFLAGS",
-            "SOURCE_DATE_EPOCH",
-            "CARGO_ENCODED_RUSTFLAGS",
-            "SDKROOT",
-            "DEVELOPER_DIR",
-            "MACOSX_DEPLOYMENT_TARGET",
-            "IPHONEOS_DEPLOYMENT_TARGET",
-            "CC_",
-            "CFLAGS",
-            "AR_",
-            "CXX_",
-            "CXXFLAGS",
-            "LDFLAGS",
-            "DYLD_",
-        ]
-        .into_iter()
-        .any(|prefix| name.starts_with(prefix))
-            && !matches!(
-                name,
-                "CARGO_TARGET_DIR" | "CARGO_BUILD_JOBS" | "CARGO_BUILD_TARGET_DIR"
-            )
-        || matches!(name, "RUSTC" | "CC" | "AR" | "CXX" | "CARGO_INCREMENTAL")
+    // Only the catalogue includes the SDK and dynamic loader in this key.
+    super::build_environment(name)
+        || name.to_str().is_some_and(|name| {
+            ["SDKROOT", "DEVELOPER_DIR", "DYLD_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
 }
 
 fn library_paths(directory: &Path) -> io::Result<BTreeSet<PathBuf>> {

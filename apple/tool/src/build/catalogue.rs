@@ -136,13 +136,13 @@ impl Catalogue {
             .collect::<Result<BTreeSet<_>>>()?;
         let inputs = inputs::Inputs::load(names(simulator).1, &packages, &targets, &recipes, read)?;
         let mut hash = Sha256::new();
-        inputs::frame(&mut hash, b"apple-catalogue-v1");
+        frame(&mut hash, b"apple-catalogue-v1");
         let entries = recipes
             .into_iter()
             .map(|args| {
                 let archive = archive_path(&root(), &args)?;
                 let key = inputs.key(package(&args)?, recipe_target(&args)?, &args);
-                inputs::frame(&mut hash, key.as_bytes());
+                frame(&mut hash, key.as_bytes());
                 Ok(Entry { args, archive, key })
             })
             .collect::<Result<Vec<_>>>()?;
