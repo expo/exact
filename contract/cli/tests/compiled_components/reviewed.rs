@@ -289,13 +289,54 @@ mod checks {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
     }
 
-    /// An ARIA state set from a `bool` prop is shared: only a caller's string is checked
-    /// or rewritten, and a `bool` prop never passes one.
     #[test]
     fn aria_states_from_bool_props_share_one_body() {
         let (compiled, _) = accepted(program("uses-set-aria-state-from-a-bool-prop"));
         assert_eq!(compiled.component_defs.len(), 1);
         assert_eq!(compiled.component_uses.len(), 3);
+    }
+
+    #[test]
+    fn merged_label_skips_text_hidden_by_the_caller() {
+        let (compiled, inline) = accepted(
+            r#"component App:
+  view:
+    column:
+      row a11y-merge=true testId="summary":
+        Detail(label="shown", hide=false)
+        Detail(label="omitted", hide=true)
+      Detail(label="first", hide=true)
+      Detail(label="second", hide=false)
+      Summary(id="short", hide=true)
+      Summary(id="long", hide=false)
+component Detail(label: string, hide: bool):
+  view:
+    row aria-hidden=hide:
+      text label
+component Summary(id: string, hide: bool):
+  view:
+    column a11y-merge=true testId=id:
+      text "shown"
+      text "optional" aria-hidden=hide
+"#,
+        );
+        for plan in [&inline, &compiled] {
+            let runner = boot(plan.redecode().unwrap()).unwrap();
+            for (id, label) in [
+                ("summary", "shown"),
+                ("short", "shown"),
+                ("long", "shown, optional"),
+            ] {
+                let view = find_by_test_id(&runner, id).unwrap();
+                let node = runner.kernel().node(view).unwrap();
+                assert_eq!(
+                    node.props.str(PropId::AccessibilityLabel),
+                    Some(label),
+                    "{id}"
+                );
+            }
+        }
+        assert_eq!(compiled.component_uses.len(), 2, "the two unmerged details");
     }
 
     #[test]
@@ -736,6 +777,20 @@ component Badge
 fn prop_fed_literal_attributes_match_inline() {
     for (name, ty, value, body, refusal) in [
         (
+            "aria-hidden",
+            "string",
+            r#""false""#,
+            "text id testId=id aria-hidden=value",
+            None,
+        ),
+        (
+            "aria-pressed",
+            "string",
+            r#""mixd""#,
+            "text id testId=id aria-pressed=value",
+            Some("lower-attr-value"),
+        ),
+        (
             "hover",
             "number",
             "0.5",
@@ -1017,8 +1072,12 @@ component Badge
 }
 
 #[test]
-fn shared_admission_checks_constant_style_derives() {
-    for (row, value) in [("margin-top", "nope"), ("color", "not-a-color")] {
+fn shared_admission_checks_constant_derives() {
+    for (row, value) in [
+        ("margin-top", "nope"),
+        ("color", "not-a-color"),
+        ("aria-pressed", "mixd"),
+    ] {
         let source = format!(
             "component App\n  view\n    column\n      Badge()\n      Badge()\n\
              component Badge\n  derive styled = {value:?}\n  view\n    text \"Badge\" {row}=styled\n"
