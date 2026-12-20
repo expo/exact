@@ -2,6 +2,10 @@
 //! holds one rule of `Snapshot::apply` or `Snapshot::resolve`; each seed breaks it.
 use exact_scene::*;
 
+#[allow(dead_code)]
+#[path = "../images/generator/build.rs"]
+mod generator;
+
 /// Nodes as (id, generation, children, text), in preorder, under root 1. A leaf is pressable.
 fn tables(nodes: &[(u32, u32, &[u32], &str)]) -> Tables {
     let mut t = Tables { roots: vec![1], ..Tables::default() };
@@ -201,7 +205,7 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../tables/scene.json")).expect("parse scene.json");
     let tables = schema["tables"].as_array().expect("tables array");
-    // The schema test pins the table IDs. Here we check each feature subset.
+    // The schema test pins the raw IDs. A catalogue numbers only the tables it retains.
     let refresh = tables.iter().position(|row| row["name"] == "Refresh").expect("Refresh table");
     let first_sparse = tables
         .iter()
@@ -209,44 +213,32 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
         .expect("sparse extension table");
     assert!(refresh < first_sparse, "Refresh must precede sparse_extension tables");
 
-    // Every generated catalogue subset keeps exact base discriminants for tables prior to Refresh.
-    for images in [false, true] {
-        for native in [false, true] {
-            for admission in [false, true] {
-                for vectors in [false, true] {
-                    for tier2_text in [false, true] {
-                        let keep = |row: &serde_json::Value| match row["feature"].as_str() {
-                            Some("images") => images,
-                            Some("native") => native,
-                            Some("admission") => admission && native,
-                            Some("vectors") => vectors && images,
-                            Some("tier2_text") => tier2_text,
-                            Some("audio") => cfg!(exact_audio),
-                            Some("hatches") => cfg!(exact_hatches),
-                            Some("sdui") => false,
-                            _ => row["sparse_extension"] != true,
-                        };
-                        let with_refresh: Vec<&str> = tables
-                            .iter()
-                            .filter(|row| keep(row))
-                            .map(|row| row["name"].as_str().unwrap())
-                            .collect();
-                        let without_refresh: Vec<&str> = tables
-                            .iter()
-                            .filter(|row| keep(row) && row["name"] != "Refresh")
-                            .map(|row| row["name"].as_str().unwrap())
-                            .collect();
-                        for row in &tables[..refresh] {
-                            let name = row["name"].as_str().unwrap();
-                            assert_eq!(
-                                with_refresh.iter().position(|&n| n == name),
-                                without_refresh.iter().position(|&n| n == name),
-                                "{name} shifted in catalogue (images={images}, native={native}, admission={admission}, vectors={vectors}, tier2_text={tier2_text})"
-                            );
-                        }
-                    }
-                }
-            }
+    for mask in 0..32 {
+        let [images, native, admission, vectors, tier2_text] =
+            [1, 2, 4, 8, 16].map(|bit| mask & bit != 0);
+        let runtime =
+            generator::Runtime { images, native, admission, vectors, tier2_text, typography: true };
+        let catalogue = generator::selected_android(schema.clone(), &runtime);
+        let selected = catalogue["tables"].as_array().unwrap();
+        let mut expected_id = 0;
+        for row in &tables[..first_sparse] {
+            let included = match row["feature"].as_str() {
+                None => true,
+                Some("images") => images,
+                Some("native") => native,
+                Some("admission") => admission,
+                Some("vectors") => vectors,
+                Some("tier2_text") => tier2_text,
+                Some("audio" | "hatches") => false,
+                Some(feature) => panic!("unknown table feature {feature}"),
+            };
+            let name = row["name"].as_str().unwrap();
+            assert_eq!(
+                selected.iter().position(|r| r["name"] == name),
+                included.then_some(expected_id),
+                "{name} in catalogue (images={images}, native={native}, admission={admission}, vectors={vectors}, tier2_text={tier2_text})"
+            );
+            expected_id += usize::from(included);
         }
     }
     #[cfg(exact_native)]
