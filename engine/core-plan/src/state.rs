@@ -17,7 +17,7 @@ use exact_core::{
 };
 use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};
 use exact_core_regions::mounted::{Bodies, EventError, Sites};
-use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, Value};
+use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, StrId, Value};
 use support::Field;
 
 mod append;
@@ -204,9 +204,9 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
-use actions::{resolve_action_prop, Resolve};
 mod columns;
 mod data;
 pub(crate) mod geometry;
@@ -661,11 +661,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.run,
             )
             .map_err(ActionError::Event)?;
-        let (action, args) =
-            resolve_action_prop(&self.plan, &mut snapshot, action, args).map_err(|e| match e {
-                Resolve::Trap(t) => ActionError::Event(EventError::Argument(t)),
-                Resolve::Unknown(a) => ActionError::UnknownAction(a),
-            })?;
+        let (action, args) = resolve_action_prop(&self.plan, &mut snapshot, action, args)?;
         Ok((action, args, snapshot.context))
     }
 
@@ -1022,7 +1018,7 @@ fn install<const DATA: bool, const SELECT: u32>(
 }
 
 struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
-    journal: Vec<String>,
+    turn: ActionIntents,
     context: Context<Value>,
     state: &'a State,
     siblings: Option<Box<Siblings<Value>>>,
@@ -1032,13 +1028,8 @@ struct Image<'a, const DATA: bool, const SELECT: u32 = 0> {
     reads: BTreeSet<usize>,
     params: &'a [Value],
     allowed: Option<(&'a Plan, exact_plan::WritesRange)>,
-    writes: Vec<(SlotsId, Value)>,
-    demands: BTreeMap<usize, Demand>,
-    sends: Vec<exact_core_data::Send>,
-    commands: Vec<(String, Vec<Value>)>,
-    did_reset: bool,
     /// Number of nested calls through component bindings.
-    called: u8,
+    call_depth: u8,
 }
 impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
     fn new(state: &'a State, changes: &'a BTreeMap<usize, Value>) -> Self {
@@ -1048,17 +1039,12 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             siblings: None,
             deriving: u32::MAX,
             questions: None,
-            journal: Vec::new(),
+            turn: Default::default(),
             changes,
             reads: BTreeSet::new(),
             params: &[],
             allowed: None,
-            writes: Vec::new(),
-            demands: BTreeMap::new(),
-            sends: Vec::new(),
-            commands: Vec::new(),
-            did_reset: false,
-            called: 0,
+            call_depth: 0,
         }
     }
     fn read_cell(&mut self, cell: usize, pc: usize) -> Result<Value, Trap> {
@@ -1074,7 +1060,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         Some((self.siblings.as_deref_mut()?, &mut self.reads))
     }
     fn note_route_reset(&mut self) {
-        self.did_reset = true;
+        self.turn.did_reset = true;
     }
     #[cfg(not(exact_core_no_std))]
     fn geometry(
@@ -1136,7 +1122,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
     fn send(
         &mut self,
         index: usize,
-        source: exact_plan::StrId,
+        source: StrId,
         args: Vec<Value>,
         pc: usize,
     ) -> Result<(), Trap> {
@@ -1149,7 +1135,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         {
             return Err(Trap::Malformed { pc });
         }
-        self.sends.push(exact_core_data::Send {
+        self.turn.sends.push(exact_core_data::Send {
             pc,
             index,
             source,
@@ -1167,56 +1153,38 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             return Err(Trap::Malformed { pc });
         }
         let (plan, _) = self.allowed.ok_or(Trap::Malformed { pc })?;
-        if self.called >= 16 {
+        if self.call_depth >= 16 {
             return Err(Trap::CallDepth { pc });
         }
         let mut callee = Image::<DATA, SELECT>::new(self.state, self.changes);
         callee.questions = self.questions;
         callee.context = self.context.clone();
-        let (action, args) =
-            resolve_action_prop(plan, &mut callee, prop, args).map_err(|e| match e {
-                Resolve::Trap(t) => t,
-                Resolve::Unknown(_) => Trap::Malformed { pc },
-            })?;
-        let context = callee.context.clone();
-        callee.called = self.called + 1;
-        callee
-            .evaluate(plan, action, &args, &context)
-            .map_err(|e| match e {
-                ActionError::Trap(t) => t,
-                _ => Trap::Malformed { pc },
-            })?;
-        // Every resolved frame encloses this one. Settlement finds each local
-        // by slot in that same chain and validates all writes together.
-        self.writes.extend(callee.writes);
-        self.journal.extend(callee.journal);
-        for (index, demand) in callee.demands {
-            (self.demands.entry(index))
-                .and_modify(|d| *d = d.merge(demand))
-                .or_insert(demand);
-        }
-        self.sends.extend(callee.sends);
-        self.commands.extend(callee.commands);
-        self.did_reset |= callee.did_reset;
+        let trap = |error| match error {
+            ActionError::Trap(t) | ActionError::Event(EventError::Argument(t)) => t,
+            _ => Trap::Malformed { pc },
+        };
+        // Each resolved frame encloses this one. The same turn can settle
+        // every local through the original caller’s frame chain.
+        callee.turn = core::mem::take(&mut self.turn);
+        callee.call_depth = self.call_depth + 1;
+        let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
+        callee.evaluate(plan, action, &args).map_err(trap)?;
+        self.turn = callee.turn;
         Ok(())
     }
-    fn command(
-        &mut self,
-        name: exact_plan::StrId,
-        args: Vec<Value>,
-        pc: usize,
-    ) -> Result<(), Trap> {
+    fn command(&mut self, name: StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
-        self.commands.push((plan.str(name).to_owned(), args));
+        self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }
     fn demand(&mut self, index: usize, demand: Demand, pc: usize) -> Result<(), Trap> {
         if !DATA || self.allowed.is_none() {
             return Err(Trap::Malformed { pc });
         }
-        self.demands
+        self.turn
+            .demands
             .entry(index)
             .and_modify(|d| *d = d.merge(demand))
             .or_insert(demand);
@@ -1226,7 +1194,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.journal
+        self.turn
+            .journal
             .push(format!("router {intent} refused: {message}"));
     }
     fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
@@ -1254,7 +1223,7 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
                 .borrow_mut()
                 .push((slot, (u64::from(action) << 32) | pc as u64));
         }
-        self.writes.push((slot, value));
+        self.turn.writes.push((slot, value));
         Ok(())
     }
     fn clock(&mut self) -> Option<f64> {
