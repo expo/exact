@@ -4,6 +4,43 @@
 
 pub const PROGRAMS: &[(&str, &str)] = &[
     (
+        "uses-under-section-containers",
+        r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    main:
+      button "flip" press=flip testId="flip"
+      header:
+        Badge(label="a", disabled=on)
+      section:
+        Badge(label="b", disabled=!on)
+      nav:
+        Badge(label="c", disabled=on)
+      article:
+        Badge(label="d", disabled=!on)
+      aside:
+        Badge(label="e", disabled=on)
+      footer:
+        Badge(label="f", disabled=!on)
+component Badge:
+  props:
+    label: string
+    disabled: bool
+  derive caption = disabled ? `${label} (off)` : label
+  view:
+    row gap=4:
+      text caption testId=label
+test "flip":
+  tap "flip"
+  expect text "a" == "a (off)"
+  expect text "b" == "b"
+  tap "flip"
+  expect text "f" == "f (off)"
+"#,
+    ),
+    (
         "display-uses-follow-taps",
         r#"component App:
   state on = false
@@ -263,6 +300,16 @@ mod checks {
 
     fn program(name: &str) -> &'static str {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+
+    /// A use whose nearest element is a section container (`main`, `header`, `section`,
+    /// `nav`, `article`, `aside`, `footer`) is a plain block, as under `column`: the
+    /// body is shared rather than copied at each use.
+    #[test]
+    fn uses_under_section_containers_share_one_body() {
+        let (compiled, _) = accepted(program("uses-under-section-containers"));
+        assert_eq!(compiled.component_defs.len(), 1);
+        assert_eq!(compiled.component_uses.len(), 6);
     }
 
     #[test]

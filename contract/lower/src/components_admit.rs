@@ -27,8 +27,12 @@ const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
 ];
-/// What each use's nearest enclosing element must be (including bare `button`).
-const PLAIN: &[&str] = &["view", "column", "row", "button"];
+/// What each use's nearest enclosing element must be (including bare `button`). The section
+/// containers are a `view` with a semantic tag, which no lowering reads as a parent.
+const PLAIN: &[&str] = &[
+    "view", "column", "row", "button", "main", "header", "section", "nav", "article", "aside",
+    "footer",
+];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which no use under a [`PLAIN`] container is in.
 const ROOTS: &[&str] = &["view", "column", "row", "text", "svg", "progress"];
