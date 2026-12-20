@@ -725,6 +725,19 @@ pub(crate) fn focus_loss(kinds: &[EventKind]) -> bool {
     kinds.contains(&EventKind::Blur) || kinds.contains(&EventKind::Focusout)
 }
 
+pub(crate) fn guard_patch(dom: &str) -> Result<String, String> {
+    // Enter once per patch, including a list's own patch outside the root turn.
+    // Descending into an ordinary child stays inside the same guard.
+    replace_once(
+        &dom.replace("patch(node,row.children)", "patchRows(node,row.children)"),
+        "function patch(",
+        concat!(
+            "let patching=0;function patch(...args){patching++;",
+            "try{patchRows(...args)}finally{patching--}}function patchRows(",
+        ),
+    )
+}
+
 pub(crate) fn retirement_turn(
     mut runtime: String,
     hover: bool,

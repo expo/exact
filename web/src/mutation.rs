@@ -25,6 +25,18 @@ pub(crate) fn large_view(shell: &Plan) -> bool {
         >= COLD_TRANSPORT_MIN_VIEW_ROWS
 }
 
+/// Route publication and the cache journal already defer unrelated turns.
+fn needs_patch_guard(plan: &Plan, kinds: &[exact_plan::EventKind]) -> bool {
+    use exact_plan::EventKind::*;
+    !plan.facts.cache_journal.get()
+        && !plan.facts.route_blur.get()
+        && (plan.facts.modules.has_views()
+            || kinds
+                .iter()
+                .any(|kind| matches!(kind, Focus | Focusin | Blur | Focusout | Toggle | Close))
+            || kinds.contains(&Change) && crate::active::departing_field(plan))
+}
+
 pub(crate) fn script(
     plan: &Plan,
     page: &mut Page,
@@ -709,13 +721,23 @@ pub(crate) fn script(
         )
         .unwrap_or(runtime)
     };
+    let patch_guard = needs_patch_guard(plan, &kinds);
+    let dialog = crate::commands::transactional(plan);
+    let runtime = if patch_guard {
+        // Dialog staging already owns its focus events and discards them on refusal.
+        let idle = when(dialog, "&&!dialogBusy");
+        events::replace_once(
+            &runtime,
+            "function turn(body){",
+            &format!(
+                "function turn(body){{if(patching{idle}){{queueMicrotask(()=>turn(body));return;}}"
+            ),
+        )?
+    } else {
+        runtime
+    };
     let blur = retire && events::focus_loss(&kinds);
-    let runtime = crate::active::events::retirement_turn(
-        runtime,
-        hover,
-        blur,
-        crate::commands::transactional(plan),
-    )?;
+    let runtime = events::retirement_turn(runtime, hover, blur, dialog)?;
     let runtime = crate::commands::scheme_turn(plan, runtime, census.scheme_cookie.as_ref())?;
     let runtime = crate::number_rows::wire(plan, runtime, true)?;
     let runtime = if delivery {
@@ -846,6 +868,15 @@ pub(crate) fn script(
     // placement of a focused row does not know.
     let stable = conditional && !crate::viewport_list::enabled(plan);
     let mut row_hooks = controls.rows(&remove_tree, stable);
+    // A managed field stops accepting events at controlDrop. Deliver its blur
+    // before retirement when the patch owns focus loss.
+    if patch_guard && row_hooks.control_drop && !retire && events::focus_loss(&kinds) {
+        row_hooks.listeners = events::replace_once(
+            &row_hooks.listeners,
+            "function controlDrop(n){",
+            "function controlDrop(n){const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
+        )?;
+    }
     let range_retire = if crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty() {
         std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into())
     } else {
@@ -1114,6 +1145,9 @@ pub(crate) fn script(
             "if(node._text.data!==value)node._text.data=value;",
             "previewText(node._text,value);",
         )?;
+    }
+    if patch_guard {
+        dom = events::guard_patch(&dom)?;
     }
     js.push_str(&dom);
     js.push_str(&row_hooks.listeners);
