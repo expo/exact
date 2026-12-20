@@ -128,10 +128,7 @@ impl Engine {
                 }
             }
             if any {
-                let mask = plays
-                    .iter()
-                    .filter(|p| !(culled && !p.animation.end_time().is_finite()))
-                    .fold(0u32, |m, p| m | p.animation.keyframes.property_mask());
+                let mask = super::animate::plays_mask(plays, culled);
                 for p in properties_in_mask(mask) {
                     dirty.insert((node, p));
                 }

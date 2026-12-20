@@ -308,12 +308,8 @@ pub(crate) fn draw(
                     IndexFormat::Uint16 => (MTLIndexType::UInt16, 2),
                     IndexFormat::Uint32 => (MTLIndexType::UInt32, 4),
                 };
-                // A zero-instance draw never fetches indices; its unused wire span can exceed the slice.
-                let (count, offset) = if i.start == i.end {
-                    (0, o)
-                } else {
-                    ((v.end - v.start) as usize, o + v.start as usize * width)
-                };
+                let count = (v.end - v.start) as usize;
+                let offset = o + v.start as usize * width;
                 if *base == 0 && i.start == 0 {
                     enc.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount(
                         primitive,

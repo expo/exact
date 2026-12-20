@@ -101,9 +101,9 @@ impl Engine {
         let mut started_len = 0usize;
         let mut resumed_ids = [0usize; MAX_ANIMATIONS];
         let mut resumed_len = 0usize;
-        // Fast path: same count and names in order -> update in place with zero
-        // Vec/BTreeMap/String allocations.
-        let (resumed, mask) = if let Some(plays) = self.animations.get_mut(&node).filter(|p| {
+        // With the same names in the same order, pairing from the end
+        // matches every play to its own slot, even for repeated names.
+        let mask = if let Some(plays) = self.animations.get_mut(&node).filter(|p| {
             p.len() == animations.0.len()
                 && p.iter()
                     .zip(&animations.0)
@@ -112,7 +112,8 @@ impl Engine {
             let (mut any_resumed, mut all_same, mut mask) = (false, !bound, 0u32);
             for (i, (prior, a)) in plays.iter_mut().zip(&animations.0).enumerate() {
                 let (old_local, old_held) = (prior.local(now), prior.hold.is_some());
-                let same = same_timing(&prior.animation, a);
+                prior.animation.paused = a.paused;
+                let same = prior.animation == *a;
                 mask |= prior.animation.keyframes.property_mask();
                 let (start, hold, pending) =
                     step_play_timing(prior, a.paused, now, pend, bound, on_clock);
@@ -125,18 +126,29 @@ impl Engine {
                 prior.clock_wait = prior.clock_wait && pending.is_some();
                 prior.pending = pending;
                 if !same {
-                    let name = std::mem::take(&mut prior.animation.name);
-                    prior.animation = Animation { name, ..a.clone() };
-                } else {
-                    prior.animation.paused = a.paused;
+                    let current = &mut prior.animation;
+                    current.duration = a.duration;
+                    current.delay = a.delay;
+                    current.iterations = a.iterations;
+                    current.direction = a.direction;
+                    current.fill = a.fill;
+                    if current.easing != a.easing {
+                        current.easing.clone_from(&a.easing);
+                    }
+                    current.keyframes.clone_from(&a.keyframes);
+                    if !culled || a.end_time().is_finite() {
+                        mask |= a.keyframes.property_mask();
+                    }
                 }
                 any_resumed |= old_held && prior.hold.is_none();
                 all_same &= same && old_local == prior.local(now);
-                if !(culled && !prior.animation.end_time().is_finite()) {
-                    mask |= prior.animation.keyframes.property_mask();
-                }
             }
-            (any_resumed && all_same, mask)
+            // Resuming at the held value needs no new presentation (LLP 1055 D13).
+            if any_resumed && all_same {
+                0
+            } else {
+                mask
+            }
         } else {
             let old = self.animations.remove(&node).unwrap_or_default();
             // CSS Animations 2 §4.3: walk the new list from its end, pairing each
@@ -193,29 +205,11 @@ impl Engine {
             plays.reverse();
             started_ids[..started_len].reverse();
             resumed_ids[..resumed_len].reverse();
-            let resumed = !bound
-                && old.len() == plays.len()
-                && old
-                    .iter()
-                    .zip(&plays)
-                    .any(|(o, n)| o.hold.is_some() && n.hold.is_none())
-                && old.iter().zip(&plays).all(|(o, n)| {
-                    o.local(now) == n.local(now)
-                        && o.dark == n.dark
-                        && o.animation.name == n.animation.name
-                        && same_timing(&o.animation, &n.animation)
-                });
-            let mask = if resumed {
-                0
-            } else {
-                plays_mask(&old, false) | plays_mask(&plays, culled)
-            };
+            let mask = plays_mask(&old, false) | plays_mask(&plays, culled);
             self.animations.insert(node, plays);
-            (resumed, mask)
+            mask
         };
-        if !resumed {
-            self.dirty_mask(node, mask);
-        }
+        self.dirty_mask(node, mask);
         self.schedule_animations(node);
         self.seek_bound(node);
         if on_clock && (started_len > 0 || resumed_len > 0) {
@@ -507,17 +501,7 @@ fn step_play_timing(
     }
 }
 
-fn same_timing(a: &Animation, b: &Animation) -> bool {
-    a.duration == b.duration
-        && a.delay == b.delay
-        && a.iterations == b.iterations
-        && a.direction == b.direction
-        && a.fill == b.fill
-        && a.easing == b.easing
-        && a.keyframes == b.keyframes
-}
-
-fn plays_mask(plays: &[AnimationPlay], culled: bool) -> u32 {
+pub(super) fn plays_mask(plays: &[AnimationPlay], culled: bool) -> u32 {
     plays
         .iter()
         .filter(|p| !(culled && !p.animation.end_time().is_finite()))

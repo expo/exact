@@ -27,8 +27,7 @@ impl Submission {
 pub(super) struct Timestamps {
     set: Obj<dyn MTLCounterSet>,
     base: (u64, u64),
-    free: Vec<Obj<dyn MTLCounterSampleBuffer>>,
-    free_passes: Vec<Vec<u32>>,
+    free: Vec<Submission>,
 }
 
 impl Timestamps {
@@ -40,7 +39,6 @@ impl Timestamps {
             set,
             base,
             free: Vec::new(),
-            free_passes: Vec::new(),
         })
     }
 
@@ -53,18 +51,19 @@ impl Timestamps {
         let needed = (cap_passes * 2)
             .next_power_of_two()
             .clamp(64, MAX_TIMESTAMP_PASSES * 2);
-        let buffer = match self.free.iter().position(|buf| buf.sampleCount() >= needed) {
-            Some(index) => self.free.swap_remove(index),
-            None => ffi::counter_sample_buffer(raw, &self.set, needed)?,
-        };
-        let mut passes = self.free_passes.pop().unwrap_or_default();
-        passes.clear();
-        if passes.capacity() < cap_passes {
-            passes.reserve(cap_passes);
+        if let Some(index) = self
+            .free
+            .iter()
+            .position(|sub| sub.buffer.sampleCount() >= needed)
+        {
+            return Ok(self.free.swap_remove(index));
         }
+        let buffer = ffi::counter_sample_buffer(raw, &self.set, needed)?;
+        // Replace one undersized idle slot so the larger one stays in the ring.
+        self.free.pop();
         Ok(Submission {
             buffer,
-            passes,
+            passes: Vec::with_capacity(needed / 2),
             overflow: Vec::new(),
         })
     }
@@ -87,24 +86,15 @@ impl Timestamps {
                 emit(pass, nanos);
             }
         });
-        for pass in sub.overflow {
+        for pass in std::mem::take(&mut sub.overflow) {
             emit(pass, None);
         }
-        if self.free.len() < 3 {
-            self.free.push(sub.buffer);
-        }
-        if self.free_passes.len() < 3 {
-            sub.passes.clear();
-            if sub.passes.capacity() > 64 {
-                sub.passes.shrink_to(64);
-            }
-            self.free_passes.push(sub.passes);
-        }
+        sub.passes.clear();
+        self.free.push(sub);
     }
 
     pub(super) fn clear(&mut self) {
         self.free.clear();
-        self.free_passes.clear();
     }
 }
 
@@ -131,3 +121,7 @@ pub(super) fn convert_ticks(
     (nanos.is_finite() && (0.0..18_446_744_073_709_551_616.0).contains(&nanos))
         .then_some(nanos as u64)
 }
+
+#[cfg(all(test, any(target_os = "macos", target_env = "sim")))]
+#[path = "timestamps_tests.rs"]
+mod tests;
