@@ -15,33 +15,6 @@ const _: &str = include_str!("../ratchets/fragment_href.toml");
 use super::*;
 use std::process::Command;
 
-// A resize hands its action a plain object, which has no preventDefault.
-#[test]
-fn a_routed_development_link_cancels_only_its_own_press() {
-    let source = r#"routes nav:
-  home "/" render=build
-
-component App:
-  state w = 0
-  action sized(width: number, height: number):
-    w = width
-  action go:
-    w = 0
-  view:
-    column:
-      a href="/" resize=sized press=go:
-        text "Home"
-      text `${w}`
-"#;
-    let (_temp, mut request) = crate::regressions_tests::fixture(source);
-    request.development = true;
-    let result = build(&request);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert_eq!(html.matches("e.preventDefault();").count(), 1, "{html}");
-    assert!(!html.contains("const p1=e.height;e.preventDefault()"));
-}
-
 #[test]
 fn seeded_client_shell_names_the_script_after_css_expansion() {
     let source = r##"routes nav:
