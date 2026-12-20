@@ -935,13 +935,14 @@ impl Schema {
     }
 
     /// A name and layout denote one wire record, even for different Rust types.
-    /// Conflicting layouts need an explicit `#[data(name = "…")]` on one type.
+    /// Conflicting layouts need an explicit `#[data(name = "…")]` on one type; the
+    /// refusal names where the arguments, a saved component or a resource hold each.
     pub(crate) fn check_layouts(&self, args: Shape) -> Result<(), SimError> {
         fn visit<'a>(
             shape: &'a Shape,
-            seen: &mut crate::data::OrderedMap<u64, (&'static str, &'a Shape)>,
+            seen: &mut crate::data::OrderedMap<u64, &'a Shape>,
             one_map: bool,
-        ) -> Result<(), SimError> {
+        ) -> Result<(), (&'static str, &'a Shape, &'a Shape)> {
             let (id, name) = match shape {
                 Shape::Record(r) => (r.id, r.name),
                 Shape::Enum(e) => (e.id, e.name),
@@ -958,17 +959,17 @@ impl Schema {
                 }
                 false => id,
             };
-            if let Some((other, previous)) = seen.get(&id) {
-                if *previous != shape {
+            if let Some(&previous) = seen.get(&id) {
+                if previous != shape {
                     let (mut a, mut b) = (Writer::new(), Writer::new());
                     previous.encode(&mut a);
                     shape.encode(&mut b);
                     if a.as_bytes() != b.as_bytes() {
-                        return Err(SimError::DuplicateId { name, other });
+                        return Err((name, previous, shape));
                     }
                 }
             } else {
-                seen.insert(id, (name, shape));
+                seen.insert(id, shape);
             }
             match shape {
                 Shape::Record(r) => {
@@ -985,22 +986,28 @@ impl Schema {
             }
             Ok(())
         }
-        let mut shapes = vec![args];
+        let mut roots = vec![("Args", args)];
         for &slot in &self.saved {
             if let Some(shape) = (self.columns[slot].kind)(self.registration.page_rows).shape() {
-                shapes.push(shape);
+                roots.push((self.columns[slot].name, shape));
             }
         }
-        shapes.extend(self.resources.iter().map(|resource| (resource.shape)()));
+        roots.extend(self.resources.iter().map(|r| (r.name, (r.shape)())));
         let mut seen = crate::data::OrderedMap::new();
         #[cfg(debug_assertions)]
         let one_map = self.registration.one_map_identity;
         #[cfg(not(debug_assertions))]
         let one_map = false;
-        for shape in &shapes {
-            visit(shape, &mut seen, one_map)?;
-        }
-        Ok(())
+        let conflict = roots
+            .iter()
+            .try_for_each(|(_, s)| visit(s, &mut seen, one_map));
+        let Err((name, first, second)) = conflict else {
+            return Ok(());
+        };
+        // Exactly one root holds each node, so this collects one path.
+        let at = |n| roots.iter().flat_map(|(r, s)| s.path_to(n, r)).collect();
+        let refusal = crate::content::layout_conflict(name, at(first), at(second));
+        Err(SimError::InitialContent(refusal))
     }
 
     /// Who writes a list's components through the engine's door.
