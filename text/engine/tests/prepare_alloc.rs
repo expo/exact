@@ -12,6 +12,33 @@ mod allocations;
 use allocations::measure;
 
 #[test]
+fn measuring_cached_runs_does_not_allocate() {
+    let cost = |text: &str, runs| {
+        let settings = Settings {
+            width: LayoutUnit::from_raw(2000 * 64),
+            ..Default::default()
+        };
+        let p = Prepared::new(
+            &Items::plain(text),
+            &[TextStyle::default()],
+            settings,
+            &mut DeterministicShaper::default(),
+        )
+        .unwrap();
+        assert_eq!(p.runs.len(), runs);
+        let (line, allocations, bytes, _) = measure(|| {
+            p.next_line_fast(&mut Default::default(), p.offer())
+                .unwrap()
+        });
+        assert!(line.is_exact());
+        assert_eq!(line.into_inner().bytes, (0, text.len()));
+        (allocations, bytes)
+    };
+    assert_eq!(cost(&"a".repeat(20), 1), (0, 0));
+    assert_eq!(cost(&"a語".repeat(10), 20), (0, 0));
+}
+
+#[test]
 fn scheduled_and_sync_preparation_match_on_plain_and_pre_lines() {
     let styles = [TextStyle::default()];
     let mut shaper = DeterministicShaper::default();
@@ -133,11 +160,11 @@ fn bench_text_engine_prepare_allocs() {
         s_bytes as f64 / raw_lines.len() as f64,
     );
     assert!(
-        allocs <= 26 * lines.len(),
+        allocs <= 20 * lines.len(),
         "{allocs} allocations for synchronous text"
     );
     assert!(
-        s_allocs <= 26 * lines.len(),
+        s_allocs <= 21 * lines.len(),
         "{s_allocs} allocations for scheduled text"
     );
 }
