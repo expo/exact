@@ -2583,6 +2583,7 @@ seeded = "cargo test -p exact-vector seeds_change_what_they_name"
 interface = "vector/src/record.rs"
 ceiling = 1200
 grow = [
+  [46, "Share circle, ellipse and rectangle geometry between the static catalogue and live outline records (LLP 1177.019)."],
   [28, "Encode bound line and point geometry with the same limits as a bound SVG path on Apple hosts (LLP 1177.019)."],
   [250, "LLP 1210.000 S0.3 runtime vector bounds and dash expansion budget"],
   [80, "LLP 1210.000 S3a shared decode_runtime returning validated Record"],
