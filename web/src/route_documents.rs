@@ -424,9 +424,15 @@ pub(crate) fn project(
         }
         let html = if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
+                .map_err(projection::unsupported)?
         } else if let Some(root) = &options.fragment {
             embed_build::fragment_document(root, scheme, &mode_css, &layout_css, &page.html)
         } else {
+            if page.boot.split.is_some() || page.boot.cold {
+                page.boot.cold &= viewport.is_empty();
+                page.boot.launch = !page.request_head.html.is_empty();
+                census.boots.insert(file.clone(), page.boot);
+            }
             output::open_document(
                 shared.title,
                 shared.lang,
@@ -501,7 +507,7 @@ pub(crate) fn project(
         region_tx::TxDoc::record(
             &mut out.tx_docs,
             tx_route_name,
-            &page.activation,
+            page.boot.split.is_some(),
             url,
             file,
             out.tabs_by_document.contains_key(file),

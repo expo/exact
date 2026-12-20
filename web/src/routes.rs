@@ -1,4 +1,5 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
+use crate::control_emission::pick;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
     active::events::replace_once,
@@ -190,11 +191,10 @@ fn navigation_helpers(
     let authored = has_navigate_handler(plan);
     let mode = if scroll { "scroll:'manual'," } else { "" };
     // A departing field can defer the turn beyond the intercept handler.
-    let reset = if scroll && !plan.facts.blur_redirects() {
-        "routeScrollRestore(false);"
-    } else {
-        ""
-    };
+    let reset = pick(
+        scroll && !plan.facts.blur_redirects(),
+        "routeScrollRestore(false);",
+    );
     let stack_hash = plan.facts.route_options.stack_hash;
     let hash = |include| if include { "+url.hash" } else { "" };
     let mut js = checked_route_hooks(
@@ -207,11 +207,7 @@ fn navigation_helpers(
             ("/*stack-hash*/", hash(stack_hash)),
             (
                 "/*fragment*/\n",
-                if fragments {
-                    "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"
-                } else {
-                    ""
-                },
+                pick(fragments, "  if(a&&r.contains(a)&&event.cancelable&&windowRepeatFragment(event.destination.url)){event.preventDefault();return true;}\n"),
             ),
             (
                 "/*listener*/",
@@ -684,6 +680,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         if split::has_route_modal(&selected) {
             let end = "})();</script>";
             if let Some(body) = script.strip_suffix(end) {
+                page.boot.extend_tail(split::MODAL_ESCAPE_JS.len());
                 script = format!("{body}{}{end}", split::MODAL_ESCAPE_JS);
             }
         }
@@ -692,19 +689,18 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             let body = script.strip_suffix(end).ok_or("route script wrapper")?;
             let scroll = !scroll_kinds(plan).is_empty();
             let fragments = census.list_windows.fragments;
-            let helpers =
-                if crate::tx_opt::defer_nav_eligible(&selected, census, page.startup_boundary) {
-                    crate::tx_opt::cold_nav_intercept(&selected)?
-                } else {
-                    navigation_helpers(
-                        &selected,
-                        scroll,
-                        false,
-                        page.startup_boundary,
-                        fragments,
-                        false,
-                    )?
-                };
+            let helpers = if page.boot.nav.is_some() {
+                crate::tx_opt::cold_nav_intercept(&selected)?
+            } else {
+                navigation_helpers(
+                    &selected,
+                    scroll,
+                    false,
+                    page.boot.startup.is_some(),
+                    fragments,
+                    false,
+                )?
+            };
             if census.split_regions {
                 let deferred = navigation_helpers(
                     &selected,
@@ -717,6 +713,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
                 page.region_edits
                     .push(crate::regions::Edit::at(body.len(), &helpers, deferred));
             }
+            page.boot.links = helpers.len();
+            page.boot.extend_tail(helpers.len());
             script = format!("{body}{helpers}{end}");
         }
         page.activation = script;
@@ -764,8 +762,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         .0;
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
-    js.push_str(&crate::resource::each_runtime(plan, &runtime, false)?);
+    let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    js.push_str(&runtime);
     crate::list_maximum::route_helpers(plan, &mut js);
     if plan.facts.route_href.get() {
         js.push_str(&href_helper(plan)?);
@@ -794,7 +794,7 @@ pub(crate) fn call(
     Ok(match f {
         EncodeRouteSegment => {
             plan.facts.route_encode.set(true);
-            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\]/.test(v))throw Error('PathParameter: Use a non-empty path segment without separators');return urlEncode(v)}})({})",pop(stack)?)
+            format!("((v)=>{{if(!v||v==='.'||v==='..'||/[\\/\\\\\\0]/.test(v))throw Error('PathParameter: Use a path segment without separators or NUL');return urlEncode(v)}})({})",pop(stack)?)
         }
         Select => {
             let name = pop(stack)?;
@@ -965,24 +965,22 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     use exact_kernel_style::PropId;
-    use exact_plan::{BindingKind, Opcode, RoutesRow};
+    use exact_plan::{Opcode, RoutesRow};
     let (root, _) = plan
         .nodes_at(None, None)
         .next()
         .ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
-    let frames =
-        plan.nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(id, node)| {
-                let binding = node.bindings.iter().map(|b| plan.binding(b)).find(|b| {
-                    b.kind == BindingKind::Prop && b.id == PropId::NavigationKey as u16
-                })?;
-                let item = !crate::active::access(plan, binding.expr, Opcode::LoadItem).is_empty();
-                item.then(|| format!("[data-k^='n{id}[']"))
-            })
-            .collect::<Vec<_>>();
+    let frames = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(id, node)| {
+            let binding = crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
+            let item = !crate::active::access(plan, binding.expr, Opcode::LoadItem).is_empty();
+            item.then(|| format!("[data-k^='n{id}[']"))
+        })
+        .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
         [] => root,
         [frame] => format!(r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']{frame}`)||{root}"#),

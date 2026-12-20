@@ -1,4 +1,5 @@
 //! Specialize initial documents and sibling modules for a shared route session.
+use crate::control_emission::pick;
 use crate::{
     active::{self, events},
     plan::Plan,
@@ -377,24 +378,11 @@ pub(crate) fn is_unconditional_static_keep(
     }
     // 1. Verify entire ancestry from cold route root is unconditionally mounted
     // (only baked route arms allowed; never inside dynamic When/Match/Each).
-    let mut cur_parent = node.parent;
-    let mut cur_arm = node.arm;
-    loop {
-        if let Some(arm_id) = cur_arm {
-            let region_id = plan.arm(arm_id).region;
-            if plan.route_arm(region_id.0).is_none() {
-                return false;
-            }
-            let region = plan.region(region_id);
-            cur_parent = region.parent;
-            cur_arm = region.arm;
-        } else if let Some(p_id) = cur_parent {
-            let p = plan.node(p_id);
-            cur_parent = p.parent;
-            cur_arm = p.arm;
-        } else {
-            break;
-        }
+    if plan
+        .arm_path(node.arm)
+        .any(|(_, id)| plan.route_arm(id.0).is_none())
+    {
+        return false;
     }
     // 2. Verify entire subtree below `id` is static-pure (no state/resource/mutation reads,
     // no handlers, no controls, no <head> metadata, no dynamic regions).
@@ -623,11 +611,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
         .matches(",routeRevision=0")
         .next()
         .unwrap_or_default();
-    let paint = if plan.facts.route_blur.get() {
-        "routePaint();"
-    } else {
-        ""
-    };
+    let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
         let mut idx_entries = Vec::new();
@@ -702,7 +686,12 @@ fn cold_visit_params(plan: &Plan, url: &str, param_names: &[String]) -> String {
 }
 
 /// Emit the compile-time-baked initial `nav` expression for a specific cold route document.
-pub(crate) fn cold_nav_init(plan: &Plan, route_name: &str, url: &str) -> Result<String, String> {
+pub(crate) fn cold_nav_init(
+    plan: &Plan,
+    route_name: &str,
+    url: &str,
+    boot: &mut crate::tx_lazy::Boot,
+) -> Result<String, String> {
     let target_idx = plan
         .routes
         .iter()
@@ -732,59 +721,69 @@ pub(crate) fn cold_nav_init(plan: &Plan, route_name: &str, url: &str) -> Result<
     let root_idx = chain[0];
     let root_name = plan.str(plan.routes[root_idx].name);
 
-    let mut next_id = 0usize;
-    let mut visit = |index: usize, root: &str| {
+    use std::fmt::Write;
+    boot.wrapped_shape = crate::routes::expanded(plan);
+    let mut visit = |js: &mut String, id: usize, index: usize, root: &str| {
         let row = &plan.routes[index];
-        let (url, params) = if index == target_idx {
-            ("routeAddress()".to_owned(), &target_params)
+        write!(js, "[{id},{},", q(plan.str(row.name))).unwrap();
+        let params = if index == target_idx {
+            boot.address = js.len();
+            js.push_str("routeAddress()");
+            &target_params
         } else {
-            (q(plan.str(row.pattern)), &empty_params)
+            js.push_str(&q(plan.str(row.pattern)));
+            &empty_params
         };
-        let name = q(plan.str(row.name));
-        let js = format!("[{next_id},{name},{url},{},{params},'']", q(root));
-        next_id += 1;
-        js
+        write!(js, ",{},{params},'']", q(root)).unwrap();
     };
-
-    if crate::routes::expanded(plan) {
+    let mut js = String::new();
+    if boot.wrapped_shape {
         // Root visits own the first IDs, before the selected tab's descendants.
-        let mut tabs = Vec::new();
-        for (idx, row) in plan.routes.iter().enumerate() {
-            if !row.notfound && row.parent.is_none() {
-                let name = plan.str(row.name);
-                tabs.push((idx, name, vec![visit(idx, name)]));
+        let tabs = plan
+            .routes
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.notfound && r.parent.is_none());
+        let mut next = tabs.clone().count();
+        js.push_str("routeShape({tabs:[");
+        for (id, (idx, row)) in tabs.enumerate() {
+            if id > 0 {
+                js.push(',');
             }
+            let name = plan.str(row.name);
+            write!(js, "[{},[", q(name)).unwrap();
+            visit(&mut js, id, idx, name);
+            if idx == root_idx {
+                for &child in &chain[1..] {
+                    js.push(',');
+                    visit(&mut js, next, child, name);
+                    next += 1;
+                }
+            }
+            js.push_str("]]");
         }
-        if let Some((_, _, stack)) = tabs.iter_mut().find(|(idx, _, _)| *idx == root_idx) {
-            stack.extend(chain[1..].iter().map(|&idx| visit(idx, root_name)));
-        }
-        let tabs_js = tabs
-            .into_iter()
-            .map(|(_, name, stack)| format!("[{},[{}]]", q(name), stack.join(",")))
-            .collect::<Vec<_>>();
-        Ok(format!(
-            "routeShape({{tabs:[{}],tab:{},next:{next_id}}})",
-            tabs_js.join(","),
-            q(root_name)
-        ))
+        write!(js, "],tab:{},next:{next}}})", q(root_name)).unwrap();
     } else {
-        let stack = chain
-            .into_iter()
-            .map(|idx| visit(idx, root_name))
-            .collect::<Vec<_>>();
-        Ok(format!("{{stack:[{}],next:{next_id}}}", stack.join(",")))
+        js.push_str("{stack:[");
+        for (id, &idx) in chain.iter().enumerate() {
+            if id > 0 {
+                js.push(',');
+            }
+            visit(&mut js, id, idx, root_name);
+        }
+        write!(js, "],next:{}}}", chain.len()).unwrap();
     }
+    Ok(js)
 }
 
 /// Emit the tiny inline synchronous `intercept()` + `currententrychange` shim for deferred
 /// parallel loading of `regions/nav-<hash>.js` and destination/cold route chunks.
 pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let authored = crate::routes::has_navigate_handler(plan);
-    let action = if authored {
-        "if(owner){owner._navigateRun({location:raw,stopPropagation(){}});return;}"
-    } else {
-        ""
-    };
+    let action = pick(
+        authored,
+        "if(owner){owner._navigateRun({location:raw,stopPropagation(){}});return;}",
+    );
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
@@ -894,11 +893,10 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
-    let scroll_assign = if tail_part.contains("function routeScrollRestore(") {
-        "routeScrollRestore=_routeScrollRestore;"
-    } else {
-        ""
-    };
+    let scroll_assign = pick(
+        tail_part.contains("function routeScrollRestore("),
+        "routeScrollRestore=_routeScrollRestore;",
+    );
     if !scroll_assign.is_empty() {
         tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
     }

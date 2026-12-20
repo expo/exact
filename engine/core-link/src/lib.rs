@@ -135,7 +135,8 @@ pub const DYNAMIC: Links = Links {
         u32::MAX,
         exact_plan::code_pool::PAGING_AVAILABLE,
         true,
-    ),
+    )
+    .with_refusals(),
     product: None,
     clipboard: Some(exact_core_plan::admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -181,7 +182,7 @@ pub const DYNAMIC: Links = Links {
     clips: Some(exact_core_plan::bound_clips::<true>()),
     data: Some(&development::DATA),
     fetches: Some(exact_core_fetch::listing(
-        exact_core_fetch::with_pages(exact_core_fetch::FAILURE_RECORDS),
+        exact_core_fetch::with_pages(exact_core_fetch::REFUSAL_FIELDS),
         |p, row, ty, body, held| {
             exact_core_fetch::listed(p, row, ty, body, held, |p, resource| {
                 delivered(p).any(|fed| fed.1 == resource)
@@ -678,6 +679,7 @@ fn emit_for_with_sites(
     }
     let failures = exact_core_plan::needs_failure_records(used);
     let link = match failures {
+        true if !p.refusals.is_empty() => "exact_core_fetch::REFUSAL_FIELDS",
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
     };
@@ -774,12 +776,15 @@ fn emit_for_with_sites(
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
     let failures = !p.mutation_failures.is_empty();
-    let decoder = if !p.has_timer_delays() {
+    let mut decoder = if !p.has_timer_delays() {
         let name = if failures { "with_failures" } else { "new" };
         format!("{name}({property_mask}, PAGED_CODE)")
     } else {
         format!("with_timer_delays({property_mask}, PAGED_CODE, {failures})")
     };
+    if !p.refusals.is_empty() {
+        decoder.push_str(".with_refusals()");
+    }
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"
@@ -884,7 +889,9 @@ fn style_entries(
         }
         if b.id == StyleId::GridTemplateColumns as u16 {
             for (_, word) in exact_core_plan::grid_templates::<true>(p, &b) {
-                let tracks = grid::tracks(word)?;
+                let template = exact_kernel_style::style::GridTracks::parse(word)?;
+                body |= template.reads_rem();
+                let tracks = grid::recipe(&template)?;
                 templates.insert(format!("{word:?} => Some(&{tracks:?}),"));
                 arms.insert((false, format!("{} if b.written == {} && v.as_str() == Some({word:?}) => exact_core_plan::grid_template_id::<{grid_choices}>(p, b, {word:?}).map(|id| Set(GridColumns(id))),", b.id, b.written)));
             }
@@ -1387,7 +1394,7 @@ fn style_entries(
         } else {
             "exact_core_layout::templates::install"
         };
-        out.push_str("Some({ const TRACKS: fn(&str) -> Option<&'static [exact_core_layout::templates::Track]> = |word| { use exact_core_layout::templates::{Breadth::*, Track::*}; match word {");
+        out.push_str("Some({ const TRACKS: fn(&str) -> Option<&'static [exact_core_layout::templates::Track]> = |word| { #[allow(unused_imports)] use exact_core_layout::templates::{Breadth::*, Length::*, Track::*}; match word {");
         for template in templates {
             out.push_str(&template);
         }

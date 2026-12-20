@@ -1,4 +1,5 @@
 //! Platform turns retain list regions as DOM ranges; no element wraps their rows.
+use crate::control_emission::pick;
 use crate::{expr::Scope, plan::Plan};
 use exact_plan::RegionKind;
 type Checked<T> = Result<T, String>;
@@ -194,42 +195,19 @@ pub(crate) fn dom(plan: &Plan, mut source: String, retire: &str) -> Checked<Stri
         source.push_str(&hook(
             STYLE_RUNTIME,
             "/*viewport.style*/",
-            if plan.facts.development {
-                "$work.patchRows+=rows.length;"
-            } else {
-                ""
-            },
+            pick(plan.facts.development, "$work.patchRows+=rows.length;"),
         )?);
     }
     Ok(source)
 }
-const TURN_HOOKS: &[(&str, &str)] = &[
-    (
-        "const saved=snapshot();",
-        "const saved=snapshot();viewportBegin();",
-    ),
-    (
+pub(crate) fn rollback(bindings: &str) -> Checked<String> {
+    crate::active::events::replace_once(
+        bindings,
         "function cacheRefuse(){",
         "function cacheRefuse(){viewportRollback();",
-    ),
-];
-const TURN_END: (&str, &str) = (
-    "turn.error=error;}return verdict;}",
-    "turn.error=error;}viewportEnd();return verdict;}",
-);
-pub(crate) fn finish(plan: &Plan, mut source: String) -> Checked<String> {
-    if !enabled(plan) {
-        return Ok(source);
-    }
-    let hook = crate::active::events::replace_once;
-    for &(from, to) in TURN_HOOKS {
-        source = hook(&source, from, to)?;
-    }
-    if !plan.facts.drawings.enabled() {
-        source = hook(&source, TURN_END.0, TURN_END.1)?;
-    }
-    Ok(source)
+    )
 }
+
 pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) -> Checked<String> {
     let platforms = crate::resource::sources::platforms(plan);
     if !platforms && !window {
@@ -256,11 +234,10 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str, window: bool) 
     } else {
         "const wanted=new Set(rows.map(row=>row.key));"
     };
-    let count = if plan.facts.development && platforms {
-        "$work.patchRows+=rows.length;$work.domScans+=old.size;"
-    } else {
-        ""
-    };
+    let count = pick(
+        plan.facts.development && platforms,
+        "$work.patchRows+=rows.length;$work.domScans+=old.size;",
+    );
     let reuse = platforms && !plan.facts.compared_rows.borrow().is_empty();
     let (open, close) = if reuse {
         ("if(!ordered&&old.size){", "}")
@@ -954,14 +931,13 @@ if(see(all,1).children[3]===start.children[3])throw Error('retired');
         let compiled = contained_plan();
         let plan = Plan::new(&compiled);
         plan.facts.binding_graph.set(true);
-        let anchors = TURN_HOOKS
-            .iter()
-            .map(|(from, _)| *from)
-            .chain([TURN_END.0])
-            .collect::<Vec<_>>();
-        let source = anchors.join(";");
-        for anchor in anchors {
-            check_anchor(&source, anchor, |s| finish(&plan, s));
+        let source = crate::mutation::plan_transaction(&plan);
+        for anchor in ["const saved=snapshot();", "}schedule();return verdict;"] {
+            check_anchor(&source, anchor, |s| {
+                crate::resource::sources::wire(&plan, s, &Default::default(), false, false)
+            });
         }
+        let bindings = crate::bindings::runtime(false).unwrap();
+        check_anchor(&bindings, "function cacheRefuse(){", |s| rollback(&s));
     }
 }
