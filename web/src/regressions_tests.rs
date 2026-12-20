@@ -1497,3 +1497,21 @@ fn text_shadow_and_font_settings_print_as_css() {
         assert!(html.contains(css), "{css}");
     }
 }
+
+// A placed toolbar and a glass group change nothing off the hosts that draw
+// them, so a shared component that sets them publishes its authored tree.
+#[test]
+fn native_shell_props_publish_the_authored_tree() {
+    let (_temp, mut request) = fixture(
+        "component App:\n  view:\n    column glassGroup=12:\n      row role=\"toolbar\" toolbarPlacement=\"bottom\" testId=\"bar\":\n        button \"Save\"\n",
+    );
+    request.development = false;
+    let result = build(&request);
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"role="toolbar""#), "{html}");
+    assert!(
+        !html.contains("toolbarplacement") && !html.contains("glass"),
+        "{html}"
+    );
+}
