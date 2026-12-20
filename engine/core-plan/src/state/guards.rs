@@ -116,7 +116,7 @@ fn lower_guards(
     let mut all = BTreeSet::new();
     for g in &p.route_guards {
         let steps = lower(&p.code_at(g.predicate))?;
-        let resources: Vec<usize> = p
+        let resources: Vec<_> = p
             .route_guard_resources(g)
             .into_iter()
             .map(|r| r as usize)
@@ -158,8 +158,7 @@ fn guard_redirect_url(
             full_orig.push('#');
             full_orig.push_str(orig_fragment);
         }
-        let sep = if url.contains('?') { '&' } else { '?' };
-        url.push(sep);
+        url.push(if url.contains('?') { '&' } else { '?' });
         url.push_str("next=");
         url.push_str(&routes::encode_uri_component(&full_orig));
     }
@@ -279,6 +278,10 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         return writes(None, false, false);
     }
     let mut orig: Option<(String, String)> = None;
+    let orig_of = |r: &routes::Router| {
+        let top = routes::top(r).expect("checked initial top");
+        (top.url.clone(), top.fragment.clone())
+    };
     let mut scope = None;
     let mut blocked = |stack: &[Entry]| {
         stack.iter().enumerate().find_map(|(pos, entry)| {
@@ -300,10 +303,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
             None | Some((_, SingleVerdict::Allow)) => break,
             Some((_, SingleVerdict::Hold)) => return writes(None, true, false),
             Some((_, SingleVerdict::Redirect(target_idx))) => {
-                let (orig_url, orig_fragment) = orig.get_or_insert_with(|| {
-                    let top = routes::top(&router).expect("checked initial top");
-                    (top.url.clone(), top.fragment.clone())
-                });
+                let (orig_url, orig_fragment) = orig.get_or_insert_with(|| orig_of(&router));
                 let top = tab.stack.last()?;
                 let target_url =
                     guard_redirect_url(plan, &top.name, orig_url, orig_fragment, target_idx);
@@ -312,21 +312,19 @@ fn evaluate_active_and_tabs<const DATA: bool>(
                 let same_tab = target_tab.is_none_or(|t| t == router.tab);
                 let (next_router, refusal) =
                     if was_holding && !redirected_any && stack_len > 1 && same_tab {
-                        let id_refs: Vec<&str> = routes
+                        let id_refs: Vec<_> = routes
                             .identity_queries()
                             .iter()
                             .map(String::as_str)
                             .collect();
-                        let (r, err) = routes::replace_entity(
+                        match routes::replace_entity(
                             &routes.table,
                             router.clone(),
                             &target_url,
                             &id_refs,
-                        );
-                        if err.is_none() {
-                            (r, None)
-                        } else {
-                            routes::open(&routes.table, router, &target_url)
+                        ) {
+                            (r, None) => (r, None),
+                            _ => routes::open(&routes.table, router, &target_url),
                         }
                     } else {
                         routes::open(&routes.table, router, &target_url)
@@ -362,10 +360,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         }
     }
     if let Some(target_idx) = bg_reset_target {
-        let (orig_url, orig_fragment) = orig.get_or_insert_with(|| {
-            let top = routes::top(&router).expect("checked initial top");
-            (top.url.clone(), top.fragment.clone())
-        });
+        let (orig_url, orig_fragment) = orig.get_or_insert_with(|| orig_of(&router));
         let top_name = routes::top(&router).map(|e| e.name.as_str()).unwrap_or("");
         let target_url = guard_redirect_url(plan, top_name, orig_url, orig_fragment, target_idx);
         let (next_router, refusal) = routes::reset(&routes.table, router, &target_url);

@@ -1,8 +1,5 @@
 //! Project the scene's sibling ranks from the same stacking rules the current engine uses.
-use alloc::collections::BTreeMap;
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
+use alloc::{collections::BTreeMap, string::String, vec, vec::Vec};
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::style_ir::Display;
 use exact_core_plan::{

@@ -76,6 +76,7 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
         "a\tb\tc\td\te\tf\tg".into(),
         "a\n".repeat(513),
         "x".repeat(257),
+        "hello\0world".into(),
     ] {
         let display = open(&text);
         assert!(display.host.text("error").is_some());
@@ -126,10 +127,8 @@ fn seeded_arrow_keys_keep_the_active_row_visible() {
     }
 }
 
-#[test]
-fn seeded_enter_after_moving_keeps_the_new_cell() {
-    let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
-    let cell = display.host.find("B2").unwrap();
+fn click(display: &mut Display<Table>, id: &str) {
+    let cell = display.host.find(id).unwrap();
     let clicked = display
         .host
         .presented()
@@ -143,6 +142,12 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
     for event in [Input::Down(x, y), Input::Up(x, y)] {
         display.dispatch(event, |frame, _| Ok(frame)).unwrap();
     }
+}
+
+#[test]
+fn seeded_enter_after_moving_keeps_the_new_cell() {
+    let mut display = open("Tea\t2\nBread\t3\nTotal\t5");
+    click(&mut display, "B2");
     assert_eq!(display.host.text("address").as_deref(), Some("B2"));
     for (key, expected) in [
         ("ArrowUp", "B1"),
@@ -162,10 +167,125 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
             "{key}"
         );
     }
-    for stop in ["selection", "toggle", "selection"] {
+    for stop in ["selection", "copy", "toggle", "selection"] {
         assert_eq!(display.host.focus(), Some(display.host.find(stop).unwrap()));
         display
             .dispatch(Input::Stroke("Tab", Held::default(), false), |f, _| Ok(f))
             .unwrap();
     }
+}
+
+#[test]
+fn seeded_copy_uses_the_displayed_cell_and_ignores_repeat() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut display = open("茶🦊\t=A2*3\n2\t");
+    let writes = Rc::new(RefCell::new(Vec::new()));
+    let captured = writes.clone();
+    display
+        .host
+        .on_copy(move |text| captured.borrow_mut().push(text.to_owned()));
+    let control = Held {
+        control: true,
+        ..Default::default()
+    };
+    let key = |name| Input::Stroke(name, Held::default(), false);
+    let copy = Input::Stroke("c", control, false);
+    let stale = display.targets().capture(copy);
+    for event in [
+        copy,
+        Input::Stroke("c", control, true),
+        key("ArrowRight"),
+        copy,
+        key("F5"),
+        copy,
+        key("End"),
+        copy,
+    ] {
+        display.dispatch(event, |frame, _| Ok(frame)).unwrap();
+    }
+    display.deliver(stale, |frame, _| Ok(frame)).unwrap();
+    click(&mut display, "B1");
+    click(&mut display, "copy");
+    assert_eq!(*writes.borrow(), ["茶🦊", "6", "=A2*3", "", "=A2*3"]);
+}
+
+#[test]
+fn seeded_sheet_copies_rectangles_in_reading_order() {
+    let mut app = open("Tea\t3\t=B1*2\n海🦊\t\t=C1+1\nSum\t2\t=SUM(C1:C2)");
+    let (copy, out) = mpsc::channel();
+    app.host
+        .on_copy(move |text| copy.send(text.to_owned()).unwrap());
+    let shift = Held {
+        shift: true,
+        ..Default::default()
+    };
+    let ctrl = Held {
+        control: true,
+        ..Default::default()
+    };
+    let plain = Held::default();
+    let send = |app: &mut Display<Table>, key, held| {
+        app.dispatch(Input::Stroke(key, held, false), |f, _| Ok(f))
+            .unwrap();
+    };
+    click(&mut app, "C2");
+    send(&mut app, "ArrowLeft", shift);
+    send(&mut app, "ArrowUp", shift);
+    send(&mut app, "c", ctrl);
+    assert_eq!(out.try_recv().unwrap(), "3\t6\n\t7");
+    assert_eq!(app.host.text("range").as_deref(), Some("B1:C2"));
+    send(&mut app, "F5", plain);
+    click(&mut app, "copy");
+    assert_eq!(out.try_recv().unwrap(), "3\t=B1*2\n\t=C1+1");
+    send(&mut app, "ArrowLeft", plain);
+    send(&mut app, "c", ctrl);
+    assert_eq!(out.try_recv().unwrap(), "Tea");
+    send(&mut app, "End", shift);
+    send(&mut app, "F5", plain);
+    send(&mut app, "c", ctrl);
+    assert_eq!(out.try_recv().unwrap(), "Tea\t3\t6\n海🦊\t\t7\nSum\t2\t13");
+    click(&mut app, "B1");
+    send(&mut app, "a", ctrl);
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:C3"));
+    send(&mut app, "Escape", plain);
+    assert!(app.host.find("range").is_none());
+}
+
+#[test]
+fn seeded_sheet_never_truncates_a_range_at_the_clipboard_boundary() {
+    let input = format!(
+        "{}{}\n=1/3",
+        format!("{}x\n", "茶".repeat(85)).repeat(254),
+        "x".repeat(253)
+    );
+    assert_eq!(input.len(), 65536);
+    let mut app = open(&input);
+    let (copy, out) = mpsc::channel();
+    app.host
+        .on_copy(move |text| copy.send(text.to_owned()).unwrap());
+    click(&mut app, "all");
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:A256"));
+    assert!(app.host.find("copy-limit").is_some());
+    click(&mut app, "copy");
+    assert!(out.try_recv().is_err());
+    click(&mut app, "toggle");
+    assert!(app.host.find("copy-limit").is_none());
+    click(&mut app, "copy");
+    assert_eq!(out.try_recv().unwrap(), input);
+}
+
+#[test]
+fn seeded_select_all_copies_unmounted_rows_without_mounting_them() {
+    let row = "茶\t2\t\t4\t\t🦊";
+    let input = vec![row; 512].join("\n");
+    let mut app = open(&input);
+    let (copy, out) = mpsc::channel();
+    app.host
+        .on_copy(move |text| copy.send(text.to_owned()).unwrap());
+    click(&mut app, "all");
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:F512"));
+    assert!(app.host.presented().unwrap().controls.len() < 192);
+    click(&mut app, "copy");
+    assert!(out.try_recv().unwrap() == input);
+    assert!(app.host.presented().unwrap().controls.len() < 192);
 }

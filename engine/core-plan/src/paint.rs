@@ -1079,15 +1079,13 @@ fn read<'a, const BOUND: bool>(
     {
         return None;
     }
-    let cache = rows.cache.borrow();
-    let tag = cache.tag(declaration);
-    let (cache, tag) = if tag != 0 {
-        (cache, tag)
-    } else {
+    let mut cache = rows.cache.borrow();
+    let mut tag = cache.tag(declaration);
+    if tag == 0 {
         drop(cache);
-        let tag = rows.ensure(plan, declaration);
-        (rows.cache.borrow(), tag)
-    };
+        tag = rows.ensure(plan, declaration);
+        cache = rows.cache.borrow();
+    }
     let entries = cache.slice(tag)?;
     let work = basis.core.table_work();
     let props = &basis.row.properties;
@@ -1290,20 +1288,17 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             }
         }
     }
-    winners.retain(|(_, s)| {
-        !matches!(
-            s,
-            Source::Fixed(idx) if matches!(rows.ops.get(*idx), Some(Op::Empty | Op::ClearAnims(_)))
-        )
+    winners.retain(|(_, s)| match s {
+        Source::Fixed(i) => !matches!(rows.ops.get(*i), Some(Op::Empty | Op::ClearAnims(_))),
+        _ => true,
     });
-    if winners.is_empty() {
-        1
-    } else {
-        let start = cache.sources.len();
-        let len = winners.len();
-        cache.sources.extend(winners.drain(..).map(|(_, s)| s));
-        ((len as u64) << LENGTH_SHIFT) | start as u64
+    let len = winners.len();
+    if len == 0 {
+        return 1;
     }
+    let start = cache.sources.len();
+    cache.sources.extend(winners.drain(..).map(|(_, s)| s));
+    ((len as u64) << LENGTH_SHIFT) | start as u64
 }
 
 /// Each declaration resolves its winning paint operands lazily on first read and shares

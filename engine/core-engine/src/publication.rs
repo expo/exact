@@ -1,5 +1,4 @@
 use super::*;
-use crate::carried::remove_rows;
 use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
 use exact_core::{style_ir::Display, SlotId};
@@ -326,17 +325,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut rows = exact_core::scene_names::PublishedRows::default();
         let mut keyed = Keyed::default();
+        #[cfg(not(exact_core_no_std))]
+        let new_stacking = || crate::stacking::Stacking::with_capacity(reader.len() as usize);
+        #[cfg(exact_core_no_std)]
+        let new_stacking = crate::stacking::Stacking::default;
         let mut stacking = (const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking)
-            .then(|| {
-                #[cfg(not(exact_core_no_std))]
-                {
-                    crate::stacking::Stacking::with_capacity(reader.len() as usize)
-                }
-                #[cfg(exact_core_no_std)]
-                {
-                    crate::stacking::Stacking::default()
-                }
-            });
+            .then(new_stacking);
         let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
@@ -504,18 +498,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         self.check_stacking_updates(core, None, last, &change.updated)?;
         for &id in &change.removed {
-            if last
+            let eff = last
                 .stacking_inputs
                 .as_ref()
-                .and_then(|inputs| inputs.get(&id))
-                .is_some_and(|inputs| inputs.has_effect())
-            {
-                return None;
-            }
-            if numbers
+                .and_then(|m| m.get(&id))
+                .is_some_and(|i| i.has_effect());
+            let held = numbers
                 .held(id)
-                .is_some_and(|n| last.tables.sides.stacking.contains_key(&u64::from(n)))
-            {
+                .is_some_and(|n| last.tables.sides.stacking.contains_key(&u64::from(n)));
+            if eff || held {
                 return None;
             }
         }
@@ -544,6 +535,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         if removed.is_empty() && created.is_empty() {
             return;
         }
+        if projection.stacking_inputs.is_none() && !created.is_empty() {
+            projection.stacking_inputs = Some(alloc::rc::Rc::new(crate::stacking::Retained::new(
+                &self.stacking_written,
+            )));
+        }
         if let Some(rc) = &mut projection.stacking_inputs {
             let map = alloc::rc::Rc::make_mut(rc);
             for id in removed {
@@ -555,12 +551,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             if map.is_empty() {
                 projection.stacking_inputs = None;
             }
-        } else if !created.is_empty() {
-            let mut map = crate::stacking::Retained::new(&self.stacking_written);
-            for (id, inputs) in created {
-                map.insert(id, inputs);
-            }
-            projection.stacking_inputs = Some(alloc::rc::Rc::new(map));
         }
     }
 
@@ -607,7 +597,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         for (at, row) in changes.map_err(fault)? {
             let node = numbers.number(&reader, row.id).map_err(fault)?;
             let children = core::mem::take(&mut next.tables.items[at].children);
-            crate::carried::remove_rows(&mut next.tables.sides, node);
+            next.tables.sides.remove(exact_scene::Removal::new(
+                node.into(),
+                exact_scene::Table::Node as u32,
+            ));
             let host = HostRow::update(node, row, children).map_err(fault)?;
             #[cfg(exact_native)]
             if let Some(nav) = &mut next.nav {
@@ -723,10 +716,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let node = record;
                 staged.items.push((at, Item { node, children }));
             }
-            let compared = crate::carried::diff_node_sides(
+            let compared = last.tables.sides.diff_node(
                 u64::from(node),
                 self.stacking,
-                &last.tables.sides,
                 &mut fresh,
                 true,
                 &mut staged.rows,
