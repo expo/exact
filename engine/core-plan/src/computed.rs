@@ -458,7 +458,7 @@ pub fn math_px(value: &Value, prefix: &str, suffix: &str, subtract: bool) -> Opt
 mod legacy;
 use crate::vocab::f64_round as round;
 
-fn srgb(s: &str) -> Option<u32> {
+pub(crate) fn srgb(s: &str) -> Option<u32> {
     let s = s.trim();
     let c = if s.contains('(') {
         let lower = s.to_ascii_lowercase();
