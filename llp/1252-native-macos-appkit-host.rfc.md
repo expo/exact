@@ -925,6 +925,14 @@ keeps the locations removed by Back until a new branch or tab replaces them
 
 #### Pointer input on boxes and buttons
 
+Test siblings in reverse paint order, including ties. A disabled button
+absorbs a click without taking focus, firing a press or starting a window
+drag. An explicit pointer opt-out skips the button but lets a child opt
+back in. Skip an inert box and its native children. Keep a native tab
+strip mounted with its selection intact while it is inert.
+`appkit_hot_path_layer_placement_keys_and_scroll_extent_parity` checks
+overlapping buttons and a tab strip as their ancestors change state.
+
 Start a window hit at the top of the AppKit view hierarchy in window coordinates. A toolbar can take the point before the next scene moves the underlying control. Use a hit for hover, cursor, context menus, pointer capture or text drops only when it belongs to the active viewport. An uncovered control can accept input inside additional safe-area padding. A safe-area rectangle cannot decide which view owns the point.
 
 When the window loses key status, end the drag and the hover independently. Send one leave to the live hover owner and clear the local cursor without setting the cursor in another window. Ignore late motion and cursor updates while inactive. The pointer exercises check the leave count and the next entry after reactivation.
@@ -2640,7 +2648,14 @@ A mounted list can extend well beyond the clip. Defer drawing a new
 label bitmap outside the clip and its preparation margin. Keep the
 label’s layout and accessibility state current. When the clip moves
 or a row moves into view, request display for the returning labels.
-A window snapshot draws all deferred labels.
+This applies to both plain labels and shaped glyph lines. A window
+snapshot draws both even outside the preparation margin. The row
+drawing check compares a deferred glyph image with its visible pixels.
+
+On a painted label, reuse square edges and single-color rounded rings
+across size and color changes. Update the mask when the radii change
+and remove it when the backing layer can draw the corners. Check layer
+identity, color and geometry before clearing the paint.
 
 During a live scroll,
 cache prepared labels on the same terms as visible ones so a reversal
