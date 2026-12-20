@@ -553,6 +553,36 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
         );
     }
 
+    // A shared body's own role and a `focus` on its own element must reach each use's DOM.
+    #[test]
+    fn a_shared_body_keeps_its_role_and_focuses_its_own_element() {
+        let app_json = r#"{"name":"field","id":"com.example.field","app":{"id":"com.example.field","name":"field"}}"#;
+        let src = r##"component App
+  view
+    column
+      Field(id="a")
+      Field(id="b")
+
+component Field
+  props
+    id: string
+  action go
+    focus(id)
+  view
+    row role="region" aria-label=id
+      input id=id aria-label=id
+      button appearance="none" press=go
+        text id
+"##;
+        let js = extract_scripts(&component_page(app_json, src));
+        assert!(js.contains("function _c0("), "expected Field compiled once");
+        assert!(
+            js.contains("role:\"region\"") || js.contains("role:'region'"),
+            "{js}"
+        );
+        assert!(js.contains("focusById,$p[0]"), "{js}");
+    }
+
     /// Slice B framed components on web (`LLP 1243.002` D3):
     /// 1. Stateful sibling components with local state, local actions, typed curried
     ///    `action(string)` props, and nested DAG child defs compile once into top-level

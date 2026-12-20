@@ -40,7 +40,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "listStyle",
     "navigate",
     "popover",
-    "role",
     "surface",
     "swipeLeading",
     "swipeTrailing",
@@ -48,7 +47,27 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "wrap-flow",
 ];
 
+/// Roles no lowering pass reads against an ancestor, a sibling or the route: each lowers to the
+/// element's own accessibility role. A tab's, a radio's, a menu's, a heading's, a dialog's or a
+/// `status` readout's lowering depends on where it sits, so those stay inline.
+const FRAMED_ROLES: &[&str] = &[
+    "img",
+    "log",
+    "none",
+    "presentation",
+    "progressbar",
+    "region",
+    "separator",
+];
+
+/// Host commands a shared action may run: each acts on the element its `id` names and reads
+/// nothing about the caller.
+const FRAMED_COMMANDS: &[&str] = &["blur", "focus", "selectText", "setSelectionRange"];
+
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "role" {
+        return !matches!(&a.value, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str()));
+    }
     FRAMED_PLACED_ATTRS.contains(&a.name.as_str()) || a.name.starts_with("navigation")
 }
 
@@ -152,14 +171,16 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
     }
 }
 
-/// A shared action can write its own state and call a typed action supplied by the caller.
+/// A shared action can write its own state, call a typed action supplied by the caller and run
+/// a host command on one of its elements.
 fn framed_statements(stmts: &[Stmt], action_props: &BTreeSet<&str>) -> bool {
     let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
         Stmt::Command { name, .. } => {
-            action_props.contains(name.as_str())
-                && !contract_syntax::HOST_COMMANDS.contains(&name.as_str())
+            FRAMED_COMMANDS.contains(&name.as_str())
+                || (action_props.contains(name.as_str())
+                    && !contract_syntax::HOST_COMMANDS.contains(&name.as_str()))
         }
         Stmt::If {
             then, otherwise, ..

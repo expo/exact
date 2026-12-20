@@ -265,6 +265,47 @@ component Badge(label: string = "New")
     assert_eq!(plan, lower(&explicit));
 }
 
+// A role or a host command in a shared body kept its component inline at every use, even
+// when its lowering reads nothing outside the element.
+#[test]
+fn a_shared_body_admits_an_own_role_and_an_element_command() {
+    let source = r#"component App
+  view
+    column
+      Field(id="a")
+      Field(id="b")
+
+component Field(id: string)
+  action go
+    focus(id)
+  view
+    row role="region" aria-label=id
+      input id=id aria-label=id
+      button press=go appearance="none"
+        text id
+"#;
+    let reason = |src: &str| {
+        let census = lower_with_census(src, None, crate::ComponentTier::Frames, true).1;
+        census.unwrap().components[0].rejection_reason.clone()
+    };
+    assert_eq!(reason(source), None);
+    // A tab's role depends on its tablist, and opening a URL leaves the page.
+    for (from, to, why) in [
+        ("role=\"region\"", "role=\"tab\"", "placed-or-ambient-attr"),
+        (
+            "focus(id)",
+            "openURL(id)",
+            "incomplete-types-or-impure-action",
+        ),
+    ] {
+        assert_eq!(
+            reason(&source.replace(from, to)).as_deref(),
+            Some(why),
+            "{to}"
+        );
+    }
+}
+
 #[test]
 fn framing_census_is_off_by_default_and_reports_stages_reasons_and_counts() {
     let design = "forma app\n\ntheme\n  brand = #2563eb\n";
