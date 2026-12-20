@@ -803,6 +803,7 @@ extension SessionView {
     applyTransformDeltaHook(self, revision)
     syncMotionApplyHook(self, touched.union(gates))
     reapplyMotionTransformsHook(self, revision)
+    stageListPlacementsHook(self)
     finishRowRasterApply(self, snapshot)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)
@@ -1385,6 +1386,7 @@ private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CG
   size
 }
 private func noteListPlacementsHook<T: UIView, R>(_: T, _: R) {}
+private func stageListPlacementsHook(_: some UIView) {}
 private func pendingSheetStops(_: some UIView, _: Revision) -> (() -> Void)? { nil }
 private func retireScrollEdgeHook(_: some UIView, _: UInt32, _: UIView?, _: Bool) {}
 @MainActor private func flushPendingBeginRefreshingHook(_: some UIView) {}

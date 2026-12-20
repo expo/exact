@@ -158,8 +158,8 @@ extension SessionView {
     }
   }
 
-  /// Apply each outstanding request the shown snapshot carries.
-  func applyListPlacements() {
+  /// Stage the rows with layout. Apply the native offset only after acknowledgement and rest.
+  func applyListPlacements(staging: Bool = false) {
     guard let session, let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       !host.entries.isEmpty
     else { return }
@@ -174,6 +174,10 @@ extension SessionView {
         continue
       }
       guard row.sequence > state.sequence else { continue }
+      if staging {
+        if row.kind == 1 { state.shiftRows(scroll, self, by: -state.remainder(row)) }
+        continue
+      }
       let epoch = state.epoch
       // A resting touch has no drag-end callback to retry a deferred request.
       let live = state.gesture || scroll.isDragging || scroll.isDecelerating
@@ -181,8 +185,6 @@ extension SessionView {
       if state.deferred?.run != row.run { state.deferred = nil }
       if live && !stale {
         guard row.kind == 1 else { continue }
-        // Core already lays out the surviving rows at their new positions.
-        state.shiftRows(scroll, self, by: -state.remainder(row))
         state.deferred = state.deferred ?? (row.run, mainAxis(scroll).offset)
         continue
       }

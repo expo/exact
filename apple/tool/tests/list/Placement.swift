@@ -192,6 +192,7 @@ exercise()
     noteListPlacementsHook(view, Revision())
     row.layer.position.y = 460
     scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+    stageListPlacementsHook(view)
     applyListPlacementsHook(view)
     check(row.layer.position.y == 470, "a measurement moved the row before the resize")
   } else {
@@ -205,6 +206,8 @@ exercise()
   noteListPlacementsHook(view, Revision())
   row.layer.position.y = 270
   scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  stageListPlacementsHook(view)
+  check(row.layer.position.y == 470, "the frame before acknowledgement lost the reading row")
   applyListPlacementsHook(view)
   if duringDrag {
     check(scroll.contentOffset.y == 450, "the replacement interrupted a drag")
@@ -220,6 +223,7 @@ exercise()
       return
     }
     noteListPlacementsHook(view, Revision())
+    stageListPlacementsHook(view)
     applyListPlacementsHook(view)
     check(row.layer.position.y == 470, "a second revision moved the reading row twice")
     scroll.contentOffset.y += 30
