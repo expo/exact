@@ -266,10 +266,12 @@ fn find_cached(group: &str, artifact: &str, ext: &str) -> Option<PathBuf> {
             .map_while(|n| n.parse().ok())
             .collect();
         let file = format!("{artifact}-{}{ext}", name_of(&version));
-        // A multiplatform library's Android artifact is stored as `<name>-release.aar`.
-        let release = format!("{}-release{ext}", artifact.trim_end_matches("-android"));
+        // Multiplatform Android archives use either <name>.aar or <name>-release.aar.
+        let base = artifact.trim_end_matches("-android");
+        let release = format!("{base}-release{ext}");
+        let plain = format!("{base}{ext}");
         for hash in entries(&version) {
-            for name in [&file, &release] {
+            for name in [&file, &release, &plain] {
                 if hash.join(name).is_file() {
                     found.push((key.clone(), hash.join(name)));
                 }
@@ -282,11 +284,15 @@ fn find_cached(group: &str, artifact: &str, ext: &str) -> Option<PathBuf> {
 
 /// The newest cached `group:artifact`: its jar, or its archive's classes extracted into `out`.
 fn library(group: &str, artifact: &str, out: &Path) -> PathBuf {
+    cached_library(group, artifact, out)
+        .unwrap_or_else(|| panic!("no {group}:{artifact} in the Gradle cache"))
+}
+
+fn cached_library(group: &str, artifact: &str, out: &Path) -> Option<PathBuf> {
     if let Some(jar) = find_cached(group, artifact, ".jar") {
-        return jar;
+        return Some(jar);
     }
-    let aar = find_cached(group, artifact, ".aar")
-        .unwrap_or_else(|| panic!("no {group}:{artifact} in the Gradle cache"));
+    let aar = find_cached(group, artifact, ".aar")?;
     let classes = out.join(format!("{group}-{}.jar", artifact.replace(':', "-")));
     let extracted = Command::new("unzip")
         .arg("-p")
@@ -296,7 +302,7 @@ fn library(group: &str, artifact: &str, out: &Path) -> PathBuf {
         .expect("unzip");
     assert!(extracted.status.success(), "unzip {}", aar.display());
     std::fs::write(&classes, extracted.stdout).unwrap();
-    classes
+    Some(classes)
 }
 
 /// The Android sources `slice` declares, relative to its package directory. The WebView
@@ -356,14 +362,20 @@ fn slice_sources(
     written
 }
 
-fn adapter_classpath(out: &Path) -> Vec<PathBuf> {
+fn adapter_libraries(out: &Path) -> Vec<PathBuf> {
     let lib = kotlin_lib();
     let mut classpath = vec![
         jar(&lib, "kotlin-stdlib-"),
         jar(&lib, "kotlinx-coroutines-core-jvm-"),
-        android_jar(),
     ];
     classpath.extend(ADAPTER_LIBRARIES.iter().map(|(g, a)| library(g, a, out)));
+    // Activity 1.13 exposes NavigationEventDispatcherOwner through FragmentActivity.
+    // Older Activity installations may have no navigationevent archive.
+    classpath.extend(cached_library(
+        "androidx.navigationevent",
+        "navigationevent-android",
+        out,
+    ));
     classpath
 }
 
@@ -374,12 +386,9 @@ fn compile_slice(slice: &Slice, sources: &[String], tag: &str) -> Result<(), Str
     std::fs::create_dir_all(&src).unwrap();
     let mut files = vec![runtime()];
     files.extend(slice_sources(slice, sources, &src, &|_, _, s| s));
-    let compiled = kotlinc(
-        &adapter_classpath(&out),
-        &["-Werror"],
-        &out.join("classes"),
-        &files,
-    );
+    let mut libraries = adapter_libraries(&out);
+    libraries.push(android_jar());
+    let compiled = kotlinc(&libraries, &["-Werror"], &out.join("classes"), &files);
     let _ = std::fs::remove_dir_all(&out);
     if compiled.status.success() {
         Ok(())
@@ -441,14 +450,7 @@ fn run_kotlin_tests(
         }
         files.push(modules_root().join("packages").join(dir).join(test));
     }
-    let lib = kotlin_lib();
-    let mut libraries = vec![
-        jar(&lib, "kotlin-stdlib-"),
-        jar(&lib, "kotlinx-coroutines-core-jvm-"),
-    ];
-    for (group, artifact) in ADAPTER_LIBRARIES {
-        libraries.push(library(group, artifact, &out));
-    }
+    let mut libraries = adapter_libraries(&out);
     for (group, artifacts) in ROBOLECTRIC {
         libraries.extend(artifacts.iter().map(|a| library(group, a, &out)));
     }
@@ -836,13 +838,26 @@ const SEEDS: &[Seed] = &[
         message: "interrupted enqueue reported failure",
         failures: 1,
     },
+    // An interrupt restored by awaitResult reaches the preference write.
+    Seed {
+        tag: "background-interrupted-commit",
+        dir: "background",
+        edits: &[(
+            "    val interrupted = Thread.interrupted()\n",
+            "    val interrupted = Thread.currentThread().isInterrupted\n",
+        )],
+        test: "anInterruptedEnqueueThatSucceedsKeepsStateAndRestoresInterruptFlag",
+        message: "enqueue still pending",
+        // The failed replacement also loses its rollback.
+        failures: 2,
+    },
     // The rollback's commit result is ignored.
     Seed {
         tag: "background-commit",
         dir: "background",
         edits: &[(
-            "                if (!restore.commit()) {\n",
-            "                if (!restore.commit() && false) {\n",
+            "                if (!restore.commitPreservingInterrupt()) {\n",
+            "                if (!restore.commitPreservingInterrupt() && false) {\n",
         )],
         test: "aRollbackThatCannotBeCommittedIsReportedAndRetriedBeforeNextWrite",
         message: "a failed rollback went unreported",
