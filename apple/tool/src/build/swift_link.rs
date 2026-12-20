@@ -216,8 +216,11 @@ pub(super) fn select_opt_in_hosts(
         }
     }
     let reloadable = resident || dynamic_core;
+    let app_accent = exact_core_link::app_accent(plan);
     let mut hooks = swift_hooks::SwiftHooks {
         video,
+        app_accent,
+        window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: crate::selection::select_control(plan, canvas, reloadable),
@@ -252,7 +255,10 @@ pub(super) fn select_opt_in_hosts(
         (hooks.date_picker.any(), "apple/scene/PickerValue.swift"),
         (hooks.date_picker.day, "apple/swift/DatePicker.swift"),
         (hooks.date_picker.time, "apple/swift/TimePicker.swift"),
-        (hooks.material, "apple/glass/ButtonConfiguration.swift"),
+        (
+            hooks.material || (hooks.radio_segments && hooks.window_tint),
+            "apple/glass/ButtonConfiguration.swift",
+        ),
         (hooks.material, "apple/glass/GlassHost.swift"),
     ] {
         if selected {
@@ -414,7 +420,7 @@ pub(super) fn compile_and_link(
     if let Some(canvas) = ctx.canvas_product {
         bridge += "#include \"Canvas.h\"\n";
         bridge += &canvas::header();
-        if canvas.images {
+        if canvas.configuration.images {
             bridge += "bool exact_canvas_waiting_on_mount(const void *);\n";
             bridge += "bool exact_canvas_image_sizes(void *, const void *, const ExactSceneNaturalImageSize *, size_t, const uint8_t *, size_t);\n";
         }
@@ -520,7 +526,7 @@ pub(super) fn compile_and_link(
         args.extend(prebuilt::Recipe::new(kind).ordinary_swift_flags());
     }
     if let Some(canvas) = ctx.canvas_product {
-        args.extend(canvas.swift_input_flags());
+        args.extend(canvas.configuration.swift_input_flags());
         if simulator && canvas.fixture {
             args.extend(strings(&["-D", "CANVAS_ACCEPTANCE"]));
             sources.push(root().join("apple/tool/tests/canvas/ResidentPixels.swift"));
@@ -570,6 +576,7 @@ pub(super) fn compile_and_link(
         args.extend(
             ctx.canvas_product
                 .expect("resident Canvas product")
+                .configuration
                 .resident_swift_defines(kind),
         );
     } else if ordinary_resident.is_none() {
@@ -1116,6 +1123,7 @@ fn link_and_finalize(
         ctx.manifest,
     )?;
     names.apply(&mut opts);
+    opts.app_accent = ctx.hooks.app_accent;
     if let Some((version, build)) = &ctx.versions {
         opts.short_version.clone_from(version);
         opts.build_version.clone_from(build);
