@@ -3,10 +3,10 @@
 //! parse, `exact_kernel::Icon`. The guard parses nothing: - Rust, by type: an `icons` row's
 //! `path` is an `exact_plan::IconPathId`, which `plan.str()` and the string pool don't take,
 //! and which can't be hashed or ordered (exact_plan's compile-fail doc tests hold the
-//! bypasses). Its one method out is called by `exact_plan_kernel_helpers::bridge::icon_of` alone. The scan: that
+//! bypasses). Its one method out is called by `exact_core_plan::icons::icon_of` alone. The scan: that
 //! method's name, as text (comments and strings too), occurs EXACTLY twice across every
 //! scanned `.rs` file: on its definition line in exact_plan, and once inside the body of
-//! `exact_plan_kernel_helpers::bridge::icon_of` (the nearest `fn` line above the call). Any other occurrence, or a
+//! `exact_core_plan::icons::icon_of` (the nearest `fn` line above the call). Any other occurrence, or a
 //! second one in `icon_of`, fails; the one call must be exactly the line `
 //! s(row.path.<escape>),`, and `fn icon_of` must be declared exactly once in that file.
 //! Excepted: this file, which builds fixtures of it. - JavaScript (`.js`, `.mjs`, `.ts`) in
@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 /// The places a reader may be, from the repository's root.
 const SCANNED: &[&str] = &[
     "kernel",
+    "engine",
     "host",
     "js",
     "scripts",
@@ -51,7 +52,7 @@ const DEFINITION: (&str, &str) = (
 
 /// The file and function whose body holds the one call, and the call's
 /// exact line.
-const CALLER: (&str, &str) = ("plan/kernel-helpers/src/bridge.rs", "icon_of");
+const CALLER: (&str, &str) = ("engine/core-plan/src/icons.rs", "icon_of");
 const CALL_LINE: &str = "        s(row.path.raw_for_icon()),";
 
 /// The function a line declares, when it is a `fn` line.
@@ -280,7 +281,7 @@ fn nothing_reads_an_icons_path_but_exact_kernel_icon() {
     }
     assert!(
         found.is_empty(),
-        "read an icon's path through exact_plan_kernel_helpers::bridge::icon_of / exact_kernel::Icon, not by hand:\n{}",
+        "read an icon's path through exact_core_plan::icons::icon_of / exact_kernel::Icon, not by hand:\n{}",
         found.join("\n")
     );
     // The escape is named exactly twice: its definition, and one call in
@@ -405,18 +406,18 @@ fn the_scan_catches_each_bypass() {
     // a second helper in the same file with the identical call line fails; a second call
     // inside icon_of counts twice.
     let duplicate = format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\nfn other(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n");
-    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &duplicate);
+    let (counts, other) = rust_escapes(CALLER.0, &duplicate);
     assert_eq!((counts, other.len()), ((0, 1), 1), "{other:?}");
     assert!(other[0].contains(":5:"), "{other:?}");
     let twice = format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n        s(row.path.{e}()),\n}}\n");
     assert_eq!(
-        rust_escapes("plan/kernel-helpers/src/bridge.rs", &twice).0,
+        rust_escapes(CALLER.0, &twice).0,
         (0, 2),
         "two calls: the total check fails them"
     );
     let elsewhere =
         format!("pub fn icon_of_too(row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n");
-    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &elsewhere);
+    let (counts, other) = rust_escapes(CALLER.0, &elsewhere);
     assert_eq!(
         (counts, other.len()),
         ((0, 0), 2),
@@ -424,7 +425,7 @@ fn the_scan_catches_each_bypass() {
     );
     // the hidden call is not the exact call line, so it fails; the real call line is the one
     // allowed.
-    let (counts, other) = rust_escapes("plan/kernel-helpers/src/bridge.rs", &braces);
+    let (counts, other) = rust_escapes(CALLER.0, &braces);
     assert_eq!((counts, other.len()), ((0, 1), 1), "{other:?}");
     assert!(other[0].contains("let raw"), "{other:?}");
     // A second `fn icon_of` (in a block comment, or nested) fails, whatever
@@ -433,18 +434,13 @@ fn the_scan_catches_each_bypass() {
         format!("/*\npub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n*/\npub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n        s(row.path.{e}()),\n}}\n"),
         format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n    fn icon_of(row: &IconsRow) {{\n        s(row.path.{e}()),\n    }}\n}}\n"),
     ] {
-        let other = rust_escapes("plan/kernel-helpers/src/bridge.rs", &second).1;
+        let other = rust_escapes(CALLER.0, &second).1;
         assert!(other.iter().any(|o| o.contains("`fn icon_of` declared 2 times")), "{other:?}");
     }
     // A call line not exactly the one (spaced otherwise) fails.
     let spaced =
         format!("pub fn icon_of<'a>(plan: &Plan, row: &IconsRow) {{\n    s(row.path.{e}()),\n}}\n");
-    assert_eq!(
-        rust_escapes("plan/kernel-helpers/src/bridge.rs", &spaced)
-            .1
-            .len(),
-        1
-    );
+    assert_eq!(rust_escapes(CALLER.0, &spaced).1.len(), 1);
     let js = |body: &str| readers("x/a.js", &format!("// handles data-symbol-source\n{body}")).0;
     for bypass in [
         r#"const f = name.split("|");"#,
