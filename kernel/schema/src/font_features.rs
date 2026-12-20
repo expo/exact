@@ -66,7 +66,7 @@ impl FontFeatures {
         t.i = 0;
         loop {
             t.space();
-            let tag = t.string_tag()?;
+            let tag = t.tag()?;
             t.space();
             let value = t.value()?;
             t.space();
@@ -101,14 +101,7 @@ impl FontFeatures {
             if idx > 0 {
                 out.push_str(", ");
             }
-            out.push('"');
-            for b in tag.to_be_bytes() {
-                if matches!(b, b'"' | b'\\') {
-                    out.push('\\');
-                }
-                out.push(b as char);
-            }
-            out.push('"');
+            write_css_tag(tag, &mut out);
             if value != 1 {
                 let _ = write!(out, " {value}");
             }
@@ -124,6 +117,22 @@ impl FontFeatures {
             .find(|(t, _)| *t == tag)
             .map(|(_, v)| *v)
     }
+}
+
+pub(crate) fn split_tag(css: &str) -> Option<(u32, &str)> {
+    let mut tokens = Tokens { s: css, i: 0 };
+    Some((tokens.tag().ok()?, &tokens.s[tokens.i..]))
+}
+
+pub(crate) fn write_css_tag(tag: u32, out: &mut String) {
+    out.push('"');
+    for b in tag.to_be_bytes() {
+        if matches!(b, b'"' | b'\\') {
+            out.push('\\');
+        }
+        out.push(b as char);
+    }
+    out.push('"');
 }
 
 const SHAPE: &str = "each feature is a quoted tag, as `\"cv05\"`, then an optional value; features are separated by commas";
@@ -212,8 +221,11 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    /// A string token's four printable ASCII tag bytes (§4.3.5).
-    fn string_tag(&mut self) -> Result<u32, &'static str> {
+    /// A string token's value (§4.3.5): an escape is its character, an
+    /// escaped newline nothing, and the end of the input closes it.
+    fn tag(&mut self) -> Result<u32, &'static str> {
+        const TAG: &str =
+            "a feature's tag is exactly four printable ASCII characters, as `\"tnum\"`";
         let quote = match self.peek_byte(0) {
             Some(q @ (b'"' | b'\'')) => {
                 self.i += 1;
@@ -221,51 +233,38 @@ impl<'a> Tokens<'a> {
             }
             _ => return Err(SHAPE),
         };
-        let mut tag = [0u8; 4];
+        let mut bytes = [0u8; 4];
         let mut len = 0usize;
-        let mut valid = true;
-        loop {
-            match self.next_char() {
-                None => break,
-                Some(c) if c == quote => break,
-                Some('\n' | '\r' | '\u{c}') => {
-                    return Err("a feature's tag is a string on one line")
-                }
-                Some('\\') => match self.peek_byte(0) {
-                    None => {}
+        while let Some(c) = self.next_char() {
+            let c = match c {
+                c if c == quote => break,
+                '\n' | '\r' | '\u{c}' => return Err("a feature's tag is a string on one line"),
+                '\\' => match self.peek_byte(0) {
+                    None => break,
                     Some(b'\r') => {
                         self.i += 1;
                         if self.peek_byte(0) == Some(b'\n') {
                             self.i += 1;
                         }
+                        continue;
                     }
-                    Some(b'\n' | 0x0c) => self.i += 1,
-                    Some(_) => {
-                        let c = self.escape();
-                        if c.is_ascii() && (0x20..=0x7e).contains(&(c as u8)) && len < 4 {
-                            tag[len] = c as u8;
-                        } else {
-                            valid = false;
-                        }
-                        len += 1;
+                    Some(b'\n' | 0x0c) => {
+                        self.i += 1;
+                        continue;
                     }
+                    Some(_) => self.escape(),
                 },
-                Some(c) => {
-                    if c.is_ascii() && (0x20..=0x7e).contains(&(c as u8)) && len < 4 {
-                        tag[len] = c as u8;
-                    } else {
-                        valid = false;
-                    }
-                    len += 1;
-                }
+                c => c,
+            };
+            if !(' '..='~').contains(&c) || len == bytes.len() {
+                return Err(TAG);
             }
+            bytes[len] = c as u8;
+            len += 1;
         }
-        if !valid || len != 4 {
-            return Err(
-                "a feature's tag is exactly four printable ASCII characters, as `\"tnum\"`",
-            );
-        }
-        Ok(u32::from_be_bytes(tag))
+        (len == bytes.len())
+            .then(|| u32::from_be_bytes(bytes))
+            .ok_or(TAG)
     }
 
     /// An escape after its backslash (§4.3.7): up to six hex digits and one

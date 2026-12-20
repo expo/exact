@@ -1,9 +1,7 @@
 //! The graph selects one of two typed value locations per root slot. New
 //! payloads travel with the turn until its graph and scene have committed.
-#[cfg(exact_core_no_std)]
-#[allow(unused_imports)]
-use crate::vocab::no_std_prelude::*;
 use crate::{support, translate};
+use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec, vec::Vec};
 use exact_core::demand::bindings::{Binding, Bindings, Candidate, Source};
 use exact_core::keyed::instances::{Context, Instances, LocalWrites};
 use exact_core::keyed::text::named_except;
@@ -528,7 +526,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         if let Some(region) = self.position() {
             let skip = self.unnamed_windows();
-            let omit = |id| skip.is_some_and(|w| w.total_count(id).is_some());
+            let omit = |id| {
+                SELECT & crate::WINDOWS != 0 && skip.is_some_and(|w| w.total_count(id).is_some())
+            };
             for (id, name, _) in named_except(&self.core, region.parent, omit) {
                 f(id, name);
             }

@@ -520,26 +520,26 @@ impl PlistOptions {
         self
     }
 
-    /// Derive `UIBackgroundModes` and deduplicated physical `BGTaskSchedulerPermittedIdentifiers`
-    /// slots from `background_tasks`.
+    pub fn add_background_modes(&mut self, modes: impl IntoIterator<Item = String>) {
+        self.background_modes.extend(modes);
+        self.background_modes.sort_unstable();
+        self.background_modes.dedup();
+    }
+
     pub fn with_background_tasks(
         mut self,
         manifest: &contract::Manifest,
     ) -> Result<Self, StampError> {
         let tasks = background_tasks_from_manifest(&self.bundle_id, manifest)?;
         let slots = ios_background_slots(&tasks);
-        let mut modes = BTreeSet::new();
-        for slot in &slots {
-            modes.insert(
-                if slot.processing {
-                    "processing"
-                } else {
-                    "fetch"
-                }
-                .to_owned(),
-            );
-        }
-        self.background_modes = modes.into_iter().collect();
+        self.add_background_modes(slots.iter().map(|slot| {
+            if slot.processing {
+                "processing"
+            } else {
+                "fetch"
+            }
+            .to_owned()
+        }));
         self.background_task_identifiers = slots.into_iter().map(|s| s.identifier).collect();
         Ok(self)
     }
@@ -950,6 +950,19 @@ pub struct BundleOverrides<'a> {
     pub build_number: Option<&'a str>,
 }
 
+impl BundleOverrides<'_> {
+    pub fn versions(self, manifest: &contract::Manifest) -> Result<(String, String), StampError> {
+        let version = self.version.or(manifest.version()).unwrap_or("1.0.0");
+        let build = self
+            .build_number
+            .or(manifest.build_number("ios"))
+            .unwrap_or("1");
+        validate_apple_version("CFBundleShortVersionString", version)?;
+        validate_apple_version("CFBundleVersion", build)?;
+        Ok((version.into(), build.into()))
+    }
+}
+
 pub(crate) fn options_from_manifest(
     manifest: &contract::Manifest,
     flavor: crate::Flavor,
@@ -963,18 +976,7 @@ pub(crate) fn options_from_manifest(
         .unwrap_or(&manifest.id)
         .to_owned();
     validate_bundle_id(&bundle_id)?;
-    let short_version = overrides
-        .version
-        .or_else(|| manifest.version())
-        .unwrap_or("1.0.0")
-        .to_string();
-    validate_apple_version("CFBundleShortVersionString", &short_version)?;
-    let build_version = overrides
-        .build_number
-        .or_else(|| manifest.build_number("ios"))
-        .unwrap_or("1")
-        .to_string();
-    validate_apple_version("CFBundleVersion", &build_version)?;
+    let (short_version, build_version) = overrides.versions(manifest)?;
 
     let ios = manifest.host("ios");
     let (display_key, display_raw) = manifest_display_entry(manifest);
