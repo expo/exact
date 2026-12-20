@@ -1,25 +1,5 @@
 import UIKit
 
-#if FIELD
-  private final class FieldWriteProbe {
-    private static let key = unsafeBitCast(FieldWriteProbe.self, to: UnsafeRawPointer.self)
-    private var observation: NSKeyValueObservation?
-    var writes = 0
-    lazy var change = UIAction { [weak self] _ in self?.writes += 1 }
-
-    init(_ field: UITextField) {
-      observation = field.observe(\.text) { [weak self] _, _ in self?.writes += 1 }
-      // Live replacements send editingChanged without calling the text setter.
-      field.addAction(change, for: .editingChanged)
-      objc_setAssociatedObject(field, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-
-    static func attached(to field: UITextField) -> FieldWriteProbe? {
-      objc_getAssociatedObject(field, key) as? FieldWriteProbe
-    }
-  }
-#endif
-
 #if APPEARANCE && DEVELOPMENT
   extension SessionView {
     func observePaintCommit() {
@@ -273,10 +253,24 @@ extension FrameObserver {
         if let stack = sheet as? UINavigationController,
           let page = stack.topViewController?.viewIfLoaded
         {
+          if let presentation = stack.sheetPresentationController {
+            reading["undimmed"] = presentation.largestUndimmedDetentIdentifier?.rawValue
+            reading["firstStop"] = presentation.detents.first?.identifier.rawValue
+            reading["edgeAttached"] = presentation.prefersEdgeAttachedInCompactHeight
+          }
+          reading["sheetBounds"] = rect(page.bounds)
+          reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
+          reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
+          reading["windowBounds"] = rect(window.bounds)
+          reading["windowBottom"] = window.safeAreaInsets.bottom
+          reading["sheetBottom"] = page.safeAreaInsets.bottom
+          reading["formSheet"] = stack.modalPresentationStyle == .formSheet
+          reading["pageSheet"] = stack.modalPresentationStyle == .pageSheet
           reading["sheetContentFrame"] = rect(
             page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
           if let port = stack.topViewController?.contentScrollView(for: .top) {
             reading["sheetScrollFrame"] = rect(port.convert(port.bounds, to: window))
+            reading["sheetScrollHeight"] = port.bounds.height
           }
         }
       }
@@ -341,8 +335,7 @@ extension FrameObserver {
           "entryBackings": nav.viewControllers.map { $0.view.backgroundColor?.cgColor.alpha ?? -1 },
           "opaque": nav.view.isOpaque,
           "insidePresentedController": presented.map { nav.view.isDescendant(of: $0) } ?? false,
-          "ownedByPresentedController": nav.parent != nil
-            && nav.parent === controller.presentedViewController,
+          "ownedByPresentedController": nav.parent != nil && nav.parent === sheets.first,
         ]
       }
       if let scroll = h.views.values.compactMap({ $0 as? UIScrollView }).first {

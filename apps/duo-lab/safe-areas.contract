@@ -1,6 +1,6 @@
 type Frame = { x: number, y: number, width: number, height: number }
 type Insets = { top: number, right: number, bottom: number, left: number }
-type Band = { relation: string?, insets: Insets? }
+type Band = { relation: string?, insets: Insets?, frame: Frame? }
 type Hierarchy = { entries: Band[]? }
 type Size = { width: number, height: number }
 type Reading = { frame: Frame?, ownerSize: Size? }
@@ -183,3 +183,180 @@ component InnerSheet:
           text "The outer sheet is now the presenter. Close this sheet to return to it."
           RootChecks(name="sheet-nested-inner", box=box, chain=chain)
           PresenterChecks(name="sheet-nested-inner", title="Inner", chain=chain, probe=probe)
+
+fn dimensions(w: number, h: number) -> string = `${w} × ${h}`
+fn allocation(box: Reading) -> string = match box.ownerSize { case some(s) => dimensions(round(s.width * 10) / 10, round(s.height * 10) / 10), case none => "Unavailable" }
+
+component PageScreen:
+  props:
+    routeKey: string
+    width: number
+    height: number
+    open: action
+  resource chain = exactNativeChain("sheet-page-root") as shape Hierarchy
+  resource box = exactGeometry("sheet-page-root") as shape Reading
+  derive viewport = dimensions(width, height)
+  state remembered = ""
+  action remember:
+    remembered = viewport
+  view:
+    column navigationKey=routeKey navigationScroll="sheet-page-root" class=Surface:
+      header:
+        text "Page sheet" role="heading" aria-level=1
+      scroll id="sheet-page-root" testId="sheet-page-scroll" flex=1 min-height=0:
+        column padding=16 gap=14:
+          text "Remember the viewport, then open the sheet. The document should keep its size even as it recedes behind the sheet."
+          button "Remember the viewport" press=remember buttonStyle="bordered" testId="sheet-page-remember"
+          button "Open the page sheet" press=open buttonStyle="filled" testId="sheet-page-open"
+          column gap=6:
+            text `Viewport ${viewport}` testId="sheet-page-viewport"
+            text `Document ${allocation(box)}` testId="sheet-page-document"
+            if remembered != "":
+              row gap=8:
+                text `Saved ${remembered}`
+                text (remembered == viewport ? "holds" : "size changed") testId="sheet-page-viewport-kept-verdict"
+          RootChecks(name="sheet-page", box=box, chain=chain)
+
+component PageSheet:
+  props:
+    routeKey: string
+    width: number
+    height: number
+    close: action
+  resource chain = exactNativeChain("sheet-page-sheet") as shape Hierarchy
+  resource box = exactGeometry("sheet-page-sheet") as shape Reading
+  resource probe = exactGeometry("sheet-page-sheet-probe") as shape Probe
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationScroll="sheet-page-sheet" class=Surface:
+      header testId="sheet-page-sheet-header":
+        text "Page sheet" role="heading" aria-level=2
+      scroll id="sheet-page-sheet" testId="sheet-page-sheet-scroll" flex=1 min-height=0:
+        column padding=16 gap=14:
+          button "Done" press=close buttonStyle="filled" testId="sheet-page-done"
+          text "Drag the sheet down a little and let go. It should return to the same size."
+          column gap=6:
+            text `Sheet ${allocation(box)}` font-weight=600 testId="sheet-page-size"
+            text `Window ${dimensions(width, height)}`
+          RootChecks(name="sheet-page-sheet", box=box, chain=chain)
+          PresenterChecks(name="sheet-page-sheet", title="Page", chain=chain, probe=probe)
+
+component FormScreen:
+  props:
+    routeKey: string
+    open: action
+  resource chain = exactNativeChain("sheet-form-root") as shape Hierarchy
+  resource box = exactGeometry("sheet-form-root") as shape Reading
+  view:
+    column navigationKey=routeKey navigationScroll="sheet-form-root" class=Surface:
+      header:
+        text "Form sheet" role="heading" aria-level=1
+      scroll id="sheet-form-root" testId="sheet-form-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          text "Open the form sheet and change the window size. Watch the bottom inset as the sheet moves to or from the edge."
+          button "Open the form sheet" press=open buttonStyle="filled" testId="sheet-form-open"
+          RootChecks(name="sheet-form", box=box, chain=chain)
+
+fn bottomEdge(row: Band?) -> number? = match row { case some(b) => match b.frame { case some(f) => some(f.y + f.height), case none => none }, case none => none }
+
+component FormSheet:
+  props:
+    routeKey: string
+    close: action
+  resource chain = exactNativeChain("sheet-form-sheet") as shape Hierarchy
+  resource box = exactGeometry("sheet-form-sheet") as shape Reading
+  derive owner = entries(chain).at(0)
+  derive window = entries(chain).filter(b => related(b, "window")).at(0)
+  derive gap = match bottomEdge(window) { case some(w) => match bottomEdge(owner) { case some(b) => some(w - b), case none => none }, case none => none }
+  derive bottom = values(insets(window)).bottom
+  derive clear = match gap { case some(g) => g + 0.5 >= bottom && g > 0.5, case none => false }
+  derive expected = clear ? 0 : bottom
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationScroll="sheet-form-sheet" class=Surface:
+      header testId="sheet-form-sheet-header":
+        text "Form sheet" role="heading" aria-level=2
+      scroll id="sheet-form-sheet" testId="sheet-form-sheet-scroll" flex=1 min-height=0:
+        column padding=16 gap=14:
+          button "Done" press=close buttonStyle="filled" testId="sheet-form-done"
+          if available(insets(owner)) && available(insets(window)) && (match gap { case some(g) => true, case none => false }):
+            text (clear ? "Clear of the bottom band" : "At the bottom edge") font-weight=600 testId="sheet-form-placement"
+            text `Window bottom ${bottom} · Expected ${expected}`
+            text compare(values(insets(owner)).bottom, expected) testId="sheet-form-bottom-band-verdict"
+          RootChecks(name="sheet-form-sheet", box=box, chain=chain)
+
+component DetentScreen:
+  props:
+    routeKey: string
+    custom: action
+    medium: action
+  state taps = 0
+  action countTap:
+    taps = taps + 1
+  resource chain = exactNativeChain("sheet-detents-root") as shape Hierarchy
+  resource box = exactGeometry("sheet-detents-root") as shape Reading
+  view:
+    column navigationKey=routeKey navigationScroll="sheet-detents-root" class=Surface:
+      header:
+        text "Sheet detents" role="heading" aria-level=1
+      scroll id="sheet-detents-root" testId="sheet-detents-scroll" flex=1 min-height=0:
+        column padding=16 gap=12:
+          button "Press behind the sheet" press=countTap buttonStyle="bordered" testId="sheet-detents-behind"
+          text `Presses behind ${taps}` testId="sheet-detents-taps"
+          button "Open the 300 / large sheet" press=custom buttonStyle="filled" testId="sheet-detents-open"
+          button "Open the medium / large sheet" press=medium buttonStyle="filled" testId="sheet-detents-open-medium"
+          text "At 300 points, try the button above. Choose Large to block the page. Drag back down to use it again."
+          RootChecks(name="sheet-detents", box=box, chain=chain)
+
+type DockedKeyboard = { occupancy: Frame? }
+type DetentBox = { frame: Frame?, ownerSize: Size?, keyboard: DockedKeyboard? }
+
+fn dockedHeight(box: DetentBox) -> number = match box.keyboard {
+  case some(keys) => match keys.occupancy { case some(rect) => rect.height, case none => 0 },
+  case none => 0
+}
+
+fn sheetEdges(safe: Insets?, docked: number) -> Insets? = match safe {
+  case some(i) => some(Insets(top=i.top, right=i.right, bottom=max(i.bottom, docked), left=i.left)),
+  case none => none
+}
+
+component DetentSheet:
+  props:
+    routeKey: string
+    custom: bool
+    close: action
+  state note = ""
+  action write(value: string):
+    note = value
+  state request = ""
+  state serial = 0
+  action choose(stop: string):
+    request = stop
+    serial = serial + 1
+  derive lower = custom ? "300" : "medium"
+  derive selected = request == "" ? lower : request
+  derive name = custom ? "sheet-detents-sheet" : "sheet-detents-medium"
+  resource customChain = exactNativeChain("sheet-detents-sheet") as shape Hierarchy
+  resource customBox = exactGeometry("sheet-detents-sheet") as shape DetentBox
+  resource mediumChain = exactNativeChain("sheet-detents-medium") as shape Hierarchy
+  resource mediumBox = exactGeometry("sheet-detents-medium") as shape DetentBox
+  derive box = custom ? customBox : mediumBox
+  derive chain = custom ? customChain : mediumChain
+  derive safe = insets(entries(chain).at(0))
+  derive docked = dockedHeight(box)
+  derive actual = distances(Reading(frame=box.frame, ownerSize=box.ownerSize))
+  derive height = match box.frame { case some(f) => f.height, case none => 0 }
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationScroll=name class=Surface:
+      scroll id=`sheet-detents-${custom ? "sheet" : "medium"}` testId=`${name}-scroll` flex=1 min-height=0:
+        column padding=16 gap=10:
+          row gap=8 align-items="center":
+            button (custom ? "300" : "Medium") press=choose(lower) buttonStyle="bordered" testId=(custom ? "sheet-detents-300" : "sheet-detents-medium")
+            button "Large" press=choose("large") buttonStyle="bordered" testId=(custom ? "sheet-detents-large" : "sheet-detents-medium-large")
+            column flex=1
+            button "Done" press=close buttonStyle="filled" testId=(custom ? "sheet-detents-done" : "sheet-detents-medium-done")
+          text `Content height ${round(height * 10) / 10}` font-weight=600 testId=`${name}-height`
+          input value=note input=write placeholder="Type to raise the keyboard" aria-label="Note" testId=`${name}-field`
+          column gap=8 testId=`${name}-content-root`:
+            text `Controller  ${reading(safe)}` testId=`${name}-band`
+            text `Docked keyboard  ${round(docked * 10) / 10}` testId=`${name}-keyboard`
+            EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=sheetEdges(safe, docked))
