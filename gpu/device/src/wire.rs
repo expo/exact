@@ -56,7 +56,12 @@ pub(crate) trait Wire: Sized {
 macro_rules! number {
     ($($t:ty $({ $($extra:item)* })?),*) => {$(
         impl Wire for $t {
-            #[inline] fn put(&self, out: &mut Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); }
+            // Sharing the append across fields keeps the WebGPU command ring smaller.
+            #[cfg_attr(target_arch = "wasm32", inline(never))]
+            #[cfg_attr(not(target_arch = "wasm32"), inline)]
+            fn put(&self, out: &mut Vec<u8>) {
+                out.extend_from_slice(&self.to_le_bytes());
+            }
             #[inline] fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
                 let (head, rest) = r.0.split_first_chunk::<{ size_of::<Self>() }>().ok_or(DecodeError("truncated field"))?;
                 r.0 = rest;
