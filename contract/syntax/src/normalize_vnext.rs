@@ -7,9 +7,7 @@
 //! - Resolves shorthand string-vocabulary `enum Sort = *"a" | "b"` across all files.
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
-//! - Synthesizes root `resource @exact_rm = exactViewport() as shape @ExactRM` if and only if
-//!   an applied style carries `@media` rows or an element carries width rows (`0 B` when unused),
-//!   and folds those rows into conditions on it.
+//! - Binds applied media queries to a shared root viewport and folds rows in source order.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
 //!   drops `Node::Empty`, and performs lexically hygienic `Outcome` rewriting + gated `when` hoisting.
@@ -19,8 +17,7 @@
 
 use crate::ast::vnext::{FragmentDecl, MatchPattern, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Attr, BinOp, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl,
-    TypeExpr,
+    Attr, Component, Expr, Field, File, Node, ResourceDecl, ShapeDecl, Stmt, StyleDecl, TypeExpr,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +31,9 @@ use view::normalize_view_nodes;
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_SHAPE: &str = "@ExactRM";
+
+/// Marks a guarded width row until its owner's base rows are known.
+pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
 /// Returns immediately with zero allocations when no vNext constructs appear.
@@ -89,7 +89,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
     }
 
     // 4. Resolve `style Child = Base with ...` inheritance across unified `file.styles`
-    //    (including inherited `media` rows and nested host-state refusal).
+    //    (including inherited media rows).
     resolve_style_inheritance(file)?;
 
     // Only invoked fragments can contribute styles or an outlet.
@@ -107,11 +107,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         }
     }
 
-    // 5. Synthesize root `@exact_rm = exactViewport()` if and only if an applied style declares
-    //    `@media` rows or an element declares width rows (`0 B` when unused, `P9`).
-    if let Some(rm_res) = ensure_media_resource(file) {
-        fold_media(file, &rm_res);
-    }
+    fold_media(file)?;
 
     let empty = VNextSyntax::default();
     let vnext = file.names.vnext().unwrap_or(&empty);
@@ -158,9 +154,9 @@ fn component_needs_normalization(c: &Component) -> bool {
         Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
             true
         }
-        Node::Element { attrs, .. } => attrs.iter().any(|a| {
-            a.name == STYLE_LIST_ATTR || a.name == "bind" || width_query(&a.name).is_some()
-        }),
+        Node::Element { attrs, .. } => attrs
+            .iter()
+            .any(|a| a.name == STYLE_LIST_ATTR || a.name == "bind"),
         _ => false,
     });
     let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
@@ -457,26 +453,8 @@ fn rewrite_type_vocabs(ty: &mut TypeExpr, vocabs: &BTreeMap<String, crate::ast::
     }
 }
 
-/// Resolve `style Child = Base with ...` across unified `file.styles`, merging both
-/// `attrs` and `media`, and refuse host-literal states nested inside `@media`.
+/// Resolve inherited base rows before applying the parent's and child's media queries.
 fn resolve_style_inheritance(file: &mut File) -> Result<(), SyntaxError> {
-    for s in &file.styles {
-        for rm in &s.media {
-            let property = width_query(&rm.name).map_or(rm.name.as_str(), |(_, _, p)| p);
-            if let Some((state, _)) = crate::state::state_of(property) {
-                if matches!(state, "hover" | "focus-visible") {
-                    return Err(SyntaxError {
-                        id: "lower-media-state-literal",
-                        message: format!(
-                            "`:{state}` cannot be nested inside `@media` in `style {}`: host-literal look rows are static",
-                            s.name
-                        ),
-                        span: rm.span,
-                    });
-                }
-            }
-        }
-    }
     if !file.styles.iter().any(|s| s.base.is_some()) {
         return Ok(());
     }
@@ -570,7 +548,7 @@ fn resolve_one_style(
         });
     }
     let merged_attrs = merge_attrs(&base_decl.attrs, &decl.attrs);
-    let merged_media = merge_attrs(&base_decl.media, &decl.media);
+    let merged_media = base_decl.media.iter().chain(&decl.media).cloned().collect();
     resolved.insert(
         name.to_string(),
         StyleDecl {
@@ -584,8 +562,8 @@ fn resolve_one_style(
     Ok(depth)
 }
 
-/// Collect styles applied by `class=` or `style=[...]` in views reachable from the root.
-fn collect_applied_styles(file: &File) -> BTreeSet<String> {
+/// Styles and components with element queries reachable through the expanded outlet.
+fn media_uses(file: &File) -> (BTreeSet<String>, BTreeSet<String>) {
     fn from_expr(e: &Expr, out: &mut BTreeSet<String>) {
         match e {
             Expr::Ident(n, _) => {
@@ -606,26 +584,29 @@ fn collect_applied_styles(file: &File) -> BTreeSet<String> {
             _ => {}
         }
     }
-    let mut out = BTreeSet::new();
+    let mut styles = BTreeSet::new();
+    let mut elements = BTreeSet::new();
     let Some(root) = file.components.first() else {
-        return out;
+        return (styles, elements);
     };
     // Outlet expansion includes pending components only when a guard reads a resource.
     let expanded = crate::inline::routes::expand_outlets(file, &root.view);
-    let mut worklist = vec![expanded.as_deref().unwrap_or(&root.view)];
+    let mut worklist = vec![(&root.name, expanded.as_deref().unwrap_or(&root.view))];
     let mut seen = BTreeSet::from([root.name.as_str()]);
-    while let Some(view) = worklist.pop() {
+    while let Some((component, view)) = worklist.pop() {
         for node in Node::walk(view) {
             match node {
                 Node::Use { name, .. } if seen.insert(name.as_str()) => {
                     if let Some(c) = file.components.iter().find(|c| c.name == *name) {
-                        worklist.push(&c.view);
+                        worklist.push((&c.name, &c.view));
                     }
                 }
                 Node::Element { attrs, .. } => {
                     for a in attrs {
                         if a.name == "class" || a.name == STYLE_LIST_ATTR {
-                            from_expr(&a.value, &mut out);
+                            from_expr(&a.value, &mut styles);
+                        } else if a.name.starts_with(WIDTH_PREFIX) {
+                            elements.insert(component.clone());
                         }
                     }
                 }
@@ -633,118 +614,39 @@ fn collect_applied_styles(file: &File) -> BTreeSet<String> {
             }
         }
     }
-    out
+    (styles, elements)
 }
 
-/// The attribute a `@media (min-width: …)` or `(max-width: …)` row is carried
-/// as until it is folded: `@min-width 900 padding`, a name no author can write.
-pub(crate) fn width_attr(feature: &str, px: f64, property: &str) -> String {
-    format!("@{feature} {px} {property}")
-}
-
-/// A width row's comparison with the viewport's width, its bound and its property.
-fn width_query(name: &str) -> Option<(BinOp, f64, &str)> {
-    let rest = name.strip_prefix('@')?;
-    let (feature, rest) = rest.split_once(' ')?;
-    let (px, property) = rest.split_once(' ')?;
-    let op = match feature {
-        "min-width" => BinOp::Ge,
-        "max-width" => BinOp::Le,
-        _ => return None,
-    };
-    Some((op, px.parse().ok()?, property))
-}
-
-/// A `@media` row's condition on the viewport resource `res`, and the property it sets.
-fn media_condition<'a>(row: &'a Attr, res: &str) -> (Expr, &'a str) {
-    let span = row.span;
-    let field = |name: &str| {
-        Box::new(Expr::Member(
-            Box::new(Expr::Ident(res.to_string(), span)),
-            name.into(),
-            span,
-        ))
-    };
-    match width_query(&row.name) {
-        Some((op, px, property)) => (
-            Expr::Binary(op, field("width"), Box::new(Expr::Number(px, span)), span),
-            property,
-        ),
-        None => (
-            Expr::Binary(
-                BinOp::Eq,
-                field("prefersReducedMotion"),
-                Box::new(Expr::Bool(true, span)),
-                span,
-            ),
-            &row.name,
-        ),
-    }
-}
-
-/// The viewport fields that `@media` rows read, as `(prefersReducedMotion, width)`, or
-/// `None` when no applied style and no element has one.
-fn media_fields(file: &File) -> Option<(bool, bool)> {
-    let applied = collect_applied_styles(file);
-    let element_width = file
-        .authored_attributes()
-        .any(|a| width_query(&a.attribute().name).is_some());
-    if !element_width
-        && !file
-            .styles
-            .iter()
-            .any(|s| !s.media.is_empty() && applied.contains(&s.name))
-    {
-        return None;
-    }
-    // Every style is folded, applied or not, so the shape answers every style's rows.
-    let rows = file.styles.iter().flat_map(|s| &s.media);
-    let mut fields = (false, element_width);
-    for row in rows {
-        match width_query(&row.name) {
-            Some(_) => fields.1 = true,
-            None => fields.0 = true,
-        }
-    }
-    Some(fields)
-}
-
-/// If an applied style carries `@media` rows or a view carries width rows, reuse or
-/// synthesize `resource @exact_rm = exactViewport() as shape @ExactRM` on
-/// `file.components[0]`, its shape declaring only the fields those rows read.
-fn ensure_media_resource(file: &mut File) -> Option<String> {
-    let (motion, width) = media_fields(file)?;
-    let needed: Vec<&str> = [(motion, "prefersReducedMotion"), (width, "width")]
-        .into_iter()
-        .filter_map(|(used, field)| used.then_some(field))
-        .collect();
-    let root = file.components.first()?;
-    // Reuse an existing root `exactViewport` resource if its shape already declares every field.
+/// Reuse a viewport only if it answers every query even when the app's gates are closed.
+fn ensure_media_resource(file: &mut File, needed: &[(&str, &str)]) {
+    let root = &file.components[0];
     for r in &root.resources {
-        if r.source == "exactViewport" {
-            if let TypeExpr::Named(sname, _) = &r.shape {
-                let has_fields = file.shapes.iter().any(|sh| {
-                    sh.name == *sname
-                        && needed
-                            .iter()
-                            .all(|n| sh.fields.iter().any(|f| f.name == *n))
-                });
-                if has_fields {
-                    return Some(r.name.clone());
-                }
-            }
+        if r.source != "exactViewport" || !crate::inline::reads_device(r) {
+            continue;
+        }
+        let TypeExpr::Named(shape, _) = &r.shape else {
+            continue;
+        };
+        if file.shapes.iter().any(|s| {
+            s.name == *shape
+                && needed
+                    .iter()
+                    .all(|(n, _)| s.fields.iter().any(|f| f.name == *n))
+        }) {
+            file.names.vnext_mut().media_viewport = Some(r.name.clone());
+            return;
         }
     }
+    file.names.vnext_mut().media_viewport = Some(EXACT_RM_RESOURCE.into());
     let span = root.span;
     if !file.shapes.iter().any(|sh| sh.name == EXACT_RM_SHAPE) {
-        let ty = |field: &str| if field == "width" { "number" } else { "bool" };
         file.shapes.push(ShapeDecl {
             name: EXACT_RM_SHAPE.into(),
             fields: needed
                 .iter()
-                .map(|n| Field {
-                    name: (*n).into(),
-                    ty: TypeExpr::Named(ty(n).into(), span),
+                .map(|&(name, ty)| Field {
+                    name: name.into(),
+                    ty: TypeExpr::Named(ty.into(), span),
                     span,
                 })
                 .collect(),
@@ -768,62 +670,97 @@ fn ensure_media_resource(file: &mut File) -> Option<String> {
             span,
         });
     }
-    Some(EXACT_RM_RESOURCE.into())
 }
 
-/// Fold each `@media` row into `cond ? v_media : v_base` over the rows before it, so a
-/// later block wins where both match, as in CSS. Without a base declaration, `v_base` is absent.
-fn fold_media_rows(attrs: &mut Vec<Attr>, rows: Vec<Attr>, res: &str) {
-    for row in rows {
-        let (cond, property) = media_condition(&row, res);
-        let property = property.to_string();
-        if let Some(existing) = attrs.iter_mut().find(|a| a.name == property) {
-            let base = std::mem::replace(&mut existing.value, Expr::None(row.span));
-            existing.value = Expr::Ternary(
-                Box::new(cond),
-                Box::new(row.value),
-                Box::new(base),
-                row.span,
-            );
+/// Each later guard falls back to the value selected by preceding rows.
+fn fold_media_rows(attrs: &mut Vec<Attr>, rows: Vec<Attr>) -> Result<(), SyntaxError> {
+    fn fits(value: &Expr, remaining: usize) -> bool {
+        remaining > 0 && value.operands().all(|e| fits(e, remaining - 1))
+    }
+    for mut row in rows {
+        if row.name.starts_with(WIDTH_PREFIX) {
+            row.name.drain(..WIDTH_PREFIX.len());
+        }
+        let folded = if let Some(existing) = attrs.iter_mut().find(|a| a.name == row.name) {
+            let base = std::mem::replace(&mut existing.value, row.value);
+            let Expr::Ternary(_, _, fallback, _) = &mut existing.value else {
+                unreachable!("the parser guards every media row")
+            };
+            **fallback = base;
+            existing
         } else {
-            attrs.push(Attr {
-                name: property,
-                value: Expr::Ternary(
-                    Box::new(cond),
-                    Box::new(row.value),
-                    Box::new(Expr::None(row.span)),
-                    row.span,
+            attrs.push_mut(row)
+        };
+        if !fits(&folded.value, crate::parser::MAX_TREE_DEPTH) {
+            return Err(SyntaxError {
+                id: "syntax-expression-depth",
+                message: format!(
+                    "reduce the number of media queries or simplify the values for `{}`",
+                    folded.name
                 ),
-                span: row.span,
-                written: row.written,
+                span: folded.value.span(),
             });
         }
     }
+    Ok(())
 }
 
-/// Fold each style's `@media` rows and each element's width rows into its attributes.
-fn fold_media(file: &mut File, rm_res: &str) {
-    fn fold_view(nodes: &mut [Node], res: &str) {
-        for node in nodes {
-            if let Node::Element { attrs, .. } = node {
-                let (rows, own) = std::mem::take(attrs)
-                    .into_iter()
-                    .partition(|a| width_query(&a.name).is_some());
-                *attrs = own;
-                fold_media_rows(attrs, rows, res);
-            }
-            for list in node.child_lists_mut() {
-                fold_view(list, res);
+fn fold_media(file: &mut File) -> Result<(), SyntaxError> {
+    let has_elements = file.vnext().is_some_and(|v| v.element_media);
+    if !has_elements && file.styles.iter().all(|s| s.media.is_empty()) {
+        return Ok(());
+    }
+    let (styles, elements) = media_uses(file);
+    let mut width = !elements.is_empty();
+    let mut motion = false;
+    for style in &mut file.styles {
+        if !styles.contains(&style.name) {
+            continue;
+        }
+        let rows = std::mem::take(&mut style.media);
+        for row in &rows {
+            if row.name.starts_with(WIDTH_PREFIX) {
+                width = true;
+            } else {
+                motion = true;
             }
         }
+        fold_media_rows(&mut style.attrs, rows)?;
     }
-    for style in &mut file.styles {
-        let rows = std::mem::take(&mut style.media);
-        fold_media_rows(&mut style.attrs, rows, rm_res);
+    if has_elements {
+        for c in &mut file.components {
+            fold_element_media(&mut c.view, elements.contains(&c.name))?;
+        }
     }
-    for c in &mut file.components {
-        fold_view(&mut c.view, rm_res);
+    let mut needed = Vec::new();
+    if motion {
+        needed.push(("prefersReducedMotion", "bool"));
     }
+    if width {
+        needed.push(("width", "number"));
+    }
+    if !needed.is_empty() {
+        ensure_media_resource(file, &needed);
+    }
+    Ok(())
+}
+
+fn fold_element_media(nodes: &mut [Node], used: bool) -> Result<(), SyntaxError> {
+    for node in nodes {
+        if let Node::Element { attrs, .. } = node {
+            let rows = attrs.extract_if(.., |a| a.name.starts_with(WIDTH_PREFIX));
+            if used {
+                let rows = rows.collect();
+                fold_media_rows(attrs, rows)?;
+            } else {
+                rows.for_each(drop);
+            }
+        }
+        for list in node.child_lists_mut() {
+            fold_element_media(list, used)?;
+        }
+    }
+    Ok(())
 }
 
 /// Merge two attribute lists left-to-right (later overrides earlier by name).

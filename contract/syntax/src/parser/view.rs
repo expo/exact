@@ -443,6 +443,7 @@ impl Parser<'_> {
             self.bump();
             while self.at_continuation() || self.at_part() || self.at_state() || self.at_media() {
                 if self.at_media() {
+                    self.names.vnext_mut().element_media = true;
                     self.parse_media_style_block(&format!("`{word}`"), true, true, &mut attrs)?;
                     if matches!(self.peek_kind(), TokenKind::Newline) {
                         self.next();

@@ -1106,7 +1106,11 @@ impl<'a> Rewriter<'a> {
     /// or component argument it is a call like any other.
     fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
         for a in attrs {
-            match a.name.as_str() {
+            let name = a
+                .name
+                .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
+                .unwrap_or(&a.name);
+            match name {
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
