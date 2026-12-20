@@ -383,9 +383,9 @@ pub fn check_android_commands(
             ("focus" | "blur", _) => {
                 Err("Use focus(id) and blur() with --cfg exact_field_commands")
             }
-            ("scrollIntoView", 7) if reveals => Ok(()),
+            ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
-                Err("Use only keyed scrollIntoView with --cfg exact_list_reveals")
+                Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
             }
             _ => Ok(()),
         };
