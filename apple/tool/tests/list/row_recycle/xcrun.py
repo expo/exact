@@ -159,8 +159,8 @@ edit(
 
 reports_edits = [
     (
-        "    scroll.delegate = delegate\n    reports.retire(id)",
-        "    scroll.delegate = delegate\n    reports.retire(id)\n"
+        "    reports.pending.removeValue(forKey: id)",
+        "    reports.pending.removeValue(forKey: id)\n"
         "    rowRecycleChecks?.recordAfterScrollReset(scroll)",
     ),
     (
@@ -261,12 +261,9 @@ if "ImageView.swift" in original:
             )
         )
     edit("ImageView.swift", image_edits)
+    queue_size = "      self.queueImageSize(session, revision, id, n.generation, source, size)"
     host_edits = [
-        (
-            "      self.pendingImageSizes[id] = (r, source)",
-            "      self.rowRecycleChecks?.recordImageSize(id)\n"
-            "      self.pendingImageSizes[id] = (r, source)",
-        )
+        (queue_size, "      self.rowRecycleChecks?.recordImageSize(id)\n" + queue_size)
     ]
     if seed == "image-asks":
         host_edits.append(

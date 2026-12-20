@@ -1379,11 +1379,11 @@ Usage: exact check [host] [path] [--stdin-as <string>] [--stdin] [--overlays-std
 
 Checks a Contract entry (default `app.contract`) and its imports. Reports parse,
 type, analysis, assertion and lowering diagnostics with `exact fix` edits.
-A named host checks target admission. Without a host, `--strict` checks preview
-session admission. Both run without Cargo or a platform SDK (LLP 1258.003 D4.2).
+Check each host configured in app.json for app.contract. Name one host to
+check only it. With no host, --strict also checks preview admission.
 For one editor buffer, use `--stdin` with optional `--stdin-as <path>`.
 
-Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and skips target admission).
+Hosts: web, ios, macos, android, linux; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. Contract file to check (default app.contract).
 Arguments:
   --stdin-as <string>  optional. Virtual path for resolving relative `use` imports with `--stdin`.

@@ -5,6 +5,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     let mut default_list = String::new();
     SwiftHooks {
         row_recycle: true,
+        images: true,
         ..SwiftHooks::default()
     }
     .emit(&mut default_list);
@@ -12,6 +13,8 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
         !default_list.contains("RowRasterHost"),
         "default list apps stay off row raster until opted in (P9)"
     );
+    assert!(!default_list.contains("func reportNaturalImageSize("));
+    assert!(!default_list.contains("func reportImageFailure("));
 
     let mut opted_in = String::new();
     SwiftHooks {
@@ -45,6 +48,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     assert!(!typo.contains("monospace: row.family == 4"));
     assert!(!typo.contains("rowRasterHeadingSpec"));
     assert!(!typo.contains("func reportNaturalImageSize("));
+    assert!(!typo.contains("func reportImageFailure("));
 
     let mut full = String::new();
     SwiftHooks {

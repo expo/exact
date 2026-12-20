@@ -25,6 +25,30 @@ extension SessionView {
     #endif
   }
 
+  func currentImage(
+    _ id: UInt32, _ generation: UInt32, _ source: String, _ kind: UInt32?
+  ) -> Snapshot? {
+    guard let snapshot, snapshot.node(id)?.generation == generation,
+      currentImageSource(snapshot, id) == source
+    else { return nil }
+    let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
+    return row?.kind == kind ? snapshot : nil
+  }
+
+  func queueImageSize(
+    _ session: UInt64, _ revision: UInt64, _ id: UInt32, _ generation: UInt32,
+    _ source: String, _ size: CGSize?
+  ) {
+    let record = ExactSceneNaturalImageSize(
+      session: session, revision: revision, node: id, generation: generation,
+      width: Float(size?.width ?? 0), height: Float(size?.height ?? 0), source_offset: 0,
+      source_count: 0)
+    pendingImageSizes[id] = (record, source)
+    guard !imageSizePosted else { return }
+    imageSizePosted = true
+    DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
+  }
+
   func scheduleImagePriorityRebalance() {
     let hasDeferred = views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
     guard !imageLoader.flights.isEmpty || hasDeferred, !imageLoader.priorityRebalancePending else {
@@ -128,9 +152,13 @@ extension SessionView {
       lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
     syncImageLoadSourceHook(self, id, n.generation, row?.kind ?? 0, source)
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
-    let list = row?.kind == 2 ? listSymbolConfiguration(snapshot, id) : nil
-    view.listSymbol = list != nil
-    view.preferredSymbolConfiguration = paint.map { list?.applying($0) ?? $0 } ?? list
+    if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {
+      view.listSymbol = true
+      view.preferredSymbolConfiguration = paint.map { list.applying($0) } ?? list
+    } else {
+      view.listSymbol = false
+      view.preferredSymbolConfiguration = paint
+    }
     view.imageEdges = style?.extend ?? 0
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
@@ -148,26 +176,12 @@ extension SessionView {
         return
       }
       #if CANVAS
-        guard let applied = self.snapshot, let mounted = applied.node(id),
-          mounted.generation == n.generation, self.imageSource(applied, id) == source
-        else { return }
-        let current: ExactSceneImageSource? = applied.row(id, .imagesource)
-        guard current?.kind == row?.kind else { return }
-        let r = ExactSceneNaturalImageSize(
-          session: applied.header.session, revision: applied.header.revision, node: id,
-          generation: mounted.generation, width: Float(size?.width ?? 0),
-          height: Float(size?.height ?? 0), source_offset: 0, source_count: 0)
+        guard let applied = self.currentImage(id, n.generation, source, row?.kind) else { return }
+        let (session, revision) = (applied.header.session, applied.header.revision)
       #else
-        let r = ExactSceneNaturalImageSize(
-          session: snapshot.header.session, revision: revision, node: id, generation: n.generation,
-          width: Float(size?.width ?? 0), height: Float(size?.height ?? 0), source_offset: 0,
-          source_count: 0)
+        let session = snapshot.header.session
       #endif
-      self.pendingImageSizes[id] = (r, source)
-      if !self.imageSizePosted {
-        self.imageSizePosted = true
-        DispatchQueue.main.async { [weak self] in self?.reportImageSizes() }
-      }
+      self.queueImageSize(session, revision, id, n.generation, source, size)
       if let size, size.width > 0, size.height > 0 {
         refreshChromeImage(self, id, n.generation)
         notifyImageLoadedHook(self, id, n.generation, view.loadedKind, source, view)
@@ -186,7 +200,7 @@ extension SessionView {
       return refusal
     }
   #endif
-  func reportImageSizes(onRefusal: (String) -> Void = { _ in }) {
+  private func reportImageSizes(onRefusal: (String) -> Void = { _ in }) {
     imageSizePosted = false
     #if CANVAS
       guard acknowledgement == nil, let snapshot else { return }
