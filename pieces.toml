@@ -3709,6 +3709,7 @@ grow = [
   [-1878, "Move the native field control to the shared Windows library and keep the form's focus and event policy here (LLP 1197 D2)."],
   [-215, "Share input validation and the projection of field properties with packaged displays (LLP 1197 D2)."],
   [28, "Queue a Windows document save after pending edits and retry a failed write without closing the window (LLP 1197 D6)."],
+  [40, "Open a bounded selection of Markdown files in independent document windows with one writer per file (LLP 1197 D6)."],
 ]
 
 [[piece]]
