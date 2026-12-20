@@ -131,7 +131,10 @@ fn numeric_css(
     let length_template = value
         .template
         .as_deref()
-        .filter(|t| length || id == LineHeight && t.shape == "#px");
+        .filter(|_| length || id == LineHeight);
+    if id == LineHeight && length_template.is_some_and(|t| t.shape != "#px") {
+        return Err("line-height needs a number or one numeric slot followed by px".into());
+    }
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
@@ -143,20 +146,25 @@ fn numeric_css(
             .iter()
             .any(|prefix| t.shape.starts_with(prefix))
     });
-    if math
-        || matches!(
-            id,
-            Translate | TransformOrigin | AspectRatio | GridTemplateColumns | GridTemplateRows
-        )
-    {
+    let signed = matches!(id, Translate | TransformOrigin);
+    let grid = matches!(id, GridTemplateColumns | GridTemplateRows);
+    if math || signed || grid || id == AspectRatio && value.template.is_some() {
         let error = || format!("{prop} needs numeric slots in a fixed template");
         let template = value.template.as_ref().ok_or_else(error)?;
-        let signed = matches!(id, Translate | TransformOrigin);
         let valid = |number: &str| {
-            number == "#"
-                || number
-                    .parse::<f64>()
-                    .is_ok_and(|v| v.is_finite() && (signed || v >= 0.0))
+            if number == "#" {
+                return true;
+            }
+            let mut input = cssparser::ParserInput::new(number);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let Ok(cssparser::Token::Number { value, .. }) =
+                parser.next_including_whitespace_and_comments()
+            else {
+                return false;
+            };
+            value.is_finite()
+                && (signed || *value >= 0.0)
+                && parser.position().byte_index() == number.len()
         };
         let px = |part: &str| part.strip_suffix("px").is_some_and(valid);
         let shape = template.shape.as_str();
@@ -165,9 +173,9 @@ fn numeric_css(
             Translate | TransformOrigin => {
                 (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s))
             }
-            AspectRatio => match parts.as_slice() {
-                [width] | [width, "/", _] => valid(width) && parts.last().is_some_and(|s| valid(s)),
-                _ => false,
+            AspectRatio => match shape.split_once('/') {
+                Some((width, height)) => valid(width.trim_ascii()) && valid(height.trim_ascii()),
+                None => valid(shape.trim_ascii()),
             },
             _ => {
                 (1..=16).contains(&parts.len())
@@ -177,7 +185,7 @@ fn numeric_css(
             }
         };
         if !accepted {
-            if signed
+            if !(math || grid)
                 || template.slots.is_empty()
                 || !template.pixel_slots()
                 || !shape
@@ -211,8 +219,8 @@ fn numeric_css(
             id,
             Left | Right | Top | Bottom | Scale | Order | Rotate | X | Y | Cx | Cy
         ) || crate::bindings::styles::margin(id);
-        let (number, unit) = match length_template {
-            Some(template) => {
+        let (number, unit) = match (id, length_template) {
+            (_, Some(template)) => {
                 let unit = match template.shape.strip_prefix('#') {
                     Some("px") => "px",
                     // The row checks one probe in the unit, as for a literal: a percent
@@ -234,11 +242,10 @@ fn numeric_css(
                 };
                 (template.slots[0].as_str(), unit)
             }
-            // A bare line height multiplies the font size, as the runner reads it.
-            _ if matches!(id, FlexGrow | FlexShrink | Scale | Order | LineHeight) => {
+            (FlexGrow | FlexShrink | Scale | Order | LineHeight | AspectRatio, _) => {
                 (value.js.as_str(), "")
             }
-            _ if id == Rotate => (value.js.as_str(), "deg"),
+            (Rotate, _) => (value.js.as_str(), "deg"),
             _ => (value.js.as_str(), "px"),
         };
         Ok(format!("({css}+{}+'{unit};')", checked(number, signed)))
@@ -419,7 +426,7 @@ pub(super) fn finite_lower(
                 crate::projection::styles::css_name(id),
                 matches!(id, X | Y),
             ))
-        } else if let Some(id) = cx.scope.numeric_style {
+        } else if let Some(id) = cx.scope.numeric_style.filter(|_| !value.unbounded_text) {
             *cx.traps = true;
             numeric_css(id, value, dimension, map)
         } else if let Some((id, reset)) = &cx.scope.swatch {

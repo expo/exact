@@ -597,9 +597,9 @@ continuous numbers. Each number must be finite. Offsets and scale allow
 negative values. Sizes and flex factors must be nonnegative.
 
 A line height must be nonnegative. Use `line-height=n` to multiply the font
-size by `n`, or `` line-height=`${n}px` `` for a length. An aspect ratio takes
-one or two nonnegative terms, as in `` aspect-ratio=`${w} / ${h}` ``. A transform
-origin takes one or two signed pixel lengths, as in
+size by `n`, or `` line-height=`${n}px` `` for a length. Write `aspect-ratio=n`
+for a ratio of `n` to 1 or `` aspect-ratio=`${w} / ${h}` `` for two nonnegative
+terms. A transform origin takes one or two signed pixel lengths, as in
 `` transform-origin=`${x}px ${y}px` ``. SVG positions (`x`, `y`, `cx`, `cy`) can
 be negative. SVG radii (`r`, `rx`, `ry`) must be nonnegative.
 

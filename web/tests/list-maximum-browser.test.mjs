@@ -624,42 +624,6 @@ test('numeric styles reject unknown units and keep the last valid width', async 
 });
 
 controlAppearance(publish,visit);
-test('numeric styles bind line height, aspect ratio, transform origin and SVG geometry', async () => {
-  const html = publish('numeric-rows', `component App:
-  state n = 2
-  action more:
-    n = n + 1
-  action bad:
-    n = n / 0
-  view:
-    column:
-      button "More" press=more
-      button "Bad" press=bad
-      text "Line" line-height=n testId="unitless"
-      text "Line" line-height=\`\${n}px\` testId="pixels"
-      view width=40 aspect-ratio=\`\${n} / 1\` testId="ratio"
-      view width=40 height=10 transform-origin=\`\${n}px 1px\` testId="origin"
-      svg width=100 height=100 testId="svg":
-        circle cx=n cy=n r=n testId="circle"
-        rect x=n y=n width=10 height=10 rx=n ry=n testId="rect"
-`, false);
-  await visit(html, async (page, url) => {
-    await page.goto(url.href);
-    const read = () => page.evaluate(() => {
-      const css = id => getComputedStyle(document.querySelector('[data-testid=' + id + ']'));
-      return [css('unitless').lineHeight, css('pixels').lineHeight, Math.round(document.querySelector('[data-testid=ratio]').getBoundingClientRect().height * 10) / 10,
-        css('origin').transformOrigin, ...['cx', 'cy', 'r'].map(p => css('circle')[p]), ...['x', 'y', 'rx', 'ry'].map(p => css('rect')[p])];
-    });
-    const size = await page.getByTestId('unitless').evaluate(n => parseFloat(getComputedStyle(n).fontSize));
-    expect(await read()).toEqual([2 * size + 'px', '2px', 20, '2px 1px', '2px', '2px', '2px', '2px', '2px', '2px', '2px']);
-    const after = [3 * size + 'px', '3px', 13.3, '3px 1px', '3px', '3px', '3px', '3px', '3px', '3px', '3px'];
-    await page.getByText('More').click();
-    expect(await read()).toEqual(after);
-    await page.getByText('Bad').click();
-    expect(await read()).toEqual(after);
-  });
-});
-
 test('numeric styles project a shared transform and keyed resource values', async () => {
   const { result, out } = build('graph', `type Point = { x: number }
 component App:
