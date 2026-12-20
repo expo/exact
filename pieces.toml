@@ -3620,6 +3620,7 @@ seeded = "cargo test -p exact-auth-test-idp --test protocol seeded_"
 interface = "auth/test-idp/src/lib.rs"
 ceiling = 642
 grow = [
+  [5, "Return a UserInfo subject under the same bearer checks as the profile API (LLP 1172.009 E5)."],
   [179, "Count refresh grants, set the access lifetime, expire access and revoke refresh tokens, refuse every bearer, hold a refresh answer after its rotation until released, and answer the token endpoint with a chosen status and body without spending a grant (LLP 1146 D2)."],
   [26, "List every request the provider answered, in order, with its method, path and status, so a check can tell a refresh answering a 401 from one made ahead of it (LLP 1172.026.006 §8)."],
   [3, "Use the installed app scheme when running the loopback provider (LLP 1231.000 D24)."],
