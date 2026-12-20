@@ -60,9 +60,9 @@ Verbs:
   build            Build Web, Mac or Linux, stamp iOS, or export mobile packages.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
-  migrate          Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+  migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Create or inspect app-owned native modules.
+  module           Create, install or inspect app-owned native modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1252,19 +1252,21 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Create or inspect app-owned native modules.
+exact module: Create, install or inspect app-owned native modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` adds local/barcode to app.json and writes
 module.contract and web, iOS, Android and macOS providers in modules/barcode.
+`exact module install NAME` adds an editable Apple camera, contacts,
+reminders or speech provider. Camera also includes a web provider.
 `exact module inspect ios` lists public members and grants.
 Add --receipt candidate.json to export a candidate for push.
 
 Hosts: none; it takes no host.
-Target: <action>, required. Use new or inspect.
+Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Slug for new or ios, android, macos or web for inspect.
+  <name>  required. Module name for new or install, or ios, android, macos or web for inspect.
   --receipt <string>  optional. Write the candidate to a new file.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
@@ -1318,23 +1320,23 @@ Its result, when it passes:
 ### `migrate`
 
 ```text
-exact migrate: Emit the exact2-to-exact3 migration checklist or 1.0 stability inventory.
+exact migrate: Inspect an Exact 2 project or migrate one Contract file.
 
-Usage: exact migrate [path] [--from-exact2] [--stability-inventory]
+Usage: exact migrate [path] [--from-exact2] [--write] [--stability-inventory]
 
-Prints the per-store-class exact2 migration checklist (LLP 1209.008 D4), or
-with `--stability-inventory` prints the generated P15 1.0 GA stability inventory
-and OS/SDK support policy (LLP 1209.008 D1, D3).
+Use --from-exact2 to inspect a directory, --write to rewrite one file,
+or --stability-inventory for the 1.0 inventory and OS policy.
 
 Hosts: none; it takes no host.
-Target: <path>, optional. Optional project directory.
+Target: <path>, optional. Project directory or .contract file.
 Flags:
-  --from-exact2          Produce the exact2-to-exact3 migration checklist.
-  --stability-inventory  Emit the P15 1.0 GA stability inventory and OS support policy.
+  --from-exact2          Inspect the project recursively.
+  --write                Rewrite one .contract file in place.
+  --stability-inventory  Print the 1.0 inventory.
 Global flags: --json, --strict, --help.
-Side effects: none.
+Side effects: writes-files.
 Progress: none. Cancellation: instant.
-Refusals: the parser's.
+Refusals: check.finding, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

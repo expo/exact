@@ -137,6 +137,13 @@ Without one of the two, a reviewer refuses the change.
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
 
+- **One TypeScript data actor per session and login** (LLP 1192 D1,
+  LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
+  pending owner ratification, for the session client port. It covers one
+  declared source in ordinary iOS and macOS apps. Only the runtime is
+  implemented. New globals, durable state, streaming and heap migration
+  remain deferred.
+
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
   pending ratification before shipment. The modules and Apple builders
@@ -224,6 +231,12 @@ Without one of the two, a reviewer refuses the change.
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
+
+- **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
+  granted this waiver on 2026-12-19, pending owner ratification. A dialog
+  editor can use the panel’s typed colors in `::backdrop`, inline or in a
+  reusable style, so a scheme change preserves the open draft. Native
+  backdrop painting remains deferred.
 
 - **Web editor controls** (owner waiver, LLP 1172.011). The web host may draw authored keyboard
   outlines on native checkboxes, ranges and selects, position opt-in tooltips on resize and

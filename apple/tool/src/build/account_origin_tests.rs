@@ -706,6 +706,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
             issuer: "https://id.example".into(),
             authorization_endpoint: "https://id.example/authorize".into(),
             token_endpoint: "https://id.example/token".into(),
+            user_info_endpoint: None,
             client_id: bad_client_id.into(),
             scopes: vec!["openid".into()],
             callback: "com.exact.notebook:/oauth".into(),
@@ -725,4 +726,23 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         err.contains("app.ibc"),
         "expected app.ibc refusal, got: {err}"
     );
+}
+
+#[test]
+fn provider_record_keeps_the_resource_and_separates_user_info_from_grants() {
+    let app = account_app(true);
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["auth"]["userInfoEndpoint"] = "https://id.example/me".into();
+    manifest["auth"]["resource"] = "https://api.example/notes".into();
+    fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let plan = collection(app.path()).unwrap();
+    let selected = select(app.path(), &plan).unwrap().unwrap();
+    assert!(selected
+        .record
+        .contains("authorize?resource=https%3A%2F%2Fapi.example%2Fnotes\n"));
+    assert!(selected
+        .record
+        .ends_with("openid profile\nuserinfo https://id.example/me\nauth.access_token"));
 }

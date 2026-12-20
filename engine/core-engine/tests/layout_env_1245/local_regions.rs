@@ -1469,17 +1469,17 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn mounted_regions_share_a_full_observation_and_keep_corner_requests_separate() {
+fn mounted_regions_combine_styles_and_observations_by_family() {
     let plan = compile(
         r#"
 type Insets = { top: number, right: number, bottom: number, left: number }
 type Regions = { layoutMargins: Insets? }
 type Box = { observations: Regions? }
 component App
-  resource measured = exactGeometry("full") as shape Box
+  resource measured = exactGeometry("shared") as shape Box
   view
     column
-      column id="full" testId="full" height=60 padding-left="var(--exact-readable-content-inset-left, 2px)"
+      column id="shared" testId="shared" height=60 padding-left="var(--exact-readable-content-inset-left, 2px)"
       column testId="outer" height=60 padding-right="var(--exact-layout-margins-corners-inset-right, 1px)"
       column testId="inner" height=60 padding-top="var(--exact-readable-content-corners-inset-top, 4px)"
 "#,
@@ -1491,10 +1491,8 @@ component App
     let mut cursor = 0;
     let targets: Vec<_> = std::iter::from_fn(|| engine.next_view_geometry(&mut cursor)).collect();
     assert_eq!(targets.len(), 3);
-    for (name, mask) in [("full", 1), ("outer", 0b1001), ("inner", 0b10_0001)] {
-        assert!(
-            targets.contains(&(mounted(&mut engine, &scene, name), mask)),
-            "{targets:?}"
-        );
-    }
+    let mut id = |name| mounted(&mut engine, &scene, name);
+    assert!(targets.contains(&(id("shared"), 0b01_0101)));
+    assert!(targets.contains(&(id("outer"), 0b1001)));
+    assert!(targets.contains(&(id("inner"), 0b10_0001)));
 }

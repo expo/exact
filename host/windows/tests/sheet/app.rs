@@ -78,6 +78,28 @@ fn seeded_sheet_calculates_a_table_and_navigates_without_editing() {
 }
 
 #[test]
+fn seeded_numeric_columns_align_results_but_keep_formula_sources_readable() {
+    let mut app = open("Item\tUnits\tPrice\tRevenue\nTea\t-12\t.75\t=B2*C2\n7kg\t0\t=1/0\t");
+    let right = |app: &Display<Table>, address: &str| {
+        let node = app.host.find(&format!("value-{address}")).unwrap();
+        app.host
+            .snapshot()
+            .row::<exact_scene::TextStyle>(node)
+            .is_some_and(|row| row.0.alignment == 3)
+    };
+    for address in ["B2", "C2", "D2", "B3"] {
+        assert!(right(&app, address), "number in {address}");
+    }
+    for address in ["B1", "A2", "A3", "C3"] {
+        assert!(!right(&app, address), "label or error in {address}");
+    }
+    click(&mut app, "toggle");
+    assert!(!right(&app, "D2"));
+    assert!(right(&app, "B2"));
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("=B2*C2"));
+}
+
+#[test]
 fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
     let display = open(concat!(
         "Price\tUnits\t=sum(A1:B3)\t=average(A1:B3)\t=MIN(A1:B3)\t=MAX(A1:B3)\n",
@@ -506,6 +528,54 @@ fn seeded_edit_at_end_keeps_the_cell_mounted_and_draft_independent() {
     click(&mut app, "undo");
     settle(&mut app, &rx);
     assert_eq!(app.host.text("value-F512").as_deref(), Some("6"));
+}
+
+#[test]
+fn seeded_selected_paste_requires_the_exact_shape_in_either_direction() {
+    let (mut app, rx) =
+        open_with_wake("Item\tQ\tPrice\tTotal\nTea\t2\t4\t=B2*C2\nJam\t3\t5\t=B3*C3");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let mut paste = |app: &mut Display<Table>, text: &str| {
+        let edit = draft.replace(0..draft.units(), text).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        click(app, "apply");
+    };
+    let extend = |app: &mut Display<Table>, key| {
+        let shift = Held {
+            shift: true,
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    };
+    click(&mut app, "B2");
+    extend(&mut app, "ArrowRight");
+    extend(&mut app, "ArrowDown");
+    assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+    for wrong in ["8", "8\t4", "1\t2\n3", "1\t2\n3\t4\n5\t6"] {
+        paste(&mut app, wrong);
+        assert_eq!(app.host.unanswered(), 0);
+        assert_eq!(app.host.title(), Some("Sheet"));
+        assert!(app.host.find("shape-error").is_some());
+    }
+    paste(&mut app, "7\t=3+1\n5\t6\n");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("28"));
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("30"));
+    assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+    click(&mut app, "apply");
+    assert_eq!(app.host.unanswered(), 0, "applied an unchanged block");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.title(), Some("Sheet"));
+    click(&mut app, "C3");
+    extend(&mut app, "ArrowUp");
+    extend(&mut app, "ArrowLeft");
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("28"));
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("30"));
 }
 
 #[test]
