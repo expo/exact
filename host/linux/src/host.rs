@@ -1367,13 +1367,15 @@ where
         });
     }
 
-    /// Whether `scroller` can move `by` pixels: it is not at that end of its content.
+    fn scroll_step(&self, node: u32, by: impl FnOnce(f32) -> f32) -> Option<(f32, f32)> {
+        let (clip, most) = self.port(node)?;
+        let before = self.offset(node);
+        let next = (before + by(clip.height)).clamp(0.0, most);
+        (before != next).then_some((next, most))
+    }
+
     fn room(&self, scroller: u32, by: f32) -> bool {
-        let Some((_, most)) = self.port(scroller) else {
-            return false;
-        };
-        let before = self.offset(scroller);
-        (before + by).clamp(0.0, most) != before
+        self.scroll_step(scroller, |_| by).is_some()
     }
 
     /// Move `scroller` by `by` pixels, as far as its content goes.
@@ -1396,12 +1398,8 @@ where
             if !owns || s.port.is_empty() || self.snapshot.inert(id) {
                 continue;
             }
-            if let Some((clip, most)) = self.port(id) {
-                let before = self.offset(id);
-                let next = (before + by(clip.height)).clamp(0., most);
-                if next != before {
-                    return self.scroll_to(id, next, most);
-                }
+            if let Some((next, most)) = self.scroll_step(id, &by) {
+                return self.scroll_to(id, next, most);
             }
         }
     }
