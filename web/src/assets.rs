@@ -3,8 +3,8 @@ use crate::plan::Plan;
 use exact_kernel_style::PropId;
 use exact_plan::{
     bytecode::{instructions, MAX_VALUE_DEPTH},
-    ActionsId, ArmsId, BindingKind, Code, ComponentUsesId, NodesId, Opcode, RegionKind, Stdlib,
-    StrId, TypesId, Value,
+    ActionsId, ArmsId, BindingKind, Code, ComponentUseActionsId, ComponentUsesId, HandlersId,
+    NodesId, Opcode, RegionKind, Stdlib, StrId, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -747,9 +747,8 @@ struct AssetWalker<'a, 'b> {
     plan: &'a Plan<'b>,
     slot_owners: BTreeMap<exact_plan::RegionsId, ComponentUsesId>,
     slot_writer_actions: BTreeMap<u32, Vec<u32>>,
-    action_handlers: BTreeMap<u32, Vec<(NodesId, exact_plan::HandlersId)>>,
-    action_use_frames:
-        BTreeMap<u32, Vec<(ComponentUsesId, usize, exact_plan::ComponentUseActionsId)>>,
+    action_handlers: BTreeMap<ActionsId, Vec<(NodesId, HandlersId)>>,
+    action_slots: BTreeMap<ActionsId, Vec<(ComponentUsesId, usize, ComponentUseActionsId)>>,
     def_uses: BTreeMap<exact_plan::ComponentDefsId, Vec<ComponentUsesId>>,
     action_flows: BTreeMap<u32, Option<BodyFlow>>,
     out: Vec<String>,
@@ -767,7 +766,7 @@ struct AssetWalker<'a, 'b> {
     seen_regions: BTreeSet<(u32, Option<ComponentUsesId>, Vec<u16>, CaseTransform)>,
     seen_action_params: BTreeSet<(u32, u16, Option<ComponentUsesId>, Vec<u16>, CaseTransform)>,
     #[cfg(test)]
-    handler_visits: usize,
+    visits: tests::Visits,
     queue: Vec<(
         Code,
         Option<ArmsId>,
@@ -779,11 +778,6 @@ struct AssetWalker<'a, 'b> {
 
 impl<'a, 'b> AssetWalker<'a, 'b> {
     fn new(plan: &'a Plan<'b>, seeds: &[(Code, Option<ArmsId>)]) -> Self {
-        let slot_owners = plan
-            .component_use_frames
-            .iter()
-            .filter_map(|uf| Some((plan.arm(uf.slot_arm?).region, uf.use_id)))
-            .collect();
         let mut slot_writer_actions: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (aid, action) in plan.actions.iter().enumerate() {
             if action.body.len == 0 {
@@ -816,14 +810,18 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         let mut action_handlers: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (site, node) in plan.view_nodes() {
             for hid in node.handlers.iter() {
-                let entry = action_handlers.entry(plan.handler(hid).action.0);
+                let entry = action_handlers.entry(plan.handler(hid).action);
                 entry.or_default().push((NodesId(site as u32), hid));
             }
         }
-        let mut action_use_frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut slot_owners = BTreeMap::new();
+        let mut action_slots: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for uf in &plan.component_use_frames {
+            if let Some(arm) = uf.slot_arm {
+                slot_owners.insert(plan.arm(arm).region, uf.use_id);
+            }
             for (slot_idx, act_id) in uf.action_args.iter().enumerate() {
-                let entry = action_use_frames.entry(plan.component_use_action(act_id).target.0);
+                let entry = action_slots.entry(plan.component_use_action(act_id).target);
                 entry.or_default().push((uf.use_id, slot_idx, act_id));
             }
         }
@@ -839,7 +837,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             slot_owners,
             slot_writer_actions,
             action_handlers,
-            action_use_frames,
+            action_slots,
             def_uses,
             action_flows: BTreeMap::new(),
             out: Vec::new(),
@@ -850,7 +848,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             seen_regions: BTreeSet::new(),
             seen_action_params: BTreeSet::new(),
             #[cfg(test)]
-            handler_visits: 0,
+            visits: tests::Visits::default(),
             queue: seeds
                 .iter()
                 .map(|&(code, arm)| (code, arm, None, Vec::new(), CaseTransform::Identity))
@@ -913,15 +911,11 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             {
                 continue;
             }
-            let handlers = self
-                .action_handlers
-                .get(&aid.0)
-                .map_or(&[][..], Vec::as_slice);
-            #[cfg(test)]
-            {
-                self.handler_visits += handlers.len();
-            }
-            for &(site, hid) in handlers {
+            for &(site, hid) in self.action_handlers.get(&aid).into_iter().flatten() {
+                #[cfg(test)]
+                {
+                    self.visits.handlers += 1;
+                }
                 if let Some(arg) = self.plan.handler(hid).args.iter().nth(pidx as usize) {
                     self.queue.push((
                         self.plan.arg(arg).expr,
@@ -932,32 +926,28 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     ));
                 }
             }
-            let frames = self
-                .action_use_frames
-                .get(&aid.0)
-                .map_or(&[][..], Vec::as_slice);
-            for &(use_id, slot_idx, act_id) in frames {
-                let u = self.plan.component_use(use_id);
-                let use_arm = self.enclosing_use_arm(u.parent, u.arm);
-                let df = self.plan.def_frame(u.def);
-                let ua = self.plan.component_use_action(act_id);
-                let curried = ua.curried.len as u16;
-                if pidx < curried {
-                    if let Some(arg) = ua.curried.iter().nth(pidx as usize) {
-                        self.queue.push((
-                            self.plan.arg(arg).expr,
-                            use_arm,
-                            None,
-                            path.to_vec(),
-                            case,
-                        ));
-                    }
-                } else if let Some(prop_action) =
-                    df.and_then(|df| df.action_props.iter().nth(slot_idx))
+            for &(use_id, slot_idx, act_id) in self.action_slots.get(&aid).into_iter().flatten() {
+                #[cfg(test)]
                 {
-                    // Scope the forwarded prop_action back to `use_id` so value props
-                    // read inside that component's handler only resolve against this use.
-                    pending.push((prop_action, pidx - curried, Some(use_id)));
+                    self.visits.action_slots += 1;
+                }
+                let u = self.plan.component_use(use_id);
+                let ua = self.plan.component_use_action(act_id);
+                if let Some(arg) = ua.curried.iter().nth(pidx as usize) {
+                    self.queue.push((
+                        self.plan.arg(arg).expr,
+                        self.enclosing_use_arm(u.parent, u.arm),
+                        None,
+                        path.to_vec(),
+                        case,
+                    ));
+                } else if let Some(prop_action) = self
+                    .plan
+                    .def_frame(u.def)
+                    .and_then(|df| df.action_props.iter().nth(slot_idx))
+                {
+                    // A forwarded handler reads the value props of this use alone.
+                    pending.push((prop_action, pidx - ua.curried.len as u16, Some(use_id)));
                 }
             }
         }
@@ -991,7 +981,15 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                     {
                         continue;
                     }
-                    if let Some(uid) = scoped_use {
+                    let uses = match &scoped_use {
+                        Some(uid) => std::slice::from_ref(uid),
+                        None => self.def_uses.get(&def_id).map_or(&[][..], Vec::as_slice),
+                    };
+                    for &uid in uses {
+                        #[cfg(test)]
+                        {
+                            self.visits.uses += 1;
+                        }
                         let u = self.plan.component_use(uid);
                         if let Some(arg) = u.args.iter().nth(prop_idx as usize) {
                             self.queue.push((
@@ -1001,19 +999,6 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
                                 sub_path.clone(),
                                 *sub_case,
                             ));
-                        }
-                    } else {
-                        for &uid in self.def_uses.get(&def_id).map_or(&[][..], Vec::as_slice) {
-                            let u = self.plan.component_use(uid);
-                            if let Some(arg) = u.args.iter().nth(prop_idx as usize) {
-                                self.queue.push((
-                                    self.plan.arg(arg).expr,
-                                    self.enclosing_use_arm(u.parent, u.arm),
-                                    None,
-                                    sub_path.clone(),
-                                    *sub_case,
-                                ));
-                            }
                         }
                     }
                 } else {
@@ -1122,7 +1107,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
         }
     }
 
-    fn run(mut self) -> Vec<String> {
+    fn run(&mut self) -> Vec<String> {
         while let Some((code, arm, use_ctx, path, case)) = self.queue.pop() {
             if code.len == 0
                 || !self
@@ -1136,7 +1121,7 @@ impl<'a, 'b> AssetWalker<'a, 'b> {
             };
             self.follow(&body_flow.returned, arm, use_ctx, &path, case);
         }
-        self.out
+        std::mem::take(&mut self.out)
     }
 }
 
