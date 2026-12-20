@@ -140,9 +140,11 @@ Without one of the two, a reviewer refuses the change.
 - **One TypeScript data actor per session and login** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  declared source in ordinary iOS and macOS apps. Only the runtime is
-  implemented. New globals, durable state, streaming and heap migration
-  remain deferred.
+  declared source in ordinary standalone iOS and macOS development apps.
+  The Apple worker retains its realm from first use until the session,
+  login or code changes. Release builds await ratification and physical
+  iPhone qualification. New globals, durable state, streaming and heap
+  migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

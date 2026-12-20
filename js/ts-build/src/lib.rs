@@ -273,6 +273,16 @@ pub fn app_bytecode(
     expected_sources: &[String],
     mode: BuildMode,
 ) -> Result<Vec<u8>, String> {
+    compile_module_bytes(app, contract_dts, expected_sources, mode, false)
+}
+
+fn compile_module_bytes(
+    app: &Path,
+    contract_dts: &str,
+    expected_sources: &[String],
+    mode: BuildMode,
+    actor: bool,
+) -> Result<Vec<u8>, String> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
     let request = BuildRequest {
         app_dir: &app,
@@ -284,7 +294,13 @@ pub fn app_bytecode(
         mode,
     };
     build_with_hoisted_packages(&request)
-        .and_then(|bundle| compile_to_ibc(&bundle))
+        .and_then(|bundle| {
+            if actor {
+                exact_js_admit::check_actor_globals(&bundle.bundle_mjs)
+                    .map_err(|why| BuildError::new("contract-ts-admission", why))?;
+            }
+            compile_to_ibc(&bundle)
+        })
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 

@@ -122,14 +122,13 @@ pub(crate) fn classify_and_compile(
     }
     let manifest = contract::Manifest::read(req.app_dir)
         .map_err(|e| StampError::new("stamp.manifest-invalid", format!("invalid app.json: {e}")))?;
+    manifest
+        .admit_data_actor(false, true)
+        .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
     let compiled =
         contract::compile_path_ported_for_target(&contract_path, "ios").map_err(|errors| {
-            let messages = errors
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let messages = contract::format_compile_errors(&errors);
             StampError::new(
                 "stamp.compile-failed",
                 format!("Contract compile failed: {messages}"),

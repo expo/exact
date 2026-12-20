@@ -4,7 +4,7 @@ An app's `app.ts` holds functions that Contract calls by name, for work that is 
 
 By default, a function in `app.ts` computes its answer from its arguments or awaits an operation from an [app-owned module](../../@main/modules/AUTHORING.md). For a network request, declare a `source` in Contract (see [Data on the web](../../@main/web/DATA.md)).
 
-This guide covers that default. For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
+This guide covers that default and [session state on Apple platforms](#share-typescript-state-across-calls). For browser APIs, shared module state or dynamic imports on the web, see [Trusted browser sources](../../@main/web/DATA.md#trusted-browser-sources). With `"modules": ["app-sources"]` in `app.json` and no `modules/web` directory, the web build uses the TypeScript tools to bundle `app.ts` with the page's full privileges.
 
 ## Export a function
 
@@ -153,9 +153,35 @@ An `async` function works on every host. On the web, iOS, macOS and Android, an 
 
 No host gives `app.ts` a timer or a `fetch` request to wait for. In ibex, any promise other than an app-owned module call must settle before the call returns, from work the call itself does. A promise still waiting at the end of the call fails with the code `"error"`.
 
+## Share TypeScript state across calls
+
+In a standalone iOS or macOS development app, one named source can keep a client in memory for one session and login. Add this field to `app.json` and call `countCalls` from Contract as usual.
+
+```json
+{
+  "dataActor": { "scope": "session-login", "sources": ["countCalls"] }
+}
+```
+
+```ts
+let count = 0
+
+export function countCalls(step: number): number {
+  return ++count
+}
+```
+
+For example, bind `resource calls = countCalls(step) as shape number else empty()` and increment `step` on each press. The first result is 1 and the next two are 2 and 3. Only this export keeps its module state. Every other source starts fresh on each call.
+
+Use the same pattern to share a pending write or a token refresh. Await an operation from an app-owned module and keep credentials in that module. The actor cannot use fetch, sockets or timers. It returns one answer per call. Save anything you need after a restart separately.
+
+On sign-out, reset navigation with `nav = reset(nav, path("home"))`, using your own route name. The next call starts fresh. Closing the session, reloading code, installing an update or rolling back also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
+
+Run `exact check ios` or `exact check macos` first. Build with `exact-apple-tool build simulator development --app app.contract` or `exact build macos`. Release builds, shared development hosts (including `exact build ios`), account apps, web, Android and `render=build` do not support this field.
+
 ## Keep a client for one iOS session
 
-Each call to a named source starts with fresh module state in ibex. To share a store, pending writes or a token refresh across calls, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
+For a release app or a client that publishes a stream to Contract, keep the client in an instance property of an [app-owned Swift module](../../@main/modules/AUTHORING.md). Exact creates one instance per session on first use. A second session starts fresh, even in the same process.
 
 The [iOS account host](sign-in.md#keep-records-per-account) cannot run app bytecode. If your app uses `exactAccount()`, it cannot call the TypeScript function below.
 
@@ -304,7 +330,7 @@ ibex gives a call two seconds to run, with a [fresh deadline after a local opera
 
 ## Check your code
 
-`exact check web`, `exact check macos` and `exact check linux` compile `app.ts`. For named sources, `exact check ios`, `exact check android` and `exact check --strict` check the form of the `grants` export and flag `sqlite.open` without compiling TypeScript. Run the target build to check the full module.
+`exact check web`, `exact check macos` and `exact check linux` compile `app.ts`. With `dataActor`, `exact check ios` also compiles `app.ts`. For ordinary named sources, `exact check ios`, `exact check android` and `exact check --strict` check the form of the `grants` export and flag `sqlite.open` without compiling TypeScript. Run the target build to check the full module.
 
 [Install the TypeScript tools](start.md#typescript-tools) in the cache. Exact looks for `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` under `$XDG_CACHE_HOME` and then `$HOME/.cache`. If you set `EXACT_TS_TOOLS_DIR`, Exact looks only there for esbuild and TypeScript. Android then needs `bin/exact-ts-build` in the same directory.
 

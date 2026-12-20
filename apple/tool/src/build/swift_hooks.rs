@@ -398,6 +398,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub data_actor: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -1086,6 +1087,7 @@ impl SwiftHooks {
         super::native_views::calls::pump(
             self.app_modules,
             self.ibex_carrier,
+            self.data_actor,
             self.native_views,
             self.hatches,
             out,

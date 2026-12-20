@@ -54,6 +54,7 @@ pub(super) struct Selected {
     worlds: bool,
     gestures: bool,
     ibex_carrier: bool,
+    pub(super) data_actor: Option<String>,
     worker_haptics: bool,
     pub(super) delivery_check: bool,
     pub(super) clipboard_writer: bool,
@@ -285,6 +286,7 @@ impl Selected {
         }
         let screen = self.wakelock || self.orientationlock;
         if !self.audio
+            && self.data_actor.is_none()
             && !local
             && !hatches
             && !self.clipboard_writer
@@ -655,6 +657,7 @@ impl Selected {
             tier2_stress_lab: self.has_tier2_stress_lab(),
             host_requires_std,
             ibex_carrier: self.ibex_carrier,
+            data_actor: self.data_actor.clone(),
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
             worker_haptics: self.worker_haptics,
@@ -826,7 +829,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     } else if plan.app_module_views {
         features.push(session_feature("app-module-views"));
     }
-    if plan.ibex_carrier {
+    if let Some(name) = &plan.data_actor {
+        features.push(session_feature("data-actor"));
+        args.extend([
+            "--config".into(),
+            format!("env.EXACT_DATA_ACTOR.value={name:?}"),
+            "--config".into(),
+            "env.EXACT_DATA_ACTOR.force=true".into(),
+        ]);
+    } else if plan.ibex_carrier {
         features.push(session_feature("ibex-carrier"));
     }
     if plan.clipboard_writer {
@@ -1033,6 +1044,7 @@ pub struct CoreArchivePlan {
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
     pub ibex_carrier: bool,
+    pub data_actor: Option<String>,
     pub app_modules: bool,
     pub app_module_views: bool,
     pub worker_haptics: bool,

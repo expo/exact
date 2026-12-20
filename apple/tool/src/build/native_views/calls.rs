@@ -265,7 +265,14 @@ import Foundation
 
 pub const VIEW_ONLY_ACK:&str = "@MainActor func completeModuleCommands(_ view: SessionView, _ accepted: Bool) { AppModuleHost.attached(to: view)?.applied(accepted) }\n";
 
-pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mut String) {
+pub(crate) fn pump(
+    modules: bool,
+    js: bool,
+    actor: bool,
+    views: bool,
+    hatches: bool,
+    out: &mut String,
+) {
     if modules || views {
         out.push_str(super::NAVIGATION_ITEM_HOOK);
     }
@@ -281,7 +288,10 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
         out.push_str(super::HATCH_HOOKS);
     }
 
-    match (modules,js) {
+    if actor && !modules {
+        out.push_str("extension SessionView { func pumpAppModules() {} }\n");
+    }
+    match (modules || actor,js) {
         (true,true) => out.push_str(r#"
 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {
   guard let session = view.session else { return false }

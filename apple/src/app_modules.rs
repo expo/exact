@@ -9,7 +9,19 @@ use exact_plan::{Plan, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-type Completion = Box<dyn FnOnce(Option<Result<Vec<u8>, String>>) + Send>;
+pub(crate) struct Completion {
+    #[cfg(feature = "data-actor")]
+    pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
+    pub(crate) send: Box<dyn FnOnce(Option<Result<Vec<u8>, String>>) + Send>,
+}
+
+fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
+    #[cfg(feature = "data-actor")]
+    if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
+        return lease.live(engine);
+    }
+    engine.accepts_reply(cap)
+}
 
 #[cfg(feature = "ibex-carrier")]
 pub(crate) struct Nested<C> {
@@ -28,7 +40,7 @@ struct Live<C> {
 impl<C> Drop for Live<C> {
     fn drop(&mut self) {
         if let Some(finish) = self.complete.take() {
-            finish(None);
+            (finish.send)(None);
         }
     }
 }
@@ -159,7 +171,7 @@ impl Pending<Ticket> {
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
         let mut changes = Vec::new();
         self.live.retain(|ticket, request| {
-            let live = engine.accepts_reply(&request.capability);
+            let live = live(engine, &request.capability, request.complete.as_ref());
             if !live {
                 changes.push(Notice::Cancel(*ticket));
             }
@@ -190,7 +202,7 @@ impl Pending<Ticket> {
                     && plan.str(m.declared) == nested.request.operation
                     && nested.request.package.starts_with("local/")
             }) else {
-                (nested.complete)(Some(Err("unlinked app operation".into())));
+                (nested.complete.send)(Some(Err("unlinked app operation".into())));
                 continue;
             };
             ready.push((
@@ -207,9 +219,9 @@ impl Pending<Ticket> {
         }
         let mut rejections = vec![];
         for (capability, row, bytes, complete, gesture) in ready {
-            if !engine.accepts_reply(&capability) {
+            if !live(engine, &capability, complete.as_ref()) {
                 if let Some(finish) = complete {
-                    finish(None);
+                    (finish.send)(None);
                 }
                 continue;
             }
@@ -219,7 +231,7 @@ impl Pending<Ticket> {
                 Ok(result) => result,
                 Err(message) => {
                     if let Some(finish) = complete {
-                        finish(Some(Err(message)));
+                        (finish.send)(Some(Err(message)));
                     } else {
                         rejections.push((capability, message));
                     }
@@ -290,7 +302,7 @@ impl Pending<Ticket> {
         let Some(mut request) = self.live.remove(&ticket) else {
             return Verdict::Dropped;
         };
-        if !engine.accepts_reply(&request.capability) {
+        if !live(engine, &request.capability, request.complete.as_ref()) {
             return Verdict::Dropped;
         }
         let reply = if !success {
@@ -306,7 +318,7 @@ impl Pending<Ticket> {
         };
         if let Some(finish) = request.complete.take() {
             if let Reply::Called(value) = reply {
-                finish(Some(value.map_err(|e| e.message)));
+                (finish.send)(Some(value.map_err(|e| e.message)));
             }
             return Verdict::Idle;
         }
@@ -354,10 +366,13 @@ pub unsafe extern "C" fn exact_app_modules_live(raw: *mut c_void, ticket: u64) -
     let Some(request) = session.modules.as_ref().and_then(|p| p.live.get(&ticket)) else {
         return false;
     };
-    session
-        .engine
-        .as_ref()
-        .is_some_and(|loaded| loaded.engine.accepts_reply(&request.capability))
+    session.engine.as_ref().is_some_and(|loaded| {
+        live(
+            &loaded.engine,
+            &request.capability,
+            request.complete.as_ref(),
+        )
+    })
 }
 
 /// # Safety

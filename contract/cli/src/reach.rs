@@ -42,6 +42,30 @@ pub(crate) fn from_manifest(
     if !manifest.declared {
         return Ok(());
     }
+    if let Some(name) = manifest.data_actor() {
+        let error = |message: String| {
+            let mut errors = refused("app-manifest", format!("/dataActor: {message}"));
+            errors[0].file = Some(app_root.join("app.json").into());
+            errors
+        };
+        manifest
+            .admit_data_actor(file.collections().is_empty(), true)
+            .map_err(error)?;
+        if plan
+            .routes
+            .iter()
+            .any(|r| r.render == exact_plan::RenderPolicy::Build)
+        {
+            return Err(error("Remove dataActor or use runtime rendering. A login cannot run during render=build.".into()));
+        }
+        if !exact_core_plan::app_source_names(plan).any(|s| s == name)
+            || !app_root.join("app.ts").is_file()
+        {
+            return Err(error(format!(
+                "Declare `{name}` as an app source in Contract and export it from app.ts."
+            )));
+        }
+    }
     if !plan.app_id.is_empty() && plan.app_id != manifest.id {
         return Err(refused(
             "app-identity",

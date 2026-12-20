@@ -65,8 +65,22 @@ pub fn compile(
             sources.join(", ")
         ));
     }
+    let manifest = contract::Manifest::read(dir)?;
+    if let Some(name) = manifest.data_actor() {
+        if !sources.iter().any(|s| s == name) {
+            return Err(format!(
+                "Remove `{name}` from host.macos.storeSources to run it as dataActor."
+            ));
+        }
+    }
     let declarations = contract::typescript_exporting(plan, None, &config.store_sources)?;
-    let bytes = calls::compile(dir, &declarations, &sources, release)?;
+    let bytes = calls::compile_app(
+        dir,
+        &declarations,
+        &sources,
+        release,
+        manifest.data_actor().is_some(),
+    )?;
     Ok((!sources.is_empty()).then_some(bytes))
 }
 

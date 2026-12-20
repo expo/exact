@@ -108,17 +108,32 @@ impl Runtime {
 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
 mod modules;
 
+#[cfg(feature = "data-actor")]
+pub(crate) mod actor;
+
+struct Output {
+    answers: Answers,
+    #[cfg(feature = "data-actor")]
+    epoch: u64,
+}
+
 enum Request {
+    #[cfg(feature = "data-actor")]
+    Reset(actor::Login),
+    #[cfg(feature = "data-actor")]
+    Close,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     Complete(modules::Completion),
-    Calls(Batch),
+    Calls(Batch, #[cfg(feature = "data-actor")] actor::Lease),
     #[cfg(exact_mac_store)]
     Discard(Wake),
 }
 
 struct Worker {
     requests: mpsc::Sender<Request>,
-    replies: mpsc::Receiver<Answers>,
+    replies: mpsc::Receiver<Output>,
+    #[cfg(feature = "data-actor")]
+    login: actor::Login,
     waiting: usize,
     #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
     nested: mpsc::Receiver<modules::Dispatch>,
@@ -135,22 +150,51 @@ impl Worker {
         let (send, replies) = mpsc::channel();
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         let (dispatch, nested) = mpsc::channel();
+        #[cfg(feature = "data-actor")]
+        let login = actor::Login::default();
+        #[cfg(feature = "data-actor")]
+        let initial = login.clone();
         thread::Builder::new()
             .name("exact.mac.calls".into())
             .spawn(move || {
+                #[cfg(feature = "data-actor")]
+                let Ok(actor) = actor::Actor::new(
+                    option_env!("EXACT_DATA_ACTOR").unwrap_or(""),
+                    initial,
+                    &bytecode,
+                ) else {
+                    wake.post(true);
+                    return;
+                };
                 let mut runtime = Runtime::open(&plan, bytecode, library);
                 drop(plan);
                 #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
-                let mut jobs = modules::Jobs::new(dispatch);
+                let mut jobs = modules::Jobs::new(
+                    dispatch,
+                    #[cfg(feature = "data-actor")]
+                    actor,
+                );
                 #[cfg(feature = "ibex-carrier")]
                 if runtime.ibex.is_err() {
                     wake.post(true);
                 }
                 for request in receive {
+                    #[cfg(feature = "data-actor")]
+                    let epoch = jobs.actor.login.epoch;
                     let answers = match request {
+                        #[cfg(feature = "data-actor")]
+                        Request::Reset(login) => jobs.actor.reset(login),
+                        #[cfg(feature = "data-actor")]
+                        Request::Close => break,
                         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
                         Request::Complete(done) => jobs.complete(done),
-                        #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+                        #[cfg(feature = "data-actor")]
+                        Request::Calls(batch, lease) => jobs.start(&mut runtime, batch, lease),
+                        #[cfg(all(
+                            feature = "app-modules",
+                            feature = "ibex-carrier",
+                            not(feature = "data-actor")
+                        ))]
                         Request::Calls(batch) => jobs.start(&mut runtime, batch),
                         #[cfg(not(all(feature = "app-modules", feature = "ibex-carrier")))]
                         Request::Calls(batch) => batch
@@ -166,10 +210,23 @@ impl Worker {
                             continue;
                         }
                     };
-                    if !answers.is_empty() && send.send(answers).is_err() {
+                    if !answers.is_empty()
+                        && send
+                            .send(Output {
+                                answers,
+                                #[cfg(feature = "data-actor")]
+                                epoch,
+                            })
+                            .is_err()
+                    {
                         break;
                     }
                     wake.post(false);
+                }
+                #[cfg(feature = "data-actor")]
+                {
+                    jobs.actor.vm.begin_shutdown();
+                    drop(jobs.actor.answers());
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -177,6 +234,8 @@ impl Worker {
             requests,
             replies,
             waiting: 0,
+            #[cfg(feature = "data-actor")]
+            login,
             #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
             nested,
         })
@@ -189,8 +248,13 @@ impl Worker {
         let mut answers = Vec::new();
         while self.waiting != 0 {
             match self.replies.try_recv() {
-                Ok(replies) => {
+                Ok(output) => {
+                    let replies = output.answers;
                     self.waiting -= replies.len();
+                    #[cfg(feature = "data-actor")]
+                    if self.login.epoch != output.epoch {
+                        continue;
+                    }
                     if answers.is_empty() {
                         answers = replies;
                     } else {
@@ -211,7 +275,11 @@ impl Worker {
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
-                .send(Request::Calls(calls))
+                .send(Request::Calls(
+                    calls,
+                    #[cfg(feature = "data-actor")]
+                    self.login.capture(),
+                ))
                 .map_err(|_| "Mac app worker closed")?;
         }
         Ok(())
@@ -225,6 +293,18 @@ impl Worker {
     }
 
     fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+        #[cfg(feature = "data-actor")]
+        {
+            let engine = &mut session.engine()?.engine;
+            engine.sync_auth_fence();
+            let epoch = engine.seen_auth_epoch();
+            if epoch != self.login.epoch {
+                self.login.advance(epoch);
+                self.requests
+                    .send(Request::Reset(self.login.clone()))
+                    .map_err(|_| "actor worker closed")?;
+            }
+        }
         #[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
         for work in self.drain_nested() {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
@@ -422,3 +502,15 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
         drop(Box::from_raw(raw.cast::<Worker>()));
     }
 }
+
+#[cfg(feature = "data-actor")]
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.login.invalidate();
+        // Provider callbacks can still own senders after the window closes.
+        let _ = self.requests.send(Request::Close);
+    }
+}
+
+#[cfg(all(test, feature = "data-actor"))]
+mod actor_tests;

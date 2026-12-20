@@ -32,6 +32,16 @@ pub fn compile(
     sources: &[String],
     release: bool,
 ) -> Result<Vec<u8>, String> {
+    compile_app(dir, declarations, sources, release, false)
+}
+
+pub fn compile_app(
+    dir: &Path,
+    declarations: &str,
+    sources: &[String],
+    release: bool,
+    actor: bool,
+) -> Result<Vec<u8>, String> {
     let mode = if release {
         BuildMode::Release
     } else {
@@ -39,17 +49,5 @@ pub fn compile(
             skip_typecheck: false,
         }
     };
-    let app = dir.canonicalize().map_err(|e| e.to_string())?;
-    let request = BuildRequest {
-        app_dir: &app,
-        entry_file: "app.ts",
-        contract_dts: declarations,
-        expected_sources: sources,
-        dep_root: None,
-        grants: Default::default(),
-        mode,
-    };
-    build_with_hoisted_packages(&request)
-        .and_then(|built| compile_to_ibc(&built))
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+    compile_module_bytes(dir, declarations, sources, mode, actor)
 }

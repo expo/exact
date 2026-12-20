@@ -173,7 +173,12 @@ pub(super) fn check_source(
     let mut target_findings = Vec::new();
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
-    let admission_plan = host.and_then(|host| {
+    let actor_only = host.is_none()
+        && report.ok
+        && path.parent().is_some_and(|dir| {
+            contract::Manifest::read(dir).is_ok_and(|m| m.data_actor().is_some())
+        });
+    let admission_plan = host.or(actor_only.then_some("ios")).and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
         let blocks_admission = |d: &contract::CheckDiagnostic| {
@@ -193,6 +198,12 @@ pub(super) fn check_source(
             return None;
         }
         match session.check_target(&path, request.host, &mut report.files) {
+            Ok(Ordinary(plan, map)) if actor_only => {
+                if let Err(why) = exact_apple_tool::build::check_data_actor(&plan, &map) {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+                }
+                None
+            }
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
                     Ok(plan) => Some((host, plan, map, false)),
@@ -369,6 +380,9 @@ pub(super) fn check_source(
         let engine_admitted = gaps.is_none() && !findings.iter().any(is_error);
         let mut ios_refusals = Vec::new();
         if host == "ios" {
+            if let Err(why) = exact_apple_tool::build::check_data_actor(&plan, map) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+            }
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());

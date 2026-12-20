@@ -396,7 +396,7 @@ pub(super) fn compile_and_link(
     } else {
         bridge.into()
     };
-    if ctx.own.packages.calls {
+    if ctx.own.packages.calls || ctx.own.data_actor.is_some() {
         bridge.push_str(native_views::calls::HEADER);
         if ctx.hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);

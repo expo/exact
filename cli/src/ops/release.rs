@@ -575,6 +575,26 @@ fn build_target(request: &Request) -> Outcome {
     if request.string("store-input").is_some() || request.string("expect").is_some() {
         return store::export(request, platform, profile);
     }
+    let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    let declared = match &manifest {
+        Ok(m) => m.data_actor().is_some(),
+        Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
+    };
+    if declared {
+        let check = super::check::check_source(request, "app.contract", false, None);
+        if exact_op::Verdict::of(&check.findings, request.flag("strict")) != exact_op::Verdict::Pass
+        {
+            return Outcome::refused(check.findings);
+        }
+        if let Ok(m) = manifest {
+            // Development iOS builds stamp a shared host. Standalone apps link locally.
+            let standalone =
+                platform == ReleasePlatform::Macos || (platform == ReleasePlatform::Ios && release);
+            if let Err(why) = m.admit_data_actor(standalone, !release) {
+                return source_finding(host_str, why);
+            }
+        }
+    }
     if platform == ReleasePlatform::Web {
         return build_web(request, profile, release);
     }

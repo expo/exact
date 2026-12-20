@@ -75,6 +75,28 @@ fn read_manifest(
 }
 
 impl Manifest {
+    /// The manifest schema fixes the lifetime and admits exactly one name.
+    pub fn data_actor(&self) -> Option<&str> {
+        self.json["dataActor"]["sources"][0].as_str()
+    }
+
+    /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
+    pub fn admit_data_actor(
+        &self,
+        standalone_apple: bool,
+        development: bool,
+    ) -> Result<(), String> {
+        if self.data_actor().is_some() {
+            if !standalone_apple {
+                return Err("app.json/dataActor requires a standalone iOS or macOS app. Remove dataActor for other hosts.".into());
+            }
+            if !development {
+                return Err("app.json/dataActor requires a development build pending device qualification. Remove dataActor for release.".into());
+            }
+        }
+        Ok(())
+    }
+
     /// App-owned packages linked ahead of use in the primary executable.
     pub(crate) fn linked_locals(&self) -> impl Iterator<Item = &str> {
         self.json["link"]

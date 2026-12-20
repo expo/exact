@@ -546,7 +546,10 @@ where
             },
             &mut writes,
         );
-        if broadcast && verdict == Verdict::Accepted && !self.plan.route_guards.is_empty() {
+        if broadcast
+            && verdict == Verdict::Accepted
+            && (cfg!(feature = "login-reset") || !self.plan.route_guards.is_empty())
+        {
             #[cfg(not(exact_core_no_std))]
             Self::discard_android_urls(self.session.as_mut(), &mut self.window);
             self.broadcast_auth_fence_if_attached();

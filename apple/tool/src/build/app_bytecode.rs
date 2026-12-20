@@ -1,6 +1,6 @@
 use contract::SourceMap;
 use exact_diag::{Applicability, Diagnostic, Fix, Range};
-use exact_js_ts_build::{app_bytecode, BuildMode};
+use exact_js_ts_build::calls;
 use exact_plan::Plan;
 use std::{fs, path::Path};
 
@@ -60,14 +60,11 @@ pub(super) fn resolve(
             .ok_or("missing TypeScript declarations for app.ts")?;
         let expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        let mode = if development {
-            BuildMode::Development {
-                skip_typecheck: false,
-            }
-        } else {
-            BuildMode::Release
-        };
-        return app_bytecode(dir, &declarations.text, &expected, mode).map(Some);
+        let actor = map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| m.data_actor().is_some());
+        return calls::compile_app(dir, &declarations.text, &expected, !development, actor)
+            .map(Some);
     }
     if !authored && sidecar.is_file() {
         return fs::read(&sidecar)

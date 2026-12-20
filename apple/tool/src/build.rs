@@ -107,6 +107,20 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
+
+/// Check the actor and its ordinary siblings with the same TypeScript compiler as the build.
+pub fn check_data_actor(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> std::result::Result<(), String> {
+    if map
+        .admitted_manifest()
+        .is_some_and(|(m, _)| m.data_actor().is_some())
+    {
+        app_bytecode::resolve(map.compiled_app_root(), plan, map, true, false)?;
+    }
+    Ok(())
+}
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -266,6 +280,17 @@ fn build_at(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        manifest
+            .admit_data_actor(
+                resident.is_none()
+                    && !own.is_shared_host()
+                    && selected_canvas.is_none()
+                    && app_worlds.is_empty()
+                    && !crate::selection::app_drawers_requested(&compiled.0, app_dir, compile_only),
+                development,
+            )
+            .map_err(|why| Failure::finding(why, &fix))?;
+        own.data_actor = manifest.data_actor().map(str::to_owned);
         let bytes = compiled.0.encode();
         if origin.is_none() {
             app_bytecode = app_bytecode::resolve(
@@ -809,6 +834,7 @@ fn build_at(
             resident: resident.is_some(),
             development,
             ibex_carrier,
+            data_actor: own.data_actor.is_some(),
             gestures,
             layout_pan,
             gesture_commits,
