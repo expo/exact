@@ -456,6 +456,15 @@ pub(crate) fn publish_recorded(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn appending_tab_keys_does_not_double_a_large_document() {
+        let size = 256 * 1024;
+        let mut html = vec![b'x'; size];
+        crate::tab_keys::emit(&mut html, None, crate::tab_keys::Script::Tabs);
+        html.extend_from_slice(super::DOCUMENT_END.as_bytes());
+        assert!(html.capacity() < 2 * size);
+    }
+
+    #[test]
     fn development_documents_share_one_large_inspector_table() {
         let mut source = String::from(
             "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n\
