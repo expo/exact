@@ -448,7 +448,7 @@ pub type ShaperAttachHook =
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
-    #[cfg(exact_mac_markdown)]
+    #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
     pub viewport_points: Option<[f32; 2]>,
@@ -478,7 +478,7 @@ impl From<u64> for SessionInputs {
     fn from(id: u64) -> Self {
         Self {
             id,
-            #[cfg(exact_mac_markdown)]
+            #[cfg(exact_markdown_runs)]
             markdown_runs: None,
             viewport_points: None,
             insets: [0; 4],
@@ -523,7 +523,7 @@ impl SessionInputs {
         let mut result = CoreSession::with_borders(self.id, borders);
         result.layout.link(self.column, styles);
         result.layout.body = self.body;
-        #[cfg(exact_mac_markdown)]
+        #[cfg(exact_markdown_runs)]
         {
             result.layout.markdown_runs = self.markdown_runs;
         }
@@ -885,8 +885,11 @@ impl Turn<'_> {
         })
     }
     /// The source stays available for bindings when a label switches markup.
-    #[cfg(not(exact_mac_markdown))]
     pub fn set_markdown(&mut self, id: SlotId, enabled: bool) -> Result<(), CoreFault> {
+        #[cfg(exact_markdown_runs)]
+        if self.session.layout.markdown_runs.is_some() {
+            return self.set_markdown_runs(id, enabled);
+        }
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
                 s.layout.needs_flush |= driver.set_markdown(id, enabled)?;
@@ -974,12 +977,11 @@ impl Turn<'_> {
     pub fn set_view_regions(
         &mut self,
         id: SlotId,
-        generation: u32,
-        bands: Option<[[i32; 4]; 4]>,
+        report: driver::ViewReport,
     ) -> Result<(), CoreFault> {
         self.stage(|s| {
             if let Some(driver) = s.layout_links.driver.as_mut() {
-                driver.set_view_regions(id, generation, bands);
+                driver.set_view_regions(id, report);
                 s.layout.needs_flush = true;
             }
             Ok(())

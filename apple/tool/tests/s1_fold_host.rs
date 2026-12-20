@@ -292,6 +292,7 @@ struct ProbeEntry {
   (host.subviews.first { $0 is SessionView } as? SessionView)?.observed
 }
 @MainActor func usesOwnerKeyboard(_ view: SessionView) -> Bool { true }
+@MainActor func usesDocumentRegions(_ view: SessionView) -> Bool { true }
 @MainActor func usesOwnerRegions(_ view: SessionView) -> Bool { true }
 @MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool { route == 1 }
 func bindLinkDestination(_: SessionView, _: UIView) {}

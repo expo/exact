@@ -1,5 +1,6 @@
 //! Fixed declarations are shared by every mount of their plan node. An operation names
 //! its reader directly, so a product links only the readers its declarations use.
+use crate::sites::node_bindings;
 use crate::{Declaration, StyleLink};
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
@@ -166,9 +167,9 @@ pub struct PaintInputs<'a> {
     pub opacity: Option<f32>,
     pub fill: Option<VectorColor>,
     pub stroke: Option<VectorColor>,
-    /// Radius, stroke width and stroke opacity on an individual shape.
+    /// Radius, stroke width, stroke opacity, cx, cy, x, y, rx and ry, in field order.
     #[cfg(any(not(exact_core_product), exact_vectors))]
-    pub vector_metrics: [f32; 3],
+    pub vector_metrics: [f32; 9],
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
@@ -536,7 +537,7 @@ impl Op {
             Declaration::Paint(op) => {
                 let mut detail = match op.field {
                     #[cfg(any(not(exact_core_product), exact_vectors))]
-                    F::VectorMetric(i) if i < 3 => [u32::from(i), 0],
+                    F::VectorMetric(i) if i < 9 => [u32::from(i), 0],
                     F::Border(i) | F::Corner(i) if i < 4 => [u32::from(i), 0],
                     F::VectorMetric(_)
                     | F::Border(_)
@@ -1250,12 +1251,7 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         return 1;
     }
     let winners = &mut cache.winners;
-    for b in node
-        .bindings
-        .iter()
-        .map(|id| p.binding(id))
-        .filter(|&b| is_paint_style::<ROWS>(b))
-    {
+    for b in node_bindings(p, &node).filter(|&b| is_paint_style::<ROWS>(b)) {
         let key = binding_key(&b);
         // A fixed transition list supersedes earlier choices in the declaration's policy.
         if b.id == crate::vocab::StyleId::Transition as u16

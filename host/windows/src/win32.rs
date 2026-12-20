@@ -34,6 +34,8 @@ const CAPTION: u32 = WM_APP + 4;
 const WRITE: u32 = WM_APP + 2;
 #[cfg(feature = "copy-text")]
 pub(crate) mod copies;
+#[cfg(feature = "folder-drop")]
+mod incoming;
 #[cfg(feature = "player")]
 pub(super) mod playback;
 #[cfg(feature = "text-export")]
@@ -184,6 +186,8 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 }
 
 struct Port {
+    #[cfg(feature = "folder-drop")]
+    folders: Option<incoming::Folders>,
     #[cfg(feature = "player")]
     media_keys: bool,
     #[cfg(feature = "fields")]
@@ -249,6 +253,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     };
     let (tx, rx) = channel(256);
     let port = Box::new(Port {
+        #[cfg(feature = "folder-drop")]
+        folders: C::OPEN_FOLDER.map(incoming::Folders::new),
         #[cfg(feature = "player")]
         media_keys: C::MEDIA_KEYS && app.calls.audio().is_some(),
         #[cfg(feature = "fields")]
@@ -262,8 +268,14 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
     }
+    #[cfg(feature = "folder-drop")]
+    if port.folders.is_some() {
+        windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
+    }
     // A late answer must not keep the input channel connected after close.
-    let notify = cfg!(feature = "system-theme") || !C::NAMES.is_empty();
+    let notify = cfg!(feature = "system-theme")
+        || !C::NAMES.is_empty()
+        || !app.program.app.plan().fetches.is_empty();
     #[cfg(feature = "player")]
     let notify = notify || app.calls.audio().is_some();
     let notifier = notify.then(|| std::sync::Arc::new(port.tx.clone()));
@@ -332,6 +344,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    #[cfg(feature = "folder-drop")]
+    if message == WM_DROPFILES {
+        incoming::receive(hwnd, wparam, (*sender).folders.as_ref());
+        return 0;
     }
     if message == CAPTION {
         if let Some(slot) = &(*sender).targets.caption {
@@ -625,7 +642,11 @@ fn engine<C: crate::Sources>(
         let playback = audio.map(|files| {
             let slot = targets.playback.clone();
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            playback::Playback::start(scope, files, wake, publish)
+            let playback = playback::Playback::start(scope, files, wake, publish);
+            if C::VIDEO {
+                display.host.pictures_with(playback.pictures());
+            }
+            playback
         });
         scope.spawn(move || {
             let aware =
@@ -720,12 +741,21 @@ fn engine<C: crate::Sources>(
             }
             #[cfg(feature = "player")]
             if let Some(player) = &playback {
-                let mut tracks = display.host.companion().audio.values();
+                let companion = display.host.companion();
+                let mut tracks = companion.audio.values();
                 let track = tracks.next();
                 if tracks.next().is_some() {
-                    return Err("Windows supports one active audio element.".into());
+                    return Err("Windows supports one active media element.".into());
                 }
-                if let (Some(track), Some(event)) = (track, player.update(track)) {
+                let video = C::VIDEO
+                    && track.is_some_and(|t| {
+                        companion
+                            .nodes
+                            .get(&t.node)
+                            .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
+                    });
+                if let (Some(track), Some(event)) = (track, player.update(track, video, minimized))
+                {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));
                 }

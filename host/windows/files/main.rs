@@ -76,17 +76,15 @@ impl Page {
 
 impl Folder {
     fn open(path: &Path) -> Result<Self, String> {
-        let mut options = File::options();
-        options.read(true);
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows::Win32::Storage::FileSystem::{
-                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            };
-            options.custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0);
-        }
-        let root = options.open(path).map_err(|e| e.to_string())?;
+        let root = exact_fs::documents::open_local_directory(path)
+            .map_err(|e| format!("Choose a local folder without links or junctions. {e}"))?;
+        #[cfg(not(windows))]
+        let root = File::open(path).map_err(|e| e.to_string())?;
+        Self::from_root(path, root)
+    }
+
+    fn from_root(path: &Path, root: File) -> Result<Self, String> {
         if !root.metadata().map_err(|e| e.to_string())?.is_dir() {
             return Err("Choose a folder.".into());
         }
@@ -213,12 +211,7 @@ impl Folder {
     }
 
     fn picture(&self, id: &str, preview: &PicturePreview) -> Result<Value, String> {
-        let (key, width, height) = preview.publish(&self.bytes(id, 8 << 20)?)?;
-        Ok(Value::record(vec![
-            key.into(),
-            Value::Number(width as f64),
-            Value::Number(height as f64),
-        ]))
+        preview.record(&self.bytes(id, 8 << 20)?)
     }
 
     fn worker(mut self) -> Result<DirectoryCalls, String> {
@@ -229,11 +222,15 @@ impl Folder {
             .name("Directory".into())
             .spawn(move || {
                 for (request, answer) in recv {
-                    answer.give(match request {
+                    let result = match request {
                         Request::Folder(key, page) => self.read(&key, page).map(Page::value),
                         Request::Text(key) => self.text(&key).map(Value::from),
                         Request::Picture(key) => self.picture(&key, &preview),
-                    });
+                        Request::Thumbnails(keys) => {
+                            preview.thumbnails(answer.key(), &keys, |id| self.bytes(id, 8 << 20))
+                        }
+                    };
+                    answer.give(result);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -245,13 +242,16 @@ enum Request {
     Folder(String, usize),
     Text(String),
     Picture(String),
+    Thumbnails(Vec<String>),
 }
 
 struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>, PicturePreview);
 
 impl Sources for DirectoryCalls {
+    #[cfg(windows)]
+    const OPEN_FOLDER: Option<fn(&Path) -> Result<(), String>> = Some(open_window);
     const SINGLE_INPUT: bool = true;
-    const NAMES: &'static [&'static str] = &["folder", "fileText", "filePicture"];
+    const NAMES: &'static [&'static str] = &["folder", "fileText", "filePicture", "thumbnails"];
     const MANIFEST: Option<&'static str> = Some(include_str!("../../../apps/files/app.json"));
 
     fn preview(&self) -> Option<&PicturePreview> {
@@ -259,7 +259,21 @@ impl Sources for DirectoryCalls {
     }
 }
 
+impl Drop for DirectoryCalls {
+    fn drop(&mut self) {
+        self.1.cancel_thumbnails(None);
+    }
+}
+
 impl Calls for DirectoryCalls {
+    fn cancellable() -> bool {
+        true
+    }
+
+    fn cancel(&mut self, key: u64) {
+        self.1.cancel_thumbnails(Some(key));
+    }
+
     fn call(&mut self, name: &str, args: &[Value], answer: Answer) {
         let key = args.first().and_then(Value::as_str);
         let request = match (name, key, args) {
@@ -270,6 +284,17 @@ impl Calls for DirectoryCalls {
             }
             ("fileText", Some(key), [_]) => Request::Text(key.to_owned()),
             ("filePicture", Some(key), [_]) => Request::Picture(key.to_owned()),
+            ("thumbnails", _, [Value::List(ids)]) if (1..=4).contains(&ids.len()) => {
+                let Some(keys) = ids
+                    .iter()
+                    .map(|id| id.as_str().map(str::to_owned))
+                    .collect()
+                else {
+                    return answer.give(Err("Expected picture keys.".into()));
+                };
+                self.1.begin_thumbnails(answer.key());
+                Request::Thumbnails(keys)
+            }
             _ => return answer.give(Err("Invalid file or folder request.".into())),
         };
         use mpsc::TrySendError::{Disconnected, Full};
@@ -288,10 +313,51 @@ fn main() -> Result<(), String> {
 }
 
 #[cfg(windows)]
+fn open_window(path: &Path) -> Result<(), String> {
+    let root = exact_fs::documents::open_local_directory(path)
+        .map_err(|_| "Choose a local folder without links or junctions.".to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::process::Command::new(exe)
+        .args(["--folder-handle", "-"])
+        .stdin(root)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn inherited() -> Result<Folder, String> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_NAME_OPENED},
+    };
+    let handle = std::io::stdin()
+        .as_handle()
+        .try_clone_to_owned()
+        .map_err(|e| e.to_string())?;
+    let root = File::from(handle);
+    // The path only supplies the caption. Read through the selected handle.
+    let mut path = vec![0; 32768];
+    let size = unsafe {
+        GetFinalPathNameByHandleW(HANDLE(root.as_raw_handle()), &mut path, FILE_NAME_OPENED)
+    } as usize;
+    if size == 0 || size >= path.len() {
+        return Err("Cannot read the selected folder name.".into());
+    }
+    Folder::from_root(Path::new(&String::from_utf16_lossy(&path[..size])), root)
+}
+
+#[cfg(windows)]
 fn launch() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let root = match args.next() {
         Some(path) if args.len() == 0 => path.into(),
+        Some(flag)
+            if flag == "--folder-handle" && args.len() == 1 && args.next().unwrap() == "-" =>
+        {
+            return exact_windows::run_with_calls(plan()?, inherited()?.worker()?);
+        }
         Some(_) => return Err("Choose one folder at a time.".into()),
         None => match exact_windows::choose("Choose a folder to browse", None)
             .map_err(|e| e.to_string())?

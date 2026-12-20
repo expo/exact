@@ -2,6 +2,9 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
+#[path = "../document/retry.rs"]
+mod retry;
+
 fn open(text: &str) -> Display<Table> {
     open_with_wake(text).0
 }
@@ -26,6 +29,22 @@ fn settle(display: &mut Display<Table>, rx: &mpsc::Receiver<()>) {
         display.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
     }
     assert!(display.host.find("failed").is_none(), "calculation failed");
+}
+
+#[test]
+fn seeded_retry_recalculates_the_edit_and_preserves_the_draft() {
+    let app = retry::run("2\t=A1*3", 2, |app| {
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "5").unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        app.host.press(app.host.find("apply").unwrap()).unwrap();
+        app.dispatch(Input::Tick, |f, _| Ok(f)).unwrap();
+    });
+    assert_eq!(app.host.text("value-B1").as_deref(), Some("15"));
+    let (face, _) = app.input_face().unwrap();
+    assert_eq!(app.host.field_text(face.field.node), "5");
+    assert_eq!(app.host.title(), Some("Sheet — Unsaved changes"));
 }
 
 #[test]
@@ -59,6 +78,63 @@ fn seeded_sheet_calculates_a_table_and_navigates_without_editing() {
 }
 
 #[test]
+fn seeded_numeric_columns_align_results_but_keep_formula_sources_readable() {
+    let mut app = open("Item\tUnits\tPrice\tRevenue\nTea\t-12\t.75\t=B2*C2\n7kg\t0\t=1/0\t");
+    let right = |app: &Display<Table>, address: &str| {
+        let node = app.host.find(&format!("value-{address}")).unwrap();
+        app.host
+            .snapshot()
+            .row::<exact_scene::TextStyle>(node)
+            .is_some_and(|row| row.0.alignment == 3)
+    };
+    for address in ["B2", "C2", "D2", "B3"] {
+        assert!(right(&app, address), "number in {address}");
+    }
+    for address in ["B1", "A2", "A3", "C3"] {
+        assert!(!right(&app, address), "label or error in {address}");
+    }
+    click(&mut app, "toggle");
+    assert!(!right(&app, "D2"));
+    assert!(right(&app, "B2"));
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("=B2*C2"));
+}
+
+#[test]
+fn seeded_range_functions_skip_headings_and_blanks_but_keep_zero_and_errors() {
+    let display = open(concat!(
+        "Price\tUnits\t=sum(A1:B3)\t=average(A1:B3)\t=MIN(A1:B3)\t=MAX(A1:B3)\n",
+        "-2\t0\t=COUNT(A1:B3)\t=AVERAGE(A1:B1)\t=COUNT(A1:B1)\t=MAX(A1:B1)\n",
+        "\t=3*4\t=SUM(A1:B3)/COUNT(A1:B3)\t=1/0\t=MIN(D3:D3)\t=MAX(F3:F3)\n",
+        "=A1\t=AVERAGE(A2:A3)\t=MIN(B3:B3)\t=MAX(A2:A3)\t=SUM(A1:A5)\t=MIN(B3:A2)"
+    ));
+    for (address, expected) in [
+        ("C1", "10"),
+        ("D1", "3.33333333333"),
+        ("E1", "-2"),
+        ("F1", "12"),
+        ("C2", "3"),
+        ("D2", "#DIV/0!"),
+        ("E2", "0"),
+        ("F2", "0"),
+        ("C3", "3.33333333333"),
+        ("E3", "#DIV/0!"),
+        ("F3", "#CYCLE!"),
+        ("A4", "#VALUE!"),
+        ("B4", "-2"),
+        ("C4", "12"),
+        ("D4", "-2"),
+        ("E4", "#REF!"),
+        ("F4", "#REF!"),
+    ] {
+        assert_eq!(
+            display.host.text(&format!("value-{address}")).as_deref(),
+            Some(expected),
+            "{address}"
+        );
+    }
+}
+
+#[test]
 fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
     let display = open("\u{feff}=B1\t=A1\t=1/0\t=2+3*4\t=(2+3)*4\t=0.1+0.2\r\n=ZZ9\t=2+\t=F2*3\t=SUM(D1:E1)\t  \t茶\r\n");
     for (address, expected) in [
@@ -81,7 +157,8 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
         );
     }
     for text in [
-        "a\tb\tc\td\te\tf\tg".into(),
+        "\t".repeat(26),
+        format!("{}\n{}", "\t".repeat(25), "a\n".repeat(118)),
         "a\n".repeat(513),
         "x".repeat(257),
         "hello\0world".into(),
@@ -90,6 +167,91 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
         assert!(display.host.text("error").is_some());
         assert!(display.host.find("grid").is_none());
     }
+}
+
+#[test]
+fn seeded_wide_sheet_keeps_global_addresses_and_ranges_while_browsing() {
+    let row = format!("1\t2\t3\t4\t5\t6\t=SUM(A1:F1){}=G1*2", "\t".repeat(19));
+    let (mut app, rx) = open_with_wake(&vec![row; 118].join("\n"));
+    let (copy, out) = mpsc::channel();
+    app.host
+        .on_copy(move |text| copy.send(text.to_owned()).unwrap());
+    let send = |app: &mut Display<Table>, key, shift| {
+        let held = Held {
+            shift,
+            ..Default::default()
+        };
+        app.dispatch(Input::Stroke(key, held, false), |f, _| Ok(f))
+            .unwrap();
+    };
+    assert_eq!(app.host.text("columns").as_deref(), Some("A–F"));
+    assert!(app.host.find("G1").is_none());
+    for _ in 0..6 {
+        send(&mut app, "ArrowRight", true);
+    }
+    assert_eq!(app.host.text("columns").as_deref(), Some("B–G"));
+    assert_eq!(app.host.text("value-G1").as_deref(), Some("21"));
+    assert!(app.host.find("A1").is_none());
+    for _ in 0..4 {
+        click(&mut app, "next-columns");
+    }
+    assert_eq!(app.host.text("columns").as_deref(), Some("U–Z"));
+    assert_eq!(app.host.text("value-Z1").as_deref(), Some("42"));
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:G1"));
+    click(&mut app, "copy");
+    assert_eq!(out.try_recv().unwrap(), "1\t2\t3\t4\t5\t6\t21");
+    click(&mut app, "show-active");
+    assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+    click(&mut app, "G1");
+    assert_eq!(app.host.text("address").as_deref(), Some("G1"));
+    assert_eq!(app.host.unanswered(), 0);
+    send(&mut app, "Home", false);
+    click(&mut app, "next-columns");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "10").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-A1").as_deref(), Some("10"));
+    send(&mut app, "End", false);
+    assert_eq!(app.host.text("value-Z118").as_deref(), Some("60"));
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-Z118").as_deref(), Some("42"));
+    click(&mut app, "all");
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:Z118"));
+    assert_eq!(app.host.text("columns").as_deref(), Some("A–F"));
+    assert!(app.host.presented().unwrap().controls.len() < 192);
+}
+
+#[test]
+fn seeded_paste_across_visible_columns_preserves_hidden_sources() {
+    let (mut app, rx) = open_with_wake("=SUM(F1:G1)\t2\t3\t4\t5\t6\t7");
+    click(&mut app, "F1");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "8\t=F1+1").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    assert_eq!(app.host.text("destination").as_deref(), Some("F1:G1"));
+    click(&mut app, "next-columns");
+    assert_eq!(app.host.field_text(face.field.node), "8\t=F1+1");
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-G1").as_deref(), Some("9"));
+    let (tx, saved) = mpsc::channel();
+    app.host
+        .on_text_export(move |_, text| tx.send(text.to_owned()).unwrap());
+    click(&mut app, "export");
+    let text = saved.try_recv().unwrap();
+    assert_eq!(text, "=SUM(F1:G1)\t2\t3\t4\t5\t8\t=F1+1");
+    let mut reopened = open(&text);
+    assert_eq!(reopened.host.text("value-A1").as_deref(), Some("17"));
+    click(&mut reopened, "next-columns");
+    click(&mut reopened, "G1");
+    assert_eq!(reopened.host.text("expression").as_deref(), Some("=F1+1"));
+    click(&mut reopened, "prev-columns");
+    assert_eq!(reopened.host.text("address").as_deref(), Some("G1"));
 }
 
 #[test]
@@ -452,6 +614,54 @@ fn seeded_edit_at_end_keeps_the_cell_mounted_and_draft_independent() {
     click(&mut app, "undo");
     settle(&mut app, &rx);
     assert_eq!(app.host.text("value-F512").as_deref(), Some("6"));
+}
+
+#[test]
+fn seeded_selected_paste_requires_the_exact_shape_in_either_direction() {
+    let (mut app, rx) =
+        open_with_wake("Item\tQ\tPrice\tTotal\nTea\t2\t4\t=B2*C2\nJam\t3\t5\t=B3*C3");
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+    let mut paste = |app: &mut Display<Table>, text: &str| {
+        let edit = draft.replace(0..draft.units(), text).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        click(app, "apply");
+    };
+    let extend = |app: &mut Display<Table>, key| {
+        let shift = Held {
+            shift: true,
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    };
+    click(&mut app, "B2");
+    extend(&mut app, "ArrowRight");
+    extend(&mut app, "ArrowDown");
+    assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+    for wrong in ["8", "8\t4", "1\t2\n3", "1\t2\n3\t4\n5\t6"] {
+        paste(&mut app, wrong);
+        assert_eq!(app.host.unanswered(), 0);
+        assert_eq!(app.host.title(), Some("Sheet"));
+        assert!(app.host.find("shape-error").is_some());
+    }
+    paste(&mut app, "7\t=3+1\n5\t6\n");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("28"));
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("30"));
+    assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+    click(&mut app, "apply");
+    assert_eq!(app.host.unanswered(), 0, "applied an unchanged block");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.title(), Some("Sheet"));
+    click(&mut app, "C3");
+    extend(&mut app, "ArrowUp");
+    extend(&mut app, "ArrowLeft");
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-D2").as_deref(), Some("28"));
+    assert_eq!(app.host.text("value-D3").as_deref(), Some("30"));
 }
 
 #[test]

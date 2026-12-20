@@ -1,4 +1,5 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
+use crate::control_emission::RowHooks;
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -106,7 +107,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Select, attachment: Attachment::Listener }),
-        E::Refresh => Disposition::Refused("refresh needs its own web delivery mechanism"),
+        E::Refresh => Disposition::Lowered(Lowered { dom: "refresh", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Input => Disposition::Lowered(Lowered { dom: "input", inline: true, carried: Carried::Text, attachment: Attachment::Listener }),
         E::Cancel => Disposition::Lowered(Lowered { dom: "cancel", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
@@ -392,6 +393,11 @@ pub(crate) const ROOT_CAPTURE: &str = "if(row.event[1]==='Capture')n._keyCapture
 pub(crate) fn hover(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Hover)
 }
+pub(crate) fn refresh_style(plan: &Plan, css: &mut String) {
+    if plan.handlers.iter().any(|h| h.event == EventKind::Refresh) {
+        css.push_str("[data-exact-pull]{overscroll-behavior-y:contain}[data-exact-pull=ready],[data-exact-refreshing=true]{box-shadow:inset 0 3px currentColor}");
+    }
+}
 pub(crate) fn runtime(plan: &Plan, input: bool) -> String {
     runtime_for_plan(plan, multiple(plan), input)
 }
@@ -402,7 +408,7 @@ pub(crate) fn direct_form_runtime() -> String {
         false,
         false,
         false,
-        &crate::control_emission::RowHooks::default(),
+        &Default::default(),
     )
 }
 fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
@@ -412,7 +418,7 @@ fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
         input,
         false,
         false,
-        &crate::control_emission::RowHooks {
+        &RowHooks {
             retired_events: hover(plan),
             root_capture: root_capture(plan),
             layout_pan: layout_pan(plan),
@@ -431,7 +437,7 @@ fn runtime_for(
     input: bool,
     owned: bool,
     routed: bool,
-    hooks: &crate::control_emission::RowHooks,
+    hooks: &RowHooks,
 ) -> String {
     let controls = hooks.control_dispatch;
     let retire = hooks.retired_events;
@@ -461,7 +467,12 @@ fn runtime_for(
         removal.push_str(include_str!("resize.js"));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        removal.push_str(include_str!("pointer-payload.js"));
+        let owner = if pointers {
+            "e.currentTarget===window?activePointer.node:"
+        } else {
+            ""
+        };
+        removal.push_str(&include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner));
     }
     if pointers {
         removal.push_str(include_str!("pointer.js"));
@@ -657,6 +668,10 @@ fn runtime_for(
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
     }
+    if kinds.contains(&EventKind::Refresh) {
+        removal.push_str(include_str!("refresh.js"));
+        out.push_str("if(row.event[0]==='refresh'){attachRefresh(n,run);return;}");
+    }
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
         if hooks.window_scroll {
@@ -675,7 +690,8 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}");
     }
     if hover {
-        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>{{if(e.pointerType!=='touch'||e.type==='pointerleave'&&hover.hot?.node===n)queueHover(n,deliver,e);}};n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
+        removal.push_str(include_str!("hover.js"));
+        out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
     }
     if hooks.layout_pan || kinds.contains(&EventKind::Heightrelease) {
         removal.push_str(include_str!("drag-velocity.js"));
@@ -716,13 +732,23 @@ fn runtime_for(
     } else {
         "n.addEventListener(row.event[0],e=>{run(e)},row.event[1]==='Capture');}"
     });
-    if hover {
-        removal.push_str(include_str!("hover.js"));
-    }
     removal + &out
 }
 pub(crate) fn focus_loss(kinds: &[EventKind]) -> bool {
     kinds.contains(&EventKind::Blur) || kinds.contains(&EventKind::Focusout)
+}
+
+pub(crate) fn guard_patch(dom: &str) -> Result<String, String> {
+    // Enter once per patch, including a list's own patch outside the root turn.
+    // Descending into an ordinary child stays inside the same guard.
+    replace_once(
+        &dom.replace("patch(node,row.children)", "patchRows(node,row.children)"),
+        "function patch(",
+        concat!(
+            "let patching=0;function patch(...args){patching++;",
+            "try{patchRows(...args)}finally{patching--}}function patchRows(",
+        ),
+    )
 }
 
 pub(crate) fn retirement_turn(
@@ -781,7 +807,7 @@ pub(crate) fn row_wire(
     cold: bool,
     multi: bool,
     _input: bool,
-    rows: &crate::control_emission::RowHooks,
+    rows: &RowHooks,
     inert: &str,
     routed: bool,
 ) -> Result<(String, String), String> {
@@ -791,19 +817,13 @@ pub(crate) fn row_wire(
     } else {
         "node.onclick=row.press?node._door:null;"
     };
-    let click = if rows.retain_events {
-        format!(
-            "{}if(node.onclick!==(row.press?node._door:null)){press}",
-            rows.click
-        )
-    } else {
-        format!("{}{press}", rows.click)
-    };
-    let attaches = kinds.iter().any(|kind| multi || extended(*kind)) || rows.native_views;
-    let click = if !attaches {
-        click
-    } else {
-        attachment(multi, &click, rows.retain_events, rows.native_views)
-    };
+    let mut click = rows.click.to_owned();
+    if rows.retain_events {
+        click.push_str("if(node.onclick!==(row.press?node._door:null))");
+    }
+    click.push_str(press);
+    if rows.native_views || kinds.iter().any(|kind| multi || extended(*kind)) {
+        click = attachment(multi, &click, rows.retain_events, rows.native_views);
+    }
     Ok((helper, rows.runtime("", &click, inert)?))
 }
