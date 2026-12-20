@@ -553,42 +553,47 @@ if (JSON.stringify(t) !== JSON.stringify(['total:3', 'a 0 ', 'b 2 b2'])) {
         );
     }
 
-    // A caller action that the web cannot lower, passed as an action prop, was refused with no
-    // source range: the refusal names the `use_action` site, which had no provenance.
     #[test]
     fn a_refused_action_prop_points_at_the_callers_action() {
         let app_json = r#"{"name":"spans","id":"com.example.spans","app":{"id":"com.example.spans","name":"spans"}}"#;
-        let src = r##"component App
+        let src = r#"component App
   state total = 0
   action add(k: number)
-    total = sin(k)
+    total = total + sin(k)
+  action subtract(k: number)
+    total = total - sin(k)
+  action reset(k: number)
+    total = k
   view
     column
       text `total:${total}`
-      Stepper(label="a", step=add)
-      Stepper(label="b", step=add)
+      Stepper(up=add, down=reset)
+      Stepper(up=reset, down=subtract)
 
 component Stepper
   props
-    label: string
-    step: action(number)
-  state taps = 0
-  action tap
-    let next = taps + 1
-    taps = next
-    step(next)
+    up: action(number)
+    down: action(number)
   view
-    button appearance="none" press=tap
-      text `${label} ${taps}`
-"##;
+    row
+      button "Up" press=up(1)
+      button "Down" press=down(1)
+"#;
         let (_dir, env) = build_app(app_json, src, false);
-        assert!(!env.findings.is_empty());
-        for d in &env.findings {
+        assert_eq!(env.findings.len(), 2, "{:?}", env.findings);
+        for (d, (site, line)) in env
+            .findings
+            .iter()
+            .zip([("use_action:0:0", 3), ("use_action:1:1", 5)])
+        {
+            assert_eq!(d.actual.as_deref(), Some(site), "{d:?}");
+            assert!(d.message.contains("Sin"), "{d:?}");
             let range = d
                 .range
                 .as_ref()
                 .unwrap_or_else(|| panic!("no range: {d:?}"));
-            assert_eq!((range.line, range.column), (3, 3), "{d:?}");
+            assert!(range.file.ends_with("app.contract"), "{d:?}");
+            assert_eq!((range.line, range.column), (line, 3), "{d:?}");
         }
     }
 
