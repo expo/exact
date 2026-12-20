@@ -49,6 +49,14 @@ fn child_authored_inert(
     })
 }
 
+fn update_inert(sent: &mut BTreeSet<u32>, id: u32, inert: bool) -> bool {
+    if inert {
+        sent.insert(id)
+    } else {
+        sent.remove(&id)
+    }
+}
+
 impl Session {
     fn rebuild_sent_inert(&mut self) {
         self.sent_inert.clear();
@@ -107,6 +115,8 @@ impl Session {
     fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
         self.sent_children.clear();
+        self.test_ids.clear();
+        self.prev_quiet.clear();
         #[cfg(all(exact_native, exact_scene_admission))]
         self.sent_scopes.clear();
         #[cfg(exact_dynamic_colours)]
@@ -199,6 +209,12 @@ impl Session {
             }
             let inert_active = self.snapshot.has_authored_inert() || was_inert;
             if inert_active {
+                let mut record_inert = |id| {
+                    let inert = self.snapshot.authored_inert(id);
+                    if update_inert(&mut self.sent_inert, id, inert) {
+                        inert_toggled.insert(id, inert);
+                    }
+                };
                 let entries_touched = !rev.entries.is_empty()
                     || rev.removals.iter().any(|r| r.table == Table::Entry as u32);
                 if entries_touched || !was_inert {
@@ -211,15 +227,7 @@ impl Session {
                     if was_inert {
                         for &id in self.sent_entry_nodes.union(&cur_entries) {
                             if self.snapshot.item(id).is_some() {
-                                let is_inert = self.snapshot.authored_inert(id);
-                                let changed = if is_inert {
-                                    self.sent_inert.insert(id)
-                                } else {
-                                    self.sent_inert.remove(&id)
-                                };
-                                if changed {
-                                    inert_toggled.insert(id, is_inert);
-                                }
+                                record_inert(id);
                             }
                         }
                     }
@@ -228,15 +236,7 @@ impl Session {
                 // `Snapshot::apply` requires every reparented node to carry a record in `rev.nodes`
                 // (`E17`), so checking `rev.nodes` catches both flag toggles and moved subtrees.
                 for n in &rev.nodes {
-                    let is_inert = self.snapshot.authored_inert(n.node);
-                    let changed = if is_inert {
-                        self.sent_inert.insert(n.node)
-                    } else {
-                        self.sent_inert.remove(&n.node)
-                    };
-                    if changed {
-                        inert_toggled.insert(n.node, is_inert);
-                    }
+                    record_inert(n.node);
                 }
             }
         }
@@ -362,12 +362,7 @@ impl Session {
                                     cid,
                                     cur_inert,
                                 );
-                                let cid_changed = if cid_inert {
-                                    self.sent_inert.insert(cid)
-                                } else {
-                                    self.sent_inert.remove(&cid)
-                                };
-                                if cid_changed {
+                                if update_inert(&mut self.sent_inert, cid, cid_inert) {
                                     add_mask(cid, MASK_GEOM);
                                     stack.push((cid, cid_inert));
                                 }
@@ -698,10 +693,6 @@ impl Session {
         push_ids(&mut buf, removed);
         push_ids(&mut buf, renewed);
 
-        if whole {
-            self.prev_quiet.clear();
-            self.test_ids.clear();
-        }
         push_u32(&mut buf, node_entries.len() as u32);
         let mut valued_entries: Vec<(u32, u32)> = Vec::new();
         for &(id, mask) in node_entries {

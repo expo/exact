@@ -939,21 +939,22 @@ internal class CanvasAccessibility(
     private fun classNameOf(node: SceneNode): String = Companion.classNameOf(node)
 
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+        val exposed = isSurfaceExposed()
         if (virtualViewId == HOST_VIEW_ID) {
+            if (exposed) rebuildVisibleIndex()
             @Suppress("DEPRECATION")
             val info = AccessibilityNodeInfo.obtain(view)
             view.onInitializeAccessibilityNodeInfo(info)
+            // The canvas takes keyboard focus. TalkBack needs to reach its text children separately.
+            info.isFocusable = false
             info.packageName = view.context.packageName
             info.className = "android.widget.FrameLayout"
-            // The canvas takes keyboard focus. A focusable parent groups standalone text in TalkBack.
-            info.isFocusable = false
-            if (isSurfaceExposed()) {
-                rebuildVisibleIndex()
+            if (exposed) {
                 for (cid in childIds[HOST_VIEW_ID].orEmpty()) info.addChild(view, cid)
             }
             return info
         }
-        if (!isSurfaceExposed()) return null
+        if (!exposed) return null
         if (virtualViewId <= SCOPED_LIVE_ID_BASE) {
             refresh()
             val origId = SCOPED_LIVE_ID_BASE - virtualViewId
