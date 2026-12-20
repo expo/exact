@@ -8,7 +8,6 @@ use naga::{
     proc::Layouter,
     valid::{Capabilities, ModuleInfo, ValidationFlags, Validator},
 };
-use std::collections::BTreeSet;
 
 pub(crate) const TRANSLATOR: &str = exact_gpu_manifest::SHADER_TRANSLATOR;
 
@@ -51,18 +50,18 @@ impl Shader {
                 _ => continue,
             };
             let usage = info.get_entry_point(i);
-            let mut filtered = None;
             let mut bindings = Vec::new();
             for (h, var) in module.global_variables.iter() {
                 let Some(br) = var.binding else { continue };
                 if usage[h].is_empty() {
                     continue;
                 }
-                let (mut kind, min_binding_size) = binding_kind(
+                let (kind, min_binding_size) = binding_kind(
                     var.space,
                     &module.types[var.ty].inner,
                     layout[var.ty].size,
-                    false,
+                    // At an entry point Naga includes sampling through all helper arguments.
+                    usage.sampling_set.iter().any(|pair| pair.image == h),
                 )
                 .map_err(|reason| match reason {
                     Some(msg) => format!("{}: group {} binding {}: {msg}", ep.name, br.group, br.binding),
@@ -71,13 +70,6 @@ impl Shader {
                         ep.name, br.group, br.binding, var.space, module.types[var.ty].inner
                     ),
                 })?;
-                if kind == BindingKind::TextureUnfilterable
-                    && filtered
-                        .get_or_insert_with(|| Walk::filtered(&module, &ep.function))
-                        .contains(&h)
-                {
-                    kind = BindingKind::Texture;
-                }
                 bindings.push(ShaderBindingReflection {
                     group: br.group,
                     binding: br.binding,
@@ -114,110 +106,6 @@ impl Shader {
             reflection,
             workgroup_sizes,
         })
-    }
-}
-
-fn resolve_image_global(
-    func: &naga::Function,
-    expr: naga::Handle<naga::Expression>,
-    arg_globals: &[Option<naga::Handle<naga::GlobalVariable>>],
-) -> Option<naga::Handle<naga::GlobalVariable>> {
-    match func.expressions[expr] {
-        naga::Expression::GlobalVariable(gv) => Some(gv),
-        naga::Expression::FunctionArgument(idx) => arg_globals.get(idx as usize).copied().flatten(),
-        naga::Expression::Load { pointer } => resolve_image_global(func, pointer, arg_globals),
-        _ => None,
-    }
-}
-
-type CallVisitKey = (
-    naga::Handle<naga::Function>,
-    Vec<Option<naga::Handle<naga::GlobalVariable>>>,
-);
-
-struct Walk<'a>(
-    &'a Module,
-    u64,
-    BTreeSet<CallVisitKey>,
-    BTreeSet<naga::Handle<naga::GlobalVariable>>,
-);
-impl Walk<'_> {
-    fn block(
-        &mut self,
-        func: &naga::Function,
-        block: &naga::Block,
-        args: &[Option<naga::Handle<naga::GlobalVariable>>],
-    ) {
-        for stmt in block.iter() {
-            match stmt {
-                naga::Statement::Block(b) => self.block(func, b, args),
-                naga::Statement::If { accept, reject, .. } => {
-                    self.block(func, accept, args);
-                    self.block(func, reject, args);
-                }
-                naga::Statement::Switch { cases, .. } => {
-                    for c in cases {
-                        self.block(func, &c.body, args);
-                    }
-                }
-                naga::Statement::Loop {
-                    body, continuing, ..
-                } => {
-                    self.block(func, body, args);
-                    self.block(func, continuing, args);
-                }
-                naga::Statement::Call {
-                    function,
-                    arguments,
-                    ..
-                } => {
-                    if !arguments
-                        .iter()
-                        .any(|&a| resolve_image_global(func, a, args).is_some())
-                    {
-                        let fresh = if function.index() < 64 {
-                            let bit = 1u64 << function.index();
-                            (self.1 & bit == 0) && {
-                                self.1 |= bit;
-                                true
-                            }
-                        } else {
-                            self.2.insert((*function, Vec::new()))
-                        };
-                        if fresh {
-                            self.func(&self.0.functions[*function], &[]);
-                        }
-                    } else {
-                        let callee: Vec<_> = arguments
-                            .iter()
-                            .map(|&a| resolve_image_global(func, a, args))
-                            .collect();
-                        if self.2.insert((*function, callee.clone())) {
-                            self.func(&self.0.functions[*function], &callee);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    fn func(&mut self, func: &naga::Function, args: &[Option<naga::Handle<naga::GlobalVariable>>]) {
-        for (_, expr) in func.expressions.iter() {
-            if let naga::Expression::ImageSample { image, .. } = expr
-                && let Some(gv) = resolve_image_global(func, *image, args)
-            {
-                self.3.insert(gv);
-            }
-        }
-        self.block(func, &func.body, args);
-    }
-    fn filtered(
-        module: &Module,
-        entry: &naga::Function,
-    ) -> BTreeSet<naga::Handle<naga::GlobalVariable>> {
-        let mut walk = Walk(module, 0, BTreeSet::new(), BTreeSet::new());
-        walk.func(entry, &[]);
-        walk.3
     }
 }
 

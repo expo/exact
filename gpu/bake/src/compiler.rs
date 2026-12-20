@@ -118,12 +118,12 @@ pub(crate) fn compile_in(
     for (file, msl) in metal.iter().zip(sources) {
         fs::write(dir.join(file), msl).map_err(|e| e.to_string())?;
     }
-    let p = if target == MetalTarget::MacOs {
+    let platform = if target == MetalTarget::MacOs {
         "macos"
     } else {
         "ios"
     };
-    let lang = format!("-std={p}-metal{}.{}", MSL_VERSION.0, MSL_VERSION.1);
+    let lang = format!("-std={platform}-metal{}.{}", MSL_VERSION.0, MSL_VERSION.1);
     let deployment = match target {
         MetalTarget::VisionOs => format!("--target=air64-apple-xros{min_os}"),
         MetalTarget::VisionOsSimulator => format!("--target=air64-apple-xros{min_os}-simulator"),

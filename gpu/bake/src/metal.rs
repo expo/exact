@@ -37,7 +37,12 @@ pub fn bake_metal(
     target: MetalTarget,
     math_mode: MetalMathMode,
 ) -> Result<BakedMetalVariant, String> {
-    bake_metal_parsed(&Shader::parse(wgsl)?, vertex_layouts, target, math_mode)
+    compile_translation(
+        translate_metal(wgsl, vertex_layouts)?,
+        vertex_layouts,
+        target,
+        math_mode,
+    )
 }
 
 pub(crate) fn bake_metal_parsed(
@@ -47,9 +52,28 @@ pub(crate) fn bake_metal_parsed(
     math_mode: MetalMathMode,
 ) -> Result<BakedMetalVariant, String> {
     let (sources, stages) = translate(shader, vertex_layouts)?;
-    let (abi, libraries) = compiler::compile(&sources, target, math_mode)?;
-    let refl = shader.reflection.clone();
-    let variant = BakedMetalVariant::new(vertex_layouts.to_vec(), abi, refl, stages, libraries);
+    let translation = MetalTranslation {
+        sources,
+        reflection: shader.reflection.clone(),
+        stages,
+    };
+    compile_translation(translation, vertex_layouts, target, math_mode)
+}
+
+fn compile_translation(
+    translation: MetalTranslation,
+    vertex_layouts: &[VertexLayout],
+    target: MetalTarget,
+    math_mode: MetalMathMode,
+) -> Result<BakedMetalVariant, String> {
+    let (abi, libraries) = compiler::compile(&translation.sources, target, math_mode)?;
+    let variant = BakedMetalVariant::new(
+        vertex_layouts.to_vec(),
+        abi,
+        translation.reflection,
+        translation.stages,
+        libraries,
+    );
     variant.verify(target, BUFFER_LIMIT, TEXTURE_LIMIT, SAMPLER_LIMIT)?;
     Ok(variant)
 }
@@ -113,7 +137,11 @@ pub(super) fn translate(
         let pipeline = msl::PipelineOptions {
             entry_point: Some((selected, stage.entry_wgsl.clone())),
             vertex_pulling_transform: !is_compute && !mappings.is_empty(),
-            vertex_buffer_mappings: (!is_compute).then(|| mappings.clone()).unwrap_or_default(),
+            vertex_buffer_mappings: if is_compute {
+                Vec::new()
+            } else {
+                mappings.clone()
+            },
             ..Default::default()
         };
         let (msl, info) = msl::write_string(&shader.module, &shader.info, &options, &pipeline)

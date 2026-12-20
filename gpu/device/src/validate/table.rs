@@ -25,23 +25,26 @@ type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 type FastSet<K> = HashSet<K, BuildHasherDefault<FastHasher>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RetiredTable([Vec<u64>; 10], FastSet<(u32, u32)>);
+pub(crate) struct RetiredTable {
+    dense: [Vec<u64>; Kind::ComputePipeline as usize + 1],
+    sparse: FastSet<(u32, u32)>,
+}
 impl RetiredTable {
     #[inline]
     fn contains(&self, &(k, i): &(u32, u32)) -> bool {
-        if i < 65_536
-            && let Some(words) = self.0.get(k as usize)
+        if u16::try_from(i).is_ok()
+            && let Some(words) = self.dense.get(k as usize)
         {
             words
                 .get(i as usize >> 6)
                 .is_some_and(|w| w & (1 << (i & 63)) != 0)
         } else {
-            self.1.contains(&(k, i))
+            self.sparse.contains(&(k, i))
         }
     }
     fn insert(&mut self, (k, i): (u32, u32)) {
-        if i < 65_536
-            && let Some(words) = self.0.get_mut(k as usize)
+        if u16::try_from(i).is_ok()
+            && let Some(words) = self.dense.get_mut(k as usize)
         {
             let w = i as usize >> 6;
             if w >= words.len() {
@@ -49,19 +52,25 @@ impl RetiredTable {
             }
             words[w] |= 1 << (i & 63);
         } else {
-            self.1.insert((k, i));
+            self.sparse.insert((k, i));
         }
     }
-    #[cfg(test)]
+    #[cfg(all(test, debug_assertions))]
     pub(crate) fn len(&self) -> usize {
-        self.1.len()
+        self.sparse.len()
             + self
-                .0
+                .dense
                 .iter()
                 .flatten()
                 .map(|w| w.count_ones() as usize)
                 .sum::<usize>()
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IndexedLayout {
+    pub kinds: BTreeMap<u32, BindingKind>,
+    pub declared: Box<[BindingLayout]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,8 +80,7 @@ pub(crate) enum Live {
     View(Handle<Texture>, u32, u32, bool),
     Sampler,
     Shader,
-    /// The kinds by binding number, and the entries as declared.
-    Layout(BTreeMap<u32, BindingKind>, Box<Vec<BindingLayout>>),
+    Layout(Box<IndexedLayout>),
     Group(Handle<BindGroupLayout>, Box<[Binding]>),
     PipelineLayout(Box<[Handle<BindGroupLayout>]>),
     Pipeline(Arc<PipelineDesc>),
@@ -254,6 +262,15 @@ impl TableView<'_> {
         self.changes.entries.insert(key, Some(value));
         Ok(())
     }
+    pub(crate) fn binding_layout(
+        &self,
+        h: &Handle<BindGroupLayout>,
+    ) -> Result<&IndexedLayout, String> {
+        let Live::Layout(layout) = self.get(Kind::BindGroupLayout, h)? else {
+            unreachable!()
+        };
+        Ok(layout)
+    }
     pub(crate) fn texture(&self, h: &Handle<Texture>) -> Result<&TextureDesc, String> {
         self.texture_levels(h).map(|(d, _)| d)
     }
@@ -279,10 +296,10 @@ impl TableView<'_> {
         &self,
         h: &Handle<TextureView>,
     ) -> Result<(Handle<Texture>, u32, u32, bool, &TextureDesc), String> {
-        let Live::View(t, b, c, e) = self.get(Kind::TextureView, h)? else {
+        let Live::View(texture, base, count, explicit) = self.get(Kind::TextureView, h)? else {
             unreachable!()
         };
-        Ok((*t, *b, *c, *e, self.texture(t)?))
+        Ok((*texture, *base, *count, *explicit, self.texture(texture)?))
     }
     pub(crate) fn buffer(
         &self,

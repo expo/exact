@@ -71,9 +71,7 @@ impl<'a> Validator<'a> {
         layout: &Handle<BindGroupLayout>,
         entries: &[Binding],
     ) -> Result<(), String> {
-        let Live::Layout(expected, _) = self.table.get(Kind::BindGroupLayout, layout)? else {
-            unreachable!()
-        };
+        let expected = &self.table.binding_layout(layout)?.kinds;
         require(
             expected.len() == entries.len(),
             "binding count; fix: supply each declared binding",
@@ -243,8 +241,7 @@ impl<'a> Validator<'a> {
             .map(|a| (&a.view, false))
             .chain(p.depth.iter().map(|a| (&a.view, true)))
         {
-            let (h, base_mip, mip_count, explicit_mip, _) = self.table.view_info(v)?;
-            let d = self.table.texture(&h)?;
+            let (h, base_mip, mip_count, explicit_mip, d) = self.table.view_info(v)?;
             require(
                 writes.insert(h.index),
                 "duplicate attachment; fix: attach a texture once",
@@ -269,10 +266,8 @@ impl<'a> Validator<'a> {
         }
         for a in &p.colors {
             if let Some(resolve) = a.resolve {
-                let (target, to_mip, to_count, to_explicit, _) = self.table.view_info(&resolve)?;
-                let to = self.table.texture(&target)?;
-                let (source, from_mip, _, _, _) = self.table.view_info(&a.view)?;
-                let from = self.table.texture(&source)?;
+                let (target, to_mip, to_count, to_explicit, to) = self.table.view_info(&resolve)?;
+                let (_, from_mip, _, _, from) = self.table.view_info(&a.view)?;
                 require(
                     !to_explicit || to_count == 1,
                     "resolve mip count; fix: resolve into a single-mip view",
@@ -320,8 +315,9 @@ impl<'a> Validator<'a> {
             self.pass_reads.insert(*h);
         }
         require(
-            p.colors.iter().all(|a| {
-                !matches!(a.load, ColorLoad::Clear(v) if !v.iter().all(|x| x.value().is_finite()))
+            p.colors.iter().all(|a| match a.load {
+                ColorLoad::Clear(values) => values.iter().all(|value| value.value().is_finite()),
+                ColorLoad::Load => true,
             }),
             "nonfinite clear; fix: supply finite colors",
         )?;

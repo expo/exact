@@ -9,12 +9,14 @@ use std::sync::Arc;
 
 /// Resolves a byte arena slice without overflow; invalid ranges name their repair.
 pub fn arena(frame: &Frame, range: ByteRange) -> Result<&[u8], String> {
+    arena_slice(&frame.bytes, range)
+}
+pub(crate) fn arena_slice(bytes: &[u8], range: ByteRange) -> Result<&[u8], String> {
     let start = range.offset as usize;
     let end = start
         .checked_add(range.length as usize)
         .ok_or("byte range overflow; fix: shorten the range")?;
-    frame
-        .bytes
+    bytes
         .get(start..end)
         .ok_or_else(|| "byte range outside arena; fix: append bytes before naming them".into())
 }
@@ -281,7 +283,7 @@ impl<T: Copy + Ord> SmallHandleSet<T> {
         if self.inline[..self.len].contains(&Some(value)) {
             return false;
         }
-        if self.len < 8 {
+        if self.len < self.inline.len() {
             self.inline[self.len] = Some(value);
             self.len += 1;
             true
@@ -292,11 +294,11 @@ impl<T: Copy + Ord> SmallHandleSet<T> {
 
     pub(crate) fn contains(&self, value: &T) -> bool {
         self.inline[..self.len].contains(&Some(*value))
-            || (self.len == 8 && self.extra.contains(value))
+            || (self.len == self.inline.len() && self.extra.contains(value))
     }
     pub(crate) fn any(&self, mut pred: impl FnMut(&T) -> bool) -> bool {
         self.inline[..self.len].iter().flatten().any(&mut pred)
-            || (self.len == 8 && self.extra.iter().any(pred))
+            || (self.len == self.inline.len() && self.extra.iter().any(pred))
     }
     pub(crate) fn clear(&mut self) {
         self.len = 0;
@@ -362,10 +364,7 @@ impl<'a> ValidationView<'a, '_> {
         Ok(g)
     }
     pub fn bindings(&self, h: &Handle<BindGroupLayout>) -> Result<&'a [BindingLayout], String> {
-        let Live::Layout(_, d) = self.0.table.get(Kind::BindGroupLayout, h)? else {
-            unreachable!()
-        };
-        Ok(d)
+        Ok(&self.0.table.binding_layout(h)?.declared)
     }
     pub fn group(&self, slot: u32) -> Result<&'a [Binding], String> {
         let group = self.0.bound_group(slot).expect("validated bind group");
@@ -479,7 +478,10 @@ impl<'a> Validator<'a> {
                 self.table.add(
                     Kind::BindGroupLayout,
                     h,
-                    Live::Layout(layout, Box::new(entries.clone())),
+                    Live::Layout(Box::new(table::IndexedLayout {
+                        kinds: layout,
+                        declared: entries.as_slice().into(),
+                    })),
                 )?;
             }
             CreateBindGroup(h, layout, entries) => self.create_bind_group(h, layout, entries)?,
@@ -567,14 +569,15 @@ impl<'a> Validator<'a> {
                 }
             }
             SetViewport(v) => {
-                let vals =
-                    [v.x, v.y, v.width, v.height, v.min_depth, v.max_depth].map(Scalar::value);
+                let depth = v.min_depth.value();
                 require(
-                    vals.iter().all(|x| x.is_finite())
-                        && vals[2] > 0.
-                        && vals[3] > 0.
-                        && (0.0..=1.0).contains(&vals[4])
-                        && (vals[4]..=1.0).contains(&vals[5]),
+                    [v.x, v.y, v.width, v.height]
+                        .iter()
+                        .all(|x| x.value().is_finite())
+                        && v.width.value() > 0.
+                        && v.height.value() > 0.
+                        && (0.0..=1.0).contains(&depth)
+                        && (depth..=1.0).contains(&v.max_depth.value()),
                     "invalid viewport; fix: supply finite positive bounds and ordered depth",
                 )?;
             }
@@ -736,9 +739,11 @@ impl<'a> Validator<'a> {
             "strip index on nonindexed draw; fix: omit strip_index or use DrawIndexed",
         )?;
         let slots = d.vertices.len();
-        let mask = 1u64
-            .checked_shl(slots.min(64) as u32)
-            .map_or(u64::MAX, |b| b - 1);
+        let mask = if slots < 64 {
+            (1u64 << slots) - 1
+        } else {
+            u64::MAX
+        };
         require(
             self.vertex_mask & mask == mask
                 && (64..slots).all(|s| self.vertices_extra.contains(&(s as u32))),
@@ -782,8 +787,7 @@ impl<'a> Validator<'a> {
             "pipeline target count; fix: match attachments",
         )?;
         for (a, t) in pass.colors.iter().zip(&d.targets) {
-            let h = self.table.view(&a.view)?;
-            let texture = self.table.texture(&h)?;
+            let (.., texture) = self.table.view_info(&a.view)?;
             require(
                 texture.format == t.format && texture.samples == d.samples,
                 "pipeline attachment mismatch; fix: match formats and samples",

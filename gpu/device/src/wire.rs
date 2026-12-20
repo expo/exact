@@ -16,6 +16,10 @@ impl<'a> Reader<'a> {
         }
         Ok(n)
     }
+    fn vector_capacity<T>(&self, count: usize) -> usize {
+        // Beyond 1024 items, limit speculative allocation to the remaining input bytes.
+        count.min((self.0.len() / size_of::<T>().max(1)).max(1024))
+    }
     #[inline]
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         let part = self.0.get(..n).ok_or(DecodeError("truncated field"))?;
@@ -24,7 +28,6 @@ impl<'a> Reader<'a> {
     }
 }
 pub(crate) trait Wire: Sized {
-    const MIN_WIRE_BYTES: usize = 1;
     fn put(&self, out: &mut Vec<u8>);
     #[inline]
     fn put_slice(slice: &[Self], out: &mut Vec<u8>) {
@@ -35,7 +38,7 @@ pub(crate) trait Wire: Sized {
     fn get(input: &mut Reader<'_>) -> Result<Self, DecodeError>;
     #[inline]
     fn get_vec(r: &mut Reader<'_>, n: usize) -> Result<Vec<Self>, DecodeError> {
-        let mut out = Vec::with_capacity(n.min(r.0.len() / Self::MIN_WIRE_BYTES));
+        let mut out = Vec::with_capacity(r.vector_capacity::<Self>(n));
         for _ in 0..n {
             out.push(Self::get(r)?);
         }
@@ -53,7 +56,6 @@ pub(crate) trait Wire: Sized {
 macro_rules! number {
     ($($t:ty $({ $($extra:item)* })?),*) => {$(
         impl Wire for $t {
-            const MIN_WIRE_BYTES: usize = size_of::<Self>();
             #[inline] fn put(&self, out: &mut Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); }
             #[inline] fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
                 let (head, rest) = r.0.split_first_chunk::<{ size_of::<Self>() }>().ok_or(DecodeError("truncated field"))?;
@@ -224,7 +226,6 @@ macro_rules! variants {
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub enum $name { $($(#[cfg(not(target_arch = $target))])? $variant $(($($ty),*))? $({$($key:$kind),*})?),* }
         impl crate::wire::Wire for $name {
-            const MIN_WIRE_BYTES: usize = 4;
             #[cfg(any(test, not(target_arch = "wasm32")))]
             fn schema() -> String {
                 format!("{{\"variants\":[{}]}}", [$(crate::wire::variants!(@web [$($target)?] {
@@ -264,7 +265,6 @@ macro_rules! variants {
 macro_rules! wire_newtype {
     ($name:ident($inner:ty) $(, examples: $ex:expr)?) => {
         impl crate::wire::Wire for $name {
-            const MIN_WIRE_BYTES: usize = <$inner as crate::wire::Wire>::MIN_WIRE_BYTES;
             #[inline] fn put(&self, out: &mut Vec<u8>) { self.0.put(out); }
             #[inline] fn get(r: &mut crate::wire::Reader<'_>) -> Result<Self, DecodeError> { Ok(Self(<$inner as crate::wire::Wire>::get(r)?)) }
             #[cfg(any(test, not(target_arch = "wasm32")))] fn schema() -> String { <$inner as crate::wire::Wire>::schema() }
@@ -424,21 +424,19 @@ impl Frame {
         let commands = Vec::<Command>::get(&mut r)?;
         let n = usize::try_from(u64::get(&mut r)?).map_err(|_| DecodeError("length overflow"))?;
         let headers = body.len() - r.0.len();
-        let arena_slice = r.take(n)?;
+        let arena = r.take(n)?;
         if !r.0.is_empty() {
             return Err(DecodeError("trailing bytes"));
         }
         if want != checksum(&body[..headers]) {
             return Err(DecodeError("checksum mismatch"));
         }
-        let check = |r: ByteRange| {
-            (r.offset as usize)
-                .checked_add(r.length as usize)
-                .is_some_and(|e| e <= n)
-                .then_some(())
-                .ok_or(DecodeError(
-                    "byte range outside arena; append bytes before naming them",
-                ))
+        let check = |range| {
+            crate::validate::arena_slice(arena, range)
+                .map(|_| ())
+                .map_err(|_| {
+                    DecodeError("byte range outside arena; append bytes before naming them")
+                })
         };
         for command in &commands {
             match command {
@@ -456,7 +454,7 @@ impl Frame {
         }
         Ok(Frame {
             commands,
-            bytes: arena_slice.to_vec(),
+            bytes: arena.to_vec(),
         })
     }
 }
@@ -469,6 +467,14 @@ mod live_tests {
         let mut out = vec![];
         frame.encode_live(&mut out);
         out
+    }
+
+    #[test]
+    fn an_unverified_count_cannot_multiply_a_large_arena_into_commands() {
+        let arena = vec![0; 65_536];
+        let reader = Reader(&arena);
+        assert!(reader.vector_capacity::<Command>(16_384) <= 1024);
+        assert!(reader.vector_capacity::<Reply>(65_536) * size_of::<Reply>() <= arena.len());
     }
 
     #[test]

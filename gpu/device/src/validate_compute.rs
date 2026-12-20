@@ -184,9 +184,7 @@ impl<'a> Validator<'a> {
                 let Live::Group(layout, entries) = self.table.get(Kind::BindGroup, h)? else {
                     unreachable!()
                 };
-                let Live::Layout(kinds, _) = self.table.get(Kind::BindGroupLayout, layout)? else {
-                    unreachable!()
-                };
+                let kinds = &self.table.binding_layout(layout)?.kinds;
                 for e in entries {
                     if let BindingResource::Texture(v) = &e.resource {
                         let (tex, base, count) = self.table.view_mip(v)?;
@@ -297,9 +295,7 @@ impl<'a> Validator<'a> {
             .flatten()
             .chain(bound_extra.iter())
         {
-            let Live::Layout(kinds, _) = self.table.get(Kind::BindGroupLayout, layout)? else {
-                unreachable!()
-            };
+            let kinds = &self.table.binding_layout(layout)?.kinds;
             for e in entries {
                 if let BindingResource::Buffer(b, _, _) = &e.resource {
                     match kinds[&e.binding] {

@@ -2,7 +2,7 @@ use crate::{metal::bake_metal_parsed, reflect::Shader};
 use exact_gpu_device::*;
 use exact_gpu_manifest::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     fs,
     io::{self, Write},
     path::Path,
@@ -56,59 +56,59 @@ mod tests;
 pub fn rewrite_frames_source_only(
     frames: &[Frame],
 ) -> Result<(Vec<Frame>, Vec<SourceShaderEntry>), String> {
-    let (rewritten, sources, _) = rewrite_frames_inner(frames, false)?;
-    Ok((rewritten, sources))
+    rewrite_frames_inner(frames, None)
 }
 
 fn rewrite_frames_inner(
     frames: &[Frame],
-    keep_parsed: bool,
-) -> Result<(Vec<Frame>, Vec<SourceShaderEntry>, Vec<Shader>), String> {
-    let (mut sources, mut parsed) = (BTreeMap::new(), BTreeMap::new());
+    mut parsed: Option<&mut BTreeMap<ShaderKey, Shader>>,
+) -> Result<(Vec<Frame>, Vec<SourceShaderEntry>), String> {
+    let mut keys = BTreeMap::new();
+    let mut sources = Vec::new();
     let mut rewritten = Vec::with_capacity(frames.len());
     for source in frames {
-        if !source
-            .commands
-            .iter()
-            .any(|c| matches!(c, Command::CreateShaderModule(..)))
-        {
-            rewritten.push(source.clone());
-            continue;
-        }
+        let mut changed = false;
         let mut commands = source.commands.clone();
         for cmd in &mut commands {
             if let Command::CreateShaderModule(handle, range, requires) = cmd {
                 let wgsl =
                     std::str::from_utf8(arena(source, *range)?).map_err(|e| e.to_string())?;
-                let key = exact_gpu_manifest::shader_text_key(wgsl);
-                if let std::collections::btree_map::Entry::Vacant(slot) = sources.entry(key) {
-                    let shader = Shader::parse(wgsl)?;
-                    let reflection = if keep_parsed {
-                        let r = shader.reflection.clone();
-                        parsed.insert(key, shader);
-                        r
-                    } else {
-                        shader.reflection
-                    };
-                    slot.insert(SourceShaderEntry {
-                        key,
-                        wgsl: wgsl.into(),
-                        reflection,
-                    });
-                }
+                let key = match keys.entry(wgsl) {
+                    Entry::Occupied(entry) => *entry.get(),
+                    Entry::Vacant(entry) => {
+                        let shader = Shader::parse(wgsl)?;
+                        let key = shader.reflection.key;
+                        let reflection = if let Some(cache) = &mut parsed {
+                            let reflection = shader.reflection.clone();
+                            cache.insert(key, shader);
+                            reflection
+                        } else {
+                            shader.reflection
+                        };
+                        sources.push(SourceShaderEntry {
+                            key,
+                            wgsl: wgsl.into(),
+                            reflection,
+                        });
+                        *entry.insert(key)
+                    }
+                };
                 *cmd = Command::CreateBakedShaderModule(*handle, key, *requires);
+                changed = true;
             }
         }
-        rewritten.push(Frame {
-            bytes: compact_arena(source, &mut commands)?,
-            commands,
-        });
+        let bytes = if changed {
+            compact_arena(source, &mut commands)?
+        } else {
+            source.bytes.clone()
+        };
+        rewritten.push(Frame { commands, bytes });
     }
-    Ok((
-        rewritten,
-        sources.into_values().collect(),
-        parsed.into_values().collect(),
-    ))
+    sources.sort_unstable_by_key(|source| source.key);
+    if sources.windows(2).any(|pair| pair[0].key == pair[1].key) {
+        return Err("distinct shader sources share a key".into());
+    }
+    Ok((rewritten, sources))
 }
 
 /// Copy the union of live arena ranges once. Uploads and entry names may alias
@@ -208,7 +208,8 @@ pub fn rewrite_frames(
     target: MetalTarget,
     math_mode: MetalMathMode,
 ) -> Result<RewrittenRecording, String> {
-    let (frames, sources, parsed) = rewrite_frames_inner(frames, true)?;
+    let mut parsed = BTreeMap::new();
+    let (frames, sources) = rewrite_frames_inner(frames, Some(&mut parsed))?;
     let mut handles = BTreeMap::new();
     let mut requests = vec![BTreeMap::new(); sources.len()];
     for frame in &frames {
@@ -247,13 +248,14 @@ pub fn rewrite_frames(
         }
     }
     let mut metal_variants = Vec::new();
-    for (shader, mut layouts) in parsed.iter().zip(requests) {
+    for (source, mut layouts) in sources.iter().zip(requests) {
+        let shader = parsed.remove(&source.key).expect("parsed source");
         // Modules with no pipeline still register their key.
         if layouts.is_empty() {
             layouts.insert(vertex_layouts_digest(&[]), &[]);
         }
         for vertices in layouts.into_values() {
-            metal_variants.push(bake_metal_parsed(shader, vertices, target, math_mode)?);
+            metal_variants.push(bake_metal_parsed(&shader, vertices, target, math_mode)?);
         }
     }
     Ok(RewrittenRecording {
