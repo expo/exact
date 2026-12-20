@@ -4,6 +4,30 @@
 
 pub const PROGRAMS: &[(&str, &str)] = &[
     (
+        "uses-set-aria-state-from-a-bool-prop",
+        r#"component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button "flip" press=flip testId="flip"
+      Disclosure(label="a", open=open)
+      Disclosure(label="b", open=!open)
+      Disclosure(label="c", open=open)
+component Disclosure:
+  props:
+    label: string
+    open: bool
+  view:
+    row aria-expanded=open aria-hidden=!open aria-pressed=open:
+      text label testId=label
+test "flip":
+  tap "flip"
+  tap "flip"
+"#,
+    ),
+    (
         "display-uses-follow-taps",
         r#"component App:
   state on = false
@@ -263,6 +287,15 @@ mod checks {
 
     fn program(name: &str) -> &'static str {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+
+    /// An ARIA state set from a `bool` prop is shared: only a caller's string is checked
+    /// or rewritten, and a `bool` prop never passes one.
+    #[test]
+    fn aria_states_from_bool_props_share_one_body() {
+        let (compiled, _) = accepted(program("uses-set-aria-state-from-a-bool-prop"));
+        assert_eq!(compiled.component_defs.len(), 1);
+        assert_eq!(compiled.component_uses.len(), 3);
     }
 
     #[test]

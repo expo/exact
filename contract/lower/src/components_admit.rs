@@ -188,8 +188,21 @@ fn literal_inputs<'a>(
             let operands = || style_results(&a.value).flat_map(Expr::walk);
             match target {
                 AttrTarget::Prop(prop) | AttrTarget::InvertedBoolProp(prop) => {
-                    if values::prop_syntax(name, prop) != values::PropSyntax::Value
+                    let syntax = values::prop_syntax(name, prop);
+                    // An ARIA state checks and rewrites only a string a caller writes; a
+                    // `bool` prop passes a `Bool`, which lowers the same shared or inline.
+                    let aria = matches!(
+                        syntax,
+                        values::PropSyntax::AriaBool | values::PropSyntax::AriaWords(..)
+                    );
+                    let bool_reads = || {
+                        (style_prop_reads(&a.value, &derives).iter())
+                            .filter_map(|name| props.get(name))
+                            .all(|ty| **ty == Ty::Bool)
+                    };
+                    if syntax != values::PropSyntax::Value
                         && operands().any(|e| matches!(e, Expr::Ident(..)))
+                        && !(aria && bool_reads())
                     {
                         return true;
                     }
