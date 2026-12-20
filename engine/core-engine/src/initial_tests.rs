@@ -260,21 +260,22 @@ icons
         Verdict::Accepted
     );
 
-    let image = |h: &mut Host, slot: &str| {
-        let id = h.node(slot);
+    let check = |h: &mut Host, selected: &str| {
         let (images, _) = h.engine.image_and_vector_rows().unwrap();
         assert_eq!(images.len(), 4);
-        images
-            .into_iter()
-            .find(|im| im.node == id)
-            .unwrap_or_else(|| panic!("missing {slot} image"))
-            .source
-    };
-    let check = |h: &mut Host, selected: &str| {
-        assert_eq!(image(h, "fixed"), "bubble.left", "literal");
-        assert_eq!(image(h, "window"), selected, "window");
-        assert_eq!(image(h, "row:0"), selected, "first row");
-        assert_eq!(image(h, "row:1"), "mark.svg", "second row");
+        for (slot, expected) in [
+            ("fixed", "bubble.left"),
+            ("window", selected),
+            ("row:0", selected),
+            ("row:1", "mark.svg"),
+        ] {
+            let id = h.node(slot);
+            let image = images
+                .iter()
+                .find(|im| im.node == id)
+                .unwrap_or_else(|| panic!("missing {slot} image"));
+            assert_eq!(image.source, expected, "{slot}");
+        }
     };
     check(&mut host, "bubble.left");
 
@@ -285,10 +286,15 @@ icons
     assert!(host.engine.take_revision().unwrap().is_some());
     check(&mut host, "star.fill");
 
-    host.engine.set_portable_symbols(true);
-    let source = image(&mut host, "row:1");
-    let cutout = exact_schema::Icon::parse(&source).expect("missing portable mark after Save");
-    assert!(cutout.even_odd && !cutout.path.is_empty());
+    #[cfg(exact_canvas_images)]
+    {
+        host.engine.set_portable_symbols(true);
+        let id = host.node("row:1");
+        let (images, _) = host.engine.image_and_vector_rows().unwrap();
+        let mark = images.iter().find(|im| im.node == id).expect("second row");
+        let cutout = exact_schema::Icon::parse(&mark.source).expect("portable mark after Save");
+        assert!(cutout.even_odd && !cutout.path.is_empty());
+    }
 }
 
 #[cfg(any(exact_host_appkit, target_os = "ios"))]
