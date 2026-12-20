@@ -4,6 +4,9 @@ use exact_apple_tool::{build, simulator::Simulator, Result};
 use serde_json::{json, Value};
 use std::{fs, io::Write, time::Duration};
 
+#[path = "carrier/http_symbols.rs"]
+mod http_symbols;
+
 #[allow(dead_code)]
 #[path = "carrier/server.rs"]
 mod server;
@@ -58,6 +61,7 @@ export function fetchText(which: string): string {{
         name,
         &source,
     )?;
+    http_symbols::check(&product, true)?;
     let mut device = Simulator::named(name)?;
     let result = (|| -> Result<_> {
         device.install(&product)?;
