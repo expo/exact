@@ -2223,12 +2223,12 @@ summary = "Check Contract files and host admission or emit editor grammars."
 description = """
 Checks a Contract entry (default `app.contract`) and its imports. Reports parse,
 type, analysis, assertion and lowering diagnostics with `exact fix` edits.
-A named host checks target admission. Without a host, `--strict` checks preview
-session admission. Both run without Cargo or a platform SDK (LLP 1258.003 D4.2).
+Check each host configured in app.json for app.contract. Name one host to
+check only it. With no host, --strict also checks preview admission.
 For one editor buffer, use `--stdin` with optional `--stdin-as <path>`."""
 handler = "crate::ops::check::run"
 hosts = ["web", "ios", "macos", "android", "linux"]
-without_host = "checks Contract and skips target admission"
+without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
   { name = "stdin", help = "Read the root Contract file from stdin." },
