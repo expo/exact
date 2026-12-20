@@ -6,7 +6,7 @@ use exact_session::{
 };
 use exact_session_host::{
     About, Answer, Answered, Applied, Diagnostic, Host, Record, Revisions, StagedStyle,
-    StyleAccepted,
+    StyleAccepted, StyleChange::Set,
 };
 use exact_session_ios::Ios;
 use std::{fs, path::PathBuf};
@@ -29,7 +29,6 @@ enum Seed {
 struct CheckedHost {
     real: Ios,
     seed: Seed,
-    edits: usize,
 }
 impl Host for CheckedHost {
     fn about(&self) -> &About {
@@ -38,12 +37,10 @@ impl Host for CheckedHost {
     fn send(&mut self, record: Record) -> Answer {
         self.send_journaled(record).answer
     }
-    fn send_journaled(&mut self, record: Record) -> exact_session_host::JournalReceipt {
-        if self.seed == Seed::LosesOnReopen && matches!(record, Record::SetStyle { .. }) {
-            return exact_session_host::JournalReceipt::keep(Answer {
-                at: self.real.send(Record::Revisions).at,
-                result: Ok(Answered::StyleSet(Applied::Replayed)),
-            });
+    fn send_journaled(&mut self, mut record: Record) -> exact_session_host::JournalReceipt {
+        // Reopening starts from the edited file. Replay a stale value on the new host.
+        if let (Seed::LosesOnReopen, Record::SetStyle { value, .. }) = (self.seed, &mut record) {
+            *value = "1".into();
         }
         self.real.send_journaled(record)
     }
@@ -56,11 +53,10 @@ impl StagedStyle for CheckedHost {
         source_digest: &str,
         commit: Box<dyn FnOnce() -> Result<(), String> + '_>,
     ) -> Result<StyleAccepted, (Revisions, Box<Diagnostic>)> {
-        self.edits += 1;
-        if let Record::SetStyle { value, .. } = &mut record {
-            match (self.seed, self.edits) {
-                (Seed::PresentsOld, 1) => *value = "1".into(),
-                (Seed::InverseDiffers, 2) => *value = "0.25".into(),
+        if let Record::SetStyle { value: Set(v), .. } = &mut record {
+            match (self.seed, v.as_str()) {
+                (Seed::PresentsOld, "0.5") => *v = "1".into(),
+                (Seed::InverseDiffers, "1") => *v = "0.25".into(),
                 _ => {}
             }
         }
@@ -161,17 +157,18 @@ fn trip(
     {
         return Err(format!("edited {name} origin: {authored}"));
     }
-    let reopened = session.reopen(&point);
-    if reopened.as_deref().ok() != Some("/")
-        || session.client.checkpoint() != point
-        || read()? != changed
-        || fs::read_to_string(path).unwrap() != revised
-    {
+    assert_eq!(session.reopen(&point).unwrap(), "/");
+    assert_eq!(session.client.checkpoint(), point);
+    assert_eq!(fs::read_to_string(path).unwrap(), revised);
+    let reopened = read()?;
+    if reopened != changed {
         return Err(format!("reopen loses {name}: {reopened:?}"));
     }
     edit(old)?;
-    if read()? != original || fs::read_to_string(path).unwrap() != source {
-        return Err(format!("inverse differs for {name}"));
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+    let restored = read()?;
+    if restored != original {
+        return Err(format!("inverse differs for {name}: {restored:?}"));
     }
     Ok(())
 }
@@ -204,7 +201,7 @@ fn fixture(slot: usize, case: Case, rows: usize) -> (App, String) {
 }
 
 #[test]
-#[ignore = "creates and deletes one iOS simulator at a time"]
+#[ignore = "replays numeric edits on iOS simulators"]
 fn typed_properties_round_trip_with_presentation_seeds() {
     let cases: Vec<_> = properties().collect();
     for (slot, (case, rows, seed, expected)) in cases
@@ -253,7 +250,6 @@ impl Session {
                 Ok(Box::new(CheckedHost {
                     real: host.into_inner(),
                     seed,
-                    edits: 0,
                 })
                 .into())
             }),
