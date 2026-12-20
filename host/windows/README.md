@@ -157,11 +157,18 @@ listening on 127.0.0.1 port 11434 can answer. Choose a service
 and model you trust before sharing text.
 
 Choose a model, write a message and select **Review**. Check the
-model name, port and message. **Send once** submits that question
-without conversation history. A change in the editor cancels
-review. The editor keeps the draft while the reply arrives.
-Ctrl+A selects the draft for replacement. Each question starts
-a new exchange. Closing the window discards the exchange.
+model name, port and message. **Send once** submits just that message
+by default. Any program listening on that port can keep what it receives.
+You can keep typing while waiting for a reply. Ctrl+A selects the draft
+for replacement. Editing cancels an open review.
+
+For a follow-up, write a new message and choose **Review**, then
+**Include previous exchange**. Check the three messages in order.
+Choose **Remove previous exchange** to send only the draft. Sending
+replaces the exchange. The next review starts with the draft alone.
+Changing models or getting an incomplete reply removes the follow-up
+option. It also requires the three messages together to fit within
+10,000 UTF-16 units. Closing the window discards the exchange.
 
 A slow model can exceed the 15-second request limit. If the app
 cannot confirm a complete reply, the service may have received

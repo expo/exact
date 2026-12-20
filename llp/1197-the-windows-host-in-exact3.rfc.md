@@ -272,8 +272,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   guarantee. Keep operations that need a warning across restarts
   on their own path under LLP 1231.000 D16.
   Show the selected model and the draft before asking for confirmation.
-  Editing cancels review. Send only that message as the user with
-  [streaming disabled](https://docs.ollama.com/api/chat). Accept
+  Editing cancels review. Start each review with just the new user
+  message. Allow one explicit addition of the last complete exchange
+  with the selected model. Show the prior question, assistant reply
+  and new question in wire order. Let the user remove the pair again.
+  Cap their combined length at 10,000 UTF-16 units to leave space for
+  JSON escaping, the model name and the envelope. Keep the 64 KiB
+  encoded limit. Never truncate. Capture the reviewed array before
+  replacing the question. Returning to the model list or receiving
+  an incomplete reply makes the previous pair ineligible.
+  Send with [streaming disabled](https://docs.ollama.com/api/chat). Accept
   a complete assistant reply as plain text. A failure leaves the
   outcome uncertain. Preserve edits made while waiting. Keep no
   journal and never replay or retry automatically. [Check the body,
