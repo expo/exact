@@ -33,6 +33,10 @@ pub(crate) mod split;
 
 pub(crate) const NATIVE_LINK: &str = r#"[target]:not([target=""],[target=_self i]),[download]"#;
 
+pub(crate) fn plain_link() -> String {
+    format!("!e.button&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey&&e.target?.closest('a[href]:not({NATIVE_LINK})')?.origin===location.origin")
+}
+
 pub(crate) fn link_owner(authored: bool) -> &'static str {
     if authored {
         "const owner=a?.closest('[data-route-navigate]')??r.querySelector('[data-route-navigate]');"

@@ -242,14 +242,14 @@ impl CoreLayoutDriver {
             return self.styled_for(id, kind, style);
         };
         let views = &mut Rc::make_mut(state).views;
-        let old = core::mem::take(&mut views.get_mut(&id).unwrap().edges);
+        views.get_mut(&id).unwrap().edges = 0;
         let result = self.styled_for(id, kind, style)?;
         let views = &mut Rc::make_mut(self.observations.as_mut().unwrap()).views;
         let reader = views.get_mut(&id).unwrap();
+        reader.measured_edges &= reader.edges;
         if reader.edges == 0 {
             views.remove(&id);
-        } else if reader.edges & !old != 0 {
-            // UIKit may have changed an edge we previously ignored.
+        } else if reader.measured_edges == 0 {
             reader.measured = None;
         }
         Ok(result)
@@ -264,16 +264,12 @@ impl CoreLayoutDriver {
         let Some(state) = self.observations.as_mut() else {
             return;
         };
-        if state
-            .views
-            .get(&id)
-            .is_none_or(|c| c.generation == generation && c.measured.as_deref().copied() == bands)
-        {
-            return;
-        }
         if let Some(reader) = Rc::make_mut(state).views.get_mut(&id) {
             reader.generation = generation;
-            reader.measured = bands.map(Rc::new);
+            reader.measured_edges = if bands.is_some() { reader.edges } else { 0 };
+            if reader.measured.as_deref() != bands.as_ref() {
+                reader.measured = bands.map(Rc::new);
+            }
         }
     }
 
@@ -359,7 +355,12 @@ impl CoreLayoutDriver {
         // their own UIKit margins, already in each child's coordinate space.
         if let Some(view) = state.views.get(&slot).filter(|v| v.edges != 0) {
             if let Some(measured) = view.measured.as_deref() {
-                regions[1..].copy_from_slice(measured);
+                let mut edges = view.measured_edges;
+                while edges != 0 {
+                    let i = edges.trailing_zeros() as usize;
+                    regions[1..].as_flattened_mut()[i] = measured.as_flattened()[i];
+                    edges &= edges - 1;
+                }
             }
         }
         let changed = old
