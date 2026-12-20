@@ -28,6 +28,44 @@ async function clearDuringReload(page, url, html) {
 }
 
 export function registerPublications(build, visit, read, cli) {
+  test('an auto popover dismisses visible and pending tooltips and receives Escape', async () => {
+    const source = `component App:
+  view:
+    column:
+      button "Help" aria-describedby="hint"
+      text "Learn more" id="hint" role="tooltip" popover="manual"
+      text "Saved" id="toast" popover="manual"
+      text "Choices" id="menu" popover="auto"
+`;
+    const {result, out} = build('tooltip-popovers', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out, 'index.html'), 'utf8'), async (page, url) => {
+      await page.goto(url.href);
+      await page.clock.install();
+      await page.clock.pauseAt(new Date(Date.now() + 1000));
+      const open = () => page.locator(':popover-open').allTextContents();
+      const showMenu = () => page.locator('#menu').evaluate(menu => {
+        menu.showPopover();
+        return document.getElementById('hint').matches(':popover-open');
+      });
+      const help = page.getByRole('button', {name:'Help'});
+      await help.hover();
+      await page.clock.runFor(380);
+      const toast = page.locator('#toast');
+      await toast.evaluate(node => node.showPopover());
+      expect(await open()).toEqual(['Learn more', 'Saved']);
+      expect(await showMenu()).toBe(false);
+      expect(await open()).toEqual(['Saved', 'Choices']);
+      await page.keyboard.press('Escape');
+      expect(await open()).toEqual(['Saved']);
+
+      await toast.hover();
+      await help.hover();
+      await showMenu();
+      await page.clock.runFor(380);
+      expect(await open()).toEqual(['Saved', 'Choices']);
+    });
+  });
   test('a client shell needs a router before startup can adopt form controls', () => {
     const source = `component App:
   state name = ""
