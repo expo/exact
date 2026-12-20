@@ -395,6 +395,17 @@ search term shows the first match, even after End. The filter stays
 active as you change folders and pages. Press Ctrl+A and Backspace in the
 field to clear it. Press Tab to return to the folder controls.
 
+Choose **Search folder** to find names on every page of this folder.
+The search skips subfolders' contents. Files shows the applied term and
+total above the list. The count below the list is for this page.
+Next, Previous and Refresh keep the search. If the last page disappears,
+Files shows the last page still available.
+
+Typing filters the current results immediately. Choose **Search folder**
+again to run a new search. Clear the field to see every result on this
+page. **End search** or changing folders ends the search and keeps the
+page filter. In Photos, return to **List** to reach the search controls.
+
 Click a folder to enter it or a file to see its byte count.
 Right-click a row for **Open folder**, **Copy name** and **Refresh**.
 Only folders allow **Open folder**. Files cannot change your files.
@@ -453,9 +464,9 @@ Alt+Up opens the parent folder. Ctrl+Home returns to the starting folder.
 F5 refreshes the listing. Ctrl+Page Down and Ctrl+Page Up change pages.
 
 The [host](files/main.rs) embeds the Contract and holds the chosen
-directory open. A worker reads and sorts the names for each request,
+directory open. A worker filters and sorts the names for each listing,
 then requests metadata for at most 128 entries. The Contract renders
-the visible rows and handles selection and paging.
+the visible rows and handles the page filter, selection and paging.
 
 To offer a shortcut menu, enable `shortcut-menu` and set
 `contextPopover` on the trigger to the id of a `popover="auto"`
