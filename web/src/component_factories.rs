@@ -574,13 +574,27 @@ component Field
       button appearance="none" press=go
         text id
 "##;
-        let js = extract_scripts(&component_page(app_json, src));
-        assert!(js.contains("function _c0("), "expected Field compiled once");
-        assert!(
-            js.contains("role:\"region\"") || js.contains("role:'region'"),
-            "{js}"
-        );
+        let html = component_page(app_json, src);
+        assert_eq!(html.matches(r#"role="region""#).count(), 2);
+        let js = extract_scripts(&html);
+        assert_eq!(js.matches("function _c0(").count(), 1);
         assert!(js.contains("focusById,$p[0]"), "{js}");
+
+        let literal = src.replace("focus(id)", r#"focus("a")"#);
+        let js = extract_scripts(&component_page(app_json, &literal));
+        assert_eq!(js.matches("function _c0(").count(), 1);
+        let repeated = literal.replace(r#"id="b""#, r#"id="a""#);
+        for source in [&repeated, &literal.replace("id=id", r#"id="a""#)] {
+            let (_, result) = build_app(app_json, source, false);
+            assert_ne!(result.exit_code, 0);
+            assert!(
+                result
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains(r#"focus target "a" is ambiguous"#)),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]

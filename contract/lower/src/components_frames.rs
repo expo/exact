@@ -47,9 +47,8 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "wrap-flow",
 ];
 
-/// Roles no lowering pass reads against an ancestor, a sibling or the route: each lowers to the
-/// element's own accessibility role. A tab's, a radio's, a menu's, a heading's, a dialog's or a
-/// `status` readout's lowering depends on where it sits, so those stay inline.
+/// Lowering reads these roles only on the element itself. A tab, for example,
+/// needs its enclosing tablist.
 const FRAMED_ROLES: &[&str] = &[
     "img",
     "log",
@@ -59,10 +58,6 @@ const FRAMED_ROLES: &[&str] = &[
     "region",
     "separator",
 ];
-
-/// Host commands a shared action may run: each acts on the element its `id` names and reads
-/// nothing about the caller.
-const FRAMED_COMMANDS: &[&str] = &["blur", "focus", "selectText", "setSelectionRange"];
 
 fn framed_placed(a: &Attr) -> bool {
     if a.name == "role" {
@@ -219,17 +214,19 @@ fn called_without_arguments(c: &Component, untyped: &BTreeSet<&str>) -> bool {
     reads.is_disjoint(untyped)
 }
 
-/// A shared action can write its own state, call an action supplied by the caller and run
-/// a host command on one of its elements.
 fn framed_statements(stmts: &[Stmt], action_props: &BTreeMap<&str, usize>) -> bool {
     let allowed = |s: &[Stmt]| framed_statements(s, action_props);
     stmts.iter().all(|s| match s {
         Stmt::Assign { .. } | Stmt::Let { .. } => true,
-        Stmt::Command { name, args, .. } => {
-            FRAMED_COMMANDS.contains(&name.as_str())
-                || (action_props.get(name.as_str()) == Some(&args.len())
-                    && !contract_syntax::HOST_COMMANDS.contains(&name.as_str()))
-        }
+        Stmt::Command { name, args, .. } => match name.as_str() {
+            // Bare focus() brings a window forward and blur() acts on the active field.
+            "blur" | "focus" | "selectText" => args.len() == 1,
+            "setSelectionRange" => matches!(args.len(), 3 | 4),
+            name => {
+                !contract_syntax::HOST_COMMANDS.contains(&name)
+                    && action_props.get(name) == Some(&args.len())
+            }
+        },
         Stmt::If {
             then, otherwise, ..
         } => allowed(then) && allowed(otherwise),
