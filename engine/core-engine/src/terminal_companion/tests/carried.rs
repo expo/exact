@@ -1,16 +1,27 @@
 use super::*;
+use exact_core_plan::{native_tables::NativeTables, StyleColumn};
 
-fn terminal(plan: exact_plan::Plan, width: f32, height: f32) -> CoreEngine {
-    let mut engine = CoreEngine::open_terminal(
+fn desktop() -> Links {
+    Links {
+        native: Some(&NativeTables::GTK),
+        ..exact_core_link::dynamic_images(StyleColumn::Neutral)
+    }
+}
+
+fn open_display(plan: exact_plan::Plan, links: Links, width: f32, height: f32) -> CoreEngine {
+    let mut engine = CoreEngine::product(
         plan,
         1,
-        Box::new(Cell),
-        Viewport {
-            width,
-            height,
-            font: 16.,
+        HostInputs {
+            viewport: Viewport {
+                width,
+                height,
+                font: 16.,
+            },
+            platform: Box::new(Cell),
+            column: links.style_column.unwrap(),
         },
-        exact_core_link::terminal(),
+        links,
     )
     .unwrap();
     engine.open("/").unwrap();
@@ -18,7 +29,7 @@ fn terminal(plan: exact_plan::Plan, width: f32, height: f32) -> CoreEngine {
 }
 
 #[test]
-fn a_busy_flag_change_preserves_live_region_and_tab_order_on_both_displays() {
+fn both_displays_publish_busy_state_tab_order_and_menu_action_independently() {
     let plan = contract::compile(
         r#"component App:
   state mode = ""
@@ -33,8 +44,9 @@ fn a_busy_flag_change_preserves_live_region_and_tab_order_on_both_displays() {
 "#,
     )
     .unwrap();
-    for sparse in [true, false] {
-        let mut engine = terminal(plan.clone(), 300., 120.);
+    let terminal = exact_core_link::terminal();
+    for (links, sparse) in [(terminal, true), (terminal, false), (desktop(), true)] {
+        let mut engine = open_display(plan.clone(), links, 300., 120.);
         let mut previous = None;
         for key in ["", "b", "r", "t", "r", "c", "r"] {
             if previous.is_some() {
@@ -89,23 +101,12 @@ fn a_placeholder_colour_survives_with_or_without_authored_preferences() {
 "##,
     )
     .unwrap();
-    let column = exact_core_plan::StyleColumn::Neutral;
-    let mut engine: CoreEngine = CoreEngine::product(
+    let mut engine = open_display(
         plan,
-        1,
-        HostInputs {
-            viewport: Viewport {
-                width: 300.,
-                height: 120.,
-                font: 16.,
-            },
-            platform: Box::new(Cell),
-            column,
-        },
-        exact_core_link::dynamic_images(column),
-    )
-    .unwrap();
-    engine.open("/").unwrap();
+        exact_core_link::dynamic_images(StyleColumn::Neutral),
+        300.,
+        120.,
+    );
     let (_, shown) = engine.take_revision_with_display(None).unwrap().unwrap();
     let prefs = |id| {
         shown
@@ -138,7 +139,7 @@ fn a_new_window_reads_each_repeated_declaration_once() {
 "#,
     )
     .unwrap();
-    let mut engine = terminal(plan, 320., 144.);
+    let mut engine = open_display(plan, exact_core_link::terminal(), 320., 144.);
     let (rev, first) = engine.take_revision_with_display(None).unwrap().unwrap();
     assert_eq!(engine.view.sites.repeated_reads.get(), 2);
     let list = engine
@@ -194,7 +195,12 @@ fn a_new_window_reads_each_repeated_declaration_once() {
 
 #[test]
 fn list_controls_keep_their_own_menu_target() {
-    for attrs in [r#"popover="auto""#, r#"popover="manual", role="menu""#] {
+    let terminal = exact_core_link::terminal();
+    for (links, attrs) in [
+        (terminal, r#"popover="auto""#),
+        (terminal, r#"popover="manual", role="menu""#),
+        (desktop(), r#"popover="auto", role="menu""#),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   view:
@@ -209,7 +215,7 @@ fn list_controls_keep_their_own_menu_target() {
 "#
         ))
         .unwrap();
-        let mut engine = terminal(plan, 300., 240.);
+        let mut engine = open_display(plan, links, 300., 240.);
         let (_, display) = engine.take_revision_with_display(None).unwrap().unwrap();
         let menu = |name: String| {
             display
@@ -256,9 +262,9 @@ fn seeded_a_hidden_audio_element_delivers_pause_and_replacement() {
 "#,
     )
     .unwrap();
-    let links = exact_core_plan::Links {
-        native: Some(&exact_core_plan::native_tables::NativeTables::DESKTOP_AUDIO),
-        ..exact_core_link::dynamic(exact_core_plan::StyleColumn::Neutral)
+    let links = Links {
+        native: Some(&NativeTables::DESKTOP_AUDIO),
+        ..exact_core_link::dynamic(StyleColumn::Neutral)
     };
     let mut engine: CoreEngine = CoreEngine::open_terminal(
         plan,

@@ -178,9 +178,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, exact_host_appkit))]
             history_policy: has("prop.navigationHistory"),
             #[cfg(exact_native)]
-            // The terminal companion carries its own popover targets and open modals.
             dialogs: SELECT & exact_core_plan::PROPERTY_WORDS != 0
-                && links.style_column != Some(exact_core_plan::StyleColumn::Terminal)
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,

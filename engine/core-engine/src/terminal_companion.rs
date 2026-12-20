@@ -474,6 +474,12 @@ where
         &mut self,
         previous: Option<&TerminalCompanion>,
     ) -> Result<Option<(Revision, TerminalCompanion)>, String> {
+        // The first publication selects the presenter for this scene. Both
+        // companion hosts resolve menu targets and track open modals themselves.
+        #[cfg(exact_native)]
+        if self.view.last.is_none() {
+            self.view.sites.dialogs = false;
+        }
         let mut walked = false;
         let rev = match self.take_revision_observing_edits(|_| walked = true)? {
             Some(rev) => rev,
