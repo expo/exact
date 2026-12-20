@@ -511,6 +511,11 @@ Select text and press Ctrl+B or Ctrl+I to toggle bold or italic.
 Right-click for inline code and strikethrough. Markdown markers stay
 visible. Ctrl+Z undoes the formatting in one step.
 
+Select several lines and press Ctrl+Shift+T to turn them into a task
+list. Blank lines between tasks stay blank. Press the shortcut again
+to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
+uncheck it. Both commands are also on the right-click menu.
+
 Press Ctrl+F to find text in the active note. Select a short phrase
 first to put it in the Find box. F3 repeats the search and Shift+F3
 searches backward. Both wrap at the end of the note.

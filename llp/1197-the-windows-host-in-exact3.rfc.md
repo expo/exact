@@ -3716,7 +3716,12 @@ dismissal against the picker window itself.
   Collapsing syntax and replacing markers with controls need separate
   geometry and accessibility checks.
   - Ctrl+B and Ctrl+I toggle bold and italic. The field menu also
-    offers inline code and strikethrough. Use the [shared formatting
+    offers inline code and strikethrough. In the same menu and on
+    Ctrl+Shift+T, toggle task markers on the selected lines. Use
+    Ctrl+Shift+Enter or the menu to check or uncheck the task at the
+    start of the selection. Ignore held shortcuts. [Check the menu,
+    keys and undo](../host/windows/form/tests/desktop/actions.rs)
+    across paragraphs with emoji. Use the [shared formatting
     commands](../markdown/src/edit.rs) on the blocks covering the
     selection. Submit the changed span as one edit, including both
     delimiters. Preserve the selection on undo and redo. Ignore

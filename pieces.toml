@@ -3800,6 +3800,7 @@ grow = [
   [-1, "Share caret placement across Windows edits and explicit selections (LLP 1197 D2)."],
   [33, "Search live Windows text ranges in overlapping UTF-16 blocks (LLP 1197 D2)."],
   [71, "Apply shared Markdown commands as one reversible Windows edit with the intended selection (LLP 1197 D2)."],
+  [4, "Expose task list and completion edits in the Windows Markdown field (LLP 1197 D2)."],
 ]
 
 [[piece]]
@@ -3870,6 +3871,7 @@ grow = [
   [49, "Bind a local form to a separate JSON submission path and a permanent native editor (LLP 1197 D1)."],
   [97, "Publish four thumbnails per window and retire their reads independently of the full preview (LLP 1197 D1)."],
   [270, "Present bounded video frames on the existing playback and picture paths (LLP 1197 D1)."],
+  [9, "Share task commands between the Windows field menu and keyboard (LLP 1197 D2)."],
 ]
 
 [[piece]]
