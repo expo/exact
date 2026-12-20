@@ -481,6 +481,7 @@ internal class SheetCardLayout(
 ) : FrameLayout(context) {
     // Intercept a header drag before a field can hand the same move to the canvas.
     val content = FieldScrollLayout(context)
+    private var openingCanvas: ExactCanvasView? = null
     private val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
@@ -538,6 +539,19 @@ internal class SheetCardLayout(
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ),
         )
+    }
+
+    fun mountCanvas(canvas: ExactCanvasView, restoring: Boolean) {
+        content.addView(canvas, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        if (!restoring) openingCanvas = canvas
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) return
+        val canvas = openingCanvas ?: return
+        openingCanvas = null
+        if (!hasFocus() || canvas.isFocused) canvas.focusSheetStart()
     }
 
     fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean, insetPx: Int = 0) {
@@ -736,13 +750,12 @@ internal class SheetCardLayout(
     }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        // A down in the space above the canvas targets the card itself. Android
-        // stops calling onInterceptTouchEvent once no child owns the stream.
-        if (trackingDrag && !isDraggingDetent) {
-            if (ev.actionMasked != MotionEvent.ACTION_DOWN) onInterceptTouchEvent(ev)
+        // Consume taps inside the card without advertising a click action.
+        // When no child takes the down, Android stops calling onInterceptTouchEvent.
+        if (!isDraggingDetent) {
+            if (trackingDrag && ev.actionMasked != MotionEvent.ACTION_DOWN) onInterceptTouchEvent(ev)
             return true
         }
-        if (!isDraggingDetent) return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 val idx = ev.findPointerIndex(activePointerId)

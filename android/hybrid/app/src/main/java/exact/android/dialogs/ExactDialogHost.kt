@@ -1191,14 +1191,7 @@ internal class ExactDialogHost(
                 }
             }
         }
-        card.isClickable = true
-        card.content.addView(
-            sheetCanvas,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
-        )
+        card.mountCanvas(sheetCanvas, restoring = recreatedSameSheet)
         backdrop.addView(card)
         dialog.setContentView(
             backdrop,
