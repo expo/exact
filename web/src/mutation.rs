@@ -1271,19 +1271,7 @@ pub(crate) fn script(
             js,
             "const hostSlots={slots_js},hostTargets={targets},hostStateSchema={state_schema};"
         );
-        let start = js.len();
-        let inspector = census.inspector.get_or_insert_with(|| {
-            Inspector::new(
-                &census.sites,
-                &census.styles,
-                census.inspector_documents,
-                census.edit_only,
-            )
-        });
-        js.push_str(&inspector.declarations);
-        if census.edit_scripts.is_some() {
-            edit_tables = Some(start..js.len());
-        }
+        let inline = js.len();
         host::push_host_style_schema(plan, &mut js);
         js.push_str(if routed {
             "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}"
@@ -1295,6 +1283,7 @@ pub(crate) fn script(
             host_runtime(plan, census, reply_cause)?,
             crate::shapes::HOST,
         )?);
+        edit_tables = host::install_inspector(census, &mut js, inline);
         if routed {
             js.push_str("r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
         }

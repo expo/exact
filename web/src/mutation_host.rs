@@ -383,12 +383,38 @@ pub(super) fn transaction_with_requests(
 const LARGE_TABLE: usize = 128 * 1024;
 
 pub(crate) struct Inspector {
-    pub(super) declarations: String,
+    declarations: String,
     pub(crate) asset: Option<(String, Vec<u8>)>,
 }
 
+pub(super) fn install_inspector(
+    census: &mut Census,
+    js: &mut String,
+    inline: usize,
+) -> Option<std::ops::Range<usize>> {
+    let inspector = census.inspector.get_or_insert_with(|| {
+        Inspector::new(
+            &census.sites,
+            &census.styles,
+            census.inspector_documents,
+            census.edit_only,
+        )
+    });
+    // A failed fetch must disable the session surface after its hooks are installed.
+    let at = if inspector.asset.is_some() {
+        js.len()
+    } else {
+        inline
+    };
+    js.insert_str(at, &inspector.declarations);
+    census
+        .edit_scripts
+        .as_ref()
+        .map(|_| at..at + inspector.declarations.len())
+}
+
 impl Inspector {
-    pub(super) fn new(
+    fn new(
         sites: &[serde_json::Value],
         styles: &std::collections::BTreeMap<usize, String>,
         documents: usize,
@@ -409,7 +435,12 @@ impl Inspector {
             let script = format!("document.currentScript.parentElement.exactInspector={{sites:{sites},styles:{styles}}};document.currentScript.remove();");
             let path = format!("regions/{}.js", crate::chunk_api::digest(script.as_bytes()));
             Self {
-                declarations: "let hostSites=r.exactInspector.sites;const hostStyles=r.exactInspector.styles;delete r.exactInspector;".into(),
+                declarations: concat!(
+                    "let hostSites=r.exactInspector?.sites;const hostStyles=r.exactInspector?.styles;",
+                    "delete r.exactInspector;",
+                    "if(!hostStyles){delete r.sessionHost;",
+                    "hostBindStyle=(node,site,suffix)=>{if(suffix)node.style.cssText=suffix;};}",
+                ).into(),
                 asset: Some((path, script.into_bytes())),
             }
         } else {
