@@ -16,7 +16,8 @@ class SceneBoxView: SceneLayerNode {
 
   var headerFace = MacHeaderFace()
   var groupedLines = MacGroupedLines()
-  var pointerEventsNone = false, isDisabled = false, isPressable = false, isFocusableNode = false
+  var pointerEventsNone = false, isInert = false, isDisabled = false
+  var isPressable = false, isFocusableNode = false
   private(set) var axRole: NSAccessibility.Role? = .group
   private var assignedSubrole: NSAccessibility.Subrole?
   var axLabel = ""
@@ -104,7 +105,8 @@ class SceneBoxView: SceneLayerNode {
     (nodeId, headerFace) = (newId, MacHeaderFace())
     incarnation &+= 1
     groupedLines.clear()
-    (pointerEventsNone, isDisabled, isPressable, isFocusableNode) = (false, false, false, false)
+    (pointerEventsNone, isInert, isDisabled) = (false, false, false)
+    (isPressable, isFocusableNode) = (false, false)
     (isHoveringNode, listensHover, listensKey, listensContextMenu) = (false, false, false, false)
     (pointerTarget, hitSlop) = (MacPointerTarget(), NSEdgeInsets())
     syncAccessibility(role: .group, label: "", identifier: "", enabled: true)
@@ -341,8 +343,8 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    // CSS `opacity: 0` stays hittable; only `isHidden` stops traversal.
-    guard !isHidden else { return nil }
+    // An inert subtree skips native children too. Zero opacity still permits hits.
+    guard !isHidden, !isInert else { return nil }
     let local = convert(point, from: superview)
     if let mask = clipMaskLayer, let path = mask.path {
       guard path.contains(layer?.convert(local, to: mask) ?? local) else { return nil }
