@@ -133,13 +133,7 @@ impl Plan {
                     continue;
                 }
                 for operand in op.operands() {
-                    let width = match operand {
-                        Operand::U8 | Operand::Enum(_) => 1,
-                        Operand::U16 => 2,
-                        Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
-                        Operand::F64 => 8,
-                    };
-                    reader.bytes(width)?;
+                    reader.bytes(operand_width(operand))?;
                 }
             }
         }
@@ -148,82 +142,78 @@ impl Plan {
 }
 
 #[inline]
-fn literal_width(op: Opcode) -> Option<usize> {
-    Some(match op {
-        Opcode::Number => 8,
-        Opcode::Bool => 1,
-        Opcode::Str => 4,
-        Opcode::None | Opcode::Unit | Opcode::Some | Opcode::Return => 0,
-        _ => return None,
-    })
+fn operand_width(operand: &Operand) -> usize {
+    match operand {
+        Operand::U8 | Operand::Enum(_) => 1,
+        Operand::U16 => 2,
+        Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
+        Operand::F64 => 8,
+    }
 }
 
-/// Whether `code` is a literal — pushes of values and `Return`, nothing
-/// read — so a binding can be told from an expression without running it
-/// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
-/// code is not a literal.
+// Stop before the first derive so a straight-line literal needs no work stack.
+#[inline]
+fn skip_literals(mut code: &[u8]) -> Option<&[u8]> {
+    while let Some((&byte, tail)) = code.split_first() {
+        let op = Opcode::from_wire(byte)?;
+        match op {
+            Opcode::LoadDerive => break,
+            Opcode::Number
+            | Opcode::Bool
+            | Opcode::Str
+            | Opcode::None
+            | Opcode::Unit
+            | Opcode::Some
+            | Opcode::Return => {}
+            _ => return None,
+        }
+        code = match op.operands() {
+            [] => tail,
+            [operand] => tail.get(operand_width(operand)..)?,
+            _ => return None,
+        };
+    }
+    Some(code)
+}
+
+/// Whether the body only pushes literals, including through at-read derives
+/// (LLP 1035.002 D5). Truncated operands and unknown opcodes fail this check.
 #[inline]
 pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    let mut pos = 0;
-    while pos < code.len() {
-        let Some(op) = Opcode::from_wire(code[pos]) else {
-            return false;
-        };
-        if op == Opcode::LoadDerive {
-            return is_literal_with_derives(plan, &code[pos..]);
-        }
-        let Some(width) = literal_width(op) else {
-            return false;
-        };
-        pos += 1;
-        if code.len() - pos < width {
-            return false;
-        }
-        pos += width;
-    }
-    true
+    skip_literals(code).is_some_and(|tail| tail.is_empty() || is_literal_with_derives(plan, tail))
 }
 
 #[cold]
 fn is_literal_with_derives(plan: &Plan, first: &[u8]) -> bool {
     let mut bodies = crate::bytes::SmallStack::<crate::Code, 8>::default();
     let mut seen = crate::bytes::SmallSet::<u32, 8>::default();
-    let mut current = Some(crate::CodeSlice::borrowed(first));
-    while let Some(body) = current
-        .take()
-        .or_else(|| bodies.pop().map(|c| plan.code_at(c)))
-    {
-        let slice: &[u8] = &body;
-        let mut pos = 0;
-        while pos < slice.len() {
-            let Some(op) = Opcode::from_wire(slice[pos]) else {
+    let mut body = crate::CodeSlice::borrowed(first);
+    loop {
+        let mut tail = &body[..];
+        loop {
+            let Some(rest) = skip_literals(tail) else {
                 return false;
             };
-            pos += 1;
-            if op == Opcode::LoadDerive {
-                let Some(b) = slice.get(pos..pos + 4) else {
-                    return false;
-                };
-                pos += 4;
-                let id = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
-                let Some(row) = plan.unsettled_body(id) else {
-                    return false;
-                };
-                if seen.insert(id) {
-                    bodies.push(row.body);
-                }
-            } else {
-                let Some(width) = literal_width(op) else {
-                    return false;
-                };
-                if slice.len() - pos < width {
-                    return false;
-                }
-                pos += width;
+            if rest.is_empty() {
+                break;
             }
+            let [_, a, b, c, d, next @ ..] = rest else {
+                return false;
+            };
+            let id = u32::from_le_bytes([*a, *b, *c, *d]);
+            let Some(row) = plan.unsettled_body(id) else {
+                return false;
+            };
+            if seen.insert(id) {
+                bodies.push(row.body);
+            }
+            tail = next;
         }
+        let Some(next) = bodies.pop() else {
+            return true;
+        };
+        body = plan.code_at(next);
     }
-    true
 }
 
 #[cfg(test)]

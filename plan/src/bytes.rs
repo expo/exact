@@ -268,12 +268,6 @@ impl Writer {
         }
     }
 
-    /// Reserve space for at least `additional` more bytes.
-    #[inline]
-    pub(crate) fn reserve(&mut self, additional: usize) {
-        self.buf.reserve(additional);
-    }
-
     #[inline]
     pub(crate) fn push_op(&mut self, op: u8, tail: &[u8]) {
         if self.buf.is_empty() {
@@ -357,7 +351,7 @@ impl Writer {
 #[derive(Debug)]
 pub(crate) struct SmallStack<T: Copy, const N: usize> {
     buf: [T; N],
-    len: u8,
+    len: usize,
     extra: Vec<T>,
 }
 
@@ -380,7 +374,7 @@ impl<T: Copy, const N: usize> SmallStack<T, N> {
 
     #[inline]
     pub(crate) fn push(&mut self, v: T) -> usize {
-        let len = self.len as usize;
+        let len = self.len;
         if len < N {
             self.buf[len] = v;
             self.len += 1;
@@ -396,14 +390,14 @@ impl<T: Copy, const N: usize> SmallStack<T, N> {
     pub(crate) fn pop(&mut self) -> Option<T> {
         self.extra.pop().or_else(|| {
             self.len = self.len.checked_sub(1)?;
-            Some(self.buf[self.len as usize])
+            Some(self.buf[self.len])
         })
     }
 
     #[inline]
     pub(crate) fn get(&self, i: usize) -> T {
         if i < N {
-            self.buf[i]
+            self.buf[..self.len][i]
         } else {
             self.extra[i - N]
         }
@@ -412,7 +406,7 @@ impl<T: Copy, const N: usize> SmallStack<T, N> {
     #[inline]
     pub(crate) fn set(&mut self, i: usize, v: T) {
         if i < N {
-            self.buf[i] = v;
+            self.buf[..self.len][i] = v;
         } else {
             self.extra[i - N] = v;
         }
@@ -420,7 +414,7 @@ impl<T: Copy, const N: usize> SmallStack<T, N> {
 
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
-        self.buf[..self.len as usize].iter().chain(&self.extra)
+        self.buf[..self.len].iter().chain(&self.extra)
     }
 }
 

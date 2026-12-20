@@ -417,7 +417,7 @@ fn try_answer_cold_grid_inner(
         }
     }
 
-    // 4. Pass 2: Measure natural block height for every item & accumulate row bases.
+    // 4. Measure natural heights only where they can affect the row.
     let prev = cold.prev;
     let mut ids_buf = SmallBuf::<Option<FragmentId>, 64>::from_elem(
         None,

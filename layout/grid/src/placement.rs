@@ -182,6 +182,34 @@ impl Occupancy {
     }
 }
 
+// A late change of group must not copy earlier indices in one placement step.
+// Keep each group's first contiguous run as a range into the ordered items.
+#[derive(Default)]
+struct PlacementGroup {
+    first: core::ops::Range<usize>,
+    rest: Vec<usize>,
+}
+
+impl PlacementGroup {
+    fn push(&mut self, index: usize) {
+        if self.first.is_empty() {
+            self.first = index..index + 1;
+        } else if index == self.first.end {
+            self.first.end += 1;
+        } else {
+            self.rest.push(index);
+        }
+    }
+
+    fn get(&self, at: usize) -> Option<usize> {
+        if at < self.first.len() {
+            Some(self.first.start + at)
+        } else {
+            self.rest.get(at - self.first.len()).copied()
+        }
+    }
+}
+
 /// CSS Grid placement before track sizing. Keep the tree unchanged until the last step.
 pub struct GridPlacement {
     pub(crate) items: Vec<Item>,
@@ -200,10 +228,7 @@ pub struct GridPlacement {
     ordered: BTreeMap<(i32, usize), Item>,
     order_zero: Vec<Item>,
     order_zero_cursor: usize,
-    /// `0..=2` when every item sits in that single group (skipping `queue` allocation),
-    /// `3` when items span multiple groups, `4` while empty.
-    single_group: u8,
-    queue: [Vec<usize>; 3],
+    queue: [PlacementGroup; 3],
     group: usize,
     index: usize,
     occupied: Occupancy,
@@ -266,7 +291,6 @@ impl GridPlacement {
             ordered: BTreeMap::new(),
             order_zero: Vec::new(),
             order_zero_cursor: 0,
-            single_group: 4,
             queue: Default::default(),
             group: 0,
             index: 0,
@@ -289,32 +313,8 @@ impl GridPlacement {
             (true, false) => 1,
             (false, _) => 2,
         };
-        let idx = self.items.len();
+        self.queue[group].push(self.items.len());
         self.items.push(item);
-        if self.single_group == 4 {
-            self.single_group = group as u8;
-        } else if self.single_group as usize != group {
-            if self.single_group < 3 {
-                let prev = self.single_group as usize;
-                self.queue[prev] = (0..idx).collect();
-                self.single_group = 3;
-            }
-            self.queue[group].push(idx);
-        }
-    }
-
-    #[inline]
-    fn group_item_index(&self, group: usize, at: usize) -> Option<usize> {
-        if self.single_group < 3 {
-            (self.single_group as usize == group && at < self.items.len()).then_some(at)
-        } else {
-            self.queue[group].get(at).copied()
-        }
-    }
-
-    #[inline]
-    fn group_is_empty(&self, group: usize) -> bool {
-        self.group_item_index(group, 0).is_none()
     }
 
     /// Absolute placement uses existing grid lines and the padding edges.
@@ -365,9 +365,9 @@ impl GridPlacement {
                         } else {
                             self.order_zero = core::mem::take(&mut self.items);
                             self.order_zero_cursor = 0;
-                            self.single_group = 4;
                             for q in &mut self.queue {
-                                q.clear();
+                                q.first = 0..0;
+                                q.rest.clear();
                             }
                             self.items
                                 .reserve(self.order_zero.len() + self.ordered.len());
@@ -451,7 +451,7 @@ impl GridPlacement {
                 }
             }
             Phase::Start => {
-                let Some(index) = self.group_item_index(self.group, self.index) else {
+                let Some(index) = self.queue[self.group].get(self.index) else {
                     if self.group == 2 {
                         self.phase = Phase::ClearOccupancy;
                         return Ok(false);
@@ -476,7 +476,7 @@ impl GridPlacement {
                 match self.group {
                     0 => {
                         let placed = axes.map(Option::unwrap);
-                        if self.group_is_empty(1) && self.group_is_empty(2) {
+                        if self.queue[1].first.is_empty() && self.queue[2].first.is_empty() {
                             // No auto-placed items will ever probe occupancy, so skip
                             // cell-by-cell occupancy bitset marking for O(1) definite placement.
                             self.items[index].start = placed;
@@ -521,12 +521,11 @@ impl GridPlacement {
                 self.phase = Phase::Probe(Candidate::new(start));
             }
             Phase::Probe(candidate) => {
-                let idx = self.group_item_index(self.group, self.index).unwrap();
-                let item = self.items[idx];
+                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
                 self.phase = self.probe(candidate, item)?;
             }
             Phase::Mark(mut candidate) => {
-                let idx = self.group_item_index(self.group, self.index).unwrap();
+                let idx = self.queue[self.group].get(self.index).unwrap();
                 let item = &mut self.items[idx];
                 for _ in 0..CELLS_PER_CHARGE {
                     self.occupied.set(candidate.cell);
@@ -539,8 +538,7 @@ impl GridPlacement {
                 self.phase = Phase::Mark(candidate);
             }
             Phase::Placed => {
-                let idx = self.group_item_index(self.group, self.index).unwrap();
-                let item = self.items[idx];
+                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
                 for axis in 0..2 {
                     self.end[axis] = extent_after(
                         self.first[axis],
@@ -577,8 +575,7 @@ impl GridPlacement {
                 self.phase = Phase::Start;
             }
             Phase::LockRows(row) => {
-                let idx = self.group_item_index(self.group, self.index).unwrap();
-                let item = self.items[idx];
+                let item = self.items[self.queue[self.group].get(self.index).unwrap()];
                 let end = item.start[minor] + item.span[minor];
                 self.locked_cursor
                     .entry(row)

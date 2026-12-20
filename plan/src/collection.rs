@@ -1018,24 +1018,14 @@ impl Declaration {
         const BIT_DRAFT_CHECKED: u8 = 2;
         let (mut visits, mut instructions) = (0, 0);
         let argument = || named(&self.name, Refusal::Argument);
-        let mut raw = Vec::with_capacity(self.sites.len());
+        let mut unique = Vec::with_capacity(self.sites.len());
         for site in &self.sites {
             visits += 1;
-            raw.push((site.argument, 0u8));
+            unique.push((site.argument, 0u8));
         }
-        raw.sort_unstable_by_key(|(c, _)| c.offset);
-        let mut w = 0usize;
-        for r in 0..raw.len() {
-            if w > 0 && raw[w - 1].0.offset == raw[r].0.offset {
-                if raw[w - 1].0 != raw[r].0 {
-                    return Err(argument());
-                }
-            } else {
-                raw[w] = raw[r];
-                w += 1;
-            }
-        }
-        let unique = &mut raw[..w];
+        unique.sort_unstable_by_key(|(code, _)| code.offset);
+        // Keep conflicting lengths at the same offset. Only one can start a unit.
+        unique.dedup();
         // The envelope still owns the validated bytes while we check unit boundaries.
         let mut pool = Reader::new(wire_code);
         let mut code_reader = crate::code_pool::CodeReader::Flat(wire_code);
@@ -1073,7 +1063,7 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation == Operation::Set {
-                let idx = lookup(unique, site.argument.offset);
+                let idx = lookup(&unique, site.argument.offset);
                 if (unique[idx].1 & BIT_DRAFT_CHECKED) == 0 {
                     unique[idx].1 |= BIT_DRAFT_CHECKED;
                     sets(self, plan, site, &mut instructions)?;
@@ -1084,7 +1074,7 @@ impl Declaration {
         for site in &self.sites {
             visits += 1;
             if site.operation != Operation::Remove
-                && (unique[lookup(unique, site.argument.offset)].1 & BIT_SCALAR) != 0
+                && (unique[lookup(&unique, site.argument.offset)].1 & BIT_SCALAR) != 0
             {
                 return Err(argument());
             }

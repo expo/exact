@@ -420,10 +420,7 @@ pub(crate) enum SmallBuf<T, const N: usize> {
 
 impl<T: Copy + Default, const N: usize> Default for SmallBuf<T, N> {
     fn default() -> Self {
-        Self::Inline {
-            data: [T::default(); N],
-            len: 0,
-        }
+        Self::from_elem(T::default(), 0)
     }
 }
 

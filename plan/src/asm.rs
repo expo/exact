@@ -97,10 +97,7 @@ impl Asm {
             "{op:?} takes {} operands",
             layout.len()
         );
-        if self.w.is_empty() {
-            self.w.reserve(16);
-        }
-        self.w.u8(op as u8);
+        self.emit(op, &[]);
         for (operand, arg) in layout.iter().zip(args) {
             match (operand, arg) {
                 (Operand::U8, Arg::U8(v)) => self.w.u8(*v),

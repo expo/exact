@@ -487,8 +487,7 @@ pub(crate) fn try_answer_empty_grid(
         || s.block.is_some()
         || s.is_scroll_container()
         || s.uses_intrinsic_keyword(0)
-        || s.has_intrinsic_bounds(0)
-        || s.has_intrinsic_bounds(1)
+        || s.uses_intrinsic_keyword(1)
         || !s.grid.columns.is_empty()
         || !s.grid.rows.is_empty()
         || s.grid_container.auto_repeat != [None, None]
@@ -503,16 +502,24 @@ pub(crate) fn try_answer_empty_grid(
     {
         return None;
     }
-    let (width, height, padding, proof) = solve_empty_grid_item(s, sp, ctx.tree.calc_table())?;
-    let size = LayoutSize { width, height };
+    let geom = BoxGeometry::new(s, kind, ctx.tree.calc_table()).ok()?;
+    // With no tracks, an indefinite axis contributes only its minimum.
+    let size = physical_size(
+        geom.writing,
+        [0, 1].map(|axis| geom.basis[axis].unwrap_or(geom.limits[axis][0]) + geom.edges[axis]),
+    );
     let id = ctx.arena.insert(Fragment {
         node: ctx.node,
         key,
         size,
-        padding,
+        padding: geom.padding,
         border: s.border,
         overflow: border_box(size),
-        proof,
+        proof: if geom.definite_block {
+            HeightProof::Definite
+        } else {
+            HeightProof::Measured
+        },
         provisional: ctx.provisional,
         ..Default::default()
     });
