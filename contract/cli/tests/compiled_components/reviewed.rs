@@ -4,6 +4,37 @@
 
 pub const PROGRAMS: &[(&str, &str)] = &[
     (
+        "uses-read-an-inject",
+        r#"component App:
+  state dark = false
+  action flip:
+    dark = !dark
+  provide:
+    tone = dark ? "dark" : "light"
+  view:
+    column:
+      button "flip" press=flip testId="flip"
+      Badge(label="a")
+      Badge(label="b")
+      Badge(label="c")
+component Badge:
+  props:
+    label: string
+  inject:
+    tone: string
+  derive caption = `${label} ${tone}`
+  view:
+    row gap=4:
+      text caption testId=label
+test "flip":
+  expect text "a" == "a light"
+  tap "flip"
+  expect text "b" == "b dark"
+  tap "flip"
+  expect text "c" == "c light"
+"#,
+    ),
+    (
         "display-uses-follow-taps",
         r#"component App:
   state on = false
@@ -263,6 +294,15 @@ mod checks {
 
     fn program(name: &str) -> &'static str {
         PROGRAMS.iter().find(|(n, _)| *n == name).unwrap().1
+    }
+
+    /// A component that reads an `inject` is shared: each use passes the nearest
+    /// `provide`'s value as an argument, which a shared body reads as a prop.
+    #[test]
+    fn uses_that_read_an_inject_share_one_body() {
+        let (compiled, _) = accepted(program("uses-read-an-inject"));
+        assert_eq!(compiled.component_defs.len(), 1);
+        assert_eq!(compiled.component_uses.len(), 3);
     }
 
     #[test]

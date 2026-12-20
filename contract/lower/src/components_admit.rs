@@ -395,7 +395,12 @@ fn derive_depth(c: &Component) -> usize {
     let index: BTreeMap<_, _> = (c.derives.iter().enumerate())
         .map(|(i, d)| (d.name.as_str(), i))
         .collect();
-    let props: BTreeSet<_> = c.props.iter().map(|p| p.name.as_str()).collect();
+    let props: BTreeSet<_> = c
+        .props
+        .iter()
+        .chain(&c.injects)
+        .map(|p| p.name.as_str())
+        .collect();
     let mut depth = vec![0usize; c.derives.len()];
     for i in component_reads(c).1 {
         let (mut most, mut operands) = (0, vec![&c.derives[i].expr]);
@@ -638,7 +643,6 @@ pub(crate) fn prepare_with_expanded_tier(
             && c.sequences.is_empty()
             && c.tools.is_empty()
             && c.provides.is_empty()
-            && c.injects.is_empty()
             && c.params.list.is_empty()
             && c.anatomy.is_empty();
         let typed = (ct.props.iter())

@@ -190,7 +190,7 @@ pub(super) fn inline_compiled_use(
         parent: Some(ctx.instance),
         span: ctx.capture_callers.then_some(span),
     });
-    let args = args
+    let mut args: Vec<Attr> = args
         .iter()
         .map(|a| Attr {
             name: a.name.clone(),
@@ -199,6 +199,26 @@ pub(super) fn inline_compiled_use(
             written: a.written,
         })
         .collect();
+    // A shared body reads an inject as a prop: this use passes what the nearest
+    // `provide` above it gives, as an inlined use substitutes it.
+    if let Some(&i) = ctx.component_index.get(name) {
+        for p in &ctx.file.components[i].injects {
+            if let Some((_, e)) = ctx.provides.iter().rev().find(|(n, _)| *n == p.name) {
+                let value = match &p.ty {
+                    Some(ty) if !super::is_action(ty) => {
+                        Expr::Typed(Box::new(e.clone()), ty.clone(), e.span())
+                    }
+                    _ => e.clone(),
+                };
+                args.push(Attr {
+                    name: p.name.clone(),
+                    value,
+                    span,
+                    written: false,
+                });
+            }
+        }
+    }
     let children = if children.is_empty() {
         Vec::new()
     } else {

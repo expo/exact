@@ -117,7 +117,7 @@ fn expr_reads<'a>(value: &'a Expr, names: &mut BTreeSet<&'a str>, bound: &mut Ve
 }
 
 pub(crate) fn component_reads(component: &Component) -> (BTreeSet<&str>, Vec<usize>) {
-    if component.props.is_empty() && component.derives.is_empty() {
+    if component.props.is_empty() && component.injects.is_empty() && component.derives.is_empty() {
         return Default::default();
     }
     fn view<'a>(nodes: &'a [Node], names: &mut BTreeSet<&'a str>, bound: &mut Vec<&'a str>) {
@@ -239,7 +239,7 @@ impl<'a> Lowerer<'a> {
             let (read, derives) = component_reads(c);
             let mut props = Vec::with_capacity(c.props.len());
             let def_name = context.def_name(&c.name);
-            for (pi, p) in c.props.iter().enumerate() {
+            for (pi, p) in c.props.iter().chain(&c.injects).enumerate() {
                 let pty = &ct.props[pi];
                 let id = if !matches!(pty, contract_types::Ty::Action(_))
                     && read.contains(p.name.as_str())
@@ -332,7 +332,7 @@ impl<'a> Lowerer<'a> {
 
             let action_props_start = self.b.plan().actions.len() as u32;
             let mut action_props = Vec::with_capacity(c.props.len());
-            for (pi, p) in c.props.iter().enumerate() {
+            for (pi, p) in c.props.iter().chain(&c.injects).enumerate() {
                 let aid = if let contract_types::Ty::Action(Some(param_tys)) = &ct.props[pi] {
                     let mut params: Vec<(String, TypesId)> = Vec::with_capacity(param_tys.len());
                     for (idx, ty) in param_tys.iter().enumerate() {
@@ -409,7 +409,13 @@ impl<'a> Lowerer<'a> {
             let mut action_names =
                 crate::root_names::first(c.actions.iter().map(|a| a.name.as_str()));
             let mut action_prop_types = BTreeMap::new();
-            for (pi, (p, aid)) in c.props.iter().zip(&def.action_props).enumerate() {
+            for (pi, (p, aid)) in c
+                .props
+                .iter()
+                .chain(&c.injects)
+                .zip(&def.action_props)
+                .enumerate()
+            {
                 if let Some(aid) = aid {
                     let idx = actions.len();
                     actions.push(*aid);
@@ -563,9 +569,7 @@ impl<'a> Lowerer<'a> {
             def.action_props.clone(),
         );
         let mut codes = Vec::new();
-        for (prop, _) in component
-            .props
-            .iter()
+        for (prop, _) in (component.props.iter().chain(&component.injects))
             .zip(&props)
             .filter(|(_, row)| row.is_some())
         {
@@ -591,7 +595,12 @@ impl<'a> Lowerer<'a> {
         // Slice-B: emit `component_use_frames` when this def takes action props OR this use
         // supplies `children` for a `slot` / `Node::Children`.
         let mut action_bindings: Vec<(ActionsId, Vec<exact_plan::Code>)> = Vec::new();
-        for (prop, aid) in component.props.iter().zip(&action_props) {
+        for (prop, aid) in component
+            .props
+            .iter()
+            .chain(&component.injects)
+            .zip(&action_props)
+        {
             if aid.is_none() {
                 continue;
             }
